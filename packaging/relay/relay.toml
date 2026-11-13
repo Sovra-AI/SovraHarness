@@ -1,0 +1,12 @@
+# iroh-relay 1.4.1 behind a TLS-terminating proxy (Cloud Run). The relay only forwards
+# QUIC packets that are already end-to-end encrypted between phone and desktop.
+enable_relay = true
+http_bind_addr = "[::]:8080"
+# QUIC address discovery needs its own TLS listener and UDP, which Cloud Run cannot offer.
+enable_quic_addr_discovery = false
+enable_metrics = false
+
+[limits]
+# Per-connection ceiling so one client cannot exhaust the instance.
+accept_conn_limit = 50.0
+accept_conn_burst = 200

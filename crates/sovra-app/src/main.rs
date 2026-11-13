@@ -414,16 +414,23 @@ fn remote_services(data_dir: &std::path::Path) -> Option<sovra_runtime::RemoteCo
     })
 }
 
+/// Phone control can be pinned to one relay, e.g. Sovra's own (`packaging/relay`), with
+/// `SOVRA_REMOTE_RELAY=https://…`. Some mobile networks filter some of n0's public relays,
+/// so a phone and this desktop then meet on a relay the phone can reach. Unset: n0's relays.
 fn remote_transport(secret: [u8; 32]) -> sovra_runtime::RemoteEndpointFactory {
-    let reach = if std::env::var_os("SOVRA_REMOTE_REACH").is_some_and(|value| value == "local") {
-        sovra_mesh::Reach::LocalOnly
-    } else {
-        sovra_mesh::Reach::Internet
-    };
+    let local = std::env::var_os("SOVRA_REMOTE_REACH").is_some_and(|value| value == "local");
+    let relay = std::env::var_os("SOVRA_REMOTE_RELAY").and_then(|value| value.into_string().ok());
     Arc::new(move || {
+        let relay = relay.clone();
         Box::pin(async move {
-            sovra_mesh::RemoteMesh::bind(secret, reach)
-                .await
+            let endpoint = if local {
+                sovra_mesh::RemoteMesh::bind(secret, sovra_mesh::Reach::LocalOnly).await
+            } else if let Some(relay) = relay {
+                sovra_mesh::RemoteMesh::bind_pinned(secret, &relay).await
+            } else {
+                sovra_mesh::RemoteMesh::bind(secret, sovra_mesh::Reach::Internet).await
+            };
+            endpoint
                 .map(|endpoint| {
                     Arc::new(endpoint) as Arc<dyn sovra_core::remote_control::RemoteEndpoint>
                 })

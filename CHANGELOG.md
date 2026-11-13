@@ -14,6 +14,13 @@ package version.
 
 ## [Unreleased]
 
+- **Phone control can use your own relay.** `SOVRA_REMOTE_RELAY=https://…` pins phone control
+  to one relay, named in every pairing code at once, for mobile networks that filter some of
+  n0's public relays (seen on a UAE 4G network: Singapore and Frankfurt cut mid-handshake,
+  US reachable). `packaging/relay` builds and deploys iroh-relay 1.4.1 on Cloud Run. Without
+  a pinned relay, starting phone control now waits up to 4.5 s for a relay, because iroh only
+  picks one after a network check that takes about 3 s.
+
 ## [0.5.0] — 2026-11-13
 
 - **Training as a core capability.** The README and a new Training guide explain

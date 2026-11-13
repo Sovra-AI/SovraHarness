@@ -1,9 +1,9 @@
 //! Dedicated encrypted phone endpoint. The runtime owns deadlines and task limits.
 
-use std::sync::Arc;
+use std::{str::FromStr as _, sync::Arc};
 
 use iroh::{
-    Endpoint, SecretKey,
+    Endpoint, RelayMap, RelayMode, RelayUrl, SecretKey,
     endpoint::{self, presets},
 };
 use sovra_core::{
@@ -18,14 +18,18 @@ use sovra_core::{
 use crate::{Mesh, MeshError, Reach, peer_address};
 
 /// How long `bind` waits for a home relay, so the pairing code carries the relay URL.
-/// Stays under the runtime's 5 s setup deadline; without a relay in time (no Internet),
-/// the code still has the LAN addresses and phones find the relay later by key.
-const RELAY_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+/// iroh picks its home relay only after a network check whose probes time out at 3 s
+/// (measured 3.0–3.8 s), so the wait is longer than that and stays under the runtime's
+/// 5 s setup deadline. Without a relay in time (no Internet) the code still has the LAN
+/// addresses and phones find the relay later by key.
+const RELAY_WAIT: std::time::Duration = std::time::Duration::from_millis(4500);
 
 /// Independent endpoint and key: closing phone access never closes Groups.
 #[derive(Debug)]
 pub struct RemoteMesh {
     endpoint: Endpoint,
+    /// Sovra's own relay, when pinned: named in every pairing code without waiting.
+    pinned: Option<RelayUrl>,
 }
 
 impl RemoteMesh {
@@ -34,7 +38,35 @@ impl RemoteMesh {
             Reach::LocalOnly => Endpoint::builder(presets::Minimal),
             Reach::Internet => Endpoint::builder(presets::N0),
         };
-        let endpoint = builder
+        let endpoint = Self::open(secret, builder).await?;
+        // The QR is encoded straight after bind. Without this wait it holds only LAN
+        // addresses, and a phone off that network depends on address lookup alone.
+        if matches!(reach, Reach::Internet) {
+            let _ = n0_future::time::timeout(RELAY_WAIT, endpoint.online()).await;
+        }
+        Ok(Self {
+            endpoint,
+            pinned: None,
+        })
+    }
+
+    /// Pins phone control to one relay (Sovra's own). Some mobile networks filter some of
+    /// n0's relays, and the nearest one the desktop would pick may be among them; pinned,
+    /// every pairing code names the same relay, the phone dials through it, and no address
+    /// lookup is needed. No startup wait: the relay is known before it connects.
+    pub async fn bind_pinned(secret: [u8; 32], relay: &str) -> Result<Self, MeshError> {
+        let url = RelayUrl::from_str(relay).map_err(|error| MeshError::Bind(error.to_string()))?;
+        let builder = Endpoint::builder(presets::N0)
+            .relay_mode(RelayMode::Custom(RelayMap::from_iter([url.clone()])));
+        let endpoint = Self::open(secret, builder).await?;
+        Ok(Self {
+            endpoint,
+            pinned: Some(url),
+        })
+    }
+
+    async fn open(secret: [u8; 32], builder: endpoint::Builder) -> Result<Endpoint, MeshError> {
+        builder
             .secret_key(SecretKey::from_bytes(&secret))
             .alpns(vec![REMOTE_ALPN.to_vec()])
             .transport_config(
@@ -47,13 +79,7 @@ impl RemoteMesh {
             )
             .bind()
             .await
-            .map_err(|error| MeshError::Bind(error.to_string()))?;
-        // The QR is encoded straight after bind. Without this wait it holds only LAN
-        // addresses, and a phone off that network depends on address lookup alone.
-        if matches!(reach, Reach::Internet) {
-            let _ = n0_future::time::timeout(RELAY_WAIT, endpoint.online()).await;
-        }
-        Ok(Self { endpoint })
+            .map_err(|error| MeshError::Bind(error.to_string()))
     }
 }
 
@@ -103,7 +129,11 @@ fn connection(
 #[async_trait::async_trait]
 impl RemoteEndpoint for RemoteMesh {
     fn address(&self) -> PeerAddress {
-        peer_address(&self.endpoint)
+        let mut address = peer_address(&self.endpoint);
+        if let Some(pinned) = &self.pinned {
+            address.relay = Some(pinned.to_string());
+        }
+        address
     }
 
     async fn accept(&self) -> Result<Box<dyn RemoteHandshake>, TransportError> {

@@ -25,7 +25,7 @@ additional destinations; it is not a network allowlist.
 | WhatsApp Web and Telegram Bot API | While linked, including incoming messages and approved sends | Messaging content and account/session information. Unlink to stop the connection. |
 | Group peers, discovery, and encrypted relays | Group transport startup and synchronization | Peer metadata and encrypted group traffic. `SOVRA_GROUP_REACH=local` removes Internet discovery and relays, but still permits direct peer traffic. |
 | Group training peers | After **Start with my group** and another member's **Help this computer** | Chosen training text batches, model parameters and updates over the group connection. **Stop sharing**, **Stop helping** and the Groups training permission revoke access. Sharing and helping start off each launch. See [Training](training.md#what-is-shared). |
-| Phone-control peers, discovery, and encrypted relays | While phone access is enabled | Remote-control traffic. Access starts off each launch. `SOVRA_REMOTE_REACH=local` limits reach; it does not enable access. |
+| Phone-control peers, discovery, and encrypted relays | While phone access is enabled | Remote-control traffic. Access starts off each launch. `SOVRA_REMOTE_REACH=local` limits reach; it does not enable access. `SOVRA_REMOTE_RELAY` replaces n0's relays with one you run. |
 | Remote MCP servers | Reconnecting configured services and calling enabled tools | Tool arguments and configured credentials. Disable or remove the service. Local MCP programs have their own network access. |
 | jsDelivr | Opening a Mermaid artifact in the browser | The browser downloads the Mermaid script. Review generated web content for its own external resources. |
 

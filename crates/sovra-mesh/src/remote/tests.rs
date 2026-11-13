@@ -60,6 +60,15 @@ async fn a_fresh_internet_endpoint_puts_its_relay_in_the_pairing_address() {
     desktop.close().await;
 }
 
+#[tokio::test]
+async fn a_pinned_relay_is_in_every_pairing_code_at_once() {
+    // No network needed: the pinned relay is named before it connects.
+    let relay = "https://relay.example.org./";
+    let desktop = RemoteMesh::bind_pinned([64; 32], relay).await.unwrap();
+    assert_eq!(desktop.address().relay.as_deref(), Some(relay));
+    desktop.close().await;
+}
+
 async fn connected(
     desktop: &RemoteMesh,
     phone: &RemoteMesh,
