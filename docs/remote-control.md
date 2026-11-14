@@ -13,10 +13,32 @@ running Sovra. Pairing is explicit; remembered clients can reconnect while acces
 is enabled. **Stop phone control** closes access; **Forget** revokes a phone.
 Every app restart starts access off, even when phones remain remembered.
 
-Phone control uses its own device key, endpoint, and authorization. It does not
+Phone control uses its own device key, endpoints, and authorization. It does not
 grant access through group membership or Development MCP. The ALPN is
 `sovra/remote-control/1`. `SOVRA_REMOTE_REACH=local` disables Internet discovery
 and relay use; the default allows encrypted relay fallback. See [Network access](network.md).
+
+## Reaching the computer from any network
+
+Nothing is hosted for this. The phone dials the desktop's LAN addresses from the pairing
+code and, away from that network, through n0's public Iroh relays over TCP 443; Iroh then
+punches a direct UDP path when the networks allow one. Relays forward packets that are
+end-to-end encrypted between the two keys and see only which keys talk and how much.
+
+Iroh keeps an endpoint on one home relay, and a phone makes first contact through *that*
+relay. Some mobile networks filter some relays: on a UAE 4G network every TLS handshake to
+the Singapore and Frankfurt relays was cut while the US relays worked, and the desktop had
+picked Singapore, so the phone could never reach it. The desktop therefore binds one QUIC
+endpoint per public relay, all under its one key, so it is connected to every relay at
+once. The phone apps dial through every relay, not only the one in their pairing code, and
+get in by whichever relay their network allows; the orphaned handshakes on the other
+endpoints time out within the runtime's transport deadline. Only the first endpoint
+publishes the key's address record; each keeps its own router port mapping for the direct
+path. The pairing code names the first relay the desktop has connected to, or the first
+configured one before any connects. A relay the desktop's own network filters simply stays
+unconnected and is retried; the code names a connected one.
+`SOVRA_REMOTE_RELAY` lists relays you run instead of n0's, one endpoint each
+([packaging/relay](../packaging/relay/README.md)); that is optional.
 
 Implementation: [core rules and wire types](../crates/sovra-core/src/remote_control),
 [mesh transport](../crates/sovra-mesh/src),
@@ -203,15 +225,17 @@ Run the production-adapter integration test with:
 cargo nextest run -p sovra-app --test remote_control
 ```
 
-An optional Internet test disables all direct IP transports on the client and
-checks that a 100 KB reply crosses an actual relay path:
+Two optional Internet tests disable all direct IP transports on the client. One checks
+that a 100 KB reply crosses an actual relay path; the other dials the desktop through
+each public relay alone, as a phone whose network allows only that relay would:
 
 ```sh
 cargo test -p sovra-mesh remote_protocol_crosses_a_public_relay -- --ignored
+cargo test -p sovra-mesh through_each_public_relay -- --ignored
 ```
 
-This test is intentionally excluded from ordinary CI because it requires an
-external public relay. It exercises relay transport, not mobile operating-system background execution
+These tests are intentionally excluded from ordinary CI because they require the
+external public relays. They exercise relay transport, not mobile operating-system background execution
 or cellular handover. The reference client API lives in
 [`remote_reference.rs`](../crates/sovra-runtime/src/remote_reference.rs); its stdio
 wrapper is in [`stdio.rs`](../crates/sovra-runtime/src/remote_reference/stdio.rs).

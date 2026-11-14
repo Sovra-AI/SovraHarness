@@ -147,7 +147,8 @@ and the [documentation](docs/README.md) for current behavior.
   rendering are not hosted. Hosting stops when Sovra closes.
 - Phone control pairs with the [SovraiOS](https://github.com/Sovra-AI/SovraiOS) and
   [SovraAndroid](https://github.com/Sovra-AI/SovraAndroid) apps, built from source;
-  no store release is published yet. Groups support borrowing another computer's AI for chat; embedding and indexing work are not handed off.
+  no store release is published yet. Away from your Wi-Fi the phone reaches the
+  computer through public encrypted relays, with nothing for you to host. Groups support borrowing another computer's AI for chat; embedding and indexing work are not handed off.
 
 See [Security](SECURITY.md) for credential storage and execution boundaries.
 

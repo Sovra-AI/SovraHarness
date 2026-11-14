@@ -26,6 +26,8 @@ tracing = { workspace = true }
 [dev-dependencies]
 # Tests need a reactor for iroh; library code never names tokio — the runtime owns it.
 tokio = { workspace = true }
+# The live relay test says which public relays this network reaches.
+tracing-subscriber = { workspace = true }
 
 [lints]
 workspace = true

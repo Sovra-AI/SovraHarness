@@ -414,19 +414,29 @@ fn remote_services(data_dir: &std::path::Path) -> Option<sovra_runtime::RemoteCo
     })
 }
 
-/// Phone control can be pinned to one relay, e.g. Sovra's own (`packaging/relay`), with
-/// `SOVRA_REMOTE_RELAY=https://…`. Some mobile networks filter some of n0's public relays,
-/// so a phone and this desktop then meet on a relay the phone can reach. Unset: n0's relays.
+/// Phone control sits on every one of n0's public relays at once, so a phone reaches it
+/// through whichever relay its network allows. `SOVRA_REMOTE_RELAY=https://…[,https://…]`
+/// replaces them with relays you run (`packaging/relay`); phones follow the pairing code.
 fn remote_transport(secret: [u8; 32]) -> sovra_runtime::RemoteEndpointFactory {
     let local = std::env::var_os("SOVRA_REMOTE_REACH").is_some_and(|value| value == "local");
-    let relay = std::env::var_os("SOVRA_REMOTE_RELAY").and_then(|value| value.into_string().ok());
+    let relays: Vec<String> = std::env::var_os("SOVRA_REMOTE_RELAY")
+        .and_then(|value| value.into_string().ok())
+        .map(|value| {
+            value
+                .split(',')
+                .map(str::trim)
+                .filter(|relay| !relay.is_empty())
+                .map(ToOwned::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
     Arc::new(move || {
-        let relay = relay.clone();
+        let relays = relays.clone();
         Box::pin(async move {
             let endpoint = if local {
                 sovra_mesh::RemoteMesh::bind(secret, sovra_mesh::Reach::LocalOnly).await
-            } else if let Some(relay) = relay {
-                sovra_mesh::RemoteMesh::bind_pinned(secret, &relay).await
+            } else if !relays.is_empty() {
+                sovra_mesh::RemoteMesh::bind_pinned(secret, &relays).await
             } else {
                 sovra_mesh::RemoteMesh::bind(secret, sovra_mesh::Reach::Internet).await
             };

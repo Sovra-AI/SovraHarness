@@ -1,9 +1,10 @@
 # Sovra relay
 
-Phone control normally meets through n0's public Iroh relays. Some mobile networks filter
-some of them: on a UAE 4G network the phone's TLS handshakes to the Singapore and Frankfurt
-relays were cut every time, while the US relays worked, and the desktop had picked
-Singapore. Running one relay and pinning the desktop to it removes that dependency.
+**Optional.** Phone control normally meets through n0's public Iroh relays, and the desktop
+keeps an endpoint on every one of them, so a phone on a network that filters some relays
+(on a UAE 4G network the Singapore and Frankfurt handshakes were cut while the US relays
+worked) still gets in through another; nothing needs hosting. Run your own relay only to
+leave n0's infrastructure entirely, for example on a network that filters all of them.
 
 The relay forwards QUIC packets that are already end-to-end encrypted between the phone and
 the desktop. It sees endpoint IDs, which endpoints talk and how much, never content. See the
@@ -47,7 +48,7 @@ SOVRA_REMOTE_RELAY=https://sovra-relay-…run.app cargo xtask dev
 ```
 
 Every pairing code then names this relay, and phones dial through it; they need no setting.
-Phones paired earlier keep the relay from their old code, so pair them again once.
+Several relays are separated by commas; the desktop keeps an endpoint on each.
 
 ## Check it locally
 

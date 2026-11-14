@@ -5,7 +5,7 @@ use sovra_core::remote_control::{InvitationSecret, RemoteOperation};
 use super::*;
 
 #[tokio::test]
-#[ignore = "requires Internet access to the public Iroh relay; run explicitly"]
+#[ignore = "requires Internet access to the public Iroh relays; run explicitly"]
 async fn remote_protocol_crosses_a_public_relay_with_direct_networking_disabled() {
     tokio::time::timeout(Duration::from_secs(45), async {
         let desktop = RemoteMesh::bind([61; 32], Reach::Internet).await.unwrap();
@@ -16,12 +16,14 @@ async fn remote_protocol_crosses_a_public_relay_with_direct_networking_disabled(
             .bind()
             .await
             .unwrap();
-        desktop.endpoint.online().await;
+        desktop.any_online().await;
         phone.online().await;
         assert_eq!(phone.bound_sockets(), [] as [std::net::SocketAddr; 0]);
+        // What an older phone build does: dial only the relay named in the pairing code,
+        // which is the first one this computer is connected to.
         let (server, raw) = tokio::join!(
             async { desktop.accept().await.unwrap().complete().await.unwrap() },
-            phone.connect(desktop.endpoint.addr(), REMOTE_ALPN),
+            phone.connect(Mesh::target(&desktop.address()).unwrap(), REMOTE_ALPN),
         );
         let raw = raw.unwrap();
         let client = connection(raw.clone()).unwrap();
@@ -51,8 +53,73 @@ async fn remote_protocol_crosses_a_public_relay_with_direct_networking_disabled(
     .expect("relay roundtrip within 45 seconds");
 }
 
+/// The 4G failure: a phone whose network allows only some of n0's relays. Through each
+/// public relay alone, with no direct sockets, the phone must still reach the computer.
+/// A relay this computer's own network cannot reach is logged and skipped (run with
+/// `--nocapture` to see which); at least one must carry the phone through.
 #[tokio::test]
-#[ignore = "requires Internet access to the public Iroh relay; run explicitly"]
+#[ignore = "requires Internet access to the public Iroh relays; run explicitly"]
+async fn a_relay_only_phone_reaches_the_computer_through_each_public_relay() {
+    let _ = tracing_subscriber::fmt()
+        .with_test_writer()
+        .with_env_filter("sovra_mesh=info")
+        .try_init();
+    let desktop = RemoteMesh::bind([65; 32], Reach::Internet).await.unwrap();
+    let relays = iroh::defaults::prod::default_relay_map().urls::<Vec<RelayUrl>>();
+    assert_eq!(desktop.endpoints.len(), relays.len());
+    let mut reached = Vec::new();
+    for (endpoint, relay) in desktop.endpoints.iter().zip(&relays) {
+        if tokio::time::timeout(Duration::from_secs(15), endpoint.online())
+            .await
+            .is_err()
+        {
+            let status: Vec<String> = endpoint
+                .home_relay_status()
+                .get()
+                .iter()
+                .map(|status| format!("{:?}", status.last_error()))
+                .collect();
+            tracing::warn!(%relay, ?status, "this network does not reach the relay; skipped");
+            continue;
+        }
+        let phone = Endpoint::builder(presets::N0)
+            .relay_mode(RelayMode::Custom(RelayMap::from_iter([relay.clone()])))
+            .clear_address_lookup()
+            .secret_key(SecretKey::generate())
+            .alpns(vec![REMOTE_ALPN.to_vec()])
+            .clear_ip_transports()
+            .bind()
+            .await
+            .unwrap();
+        let only_this_relay = EndpointAddr::from_parts(
+            desktop.primary().id(),
+            [TransportAddr::Relay(relay.clone())],
+        );
+        let (server, raw) = tokio::time::timeout(Duration::from_secs(30), async {
+            tokio::join!(
+                async { desktop.accept().await.unwrap().complete().await.unwrap() },
+                phone.connect(only_this_relay, REMOTE_ALPN),
+            )
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no connection through {relay} within 30 s"));
+        let raw = raw.unwrap_or_else(|error| panic!("through {relay}: {error}"));
+        assert_eq!(server.peer(), DeviceId(*phone.id().as_bytes()));
+        assert!(raw.paths().iter().any(|path| path.is_relay()), "{relay}");
+        raw.close(0u32.into(), b"test finished");
+        phone.close().await;
+        tracing::info!(%relay, "a relay-only phone reached the computer through this relay");
+        reached.push(relay.clone());
+    }
+    assert!(
+        !reached.is_empty(),
+        "no public relay reachable from this network"
+    );
+    desktop.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires Internet access to the public Iroh relays; run explicitly"]
 async fn a_fresh_internet_endpoint_puts_its_relay_in_the_pairing_address() {
     let desktop = RemoteMesh::bind([63; 32], Reach::Internet).await.unwrap();
     // What the runtime encodes into the QR immediately after bind.
@@ -63,9 +130,70 @@ async fn a_fresh_internet_endpoint_puts_its_relay_in_the_pairing_address() {
 #[tokio::test]
 async fn a_pinned_relay_is_in_every_pairing_code_at_once() {
     // No network needed: the pinned relay is named before it connects.
-    let relay = "https://relay.example.org./";
-    let desktop = RemoteMesh::bind_pinned([64; 32], relay).await.unwrap();
-    assert_eq!(desktop.address().relay.as_deref(), Some(relay));
+    let relays = [
+        "https://relay.example.org./",
+        "https://relay-two.example.org./",
+    ];
+    let desktop = RemoteMesh::bind_pinned([64; 32], &relays).await.unwrap();
+    assert_eq!(desktop.address().relay.as_deref(), Some(relays[0]));
+    assert_eq!(desktop.endpoints.len(), 2);
+    assert!(
+        RemoteMesh::bind_pinned([64; 32], &[] as &[&str])
+            .await
+            .is_err()
+    );
+    desktop.close().await;
+}
+
+/// Every endpoint answers for the same key. A phone that arrives at a stand-in (here by its
+/// LAN address, standing in for a relay only the phone's network allows) is accepted and
+/// sees the same computer identity as the pairing code names.
+#[tokio::test]
+async fn a_phone_arriving_at_any_endpoint_is_accepted() {
+    let relays = [
+        "https://relay.example.org./",
+        "https://relay-two.example.org./",
+    ];
+    let desktop = RemoteMesh::bind_pinned([67; 32], &relays).await.unwrap();
+    let phone = RemoteMesh::bind([68; 32], Reach::LocalOnly).await.unwrap();
+    let stand_in = &desktop.endpoints[1];
+    assert_eq!(stand_in.id(), desktop.primary().id());
+    let mut at_stand_in = peer_address(stand_in);
+    at_stand_in.relay = None;
+    assert_eq!(at_stand_in.device, desktop.address().device);
+    assert_ne!(at_stand_in.addrs, desktop.address().addrs);
+    let (server, client) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(
+            async { desktop.accept().await.unwrap().complete().await.unwrap() },
+            phone.connect(&at_stand_in),
+        )
+    })
+    .await
+    .unwrap();
+    let client = client.unwrap();
+    assert_eq!(server.peer(), phone.address().device);
+    assert_eq!(client.peer(), desktop.address().device);
+    client.close();
+    desktop.close().await;
+    phone.close().await;
+}
+
+/// Dialling adds every relay this mesh is on, once, after the code's own hints.
+#[tokio::test]
+async fn dialling_adds_every_relay_of_this_mesh_once() {
+    let relays = [
+        "https://relay.example.org./",
+        "https://relay-two.example.org./",
+    ];
+    let desktop = RemoteMesh::bind_pinned([69; 32], &relays).await.unwrap();
+    let address = PeerAddress {
+        device: Mesh::device_for(&[70; 32]),
+        relay: Some(relays[1].into()),
+        addrs: vec!["192.168.0.2:4000".into()],
+    };
+    let target = desktop.target(&address).unwrap();
+    assert_eq!(target.relay_urls().count(), 2);
+    assert_eq!(target.ip_addrs().count(), 1);
     desktop.close().await;
 }
 
@@ -146,7 +274,7 @@ async fn wrong_protocol_never_becomes_a_remote_connection() {
         let (server, client) = tokio::join!(
             async { desktop.accept().await.unwrap().complete().await },
             phone
-                .endpoint
+                .primary()
                 .connect(Mesh::target(&desktop.address()).unwrap(), b"sovra/groups/1"),
         );
         assert!(server.is_err());
@@ -167,7 +295,7 @@ async fn malformed_and_oversized_frames_never_reach_the_handler() {
             let (server, raw) = tokio::join!(
                 async { desktop.accept().await.unwrap().complete().await.unwrap() },
                 phone
-                    .endpoint
+                    .primary()
                     .connect(Mesh::target(&desktop.address()).unwrap(), REMOTE_ALPN),
             );
             let raw = raw.unwrap();

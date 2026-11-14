@@ -1,11 +1,20 @@
 //! Dedicated encrypted phone endpoint. The runtime owns deadlines and task limits.
+//!
+//! One QUIC endpoint per relay, all under this computer's one key. iroh keeps an endpoint
+//! connected to a single home relay, and a phone makes first contact through *that* relay.
+//! On a UAE 4G network the carrier cut every TLS handshake to n0's Singapore and Frankfurt
+//! relays while the US relays worked, and this computer had picked Singapore: the phone could
+//! never reach it. With an endpoint on every public relay the computer is reachable through
+//! all of them at once, and a phone, which dials through every relay, gets in by whichever
+//! one its network allows. Nothing extra is hosted; iroh then punches a direct path as usual.
 
 use std::{str::FromStr as _, sync::Arc};
 
 use iroh::{
-    Endpoint, RelayMap, RelayMode, RelayUrl, SecretKey,
+    Endpoint, EndpointAddr, RelayMap, RelayMode, RelayUrl, SecretKey, TransportAddr, Watcher as _,
     endpoint::{self, presets},
 };
+use n0_future::StreamExt as _;
 use sovra_core::{
     group::{DeviceId, PeerAddress, TransportError},
     remote_control::{
@@ -17,52 +26,81 @@ use sovra_core::{
 
 use crate::{Mesh, MeshError, Reach, peer_address};
 
-/// How long `bind` waits for a home relay, so the pairing code carries the relay URL.
-/// iroh picks its home relay only after a network check whose probes time out at 3 s
-/// (measured 3.0–3.8 s), so the wait is longer than that and stays under the runtime's
-/// 5 s setup deadline. Without a relay in time (no Internet) the code still has the LAN
-/// addresses and phones find the relay later by key.
+/// How long `bind` waits for the first relay to connect, so the pairing code names a relay
+/// this computer is actually on. iroh reports a relay only after a network check whose
+/// probes time out at 3 s (measured 3.0–3.8 s), so the wait is longer than that and stays
+/// under the runtime's 5 s setup deadline. Without one in time (no Internet) the code names
+/// the first configured relay and the LAN addresses; phones dial every relay regardless.
 const RELAY_WAIT: std::time::Duration = std::time::Duration::from_millis(4500);
 
-/// Independent endpoint and key: closing phone access never closes Groups.
+/// Independent endpoints and key: closing phone access never closes Groups.
 #[derive(Debug)]
 pub struct RemoteMesh {
-    endpoint: Endpoint,
-    /// Sovra's own relay, when pinned: named in every pairing code without waiting.
-    pinned: Option<RelayUrl>,
+    /// Never empty; one per relay (or one with none, for local reach). The first publishes
+    /// this key's address record and supplies the LAN addresses in the pairing code. The
+    /// others are its stand-ins on the remaining relays: same key, same protocol, so a phone
+    /// arriving through any relay is accepted.
+    endpoints: Vec<Endpoint>,
+    /// The relays, in endpoint order. Empty for local reach.
+    relays: Vec<RelayUrl>,
 }
 
 impl RemoteMesh {
     pub async fn bind(secret: [u8; 32], reach: Reach) -> Result<Self, MeshError> {
-        let builder = match reach {
-            Reach::LocalOnly => Endpoint::builder(presets::Minimal),
-            Reach::Internet => Endpoint::builder(presets::N0),
-        };
-        let endpoint = Self::open(secret, builder).await?;
-        // The QR is encoded straight after bind. Without this wait it holds only LAN
-        // addresses, and a phone off that network depends on address lookup alone.
-        if matches!(reach, Reach::Internet) {
-            let _ = n0_future::time::timeout(RELAY_WAIT, endpoint.online()).await;
+        match reach {
+            Reach::LocalOnly => {
+                let endpoint = Self::open(secret, Endpoint::builder(presets::Minimal)).await?;
+                Ok(Self {
+                    endpoints: vec![endpoint],
+                    relays: Vec::new(),
+                })
+            }
+            Reach::Internet => {
+                let relays = iroh::defaults::prod::default_relay_map().urls::<Vec<RelayUrl>>();
+                let mesh = Self::on_relays(secret, relays).await?;
+                // The QR is encoded straight after bind. Without this wait it names a relay
+                // this computer has not reached yet; with it, usually the nearest one.
+                let _ = n0_future::time::timeout(RELAY_WAIT, mesh.any_online()).await;
+                Ok(mesh)
+            }
         }
-        Ok(Self {
-            endpoint,
-            pinned: None,
-        })
     }
 
-    /// Pins phone control to one relay (Sovra's own). Some mobile networks filter some of
-    /// n0's relays, and the nearest one the desktop would pick may be among them; pinned,
-    /// every pairing code names the same relay, the phone dials through it, and no address
-    /// lookup is needed. No startup wait: the relay is known before it connects.
-    pub async fn bind_pinned(secret: [u8; 32], relay: &str) -> Result<Self, MeshError> {
-        let url = RelayUrl::from_str(relay).map_err(|error| MeshError::Bind(error.to_string()))?;
-        let builder = Endpoint::builder(presets::N0)
-            .relay_mode(RelayMode::Custom(RelayMap::from_iter([url.clone()])));
-        let endpoint = Self::open(secret, builder).await?;
-        Ok(Self {
-            endpoint,
-            pinned: Some(url),
-        })
+    /// Pins phone control to relays you run instead of n0's (`SOVRA_REMOTE_RELAY`). Every
+    /// pairing code names the first at once: it is known before it connects, so there is no
+    /// startup wait. Phones follow the code and need no setting.
+    pub async fn bind_pinned(
+        secret: [u8; 32],
+        relays: &[impl AsRef<str>],
+    ) -> Result<Self, MeshError> {
+        let relays = relays
+            .iter()
+            .map(|relay| RelayUrl::from_str(relay.as_ref()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| MeshError::Bind(error.to_string()))?;
+        if relays.is_empty() {
+            return Err(MeshError::Bind("no relay to pin phone control to".into()));
+        }
+        Self::on_relays(secret, relays).await
+    }
+
+    /// One endpoint per relay. Each has exactly one relay in its map, so no two endpoints
+    /// share one: a relay keeps a single connection per key and would make two of them take
+    /// turns replacing each other.
+    async fn on_relays(secret: [u8; 32], relays: Vec<RelayUrl>) -> Result<Self, MeshError> {
+        let mut endpoints = Vec::with_capacity(relays.len());
+        for (index, relay) in relays.iter().enumerate() {
+            let mut builder = Endpoint::builder(presets::N0)
+                .relay_mode(RelayMode::Custom(RelayMap::from_iter([relay.clone()])));
+            if index > 0 {
+                // One address record per key, not one per relay. Each endpoint keeps its own
+                // router port mapping: whichever carries the phone's connection punches the
+                // direct path, and a mapped port lets the phone reach it from behind any NAT.
+                builder = builder.clear_address_lookup();
+            }
+            endpoints.push(Self::open(secret, builder).await?);
+        }
+        Ok(Self { endpoints, relays })
     }
 
     async fn open(secret: [u8; 32], builder: endpoint::Builder) -> Result<Endpoint, MeshError> {
@@ -80,6 +118,46 @@ impl RemoteMesh {
             .bind()
             .await
             .map_err(|error| MeshError::Bind(error.to_string()))
+    }
+
+    fn primary(&self) -> &Endpoint {
+        self.endpoints
+            .first()
+            .expect("a remote mesh always binds at least one endpoint")
+    }
+
+    /// Resolves once any endpoint is connected to its relay.
+    async fn any_online(&self) {
+        let mut online = n0_future::FuturesUnorderedBounded::from_iter(
+            self.endpoints.iter().map(Endpoint::online),
+        );
+        online.next().await;
+    }
+
+    /// The first relay this computer is connected to right now, in endpoint order.
+    fn connected_relay(&self) -> Option<RelayUrl> {
+        self.endpoints.iter().find_map(|endpoint| {
+            endpoint
+                .home_relay_status()
+                .get()
+                .into_iter()
+                .find(endpoint::RelayStatus::is_connected)
+                .map(|status| status.url().clone())
+        })
+    }
+
+    /// The pairing-code hints plus every relay this mesh is on: the computer being dialled
+    /// may sit on any of them, and a phone's network may allow only some.
+    fn target(&self, address: &PeerAddress) -> Result<EndpointAddr, TransportError> {
+        let target = Mesh::target(address)?;
+        let mut addrs: Vec<TransportAddr> = target.addrs.iter().cloned().collect();
+        for relay in &self.relays {
+            let relay = TransportAddr::Relay(relay.clone());
+            if !addrs.contains(&relay) {
+                addrs.push(relay);
+            }
+        }
+        Ok(EndpointAddr::from_parts(target.id, addrs))
     }
 }
 
@@ -129,17 +207,26 @@ fn connection(
 #[async_trait::async_trait]
 impl RemoteEndpoint for RemoteMesh {
     fn address(&self) -> PeerAddress {
-        let mut address = peer_address(&self.endpoint);
-        if let Some(pinned) = &self.pinned {
-            address.relay = Some(pinned.to_string());
-        }
+        let mut address = peer_address(self.primary());
+        // Name a relay this computer is on; before any connects, the first configured one.
+        // Phones dial every public relay anyway, so the name only needs to be a real one.
+        address.relay = self
+            .connected_relay()
+            .or_else(|| self.relays.first().cloned())
+            .map(|relay| relay.to_string());
         address
     }
 
+    /// The next phone arriving at any endpoint. Dropping the other endpoints' pending
+    /// accepts loses nothing: an incoming handshake is only taken once it is returned.
     async fn accept(&self) -> Result<Box<dyn RemoteHandshake>, TransportError> {
-        self.endpoint
-            .accept()
+        let mut accepts = n0_future::FuturesUnorderedBounded::from_iter(
+            self.endpoints.iter().map(Endpoint::accept),
+        );
+        accepts
+            .next()
             .await
+            .flatten()
             .map(|incoming| Box::new(Handshake(incoming)) as Box<dyn RemoteHandshake>)
             .ok_or(TransportError::Closed)
     }
@@ -149,15 +236,15 @@ impl RemoteEndpoint for RemoteMesh {
         address: &PeerAddress,
     ) -> Result<Arc<dyn RemoteConnection>, TransportError> {
         let established = self
-            .endpoint
-            .connect(Mesh::target(address)?, REMOTE_ALPN)
+            .primary()
+            .connect(self.target(address)?, REMOTE_ALPN)
             .await
             .map_err(unreachable)?;
         connection(established)
     }
 
     async fn close(&self) {
-        self.endpoint.close().await;
+        n0_future::join_all(self.endpoints.iter().map(Endpoint::close)).await;
     }
 }
 

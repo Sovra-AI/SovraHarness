@@ -18,7 +18,7 @@ and Models. Environment changes require restarting the app.
 | `SOVRA_MEMORY_EXTRACTION_SLOTS` | Background memory-extraction capacity; parsed at startup. See [memory limits](memory-capture-and-recall.md#limits-in-force). |
 | `SOVRA_GROUP_REACH=local` | Direct group networking without Internet discovery/relays. Other values select Internet reach. |
 | `SOVRA_REMOTE_REACH=local` | Direct phone-control networking without Internet discovery/relays. Other values select Internet reach. This does not enable phone control. |
-| `SOVRA_REMOTE_RELAY=https://…` | Pins phone control to one relay, such as Sovra's own ([packaging/relay](../packaging/relay/README.md)). Every pairing code then names it. Unset: n0's public relays. Ignored with `SOVRA_REMOTE_REACH=local`. |
+| `SOVRA_REMOTE_RELAY=https://…[,https://…]` | Relays you run for phone control, one endpoint each ([packaging/relay](../packaging/relay/README.md)); the pairing code names the first. Unset: an endpoint on every one of n0's public relays, nothing to host. Ignored with `SOVRA_REMOTE_REACH=local`. |
 | `RUST_LOG` | Tracing filter for app logs. |
 | `RUST_BACKTRACE` | Rust backtraces; the dev launcher defaults it to `1` if unset. |
 | `SOVRA_TARGET_BUDGET_GIB` | Advisory build-cache budget for the dev launcher, default 30 GiB. |
