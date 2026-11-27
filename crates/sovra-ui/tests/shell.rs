@@ -745,6 +745,20 @@ fn chat_history_rail_and_schedules_placeholder_work_end_to_end(cx: &mut TestAppC
         assert!(window.find("chat-history-scheduled-placeholder").visible());
 
         // Click "Open Schedules" CTA from the Scheduled history placeholder -> navigates to Schedules tab.
+        // The placeholder shares the scrollable history list with conversation rows.
+        for _ in 0..20 {
+            let list = window.find("chat-history-list").bounds();
+            let button = window.find("chat-scheduled-open-schedules-btn").bounds();
+            if button.top() >= list.top() && button.bottom() <= list.bottom() {
+                break;
+            }
+            window.scroll(
+                "chat-history-list",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-40.))),
+                cx,
+            );
+            window.render_frame(cx);
+        }
         window.click("chat-scheduled-open-schedules-btn", cx);
         window.render_frame(cx);
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Schedules);
@@ -1437,10 +1451,37 @@ fn file_setup_flow(
             [] as [sovra_core::ChatMessage; 0]
         );
         window.click("attachment-choose-model", cx);
+        // The first layout measures the newly opened model pane's width class.
+        window.render_frame(cx);
         window.render_frame(cx);
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Models);
+        for _ in 0..30 {
+            let choose = window.find(("model-use-row", 0usize)).bounds();
+            let page = window.find("sovra-models-view").bounds();
+            if choose.top() >= page.top() && choose.bottom() <= page.bottom() {
+                break;
+            }
+            window.scroll(
+                "sovra-models-view",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-40.))),
+                cx,
+            );
+            window.render_frame(cx);
+        }
         let choose = window.find(("model-use-row", 0usize)).bounds();
-        assert!(choose.top() >= px(0.) && choose.bottom() <= dimensions.height);
+        let page = window.find("sovra-models-view").bounds();
+        assert_ne!(
+            window.find(("model-use-row", 0usize)).disabled(),
+            Some(true)
+        );
+        assert!(
+            choose.top() >= page.top() && choose.bottom() <= page.bottom(),
+            "{choose:?}; {page:?}"
+        );
+        assert!(
+            choose.left() >= px(0.) && choose.right() <= dimensions.width,
+            "{choose:?}"
+        );
         window.click(("model-use-row", 0usize), cx);
     })
     .expect("file setup test fixture succeeds");

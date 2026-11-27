@@ -1,6 +1,10 @@
 # Building and releasing installers
 
-Sovra uses Velopack 1.2.161 for native installers and update feeds. The app handles
+Sovra uses the Velopack 1.2.161 packaging CLI for native installers and update
+feeds. The Rust SDK is pinned to published prerelease **1.3.39-g8d2844f**, whose
+archive dependency includes security fixes absent from SDK 1.2.161. The CLI
+version below is separate from that SDK pin. Before publishing installers,
+verify the SDK/CLI combination on each release platform. The app handles
 Velopack install hooks at startup, but does not yet check for or apply updates
 through an in-app update flow.
 

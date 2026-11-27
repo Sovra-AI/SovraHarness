@@ -28,6 +28,7 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 | Use Gmail drafts, Calendar, Drive, Contacts, or Tasks | [Google](google.md) |
 | Work with repositories and issues | [GitHub](github.md) |
 | Add external tools | [MCP servers](connected-services.md) |
+| Set up or check a Raspberry Pi | [Raspberry Pi plugins](raspberry-pi.md) |
 | Allow local commands | [Terminal](terminal.md) |
 
 ## Develop and test

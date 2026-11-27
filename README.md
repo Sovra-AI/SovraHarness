@@ -66,8 +66,21 @@ Start with the [Training guide](docs/training.md), or read the
   details, and explore their sources and connections.
 - **Save your work:** organize versioned documents, code, and other artifacts
   into folders and favorites. Preview saved websites in your browser.
+- **Build a page or a small program:** say what you want in everyday words.
+  Sovra shows the source as it is written and saves it. A simple website is
+  one page with its styles and script inside the file. A framework site is one
+  project with its source and a build script. Other work is saved as source.
+  If nothing was written, Sovra says so and does not claim a save. Asking what
+  code means stays a normal answer. `/coding` still works and is not required.
 - **Connect services:** use Google, GitHub, WhatsApp, Telegram, and MCP tools.
   Connection setup and permissions depend on the service.
+- **Use your Raspberry Pi:** choose from 39 board profiles, pick a nearby computer
+  with **Find my Pi**, enter its account and password once, then **Connect and chat**.
+  Sovra remembers the confirmed Pi identity and sign-in on this computer.
+  Expand **GPIO pins** in the Pi's chat, or choose **Build a project** to write,
+  save and automatically deploy a project to that Pi. Setup lessons and connection
+  settings stay under **Details**. See [Raspberry Pi plugins](docs/raspberry-pi.md)
+  for SSH/MicroPython prerequisites and supported project types.
 - **Schedule tasks:** run repeating prompts, confirm timed messages, or send a
   scheduled search note to a WhatsApp group.
 - **Share with a group:** share selected knowledge, artifacts, helpers, and

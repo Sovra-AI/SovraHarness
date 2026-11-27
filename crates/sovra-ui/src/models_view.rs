@@ -57,6 +57,12 @@ pub(crate) type Selector = SelectState<SearchableVec<Choice>>;
 /// "Show" picker value for every model type at once.
 const ALL_KINDS: &str = "all";
 
+pub(crate) struct GoToPiChat {
+    pub(crate) service_id: String,
+    pub(crate) setup: sovra_core::raspberry_pi::PiSetup,
+}
+impl gpui_kit::EventEmitter<GoToPiChat> for ModelsView {}
+
 pub(crate) struct GoToChat;
 impl gpui_kit::EventEmitter<GoToChat> for ModelsView {}
 
@@ -1392,8 +1398,6 @@ impl ModelsView {
         let t = design::tokens(cx);
         let mut content = v_flex()
             .flex_1()
-            .h_full()
-            .min_h_0()
             .min_w_0()
             .gap(t.space.small)
             .child(self.filters(cx));
@@ -1549,6 +1553,9 @@ impl ModelsView {
             .size_full()
             .min_w_0()
             .min_h_0()
+            // Keep the filters and at least one catalogue row reachable when
+            // the header consumes a short window or enlarged interface.
+            .overflow_y_scroll()
             .p(if narrow {
                 t.space.small
             } else {
@@ -1626,7 +1633,9 @@ impl ModelsView {
         }
         let mut body = h_flex()
             .flex_1()
-            .min_h_0()
+            .flex_shrink_0()
+            .items_stretch()
+            .min_h(t.layout.catalog_min_height)
             .min_w_0()
             .gap(t.space.medium)
             .child(self.catalog(cx));

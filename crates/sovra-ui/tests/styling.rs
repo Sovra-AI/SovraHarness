@@ -26,6 +26,10 @@ mod memory_graph;
 mod memory_sources;
 #[path = "styling/messaging.rs"]
 mod messaging;
+#[path = "styling/model_catalog.rs"]
+mod model_catalog;
+#[path = "styling/raspberry_pi.rs"]
+mod raspberry_pi;
 #[path = "styling/remote_control.rs"]
 mod remote_control;
 #[path = "styling/research_board.rs"]
@@ -301,7 +305,7 @@ fn workspace_pages_and_actions_fit_compact_windows(cx: &mut TestAppContext) {
     });
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("nav-schedules", cx);
+        click_nav(window, cx, "nav-schedules");
         window.render_frame(cx);
         window.click("schedule-create-toggle-btn", cx);
         window.render_frame(cx);

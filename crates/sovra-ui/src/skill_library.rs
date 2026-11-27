@@ -1163,7 +1163,6 @@ fn card(
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let name = skill.name.clone();
-    let run_name = name.clone();
     let toggle_name = name.clone();
     let delete_name = name.clone();
     let confirm_name = name.clone();
@@ -1173,7 +1172,7 @@ fn card(
     let kind = skill.kind.clone();
     let copy = skill.friendly_card_copy();
     let sample_draft = copy.sample_draft.clone();
-    let use_draft = format!("/{run_name} ");
+    let use_draft = skill.composer_draft();
     let show_example = sample_draft != use_draft;
     let mut visible = format!(
         "{}\n{}\n{}",

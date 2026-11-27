@@ -223,6 +223,8 @@ fn render_collapsed_sidebar(
                         cx,
                     )
                     .selected(is_active)
+                    // The open page, for phones and screen readers.
+                    .toggled(is_active)
                     .child(
                         div()
                             .id(("nav-icon", tab as usize))
@@ -429,6 +431,8 @@ fn render_nav_item(
         .small()
         .min_h(t.layout.navigation_height)
         .selected(is_active)
+        // The open page, for phones and screen readers.
+        .toggled(is_active)
         .w_full()
         .px(t.space.small)
         .items_center()

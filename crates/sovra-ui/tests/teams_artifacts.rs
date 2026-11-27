@@ -1,8 +1,8 @@
 //! Team and Artifacts, end to end through the shell with a scripted runtime.
 
 use gpui_kit::component::{Root, Theme, ThemeMode};
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle, px, size};
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{AppContext as _, Entity, Role, TestAppContext, WindowHandle, px, size};
 use sovra_core::artifacts::{
     Artifact, ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactKind, ArtifactSource,
 };
@@ -159,6 +159,28 @@ fn team_page_fits_every_window_and_text_size_and_asks_the_team(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn phones_and_screen_readers_can_tell_whose_card_and_which_page(cx: &mut TestAppContext) {
+    let (window, shell, _commands, _events) = open(cx, 1280., 820.);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Team, cx));
+        window.render_frame(cx);
+        let name = window.find_by_label("Morgan");
+        assert_eq!(
+            name.role(),
+            Some(Role::Heading),
+            "each card is named by its teammate"
+        );
+        assert_eq!(
+            window.find("nav-team").checked(),
+            Some(true),
+            "the open page is marked"
+        );
+        assert_eq!(window.find("nav-chat").checked(), Some(false));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn team_members_can_be_switched_off_and_edited(cx: &mut TestAppContext) {
     let (window, shell, commands, _events) = open(cx, 1280., 820.);
     cx.update_window(window.into(), |_, window, cx| {
@@ -301,6 +323,20 @@ fn mentions_route_to_the_team_and_agui_events_show_each_member(cx: &mut TestAppC
             .iter()
             .position(|m| m.id == "r-team")
             .expect("team card message");
+        // Chat follows the final reply; scroll back to inspect the earlier team card.
+        for _ in 0..20 {
+            let status = window.find(("team-activity-status", card * 10));
+            let pane = window.find("chat-scroll-area").bounds();
+            if status.visible() && status.bounds().top() >= pane.top() {
+                break;
+            }
+            window.scroll(
+                "chat-scroll-area",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(40.))),
+                cx,
+            );
+            window.render_frame(cx);
+        }
         let status = window.find(("team-activity-status", card * 10));
         assert!(status.visible(), "{status:?}");
         assert!(window.find("chat-composer-input").visible());

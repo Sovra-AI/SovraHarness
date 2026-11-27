@@ -16,8 +16,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    WeakEntity, Window, div,
+    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, WeakEntity, Window, div,
 };
 use sovra_core::Command;
 use sovra_core::teams::{TeamCommand, TeamMember, helper_templates, member_id_for};
@@ -482,6 +482,11 @@ fn card_shell(
 
 fn member_identity(member: &TeamMember, cx: &Context<TeamView>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
+    let role = if member.conductor {
+        format!("{} · leads the team", member.role)
+    } else {
+        member.role.clone()
+    };
     h_flex()
         .w_full()
         .min_w_0()
@@ -495,21 +500,32 @@ fn member_identity(member: &TeamMember, cx: &Context<TeamView>) -> impl IntoElem
         .child(
             v_flex()
                 .min_w_0()
+                // Named for phones and screen readers, so each card says whose it is.
                 .child(
                     div()
+                        .id(SharedString::from(format!(
+                            "team-member-name-{}",
+                            member.id
+                        )))
+                        .test_support()
+                        .role(Role::Heading)
+                        .aria_label(member.name.clone())
                         .sovra_text(TextRole::SectionTitle, cx)
                         .text_ellipsis()
                         .child(member.name.clone()),
                 )
                 .child(
                     div()
+                        .id(SharedString::from(format!(
+                            "team-member-role-{}",
+                            member.id
+                        )))
+                        .test_support()
+                        .role(Role::Label)
+                        .aria_label(role.clone())
                         .sovra_text(TextRole::Caption, cx)
                         .text_color(t.text_secondary)
-                        .child(if member.conductor {
-                            format!("{} · leads the team", member.role)
-                        } else {
-                            member.role.clone()
-                        }),
+                        .child(role),
                 ),
         )
 }

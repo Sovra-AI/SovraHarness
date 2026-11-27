@@ -434,8 +434,10 @@ async fn the_first_embedding_pins_the_model_for_writes_and_queries() {
 }
 
 /// Embedded engines release their file handles asynchronously when the client drops.
+/// A busy full-suite run can take longer than a quiet one; the wait still returns
+/// as soon as the directory opens.
 async fn reopen(config: StoreConfig) -> SurrealStore {
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
         loop {
             match SurrealStore::open(config.clone()).await {
                 Ok(store) => return store,

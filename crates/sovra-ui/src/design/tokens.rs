@@ -114,6 +114,8 @@ pub struct LayoutTokens {
     /// Borders and dividers stay one logical pixel at every interface scale.
     pub hairline: Pixels,
     pub catalog_row_height: Rems,
+    /// Room for the catalogue's two filter rows and one selectable model.
+    pub catalog_min_height: Rems,
     pub detail_width: Rems,
     pub filter_width: Rems,
     /// Forms and settings; prose uses the narrower `chat.column_width`.
@@ -346,6 +348,7 @@ pub fn tokens(cx: &App) -> SovraTokens {
         layout: LayoutTokens {
             hairline: px(1.),
             catalog_row_height: rem(116.),
+            catalog_min_height: rem(264.),
             detail_width: rem(360.),
             filter_width: rem(160.),
             reading_width: rem(768.),
