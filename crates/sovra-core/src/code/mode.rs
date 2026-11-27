@@ -1,0 +1,112 @@
+//! How much a Code session may do without asking.
+
+use serde::{Deserialize, Serialize};
+
+/// A Code session's baseline for permission checks. Rules refine it, and deny rules
+/// apply in every mode. Ordered as the mode menu and the cycle shortcut show them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum PermissionMode {
+    /// Asks before every edit and every command that isn't read-only.
+    #[default]
+    Manual,
+    /// Applies edits inside the project without asking; changing commands still ask.
+    AcceptEdits,
+    /// Explores and proposes a plan. Edits are refused until the plan is approved.
+    Plan,
+    /// Edits and runs sandboxed commands without asking; risky or unsandboxed work asks.
+    Auto,
+    /// Never asks except for ask and deny rules. Only offered while the sandbox is active.
+    Bypass,
+}
+
+impl PermissionMode {
+    pub const ALL: [Self; 5] = [
+        Self::Manual,
+        Self::AcceptEdits,
+        Self::Plan,
+        Self::Auto,
+        Self::Bypass,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Manual => "Manual",
+            Self::AcceptEdits => "Accept edits",
+            Self::Plan => "Plan",
+            Self::Auto => "Auto",
+            Self::Bypass => "Bypass permissions",
+        }
+    }
+
+    /// Whether the mode may be chosen. Bypass without a sandbox would let commands
+    /// touch the whole computer unasked.
+    pub fn available(self, sandboxed: bool) -> bool {
+        self != Self::Bypass || sandboxed
+    }
+
+    /// The mode a saved session actually runs in. A session saved in Bypass reopens
+    /// in Manual when the sandbox is no longer active.
+    #[must_use]
+    pub fn effective(self, sandboxed: bool) -> Self {
+        if self.available(sandboxed) {
+            self
+        } else {
+            Self::Manual
+        }
+    }
+
+    /// The next mode for the cycle shortcut, skipping modes that aren't available.
+    #[must_use]
+    pub fn next(self, sandboxed: bool) -> Self {
+        let start = Self::ALL.iter().position(|mode| *mode == self).unwrap_or(0);
+        (1..=Self::ALL.len())
+            .map(|step| Self::ALL[(start + step) % Self::ALL.len()])
+            .find(|mode| mode.available(sandboxed))
+            .unwrap_or(Self::Manual)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PermissionMode;
+
+    #[test]
+    fn bypass_is_only_available_with_a_sandbox() {
+        assert!(!PermissionMode::Bypass.available(false));
+        assert!(PermissionMode::Bypass.available(true));
+        for mode in [
+            PermissionMode::Manual,
+            PermissionMode::AcceptEdits,
+            PermissionMode::Plan,
+            PermissionMode::Auto,
+        ] {
+            assert!(mode.available(false), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn next_cycles_and_skips_bypass_without_a_sandbox() {
+        assert_eq!(PermissionMode::Manual.next(false), PermissionMode::AcceptEdits);
+        assert_eq!(PermissionMode::AcceptEdits.next(false), PermissionMode::Plan);
+        assert_eq!(PermissionMode::Plan.next(false), PermissionMode::Auto);
+        assert_eq!(PermissionMode::Auto.next(false), PermissionMode::Manual);
+        assert_eq!(PermissionMode::Auto.next(true), PermissionMode::Bypass);
+        assert_eq!(PermissionMode::Bypass.next(true), PermissionMode::Manual);
+    }
+
+    #[test]
+    fn a_saved_bypass_session_reopens_in_manual_without_a_sandbox() {
+        assert_eq!(PermissionMode::Bypass.effective(false), PermissionMode::Manual);
+        assert_eq!(PermissionMode::Bypass.effective(true), PermissionMode::Bypass);
+        assert_eq!(PermissionMode::Plan.effective(false), PermissionMode::Plan);
+    }
+
+    #[test]
+    fn labels_match_the_mode_menu() {
+        let labels: Vec<_> = PermissionMode::ALL.iter().map(|mode| mode.label()).collect();
+        assert_eq!(
+            labels,
+            ["Manual", "Accept edits", "Plan", "Auto", "Bypass permissions"]
+        );
+    }
+}

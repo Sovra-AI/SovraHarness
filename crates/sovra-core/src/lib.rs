@@ -10,6 +10,7 @@ pub mod auth;
 mod capabilities;
 pub mod chat_history;
 mod citations;
+pub mod code;
 pub mod coding;
 pub mod communications;
 pub mod connection_catalogue;
