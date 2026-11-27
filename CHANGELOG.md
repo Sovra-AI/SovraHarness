@@ -20,7 +20,9 @@ package version.
   without touching the disk. Ordered allow/ask/deny rules for file reads and edits,
   commands, connected tools and network hosts; deny rules apply in every mode and
   anything outside the project asks. Checkpoints record each file's state before the
-  helper first changes it in a turn, so rewind can restore it.
+  helper first changes it in a turn, so rewind can restore it. Code sessions list, open,
+  change mode and archive; a session saved in Bypass reopens in Manual when the sandbox
+  isn't active.
 
 - **First-time Pi sign-in inside Sovra.** Enter the Pi account and password in a
   private field, confirm its connection identity, and let Sovra verify the model
