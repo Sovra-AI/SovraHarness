@@ -3,6 +3,8 @@
 //! and the UI renders. Unlike the rest of Sovra, the Code tab is for developers, so its
 //! copy may use developer terms (diff, commit, worktree, sandbox).
 
+mod glob;
 mod mode;
 
+pub use glob::PathPattern;
 pub use mode::PermissionMode;

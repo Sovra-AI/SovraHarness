@@ -15,7 +15,7 @@ package version.
 ## [Unreleased]
 
 - **Code tab (in progress).** Developer permission modes (Manual, Accept edits, Plan,
-  Auto, Bypass permissions; Bypass only while sandboxed).
+  Auto, Bypass permissions; Bypass only while sandboxed). Path rules use project-relative globs (`*`, `?`, `**`).
 - **First-time Pi sign-in inside Sovra.** Enter the Pi account and password in a
   private field, confirm its connection identity, and let Sovra verify the model
   before remembering access. Later connections, health checks and project delivery
