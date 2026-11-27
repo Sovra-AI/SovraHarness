@@ -8,6 +8,7 @@ mod admission;
 mod artifacts;
 mod capabilities;
 mod code_activity;
+mod code_session;
 mod communications;
 pub mod decision_client;
 mod deep_research;
@@ -36,6 +37,7 @@ mod work_log;
 mod working_context;
 
 pub use artifacts::ArtifactSaver;
+pub use code_session::{CODE_MAX_STEPS, CodeDelta, CodeHelper, CodeTurn};
 pub use deep_research::{DeepResearchTurn, new_research_run_id};
 pub use github::GitHubTools;
 pub use google::GoogleTools;

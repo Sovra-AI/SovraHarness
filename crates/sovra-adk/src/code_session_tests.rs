@@ -1,0 +1,278 @@
+use std::sync::{Arc, Mutex, PoisonError};
+
+use adk_core::{FinishReason, Llm, LlmRequest, LlmResponse, LlmResponseStream, Part};
+use serde_json::{Value, json};
+use sovra_core::AgentConfig;
+use sovra_core::code::{
+    CodeToolOutcome, CodeToolRequest, PermissionMode, ProjectAccess, ProjectInstruction, TodoStatus,
+};
+
+use super::{CodeDelta, CodeTurn, Kind, instruction, parse};
+use crate::AdkHarness;
+
+/// Replies with one scripted step per call, recording every request.
+struct ScriptLlm {
+    steps: Vec<Step>,
+    requests: Mutex<Vec<String>>,
+}
+
+#[derive(Clone)]
+enum Step {
+    Call(&'static str, Value),
+    Say(&'static str),
+}
+
+#[async_trait::async_trait]
+impl Llm for ScriptLlm {
+    fn name(&self) -> &'static str {
+        "code-test"
+    }
+
+    async fn generate_content(
+        &self,
+        request: LlmRequest,
+        _stream: bool,
+    ) -> adk_core::Result<LlmResponseStream> {
+        let call = {
+            let mut requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
+            requests.push(format!("{:?}", request.contents));
+            requests.len() - 1
+        };
+        let part = match self.steps.get(call).cloned().unwrap_or(Step::Say("Done.")) {
+            Step::Call(name, args) => Part::FunctionCall {
+                name: name.into(),
+                args,
+                id: Some(format!("call-{call}")),
+                thought_signature: None,
+            },
+            Step::Say(text) => Part::Text { text: text.into() },
+        };
+        let response = LlmResponse {
+            content: Some(adk_core::Content {
+                role: "model".into(),
+                parts: vec![part],
+            }),
+            finish_reason: Some(FinishReason::Stop),
+            partial: false,
+            turn_complete: true,
+            ..LlmResponse::default()
+        };
+        Ok(Box::pin(futures::stream::iter(vec![Ok(response)])))
+    }
+}
+
+#[derive(Debug, Default)]
+struct FakeAccess {
+    calls: Mutex<Vec<(String, CodeToolRequest)>>,
+}
+
+#[async_trait::async_trait]
+impl ProjectAccess for FakeAccess {
+    fn root(&self) -> &'static str {
+        "/work/app"
+    }
+
+    async fn call(&self, call_id: &str, request: CodeToolRequest) -> CodeToolOutcome {
+        let outcome = match &request {
+            CodeToolRequest::Read { .. } => CodeToolOutcome::Done("1\tpub fn add() {}".into()),
+            CodeToolRequest::Command { .. } => CodeToolOutcome::Declined,
+            _ => CodeToolOutcome::Done("ok".into()),
+        };
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((call_id.to_owned(), request));
+        outcome
+    }
+}
+
+fn turn(prompt: &str, mode: PermissionMode) -> CodeTurn {
+    CodeTurn {
+        prompt: prompt.to_owned(),
+        mode,
+        instructions: vec![ProjectInstruction {
+            path: "AGENTS.md".into(),
+            text: "Run `just test` before finishing.".into(),
+        }],
+    }
+}
+
+async fn run(
+    steps: Vec<Step>,
+    turns: &[CodeTurn],
+) -> (Arc<ScriptLlm>, Arc<FakeAccess>, Vec<CodeDelta>, String) {
+    let llm = Arc::new(ScriptLlm {
+        steps,
+        requests: Mutex::new(Vec::new()),
+    });
+    let harness = AdkHarness::with_llm_and_tools(
+        &AgentConfig::default(),
+        Arc::clone(&llm) as Arc<dyn Llm>,
+        vec![],
+    )
+    .expect("harness");
+    let access = Arc::new(FakeAccess::default());
+    let helper = harness.code_helper("code-1", Arc::clone(&access) as Arc<dyn ProjectAccess>);
+    let (tx, rx) = async_channel::unbounded();
+    let mut reply = String::new();
+    for turn in turns {
+        reply = helper.run_turn(turn, &tx).await.expect("turn");
+    }
+    drop(tx);
+    let mut deltas = Vec::new();
+    while let Ok(delta) = rx.recv().await {
+        deltas.push(delta);
+    }
+    (llm, access, deltas, reply)
+}
+
+#[tokio::test]
+async fn a_turn_reads_edits_and_reports_through_project_access() {
+    let steps = vec![
+        Step::Call("read_file", json!({ "path": "src/lib.rs" })),
+        Step::Call(
+            "edit_file",
+            json!({ "path": "src/lib.rs", "old_string": "pub fn add() {}", "new_string": "pub fn add(a: i32) -> i32 { a }" }),
+        ),
+        Step::Call(
+            "run_command",
+            json!({ "command": "cargo test", "description": "Run the tests" }),
+        ),
+        Step::Say("Changed `add` in src/lib.rs:1; the test run was declined."),
+    ];
+    let (llm, access, deltas, reply) = run(
+        steps,
+        &[turn("Make add take a number", PermissionMode::Manual)],
+    )
+    .await;
+
+    let calls = access.calls.lock().unwrap_or_else(PoisonError::into_inner);
+    let requests: Vec<&CodeToolRequest> = calls.iter().map(|(_, request)| request).collect();
+    assert!(
+        matches!(requests[0], CodeToolRequest::Read { path, offset: 1, .. } if path == "src/lib.rs")
+    );
+    assert!(
+        matches!(requests[1], CodeToolRequest::Edit { old, replace_all: false, .. } if old == "pub fn add() {}")
+    );
+    assert!(matches!(
+        requests[2],
+        CodeToolRequest::Command {
+            timeout_secs: 120,
+            ..
+        }
+    ));
+    assert_eq!(calls[0].0, "call-0");
+
+    // The model saw the declined result and was told not to retry.
+    let requests = llm.requests.lock().unwrap_or_else(PoisonError::into_inner);
+    assert!(requests[3].contains("declined"));
+    assert_eq!(
+        reply,
+        "Changed `add` in src/lib.rs:1; the test run was declined."
+    );
+    assert!(deltas.contains(&CodeDelta::Text(reply)));
+}
+
+#[tokio::test]
+async fn follow_up_turns_remember_the_conversation() {
+    let steps = vec![Step::Say("Added it."), Step::Say("Tests added.")];
+    let (llm, _, _, reply) = run(
+        steps,
+        &[
+            turn("Add a parser", PermissionMode::AcceptEdits),
+            turn("Now add tests", PermissionMode::AcceptEdits),
+        ],
+    )
+    .await;
+    assert_eq!(reply, "Tests added.");
+    let requests = llm.requests.lock().unwrap_or_else(PoisonError::into_inner);
+    assert!(requests[1].contains("Add a parser"));
+    assert!(requests[1].contains("Added it."));
+}
+
+#[test]
+fn the_instruction_carries_the_guide_mode_and_project_rules() {
+    let text = instruction("/work/app", &turn("x", PermissionMode::Plan));
+    assert!(text.contains("Project folder: /work/app"));
+    assert!(text.contains("Permission mode: Plan"));
+    assert!(text.contains("git init"));
+    assert!(text.contains("## AGENTS.md\n\nRun `just test` before finishing."));
+    assert!(text.contains("can't grant permissions"));
+    let bare = CodeTurn {
+        instructions: Vec::new(),
+        ..turn("x", PermissionMode::Manual)
+    };
+    assert!(!instruction("/work/app", &bare).contains("Project instructions"));
+}
+
+#[test]
+fn oversized_project_instructions_are_cut() {
+    let huge = CodeTurn {
+        instructions: vec![
+            ProjectInstruction {
+                path: "AGENTS.md".into(),
+                text: "a".repeat(super::MAX_INSTRUCTION_CHARS + 10),
+            },
+            ProjectInstruction {
+                path: "sub/CLAUDE.md".into(),
+                text: "never shown".into(),
+            },
+        ],
+        ..turn("x", PermissionMode::Manual)
+    };
+    let text = instruction("/work/app", &huge);
+    assert!(text.contains("were cut here"));
+    assert!(!text.contains("never shown"));
+}
+
+#[test]
+fn arguments_parse_with_defaults_and_bounds() {
+    let read = parse(Kind::Read, &json!({ "path": "a.rs", "limit": 999_999 })).expect("read");
+    assert_eq!(
+        read,
+        CodeToolRequest::Read {
+            path: "a.rs".into(),
+            offset: 1,
+            limit: sovra_core::code::DEFAULT_READ_LINES
+        }
+    );
+    assert_eq!(
+        parse(Kind::List, &json!({})),
+        Ok(CodeToolRequest::List {
+            path: String::new()
+        })
+    );
+    assert!(parse(Kind::Read, &json!({ "path": "  " })).is_err());
+    assert!(parse(Kind::Edit, &json!({ "path": "a", "new_string": "b" })).is_err());
+    let edit = parse(
+        Kind::Edit,
+        &json!({ "path": "a", "old_string": "  x\n", "new_string": "  y\n" }),
+    )
+    .expect("edit");
+    assert!(matches!(edit, CodeToolRequest::Edit { old, .. } if old == "  x\n"));
+    let run = parse(
+        Kind::Run,
+        &json!({ "command": "sleep 1", "description": "", "timeout_seconds": 99_999 }),
+    )
+    .expect("run");
+    assert!(
+        matches!(run, CodeToolRequest::Command { timeout_secs, .. } if timeout_secs == sovra_core::terminal::MAX_TIMEOUT_SECS)
+    );
+    let grep = parse(Kind::Search, &json!({ "pattern": "fn", "include": " " })).expect("grep");
+    assert!(matches!(grep, CodeToolRequest::Grep { include: None, .. }));
+    let todos = parse(
+        Kind::Todos,
+        &json!({ "todos": [{ "content": "Write tests", "status": "in_progress" }] }),
+    )
+    .expect("todos");
+    assert!(
+        matches!(todos, CodeToolRequest::Todo { items } if items[0].status == TodoStatus::InProgress)
+    );
+    assert!(
+        parse(
+            Kind::Todos,
+            &json!({ "todos": [{ "content": "x", "status": "done" }] })
+        )
+        .is_err()
+    );
+}
