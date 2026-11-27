@@ -8,6 +8,7 @@ mod detection;
 mod index;
 mod inspection;
 mod media_duration;
+mod project;
 mod property_list;
 mod text;
 mod vector;
@@ -28,6 +29,7 @@ use sovra_core::files::{
 const MAX_MEDIA_PARTS: usize = 12;
 pub use clustering::RaptorClusterer;
 pub use index::LocalFileIndex;
+pub use project::LocalProjectFiles;
 const MAX_DECODED_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone)]

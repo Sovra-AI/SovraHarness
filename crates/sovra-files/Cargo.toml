@@ -11,6 +11,9 @@ publish.workspace = true
 futures = { workspace = true }
 cap-std = { workspace = true }
 cap-fs-ext = { workspace = true }
+blake3 = { workspace = true }
+ignore = { workspace = true }
+regex = { workspace = true }
 fastcdc = { workspace = true }
 notify = { workspace = true }
 encoding_rs = { workspace = true }
@@ -39,6 +42,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sovra-core = { workspace = true }
 xberg = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

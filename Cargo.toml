@@ -76,6 +76,9 @@ futures = "0.3.32"
 rmcp = { version = "=3.9.0", default-features = false, features = ["server", "transport-io"] }
 cap-std = "4.0.3"
 cap-fs-ext = "4.0.3"
+# Code tab searches: gitignore-aware walks and regex search (ripgrep's own crates).
+ignore = "0.4.34"
+regex = "1.13.2"
 fastcdc = { version = "5.0.0", default-features = false }
 notify = "8.2.0"
 encoding_rs = "0.8.42"

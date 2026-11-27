@@ -9,6 +9,7 @@ mod mode;
 mod models;
 mod path;
 mod permissions;
+mod tools;
 
 pub use checkpoints::{Before, Checkpoint, CheckpointLog};
 pub use glob::PathPattern;
@@ -32,6 +33,20 @@ pub struct ProjectInstruction {
     pub path: String,
     pub text: String,
 }
+
+/// A project-owned instruction file, ordered from the git root to the session folder.
+/// Its content is context for the helper, never permission to bypass tool checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectInstruction {
+    pub path: String,
+    pub text: String,
+}
+pub use tools::{
+    CodeToolOutcome, CodeToolRequest, DEFAULT_READ_LINES, EditError, FolderEntry, Found, GrepMatch,
+    MAX_LINE_CHARS, MAX_RESULTS, MAX_TEXT_BYTES, MAX_TODOS, ProjectAccess, ProjectFileError,
+    ProjectFiles, TodoItem, TodoStatus, apply_edit, glob_patterns, number_lines, readable,
+    validate_todos,
+};
 
 /// One Code session as the session sidebar lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
