@@ -5,6 +5,8 @@
 
 mod glob;
 mod mode;
+mod path;
 
 pub use glob::PathPattern;
 pub use mode::PermissionMode;
+pub use path::{ProjectPath, resolve};
