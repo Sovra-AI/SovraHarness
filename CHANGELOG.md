@@ -24,6 +24,12 @@ package version.
   change mode and archive; a session saved in Bypass reopens in Manual when the sandbox
   isn't active.
 
+- **Code tab helper tools (in progress).** The rules behind the Code helper's tools:
+  read, list, find (globs such as `src/**/*.{ts,tsx}`), search, edit, write, run a
+  command and a todo list. Each request maps onto the permission check; searches hide
+  files that rules hide. Edits match exactly once, or once ignoring indentation, and
+  keep the file's line endings. Declined or refused calls tell the helper not to retry.
+
 - **First-time Pi sign-in inside Sovra.** Enter the Pi account and password in a
   private field, confirm its connection identity, and let Sovra verify the model
   before remembering access. Later connections, health checks and project delivery

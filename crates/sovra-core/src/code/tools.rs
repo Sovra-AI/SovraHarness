@@ -1,0 +1,459 @@
+//! The Code helper's tools as data: what it asks for, which permission check each
+//! request needs, and the pure rules for edits, globs, line numbering and the todo
+//! list. The runtime implements [`ProjectAccess`] (check, approval wait, IO) over a
+//! [`ProjectFiles`] adapter; the agent harness only translates model calls.
+
+use std::fmt;
+use std::fmt::Write as _;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::{Before, CheckContext, Decision, PathPattern, PermissionRule, ToolAction, resolve};
+use crate::code::ProjectPath;
+
+/// Lines a read returns when the helper doesn't say.
+pub const DEFAULT_READ_LINES: usize = 2_000;
+/// Longer lines are cut so one minified file can't fill the context.
+pub const MAX_LINE_CHARS: usize = 2_000;
+/// Files larger than this aren't read or edited as text.
+pub const MAX_TEXT_BYTES: u64 = 4 * 1024 * 1024;
+/// Most paths a list, glob or search returns.
+pub const MAX_RESULTS: usize = 200;
+/// Most items in the todo list.
+pub const MAX_TODOS: usize = 50;
+
+/// One request from the Code helper.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CodeToolRequest {
+    /// Lines `offset..offset + limit` (1-based) of a text file.
+    Read {
+        path: String,
+        offset: usize,
+        limit: usize,
+    },
+    /// The entries of one folder.
+    List { path: String },
+    /// Files matching a glob such as `src/**/*.{ts,tsx}`, ignoring what git ignores.
+    Glob { pattern: String },
+    /// Lines matching a regular expression under `path`, optionally only in files
+    /// matching `include`.
+    Grep {
+        pattern: String,
+        path: String,
+        include: Option<String>,
+    },
+    /// Replaces `old` with `new` in one file. `old` must match exactly once unless
+    /// `replace_all`.
+    Edit {
+        path: String,
+        old: String,
+        new: String,
+        replace_all: bool,
+    },
+    /// Creates or overwrites a whole file.
+    Write { path: String, content: String },
+    /// Runs one command in the project folder.
+    Command {
+        command: String,
+        description: String,
+        timeout_secs: u64,
+    },
+    /// Replaces the session's todo list.
+    Todo { items: Vec<TodoItem> },
+}
+
+impl CodeToolRequest {
+    /// The permission check this request needs, when it needs one. Searches check the
+    /// folder they start from; the adapter also hides each result a rule hides
+    /// (see [`readable`]).
+    pub fn action(&self, root: &str) -> Option<ToolAction> {
+        match self {
+            Self::Read { path, .. } | Self::List { path } | Self::Grep { path, .. } => {
+                Some(ToolAction::Read(resolve(root, path)))
+            }
+            Self::Glob { .. } => Some(ToolAction::Read(ProjectPath::Inside(String::new()))),
+            Self::Edit { path, .. } | Self::Write { path, .. } => {
+                Some(ToolAction::Edit(resolve(root, path)))
+            }
+            Self::Command { command, .. } => Some(ToolAction::Command {
+                command: command.clone(),
+            }),
+            Self::Todo { .. } => None,
+        }
+    }
+
+    /// A one-line label for the transcript and approval cards (`Edit src/lib.rs`).
+    pub fn summary(&self) -> String {
+        match self {
+            Self::Read { path, .. } => format!("Read {path}"),
+            Self::List { path } => format!("List {}", display_folder(path)),
+            Self::Glob { pattern } => format!("Find {pattern}"),
+            Self::Grep { pattern, path, .. } => {
+                format!("Search {} for {pattern}", display_folder(path))
+            }
+            Self::Edit { path, .. } => format!("Edit {path}"),
+            Self::Write { path, .. } => format!("Write {path}"),
+            Self::Command {
+                command,
+                description,
+                ..
+            } => {
+                if description.is_empty() {
+                    format!("Run {command}")
+                } else {
+                    format!("{description}: {command}")
+                }
+            }
+            Self::Todo { items } => format!("Update todos ({})", items.len()),
+        }
+    }
+}
+
+fn display_folder(path: &str) -> &str {
+    if path.is_empty() || path == "." {
+        "the project"
+    } else {
+        path
+    }
+}
+
+/// Whether a search may show `relative`: rules that hide a file from reads hide it
+/// from searches too, and a search never stops to ask about each file.
+pub fn readable(rules: &[PermissionRule], context: CheckContext, relative: &str) -> bool {
+    let action = ToolAction::Read(ProjectPath::Inside(relative.to_owned()));
+    super::decide(rules, &action, context) == Decision::Allow
+}
+
+/// What a tool call came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CodeToolOutcome {
+    /// The tool ran; this is what the helper reads.
+    Done(String),
+    /// The person said no on the approval card.
+    Declined,
+    /// A rule or the permission mode refused it without asking.
+    Refused(String),
+    /// It was allowed but didn't work (missing file, ambiguous edit, …).
+    Failed(String),
+}
+
+impl CodeToolOutcome {
+    /// The tool result the model sees. Declines and refusals tell it not to retry
+    /// the same thing, as Claude Code and `OpenCode` do.
+    pub fn report_for_model(&self) -> Value {
+        match self {
+            Self::Done(output) => json!({ "status": "ok", "output": output }),
+            Self::Declined => json!({
+                "status": "declined",
+                "message": "The developer declined this. Don't retry it or a variant; \
+                            ask what they would like instead."
+            }),
+            Self::Refused(reason) => json!({
+                "status": "refused",
+                "message": format!("{reason} Don't retry it; work within the rules or ask.")
+            }),
+            Self::Failed(error) => json!({ "status": "error", "message": error }),
+        }
+    }
+}
+
+/// The runtime's side of the Code tools, as the agent harness sees it.
+#[async_trait::async_trait]
+pub trait ProjectAccess: Send + Sync + fmt::Debug {
+    /// The project folder as an absolute path.
+    fn root(&self) -> &str;
+    /// Checks the request, asks the developer when needed, runs it and reports.
+    /// Dropping the future abandons the approval wait or stops the command.
+    async fn call(&self, call_id: &str, request: CodeToolRequest) -> CodeToolOutcome;
+}
+
+/// One folder entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderEntry {
+    /// Project-relative, `/`-separated.
+    pub path: String,
+    pub is_folder: bool,
+}
+
+/// Paths a walk found, and whether it stopped at its limit.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Found<T> {
+    pub items: Vec<T>,
+    pub truncated: bool,
+}
+
+/// One matching line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrepMatch {
+    pub path: String,
+    /// 1-based.
+    pub line: usize,
+    pub text: String,
+}
+
+/// Why project file IO failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ProjectFileError {
+    #[error("{0} doesn't exist.")]
+    NotFound(String),
+    #[error("{0} is a folder.")]
+    IsFolder(String),
+    #[error("{0} isn't a folder.")]
+    NotFolder(String),
+    #[error("{0} is larger than {MAX_TEXT_BYTES} bytes.")]
+    TooLarge(String),
+    #[error("{0} isn't UTF-8 text.")]
+    NotText(String),
+    #[error("{0} leaves the project folder (through a link or `..`).")]
+    Escapes(String),
+    #[error("Invalid pattern: {0}")]
+    Pattern(String),
+    #[error("{path}: {message}")]
+    Io { path: String, message: String },
+}
+
+/// Bounded, project-confined file IO. Implemented in `sovra-files`. Every `relative`
+/// path is project-relative and `/`-separated; implementations must refuse anything
+/// that resolves outside `root`, including through symlinks.
+pub trait ProjectFiles: Send + Sync + fmt::Debug {
+    fn read_text(&self, root: &str, relative: &str) -> Result<String, ProjectFileError>;
+    fn list(&self, root: &str, relative: &str) -> Result<Found<FolderEntry>, ProjectFileError>;
+    /// Files under `relative` matching any of `patterns` (all files when empty),
+    /// skipping what git ignores and what `visible` rejects.
+    fn glob(
+        &self,
+        root: &str,
+        relative: &str,
+        patterns: &[PathPattern],
+        visible: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Result<Found<String>, ProjectFileError>;
+    fn grep(
+        &self,
+        root: &str,
+        relative: &str,
+        regex: &str,
+        include: &[PathPattern],
+        visible: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Result<Found<GrepMatch>, ProjectFileError>;
+    /// Writes atomically, creating parent folders.
+    fn write(&self, root: &str, relative: &str, content: &[u8]) -> Result<(), ProjectFileError>;
+    /// Stores the file's current state for rewind.
+    fn snapshot(&self, root: &str, relative: &str) -> Result<Before, ProjectFileError>;
+    /// Returns the file to a stored state (deleting it for [`Before::Missing`]).
+    fn restore(&self, root: &str, relative: &str, before: &Before) -> Result<(), ProjectFileError>;
+}
+
+/// Why an edit didn't apply.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EditError {
+    #[error("old_string is empty; use write_file to create or replace a whole file.")]
+    EmptyOld,
+    #[error("old_string and new_string are the same.")]
+    NoChange,
+    #[error("old_string wasn't found. Read the file again and copy the text exactly.")]
+    NotFound,
+    #[error(
+        "old_string matches {0} places. Include more surrounding lines so it matches once, \
+         or set replace_all."
+    )]
+    Ambiguous(usize),
+}
+
+/// Applies an edit the way `OpenCode` does: an exact match first, then a match that
+/// ignores each line's leading and trailing whitespace, so a re-indented copy of the
+/// text still lands. Either way it must be unique unless `replace_all`. Line endings
+/// follow the file.
+pub fn apply_edit(
+    content: &str,
+    old: &str,
+    new: &str,
+    replace_all: bool,
+) -> Result<String, EditError> {
+    if old.is_empty() {
+        return Err(EditError::EmptyOld);
+    }
+    if old == new {
+        return Err(EditError::NoChange);
+    }
+    let crlf = content.contains("\r\n");
+    let (old, new) = if crlf {
+        (to_crlf(old), to_crlf(new))
+    } else {
+        (old.replace("\r\n", "\n"), new.replace("\r\n", "\n"))
+    };
+    let exact = content.matches(old.as_str()).count();
+    match exact {
+        1 => return Ok(content.replacen(old.as_str(), &new, 1)),
+        n if n > 1 && replace_all => return Ok(content.replace(old.as_str(), &new)),
+        n if n > 1 => return Err(EditError::Ambiguous(n)),
+        _ => {}
+    }
+    let spans = trimmed_line_matches(content, &old);
+    match spans.as_slice() {
+        [] => Err(EditError::NotFound),
+        [only] => Ok(splice(content, &[*only], &new)),
+        many if replace_all => Ok(splice(content, many, &new)),
+        many => Err(EditError::Ambiguous(many.len())),
+    }
+}
+
+fn to_crlf(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\n', "\r\n")
+}
+
+/// Byte spans of whole-line blocks whose trimmed lines equal `old`'s trimmed lines.
+fn trimmed_line_matches(content: &str, old: &str) -> Vec<(usize, usize)> {
+    let wanted: Vec<&str> = old
+        .trim_matches(['\n', '\r'])
+        .lines()
+        .map(str::trim)
+        .collect();
+    if wanted.iter().all(|line| line.is_empty()) {
+        return Vec::new();
+    }
+    // (start, end-without-newline) of each line.
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for piece in content.split_inclusive('\n') {
+        let body = piece.trim_end_matches(['\n', '\r']);
+        lines.push((start, start + body.len()));
+        start += piece.len();
+    }
+    let mut spans = Vec::new();
+    let mut index = 0;
+    while index + wanted.len() <= lines.len() {
+        let block = &lines[index..index + wanted.len()];
+        let same = block
+            .iter()
+            .zip(&wanted)
+            .all(|((from, to), line)| content[*from..*to].trim() == *line);
+        if same {
+            spans.push((block[0].0, block[block.len() - 1].1));
+            index += wanted.len();
+        } else {
+            index += 1;
+        }
+    }
+    spans
+}
+
+fn splice(content: &str, spans: &[(usize, usize)], new: &str) -> String {
+    let new = new.trim_matches(['\n', '\r']);
+    let mut out = String::with_capacity(content.len() + new.len());
+    let mut at = 0;
+    for (from, to) in spans {
+        out.push_str(&content[at..*from]);
+        out.push_str(new);
+        at = *to;
+    }
+    out.push_str(&content[at..]);
+    out
+}
+
+/// Turns a model's glob into project-relative patterns: expands one level of
+/// `{a,b}` alternatives, and makes a pattern without `/` match at any depth, as
+/// ripgrep and `.gitignore` do (`*.rs` finds `src/lib.rs`).
+pub fn glob_patterns(pattern: &str) -> Result<Vec<PathPattern>, ProjectFileError> {
+    let pattern = pattern.trim().trim_start_matches("./");
+    if pattern.is_empty() {
+        return Err(ProjectFileError::Pattern("the pattern is empty".to_owned()));
+    }
+    expand_braces(pattern)?
+        .into_iter()
+        .map(|alternative| {
+            let anchored = if alternative.contains('/') {
+                alternative
+            } else {
+                format!("**/{alternative}")
+            };
+            PathPattern::new(&anchored).ok_or_else(|| {
+                ProjectFileError::Pattern(format!("{anchored} names a place outside the project"))
+            })
+        })
+        .collect()
+}
+
+fn expand_braces(pattern: &str) -> Result<Vec<String>, ProjectFileError> {
+    let Some(open) = pattern.find('{') else {
+        return Ok(vec![pattern.to_owned()]);
+    };
+    let close = pattern[open..]
+        .find('}')
+        .map(|offset| open + offset)
+        .ok_or_else(|| ProjectFileError::Pattern(format!("unclosed {{ in {pattern}")))?;
+    let (head, tail) = (&pattern[..open], &pattern[close + 1..]);
+    let mut out = Vec::new();
+    for choice in pattern[open + 1..close].split(',') {
+        out.extend(expand_braces(&format!("{head}{choice}{tail}"))?);
+    }
+    Ok(out)
+}
+
+/// `cat -n` style lines `offset..offset + limit` (1-based), each cut at
+/// [`MAX_LINE_CHARS`], with a note when the file goes on.
+pub fn number_lines(text: &str, offset: usize, limit: usize) -> String {
+    let offset = offset.max(1);
+    let total = text.lines().count();
+    if total == 0 {
+        return "(empty file)".to_owned();
+    }
+    if offset > total {
+        return format!("(the file has {total} lines; offset {offset} is past the end)");
+    }
+    let width = total.to_string().len();
+    let mut out = String::new();
+    for (index, line) in text.lines().enumerate().skip(offset - 1).take(limit) {
+        let shown: String = line.chars().take(MAX_LINE_CHARS).collect();
+        let cut = if shown.len() < line.len() { "…" } else { "" };
+        let _ = writeln!(out, "{:>width$}\t{shown}{cut}", index + 1);
+    }
+    let last = (offset - 1 + limit).min(total);
+    if last < total {
+        let _ = write!(
+            out,
+            "(lines {offset}–{last} of {total}; read again with offset {} for more)",
+            last + 1
+        );
+    }
+    out
+}
+
+/// One item of the helper's plan for a task.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TodoItem {
+    pub content: String,
+    pub status: TodoStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TodoStatus {
+    Pending,
+    InProgress,
+    Completed,
+    Cancelled,
+}
+
+/// Checks a todo list the helper sent: bounded, no blank items, at most one in
+/// progress so the developer can see what is happening now.
+pub fn validate_todos(items: &[TodoItem]) -> Result<(), String> {
+    if items.len() > MAX_TODOS {
+        return Err(format!("At most {MAX_TODOS} todo items."));
+    }
+    if items.iter().any(|item| item.content.trim().is_empty()) {
+        return Err("Todo items need text.".to_owned());
+    }
+    let active = items
+        .iter()
+        .filter(|item| item.status == TodoStatus::InProgress)
+        .count();
+    if active > 1 {
+        return Err("Only one todo item can be in progress at a time.".to_owned());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "tools_tests.rs"]
+mod tests;
