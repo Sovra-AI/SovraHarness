@@ -22,7 +22,11 @@ package version.
   anything outside the project asks. Checkpoints record each file's state before the
   helper first changes it in a turn, so rewind can restore it. Code sessions list, open,
   change mode and archive; a session saved in Bypass reopens in Manual when the sandbox
-  isn't active.
+  isn't active. The runtime now saves session metadata privately and atomically,
+  restores it after restart, supports rename and archive/restore, and preserves
+  unreadable or newer-format saves instead of replacing them. Project instructions
+  load from the nearest Git root to the selected folder, with bounded UTF-8 reads.
+  The Code tab interface and project-editing tools are still being built.
 
 - **First-time Pi sign-in inside Sovra.** Enter the Pi account and password in a
   private field, confirm its connection identity, and let Sovra verify the model

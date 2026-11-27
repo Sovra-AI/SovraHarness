@@ -135,6 +135,9 @@ fn main() -> anyhow::Result<()> {
         VERSION,
         agent_config,
         sovra_runtime::RuntimeServices {
+            code: Some(sovra_runtime::CodeConfig {
+                directory: data_dir.as_path().join("code"),
+            }),
             training: Some(sovra_runtime::TrainingConfig {
                 engine: Arc::new(sovra_train::BurnTrainingEngine),
                 directory: data_dir.as_path().join("training"),

@@ -6,8 +6,8 @@ use gpui_kit::component::{
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputEvent, InputState},
-    searchable_list::{SearchableListItem, SearchableVec},
-    select::{Select, SelectEvent, SelectState},
+    searchable_list::SearchableVec,
+    select::{Select, SelectEvent},
     v_flex,
 };
 use gpui_kit::{
@@ -30,29 +30,7 @@ use crate::{
     design::{self, SovraStyled as _, TextRole},
 };
 
-#[derive(Debug, Clone)]
-pub(crate) struct Choice {
-    pub(crate) value: String,
-    pub(crate) title: String,
-}
-impl Choice {
-    pub(crate) fn new(value: &str, title: &str) -> Self {
-        Self {
-            value: value.into(),
-            title: title.into(),
-        }
-    }
-}
-impl SearchableListItem for Choice {
-    type Value = String;
-    fn title(&self) -> SharedString {
-        self.title.clone().into()
-    }
-    fn value(&self) -> &String {
-        &self.value
-    }
-}
-pub(crate) type Selector = SelectState<SearchableVec<Choice>>;
+pub(crate) use crate::widgets::select::{Choice, Selector, selector};
 
 /// "Show" picker value for every model type at once.
 const ALL_KINDS: &str = "all";
@@ -182,14 +160,6 @@ impl std::fmt::Debug for ModelsView {
             .field("models", &self.rows.len())
             .finish_non_exhaustive()
     }
-}
-
-pub(crate) fn selector(
-    choices: Vec<Choice>,
-    window: &mut Window,
-    cx: &mut Context<ModelsView>,
-) -> Entity<Selector> {
-    cx.new(|cx| SelectState::new(SearchableVec::new(choices), None, window, cx).searchable(true))
 }
 
 impl ModelsView {

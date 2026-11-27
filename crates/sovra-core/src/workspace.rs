@@ -47,11 +47,13 @@ pub enum NavTab {
     /// Family or team computers joined together (`crate::group`).
     Groups,
     Training,
+    Code,
 }
 
 impl NavTab {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Chat,
+        Self::Code,
         Self::Team,
         Self::Artifacts,
         Self::Groups,
@@ -67,6 +69,7 @@ impl NavTab {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Code => "Code",
             Self::Chat => "Chat",
             Self::MyAis => "My AI's",
             Self::Knowledge => "Knowledge",
@@ -84,6 +87,7 @@ impl NavTab {
 
     pub fn chrome_key(self) -> crate::models::ChromeKey {
         match self {
+            Self::Code => crate::models::ChromeKey::NavCode,
             Self::Chat => crate::models::ChromeKey::NavChat,
             Self::MyAis => crate::models::ChromeKey::NavMyAis,
             Self::Knowledge => crate::models::ChromeKey::NavKnowledge,
@@ -101,6 +105,7 @@ impl NavTab {
 
     pub fn tooltip_key(self) -> crate::models::ChromeKey {
         match self {
+            Self::Code => crate::models::ChromeKey::NavCodeTooltip,
             Self::Chat => crate::models::ChromeKey::NavChatTooltip,
             Self::MyAis => crate::models::ChromeKey::NavMyAisTooltip,
             Self::Knowledge => crate::models::ChromeKey::NavKnowledgeTooltip,
@@ -383,6 +388,7 @@ impl Default for UserProfile {
 )]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceState {
+    pub code: crate::code::CodeState,
     pub training: crate::training::TrainingState,
     pub runtime_status: RuntimeStatus,
     pub memory_status: crate::MemoryStatus,
@@ -507,6 +513,7 @@ impl WorkspaceState {
             ai_building: false,
             config_cards: default_config_cards(),
             schedules: default_schedules(),
+            code: crate::code::CodeState::default(),
             training: crate::training::TrainingState::default(),
             groups: crate::group::GroupsView::default(),
             schedule_runs: Vec::new(),
@@ -1202,6 +1209,10 @@ impl WorkspaceState {
     fn fold_event(&mut self, event: &Event) -> Option<String> {
         self.runtime_status.apply(event);
         match event {
+            Event::Code(event) => {
+                self.code.apply(event);
+                None
+            }
             Event::Schedule(event) => {
                 self.apply_schedule_event(event);
                 None

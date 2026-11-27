@@ -1,0 +1,149 @@
+//! A single-writer, versioned metadata book; failed reads never become empty saves.
+
+use std::{
+    collections::BTreeSet,
+    fs::{File, OpenOptions},
+    io::Read as _,
+    path::PathBuf,
+    sync::Arc,
+};
+
+use serde::{Deserialize, Serialize};
+use sovra_core::code::CodeSessionSummary;
+
+use crate::private_storage::{private_directory, private_file, write_private_bytes_owned};
+
+pub(super) const MAX_SESSIONS: usize = 512;
+const MAX_BOOK_BYTES: u64 = 4 * 1024 * 1024;
+const VERSION: u32 = 1;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Book {
+    version: u32,
+    pub(super) sessions: Vec<CodeSessionSummary>,
+}
+
+impl Default for Book {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            sessions: Vec::new(),
+        }
+    }
+}
+
+pub(super) struct Store {
+    directory: PathBuf,
+    lock: Arc<File>,
+}
+
+impl Store {
+    pub(super) fn open(directory: PathBuf) -> Result<(Self, Book), String> {
+        private_directory(&directory)?;
+        let path = directory.join("sessions.lock");
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) => private_file(&path)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!(
+                    "Could not inspect the Code session lock: {}.",
+                    error.kind()
+                ));
+            }
+        }
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let lock = options
+            .open(&path)
+            .map_err(|_| "Could not open the Code session lock.")?;
+        private_file(&path)?;
+        lock.try_lock().map_err(
+            |_| "Code sessions are open in another Sovra process. Close it and try again.",
+        )?;
+        let store = Self {
+            directory,
+            lock: Arc::new(lock),
+        };
+        let book = store.read()?;
+        Ok((store, book))
+    }
+
+    fn read(&self) -> Result<Book, String> {
+        let path = self.directory.join("sessions.json");
+        match std::fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Book::default());
+            }
+            Err(error) => {
+                return Err(format!(
+                    "Could not read saved Code sessions: {}.",
+                    error.kind()
+                ));
+            }
+            Ok(_) => private_file(&path)?,
+        }
+        let file = File::open(path).map_err(|_| "Could not open saved Code sessions.")?;
+        let mut bytes = Vec::new();
+        file.take(MAX_BOOK_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "Could not read saved Code sessions.")?;
+        if bytes.len() as u64 > MAX_BOOK_BYTES {
+            return Err(
+                "Saved Code sessions exceed the storage limit. The file has been preserved.".into(),
+            );
+        }
+        let book: Book = serde_json::from_slice(&bytes).map_err(
+            |_| "Saved Code sessions could not be decoded. The file has been preserved.",
+        )?;
+        book.validate()?;
+        Ok(book)
+    }
+
+    pub(super) async fn save(&self, book: &Book) -> Result<(), String> {
+        book.validate()?;
+        let bytes = serde_json::to_vec(book).map_err(|_| "Could not encode Code sessions.")?;
+        if bytes.len() as u64 > MAX_BOOK_BYTES {
+            return Err(
+                "Code sessions exceed the storage limit. The previous save is unchanged.".into(),
+            );
+        }
+        write_private_bytes_owned(&self.directory, "sessions.json", bytes, self.lock.clone())
+            .await
+            .map_err(|message| format!("Could not save Code sessions. {message}"))
+    }
+}
+
+impl Book {
+    fn validate(&self) -> Result<(), String> {
+        if self.version != VERSION {
+            return Err("These Code sessions use an unsupported format. Update Sovra; the file has been preserved.".into());
+        }
+        let mut ids = BTreeSet::new();
+        if self.sessions.len() > MAX_SESSIONS
+            || self.sessions.iter().any(|s| {
+                s.id.len() != 64
+                    || !s.id.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    || !ids.insert(&s.id)
+                    || sovra_core::code::normalize_session_title(&s.title).is_none()
+                    || s.folder.len() > 16_384
+                    || !std::path::Path::new(&s.folder).is_absolute()
+                    || s.folder.contains('\0')
+                    || s.draft.len() > sovra_core::code::MAX_DRAFT_BYTES
+                    || s.model
+                        .as_ref()
+                        .is_some_and(|key| !sovra_core::code::valid_model_key(key))
+            })
+        {
+            return Err(
+                "Saved Code session metadata is invalid. The file has been preserved.".into(),
+            );
+        }
+        Ok(())
+    }
+}

@@ -81,6 +81,7 @@ pub struct Shell {
     models: Entity<crate::ModelsView>,
     team_view: Entity<crate::team_view::TeamView>,
     training_view: Entity<crate::training_view::TrainingView>,
+    code_view: Entity<crate::code_view::CodeView>,
     artifacts_view: Entity<crate::artifacts_view::ArtifactsView>,
     /// The Google card on the Connections tab.
     google_card: Entity<crate::google_card::GoogleCard>,
@@ -660,6 +661,12 @@ impl Shell {
                             );
                             let _ = cx.global::<RuntimeClient>().0.send(command);
                         }
+                        if let sovra_core::Event::Code(event) = &event {
+                            shell.code_view.update(cx, |view, cx| view.observed(event, &shell.state.code, cx));
+                        }
+                        if matches!(&event, sovra_core::Event::Models(_)) {
+                            shell.code_view.update(cx, crate::code_view::CodeView::models_changed);
+                        }
                         let open_review = matches!(
                             (&shell.people_open_review, &event),
                             (
@@ -923,6 +930,8 @@ impl Shell {
             _people_search_events: people_search_events,
             people_open_review: None,
             models,
+            code_view: cx
+                .new(|cx| crate::code_view::CodeView::new(shell_handle.clone(), window, cx)),
             training_view: cx.new(|cx| crate::training_view::TrainingView::new(window, cx)),
             team_view,
             artifacts_view,
@@ -950,6 +959,7 @@ impl Shell {
         self.refresh_transcript(cx);
         // Team and Artifacts read the roster and library from this state.
         match self.state.active_tab {
+            NavTab::Code => self.code_view.update(cx, |_, cx| cx.notify()),
             NavTab::Team => self.team_view.update(cx, |_, cx| cx.notify()),
             NavTab::Artifacts => self.artifacts_view.update(cx, |_, cx| cx.notify()),
             NavTab::Knowledge => self.memory_view.update(cx, |_, cx| cx.notify()),
@@ -975,6 +985,10 @@ impl Shell {
 
     pub fn status(&self) -> &RuntimeStatus {
         &self.state.runtime_status
+    }
+
+    pub(crate) fn code_model_choices(&self, cx: &App) -> Vec<sovra_core::code::CodeModelChoice> {
+        sovra_core::code::code_model_choices(&self.models.read(cx).state)
     }
 
     pub fn workspace(&self) -> &WorkspaceState {
@@ -1055,6 +1069,9 @@ impl Shell {
 
     pub fn select_tab(&mut self, tab: NavTab, cx: &mut Context<Self>) {
         self.state.select_tab(tab);
+        if tab == NavTab::Code {
+            self.code_view.update(cx, crate::code_view::CodeView::load);
+        }
         if tab == NavTab::Training {
             let _ = cx.global::<RuntimeClient>().0.send(Command::Training(
                 sovra_core::training::TrainingCommand::Load,
@@ -2211,6 +2228,7 @@ impl Shell {
                             .child(self.models.clone())
                             .into_any_element()
                     }
+                    NavTab::Code => self.code_view.clone().into_any_element(),
                     NavTab::Training => self.training_view.clone().into_any_element(),
                     NavTab::MyAis => render_my_ais_view(
                         &self.state,

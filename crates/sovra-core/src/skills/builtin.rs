@@ -22,6 +22,7 @@ impl Skill {
     /// Returns grandma-friendly title, summary, example display, and 1-click starter draft.
     pub fn friendly_card_copy(&self) -> SkillCardCopy {
         let friendly_title = match self.name.as_str() {
+            "code" => "Work on a software project",
             "training" => "Teach a small model with your text",
             "files" => "Attach files or photos",
             "index-folder" => "Connect folders on your computer",
@@ -78,7 +79,7 @@ impl Skill {
             "presentation" => "Slide deck & talk outliner",
             "document-author" => "Polite letter & report writer",
             "spreadsheet" => "Household budget & table builder",
-            "communications" => "Send a WhatsApp, Telegram, or group message",
+            "communications" => "Find people and send messages",
             "google-workspace" => "Gmail, Calendar & Drive helper",
             "microsoft-workspace" => "Outlook, Word & Excel helper",
             "scheduler" => "Set a repeating task, a timed text, or a morning search note",
@@ -104,6 +105,7 @@ impl Skill {
             );
 
         let (example_display, sample_draft) = match self.name.as_str() {
+            "code" => ("Open the folder for my garden club website and start a session to improve it.".into(), "/code".into()),
             "training" => ("Open Training, choose the garden sample or paste a short story, and press Start training. Pause and resume whenever you like. Choose Start with my group to let your group's computers help with that text.".to_owned(), "/training".to_owned()),
             "files" => (
                 "Opens your computer's file picker so you can attach documents or pictures."
@@ -312,7 +314,7 @@ impl Skill {
             ),
             "communications" => sample_pair(
                 "communications",
-                "Send a WhatsApp to my School Gate Parents group saying the gate opens at 3 today.",
+                "Find Sam Rivera in my WhatsApp contacts and prepare a message saying I will arrive at 3.",
             ),
             "google-workspace" => sample_pair(
                 "google-workspace",
@@ -373,6 +375,13 @@ fn sample_pair(name: &str, example_request: &str) -> (String, String) {
 
 pub fn builtin_skills() -> Vec<Skill> {
     let mut skills = vec![
+        action(
+            "code",
+            "Work on a software project",
+            "Open a project folder, keep separate work sessions, and choose the AI and permissions for each one.",
+            SkillAction::Code,
+            &[],
+        ),
         action(
             "files",
             "Add files",

@@ -71,10 +71,23 @@ pub(crate) async fn write_private_bytes(
     name: &str,
     bytes: Vec<u8>,
 ) -> Result<(), String> {
+    write_private_bytes_owned(directory, name, bytes, ()).await
+}
+
+/// Retains the caller's ownership guard until blocking IO really finishes, even
+/// when the awaiting task is cancelled. An aborted task cannot release a writer
+/// lock while its already-started save is still replacing a file.
+pub(crate) async fn write_private_bytes_owned<T: Send + 'static>(
+    directory: &Path,
+    name: &str,
+    bytes: Vec<u8>,
+    owner: T,
+) -> Result<(), String> {
     let root = directory.to_owned();
     let name = name.to_owned();
     tokio::task::spawn_blocking(move || {
         use std::io::Write as _;
+        let _owner = owner;
         private_directory(&root)?;
         let temporary = root.join(format!(".{}", random_secret()?));
         let mut options = std::fs::OpenOptions::new();
@@ -132,4 +145,56 @@ pub(crate) async fn read_private_bounded(
     })
     .await
     .map_err(|_| "Private file task failed.".to_owned())?
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs::File, sync::Arc, time::Duration};
+
+    #[test]
+    fn cancelling_a_save_keeps_its_writer_lock_until_blocking_io_finishes() {
+        let temp = tempfile::tempdir().unwrap();
+        let directory = temp.path().join("private");
+        super::private_directory(&directory).unwrap();
+        let lock_path = directory.join("writer.lock");
+        let lock = Arc::new(File::create(&lock_path).unwrap());
+        lock.try_lock().unwrap();
+        let contender = File::open(&lock_path).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            // Hold the only blocking worker so the save has definitely been queued,
+            // but cannot yet finish when its awaiting future is cancelled.
+            let (release, waiting) = std::sync::mpsc::channel();
+            let blocker = tokio::task::spawn_blocking(move || waiting.recv().unwrap());
+            let mut save = Box::pin(super::write_private_bytes_owned(
+                &directory,
+                "saved.json",
+                b"durable data".to_vec(),
+                lock,
+            ));
+            assert!(futures::poll!(&mut save).is_pending());
+            drop(save);
+            assert!(
+                contender.try_lock().is_err(),
+                "A queued save must still own the writer lock"
+            );
+            release.send(()).unwrap();
+            blocker.await.unwrap();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while contender.try_lock().is_err() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                std::fs::read(directory.join("saved.json")).unwrap(),
+                b"durable data"
+            );
+        });
+    }
 }

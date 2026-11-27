@@ -7,6 +7,8 @@
 mod artifacts;
 mod auth;
 mod chat_history;
+mod code;
+pub use code::CodeConfig;
 mod connections;
 mod development;
 mod private_storage;
@@ -303,6 +305,7 @@ pub fn start_with_auth(
         version,
         agent_config,
         RuntimeServices {
+            code: None,
             training: None,
             memory_extraction_slots: 0,
             memory,
@@ -330,6 +333,7 @@ pub fn start_with_auth(
 /// Every adapter the composition root can hand the runtime; each is optional.
 #[derive(Default)]
 pub struct RuntimeServices {
+    pub code: Option<CodeConfig>,
     pub training: Option<TrainingConfig>,
     /// Background extraction slots, 1–16; zero selects the default of four.
     pub memory_extraction_slots: usize,
@@ -453,6 +457,7 @@ async fn serve(
     tz_offset_minutes: i32,
 ) {
     let RuntimeServices {
+        code,
         training,
         memory: memory_factory,
         memory_extraction_slots,
@@ -492,6 +497,7 @@ async fn serve(
         known_groups.clone(),
     );
     let events = connections.route_events(ui_events, &handle);
+    let mut code = code::CodeRuntime::start(code, events.clone(), &handle);
     let mut auth = auth::AuthRuntime::start(
         signin,
         google.clone(),
@@ -735,6 +741,7 @@ async fn serve(
             other => other,
         };
         match command {
+            Command::Code(command) => code.send(command),
             Command::Training(command) => training.send(command),
             Command::Auth(command) => auth.handle(command),
             Command::Memory(command) => memory_review.send(command),
@@ -1217,6 +1224,7 @@ async fn serve(
         run.interrupt(&session);
         run.task.abort();
     }
+    code.stop().await;
     training.stop().await;
     artifact_library.stop().await;
     memory_taps.abort_all();

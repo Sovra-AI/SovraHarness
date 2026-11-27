@@ -1,0 +1,449 @@
+use std::{path::Path, time::Duration};
+
+use sovra_core::{
+    AgentConfig, Command, Event,
+    code::{CodeCommand, CodeEvent, CodeSessionSummary, PermissionMode},
+};
+
+use super::CodeConfig;
+
+fn client(root: &Path) -> crate::Client {
+    crate::start_with_services(
+        "test",
+        AgentConfig::default(),
+        crate::RuntimeServices {
+            code: Some(CodeConfig {
+                directory: root.to_owned(),
+            }),
+            ..crate::RuntimeServices::default()
+        },
+    )
+    .unwrap()
+}
+
+async fn next(client: &crate::Client) -> CodeEvent {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Event::Code(event) = client.events().recv().await.unwrap() {
+                return event;
+            }
+        }
+    })
+    .await
+    .expect("Code event deadline")
+}
+
+fn send(client: &crate::Client, command: CodeCommand) {
+    client.send(Command::Code(command)).unwrap();
+}
+
+async fn stop(client: crate::Client) {
+    tokio::task::spawn_blocking(move || client.shutdown_blocking().unwrap())
+        .await
+        .unwrap();
+}
+
+async fn open(client: &crate::Client, project: &Path) -> CodeSessionSummary {
+    send(
+        client,
+        CodeCommand::Open {
+            folder: project.to_str().unwrap().to_owned(),
+        },
+    );
+    let CodeEvent::Opened(session) = next(client).await else {
+        panic!("Expected a saved session");
+    };
+    assert!(
+        matches!(next(client).await, CodeEvent::InstructionsLoaded { session_id, .. } if session_id == session.id)
+    );
+    session
+}
+
+async fn load(client: &crate::Client) -> Vec<CodeSessionSummary> {
+    send(client, CodeCommand::Load);
+    let CodeEvent::Loaded {
+        sessions,
+        sandboxed,
+    } = next(client).await
+    else {
+        panic!("Expected session list");
+    };
+    assert!(!sandboxed);
+    sessions
+}
+
+#[tokio::test]
+async fn sessions_survive_restart_and_archive_is_reversible() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("code");
+    let first = client(&root);
+    let a = open(&first, temp.path()).await;
+    let b = open(&first, temp.path()).await;
+    assert_ne!(
+        a.id, b.id,
+        "Parallel sessions in the same folder keep separate identities"
+    );
+    send(
+        &first,
+        CodeCommand::Rename {
+            session_id: a.id.clone(),
+            title: "  Fix the parser  ".into(),
+        },
+    );
+    assert_eq!(
+        next(&first).await,
+        CodeEvent::Renamed {
+            session_id: a.id.clone(),
+            title: "Fix the parser".into()
+        }
+    );
+    send(
+        &first,
+        CodeCommand::SetMode {
+            session_id: a.id.clone(),
+            mode: PermissionMode::Plan,
+        },
+    );
+    assert_eq!(
+        next(&first).await,
+        CodeEvent::ModeChanged {
+            session_id: a.id.clone(),
+            mode: PermissionMode::Plan
+        }
+    );
+    send(
+        &first,
+        CodeCommand::Archive {
+            session_id: a.id.clone(),
+        },
+    );
+    assert_eq!(
+        next(&first).await,
+        CodeEvent::Archived {
+            session_id: a.id.clone()
+        }
+    );
+    stop(first).await;
+
+    let second = client(&root);
+    let saved = load(&second).await;
+    assert_eq!(saved[0].id, b.id);
+    assert!(saved[1].archived);
+    assert_eq!(saved[1].title, "Fix the parser");
+    assert_eq!(saved[1].mode, PermissionMode::Plan);
+    std::fs::write(temp.path().join("AGENTS.md"), "Use the new project rules").unwrap();
+    send(
+        &second,
+        CodeCommand::Resume {
+            session_id: a.id.clone(),
+        },
+    );
+    let CodeEvent::Opened(resumed) = next(&second).await else {
+        panic!("Expected resumed session");
+    };
+    assert!(!resumed.archived);
+    assert_eq!(resumed.id, a.id);
+    let CodeEvent::InstructionsLoaded { files, .. } = next(&second).await else {
+        panic!("Expected fresh instructions");
+    };
+    assert_eq!(files[0].text, "Use the new project rules");
+    assert_eq!(load(&second).await[0].id, a.id);
+    stop(second).await;
+}
+
+#[tokio::test]
+async fn accepted_edits_are_drained_on_shutdown() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("code");
+    let first = client(&root);
+    let session = open(&first, temp.path()).await;
+    for title in ["First", "Second", "Last accepted title"] {
+        send(
+            &first,
+            CodeCommand::Rename {
+                session_id: session.id.clone(),
+                title: title.into(),
+            },
+        );
+    }
+    stop(first).await;
+    let second = client(&root);
+    assert_eq!(load(&second).await[0].title, "Last accepted title");
+    stop(second).await;
+}
+
+#[tokio::test]
+async fn model_and_drafts_are_separate_per_session_and_survive_shutdown() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("code");
+    let first = client(&root);
+    let a = open(&first, temp.path()).await;
+    let b = open(&first, temp.path()).await;
+    let model = Some(sovra_core::models::ModelKey {
+        connection_id: "local".into(),
+        model_id: "org/coder:latest".into(),
+    });
+    send(
+        &first,
+        CodeCommand::SetModel {
+            session_id: a.id.clone(),
+            model: model.clone(),
+        },
+    );
+    assert_eq!(
+        next(&first).await,
+        CodeEvent::ModelChanged {
+            session_id: a.id.clone(),
+            model: model.clone()
+        }
+    );
+    for (id, draft) in [
+        (&a.id, "first"),
+        (&b.id, "別の下書き"),
+        (&a.id, "final\nline"),
+    ] {
+        send(
+            &first,
+            CodeCommand::SaveDraft {
+                session_id: id.clone(),
+                draft: draft.into(),
+            },
+        );
+    }
+    stop(first).await;
+    let second = client(&root);
+    let saved = load(&second).await;
+    assert_eq!(saved[0].id, b.id);
+    assert_eq!(saved[0].draft, "別の下書き");
+    assert_eq!(saved[0].model, None);
+    assert_eq!(saved[1].id, a.id);
+    assert_eq!(saved[1].draft, "final\nline");
+    assert_eq!(saved[1].model, model);
+    stop(second).await;
+}
+
+#[tokio::test]
+async fn failed_and_oversized_drafts_preserve_the_last_save_and_can_retry() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("code");
+    let client = client(&root);
+    let session = open(&client, temp.path()).await;
+    let save = |draft: String| CodeCommand::SaveDraft {
+        session_id: session.id.clone(),
+        draft,
+    };
+    send(&client, save("Saved".into()));
+    assert!(matches!(next(&client).await, CodeEvent::DraftSaved { draft, .. } if draft == "Saved"));
+    send(
+        &client,
+        save("x".repeat(sovra_core::code::MAX_DRAFT_BYTES + 1)),
+    );
+    assert!(
+        matches!(next(&client).await, CodeEvent::DraftFailed { session_id, .. } if session_id == session.id)
+    );
+    let path = root.join("sessions.json");
+    let backup = root.join("preserved.json");
+    std::fs::rename(&path, &backup).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    send(&client, save("Retry me".into()));
+    assert!(
+        matches!(next(&client).await, CodeEvent::DraftFailed { session_id, message } if session_id == session.id && message.contains("save"))
+    );
+    assert_eq!(load(&client).await[0].draft, "Saved");
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(&backup, &path).unwrap();
+    send(&client, save("Retry me".into()));
+    assert!(
+        matches!(next(&client).await, CodeEvent::DraftSaved { draft, .. } if draft == "Retry me")
+    );
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn older_metadata_without_model_or_draft_loads_without_rewriting() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("code");
+    let first = client(&root);
+    let session = open(&first, temp.path()).await;
+    stop(first).await;
+    let path = root.join("sessions.json");
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let entry = saved["sessions"][0].as_object_mut().unwrap();
+    entry.remove("model");
+    entry.remove("draft");
+    let bytes = serde_json::to_vec(&saved).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let second = client(&root);
+    assert_eq!(load(&second).await, [session]);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    stop(second).await;
+}
+
+#[tokio::test]
+async fn bypass_is_rejected_and_saved_elevation_is_not_restored() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("code");
+    let first = client(&root);
+    let session = open(&first, temp.path()).await;
+    send(
+        &first,
+        CodeCommand::SetMode {
+            session_id: session.id,
+            mode: PermissionMode::Bypass,
+        },
+    );
+    assert!(matches!(next(&first).await, CodeEvent::Error(text) if text.contains("sandbox")));
+    assert_eq!(load(&first).await[0].mode, PermissionMode::Manual);
+    stop(first).await;
+    let path = root.join("sessions.json");
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    saved["sessions"][0]["mode"] = "Bypass".into();
+    std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let second = client(&root);
+    assert_eq!(load(&second).await[0].mode, PermissionMode::Manual);
+    stop(second).await;
+}
+
+#[tokio::test]
+async fn invalid_requests_preserve_the_last_acknowledged_state() {
+    let temp = tempfile::tempdir().unwrap();
+    let client = client(&temp.path().join("code"));
+    let session = open(&client, temp.path()).await;
+    for title in ["", "\n ", "bad\nname", &"x".repeat(201)] {
+        send(
+            &client,
+            CodeCommand::Rename {
+                session_id: session.id.clone(),
+                title: title.into(),
+            },
+        );
+        assert!(matches!(next(&client).await, CodeEvent::Error(_)));
+    }
+    for folder in [
+        "relative".into(),
+        temp.path().join("missing").to_str().unwrap().into(),
+    ] {
+        send(&client, CodeCommand::Open { folder });
+        assert!(matches!(next(&client).await, CodeEvent::Error(_)));
+    }
+    send(
+        &client,
+        CodeCommand::Resume {
+            session_id: "unknown".into(),
+        },
+    );
+    assert!(matches!(next(&client).await, CodeEvent::Error(_)));
+    assert_eq!(load(&client).await, [session]);
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn failed_save_never_reports_success_or_mutates_the_session() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("code");
+    let client = client(&root);
+    let session = open(&client, temp.path()).await;
+    let saved = root.join("sessions.json");
+    let backup = root.join("preserved.json");
+    std::fs::rename(&saved, &backup).unwrap();
+    std::fs::create_dir(&saved).unwrap();
+    send(
+        &client,
+        CodeCommand::Rename {
+            session_id: session.id.clone(),
+            title: "Must not be acknowledged".into(),
+        },
+    );
+    assert!(matches!(next(&client).await, CodeEvent::Error(text) if text.contains("save")));
+    assert_eq!(load(&client).await, [session]);
+    std::fs::remove_dir(&saved).unwrap();
+    std::fs::rename(&backup, &saved).unwrap();
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn corruption_and_future_versions_are_preserved_and_can_be_retried() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("code");
+    let first = client(&root);
+    open(&first, temp.path()).await;
+    stop(first).await;
+    let path = root.join("sessions.json");
+    let original = std::fs::read(&path).unwrap();
+    for invalid in [
+        b"not json".to_vec(),
+        br#"{"version":999,"sessions":[]}"#.to_vec(),
+    ] {
+        std::fs::write(&path, &invalid).unwrap();
+        let second = client(&root);
+        send(
+            &second,
+            CodeCommand::Open {
+                folder: temp.path().to_str().unwrap().into(),
+            },
+        );
+        assert!(matches!(next(&second).await, CodeEvent::Error(_)));
+        assert_eq!(std::fs::read(&path).unwrap(), invalid);
+        std::fs::write(&path, &original).unwrap();
+        assert_eq!(load(&second).await.len(), 1);
+        stop(second).await;
+    }
+}
+
+#[tokio::test]
+async fn a_second_runtime_cannot_overwrite_the_first_and_can_retry_after_it_closes() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("code");
+    let first = client(&root);
+    let saved = open(&first, temp.path()).await;
+    let second = client(&root);
+    send(&second, CodeCommand::Load);
+    assert!(
+        matches!(next(&second).await, CodeEvent::Error(text) if text.contains("another Sovra process"))
+    );
+    stop(first).await;
+    assert_eq!(load(&second).await, [saved]);
+    stop(second).await;
+}
+
+#[tokio::test]
+async fn missing_project_does_not_destroy_a_saved_session() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    let client = client(&temp.path().join("code"));
+    let saved = open(&client, &project).await;
+    std::fs::remove_dir(project).unwrap();
+    send(
+        &client,
+        CodeCommand::Resume {
+            session_id: saved.id.clone(),
+        },
+    );
+    assert!(matches!(next(&client).await, CodeEvent::Error(text) if text.contains("unavailable")));
+    assert_eq!(load(&client).await, [saved]);
+    stop(client).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn persisted_sessions_are_owner_private() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("code");
+    let client = client(&root);
+    open(&client, temp.path()).await;
+    for path in [
+        &root,
+        &root.join("sessions.json"),
+        &root.join("sessions.lock"),
+    ] {
+        assert_eq!(
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o077,
+            0
+        );
+    }
+    stop(client).await;
+}

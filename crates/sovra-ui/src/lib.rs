@@ -10,6 +10,7 @@ mod assets;
 mod chat_history_view;
 mod chat_view;
 mod code_panel;
+mod code_view;
 mod composer;
 mod connections_view;
 pub mod design;
@@ -83,6 +84,7 @@ pub fn run(client: Client, session_namespace: u128) {
 pub fn init(client: Client, cx: &mut App) {
     gpui_kit::init(cx);
     design::init(cx);
+    code_view::init(cx);
     cx.set_global(RuntimeClient(client));
     cx.on_app_quit(|cx| {
         let _ = cx

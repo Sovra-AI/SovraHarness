@@ -28,6 +28,7 @@ pub enum SkillAction {
     NewChat,
     Models,
     Training,
+    Code,
     Knowledge,
     Schedules,
     Agents,

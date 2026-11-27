@@ -83,7 +83,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !matches!(action, SkillAction::AddFiles | SkillAction::IndexFolder) {
+        if !matches!(
+            action,
+            SkillAction::AddFiles | SkillAction::IndexFolder | SkillAction::Code
+        ) {
             self.fill_composer_draft(arguments, window, cx);
         }
         match action {
@@ -93,6 +96,7 @@ impl Shell {
                 self.select_tab(NavTab::Skills, cx);
             }
             SkillAction::NewChat => self.start_new_chat(window, cx),
+            SkillAction::Code => self.select_tab(NavTab::Code, cx),
             SkillAction::Training => self.select_tab(NavTab::Training, cx),
             SkillAction::Models => self.select_tab(NavTab::Models, cx),
             SkillAction::Knowledge => self.select_tab(NavTab::Knowledge, cx),

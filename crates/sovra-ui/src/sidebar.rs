@@ -21,8 +21,9 @@ use crate::chat_history_view::render_chat_history_section;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::shell::{Shell, logo};
 
-const PRIMARY_TABS: [NavTab; 6] = [
+const PRIMARY_TABS: [NavTab; 7] = [
     NavTab::Chat,
+    NavTab::Code,
     NavTab::Skills,
     NavTab::Team,
     NavTab::Artifacts,
@@ -286,6 +287,7 @@ fn render_new_chat_button(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
 
 fn nav_tab_meta(tab: NavTab) -> (&'static str, IconName) {
     match tab {
+        NavTab::Code => ("nav-code", IconName::Code),
         NavTab::Chat => ("nav-chat", IconName::MessageCircle),
         NavTab::Team => ("nav-team", IconName::Users),
         NavTab::Artifacts => ("nav-artifacts", IconName::LibraryBig),

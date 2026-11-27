@@ -6,6 +6,8 @@ mod agent_progress;
 mod artifact_library;
 #[path = "styling/code_panel.rs"]
 mod code_panel;
+#[path = "styling/code_workspace.rs"]
+mod code_workspace;
 #[path = "styling/connection_feedback.rs"]
 mod connection_feedback;
 #[path = "styling/development.rs"]

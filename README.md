@@ -90,6 +90,13 @@ The interface includes a guided tour, a language picker, Arabic right-to-left
 layout, and adjustable text size. See the [getting started guide](docs/getting-started.md)
 for a tour of the features.
 
+The native developer **Code** workspace is in development on `feat/code-tab`.
+Its permission rules, checkpoints and persistent project-session service are
+implemented; the dedicated interface and project-editing tools are not available
+yet. See the [Code workspace roadmap](docs/superpowers/plans/2026-11-27-code-tab-roadmap.md)
+for the full release scope. The existing chat-based builder described above remains
+available.
+
 ## Quick start
 
 ### Install a release

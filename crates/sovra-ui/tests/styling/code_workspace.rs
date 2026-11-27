@@ -1,0 +1,358 @@
+//! Native Code controls exercise real input and asynchronous acknowledgements.
+
+use super::knowledge_profile::settle;
+use gpui_kit::component::{Root, Theme, ThemeMode};
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AppContext as _, ScrollDelta, TestAppContext, point, px, size};
+use sovra_core::{
+    Command, Event, NavTab,
+    code::{CodeCommand, CodeEvent, CodeSessionSummary, PermissionMode},
+    models::InterfaceScale,
+};
+use sovra_runtime::Client;
+use sovra_ui::{Shell, design};
+
+fn take(commands: &async_channel::Receiver<Command>) -> CodeCommand {
+    std::iter::from_fn(|| commands.try_recv().ok())
+        .find_map(|command| match command {
+            Command::Code(command) => Some(command),
+            _ => None,
+        })
+        .expect("Code command")
+}
+
+fn deliver(events: &async_channel::Sender<Event>, event: CodeEvent, cx: &mut TestAppContext) {
+    events.send_blocking(Event::Code(event)).unwrap();
+    settle(cx);
+}
+
+fn session(id: &str) -> CodeSessionSummary {
+    CodeSessionSummary {
+        id: id.into(),
+        title: format!(
+            "Improve the website for our community garden · {}",
+            "long name ".repeat(12)
+        ),
+        folder: format!(
+            "/projects/community/{}/website",
+            "long-folder-name/".repeat(20)
+        ),
+        mode: PermissionMode::Manual,
+        model: None,
+        draft: String::new(),
+        archived: false,
+    }
+}
+
+fn reveal(window: &mut gpui_kit::Window, pane: &'static str, id: &str, cx: &mut gpui_kit::App) {
+    for _ in 0..200 {
+        window.render_frame(cx);
+        let bounds = window.find(pane).bounds();
+        if let Some(element) = window.try_find(id.to_owned()) {
+            let target = element.bounds();
+            assert!(
+                target.left() >= bounds.left() - px(1.)
+                    && target.right() <= bounds.right() + px(1.),
+                "{id} exceeds its pane: {target:?} vs {bounds:?}"
+            );
+            if element.visible()
+                && target.top() >= bounds.top()
+                && target.bottom() <= bounds.bottom()
+            {
+                return;
+            }
+            if target.top() < bounds.top() {
+                window.scroll(pane, ScrollDelta::Pixels(point(px(0.), px(32.))), cx);
+                continue;
+            }
+        }
+        window.scroll(pane, ScrollDelta::Pixels(point(px(0.), px(-32.))), cx);
+    }
+    panic!("{id} could not be reached in {pane}");
+}
+
+#[gpui_kit::test]
+fn code_folder_picker_rename_and_sessions_work_at_every_size(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let (client, commands, events) = Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+                Theme::change(mode, None, cx);
+            });
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let shell = cx.new(|cx| {
+                    let mut shell = Shell::new(0, window, cx);
+                    shell.select_tab(NavTab::Code, cx);
+                    shell
+                });
+                Root::new(shell, window, cx)
+            });
+            assert_eq!(take(&commands), CodeCommand::Load);
+            deliver(
+                &events,
+                CodeEvent::Loaded {
+                    sessions: Vec::new(),
+                    sandboxed: false,
+                },
+                cx,
+            );
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.click("code-open-project", cx);
+            })
+            .unwrap();
+            assert!(cx.did_prompt_for_paths());
+            cx.simulate_path_prompt_response(|options| {
+                assert!(options.directories && !options.files && !options.multiple);
+                None
+            });
+            settle(cx);
+            assert!(
+                commands.try_recv().is_err(),
+                "cancelling must leave the workspace intact"
+            );
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.click("code-open-project", cx);
+            })
+            .unwrap();
+            cx.simulate_path_prompt_response(|_| Some(vec!["/test/project".into()]));
+            settle(cx);
+            assert_eq!(
+                take(&commands),
+                CodeCommand::Open {
+                    folder: "/test/project".into()
+                }
+            );
+            let mut saved = session("one");
+            deliver(&events, CodeEvent::Opened(saved.clone()), cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, "code-workspace-scroll", "code-project-path", cx);
+                window.click("code-project-path", cx);
+                assert_eq!(
+                    cx.read_from_clipboard().unwrap().text().unwrap(),
+                    saved.folder
+                );
+                reveal(window, "code-workspace-scroll", "code-rename", cx);
+                window.click("code-rename", cx);
+                reveal(window, "code-workspace-scroll", "code-session-name", cx);
+                window.click("code-session-name", cx);
+                window.press(
+                    if cfg!(target_os = "macos") {
+                        "cmd-a"
+                    } else {
+                        "ctrl-a"
+                    },
+                    cx,
+                );
+                window.input("Fix the calendar", cx);
+                window.press("enter", cx);
+            })
+            .unwrap();
+            let rename = CodeCommand::Rename {
+                session_id: saved.id.clone(),
+                title: "Fix the calendar".into(),
+            };
+            assert_eq!(take(&commands), rename);
+            deliver(
+                &events,
+                CodeEvent::Error("Could not save this session.".into()),
+                cx,
+            );
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.click("code-retry", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("code-retry").is_none());
+            })
+            .unwrap();
+            assert_eq!(take(&commands), rename);
+            saved.title = "Fix the calendar".into();
+            deliver(
+                &events,
+                CodeEvent::Renamed {
+                    session_id: saved.id.clone(),
+                    title: saved.title.clone(),
+                },
+                cx,
+            );
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, "code-workspace-scroll", "code-archive", cx);
+                window.click("code-archive", cx);
+            })
+            .unwrap();
+            assert_eq!(
+                take(&commands),
+                CodeCommand::Archive {
+                    session_id: saved.id.clone()
+                }
+            );
+            deliver(
+                &events,
+                CodeEvent::Archived {
+                    session_id: saved.id.clone(),
+                },
+                cx,
+            );
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.click("code-toggle-sessions", cx);
+                reveal(window, "code-session-list", "code-archived", cx);
+                window.click("code-archived", cx);
+                reveal(window, "code-session-list", "code-session-one", cx);
+                window.click("code-session-one", cx);
+            })
+            .unwrap();
+            assert_eq!(
+                take(&commands),
+                CodeCommand::Resume {
+                    session_id: saved.id.clone()
+                }
+            );
+            deliver(&events, CodeEvent::Opened(saved), cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.try_find("code-session-list").is_none());
+                reveal(window, "code-workspace-scroll", "code-model", cx);
+                reveal(window, "code-workspace-scroll", "code-mode", cx);
+                reveal(window, "code-workspace-scroll", "code-copy-draft", cx);
+            })
+            .unwrap();
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(0, window, cx);
+            shell.select_tab(NavTab::Code, cx);
+            shell
+        });
+        Root::new(shell, window, cx)
+    });
+    assert_eq!(take(&commands), CodeCommand::Load);
+    let mut a = session("a");
+    a.title = "First task".into();
+    let mut b = session("b");
+    b.title = "Second task".into();
+    b.draft = "Other task".into();
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: vec![a.clone(), b.clone()],
+            sandboxed: false,
+        },
+        cx,
+    );
+    assert_eq!(
+        take(&commands),
+        CodeCommand::Resume {
+            session_id: a.id.clone()
+        }
+    );
+    deliver(&events, CodeEvent::Opened(a.clone()), cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal(window, "code-workspace-scroll", "code-draft", cx);
+        window.click("code-draft", cx);
+        window.input("First", cx);
+        window.input(" and newer", cx);
+    })
+    .unwrap();
+    assert_eq!(
+        take(&commands),
+        CodeCommand::SaveDraft {
+            session_id: a.id.clone(),
+            draft: "First".into()
+        }
+    );
+    assert_eq!(
+        take(&commands),
+        CodeCommand::SaveDraft {
+            session_id: a.id.clone(),
+            draft: "First and newer".into()
+        }
+    );
+    deliver(
+        &events,
+        CodeEvent::DraftSaved {
+            session_id: a.id.clone(),
+            draft: "First".into(),
+        },
+        cx,
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("code-draft-status").label(),
+            Some("Saving draft")
+        );
+        reveal(window, "code-workspace-scroll", "code-copy-draft", cx);
+        window.click("code-copy-draft", cx);
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().unwrap(),
+            "First and newer"
+        );
+    })
+    .unwrap();
+    deliver(
+        &events,
+        CodeEvent::DraftFailed {
+            session_id: a.id.clone(),
+            message: "Disk full".into(),
+        },
+        cx,
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("code-draft-status").label(),
+            Some("Draft could not be saved")
+        );
+        window.click("code-toggle-sessions", cx);
+        reveal(window, "code-session-list", "code-session-b", cx);
+        window.click("code-session-b", cx);
+    })
+    .unwrap();
+    assert_eq!(
+        take(&commands),
+        CodeCommand::Resume {
+            session_id: b.id.clone()
+        }
+    );
+    deliver(&events, CodeEvent::Opened(b), cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal(window, "code-workspace-scroll", "code-copy-draft", cx);
+        window.click("code-copy-draft", cx);
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().unwrap(),
+            "Other task"
+        );
+        window.click("code-toggle-sessions", cx);
+        reveal(window, "code-session-list", "code-session-a", cx);
+        window.click("code-session-a", cx);
+    })
+    .unwrap();
+    assert_eq!(
+        take(&commands),
+        CodeCommand::Resume {
+            session_id: a.id.clone()
+        }
+    );
+    a.draft = "First".into();
+    deliver(&events, CodeEvent::Opened(a), cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal(window, "code-workspace-scroll", "code-copy-draft", cx);
+        window.click("code-copy-draft", cx);
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().unwrap(),
+            "First and newer"
+        );
+    })
+    .unwrap();
+}

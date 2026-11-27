@@ -6,18 +6,32 @@
 mod checkpoints;
 mod glob;
 mod mode;
+mod models;
 mod path;
 mod permissions;
 
 pub use checkpoints::{Before, Checkpoint, CheckpointLog};
 pub use glob::PathPattern;
 pub use mode::PermissionMode;
+pub use models::{CodeModelChoice, code_model_choices, valid_model_key};
 pub use path::{ProjectPath, resolve};
 pub use permissions::{
     AskReason, CheckContext, Decision, DenyReason, PermissionRule, RuleEffect, RuleTarget,
     ToolAction, decide,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Bound text retained for an unsent turn, independently of the storage format.
+pub const MAX_DRAFT_BYTES: usize = 64 * 1024;
+
+/// A project-owned instruction file, ordered from the git root to the session folder.
+/// Its content is context for the helper, never permission to bypass tool checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectInstruction {
+    pub path: String,
+    pub text: String,
+}
 
 /// One Code session as the session sidebar lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,26 +41,64 @@ pub struct CodeSessionSummary {
     /// The project folder as an absolute path.
     pub folder: String,
     pub mode: PermissionMode,
+    /// `None` follows the app's selected chat model until a session model is chosen.
+    #[serde(default)]
+    pub model: Option<crate::models::ModelKey>,
+    #[serde(default)]
+    pub draft: String,
     pub archived: bool,
 }
 
-/// Requests from the Code tab to the runtime. Wired into `Command` in sub-plan 2.
+/// A session name is one readable line, bounded independently of UTF-8 byte size.
+pub fn normalize_session_title(title: &str) -> Option<String> {
+    let title = title.trim();
+    (!title.is_empty() && title.chars().count() <= 200 && !title.chars().any(char::is_control))
+        .then(|| title.to_owned())
+}
+
+/// Folder names may contain line breaks or exceed the session-name limit.
+pub fn default_session_title(folder_name: &str) -> String {
+    let title: String = folder_name
+        .trim()
+        .chars()
+        .take(200)
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    normalize_session_title(&title).unwrap_or_else(|| "Project".to_owned())
+}
+
+/// Requests from the Code tab to the runtime.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeCommand {
     Load,
     Open {
         folder: String,
     },
+    Resume {
+        session_id: String,
+    },
+    Rename {
+        session_id: String,
+        title: String,
+    },
     SetMode {
         session_id: String,
         mode: PermissionMode,
+    },
+    SetModel {
+        session_id: String,
+        model: Option<crate::models::ModelKey>,
+    },
+    SaveDraft {
+        session_id: String,
+        draft: String,
     },
     Archive {
         session_id: String,
     },
 }
 
-/// Runtime notifications for the Code tab. Wired into `Event` in sub-plan 2.
+/// Runtime notifications for the Code tab. Mutations acknowledge durable saves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeEvent {
     Loaded {
@@ -55,9 +107,29 @@ pub enum CodeEvent {
         sandboxed: bool,
     },
     Opened(CodeSessionSummary),
+    Renamed {
+        session_id: String,
+        title: String,
+    },
+    InstructionsLoaded {
+        session_id: String,
+        files: Vec<ProjectInstruction>,
+    },
     ModeChanged {
         session_id: String,
         mode: PermissionMode,
+    },
+    ModelChanged {
+        session_id: String,
+        model: Option<crate::models::ModelKey>,
+    },
+    DraftSaved {
+        session_id: String,
+        draft: String,
+    },
+    DraftFailed {
+        session_id: String,
+        message: String,
     },
     Archived {
         session_id: String,
@@ -74,6 +146,8 @@ pub struct CodeState {
     pub sandboxed: bool,
     pub loaded: bool,
     pub error: Option<String>,
+    pub instructions: BTreeMap<String, Vec<ProjectInstruction>>,
+    pub draft_errors: BTreeMap<String, String>,
 }
 
 impl CodeState {
@@ -94,6 +168,11 @@ impl CodeState {
                     .collect();
                 self.loaded = true;
                 self.error = None;
+                self.instructions.retain(|id, _| {
+                    self.sessions
+                        .iter()
+                        .any(|session| session.id == *id && !session.archived)
+                });
                 let keep = self
                     .active
                     .as_deref()
@@ -110,6 +189,17 @@ impl CodeState {
                 self.sessions.insert(0, session);
                 self.error = None;
             }
+            CodeEvent::Renamed { session_id, title } => {
+                if let Some(session) = self.sessions.iter_mut().find(|s| s.id == *session_id) {
+                    session.title.clone_from(title);
+                    self.error = None;
+                }
+            }
+            CodeEvent::InstructionsLoaded { session_id, files } => {
+                if self.open_session(session_id).is_some() {
+                    self.instructions.insert(session_id.clone(), files.clone());
+                }
+            }
             CodeEvent::ModeChanged { session_id, mode } => {
                 let sandboxed = self.sandboxed;
                 if let Some(session) = self
@@ -118,7 +208,27 @@ impl CodeState {
                     .find(|session| session.id == *session_id)
                 {
                     session.mode = mode.effective(sandboxed);
+                    self.error = None;
                 }
+            }
+            CodeEvent::ModelChanged { session_id, model } => {
+                if let Some(session) = self.sessions.iter_mut().find(|s| s.id == *session_id) {
+                    session.model.clone_from(model);
+                    self.error = None;
+                }
+            }
+            CodeEvent::DraftSaved { session_id, draft } => {
+                if let Some(session) = self.sessions.iter_mut().find(|s| s.id == *session_id) {
+                    session.draft.clone_from(draft);
+                    self.draft_errors.remove(session_id);
+                }
+            }
+            CodeEvent::DraftFailed {
+                session_id,
+                message,
+            } => {
+                self.draft_errors
+                    .insert(session_id.clone(), message.clone());
             }
             CodeEvent::Archived { session_id } => {
                 if let Some(session) = self
@@ -127,7 +237,9 @@ impl CodeState {
                     .find(|session| session.id == *session_id)
                 {
                     session.archived = true;
+                    self.error = None;
                 }
+                self.instructions.remove(session_id);
                 if self.active.as_deref() == Some(session_id.as_str()) {
                     self.active = self.first_open();
                 }

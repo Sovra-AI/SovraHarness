@@ -6,6 +6,8 @@ fn session(id: &str, mode: PermissionMode) -> CodeSessionSummary {
         title: format!("Session {id}"),
         folder: format!("/work/{id}"),
         mode,
+        model: None,
+        draft: String::new(),
         archived: false,
     }
 }
@@ -118,4 +120,122 @@ fn errors_are_kept_until_the_next_successful_load() {
         sandboxed: false,
     });
     assert_eq!(state.error, None);
+}
+
+#[test]
+fn draft_and_model_acknowledgements_do_not_change_another_session() {
+    let mut state = loaded(
+        vec![
+            session("a", PermissionMode::Manual),
+            session("b", PermissionMode::Plan),
+        ],
+        false,
+    );
+    let model = Some(crate::models::ModelKey {
+        connection_id: "local".into(),
+        model_id: "coder".into(),
+    });
+    state.apply(&CodeEvent::ModelChanged {
+        session_id: "b".into(),
+        model: model.clone(),
+    });
+    state.apply(&CodeEvent::DraftFailed {
+        session_id: "b".into(),
+        message: "Disk full".into(),
+    });
+    state.apply(&CodeEvent::DraftSaved {
+        session_id: "a".into(),
+        draft: "My draft".into(),
+    });
+    assert_eq!(state.active.as_deref(), Some("a"));
+    assert_eq!(state.sessions[0].draft, "My draft");
+    assert_eq!(state.sessions[0].model, None);
+    assert_eq!(state.sessions[1].model, model);
+    assert!(state.sessions[1].draft.is_empty());
+    assert_eq!(state.draft_errors["b"], "Disk full");
+    state.apply(&CodeEvent::DraftSaved {
+        session_id: "b".into(),
+        draft: "Recovered".into(),
+    });
+    assert!(state.draft_errors.is_empty());
+    assert_eq!(state.sessions[1].draft, "Recovered");
+}
+
+#[test]
+fn renaming_and_archiving_clear_errors_without_losing_other_sessions() {
+    let mut state = loaded(
+        vec![
+            session("a", PermissionMode::Manual),
+            session("b", PermissionMode::Plan),
+        ],
+        false,
+    );
+    state.apply(&CodeEvent::Error("Previous failure".into()));
+    state.apply(&CodeEvent::Renamed {
+        session_id: "a".into(),
+        title: "Fix tests".into(),
+    });
+    assert_eq!(state.active_session().unwrap().title, "Fix tests");
+    assert_eq!(state.sessions[1].title, "Session b");
+    assert_eq!(state.error, None);
+    state.apply(&CodeEvent::Error("Previous failure".into()));
+    state.apply(&CodeEvent::Archived {
+        session_id: "a".into(),
+    });
+    assert_eq!(state.active_session().unwrap().id, "b");
+    assert_eq!(state.error, None);
+}
+
+#[test]
+fn instructions_follow_their_session_and_stale_notifications_are_ignored() {
+    let mut state = loaded(vec![session("a", PermissionMode::Manual)], false);
+    let event = CodeEvent::InstructionsLoaded {
+        session_id: "a".into(),
+        files: vec![super::ProjectInstruction {
+            path: "AGENTS.md".into(),
+            text: "Project instructions".into(),
+        }],
+    };
+    state.apply(&event);
+    assert_eq!(state.instructions["a"][0].text, "Project instructions");
+    state.apply(&CodeEvent::Archived {
+        session_id: "a".into(),
+    });
+    state.apply(&event);
+    assert!(state.instructions.is_empty());
+    state.apply(&CodeEvent::Opened(session("a", PermissionMode::Manual)));
+    state.apply(&event);
+    state.apply(&CodeEvent::Loaded {
+        sessions: Vec::new(),
+        sandboxed: false,
+    });
+    assert!(state.instructions.is_empty());
+}
+
+#[test]
+fn session_names_accept_unicode_and_reject_empty_multiline_and_oversized_names() {
+    use super::normalize_session_title;
+    assert_eq!(
+        normalize_session_title("  تحسين الموقع  ").as_deref(),
+        Some("تحسين الموقع")
+    );
+    assert!(normalize_session_title(&"🌱".repeat(200)).is_some());
+    for invalid in [
+        String::new(),
+        "\t\n".to_owned(),
+        "two\nlines".to_owned(),
+        "nul\0byte".to_owned(),
+        "x".repeat(201),
+    ] {
+        assert!(normalize_session_title(&invalid).is_none());
+    }
+}
+
+#[test]
+fn generated_titles_handle_unusual_folder_names_without_changing_the_folder() {
+    use super::default_session_title;
+    assert_eq!(default_session_title("  garden app  "), "garden app");
+    assert_eq!(default_session_title("project\nname"), "project name");
+    assert_eq!(default_session_title("\n\t"), "Project");
+    assert_eq!(default_session_title(&"🌱".repeat(250)), "🌱".repeat(200));
 }

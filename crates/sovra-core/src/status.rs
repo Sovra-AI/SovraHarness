@@ -20,7 +20,8 @@ impl RuntimeStatus {
                     version: version.clone(),
                 };
             }
-            Event::Training(_)
+            Event::Code(_)
+            | Event::Training(_)
             | Event::Auth(_)
             | Event::Memory(_)
             | Event::Connections(_)

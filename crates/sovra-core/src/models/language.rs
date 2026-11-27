@@ -228,6 +228,8 @@ pub enum ChromeKey {
     ChatHintFilesGenerating,
     LoginEmailPlaceholder,
     LoginPasswordPlaceholder,
+    NavCode,
+    NavCodeTooltip,
     NavTraining,
     NavTrainingTooltip,
     NavGroups,
@@ -237,7 +239,7 @@ pub enum ChromeKey {
 }
 
 impl ChromeKey {
-    pub const ALL: [Self; 92] = [
+    pub const ALL: [Self; 94] = [
         Self::LoginWelcomeTitle,
         Self::LoginWelcomeSubtitle,
         Self::LoginCreateTitle,
@@ -330,6 +332,8 @@ impl ChromeKey {
         Self::ChatWelcomeHelpHint,
         Self::NavTraining,
         Self::NavTrainingTooltip,
+        Self::NavCode,
+        Self::NavCodeTooltip,
     ];
 }
 
@@ -1080,6 +1084,8 @@ fn arabic(key: ChromeKey) -> &'static str {
         ChromeKey::ChatHintFilesGenerating => "أرسل هذه الملفات بعد انتهاء هذا الرد",
         ChromeKey::LoginEmailPlaceholder => "you@example.com",
         ChromeKey::LoginPasswordPlaceholder => "أدخل كلمة المرور",
+        ChromeKey::NavCode => "البرمجة",
+        ChromeKey::NavCodeTooltip => "العمل على ملفات مشروع على هذا الكمبيوتر",
         ChromeKey::NavTraining => "التدريب",
         ChromeKey::NavTrainingTooltip => "درّب نموذجاً صغيراً على هذا الكمبيوتر",
         ChromeKey::NavGroups => "المجموعات",
@@ -1191,6 +1197,8 @@ fn english(key: ChromeKey) -> &'static str {
         ChromeKey::ChatHintFilesGenerating => "Send these files after this reply finishes",
         ChromeKey::LoginEmailPlaceholder => "you@example.com",
         ChromeKey::LoginPasswordPlaceholder => "Enter your password",
+        ChromeKey::NavCode => "Code",
+        ChromeKey::NavCodeTooltip => "Work on a project on this computer",
         ChromeKey::NavTraining => "Training",
         ChromeKey::NavTrainingTooltip => "Train a small model on this computer",
         ChromeKey::NavGroups => "Groups",
