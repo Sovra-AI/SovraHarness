@@ -6,7 +6,12 @@
 mod glob;
 mod mode;
 mod path;
+mod permissions;
 
 pub use glob::PathPattern;
 pub use mode::PermissionMode;
 pub use path::{ProjectPath, resolve};
+pub use permissions::{
+    AskReason, CheckContext, Decision, DenyReason, PermissionRule, RuleEffect, RuleTarget,
+    ToolAction, decide,
+};
