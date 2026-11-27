@@ -86,8 +86,14 @@ mod tests {
 
     #[test]
     fn next_cycles_and_skips_bypass_without_a_sandbox() {
-        assert_eq!(PermissionMode::Manual.next(false), PermissionMode::AcceptEdits);
-        assert_eq!(PermissionMode::AcceptEdits.next(false), PermissionMode::Plan);
+        assert_eq!(
+            PermissionMode::Manual.next(false),
+            PermissionMode::AcceptEdits
+        );
+        assert_eq!(
+            PermissionMode::AcceptEdits.next(false),
+            PermissionMode::Plan
+        );
         assert_eq!(PermissionMode::Plan.next(false), PermissionMode::Auto);
         assert_eq!(PermissionMode::Auto.next(false), PermissionMode::Manual);
         assert_eq!(PermissionMode::Auto.next(true), PermissionMode::Bypass);
@@ -96,17 +102,32 @@ mod tests {
 
     #[test]
     fn a_saved_bypass_session_reopens_in_manual_without_a_sandbox() {
-        assert_eq!(PermissionMode::Bypass.effective(false), PermissionMode::Manual);
-        assert_eq!(PermissionMode::Bypass.effective(true), PermissionMode::Bypass);
+        assert_eq!(
+            PermissionMode::Bypass.effective(false),
+            PermissionMode::Manual
+        );
+        assert_eq!(
+            PermissionMode::Bypass.effective(true),
+            PermissionMode::Bypass
+        );
         assert_eq!(PermissionMode::Plan.effective(false), PermissionMode::Plan);
     }
 
     #[test]
     fn labels_match_the_mode_menu() {
-        let labels: Vec<_> = PermissionMode::ALL.iter().map(|mode| mode.label()).collect();
+        let labels: Vec<_> = PermissionMode::ALL
+            .iter()
+            .map(|mode| mode.label())
+            .collect();
         assert_eq!(
             labels,
-            ["Manual", "Accept edits", "Plan", "Auto", "Bypass permissions"]
+            [
+                "Manual",
+                "Accept edits",
+                "Plan",
+                "Auto",
+                "Bypass permissions"
+            ]
         );
     }
 }

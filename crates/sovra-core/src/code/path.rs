@@ -94,13 +94,19 @@ mod tests {
 
     #[test]
     fn dot_segments_are_normalised() {
-        assert_eq!(resolve("/work/app", "./src/../Cargo.toml"), inside("Cargo.toml"));
+        assert_eq!(
+            resolve("/work/app", "./src/../Cargo.toml"),
+            inside("Cargo.toml")
+        );
         assert_eq!(resolve("/work/app", "."), inside(""));
     }
 
     #[test]
     fn escaping_with_parent_segments_is_outside() {
-        assert_eq!(resolve("/work/app", "../secrets.txt"), outside("/work/secrets.txt"));
+        assert_eq!(
+            resolve("/work/app", "../secrets.txt"),
+            outside("/work/secrets.txt")
+        );
         assert_eq!(resolve("/work/app", "src/../../x"), outside("/work/x"));
     }
 
