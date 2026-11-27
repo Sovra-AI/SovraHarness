@@ -29,6 +29,10 @@ package version.
   command and a todo list. Each request maps onto the permission check; searches hide
   files that rules hide. Edits match exactly once, or once ignoring indentation, and
   keep the file's line endings. Declined or refused calls tell the helper not to retry.
+  Project file access goes through a capability on the project folder, so neither `..`
+  nor a symlink reaches outside it; searches skip what git ignores and never follow
+  links; writes are atomic and keep scripts executable; rewind snapshots are stored by
+  content hash and checked before restoring.
 
 - **First-time Pi sign-in inside Sovra.** Enter the Pi account and password in a
   private field, confirm its connection identity, and let Sovra verify the model

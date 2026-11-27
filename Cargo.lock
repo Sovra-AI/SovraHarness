@@ -15153,6 +15153,7 @@ dependencies = [
 name = "sovra-files"
 version = "0.5.0"
 dependencies = [
+ "blake3",
  "bzip2-rs",
  "cap-fs-ext",
  "cap-std",
@@ -15163,6 +15164,7 @@ dependencies = [
  "file-format",
  "flate2",
  "futures",
+ "ignore",
  "image",
  "infer",
  "lzma-rust2",
@@ -15172,6 +15174,7 @@ dependencies = [
  "object",
  "plist",
  "rayon",
+ "regex",
  "resvg 0.46.0",
  "rusqlite",
  "ruzstd",
@@ -15180,6 +15183,7 @@ dependencies = [
  "sha2 0.11.1",
  "sovra-core",
  "tar",
+ "tempfile",
  "umap-rs",
  "unicode-normalization",
  "xberg",
