@@ -34,13 +34,6 @@ pub struct ProjectInstruction {
     pub text: String,
 }
 
-/// A project-owned instruction file, ordered from the git root to the session folder.
-/// Its content is context for the helper, never permission to bypass tool checks.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProjectInstruction {
-    pub path: String,
-    pub text: String,
-}
 pub use tools::{
     CodeToolOutcome, CodeToolRequest, DEFAULT_READ_LINES, EditError, FolderEntry, Found, GrepMatch,
     MAX_LINE_CHARS, MAX_RESULTS, MAX_TEXT_BYTES, MAX_TODOS, ProjectAccess, ProjectFileError,
