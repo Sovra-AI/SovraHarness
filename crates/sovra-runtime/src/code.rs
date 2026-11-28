@@ -1,11 +1,12 @@
 //! Ordered, durable Code sessions. Project IO never runs on the UI or command loop.
 
+mod git;
 mod instructions;
 mod store;
 mod turn;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
@@ -47,6 +48,20 @@ pub(crate) struct CodeRuntime {
     task: tokio::task::JoinHandle<()>,
 }
 
+/// A git action a session asked for; each ends with a fresh status.
+enum GitAction {
+    Refresh,
+    Commit(String),
+    Switch { branch: String, create: bool },
+}
+
+/// Settings a new session copies from the one it was made from.
+struct Template {
+    title: String,
+    mode: PermissionMode,
+    model: Option<ModelKey>,
+}
+
 /// A turn finished on its own (its task sends this as its last act).
 struct Finished {
     session_id: String,
@@ -72,6 +87,7 @@ impl CodeRuntime {
                 book: Book::default(),
                 events,
                 live: HashMap::new(),
+                git: HashMap::new(),
                 finished,
                 generation: 0,
                 serial: Arc::new(AtomicU64::new(1)),
@@ -148,6 +164,8 @@ struct Actor {
     book: Book,
     events: Sender<Event>,
     live: HashMap<String, Live>,
+    /// At most one git action per session, so two never fight over the index lock.
+    git: HashMap<String, tokio::task::JoinHandle<()>>,
     finished: Sender<Finished>,
     generation: u64,
     serial: Arc<AtomicU64>,
@@ -315,6 +333,138 @@ impl Actor {
                 device.validate()?;
                 self.send(session_id, device.deploy_request(&session.title))
                     .await?;
+            }
+            CodeCommand::GitRefresh { session_id } => {
+                self.index(&session_id)?;
+                self.start_git(&session_id, GitAction::Refresh);
+            }
+            CodeCommand::GitCommit {
+                session_id,
+                message,
+            } => {
+                self.git_action(session_id, GitAction::Commit(message))
+                    .await?;
+            }
+            CodeCommand::GitSwitch {
+                session_id,
+                branch,
+                create,
+            } => {
+                self.git_action(session_id, GitAction::Switch { branch, create })
+                    .await?;
+            }
+            CodeCommand::NewWorktree { session_id, branch } => {
+                self.new_worktree(session_id, branch).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Starts a user's git action, or says why it has to wait.
+    async fn git_action(&mut self, session_id: String, action: GitAction) -> Result<(), String> {
+        self.index(&session_id)?;
+        if !self.start_git(&session_id, action) {
+            self.emit(CodeEvent::GitFailed {
+                session_id,
+                message: "Another git action is still running for this session.".into(),
+            })
+            .await;
+        }
+        Ok(())
+    }
+
+    /// Runs `action` in the session's folder, then reports its fresh status. Returns
+    /// false when another git action for the session is still running; a skipped
+    /// refresh is harmless because that action refreshes when it ends.
+    fn start_git(&mut self, session_id: &str, action: GitAction) -> bool {
+        if self
+            .git
+            .get(session_id)
+            .is_some_and(|task| !task.is_finished())
+        {
+            return false;
+        }
+        let Some(session) = self.book.sessions.iter().find(|s| s.id == session_id) else {
+            return false;
+        };
+        let folder = PathBuf::from(&session.folder);
+        let session_id = session_id.to_owned();
+        let events = self.events.clone();
+        let id = session_id.clone();
+        let task = self.spawner.spawn(async move {
+            let outcome = match action {
+                GitAction::Refresh => Ok(None),
+                GitAction::Commit(message) => git::commit(&folder, &message).await.map(Some),
+                GitAction::Switch { branch, create } => {
+                    git::switch(&folder, &branch, create).await.map(|()| None)
+                }
+            };
+            // Status first: it clears an old failure, which the outcome may then replace.
+            let mut report = vec![match git::status(&folder).await {
+                Ok(status) => CodeEvent::Git {
+                    session_id: id.clone(),
+                    status,
+                },
+                Err(message) => CodeEvent::GitFailed {
+                    session_id: id.clone(),
+                    message,
+                },
+            }];
+            report.extend(match outcome {
+                Ok(Some(commit)) => Some(CodeEvent::Committed {
+                    session_id: id,
+                    commit,
+                }),
+                Ok(None) => None,
+                Err(message) => Some(CodeEvent::GitFailed {
+                    session_id: id,
+                    message,
+                }),
+            });
+            for event in report {
+                let _ = events.send(Event::Code(event)).await;
+            }
+        });
+        self.git.insert(session_id, task);
+        true
+    }
+
+    /// Creates a branch in a new worktree and opens a session there that starts with
+    /// this session's mode and model.
+    async fn new_worktree(&mut self, session_id: String, branch: String) -> Result<(), String> {
+        let source = self.book.sessions[self.index(&session_id)?].clone();
+        if self
+            .git
+            .get(&session_id)
+            .is_some_and(|task| !task.is_finished())
+        {
+            self.emit(CodeEvent::GitFailed {
+                session_id,
+                message: "Another git action is still running for this session.".into(),
+            })
+            .await;
+            return Ok(());
+        }
+        match git::new_worktree(Path::new(&source.folder), &branch).await {
+            Ok(folder) => {
+                let title = default_session_title(&format!("{} · {}", source.title, branch.trim()));
+                self.open_session(
+                    folder.to_string_lossy().into_owned(),
+                    source.device,
+                    Some(Template {
+                        title,
+                        mode: source.mode,
+                        model: source.model,
+                    }),
+                )
+                .await?;
+            }
+            Err(message) => {
+                self.emit(CodeEvent::GitFailed {
+                    session_id,
+                    message,
+                })
+                .await;
             }
         }
         Ok(())
@@ -510,6 +660,8 @@ impl Actor {
                 .is_some_and(|run| run.generation == done.generation)
         {
             live.run = None;
+            // The turn may have edited files or run git itself.
+            self.start_git(&done.session_id, GitAction::Refresh);
         }
     }
 
@@ -536,6 +688,9 @@ impl Actor {
     }
 
     fn stop_all(&mut self) {
+        for (_, task) in self.git.drain() {
+            task.abort();
+        }
         for live in self.live.values_mut() {
             live.shared.decline_all();
             if let Some(run) = live.run.take() {
@@ -640,6 +795,16 @@ impl Actor {
         folder: String,
         device: Option<sovra_core::code::DeviceTarget>,
     ) -> Result<(), String> {
+        self.open_session(folder, device, None).await
+    }
+
+    /// Adds a session for `folder`, named after it unless `like` gives its settings.
+    async fn open_session(
+        &mut self,
+        folder: String,
+        device: Option<sovra_core::code::DeviceTarget>,
+        like: Option<Template>,
+    ) -> Result<(), String> {
         if self.book.sessions.len() >= store::MAX_SESSIONS {
             return Err("The saved session limit has been reached. Your existing sessions are still available.".into());
         }
@@ -651,7 +816,7 @@ impl Actor {
                 .and_then(|name| name.to_str())
                 .unwrap_or("Project"),
         );
-        let session = CodeSessionSummary {
+        let mut session = CodeSessionSummary {
             id: crate::private_storage::random_secret()?,
             title,
             folder: project.folder,
@@ -661,15 +826,21 @@ impl Actor {
             archived: false,
             device,
         };
+        if let Some(like) = like {
+            session.title = like.title;
+            session.mode = like.mode.effective(false);
+            session.model = like.model;
+        }
         let mut next = self.book.clone();
         next.sessions.insert(0, session.clone());
         self.save(next).await?;
         self.emit(CodeEvent::Opened(session.clone())).await;
         self.emit(CodeEvent::InstructionsLoaded {
-            session_id: session.id,
+            session_id: session.id.clone(),
             files: project.files,
         })
         .await;
+        self.start_git(&session.id, GitAction::Refresh);
         Ok(())
     }
 
@@ -695,6 +866,7 @@ impl Actor {
             files: project.files,
         })
         .await;
+        self.start_git(id, GitAction::Refresh);
         Ok(())
     }
 }

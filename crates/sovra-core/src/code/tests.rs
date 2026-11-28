@@ -1,4 +1,4 @@
-use super::{CodeEvent, CodeSessionSummary, CodeState, PermissionMode};
+use super::{CodeEvent, CodeSessionSummary, CodeState, GitStatus, PermissionMode};
 
 fn session(id: &str, mode: PermissionMode) -> CodeSessionSummary {
     CodeSessionSummary {
@@ -239,4 +239,48 @@ fn generated_titles_handle_unusual_folder_names_without_changing_the_folder() {
     assert_eq!(default_session_title("project\nname"), "project name");
     assert_eq!(default_session_title("\n\t"), "Project");
     assert_eq!(default_session_title(&"🌱".repeat(250)), "🌱".repeat(200));
+}
+
+#[test]
+fn git_status_commits_and_failures_are_kept_per_session_and_dropped_on_archive() {
+    let mut state = loaded(
+        vec![
+            session("a", PermissionMode::Manual),
+            session("b", PermissionMode::Manual),
+        ],
+        false,
+    );
+    let status = GitStatus::parse("# branch.oid abc\0# branch.head main\0? new.rs\0");
+    state.apply(&CodeEvent::Git {
+        session_id: "a".into(),
+        status: Some(status.clone()),
+    });
+    state.apply(&CodeEvent::Git {
+        session_id: "b".into(),
+        status: None,
+    });
+    assert_eq!(state.git["a"].status.as_ref(), Some(&status));
+    assert!(state.git["b"].checked && state.git["b"].status.is_none());
+
+    state.apply(&CodeEvent::GitFailed {
+        session_id: "a".into(),
+        message: "Nothing to commit.".into(),
+    });
+    assert_eq!(state.git["a"].error.as_deref(), Some("Nothing to commit."));
+    assert_eq!(state.git["b"].error, None);
+    state.apply(&CodeEvent::Committed {
+        session_id: "a".into(),
+        commit: "def".into(),
+    });
+    assert_eq!(state.git["a"].last_commit.as_deref(), Some("def"));
+    assert_eq!(
+        state.git["a"].error, None,
+        "a commit clears the old failure"
+    );
+
+    state.apply(&CodeEvent::Archived {
+        session_id: "a".into(),
+    });
+    assert!(!state.git.contains_key("a"));
+    assert!(state.git.contains_key("b"));
 }

@@ -23,16 +23,35 @@ fn client(root: &Path) -> crate::Client {
     .unwrap()
 }
 
-async fn next(client: &crate::Client) -> CodeEvent {
+/// Git status reports arrive from background tasks at any point; tests of session
+/// behaviour skip them, and git tests read them with [`next_git`].
+fn is_git(event: &CodeEvent) -> bool {
+    matches!(
+        event,
+        CodeEvent::Git { .. } | CodeEvent::Committed { .. } | CodeEvent::GitFailed { .. }
+    )
+}
+
+async fn next_matching(client: &crate::Client, git: bool) -> CodeEvent {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
-            if let Event::Code(event) = client.events().recv().await.unwrap() {
+            if let Event::Code(event) = client.events().recv().await.unwrap()
+                && is_git(&event) == git
+            {
                 return event;
             }
         }
     })
     .await
     .expect("Code event deadline")
+}
+
+async fn next(client: &crate::Client) -> CodeEvent {
+    next_matching(client, false).await
+}
+
+async fn next_git(client: &crate::Client) -> CodeEvent {
+    next_matching(client, true).await
 }
 
 fn send(client: &crate::Client, command: CodeCommand) {
@@ -510,5 +529,87 @@ async fn one_click_board_projects_open_with_the_board_chosen() {
         "{}",
         second.folder
     );
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn sessions_report_git_status_commit_and_open_new_worktrees() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = super::git::tests::repository();
+    let client = client(&temp.path().join("code"));
+
+    let session = open(&client, repo.path()).await;
+    let CodeEvent::Git { session_id, status } = next_git(&client).await else {
+        panic!("Expected the opening status");
+    };
+    assert_eq!(session_id, session.id);
+    let status = status.expect("a repository");
+    assert_eq!(status.branch.as_deref(), Some("main"));
+    assert!(!status.dirty());
+
+    std::fs::write(repo.path().join("change.rs"), "\n").unwrap();
+    send(
+        &client,
+        CodeCommand::GitCommit {
+            session_id: session.id.clone(),
+            message: "Add change".into(),
+        },
+    );
+    let CodeEvent::Git { status, .. } = next_git(&client).await else {
+        panic!("Expected the status after committing");
+    };
+    let clean = status.expect("a repository");
+    assert!(!clean.dirty());
+    assert!(
+        matches!(next_git(&client).await, CodeEvent::Committed { commit, .. } if clean.commit.as_deref() == Some(commit.as_str()))
+    );
+
+    send(
+        &client,
+        CodeCommand::GitCommit {
+            session_id: session.id.clone(),
+            message: "Nothing".into(),
+        },
+    );
+    assert!(matches!(next_git(&client).await, CodeEvent::Git { .. }));
+    assert!(matches!(
+        next_git(&client).await,
+        CodeEvent::GitFailed { .. }
+    ));
+
+    send(
+        &client,
+        CodeCommand::SetMode {
+            session_id: session.id.clone(),
+            mode: PermissionMode::AcceptEdits,
+        },
+    );
+    assert!(matches!(next(&client).await, CodeEvent::ModeChanged { .. }));
+    send(
+        &client,
+        CodeCommand::NewWorktree {
+            session_id: session.id.clone(),
+            branch: "feat/side".into(),
+        },
+    );
+    let CodeEvent::Opened(side) = next(&client).await else {
+        panic!("Expected the worktree session");
+    };
+    assert_eq!(side.title, format!("{} · feat/side", session.title));
+    assert_eq!(side.mode, PermissionMode::AcceptEdits);
+    assert!(
+        side.folder.contains(".sovra/worktrees/feat-side"),
+        "{}",
+        side.folder
+    );
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::InstructionsLoaded { .. }
+    ));
+    let CodeEvent::Git { session_id, status } = next_git(&client).await else {
+        panic!("Expected the worktree status");
+    };
+    assert_eq!(session_id, side.id);
+    assert_eq!(status.unwrap().branch.as_deref(), Some("feat/side"));
     stop(client).await;
 }

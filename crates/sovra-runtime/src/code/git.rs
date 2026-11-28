@@ -1,0 +1,231 @@
+//! Runs the `git` CLI for a Code session: status, commit, branch switch and new
+//! worktrees. Arguments go straight to `git` (never through a shell), prompts are
+//! off, output is bounded and the whole process group ends on timeout or drop.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use sovra_core::code::{
+    GitStatus, GitWorktree, valid_branch_name, valid_commit_message, worktree_folder,
+};
+use tokio::io::AsyncReadExt as _;
+
+/// Reading status and listing worktrees.
+const QUICK: Duration = Duration::from_secs(30);
+/// Commits run the project's hooks; checkouts write files.
+const SLOW: Duration = Duration::from_secs(120);
+/// Enough for [`sovra_core::code::MAX_STATUS_FILES`] long paths.
+const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
+/// Error text shown to the developer.
+const MAX_ERROR_CHARS: usize = 600;
+
+struct Output {
+    stdout: String,
+    stderr: String,
+    success: bool,
+}
+
+/// Runs `git -C dir args…` and collects bounded output.
+async fn git(dir: &Path, args: &[&str], timeout: Duration) -> Result<Output, String> {
+    let mut command = tokio::process::Command::new("git");
+    command
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        // Never wait on a credential or editor prompt nobody can answer.
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_EDITOR", "true")
+        // Status refreshes must not take the index lock a running command needs.
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        // Stable English messages for the "not a repository" check.
+        .env("LC_ALL", "C")
+        .kill_on_drop(true);
+    crate::terminal::own_process_group(&mut command);
+    let mut child = command.spawn().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            "Git isn't installed, or isn't on this computer's PATH.".to_owned()
+        } else {
+            format!("Could not start git: {error}")
+        }
+    })?;
+    // Ends git and anything it started (hooks) if this future is dropped or times out.
+    let _group = crate::terminal::GroupGuard::new(child.id());
+    let stdout = child.stdout.take().ok_or("Could not read git's output.")?;
+    let stderr = child.stderr.take().ok_or("Could not read git's output.")?;
+    let run = async {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let mut stdout = stdout.take(MAX_OUTPUT_BYTES);
+        let mut stderr = stderr.take(MAX_OUTPUT_BYTES);
+        let (read_out, read_err) =
+            tokio::join!(stdout.read_to_end(&mut out), stderr.read_to_end(&mut err),);
+        read_out.and(read_err).map_err(|error| error.to_string())?;
+        // Close the pipes first so git can't block writing past the bound.
+        drop(stdout);
+        drop(stderr);
+        let status = child.wait().await.map_err(|error| error.to_string())?;
+        Ok::<_, String>(Output {
+            stdout: String::from_utf8_lossy(&out).into_owned(),
+            stderr: String::from_utf8_lossy(&err).into_owned(),
+            success: status.success(),
+        })
+    };
+    tokio::time::timeout(timeout, run)
+        .await
+        .map_err(|_| format!("git {} took too long and was stopped.", args[0]))?
+}
+
+/// The readable part of a failed git call.
+fn failure(output: &Output) -> String {
+    let text = output.stderr.trim();
+    let text = if text.is_empty() {
+        output.stdout.trim()
+    } else {
+        text
+    };
+    let mut message: String = text.chars().take(MAX_ERROR_CHARS).collect();
+    if message.is_empty() {
+        "git reported an error.".clone_into(&mut message);
+    }
+    message
+}
+
+fn not_a_repository(output: &Output) -> bool {
+    output.stderr.contains("not a git repository")
+}
+
+/// The folder's status, or `None` when it isn't inside a git repository.
+pub(super) async fn status(dir: &Path) -> Result<Option<GitStatus>, String> {
+    let output = git(dir, &["status", "--porcelain=v2", "--branch", "-z"], QUICK).await?;
+    if output.success {
+        Ok(Some(GitStatus::parse(&output.stdout)))
+    } else if not_a_repository(&output) {
+        Ok(None)
+    } else {
+        Err(failure(&output))
+    }
+}
+
+/// Stages every change and commits it. Returns the new commit's hash.
+pub(super) async fn commit(dir: &Path, message: &str) -> Result<String, String> {
+    let message = valid_commit_message(message).ok_or("Write a short commit message first.")?;
+    let staged = git(dir, &["add", "--all"], SLOW).await?;
+    if !staged.success {
+        return Err(failure(&staged));
+    }
+    // A message starting with `-` is safe: it is `-m`'s own argument.
+    let committed = git(dir, &["commit", "--quiet", "-m", &message], SLOW).await?;
+    if !committed.success {
+        return Err(failure(&committed));
+    }
+    let head = git(dir, &["rev-parse", "HEAD"], QUICK).await?;
+    if !head.success {
+        return Err(failure(&head));
+    }
+    Ok(head.stdout.trim().to_owned())
+}
+
+/// Checks out `branch`, creating it from HEAD when `create` is set.
+pub(super) async fn switch(dir: &Path, branch: &str, create: bool) -> Result<(), String> {
+    let branch = valid_branch_name(branch).ok_or("That isn't a valid branch name.")?;
+    let args: &[&str] = if create {
+        &["switch", "--create", &branch]
+    } else {
+        &["switch", &branch]
+    };
+    let output = git(dir, args, SLOW).await?;
+    if output.success {
+        Ok(())
+    } else {
+        Err(failure(&output))
+    }
+}
+
+/// The repository's top folder.
+async fn root(dir: &Path) -> Result<PathBuf, String> {
+    let output = git(dir, &["rev-parse", "--show-toplevel"], QUICK).await?;
+    if output.success {
+        Ok(PathBuf::from(output.stdout.trim()))
+    } else if not_a_repository(&output) {
+        Err("This folder isn't in a git repository.".to_owned())
+    } else {
+        Err(failure(&output))
+    }
+}
+
+/// Creates `branch` from HEAD in a new worktree and returns the folder to open: the
+/// session's own sub-folder inside the new worktree when it has one.
+pub(super) async fn new_worktree(dir: &Path, branch: &str) -> Result<PathBuf, String> {
+    let branch = valid_branch_name(branch).ok_or("That isn't a valid branch name.")?;
+    let root = root(dir).await?;
+    // A linked worktree's `--show-toplevel` is itself; nest new ones under the main one.
+    let listed = git(dir, &["worktree", "list", "--porcelain", "-z"], QUICK).await?;
+    if !listed.success {
+        return Err(failure(&listed));
+    }
+    let worktrees = GitWorktree::parse_list(&listed.stdout);
+    if worktrees
+        .iter()
+        .any(|tree| tree.branch.as_deref() == Some(branch.as_str()))
+    {
+        return Err(format!(
+            "{branch} is already checked out in another worktree."
+        ));
+    }
+    let main = worktrees
+        .first()
+        .map_or_else(|| root.clone(), |tree| PathBuf::from(&tree.path));
+    let folder = worktree_folder(&main, &branch);
+    if tokio::fs::try_exists(&folder).await.unwrap_or(true) {
+        return Err(format!("{} already exists.", folder.display()));
+    }
+    ignore_sovra_folder(&main).await?;
+    let target = folder.to_string_lossy().into_owned();
+    let output = git(
+        dir,
+        &["worktree", "add", "-b", &branch, "--", &target],
+        SLOW,
+    )
+    .await?;
+    if !output.success {
+        return Err(failure(&output));
+    }
+    // git prints resolved paths (`/private/var` on macOS), so resolve before comparing.
+    let resolved = tokio::fs::canonicalize(dir)
+        .await
+        .unwrap_or_else(|_| dir.to_path_buf());
+    let inner = resolved.strip_prefix(&root).unwrap_or(Path::new(""));
+    let session_folder = folder.join(inner);
+    Ok(
+        if tokio::fs::try_exists(&session_folder)
+            .await
+            .unwrap_or(false)
+        {
+            session_folder
+        } else {
+            folder
+        },
+    )
+}
+
+/// Keeps `.sovra/` out of the project's status without editing the user's
+/// `.gitignore`: an ignore file inside the folder that ignores everything.
+async fn ignore_sovra_folder(main: &Path) -> Result<(), String> {
+    let sovra = main.join(".sovra");
+    tokio::fs::create_dir_all(&sovra)
+        .await
+        .map_err(|error| format!("Could not create {}: {error}", sovra.display()))?;
+    let ignore = sovra.join(".gitignore");
+    if tokio::fs::try_exists(&ignore).await.unwrap_or(false) {
+        return Ok(());
+    }
+    tokio::fs::write(&ignore, "# Sovra's own files.\n*\n")
+        .await
+        .map_err(|error| format!("Could not write {}: {error}", ignore.display()))
+}
+
+#[cfg(test)]
+pub(super) mod tests;

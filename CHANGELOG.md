@@ -43,6 +43,15 @@ package version.
   guide covers Raspberry Pi, BeagleBone Black, Jetson, ESP32, Pico and other boards:
   identify the exact model first, then use `ssh`/`scp` or the board's own CLI.
 
+- **Code: git and worktrees (in progress).** Each Code session reads its folder's git
+  status (branch, upstream ahead/behind, staged, unstaged, untracked and conflicted
+  files) when it opens and after every request. Sessions can commit all changes,
+  switch or create a branch, and start a **new worktree**: a branch checked out under
+  `.sovra/worktrees/` with its own session, copying the mode and model, so two tasks
+  run side by side. Git runs as the `git` program with arguments (no shell), no
+  prompts, a time limit and bounded output; `.sovra/` ignores itself, so the
+  project's `.gitignore` is never edited.
+
 - **Code tab (in progress).** Developer permission modes (Manual, Accept edits, Plan,
   Auto, Bypass permissions; Bypass only while sandboxed). Path rules use
   project-relative globs (`*`, `?`, `**`). Paths outside the project folder are detected

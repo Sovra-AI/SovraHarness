@@ -6,6 +6,7 @@
 mod checkpoints;
 mod devices;
 mod diff;
+mod git;
 mod glob;
 mod mode;
 mod models;
@@ -19,6 +20,10 @@ pub use devices::{
     DEVICE_MODELS, DeviceKind, DeviceModel, DeviceTarget, MAX_ADDRESS_CHARS, device_model,
 };
 pub use diff::{DiffLine, DiffLineKind, FileChange, MAX_DIFF_LINES};
+pub use git::{
+    FileState, GitFile, GitStatus, GitWorktree, MAX_BRANCH_CHARS, MAX_COMMIT_MESSAGE_BYTES,
+    MAX_STATUS_FILES, WORKTREES_DIR, valid_branch_name, valid_commit_message, worktree_folder,
+};
 pub use glob::PathPattern;
 pub use mode::PermissionMode;
 pub use models::{CodeModelChoice, code_model_choices, valid_model_key};
@@ -151,6 +156,28 @@ pub enum CodeCommand {
     NewBoardProject {
         model: String,
     },
+    /// Re-reads the git status of the session's folder.
+    GitRefresh {
+        session_id: String,
+    },
+    /// Stages every change in the session's repository and commits it.
+    GitCommit {
+        session_id: String,
+        message: String,
+    },
+    /// Checks out `branch` in the session's repository, creating it from HEAD when
+    /// `create` is set.
+    GitSwitch {
+        session_id: String,
+        branch: String,
+        create: bool,
+    },
+    /// Creates `branch` in a new worktree under [`WORKTREES_DIR`] and opens a session
+    /// there, so two tasks can run side by side without touching each other's files.
+    NewWorktree {
+        session_id: String,
+        branch: String,
+    },
 }
 
 /// Runtime notifications for the Code tab. Mutations acknowledge durable saves.
@@ -223,7 +250,34 @@ pub enum CodeEvent {
         session_id: String,
         device: Option<DeviceTarget>,
     },
+    /// The git status of a session's folder; `None` when it is not in a repository.
+    Git {
+        session_id: String,
+        status: Option<GitStatus>,
+    },
+    Committed {
+        session_id: String,
+        /// The new commit's hash.
+        commit: String,
+    },
+    /// A git action for this session failed; safe to show.
+    GitFailed {
+        session_id: String,
+        message: String,
+    },
     Error(String),
+}
+
+/// What the Code tab knows about one session's repository.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionGit {
+    /// `None` until the first status arrives, and when the folder is not a repository.
+    pub status: Option<GitStatus>,
+    /// Whether a status has arrived at all, so "not a repository" can be told apart
+    /// from "not checked yet".
+    pub checked: bool,
+    pub last_commit: Option<String>,
+    pub error: Option<String>,
 }
 
 /// The Code tab's sessions, folded from [`CodeEvent`]s.
@@ -238,6 +292,7 @@ pub struct CodeState {
     pub instructions: BTreeMap<String, Vec<ProjectInstruction>>,
     pub draft_errors: BTreeMap<String, String>,
     pub transcripts: BTreeMap<String, CodeTranscript>,
+    pub git: BTreeMap<String, SessionGit>,
 }
 
 impl CodeState {
@@ -330,6 +385,7 @@ impl CodeState {
                     self.error = None;
                 }
                 self.instructions.remove(session_id);
+                self.git.remove(session_id);
                 if self.active.as_deref() == Some(session_id.as_str()) {
                     self.active = self.first_open();
                 }
@@ -359,6 +415,21 @@ impl CodeState {
                     self.error = None;
                 }
             }
+            CodeEvent::Git { session_id, status } => {
+                let git = self.git.entry(session_id.clone()).or_default();
+                git.status.clone_from(status);
+                git.checked = true;
+                git.error = None;
+            }
+            CodeEvent::Committed { session_id, commit } => {
+                let git = self.git.entry(session_id.clone()).or_default();
+                git.last_commit = Some(commit.clone());
+                git.error = None;
+            }
+            CodeEvent::GitFailed {
+                session_id,
+                message,
+            } => self.git.entry(session_id.clone()).or_default().error = Some(message.clone()),
             CodeEvent::Error(message) => self.error = Some(message.clone()),
         }
     }
