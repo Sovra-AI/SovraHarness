@@ -159,6 +159,8 @@ fn main() -> anyhow::Result<()> {
                 files: Some(Arc::new(sovra_files::LocalProjectFiles::new(
                     data_dir.as_path().join("code").join("snapshots"),
                 ))),
+                projects: directories::UserDirs::new()
+                    .map(|dirs| dirs.home_dir().join("Sovra Projects")),
             }),
             training: Some(sovra_runtime::TrainingConfig {
                 engine: Arc::new(sovra_train::BurnTrainingEngine::default()),

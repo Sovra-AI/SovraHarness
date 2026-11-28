@@ -15,6 +15,7 @@ fn client(root: &Path) -> crate::Client {
             code: Some(CodeConfig {
                 directory: root.to_owned(),
                 files: None,
+                projects: Some(root.join("projects")),
             }),
             ..crate::RuntimeServices::default()
         },
@@ -466,6 +467,48 @@ async fn sending_without_file_access_explains_the_problem() {
     assert!(
         matches!(&event, CodeEvent::Error(message) if message.contains("Project file access")),
         "{event:?}"
+    );
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn one_click_board_projects_open_with_the_board_chosen() {
+    let temp = tempfile::tempdir().unwrap();
+    let client = client(&temp.path().join("code"));
+    send(
+        &client,
+        CodeCommand::NewBoardProject {
+            model: "raspberry-pi".into(),
+        },
+    );
+    let CodeEvent::Opened(first) = next(&client).await else {
+        panic!("Expected a new session");
+    };
+    assert!(
+        first.folder.ends_with("Raspberry Pi project"),
+        "{}",
+        first.folder
+    );
+    let device = first.device.clone().expect("board chosen");
+    assert_eq!(device.model, "raspberry-pi");
+    assert_eq!(device.address, "pi@raspberrypi.local");
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::InstructionsLoaded { .. }
+    ));
+    send(
+        &client,
+        CodeCommand::NewBoardProject {
+            model: "raspberry-pi".into(),
+        },
+    );
+    let CodeEvent::Opened(second) = next(&client).await else {
+        panic!("Expected a second session");
+    };
+    assert!(
+        second.folder.ends_with("Raspberry Pi project 2"),
+        "{}",
+        second.folder
     );
     stop(client).await;
 }

@@ -14,6 +14,22 @@ package version.
 
 ## [Unreleased]
 
+- **Pick your board, code it, press Deploy.** The Code start page lists Raspberry Pi,
+  Pico, BeagleBone Black and other BeagleBoards, Jetson, Orange Pi/Radxa, ESP32/ESP8266,
+  Arduino and any Linux computer. One click creates a project folder in
+  `~/Sovra Projects` and opens a session with that board chosen (Linux boards start
+  with their usual address, such as `pi@raspberrypi.local`). Every request knows the
+  board, and **Deploy to …** copies the project over SSH (or uploads it with
+  `mpremote` / `arduino-cli`), starts it and shows its first output, with every command
+  on an approval card. Three official plugins are listed under **Plugins → Made by
+  Sovra**: Raspberry Pi
+  ([Sovra-AI/sovra-raspberry-pi](https://github.com/Sovra-AI/sovra-raspberry-pi)),
+  BeagleBone ([Sovra-AI/sovra-beaglebone](https://github.com/Sovra-AI/sovra-beaglebone))
+  and Small boards
+  ([Sovra-AI/sovra-microcontrollers](https://github.com/Sovra-AI/sovra-microcontrollers)).
+  Once installed, each offers **Code for my …** buttons plus set-up, health-check and
+  fix-it skills in chat.
+
 - **Code: a native coding workspace that works.** Open a project folder and type a
   request; Enter sends it. The helper streams its reply, reads, searches, edits and
   writes files, runs commands with live output, and keeps a visible plan. Every file

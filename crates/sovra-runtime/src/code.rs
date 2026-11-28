@@ -28,6 +28,8 @@ pub struct CodeConfig {
     pub directory: PathBuf,
     /// Project-confined file IO; without it sessions open but the helper can't work.
     pub files: Option<Arc<dyn ProjectFiles>>,
+    /// Where one-click board projects are created (e.g. `~/Sovra Projects`).
+    pub projects: Option<PathBuf>,
 }
 
 /// Runtime services a Code turn needs from elsewhere in the runtime.
@@ -208,7 +210,8 @@ impl Actor {
                 })
                 .await;
             }
-            CodeCommand::Open { folder } => self.open(folder).await?,
+            CodeCommand::Open { folder } => self.open(folder, None).await?,
+            CodeCommand::NewBoardProject { model } => self.new_board_project(&model).await?,
             CodeCommand::Resume { session_id } => self.resume(&session_id).await?,
             CodeCommand::Rename { session_id, title } => {
                 let title = normalize_session_title(&title)
@@ -293,6 +296,26 @@ impl Actor {
                 }
             }
             CodeCommand::Undo { session_id } => self.undo(&session_id).await?,
+            CodeCommand::SetDevice { session_id, device } => {
+                if let Some(device) = &device {
+                    device.validate()?;
+                }
+                let index = self.index(&session_id)?;
+                let mut next = self.book.clone();
+                next.sessions[index].device.clone_from(&device);
+                self.save(next).await?;
+                self.emit(CodeEvent::DeviceChanged { session_id, device })
+                    .await;
+            }
+            CodeCommand::Deploy { session_id } => {
+                let session = self.book.sessions[self.index(&session_id)?].clone();
+                let device = session
+                    .device
+                    .ok_or("Choose the board to deploy to first.")?;
+                device.validate()?;
+                self.send(session_id, device.deploy_request(&session.title))
+                    .await?;
+            }
         }
         Ok(())
     }
@@ -422,6 +445,10 @@ impl Actor {
             mode: session.mode,
             instructions,
             search,
+            device: session
+                .device
+                .as_ref()
+                .map(sovra_core::code::DeviceTarget::context),
         };
         let _ = events
             .send(Event::Code(CodeEvent::TurnStarted {
@@ -562,7 +589,57 @@ impl Actor {
         Ok(())
     }
 
-    async fn open(&mut self, folder: String) -> Result<(), String> {
+    async fn new_board_project(&mut self, model: &str) -> Result<(), String> {
+        let board = sovra_core::code::device_model(model).ok_or("Choose a board from the list.")?;
+        let parent = self
+            .config
+            .as_ref()
+            .and_then(|config| config.projects.clone())
+            .ok_or("Choose Open project to pick a folder for this board.")?;
+        let stem = format!(
+            "{} project",
+            board.name.split(" (").next().unwrap_or(board.name)
+        );
+        let folder = tokio::task::spawn_blocking(move || {
+            std::fs::create_dir_all(&parent).map_err(|error| error.to_string())?;
+            for n in 1..1000 {
+                let name = if n == 1 {
+                    stem.clone()
+                } else {
+                    format!("{stem} {n}")
+                };
+                let candidate = parent.join(name);
+                match std::fs::create_dir(&candidate) {
+                    Ok(()) => return Ok(candidate),
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(error) => return Err(error.to_string()),
+                }
+            }
+            Err("There are too many board projects in this folder.".to_owned())
+        })
+        .await
+        .map_err(|_| "Couldn't create the project folder.".to_owned())?
+        .map_err(|error| format!("Couldn't create the project folder: {error}"))?;
+        let folder = folder
+            .to_str()
+            .ok_or("The project folder name must be valid UTF-8.")?
+            .to_owned();
+        let device = sovra_core::code::DeviceTarget {
+            model: board.id.to_owned(),
+            address: if board.kind == sovra_core::code::DeviceKind::Linux {
+                board.address_hint.to_owned()
+            } else {
+                String::new()
+            },
+        };
+        self.open(folder, Some(device)).await
+    }
+
+    async fn open(
+        &mut self,
+        folder: String,
+        device: Option<sovra_core::code::DeviceTarget>,
+    ) -> Result<(), String> {
         if self.book.sessions.len() >= store::MAX_SESSIONS {
             return Err("The saved session limit has been reached. Your existing sessions are still available.".into());
         }
@@ -582,6 +659,7 @@ impl Actor {
             model: None,
             draft: String::new(),
             archived: false,
+            device,
         };
         let mut next = self.book.clone();
         next.sessions.insert(0, session.clone());

@@ -46,6 +46,7 @@ fn session(id: &str) -> CodeSessionSummary {
         model: None,
         draft: String::new(),
         archived: false,
+        device: None,
     }
 }
 
@@ -493,11 +494,10 @@ fn a_turn_streams_asks_for_approval_and_can_be_stopped_at_every_size(cx: &mut Te
         cx.update_window(window.into(), |_, window, cx| window.press("enter", cx))
             .unwrap();
         let sent = std::iter::from_fn(|| commands.try_recv().ok())
-            .filter_map(|command| match command {
+            .find_map(|command| match command {
                 Command::Code(command @ CodeCommand::Send { .. }) => Some(command),
                 _ => None,
             })
-            .next()
             .expect("Enter sends the draft");
         assert_eq!(
             sent,

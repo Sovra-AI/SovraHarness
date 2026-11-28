@@ -386,11 +386,34 @@ fn official_card(
         .items_center()
         .gap(t.space.small);
     if enabled {
+        // A board plugin's first step is building for the board: one click opens Code
+        // with a project for it, where Deploy puts it on the board.
+        for (slot, board) in plugin.boards.iter().enumerate() {
+            let Some(model) = sovra_core::code::device_model(board) else {
+                continue;
+            };
+            let name = model.name.split(" (").next().unwrap_or(model.name);
+            actions = actions.child(
+                design::primary_button(
+                    format!("plugin-official-code-{index}-{slot}"),
+                    format!("Code for my {name}"),
+                    cx,
+                )
+                .icon(IconName::Code)
+                .accessibility_label(format!(
+                    "Code for my {name}: open the Code workspace with a new project"
+                ))
+                .disabled(busy)
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.code_for_board(board, cx);
+                })),
+            );
+        }
         // Each button starts one of its skills in chat with a ready request, so the
         // person always has an obvious next step once it is set up.
         for (step, action) in plugin.actions.iter().enumerate() {
             let command = plugin.command(action);
-            let button = if step == 0 {
+            let button = if step == 0 && plugin.boards.is_empty() {
                 design::primary_button(("plugin-official-try", index), action.label, cx)
                     .icon(IconName::MessageCircle)
             } else {

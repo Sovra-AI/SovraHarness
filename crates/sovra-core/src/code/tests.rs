@@ -9,6 +9,7 @@ fn session(id: &str, mode: PermissionMode) -> CodeSessionSummary {
         model: None,
         draft: String::new(),
         archived: false,
+        device: None,
     }
 }
 

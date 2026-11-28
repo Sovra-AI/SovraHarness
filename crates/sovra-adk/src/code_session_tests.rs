@@ -95,6 +95,7 @@ fn turn(prompt: &str, mode: PermissionMode) -> CodeTurn {
             text: "Run `just test` before finishing.".into(),
         }],
         search: None,
+        device: None,
     }
 }
 
@@ -220,6 +221,7 @@ fn oversized_project_instructions_are_cut() {
             },
         ],
         search: None,
+        device: None,
         ..turn("x", PermissionMode::Manual)
     };
     let text = instruction("/work/app", &huge);
@@ -285,4 +287,16 @@ fn the_guide_covers_boards_and_web_lookups() {
     assert!(text.contains("BeagleBone Black"));
     assert!(text.contains("/proc/device-tree/model"));
     assert!(text.contains("web_search"));
+}
+
+#[test]
+fn the_target_device_reaches_every_turn() {
+    let with_board = CodeTurn {
+        device: Some("This project runs on a BeagleBone Black.".into()),
+        ..turn("x", PermissionMode::Manual)
+    };
+    assert!(
+        instruction("/work/app", &with_board)
+            .contains("Target device: This project runs on a BeagleBone Black.")
+    );
 }

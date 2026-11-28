@@ -85,6 +85,8 @@ pub struct CodeTurn {
     pub instructions: Vec<ProjectInstruction>,
     /// Keyless web search and page reading, when web search is switched on.
     pub search: Option<crate::SearchClient>,
+    /// Which board the project runs on, when the session has one.
+    pub device: Option<String>,
 }
 
 /// Streamed model output for the transcript.
@@ -224,6 +226,9 @@ fn instruction(root: &str, turn: &CodeTurn) -> String {
         "{GUIDE}\n\nProject folder: {root}\n\n{}",
         mode_note(turn.mode)
     );
+    if let Some(device) = &turn.device {
+        let _ = write!(text, "\n\nTarget device: {device}");
+    }
     if turn.instructions.is_empty() {
         return text;
     }

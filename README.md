@@ -187,8 +187,10 @@ proposes. **Undo changes** puts back every file the last request changed, and **
 ends a request at once. Each session keeps its own model, mode and unsent draft, and
 follows `AGENTS.md` / `CLAUDE.md` from the project. With web search on, the helper
 looks up current documentation. It works with Raspberry Pi, BeagleBone Black and other
-small boards: it checks the exact model, looks up its pinout, and reaches the board
-with your `ssh` commands, which you approve. Roadmap:
+small boards. On the Code start page, **pick your board** (Raspberry Pi, Pico,
+BeagleBone, ESP32, Arduino and more): one click makes a project for it. Say what it
+should do, then press **Deploy** to copy it to the board and start it. Install the
+board plugins from **Plugins → Made by Sovra** for set-up and health-check help. Roadmap:
 [Code workspace roadmap](docs/superpowers/plans/2026-11-27-code-tab-roadmap.md).
 The chat-based builder described above remains available.
 

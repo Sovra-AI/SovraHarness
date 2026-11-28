@@ -161,7 +161,7 @@ async fn manual_mode_shows_the_diff_and_waits_for_approval_before_writing() {
     let (access, memory, events) = setup(PermissionMode::Manual);
     let running = {
         let access = Arc::clone(&access);
-        tokio::spawn(async move { access.call("call_0", edit()).await })
+        tokio::runtime::Handle::current().spawn(async move { access.call("call_0", edit()).await })
     };
     let asking = next_call(&events).await;
     assert_eq!(asking.state, CallState::Asking);
@@ -187,7 +187,7 @@ async fn declining_leaves_the_file_alone() {
     let (access, memory, events) = setup(PermissionMode::Manual);
     let running = {
         let access = Arc::clone(&access);
-        tokio::spawn(async move { access.call("call_0", edit()).await })
+        tokio::runtime::Handle::current().spawn(async move { access.call("call_0", edit()).await })
     };
     let asking = next_call(&events).await;
     assert!(access.shared.answer(&asking.call_id, CodeAnswer::Decline));

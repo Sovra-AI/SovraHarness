@@ -407,18 +407,18 @@ fn sample_pair(name: &str, example_request: &str) -> (String, String) {
 pub fn builtin_skills() -> Vec<Skill> {
     let mut skills = vec![
         action(
-            "code",
-            "Work on a software project",
-            "Open a project folder and say what you want. The helper reads the code, makes the changes, runs the tests and shows every change. It also works with a Raspberry Pi, BeagleBone and other small boards.",
-            SkillAction::Code,
-            &[],
-        ),
-        action(
             "files",
             "Add files",
             "Choose local files to read and discuss in this chat.",
             SkillAction::AddFiles,
             &["file-system", "attach"],
+        ),
+        action(
+            "code",
+            "Work on a software project",
+            "Open a project folder and say what you want. The helper reads the code, makes the changes, runs the tests and shows every change. It also works with a Raspberry Pi, BeagleBone and other small boards.",
+            SkillAction::Code,
+            &[],
         ),
         action(
             "index-folder",

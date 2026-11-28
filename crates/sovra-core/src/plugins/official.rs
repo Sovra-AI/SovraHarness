@@ -26,6 +26,9 @@ pub struct OfficialPlugin {
     /// What the person can do once it is on, as buttons. The first one is the
     /// starting point, offered as **Try it in chat**.
     pub actions: &'static [OfficialAction],
+    /// Boards it supports, as `code::DEVICE_MODELS` ids. Each becomes a one-click
+    /// **Code for my …** button that opens the Code workspace with a project for it.
+    pub boards: &'static [&'static str],
 }
 
 /// One thing to do with an official plugin, started in chat with one click.
@@ -40,41 +43,132 @@ pub struct OfficialAction {
 }
 
 /// Every official plugin, in the order the Plugins page shows them.
-pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[OfficialPlugin {
-    repository: "Sovra-AI/sovra-compute-pool",
-    title: "Computer pool",
-    summary: "Join the computers you already have into one big shared computer, and run large jobs such as training an AI model across all of them at once.",
-    does: &[
-        "Sets up a pool on this computer and shows you how to add your other computers",
-        "Runs a job on whichever computers have room, including their graphics cards",
-        "Shares files between the computers and brings the results back to you",
-        "Shows what each computer in the pool is doing, and helps when something goes wrong",
-    ],
-    needs: "Works with Linux computers on your network or over the internet. Sovra asks before it installs or runs anything on a computer.",
-    good_to_know: "This is separate from the Training page. Training teaches Sovra's own small models with your group; the pool runs programs you choose, such as your own training scripts, on your computers.",
-    actions: &[
-        OfficialAction {
-            label: "Set up the pool",
-            skill: "set-up-a-computer-pool",
-            prompt: "Set up a computer pool on this computer so I can add my other computers to it.",
-        },
-        OfficialAction {
-            label: "Add another computer",
-            skill: "add-a-computer-to-the-pool",
-            prompt: "Help me add another of my computers to my computer pool.",
-        },
-        OfficialAction {
-            label: "Run a job",
-            skill: "run-a-job-on-the-pool",
-            prompt: "Help me run a program on my computer pool and bring the results back.",
-        },
-        OfficialAction {
-            label: "Check on the pool",
-            skill: "check-on-the-pool",
-            prompt: "How is my computer pool doing? Which computers are in it and what are they busy with?",
-        },
-    ],
-}];
+pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
+    OfficialPlugin {
+        repository: "Sovra-AI/sovra-compute-pool",
+        title: "Computer pool",
+        summary: "Join the computers you already have into one big shared computer, and run large jobs such as training an AI model across all of them at once.",
+        does: &[
+            "Sets up a pool on this computer and shows you how to add your other computers",
+            "Runs a job on whichever computers have room, including their graphics cards",
+            "Shares files between the computers and brings the results back to you",
+            "Shows what each computer in the pool is doing, and helps when something goes wrong",
+        ],
+        needs: "Works with Linux computers on your network or over the internet. Sovra asks before it installs or runs anything on a computer.",
+        good_to_know: "This is separate from the Training page. Training teaches Sovra's own small models with your group; the pool runs programs you choose, such as your own training scripts, on your computers.",
+        actions: &[
+            OfficialAction {
+                label: "Set up the pool",
+                skill: "set-up-a-computer-pool",
+                prompt: "Set up a computer pool on this computer so I can add my other computers to it.",
+            },
+            OfficialAction {
+                label: "Add another computer",
+                skill: "add-a-computer-to-the-pool",
+                prompt: "Help me add another of my computers to my computer pool.",
+            },
+            OfficialAction {
+                label: "Run a job",
+                skill: "run-a-job-on-the-pool",
+                prompt: "Help me run a program on my computer pool and bring the results back.",
+            },
+            OfficialAction {
+                label: "Check on the pool",
+                skill: "check-on-the-pool",
+                prompt: "How is my computer pool doing? Which computers are in it and what are they busy with?",
+            },
+        ],
+        boards: &[],
+    },
+    OfficialPlugin {
+        repository: "Sovra-AI/sovra-raspberry-pi",
+        title: "Raspberry Pi",
+        summary: "Build things for your Raspberry Pi or Pico, put them on the board with one click, and keep it healthy.",
+        does: &[
+            "Finds your Pi on the network and signs in without a password",
+            "Writes programs for your exact board's pins, lights and sensors",
+            "Copies your project to the Pi or Pico and starts it when you press Deploy",
+            "Tests pins, parts and projects, and checks temperature, power and space",
+        ],
+        needs: "A Raspberry Pi on your network, or a Pico plugged in by USB. Sovra asks before it installs or runs anything on this computer or the board.",
+        good_to_know: "Code for my Raspberry Pi opens the Code workspace with a new project for the board; Deploy copies it there and starts it.",
+        actions: &[
+            OfficialAction {
+                label: "Set up my Pi",
+                skill: "set-up-a-raspberry-pi",
+                prompt: "Set up my Raspberry Pi so you can reach it and look after it.",
+            },
+            OfficialAction {
+                label: "Set up my Pico",
+                skill: "set-up-a-pico",
+                prompt: "Set up the Raspberry Pi Pico I plugged in and make its light blink.",
+            },
+            OfficialAction {
+                label: "Check on my Pi",
+                skill: "check-on-my-pi",
+                prompt: "How is my Raspberry Pi doing? Is anything wrong with it?",
+            },
+            OfficialAction {
+                label: "Show my Pi's pins",
+                skill: "show-pi-pins",
+                prompt: "Show me which pin is which on my Raspberry Pi.",
+            },
+        ],
+        boards: &["raspberry-pi", "raspberry-pi-pico"],
+    },
+    OfficialPlugin {
+        repository: "Sovra-AI/sovra-beaglebone",
+        title: "BeagleBone",
+        summary: "Build things for your BeagleBone Black or other BeagleBoard, put them on the board with one click, and keep it healthy.",
+        does: &[
+            "Finds your board over USB or your network and signs in without a password",
+            "Writes programs for the board's pins, lights and sensors",
+            "Copies your project to the board and starts it when you press Deploy",
+            "Checks temperature, memory, space and failing services",
+        ],
+        needs: "A BeagleBone Black or another BeagleBoard plugged in by USB or on your network. Sovra asks before it runs anything on the board.",
+        good_to_know: "Code for my BeagleBone opens the Code workspace with a new project for the board; Deploy copies it there and starts it.",
+        actions: &[
+            OfficialAction {
+                label: "Set up my BeagleBone",
+                skill: "set-up-a-beaglebone",
+                prompt: "Set up the BeagleBone I plugged into this computer.",
+            },
+            OfficialAction {
+                label: "Check on my BeagleBone",
+                skill: "check-on-my-beaglebone",
+                prompt: "How is my BeagleBone doing? Is anything wrong with it?",
+            },
+        ],
+        boards: &["beaglebone-black", "beagleboard"],
+    },
+    OfficialPlugin {
+        repository: "Sovra-AI/sovra-microcontrollers",
+        title: "Small boards",
+        summary: "Program an ESP32, ESP8266, Arduino or similar board plugged into this computer, and upload with one click.",
+        does: &[
+            "Finds the board and installs the tools to program it",
+            "Puts MicroPython on ESP boards when you want it",
+            "Writes programs for your exact board's pins and uploads them when you press Deploy",
+            "Fixes boards that won't show up, won't upload or keep restarting",
+        ],
+        needs: "A board plugged in by USB with a data cable. Sovra asks before it installs anything or writes to the board.",
+        good_to_know: "For a Raspberry Pi Pico, use the Raspberry Pi plugin.",
+        actions: &[
+            OfficialAction {
+                label: "Set up my board",
+                skill: "set-up-a-microcontroller",
+                prompt: "Set up the small board I just plugged in and make its light blink.",
+            },
+            OfficialAction {
+                label: "Fix my board",
+                skill: "check-my-microcontroller",
+                prompt: "My board isn't working. Can you find out why?",
+            },
+        ],
+        boards: &["esp32", "arduino"],
+    },
+];
 
 impl OfficialPlugin {
     /// The repository this plugin is added from.
@@ -122,6 +216,29 @@ mod tests {
 
     use super::*;
     use crate::skills::valid_name;
+
+    #[test]
+    fn every_official_board_opens_in_the_code_workspace() {
+        let boards: Vec<_> = OFFICIAL_PLUGINS
+            .iter()
+            .flat_map(|plugin| plugin.boards.iter())
+            .collect();
+        for board in &boards {
+            assert!(
+                crate::code::device_model(board).is_some(),
+                "{board} is not a Code board"
+            );
+        }
+        for wanted in [
+            "raspberry-pi",
+            "raspberry-pi-pico",
+            "beaglebone-black",
+            "esp32",
+            "arduino",
+        ] {
+            assert!(boards.contains(&&wanted), "{wanted} has no plugin");
+        }
+    }
 
     #[test]
     fn every_official_plugin_is_a_valid_unique_repository() {

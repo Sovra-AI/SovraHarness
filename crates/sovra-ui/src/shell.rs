@@ -1161,6 +1161,14 @@ impl Shell {
         cx.notify();
     }
 
+    /// Opens Code with a fresh project for a board (a `code::DEVICE_MODELS` id), the
+    /// single click behind every "Code for this board" button.
+    pub fn code_for_board(&mut self, model: &str, cx: &mut Context<Self>) {
+        self.code_view
+            .update(cx, |view, cx| view.start_board_project(model, cx));
+        self.select_tab(NavTab::Code, cx);
+    }
+
     /// Moves a coding request from chat to the Code workspace, ready to send there.
     pub(crate) fn continue_in_code(&mut self, prompt: String, cx: &mut Context<Self>) {
         self.code_view

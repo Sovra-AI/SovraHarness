@@ -4,6 +4,7 @@
 //! copy may use developer terms (diff, commit, worktree, sandbox).
 
 mod checkpoints;
+mod devices;
 mod diff;
 mod glob;
 mod mode;
@@ -14,6 +15,9 @@ mod tools;
 mod turns;
 
 pub use checkpoints::{Before, Checkpoint, CheckpointLog};
+pub use devices::{
+    DEVICE_MODELS, DeviceKind, DeviceModel, DeviceTarget, MAX_ADDRESS_CHARS, device_model,
+};
 pub use diff::{DiffLine, DiffLineKind, FileChange, MAX_DIFF_LINES};
 pub use glob::PathPattern;
 pub use mode::PermissionMode;
@@ -62,6 +66,9 @@ pub struct CodeSessionSummary {
     #[serde(default)]
     pub draft: String,
     pub archived: bool,
+    /// The board this project is built for and deployed to, if any.
+    #[serde(default)]
+    pub device: Option<DeviceTarget>,
 }
 
 /// A session name is one readable line, bounded independently of UTF-8 byte size.
@@ -130,6 +137,20 @@ pub enum CodeCommand {
     Undo {
         session_id: String,
     },
+    /// Chooses the board this session builds for (`None` for this computer only).
+    SetDevice {
+        session_id: String,
+        device: Option<DeviceTarget>,
+    },
+    /// Copies the project to the session's board and starts it, as a helper turn.
+    Deploy {
+        session_id: String,
+    },
+    /// One click from the board picker: a fresh project folder for this board,
+    /// opened as a session with the board already chosen.
+    NewBoardProject {
+        model: String,
+    },
 }
 
 /// Runtime notifications for the Code tab. Mutations acknowledge durable saves.
@@ -197,6 +218,10 @@ pub enum CodeEvent {
     Undone {
         session_id: String,
         files: usize,
+    },
+    DeviceChanged {
+        session_id: String,
+        device: Option<DeviceTarget>,
     },
     Error(String),
 }
@@ -328,6 +353,12 @@ impl CodeState {
                 undoable,
             } => self.transcript(session_id).end(error.as_deref(), *undoable),
             CodeEvent::Undone { session_id, files } => self.transcript(session_id).undone(*files),
+            CodeEvent::DeviceChanged { session_id, device } => {
+                if let Some(session) = self.sessions.iter_mut().find(|s| s.id == *session_id) {
+                    session.device.clone_from(device);
+                    self.error = None;
+                }
+            }
             CodeEvent::Error(message) => self.error = Some(message.clone()),
         }
     }

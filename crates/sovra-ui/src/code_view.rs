@@ -86,6 +86,14 @@ struct Snapshot {
     draft_error: Option<String>,
 }
 
+/// What the main pane shows when a session is open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Session,
+    /// Open another folder or pick a board.
+    Start,
+}
+
 #[derive(Default)]
 struct OpenPanels {
     sessions: bool,
@@ -102,6 +110,7 @@ pub(crate) struct CodeView {
     shell: WeakEntity<Shell>,
     width_class: design::WidthClass,
     panels: OpenPanels,
+    page: Page,
     archived: bool,
     pending: Option<CodeCommand>,
     retry: Option<CodeCommand>,
@@ -112,6 +121,9 @@ pub(crate) struct CodeView {
     title: Entity<InputState>,
     mode: Entity<Selector>,
     model: Entity<Selector>,
+    /// The board this session deploys to, and its address.
+    device: Entity<Selector>,
+    address: Entity<InputState>,
     choices: Vec<CodeModelChoice>,
     refresh: ControlRefresh,
     selected: Option<String>,
@@ -139,6 +151,8 @@ impl CodeView {
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("Session name"));
         let mode = selector(Vec::new(), window, cx);
         let model = selector(Vec::new(), window, cx);
+        let device = selector(Vec::new(), window, cx);
+        let address = cx.new(|cx| InputState::new(window, cx).placeholder("Board address"));
         let subscriptions = vec![
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe_in(&title, window, |view, _, event, _, cx| {
@@ -185,10 +199,76 @@ impl CodeView {
                 }
             }),
         ];
+        let device_events = vec![
+            cx.subscribe_in(&device, window, |view, _, event, window, cx| {
+                let SelectEvent::Confirm(Some(value)) = event else {
+                    return;
+                };
+                let Some(session) = view.active(cx) else {
+                    return;
+                };
+                let device = sovra_core::code::device_model(value).map(|model| {
+                    // A board's usual address works out of the box; edit it if yours differs.
+                    let typed = view.address.read(cx).value().trim().to_owned();
+                    let keep = session.device.as_ref().is_some_and(|d| d.model == model.id);
+                    let address = if keep && !typed.is_empty() {
+                        typed
+                    } else if model.kind == sovra_core::code::DeviceKind::Linux {
+                        model.address_hint.to_owned()
+                    } else {
+                        String::new()
+                    };
+                    view.address
+                        .update(cx, |input, cx| input.set_value(address.clone(), window, cx));
+                    sovra_core::code::DeviceTarget {
+                        model: model.id.to_owned(),
+                        address,
+                    }
+                });
+                view.send(
+                    CodeCommand::SetDevice {
+                        session_id: session.id,
+                        device,
+                    },
+                    cx,
+                );
+            }),
+            cx.subscribe_in(
+                &address,
+                window,
+                |view, input, event: &InputEvent, _, cx| {
+                    if !matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                        return;
+                    }
+                    let Some(session) = view.active(cx) else {
+                        return;
+                    };
+                    let Some(current) = session.device else {
+                        return;
+                    };
+                    let address = input.read(cx).value().trim().to_owned();
+                    if address != current.address {
+                        view.send(
+                            CodeCommand::SetDevice {
+                                session_id: session.id,
+                                device: Some(sovra_core::code::DeviceTarget {
+                                    model: current.model,
+                                    address,
+                                }),
+                            },
+                            cx,
+                        );
+                    }
+                },
+            ),
+        ];
+        let mut subscriptions = subscriptions;
+        subscriptions.extend(device_events);
         Self {
             shell,
             width_class: design::WidthClass::Compact,
             panels: OpenPanels::default(),
+            page: Page::Session,
             archived: false,
             pending: None,
             retry: None,
@@ -199,6 +279,8 @@ impl CodeView {
             title,
             mode,
             model,
+            device,
+            address,
             choices: Vec::new(),
             refresh: ControlRefresh {
                 models: true,
@@ -277,6 +359,16 @@ impl CodeView {
         }
     }
 
+    /// Starts a project for a board in one click (from the board picker elsewhere).
+    pub(crate) fn start_board_project(&mut self, model: &str, cx: &mut Context<Self>) {
+        self.send(
+            CodeCommand::NewBoardProject {
+                model: model.to_owned(),
+            },
+            cx,
+        );
+    }
+
     /// Puts a request from chat into the composer of the session that is open, or
     /// the next one opened.
     pub(crate) fn prefill(&mut self, prompt: String, cx: &mut Context<Self>) {
@@ -321,6 +413,7 @@ impl CodeView {
             }
             CodeEvent::Opened(_) => {
                 self.panels.sessions = false;
+                self.page = Page::Session;
                 self.panels.rename = false;
                 self.refresh.selection = true;
             }
@@ -337,6 +430,7 @@ impl CodeView {
             CodeEvent::Renamed { .. } => self.panels.rename = false,
             CodeEvent::ModeChanged { .. }
             | CodeEvent::ModelChanged { .. }
+            | CodeEvent::DeviceChanged { .. }
             | CodeEvent::Error(_) => self.refresh.selection = true,
             CodeEvent::InstructionsLoaded { .. }
             | CodeEvent::DraftSaved { .. }
@@ -537,6 +631,24 @@ impl CodeView {
                 .map_or_else(|| "default".into(), model_value);
             select.set_selected_value(&value, window, cx);
         });
+        let mut boards = vec![Choice::new("none", "No board: just this computer")];
+        boards.extend(
+            sovra_core::code::DEVICE_MODELS
+                .iter()
+                .map(|model| Choice::new(model.id, model.name)),
+        );
+        let current = snapshot.active.as_ref().and_then(|s| s.device.clone());
+        self.device.update(cx, |select, cx| {
+            select.set_items(SearchableVec::new(boards), window, cx);
+            let value = current
+                .as_ref()
+                .map_or("none", |d| d.model.as_str())
+                .to_owned();
+            select.set_selected_value(&value, window, cx);
+        });
+        let address = current.map(|d| d.address).unwrap_or_default();
+        self.address
+            .update(cx, |input, cx| input.set_value(address, window, cx));
     }
 
     fn draft(
@@ -783,7 +895,11 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        let Some(session) = snapshot.active.clone() else {
+        let Some(session) = snapshot
+            .active
+            .clone()
+            .filter(|_| self.page == Page::Session)
+        else {
             return self.welcome(snapshot, cx);
         };
         let transcript = self.shell.upgrade().and_then(|shell| {
@@ -977,6 +1093,42 @@ impl CodeView {
                         ),
                 ),
         );
+        // The board: pick it once, then Deploy sends the project there.
+        let mut board = h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .gap(t.space.small)
+            .child(
+                div()
+                    .flex_1()
+                    .flex_basis(t.diff.picker_width)
+                    .min_w_0()
+                    .h(t.layout.control_height)
+                    .child(
+                        Select::new(&self.device)
+                            .cursor_pointer()
+                            .id("code-device")
+                            .accessibility_label("Board to deploy to")
+                            .disabled(self.pending.is_some())
+                            .size_full(),
+                    ),
+            );
+        if session.device.is_some() {
+            board = board.child(
+                div()
+                    .flex_1()
+                    .flex_basis(t.diff.picker_width)
+                    .min_w_0()
+                    .child(
+                        Input::new(&self.address)
+                            .id("code-device-address")
+                            .aria_label("Board address")
+                            .w_full(),
+                    ),
+            );
+        }
+        header = header.child(board);
         let mut notes = h_flex()
             .w_full()
             .min_w_0()
@@ -1130,6 +1282,22 @@ impl CodeView {
                     })),
             );
         }
+        if let Some(device) = session.device.as_ref().filter(|_| !running) {
+            let id = session.id.clone();
+            actions = actions.child(
+                design::button("code-deploy", format!("Deploy to {}", device.name()), cx)
+                    .icon(IconName::Rocket)
+                    .tooltip("Copy this project to the board, start it and show what it does. Each command asks first in Manual mode.")
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.dispatch(
+                            CodeCommand::Deploy {
+                                session_id: id.clone(),
+                            },
+                            cx,
+                        );
+                    })),
+            );
+        }
         let id = session.id.clone();
         actions = if running {
             actions.child(
@@ -1220,6 +1388,33 @@ impl CodeView {
                     ))
             }))
             .child(design::primary_button("code-start-project", "Open project", cx).icon(IconName::FolderOpen).disabled(self.pending.is_some() || self.picking).on_click(cx.listener(Self::open_clicked)));
+        let mut boards = h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .justify_center()
+            .gap(t.space.small);
+        for (index, board) in sovra_core::code::DEVICE_MODELS.iter().enumerate() {
+            boards = boards.child(
+                design::button(format!("code-board-{index}"), board.name, cx)
+                    .outline()
+                    .icon(IconName::Cpu)
+                    .accessibility_label(format!("Start a {} project", board.name))
+                    .disabled(self.pending.is_some())
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.send(
+                            CodeCommand::NewBoardProject {
+                                model: board.id.to_owned(),
+                            },
+                            cx,
+                        );
+                    })),
+            );
+        }
+        body = body
+            .child(div().sovra_text(TextRole::SectionTitle, cx).child("Or pick your board"))
+            .child(div().whitespace_normal().text_center().sovra_text(TextRole::Caption, cx).text_color(t.text_secondary).child("One click makes a project for it. Say what you want it to do, then press Deploy to run it on the board."))
+            .child(boards);
         let recent: Vec<_> = snapshot
             .rows
             .iter()
@@ -1319,6 +1514,21 @@ impl Render for CodeView {
                         })),
                     )
                     .child(div().flex_1().min_w_0())
+                    .children(snapshot.active.is_some().then(|| {
+                        design::button("code-new", if compact { "" } else { "New" }, cx)
+                            .ghost()
+                            .icon(IconName::Plus)
+                            .accessibility_label("Start something new")
+                            .tooltip("Open another folder or start a project for a board")
+                            .selected(self.page == Page::Start)
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.page = match view.page {
+                                    Page::Session => Page::Start,
+                                    Page::Start => Page::Session,
+                                };
+                                cx.notify();
+                            }))
+                    }))
                     .child(
                         design::button(
                             "code-open-project",
@@ -1417,10 +1627,10 @@ impl Render for CodeView {
 /// How much an entry has grown, cheaply: streamed text and output only append.
 fn entry_size(entry: &sovra_core::code::CodeEntry) -> usize {
     match entry {
-        sovra_core::code::CodeEntry::Prompt(text) => text.len(),
+        sovra_core::code::CodeEntry::Prompt(text)
+        | sovra_core::code::CodeEntry::Notice { text, .. } => text.len(),
         sovra_core::code::CodeEntry::Reply { text, thinking } => text.len() + thinking.len(),
         sovra_core::code::CodeEntry::Call(call) => call.output.len() + call.state as usize,
-        sovra_core::code::CodeEntry::Notice { text, .. } => text.len(),
     }
 }
 
@@ -1455,7 +1665,9 @@ fn acknowledges(command: &CodeCommand, event: &CodeEvent) -> bool {
     }
     match (command, event) {
         (CodeCommand::Load, CodeEvent::Loaded { .. })
-        | (CodeCommand::Open { .. }, CodeEvent::Opened(_)) => true,
+        | (CodeCommand::Open { .. } | CodeCommand::NewBoardProject { .. }, CodeEvent::Opened(_)) => {
+            true
+        }
         (CodeCommand::Resume { session_id }, CodeEvent::Opened(session)) => {
             *session_id == session.id
         }
@@ -1468,6 +1680,10 @@ fn acknowledges(command: &CodeCommand, event: &CodeEvent) -> bool {
         | (
             CodeCommand::SetModel { session_id: a, .. },
             CodeEvent::ModelChanged { session_id: b, .. },
+        )
+        | (
+            CodeCommand::SetDevice { session_id: a, .. },
+            CodeEvent::DeviceChanged { session_id: b, .. },
         ) => a == b,
         _ => false,
     }
