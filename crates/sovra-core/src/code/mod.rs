@@ -4,14 +4,17 @@
 //! copy may use developer terms (diff, commit, worktree, sandbox).
 
 mod checkpoints;
+mod diff;
 mod glob;
 mod mode;
 mod models;
 mod path;
 mod permissions;
 mod tools;
+mod turns;
 
 pub use checkpoints::{Before, Checkpoint, CheckpointLog};
+pub use diff::{DiffLine, DiffLineKind, FileChange, MAX_DIFF_LINES};
 pub use glob::PathPattern;
 pub use mode::PermissionMode;
 pub use models::{CodeModelChoice, code_model_choices, valid_model_key};
@@ -22,6 +25,10 @@ pub use permissions::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+pub use turns::{
+    CallKind, CallState, CodeAnswer, CodeCall, CodeEntry, CodeTranscript, MAX_ENTRIES,
+    MAX_OUTPUT_CHARS, MAX_PROMPT_BYTES, output_tail,
+};
 
 /// Bound text retained for an unsent turn, independently of the storage format.
 pub const MAX_DRAFT_BYTES: usize = 64 * 1024;
@@ -104,6 +111,25 @@ pub enum CodeCommand {
     Archive {
         session_id: String,
     },
+    /// Starts a helper turn with `prompt` in this session's folder.
+    Send {
+        session_id: String,
+        prompt: String,
+    },
+    /// Stops the running turn: waiting cards are declined and commands stopped.
+    Stop {
+        session_id: String,
+    },
+    /// Answers an approval card.
+    Answer {
+        session_id: String,
+        call_id: String,
+        answer: CodeAnswer,
+    },
+    /// Restores the files the latest turn changed.
+    Undo {
+        session_id: String,
+    },
 }
 
 /// Runtime notifications for the Code tab. Mutations acknowledge durable saves.
@@ -142,6 +168,36 @@ pub enum CodeEvent {
     Archived {
         session_id: String,
     },
+    TurnStarted {
+        session_id: String,
+        prompt: String,
+    },
+    /// Streamed reply text; `thinking` marks reasoning shown only on request.
+    Delta {
+        session_id: String,
+        thinking: bool,
+        text: String,
+    },
+    /// A tool call appeared or changed state.
+    Call {
+        session_id: String,
+        call: CodeCall,
+    },
+    Todos {
+        session_id: String,
+        items: Vec<TodoItem>,
+    },
+    TurnEnded {
+        session_id: String,
+        /// Safe to show; `None` when the turn finished normally.
+        error: Option<String>,
+        /// Whether Undo can restore files this turn changed.
+        undoable: bool,
+    },
+    Undone {
+        session_id: String,
+        files: usize,
+    },
     Error(String),
 }
 
@@ -156,6 +212,7 @@ pub struct CodeState {
     pub error: Option<String>,
     pub instructions: BTreeMap<String, Vec<ProjectInstruction>>,
     pub draft_errors: BTreeMap<String, String>,
+    pub transcripts: BTreeMap<String, CodeTranscript>,
 }
 
 impl CodeState {
@@ -252,8 +309,31 @@ impl CodeState {
                     self.active = self.first_open();
                 }
             }
+            CodeEvent::TurnStarted { session_id, prompt } => {
+                self.transcript(session_id).start(prompt);
+                self.error = None;
+            }
+            CodeEvent::Delta {
+                session_id,
+                thinking,
+                text,
+            } => self.transcript(session_id).delta(*thinking, text),
+            CodeEvent::Call { session_id, call } => self.transcript(session_id).call(call),
+            CodeEvent::Todos { session_id, items } => {
+                self.transcript(session_id).todos.clone_from(items);
+            }
+            CodeEvent::TurnEnded {
+                session_id,
+                error,
+                undoable,
+            } => self.transcript(session_id).end(error.as_deref(), *undoable),
+            CodeEvent::Undone { session_id, files } => self.transcript(session_id).undone(*files),
             CodeEvent::Error(message) => self.error = Some(message.clone()),
         }
+    }
+
+    fn transcript(&mut self, session_id: &str) -> &mut CodeTranscript {
+        self.transcripts.entry(session_id.to_owned()).or_default()
     }
 
     /// The session the tab shows, when one is open.

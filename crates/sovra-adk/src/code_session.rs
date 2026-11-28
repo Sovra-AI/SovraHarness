@@ -61,6 +61,16 @@ variables or the project's existing configuration pattern.
 - Commands run without a keyboard: never start interactive programs, pagers or editors, and \
 pass non-interactive flags. Prefer the project's own scripts and tools.
 - If a call is declined or refused, don't retry it or a variant. Adjust, or ask.
+- When web_search is available, use it (and read_web_page) for current documentation, error \
+messages, library versions and hardware details instead of guessing. Cite the page you relied on.
+- Boards and small computers (Raspberry Pi, BeagleBone Black, Jetson, Orange Pi, Rock Pi, \
+Arduino, ESP32, Pico and others): find the exact board model first (`cat /proc/device-tree/model`, \
+`uname -m`, or ask), then look up its pinout, OS image and toolchain on the web; never assume \
+another board's pin numbers. Reach a networked board with plain `ssh`/`scp`/`rsync` commands \
+(`ssh user@host.local 'command'`, BatchMode, no password prompts), and microcontrollers with \
+their own command-line tools (mpremote, arduino-cli, esptool, picotool). Cross-compile or copy \
+the project, run it on the device, and read its output to verify. Treat GPIO, motors and power \
+as physical: say what you'll switch before you run it.
 
 Replying: be concise and direct; the developer sees every tool call. Use Markdown, refer to \
 code as `path:line`, and don't paste whole files. End with what changed and how you verified \
@@ -73,6 +83,8 @@ pub struct CodeTurn {
     pub mode: PermissionMode,
     /// `AGENTS.md` / `CLAUDE.md` files, git root first.
     pub instructions: Vec<ProjectInstruction>,
+    /// Keyless web search and page reading, when web search is switched on.
+    pub search: Option<crate::SearchClient>,
 }
 
 /// Streamed model output for the transcript.
@@ -162,6 +174,15 @@ impl CodeHelper {
         // An edit or command can wait on the developer's approval card.
         .tool_timeout(crate::terminal::TERMINAL_TOOL_TIMEOUT);
         for tool in tools(&self.access) {
+            builder = builder.tool(tool);
+        }
+        // Read-only lookups; queries leave this computer only while web search is on.
+        for tool in turn
+            .search
+            .as_ref()
+            .map(crate::web_search::agent_tools)
+            .unwrap_or_default()
+        {
             builder = builder.tool(tool);
         }
         let agent = builder.build().map_err(crate::Error::AgentBuild)?;

@@ -527,7 +527,6 @@ async fn serve(
         known_groups.clone(),
     );
     let events = connections.route_events(ui_events, &handle);
-    let mut code = code::CodeRuntime::start(code, events.clone(), &handle);
     let mut auth = auth::AuthRuntime::start(
         signin,
         google.clone(),
@@ -587,6 +586,19 @@ async fn serve(
             memory_control.clone(),
         )
     });
+    let mut code = code::CodeRuntime::start(
+        code,
+        code::CodeServices {
+            harnesses: models.as_ref().map(models::ModelsRuntime::harness_source),
+            commands: terminal.command_host(),
+            search: Some(search.clone()),
+            web_search_enabled: models
+                .as_ref()
+                .map(|models| models.web_search_enabled.clone()),
+        },
+        events.clone(),
+        &handle,
+    );
     let mut mcp = mcp::McpRuntime::start(
         mcp_repository,
         mcp_catalogue,

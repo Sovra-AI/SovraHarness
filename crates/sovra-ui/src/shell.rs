@@ -1161,6 +1161,13 @@ impl Shell {
         cx.notify();
     }
 
+    /// Moves a coding request from chat to the Code workspace, ready to send there.
+    pub(crate) fn continue_in_code(&mut self, prompt: String, cx: &mut Context<Self>) {
+        self.code_view
+            .update(cx, |view, cx| view.prefill(prompt, cx));
+        self.select_tab(NavTab::Code, cx);
+    }
+
     /// Opens one artifact in the Artifacts page (from a chat card).
     pub fn open_artifact(&mut self, id: &str, cx: &mut Context<Self>) {
         self.decisions_open = false;

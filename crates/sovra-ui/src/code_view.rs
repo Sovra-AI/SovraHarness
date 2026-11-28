@@ -1,9 +1,14 @@
-//! Native project sessions and durable drafts. Domain state belongs to the shell.
+//! The Code workspace: project sessions, the helper's conversation with every tool
+//! call and change, approval cards, and a composer with durable drafts. Domain state
+//! belongs to the shell; this view only renders it and sends commands.
 
-use std::collections::BTreeMap;
+mod transcript;
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _,
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _,
     button::ButtonVariants as _,
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
@@ -20,7 +25,8 @@ use gpui_kit::{
 use sovra_core::{
     Command, NavTab,
     code::{
-        CodeCommand, CodeEvent, CodeModelChoice, CodeSessionSummary, CodeState, PermissionMode,
+        CodeCommand, CodeEvent, CodeModelChoice, CodeSessionSummary, CodeState, CodeTranscript,
+        PermissionMode,
     },
     models::ModelKey,
 };
@@ -112,6 +118,14 @@ pub(crate) struct CodeView {
     drafts: BTreeMap<String, Draft>,
     session_list: ListState,
     shown_sessions: Vec<String>,
+    /// Tool calls the developer opened to see their change or output.
+    expanded: BTreeSet<String>,
+    show_thinking: bool,
+    scroll: gpui_kit::ScrollHandle,
+    /// Transcript length and last entry size last rendered, to follow new output.
+    follow: (usize, usize),
+    /// A request carried over from chat, placed in the next open session's composer.
+    carried: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -204,6 +218,11 @@ impl CodeView {
                     .to_pixels(window.rem_size()),
             ),
             shown_sessions: Vec::new(),
+            expanded: BTreeSet::new(),
+            show_thinking: false,
+            scroll: gpui_kit::ScrollHandle::new(),
+            follow: (0, 0),
+            carried: None,
             _subscriptions: subscriptions,
         }
     }
@@ -256,6 +275,13 @@ impl CodeView {
         if self.pending.is_none() {
             self.send(CodeCommand::Load, cx);
         }
+    }
+
+    /// Puts a request from chat into the composer of the session that is open, or
+    /// the next one opened.
+    pub(crate) fn prefill(&mut self, prompt: String, cx: &mut Context<Self>) {
+        self.carried = Some(prompt);
+        cx.notify();
     }
 
     pub(crate) fn models_changed(&mut self, cx: &mut Context<Self>) {
@@ -314,7 +340,13 @@ impl CodeView {
             | CodeEvent::Error(_) => self.refresh.selection = true,
             CodeEvent::InstructionsLoaded { .. }
             | CodeEvent::DraftSaved { .. }
-            | CodeEvent::DraftFailed { .. } => {}
+            | CodeEvent::DraftFailed { .. }
+            | CodeEvent::TurnStarted { .. }
+            | CodeEvent::Delta { .. }
+            | CodeEvent::Call { .. }
+            | CodeEvent::Todos { .. }
+            | CodeEvent::TurnEnded { .. }
+            | CodeEvent::Undone { .. } => {}
         }
         cx.notify();
     }
@@ -334,6 +366,55 @@ impl CodeView {
             Err(error) => self.notice = Some(error.to_string()),
         }
         cx.notify();
+    }
+
+    /// Sends a turn command. These don't block the session controls: a turn runs
+    /// while the developer keeps working, and its progress arrives as events.
+    fn dispatch(&mut self, command: CodeCommand, cx: &mut Context<Self>) {
+        if let Err(error) = cx.global::<RuntimeClient>().0.send(Command::Code(command)) {
+            self.notice = Some(error.to_string());
+        }
+        cx.notify();
+    }
+
+    /// Sends `prompt` to the helper and clears the composer.
+    fn submit(
+        &mut self,
+        session_id: &str,
+        prompt: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if prompt.trim().is_empty() {
+            return;
+        }
+        let running = self.shell.upgrade().is_some_and(|shell| {
+            shell
+                .read(cx)
+                .state
+                .code
+                .transcripts
+                .get(session_id)
+                .is_some_and(|transcript| transcript.running)
+        });
+        if running {
+            self.notice =
+                Some("The helper is still working. Stop it or wait for it to finish.".into());
+            cx.notify();
+            return;
+        }
+        self.dispatch(
+            CodeCommand::Send {
+                session_id: session_id.to_owned(),
+                prompt,
+            },
+            cx,
+        );
+        if let Some(draft) = self.drafts.get(session_id) {
+            draft
+                .input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
     }
 
     fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -469,34 +550,44 @@ impl CodeView {
         }
         let input = cx.new(|cx| {
             let mut state = TextareaState::new(window, cx)
-                .placeholder("Describe the change you want to make…")
-                .auto_grow(3, 10);
+                .placeholder("Ask for a change, a fix or an explanation…")
+                .submit_on_enter(true)
+                .auto_grow(2, 8);
             state.set_value(session.draft.clone(), window, cx);
             state
         });
         let session_id = session.id.clone();
         let mut sent = session.draft.clone();
-        let events = cx.subscribe(&input, move |view, input, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                let draft = input.read(cx).value().to_string();
-                // One edit can raise several change events; save each text once.
-                if draft == sent {
-                    return;
-                }
-                sent.clone_from(&draft);
-                if let Err(error) =
-                    cx.global::<RuntimeClient>()
-                        .0
-                        .send(Command::Code(CodeCommand::SaveDraft {
-                            session_id: session_id.clone(),
-                            draft,
-                        }))
-                {
-                    view.notice = Some(error.to_string());
-                }
-                cx.notify();
-            }
-        });
+        let send_id = session.id.clone();
+        let events =
+            cx.subscribe_in(
+                &input,
+                window,
+                move |view, input, event: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter { shift: false, .. } = event {
+                        let prompt = input.read(cx).value().to_string();
+                        view.submit(&send_id, prompt, window, cx);
+                        return;
+                    }
+                    if matches!(event, InputEvent::Change) {
+                        let draft = input.read(cx).value().to_string();
+                        // One edit can raise several change events; save each text once.
+                        if draft == sent {
+                            return;
+                        }
+                        sent.clone_from(&draft);
+                        if let Err(error) = cx.global::<RuntimeClient>().0.send(Command::Code(
+                            CodeCommand::SaveDraft {
+                                session_id: session_id.clone(),
+                                draft,
+                            },
+                        )) {
+                            view.notice = Some(error.to_string());
+                        }
+                        cx.notify();
+                    }
+                },
+            );
         self.drafts.insert(
             session.id.clone(),
             Draft {
@@ -692,123 +783,176 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        let mut body = v_flex()
+        let Some(session) = snapshot.active.clone() else {
+            return self.welcome(snapshot, cx);
+        };
+        let transcript = self.shell.upgrade().and_then(|shell| {
+            shell
+                .read(cx)
+                .state
+                .code
+                .transcripts
+                .get(&session.id)
+                .cloned()
+        });
+        let entries = transcript.as_ref().map_or(0, |t| t.entries.len());
+        let tail = transcript
+            .as_ref()
+            .and_then(|t| t.entries.last())
+            .map(entry_size)
+            .unwrap_or_default();
+        if (entries, tail) != self.follow {
+            // New output keeps the newest line in view, as a terminal does.
+            self.follow = (entries, tail);
+            self.scroll.scroll_to_bottom();
+        }
+        let column = v_flex()
             .w_full()
-            .max_w(t.layout.reading_width)
+            .max_w(t.chat.column_width)
             .min_w_0()
             .gap(t.space.large)
-            .p(t.space.large);
-        if let Some(session) = &snapshot.active {
-            let id = session.id.clone();
-            let path = session.folder.clone();
-            body = body
+            .p(t.space.large)
+            .child(self.project_header(&session, snapshot, cx))
+            .child(self.transcript(&session.id, session.mode, transcript.as_ref(), cx));
+        v_flex()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .child(
+                div()
+                    .id("code-workspace-scroll")
+                    .test_support()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h(t.layout.control_height)
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(h_flex().w_full().min_w_0().justify_center().child(column)),
+            )
+            .child(self.composer(&session, snapshot, transcript.as_ref(), window, cx))
+            .into_any_element()
+    }
+
+    fn project_header(
+        &mut self,
+        session: &CodeSessionSummary,
+        snapshot: &Snapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let id = session.id.clone();
+        let path = session.folder.clone();
+        let mut header = v_flex().w_full().min_w_0().gap(t.space.small).child(
+            h_flex()
+                .min_w_0()
+                .flex_wrap()
+                .items_center()
+                .gap(t.space.small)
                 .child(
-                    h_flex()
+                    div()
+                        .id("code-session-title")
+                        .test_support()
+                        // A zero basis lets the buttons squeeze a long title to a
+                        // sliver; a real basis wraps them onto their own line instead.
+                        .flex_1()
+                        .flex_basis(t.layout.card_min_width)
                         .min_w_0()
-                        .flex_wrap()
-                        .items_start()
-                        .gap(t.space.small)
-                        .child(
-                            div()
-                                .id("code-session-title")
-                                .test_support()
-                                // A zero basis lets the buttons squeeze a long title to a
-                                // sliver; a real basis wraps them onto their own line instead.
-                                .flex_1()
-                                .flex_basis(t.layout.card_min_width)
-                                .min_w_0()
-                                .whitespace_normal()
-                                .sovra_text(TextRole::PageTitle, cx)
-                                .child(session.title.clone()),
-                        )
-                        .child(
-                            design::button("code-rename", "Rename", cx)
-                                .ghost()
-                                .disabled(self.pending.is_some())
-                                .on_click(cx.listener(|view, _, window, cx| {
-                                    if let Some(session) = view.active(cx) {
-                                        view.title.update(cx, |input, cx| {
-                                            input.set_value(session.title, window, cx);
-                                        });
-                                        view.panels.rename = true;
-                                        cx.notify();
-                                    }
-                                })),
-                        )
-                        .child(
-                            design::button("code-archive", "Archive", cx)
-                                .ghost()
-                                .disabled(self.pending.is_some())
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    view.send(
-                                        CodeCommand::Archive {
-                                            session_id: id.clone(),
-                                        },
-                                        cx,
-                                    );
-                                })),
-                        ),
+                        .whitespace_normal()
+                        .sovra_text(TextRole::SectionTitle, cx)
+                        .child(session.title.clone()),
                 )
                 .child(
-                    design::button("code-project-path", "", cx)
+                    design::button("code-rename", "Rename", cx)
                         .ghost()
-                        .w_full()
-                        .accessibility_label("Copy project folder path")
-                        .tooltip(path.clone())
-                        .child(
-                            div()
-                                .w_full()
-                                .min_w_0()
-                                .truncate()
-                                .sovra_text(TextRole::Caption, cx)
-                                .child(path.clone()),
-                        )
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
-                        }),
-                );
-            if self.panels.rename {
-                body = body.child(
-                    v_flex()
+                        .disabled(self.pending.is_some())
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            if let Some(session) = view.active(cx) {
+                                view.title.update(cx, |input, cx| {
+                                    input.set_value(session.title, window, cx);
+                                });
+                                view.panels.rename = true;
+                                cx.notify();
+                            }
+                        })),
+                )
+                .child(
+                    design::button("code-archive", "Archive", cx)
+                        .ghost()
+                        .disabled(self.pending.is_some())
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.send(
+                                CodeCommand::Archive {
+                                    session_id: id.clone(),
+                                },
+                                cx,
+                            );
+                        })),
+                ),
+        );
+        header = header.child(
+            design::button("code-project-path", "", cx)
+                .ghost()
+                .w_full()
+                .icon(IconName::FolderOpen)
+                .accessibility_label("Copy project folder path")
+                .tooltip(path.clone())
+                .child(
+                    div()
+                        .flex_1()
                         .min_w_0()
-                        .gap(t.space.small)
-                        .child(
-                            Input::new(&self.title)
-                                .id("code-session-name")
-                                .aria_label("Session name")
-                                .w_full(),
-                        )
-                        .child(
-                            h_flex()
-                                .flex_wrap()
-                                .gap(t.space.small)
-                                .child(
-                                    design::primary_button("code-save-name", "Save name", cx)
-                                        .disabled(self.pending.is_some())
-                                        .on_click(cx.listener(|view, _, _, cx| view.rename(cx))),
-                                )
-                                .child(
-                                    design::button("code-cancel-name", "Cancel", cx)
-                                        .ghost()
-                                        .on_click(cx.listener(|view, _, _, cx| {
-                                            view.panels.rename = false;
-                                            cx.notify();
-                                        })),
-                                ),
-                        ),
-                );
-            }
-            body = body.child(
+                        .truncate()
+                        .sovra_text(TextRole::Caption, cx)
+                        .child(path.clone()),
+                )
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
+                }),
+        );
+        if self.panels.rename {
+            header = header.child(
                 v_flex()
                     .min_w_0()
                     .gap(t.space.small)
                     .child(
-                        div()
-                            .sovra_text(TextRole::SectionTitle, cx)
-                            .child("Permissions"),
+                        Input::new(&self.title)
+                            .id("code-session-name")
+                            .aria_label("Session name")
+                            .w_full(),
                     )
                     .child(
-                        div().w_full().h(t.layout.control_height).child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap(t.space.small)
+                            .child(
+                                design::primary_button("code-save-name", "Save name", cx)
+                                    .disabled(self.pending.is_some())
+                                    .on_click(cx.listener(|view, _, _, cx| view.rename(cx))),
+                            )
+                            .child(
+                                design::button("code-cancel-name", "Cancel", cx)
+                                    .ghost()
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.panels.rename = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            );
+        }
+        // Mode and model sit side by side and wrap under each other when narrow.
+        header = header.child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .gap(t.space.small)
+                .child(
+                    div()
+                        .flex_1()
+                        .flex_basis(t.diff.picker_width)
+                        .min_w_0()
+                        .h(t.layout.control_height)
+                        .child(
                             Select::new(&self.mode)
                                 .cursor_pointer()
                                 .id("code-mode")
@@ -816,85 +960,55 @@ impl CodeView {
                                 .disabled(self.pending.is_some())
                                 .size_full(),
                         ),
-                    )
-                    .child(
-                        div()
-                            .whitespace_normal()
-                            .sovra_text(TextRole::Caption, cx)
-                            .text_color(t.text_secondary)
-                            .child(mode_description(session.mode)),
-                    ),
-            );
-            body = body.child(v_flex().min_w_0().gap(t.space.small)
-                .child(h_flex().min_w_0().flex_wrap().gap(t.space.small)
-                    .child(div().flex_1().sovra_text(TextRole::SectionTitle, cx).child("Model"))
-                    .child(design::button("code-manage-models", "Manage models", cx).ghost().on_click(cx.listener(|view, _, _, cx| {
-                        let _ = view.shell.update(cx, |shell, cx| shell.select_tab(NavTab::Models, cx));
-                    }))))
-                .child(div().w_full().h(t.layout.control_height).child(Select::new(&self.model).cursor_pointer().id("code-model").accessibility_label("Code session model").disabled(self.pending.is_some()).size_full()))
-                .child(div().whitespace_normal().sovra_text(TextRole::Caption, cx).text_color(t.text_secondary).child("Models with confirmed tool support appear first. Your choice applies to this session.")));
-            let draft = self.draft(session, window, cx);
-            let saved = draft.read(cx).value().as_ref() == session.draft;
-            let copy = draft.clone();
-            body = body.child(
-                v_flex()
-                    .min_w_0()
-                    .gap(t.space.small)
-                    .child(
-                        h_flex()
-                            .min_w_0()
-                            .flex_wrap()
-                            .gap(t.space.small)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .sovra_text(TextRole::SectionTitle, cx)
-                                    .child("Your next change"),
-                            )
-                            .child(
-                                design::button("code-copy-draft", "Copy draft", cx)
-                                    .ghost()
-                                    .on_click(move |_, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            copy.read(cx).value().to_string(),
-                                        ));
-                                    }),
-                            ),
-                    )
-                    .child(
-                        div().id("code-draft").test_support().w_full().child(
-                            Textarea::new(&draft)
-                                .aria_label("Describe your next code change")
-                                .w_full(),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .flex_basis(t.diff.picker_width)
+                        .min_w_0()
+                        .h(t.layout.control_height)
+                        .child(
+                            Select::new(&self.model)
+                                .cursor_pointer()
+                                .id("code-model")
+                                .accessibility_label("Code session model")
+                                .disabled(self.pending.is_some())
+                                .size_full(),
                         ),
-                    )
-                    .child(
-                        div()
-                            .id("code-draft-status")
-                            .test_support()
-                            .role(Role::Status)
-                            .aria_label(if snapshot.draft_error.is_some() {
-                                "Draft could not be saved"
-                            } else if saved {
-                                "Draft saved"
-                            } else {
-                                "Saving draft"
-                            })
-                            .sovra_text(TextRole::Caption, cx)
-                            .text_color(t.text_secondary)
-                            .child(snapshot.draft_error.clone().unwrap_or_else(|| {
-                                if saved {
-                                    "Draft saved on this computer.".into()
-                                } else {
-                                    "Saving draft…".into()
-                                }
-                            })),
-                    ),
+                ),
+        );
+        let mut notes = h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .items_center()
+            .gap(t.space.small)
+            .child(
+                div()
+                    .flex_1()
+                    .flex_basis(t.layout.card_min_width)
+                    .min_w_0()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child(mode_description(session.mode)),
             );
-            body = body.child(
+        if self.choices.is_empty() {
+            notes = notes.child(
+                design::button("code-manage-models", "Set up a model", cx)
+                    .ghost()
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        let _ = view
+                            .shell
+                            .update(cx, |shell, cx| shell.select_tab(NavTab::Models, cx));
+                    })),
+            );
+        }
+        notes = notes
+            .child(
                 design::button(
                     "code-instructions",
-                    format!("Project instructions · {} files", snapshot.files.len()),
+                    format!("Instructions · {}", snapshot.files.len()),
                     cx,
                 )
                 .ghost()
@@ -903,33 +1017,226 @@ impl CodeView {
                     view.panels.instructions = !view.panels.instructions;
                     cx.notify();
                 })),
+            )
+            .child(
+                design::button("code-thinking", "Show thinking", cx)
+                    .ghost()
+                    .selected(self.show_thinking)
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.show_thinking = !view.show_thinking;
+                        cx.notify();
+                    })),
             );
-            if self.panels.instructions {
-                body = body.child(div().whitespace_normal().sovra_text(TextRole::Caption, cx).child("Instructions apply from the project root to this folder. Permission controls still apply."));
-                for file in &snapshot.files {
-                    body = body.child(
-                        div()
-                            .min_w_0()
-                            .whitespace_normal()
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .child(file.clone()),
-                    );
-                }
-                if snapshot.files.is_empty() {
-                    body = body.child(
-                        div()
-                            .whitespace_normal()
-                            .sovra_text(TextRole::Caption, cx)
-                            .child("No AGENTS.md or CLAUDE.md files were found for this folder."),
-                    );
-                }
+        header = header.child(notes);
+        if self.panels.instructions {
+            header = header.child(
+                div()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Caption, cx)
+                    .child("Instructions apply from the project root to this folder. Permission controls still apply."),
+            );
+            for file in &snapshot.files {
+                header = header.child(
+                    div()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .child(file.clone()),
+                );
             }
+            if snapshot.files.is_empty() {
+                header = header.child(
+                    div()
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Caption, cx)
+                        .child("No AGENTS.md or CLAUDE.md files were found for this folder."),
+                );
+            }
+        }
+        header.into_any_element()
+    }
+
+    fn composer(
+        &mut self,
+        session: &CodeSessionSummary,
+        snapshot: &Snapshot,
+        transcript: Option<&CodeTranscript>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let draft = self.draft(session, window, cx);
+        if let Some(prompt) = self.carried.take() {
+            draft.update(cx, |input, cx| input.set_value(prompt, window, cx));
+        }
+        let text = draft.read(cx).value().to_string();
+        let saved = text == session.draft;
+        let running = transcript.is_some_and(|t| t.running);
+        let undoable = transcript.is_some_and(|t| t.undoable) && !running;
+        let copy = draft.clone();
+        let mut actions = h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .items_center()
+            .gap(t.space.small)
+            .child(
+                div()
+                    .id("code-draft-status")
+                    .test_support()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .role(Role::Status)
+                    .aria_label(if snapshot.draft_error.is_some() {
+                        "Draft could not be saved"
+                    } else if saved {
+                        "Draft saved"
+                    } else {
+                        "Saving draft"
+                    })
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child(snapshot.draft_error.clone().unwrap_or_else(|| {
+                        if running {
+                            "The helper is working. You can keep typing.".into()
+                        } else {
+                            "Enter sends · Shift+Enter for a new line".into()
+                        }
+                    })),
+            )
+            .child(
+                design::button("code-copy-draft", "Copy draft", cx)
+                    .ghost()
+                    .icon(IconName::Copy)
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(
+                            copy.read(cx).value().to_string(),
+                        ));
+                    }),
+            );
+        if undoable {
+            let id = session.id.clone();
+            actions = actions.child(
+                design::button("code-undo", "Undo changes", cx)
+                    .tooltip("Put every file the last request changed back the way it was.")
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.dispatch(
+                            CodeCommand::Undo {
+                                session_id: id.clone(),
+                            },
+                            cx,
+                        );
+                    })),
+            );
+        }
+        let id = session.id.clone();
+        actions = if running {
+            actions.child(
+                design::button("code-stop", "Stop", cx)
+                    .icon(IconName::Square)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.dispatch(
+                            CodeCommand::Stop {
+                                session_id: id.clone(),
+                            },
+                            cx,
+                        );
+                    })),
+            )
         } else {
-            body = body.items_center().py(t.space.section)
-                .child(Icon::new(IconName::FolderOpen).size(t.layout.logo_medium))
-                .child(div().sovra_text(TextRole::Display, cx).child("Start with a project"))
-                .child(div().whitespace_normal().text_center().sovra_text(TextRole::Body, cx).text_color(t.text_secondary).child("Choose a folder on this computer. Keep separate sessions for each task, with your own model and permission settings."))
-                .child(design::primary_button("code-start-project", "Open project", cx).icon(IconName::FolderOpen).disabled(self.pending.is_some() || self.picking).on_click(cx.listener(Self::open_clicked)));
+            actions.child(
+                design::primary_button("code-send", "Send", cx)
+                    .icon(IconName::Send)
+                    .disabled(text.trim().is_empty())
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        let prompt = view
+                            .drafts
+                            .get(&id)
+                            .map(|draft| draft.input.read(cx).value().to_string())
+                            .unwrap_or_default();
+                        view.submit(&id, prompt, window, cx);
+                    })),
+            )
+        };
+        div()
+            .id("code-composer")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            // In a short window the conversation keeps at least half the height.
+            .max_h(gpui_kit::relative(0.5))
+            .overflow_y_scroll()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .sovra_surface(Surface::Chrome, cx)
+            .child(
+                h_flex().w_full().min_w_0().justify_center().child(
+                    v_flex()
+                        .w_full()
+                        .max_w(t.chat.column_width)
+                        .min_w_0()
+                        .gap(t.space.small)
+                        .p(t.space.medium)
+                        .child(
+                            div().id("code-draft").test_support().w_full().child(
+                                Textarea::new(&draft)
+                                    .aria_label("Describe your next code change")
+                                    .w_full(),
+                            ),
+                        )
+                        .child(actions),
+                ),
+            )
+            .into_any_element()
+    }
+
+    fn welcome(&mut self, snapshot: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let mut body = v_flex()
+            .w_full()
+            .max_w(t.layout.reading_width)
+            .min_w_0()
+            .items_center()
+            .gap(t.space.large)
+            .p(t.space.large)
+            .py(t.space.section)
+            .child(Icon::new(IconName::Code).size(t.layout.logo_medium))
+            .child(div().sovra_text(TextRole::Display, cx).child("Code with Sovra"))
+            .child(div().whitespace_normal().text_center().sovra_text(TextRole::Body, cx).text_color(t.text_secondary).child("Pick a project folder and say what you want. The helper reads your code, makes the changes, runs your tests and shows you every change."))
+            .children(self.carried.as_ref().map(|prompt| {
+                div()
+                    .id("code-carried")
+                    .test_support()
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .text_center()
+                    .sovra_text(TextRole::Caption, cx)
+                    .child(format!(
+                        "Open a project folder to continue: “{}”",
+                        prompt.chars().take(200).collect::<String>()
+                    ))
+            }))
+            .child(design::primary_button("code-start-project", "Open project", cx).icon(IconName::FolderOpen).disabled(self.pending.is_some() || self.picking).on_click(cx.listener(Self::open_clicked)));
+        let recent: Vec<_> = snapshot
+            .rows
+            .iter()
+            .filter(|row| !row.archived)
+            .take(5)
+            .cloned()
+            .collect();
+        if !recent.is_empty() {
+            let mut list = v_flex().w_full().min_w_0().gap(t.space.compact).child(
+                div()
+                    .sovra_text(TextRole::SectionTitle, cx)
+                    .child("Recent projects"),
+            );
+            for row in &recent {
+                list = list.child(self.session_row(row, false, cx));
+            }
+            body = body.child(list);
         }
         div()
             .id("code-workspace-scroll")
@@ -959,6 +1266,8 @@ impl Render for CodeView {
         let snapshot = self.snapshot(cx);
         self.sync_controls(&snapshot, window, cx);
         let docked = self.width_class.fits_detail_pane();
+        // A one-line toolbar leaves short windows room for the sessions list.
+        let compact = self.width_class == design::WidthClass::Compact;
         let mut root = v_flex()
             .id("code-workspace")
             .test_support()
@@ -994,21 +1303,33 @@ impl Render for CodeView {
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .child(
-                        design::button("code-toggle-sessions", "Sessions", cx)
-                            .ghost()
-                            .icon(IconName::PanelLeftOpen)
-                            .selected(self.panels.sessions)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.panels.sessions = !view.panels.sessions;
-                                cx.notify();
-                            })),
+                        design::button(
+                            "code-toggle-sessions",
+                            if compact { "" } else { "Sessions" },
+                            cx,
+                        )
+                        .ghost()
+                        .icon(IconName::PanelLeftOpen)
+                        .accessibility_label("Sessions")
+                        .tooltip("Sessions")
+                        .selected(self.panels.sessions)
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.panels.sessions = !view.panels.sessions;
+                            cx.notify();
+                        })),
                     )
                     .child(div().flex_1().min_w_0())
                     .child(
-                        design::button("code-open-project", "Open project", cx)
-                            .icon(IconName::FolderOpen)
-                            .disabled(self.pending.is_some() || self.picking)
-                            .on_click(cx.listener(Self::open_clicked)),
+                        design::button(
+                            "code-open-project",
+                            if compact { "" } else { "Open project" },
+                            cx,
+                        )
+                        .icon(IconName::FolderOpen)
+                        .accessibility_label("Open project")
+                        .tooltip("Open project")
+                        .disabled(self.pending.is_some() || self.picking)
+                        .on_click(cx.listener(Self::open_clicked)),
                     ),
             );
         if self.pending.is_some() || self.picking {
@@ -1090,6 +1411,16 @@ impl Render for CodeView {
             panes = panes.child(div().flex_1().min_w_0().min_h_0().h_full().child(main));
         }
         root.child(panes)
+    }
+}
+
+/// How much an entry has grown, cheaply: streamed text and output only append.
+fn entry_size(entry: &sovra_core::code::CodeEntry) -> usize {
+    match entry {
+        sovra_core::code::CodeEntry::Prompt(text) => text.len(),
+        sovra_core::code::CodeEntry::Reply { text, thinking } => text.len() + thinking.len(),
+        sovra_core::code::CodeEntry::Call(call) => call.output.len() + call.state as usize,
+        sovra_core::code::CodeEntry::Notice { text, .. } => text.len(),
     }
 }
 

@@ -60,8 +60,47 @@ pub(crate) struct FileModel {
     pub(crate) execution: ModelExecution,
 }
 
+/// A request for a configured harness on a specific model (the Code tab's per-session
+/// model). Answered by the models actor, which owns connections and credentials.
+type HarnessRequest = (
+    ModelKey,
+    tokio::sync::oneshot::Sender<Result<AdkHarness, String>>,
+);
+
+/// Hands out harnesses for the selected chat model or a chosen one.
+#[derive(Clone)]
+pub(crate) struct HarnessSource {
+    execution: Arc<RwLock<ModelExecution>>,
+    requests: Sender<HarnessRequest>,
+}
+
+impl HarnessSource {
+    /// The harness for `key`, or for the selected chat model when `None`. Errors are
+    /// safe to show.
+    pub(crate) async fn harness(&self, key: Option<ModelKey>) -> Result<AdkHarness, String> {
+        let Some(key) = key else {
+            return match self.execution.read().await.clone() {
+                ModelExecution::Selected { harness, .. } => Ok(*harness),
+                ModelExecution::Legacy => {
+                    Err("Choose a model for this session, or pick a chat model in Models.".into())
+                }
+                ModelExecution::Unavailable(message) => Err(message),
+            };
+        };
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        self.requests
+            .send((key, reply))
+            .await
+            .map_err(|_| "Model settings are unavailable. Restart Sovra.".to_owned())?;
+        answer
+            .await
+            .map_err(|_| "Model settings are unavailable. Restart Sovra.".to_owned())?
+    }
+}
+
 pub(crate) struct ModelsRuntime {
     commands: Sender<ModelCommand>,
+    harness_requests: Sender<HarnessRequest>,
     memory_control: crate::remembering::MemoryControl,
     pub(crate) execution: Arc<RwLock<ModelExecution>>,
     pub(crate) file_models: Arc<RwLock<BTreeMap<ModelPurpose, FileModel>>>,
@@ -80,6 +119,7 @@ impl ModelsRuntime {
         memory_control: crate::remembering::MemoryControl,
     ) -> Self {
         let (commands, receiver) = async_channel::unbounded();
+        let (harness_requests, harness_incoming) = async_channel::bounded(8);
         let execution = Arc::new(RwLock::new(ModelExecution::Unavailable(
             "Model settings are still loading.".into(),
         )));
@@ -120,6 +160,7 @@ impl ModelsRuntime {
         Self {
             memory_control,
             commands,
+            harness_requests,
             execution,
             file_models,
             memory_enabled,
@@ -133,7 +174,7 @@ impl ModelsRuntime {
                 clippy::disallowed_methods,
                 reason = "runtime-owned actor with abort-on-drop"
             )]
-            task: tokio::spawn(actor.run(receiver)),
+            task: tokio::spawn(actor.run(receiver, harness_incoming)),
         }
     }
 
@@ -142,6 +183,13 @@ impl ModelsRuntime {
     pub(crate) async fn route(&self, prompt: &str) -> Option<ModelExecution> {
         let state = self.tiers.read().await.clone();
         crate::ai_tiers::route(&state, &self.laya, prompt).await
+    }
+
+    pub(crate) fn harness_source(&self) -> HarnessSource {
+        HarnessSource {
+            execution: self.execution.clone(),
+            requests: self.harness_requests.clone(),
+        }
     }
 
     pub(crate) fn send(&self, command: ModelCommand) {
@@ -271,7 +319,11 @@ impl ModelActor {
         let _ = self.events.send(Event::Models(event)).await;
     }
 
-    async fn run(mut self, commands: Receiver<ModelCommand>) {
+    async fn run(
+        mut self,
+        commands: Receiver<ModelCommand>,
+        harness_requests: Receiver<HarnessRequest>,
+    ) {
         if let Err(error) = self.load().await {
             self.emit(ModelEvent::Error(error.0)).await;
         }
@@ -281,6 +333,14 @@ impl ModelActor {
                     Ok(command) => if let Err(error) = self.command(command).await { self.emit(ModelEvent::Error(error.0)).await; },
                     Err(_) => break,
                 },
+                Ok((key, reply)) = harness_requests.recv() => {
+                    let harness = self
+                        .configure_model(&key, self.saved.preferences.tier_routing.chat_thinking)
+                        .await
+                        .map(|(harness, _, _)| harness)
+                        .map_err(|error| error.0);
+                    let _ = reply.send(harness);
+                }
                 progress = self.pull_progress.1.recv() => {
                     if let Ok((generation, message)) = progress
                         && self.pull.as_ref().is_some_and(|pull| pull.generation == generation)

@@ -156,6 +156,9 @@ fn main() -> anyhow::Result<()> {
         sovra_runtime::RuntimeServices {
             code: Some(sovra_runtime::CodeConfig {
                 directory: data_dir.as_path().join("code"),
+                files: Some(Arc::new(sovra_files::LocalProjectFiles::new(
+                    data_dir.as_path().join("code").join("snapshots"),
+                ))),
             }),
             training: Some(sovra_runtime::TrainingConfig {
                 engine: Arc::new(sovra_train::BurnTrainingEngine::default()),

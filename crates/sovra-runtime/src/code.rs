@@ -2,24 +2,42 @@
 
 mod instructions;
 mod store;
+mod turn;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 use async_channel::Sender;
 use sovra_core::{
     Event,
     code::{
-        CodeCommand, CodeEvent, CodeSessionSummary, PermissionMode, default_session_title,
-        normalize_session_title,
+        CodeAnswer, CodeCommand, CodeEvent, CodeSessionSummary, MAX_PROMPT_BYTES, PermissionMode,
+        ProjectFiles, default_session_title, normalize_session_title,
     },
+    models::ModelKey,
 };
 
 use store::{Book, Store};
 
-/// The composition root chooses where Code sessions are kept.
+/// The composition root chooses where Code sessions are kept and how project files
+/// are read and written.
 #[derive(Debug, Clone)]
 pub struct CodeConfig {
     pub directory: PathBuf,
+    /// Project-confined file IO; without it sessions open but the helper can't work.
+    pub files: Option<Arc<dyn ProjectFiles>>,
+}
+
+/// Runtime services a Code turn needs from elsewhere in the runtime.
+#[derive(Default)]
+pub(crate) struct CodeServices {
+    pub(crate) harnesses: Option<crate::models::HarnessSource>,
+    pub(crate) commands: Option<crate::terminal::CommandHost>,
+    /// Keyless web search, offered while the app-wide web search switch is on.
+    pub(crate) search: Option<sovra_adk::SearchClient>,
+    pub(crate) web_search_enabled: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 pub(crate) struct CodeRuntime {
@@ -27,21 +45,46 @@ pub(crate) struct CodeRuntime {
     task: tokio::task::JoinHandle<()>,
 }
 
+/// A turn finished on its own (its task sends this as its last act).
+struct Finished {
+    session_id: String,
+    generation: u64,
+}
+
 impl CodeRuntime {
     pub(crate) fn start(
         config: Option<CodeConfig>,
+        services: CodeServices,
         events: Sender<Event>,
         handle: &tokio::runtime::Handle,
     ) -> Self {
         let (commands, incoming) = async_channel::unbounded();
+        let (finished, done) = async_channel::unbounded();
+        let spawner = handle.clone();
         let task = handle.spawn(async move {
             let mut actor = Actor {
+                spawner,
                 config,
+                services,
                 store: None,
                 book: Book::default(),
                 events,
+                live: HashMap::new(),
+                finished,
+                generation: 0,
+                serial: Arc::new(AtomicU64::new(1)),
             };
-            while let Ok(command) = incoming.recv().await {
+            loop {
+                let command = tokio::select! {
+                    command = incoming.recv() => match command {
+                        Ok(command) => command,
+                        Err(_) => break,
+                    },
+                    Ok(done) = done.recv() => {
+                        actor.finished(&done);
+                        continue;
+                    }
+                };
                 let draft_session = match &command {
                     CodeCommand::SaveDraft { session_id, .. } => Some(session_id.clone()),
                     _ => None,
@@ -58,6 +101,7 @@ impl CodeRuntime {
                         .await;
                 }
             }
+            actor.stop_all();
         });
         Self { commands, task }
     }
@@ -79,11 +123,32 @@ impl Drop for CodeRuntime {
     }
 }
 
+/// One open session's helper and its running turn, if any.
+struct Live {
+    shared: Arc<turn::Shared>,
+    access: Arc<turn::Access>,
+    /// The helper and the model it was built for; rebuilt when the model changes.
+    helper: Option<(Option<ModelKey>, sovra_adk::CodeHelper)>,
+    run: Option<Running>,
+}
+
+struct Running {
+    generation: u64,
+    task: tokio::task::JoinHandle<()>,
+}
+
 struct Actor {
+    /// Turns are owned tasks on the runtime, aborted on Stop and shutdown.
+    spawner: tokio::runtime::Handle,
     config: Option<CodeConfig>,
+    services: CodeServices,
     store: Option<Store>,
     book: Book,
     events: Sender<Event>,
+    live: HashMap<String, Live>,
+    finished: Sender<Finished>,
+    generation: u64,
+    serial: Arc<AtomicU64>,
 }
 
 impl Actor {
@@ -165,12 +230,11 @@ impl Actor {
                 if self.book.sessions[index].archived {
                     return Err("Resume this session before changing its permissions.".into());
                 }
-                let mut next = self.book.clone();
-                next.sessions[index].mode = mode;
-                self.save(next).await?;
-                self.emit(CodeEvent::ModeChanged { session_id, mode }).await;
+                self.set_mode(session_id, mode).await?;
             }
             CodeCommand::Archive { session_id } => {
+                self.stop_turn(&session_id, None).await;
+                self.live.remove(&session_id);
                 let index = self.index(&session_id)?;
                 let mut next = self.book.clone();
                 next.sessions[index].archived = true;
@@ -204,7 +268,297 @@ impl Actor {
                 self.save(next).await?;
                 self.emit(CodeEvent::DraftSaved { session_id, draft }).await;
             }
+            CodeCommand::Send { session_id, prompt } => self.send(session_id, prompt).await?,
+            CodeCommand::Stop { session_id } => {
+                self.stop_turn(&session_id, Some("Stopped.")).await;
+            }
+            CodeCommand::Answer {
+                session_id,
+                call_id,
+                answer,
+            } => {
+                if answer == CodeAnswer::AllowEdits {
+                    let current = self.book.sessions[self.index(&session_id)?].mode;
+                    if matches!(current, PermissionMode::Manual | PermissionMode::Plan) {
+                        self.set_mode(session_id.clone(), PermissionMode::AcceptEdits)
+                            .await?;
+                    }
+                }
+                let answered = self
+                    .live
+                    .get(&session_id)
+                    .is_some_and(|live| live.shared.answer(&call_id, answer));
+                if !answered {
+                    return Err("That request is no longer waiting for an answer.".into());
+                }
+            }
+            CodeCommand::Undo { session_id } => self.undo(&session_id).await?,
         }
+        Ok(())
+    }
+
+    async fn set_mode(&mut self, session_id: String, mode: PermissionMode) -> Result<(), String> {
+        let index = self.index(&session_id)?;
+        let mut next = self.book.clone();
+        next.sessions[index].mode = mode;
+        self.save(next).await?;
+        if let Some(live) = self.live.get(&session_id) {
+            live.shared.set_mode(mode);
+        }
+        self.emit(CodeEvent::ModeChanged { session_id, mode }).await;
+        Ok(())
+    }
+
+    /// The session's live state, created on first use.
+    fn live(&mut self, session: &CodeSessionSummary) -> Result<&mut Live, String> {
+        if !self.live.contains_key(&session.id) {
+            let files = self
+                .config
+                .as_ref()
+                .and_then(|config| config.files.clone())
+                .ok_or("Project file access is unavailable. Restart Sovra.")?;
+            let shared = Arc::new(turn::Shared::new(
+                &session.id,
+                &session.folder,
+                session.mode,
+            ));
+            let access = Arc::new(turn::Access {
+                shared: Arc::clone(&shared),
+                files,
+                commands: self.services.commands.clone(),
+                events: self.events.clone(),
+                serial: Arc::clone(&self.serial),
+            });
+            self.live.insert(
+                session.id.clone(),
+                Live {
+                    shared,
+                    access,
+                    helper: None,
+                    run: None,
+                },
+            );
+        }
+        self.live
+            .get_mut(&session.id)
+            .ok_or_else(|| "This Code session is unavailable.".to_owned())
+    }
+
+    async fn send(&mut self, session_id: String, prompt: String) -> Result<(), String> {
+        let prompt = prompt.trim().to_owned();
+        if prompt.is_empty() {
+            return Err("Describe what you'd like the helper to do.".into());
+        }
+        if prompt.len() > MAX_PROMPT_BYTES {
+            return Err("This message is over 64 KiB. Shorten it and send again.".into());
+        }
+        let index = self.index(&session_id)?;
+        let session = self.book.sessions[index].clone();
+        if session.archived {
+            return Err("Resume this session before sending.".into());
+        }
+        if self
+            .live
+            .get(&session_id)
+            .is_some_and(|live| live.run.is_some())
+        {
+            return Err("The helper is still working. Stop it or wait for it to finish.".into());
+        }
+        let instructions = instructions::load(session.folder.clone())
+            .await
+            .map(|project| project.files)
+            .unwrap_or_default();
+        let harnesses = self.services.harnesses.clone();
+        let live = self.live(&session)?;
+        live.shared.set_mode(session.mode);
+        let helper = match &live.helper {
+            Some((model, helper)) if *model == session.model => helper.clone(),
+            _ => {
+                let harness = match harnesses {
+                    Some(source) => source.harness(session.model.clone()).await,
+                    None => Err("No AI model is set up yet. Add one in Models.".to_owned()),
+                };
+                let harness = match harness {
+                    Ok(harness) => harness,
+                    Err(message) => {
+                        self.emit(CodeEvent::TurnStarted {
+                            session_id: session_id.clone(),
+                            prompt,
+                        })
+                        .await;
+                        self.emit(CodeEvent::TurnEnded {
+                            session_id,
+                            error: Some(message),
+                            undoable: false,
+                        })
+                        .await;
+                        return Ok(());
+                    }
+                };
+                let live = self.live(&session)?;
+                let access = Arc::clone(&live.access) as Arc<dyn sovra_core::code::ProjectAccess>;
+                let helper = harness.code_helper(&session_id, access);
+                live.helper = Some((session.model.clone(), helper.clone()));
+                helper
+            }
+        };
+        self.generation += 1;
+        let generation = self.generation;
+        let events = self.events.clone();
+        let finished = self.finished.clone();
+        let spawner = self.spawner.clone();
+        let search = self
+            .services
+            .web_search_enabled
+            .as_ref()
+            .is_some_and(|on| on.load(std::sync::atomic::Ordering::Relaxed))
+            .then(|| self.services.search.clone())
+            .flatten();
+        let live = self.live(&session)?;
+        live.shared.begin_turn();
+        let shared = Arc::clone(&live.shared);
+        let turn = sovra_adk::CodeTurn {
+            prompt: prompt.clone(),
+            mode: session.mode,
+            instructions,
+            search,
+        };
+        let _ = events
+            .send(Event::Code(CodeEvent::TurnStarted {
+                session_id: session_id.clone(),
+                prompt,
+            }))
+            .await;
+        let task_session = session_id.clone();
+        let task = spawner.spawn(async move {
+            let (deltas, streamed) = async_channel::unbounded();
+            let forward = {
+                let events = events.clone();
+                let session_id = task_session.clone();
+                async move {
+                    while let Ok(delta) = streamed.recv().await {
+                        let (thinking, text) = match delta {
+                            sovra_adk::CodeDelta::Thinking(text) => (true, text),
+                            sovra_adk::CodeDelta::Text(text) => (false, text),
+                        };
+                        let _ = events
+                            .send(Event::Code(CodeEvent::Delta {
+                                session_id: session_id.clone(),
+                                thinking,
+                                text,
+                            }))
+                            .await;
+                    }
+                }
+            };
+            let run = async {
+                let result = helper.run_turn(&turn, &deltas).await;
+                deltas.close();
+                result
+            };
+            let (result, ()) = tokio::join!(run, forward);
+            let _ = events
+                .send(Event::Code(CodeEvent::TurnEnded {
+                    session_id: task_session.clone(),
+                    error: result.err(),
+                    undoable: shared.undoable(),
+                }))
+                .await;
+            let _ = finished
+                .send(Finished {
+                    session_id: task_session,
+                    generation,
+                })
+                .await;
+        });
+        live.run = Some(Running { generation, task });
+        Ok(())
+    }
+
+    fn finished(&mut self, done: &Finished) {
+        if let Some(live) = self.live.get_mut(&done.session_id)
+            && live
+                .run
+                .as_ref()
+                .is_some_and(|run| run.generation == done.generation)
+        {
+            live.run = None;
+        }
+    }
+
+    /// Stops a running turn. Dropping it stops its command and declines its cards.
+    async fn stop_turn(&mut self, session_id: &str, notice: Option<&str>) {
+        let Some(live) = self.live.get_mut(session_id) else {
+            return;
+        };
+        live.shared.decline_all();
+        let Some(run) = live.run.take() else {
+            return;
+        };
+        run.task.abort();
+        let _ = run.task.await;
+        let undoable = live.shared.undoable();
+        if let Some(notice) = notice {
+            self.emit(CodeEvent::TurnEnded {
+                session_id: session_id.to_owned(),
+                error: Some(notice.to_owned()),
+                undoable,
+            })
+            .await;
+        }
+    }
+
+    fn stop_all(&mut self) {
+        for live in self.live.values_mut() {
+            live.shared.decline_all();
+            if let Some(run) = live.run.take() {
+                run.task.abort();
+            }
+        }
+    }
+
+    async fn undo(&mut self, session_id: &str) -> Result<(), String> {
+        let live = self
+            .live
+            .get(session_id)
+            .ok_or("There's nothing to undo in this session yet.")?;
+        if live.run.is_some() {
+            return Err("Stop the helper before undoing.".into());
+        }
+        if !live.shared.undoable() {
+            return Err("The last turn didn't change any files.".into());
+        }
+        let shared = Arc::clone(&live.shared);
+        let files = Arc::clone(&live.access.files);
+        let restore = tokio::task::spawn_blocking(move || {
+            let turn = *shared
+                .turn
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let plan = shared
+                .checkpoints
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .rewind_to(turn);
+            for (path, before) in &plan {
+                files
+                    .restore(&shared.root, path, before)
+                    .map_err(|error| format!("Couldn't restore {path}: {error}"))?;
+            }
+            shared
+                .checkpoints
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .truncate(turn);
+            Ok::<usize, String>(plan.len())
+        })
+        .await
+        .map_err(|_| "Undo stopped unexpectedly.".to_owned())??;
+        self.emit(CodeEvent::Undone {
+            session_id: session_id.to_owned(),
+            files: restore,
+        })
+        .await;
         Ok(())
     }
 

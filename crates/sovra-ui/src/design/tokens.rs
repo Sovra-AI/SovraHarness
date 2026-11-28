@@ -250,8 +250,23 @@ pub struct TrainingTokens {
     pub legend_mark_height: Rems,
 }
 
+/// Code tab change cards: added and removed lines read in both themes without
+/// relying on colour alone (each line also keeps its `+`/`−` marker).
+#[derive(Debug, Clone, Copy)]
+pub struct DiffTokens {
+    pub added_background: Hsla,
+    pub removed_background: Hsla,
+    pub added_text: Hsla,
+    pub removed_text: Hsla,
+    /// Tallest a change card or command output gets before it scrolls.
+    pub max_height: Rems,
+    /// Width of the compact mode and model pickers in the composer.
+    pub picker_width: Rems,
+}
+
 #[derive(Debug, Clone)]
 pub struct SovraTokens {
+    pub diff: DiffTokens,
     pub accent: AccentTokens,
     pub tiles: TileTokens,
     pub space: SpaceTokens,
@@ -312,7 +327,17 @@ pub fn tokens(cx: &App) -> SovraTokens {
             Duration::from_millis(ms)
         }
     };
+    let green = colour(0x22_c5_5e);
+    let red = colour(0xef_44_44);
     SovraTokens {
+        diff: DiffTokens {
+            added_background: green.alpha(if dark { 0.16 } else { 0.12 }),
+            removed_background: red.alpha(if dark { 0.16 } else { 0.10 }),
+            added_text: colour(if dark { 0x86_ef_ac } else { 0x15_80_3d }),
+            removed_text: colour(if dark { 0xfc_a5_a5 } else { 0xb9_1c_1c }),
+            max_height: rem(360.),
+            picker_width: rem(208.),
+        },
         accent: AccentTokens {
             violet: colour(VIOLET),
             violet_deep: colour(VIOLET_DEEP),

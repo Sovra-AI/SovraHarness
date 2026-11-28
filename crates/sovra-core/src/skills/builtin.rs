@@ -110,7 +110,7 @@ impl Skill {
             );
 
         let (example_display, sample_draft) = match self.name.as_str() {
-            "code" => ("Open the folder for my garden club website and start a session to improve it.".into(), "/code".into()),
+            "code" => ("Open the folder for my garden club website and make the opening times easier to read.".into(), "/code".into()),
             "training" => ("Open Training and press Start training to try the garden sample, or paste your family's recipes or choose a text file first. Watch the chart as it learns, then press Try it to see what it writes. Leave Train with my group on and everyone in your group gets the finished model. Turn on Add finished models to Ollama to run it with ollama run.".to_owned(), "/training".to_owned()),
             "files" => (
                 "Opens your computer's file picker so you can attach documents or pictures."
@@ -409,7 +409,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "code",
             "Work on a software project",
-            "Open a project folder, keep separate work sessions, and choose the AI and permissions for each one.",
+            "Open a project folder and say what you want. The helper reads the code, makes the changes, runs the tests and shows every change. It also works with a Raspberry Pi, BeagleBone and other small boards.",
             SkillAction::Code,
             &[],
         ),

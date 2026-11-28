@@ -1,0 +1,521 @@
+//! The Code conversation: prompts, streamed replies, one row per tool call with its
+//! change or output, approval cards, the todo list and examples for a new session.
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, Sizable as _, button::ButtonVariants as _, h_flex, v_flex,
+};
+use gpui_kit::{
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    prelude::FluentBuilder as _,
+};
+use sovra_core::code::{
+    CallKind, CallState, CodeAnswer, CodeCall, CodeCommand, CodeEntry, CodeTranscript,
+    DiffLineKind, FileChange, PermissionMode, TodoStatus,
+};
+
+use super::CodeView;
+use crate::agui_widgets::agent_markdown;
+use crate::design::{self, SovraStyled as _, Surface, TextRole};
+
+/// One click starts each of these; they cover the first things people ask.
+pub(super) const EXAMPLES: [(&str, &str); 4] = [
+    (
+        "Explain this project",
+        "Explain how this project is organized: what it does, the main parts, and how to build, run and test it.",
+    ),
+    (
+        "Run the tests",
+        "Run this project's tests. If any fail, find out why and fix them.",
+    ),
+    (
+        "Find something to improve",
+        "Look through this project and suggest the three most valuable small improvements. Don't change anything yet.",
+    ),
+    (
+        "Start a new project here",
+        "Set up a new project in this folder. Ask me what I'd like to build first.",
+    ),
+];
+
+fn call_icon(call: &CodeCall) -> IconName {
+    match call.state {
+        CallState::Asking => IconName::CircleAlert,
+        CallState::Running => IconName::LoaderCircle,
+        CallState::Declined | CallState::Refused => IconName::CircleX,
+        CallState::Failed => IconName::TriangleAlert,
+        CallState::Done => match call.kind {
+            CallKind::Look => IconName::Search,
+            CallKind::Change => IconName::Pencil,
+            CallKind::Command => IconName::SquareTerminal,
+            CallKind::Todos => IconName::ListChecks,
+        },
+    }
+}
+
+fn state_label(state: CallState) -> &'static str {
+    match state {
+        CallState::Asking => "Waiting for you",
+        CallState::Running => "Running",
+        CallState::Done => "Done",
+        CallState::Declined => "Declined",
+        CallState::Refused => "Blocked",
+        CallState::Failed => "Didn't work",
+    }
+}
+
+impl CodeView {
+    pub(super) fn transcript(
+        &self,
+        session_id: &str,
+        mode: PermissionMode,
+        transcript: Option<&CodeTranscript>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let mut column = v_flex()
+            .id("code-transcript")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.medium);
+        let entries = transcript.map(|t| t.entries.as_slice()).unwrap_or_default();
+        if entries.is_empty() {
+            return column
+                .child(Self::examples(session_id, cx))
+                .into_any_element();
+        }
+        for (index, entry) in entries.iter().enumerate() {
+            column = column.child(match entry {
+                CodeEntry::Prompt(text) => h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .justify_end()
+                    .child(
+                        div()
+                            .max_w(t.layout.reading_width)
+                            .min_w_0()
+                            .px(t.space.medium)
+                            .py(t.space.small)
+                            .whitespace_normal()
+                            .sovra_surface(Surface::UserBubble, cx)
+                            .sovra_text(TextRole::Body, cx)
+                            .child(text.clone()),
+                    )
+                    .into_any_element(),
+                CodeEntry::Reply { text, thinking } => {
+                    let mut reply = v_flex().w_full().min_w_0().gap(t.space.small);
+                    if self.show_thinking && !thinking.trim().is_empty() {
+                        reply = reply.child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .pl(t.space.medium)
+                                .border_l_2()
+                                .border_color(t.chat.thinking_rule)
+                                .whitespace_normal()
+                                .sovra_text(TextRole::Caption, cx)
+                                .text_color(t.text_secondary)
+                                .child(thinking.clone()),
+                        );
+                    }
+                    if !text.trim().is_empty() {
+                        reply = reply.child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .sovra_text(TextRole::Reading, cx)
+                                .child(agent_markdown(("code-reply", index), text)),
+                        );
+                    }
+                    reply.into_any_element()
+                }
+                CodeEntry::Call(call) => self.call_row(session_id, mode, call, cx),
+                CodeEntry::Notice { text, error } => div()
+                    .id(("code-notice", index))
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .role(if *error { Role::Alert } else { Role::Status })
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(if *error {
+                        cx.theme().danger
+                    } else {
+                        t.text_secondary
+                    })
+                    .child(text.clone())
+                    .into_any_element(),
+            });
+        }
+        if let Some(transcript) = transcript {
+            if !transcript.todos.is_empty() {
+                column = column.child(todos(transcript, cx));
+            }
+            if transcript.running && transcript.asking().next().is_none() {
+                column = column.child(
+                    h_flex()
+                        .id("code-working")
+                        .test_support()
+                        .role(Role::Status)
+                        .aria_label("The helper is working")
+                        .gap(t.space.small)
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(Icon::new(IconName::LoaderCircle).small())
+                        .child("Working…"),
+                );
+            } else if !transcript.running {
+                let changes = transcript.changes_this_turn();
+                if !changes.is_empty() {
+                    let (added, removed) = changes
+                        .iter()
+                        .fold((0, 0), |(a, r), c| (a + c.added, r + c.removed));
+                    column = column.child(
+                        div()
+                            .id("code-turn-summary")
+                            .test_support()
+                            .sovra_text(TextRole::Caption, cx)
+                            .text_color(t.text_secondary)
+                            .child(format!(
+                                "Changed {} {} · +{added} −{removed}",
+                                changes.len(),
+                                if changes.len() == 1 { "file" } else { "files" }
+                            )),
+                    );
+                }
+            }
+        }
+        column.into_any_element()
+    }
+
+    fn examples(session_id: &str, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let mut chips = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
+        for (index, (label, prompt)) in EXAMPLES.into_iter().enumerate() {
+            let session_id = session_id.to_owned();
+            chips = chips.child(
+                design::button(format!("code-example-{index}"), label, cx)
+                    .outline()
+                    .tooltip(prompt)
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.submit(&session_id, prompt.to_owned(), window, cx);
+                    })),
+            );
+        }
+        v_flex()
+            .id("code-welcome")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.medium)
+            .py(t.space.large)
+            .child(
+                div()
+                    .sovra_text(TextRole::SectionTitle, cx)
+                    .child("What would you like to build or fix?"),
+            )
+            .child(
+                div()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Body, cx)
+                    .text_color(t.text_secondary)
+                    .child(
+                        "Describe it below in your own words. The helper reads your project, \
+                         makes the changes, runs your tests and shows every change before or \
+                         as it makes it.",
+                    ),
+            )
+            .child(chips)
+            .into_any_element()
+    }
+
+    fn call_row(
+        &self,
+        session_id: &str,
+        mode: PermissionMode,
+        call: &CodeCall,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let asking = call.state == CallState::Asking;
+        let open = asking || self.expanded.contains(&call.call_id);
+        let has_detail = call.change.is_some() || !call.output.is_empty();
+        let toggle_id = call.call_id.clone();
+        let mut header = h_flex()
+            .id(("code-call", hash(&call.call_id)))
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .items_center()
+            .aria_label(format!("{} · {}", call.summary, state_label(call.state)))
+            .child(
+                Icon::new(call_icon(call))
+                    .small()
+                    .text_color(match call.state {
+                        CallState::Failed | CallState::Refused => cx.theme().danger,
+                        CallState::Asking => t.accent.amber,
+                        _ => t.text_secondary,
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .sovra_text(TextRole::Caption, cx)
+                    .child(call.summary.clone()),
+            );
+        if let Some(change) = &call.change {
+            header = header
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.diff.added_text)
+                        .child(format!("+{}", change.added)),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.diff.removed_text)
+                        .child(format!("−{}", change.removed)),
+                );
+        }
+        if !asking && call.state != CallState::Done {
+            header = header.child(
+                div()
+                    .flex_shrink_0()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child(state_label(call.state)),
+            );
+        }
+        if has_detail && !asking {
+            header = header
+                .cursor_pointer()
+                .role(Role::Button)
+                .child(
+                    Icon::new(if open {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .small(),
+                )
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if !view.expanded.remove(&toggle_id) {
+                        view.expanded.insert(toggle_id.clone());
+                    }
+                    cx.notify();
+                }));
+        }
+        let mut row = v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .px(t.space.medium)
+            .py(t.space.small)
+            .sovra_surface(
+                if asking {
+                    Surface::Elevated
+                } else {
+                    Surface::Subtle
+                },
+                cx,
+            )
+            .child(header);
+        if let Some(note) = &call.note {
+            row = row.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child(note.clone()),
+            );
+        }
+        if open {
+            if let Some(change) = &call.change {
+                row = row.child(diff_view(change, cx));
+            } else if !call.output.is_empty() {
+                row = row.child(output_view(&call.output, cx));
+            }
+        }
+        if asking {
+            row = row.child(Self::approval(session_id, mode, call, cx));
+        }
+        row.into_any_element()
+    }
+
+    fn approval(
+        session_id: &str,
+        mode: PermissionMode,
+        call: &CodeCall,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let answer =
+            |view: &mut Self, answer, session_id: &str, call_id: &str, cx: &mut Context<Self>| {
+                view.dispatch(
+                    CodeCommand::Answer {
+                        session_id: session_id.to_owned(),
+                        call_id: call_id.to_owned(),
+                        answer,
+                    },
+                    cx,
+                );
+            };
+        let mut buttons = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
+        let (sid, cid) = (session_id.to_owned(), call.call_id.clone());
+        buttons = buttons.child(
+            design::primary_button("code-allow", "Allow", cx)
+                .accessibility_label(format!("Allow: {}", call.summary))
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    answer(view, CodeAnswer::Allow, &sid, &cid, cx);
+                })),
+        );
+        if call.kind == CallKind::Change && mode == PermissionMode::Manual {
+            let (sid, cid) = (session_id.to_owned(), call.call_id.clone());
+            buttons = buttons.child(
+                design::button("code-allow-edits", "Allow all edits", cx)
+                    .tooltip("Allow this and future file edits in this session without asking. Commands still ask.")
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        answer(view, CodeAnswer::AllowEdits, &sid, &cid, cx);
+                    })),
+            );
+        }
+        let (sid, cid) = (session_id.to_owned(), call.call_id.clone());
+        buttons
+            .child(
+                design::button("code-decline", "Decline", cx)
+                    .ghost()
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        answer(view, CodeAnswer::Decline, &sid, &cid, cx);
+                    })),
+            )
+            .into_any_element()
+    }
+}
+
+/// A stable small number for an element id from a call id.
+fn hash(text: &str) -> usize {
+    text.bytes()
+        .fold(5381usize, |h, b| h.wrapping_mul(33) ^ usize::from(b))
+}
+
+fn diff_view(change: &FileChange, cx: &mut Context<CodeView>) -> AnyElement {
+    let t = design::tokens(cx);
+    let mut lines = v_flex().w_full().min_w_0();
+    for line in &change.lines {
+        let (marker, background, color) = match line.kind {
+            DiffLineKind::Added => ("+", Some(t.diff.added_background), t.diff.added_text),
+            DiffLineKind::Removed => ("−", Some(t.diff.removed_background), t.diff.removed_text),
+            DiffLineKind::Context => (" ", None, cx.theme().foreground),
+            DiffLineKind::Gap => ("⋯", None, t.text_secondary),
+        };
+        let mut row = h_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .px(t.space.small)
+            .child(div().flex_shrink_0().text_color(color).child(marker))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .text_color(color)
+                    .child(line.text.clone()),
+            );
+        if let Some(background) = background {
+            row = row.bg(background);
+        }
+        lines = lines.child(row);
+    }
+    if change.truncated {
+        lines = lines.child(
+            div()
+                .px(t.space.small)
+                .text_color(t.text_secondary)
+                .child("More lines changed than are shown here."),
+        );
+    }
+    div()
+        .id(("code-diff", hash(&change.path)))
+        .w_full()
+        .min_w_0()
+        .max_h(t.diff.max_height)
+        .overflow_y_scroll()
+        .rounded(t.radius.small)
+        .bg(t.code_background)
+        .py(t.space.compact)
+        .font_family(cx.theme().mono_font_family.clone())
+        .text_size(cx.theme().mono_font_size)
+        .child(lines)
+        .into_any_element()
+}
+
+fn output_view(output: &str, cx: &mut Context<CodeView>) -> AnyElement {
+    let t = design::tokens(cx);
+    div()
+        .id(("code-output", hash(output)))
+        .w_full()
+        .min_w_0()
+        .max_h(t.diff.max_height)
+        .overflow_y_scroll()
+        .rounded(t.radius.small)
+        .bg(t.code_background)
+        .p(t.space.small)
+        .whitespace_normal()
+        .font_family(cx.theme().mono_font_family.clone())
+        .text_size(cx.theme().mono_font_size)
+        .child(output.to_owned())
+        .into_any_element()
+}
+
+fn todos(transcript: &CodeTranscript, cx: &mut Context<CodeView>) -> AnyElement {
+    let t = design::tokens(cx);
+    let mut list = v_flex()
+        .id("code-todos")
+        .test_support()
+        .w_full()
+        .min_w_0()
+        .gap(t.space.compact)
+        .px(t.space.medium)
+        .py(t.space.small)
+        .sovra_surface(Surface::Subtle, cx)
+        .child(div().sovra_text(TextRole::Caption, cx).child("Plan"));
+    for item in &transcript.todos {
+        let (icon, color) = match item.status {
+            TodoStatus::Completed => (IconName::CircleCheck, t.accent.green),
+            TodoStatus::InProgress => (IconName::LoaderCircle, t.accent.violet),
+            TodoStatus::Pending => (IconName::Circle, t.text_secondary),
+            TodoStatus::Cancelled => (IconName::CircleX, t.text_secondary),
+        };
+        list = list.child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.small)
+                .child(Icon::new(icon).small().text_color(color))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Caption, cx)
+                        .when(
+                            item.status == TodoStatus::Cancelled,
+                            gpui_kit::Styled::line_through,
+                        )
+                        .child(item.content.clone()),
+                ),
+        );
+    }
+    list.into_any_element()
+}

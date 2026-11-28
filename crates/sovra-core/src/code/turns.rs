@@ -1,0 +1,293 @@
+//! What a Code session shows while the helper works: the conversation, each tool
+//! call with its approval state, changes and output, and the todo list. Folded from
+//! runtime events; the runtime never keeps a second copy for the UI.
+
+use super::diff::FileChange;
+use super::tools::TodoItem;
+
+/// Entries one session keeps on screen; older ones scroll away for good.
+pub const MAX_ENTRIES: usize = 600;
+/// Command output kept per call (the tail, where errors usually are).
+pub const MAX_OUTPUT_CHARS: usize = 12_000;
+/// A prompt is one message, bounded like a draft.
+pub const MAX_PROMPT_BYTES: usize = super::MAX_DRAFT_BYTES;
+
+/// The developer's answer on an approval card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeAnswer {
+    /// Run this one call.
+    Allow,
+    /// Run it and switch the session to Accept edits, so later edits don't ask.
+    AllowEdits,
+    Decline,
+}
+
+/// What kind of tool call a row shows; picks its icon and how it expands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallKind {
+    /// Reading, listing, finding or searching.
+    Look,
+    /// Editing or writing a file.
+    Change,
+    Command,
+    Todos,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallState {
+    /// Waiting on the approval card.
+    Asking,
+    Running,
+    Done,
+    Declined,
+    /// A rule or the mode refused it without asking.
+    Refused,
+    Failed,
+}
+
+impl CallState {
+    pub fn settled(self) -> bool {
+        !matches!(self, Self::Asking | Self::Running)
+    }
+}
+
+/// One tool call as the transcript shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeCall {
+    pub call_id: String,
+    pub kind: CallKind,
+    /// `Edit src/lib.rs`, `Run the tests: cargo test`.
+    pub summary: String,
+    pub state: CallState,
+    /// Why it asks, or why it was refused or failed.
+    pub note: Option<String>,
+    /// Command output (bounded tail) or a short result.
+    pub output: String,
+    pub change: Option<FileChange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CodeEntry {
+    /// The developer's message.
+    Prompt(String),
+    /// The helper's streamed reply; `thinking` is shown only on request.
+    Reply {
+        text: String,
+        thinking: String,
+    },
+    Call(CodeCall),
+    /// How a turn ended when it didn't finish normally.
+    Notice {
+        text: String,
+        error: bool,
+    },
+}
+
+/// One session's live transcript.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CodeTranscript {
+    pub entries: Vec<CodeEntry>,
+    pub running: bool,
+    pub todos: Vec<TodoItem>,
+    /// Whether the latest turn changed files that Undo can restore.
+    pub undoable: bool,
+}
+
+impl CodeTranscript {
+    pub fn asking(&self) -> impl Iterator<Item = &CodeCall> {
+        self.entries.iter().filter_map(|entry| match entry {
+            CodeEntry::Call(call) if call.state == CallState::Asking => Some(call),
+            _ => None,
+        })
+    }
+
+    /// Files changed since the last prompt, with their running line counts.
+    pub fn changes_this_turn(&self) -> Vec<&FileChange> {
+        let start = self
+            .entries
+            .iter()
+            .rposition(|entry| matches!(entry, CodeEntry::Prompt(_)))
+            .map_or(0, |index| index + 1);
+        self.entries[start..]
+            .iter()
+            .filter_map(|entry| match entry {
+                CodeEntry::Call(CodeCall {
+                    state: CallState::Done,
+                    change: Some(change),
+                    ..
+                }) => Some(change),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(super) fn start(&mut self, prompt: &str) {
+        self.push(CodeEntry::Prompt(prompt.to_owned()));
+        self.running = true;
+        self.undoable = false;
+    }
+
+    pub(super) fn delta(&mut self, thinking: bool, chunk: &str) {
+        if !matches!(self.entries.last(), Some(CodeEntry::Reply { .. })) {
+            self.push(CodeEntry::Reply {
+                text: String::new(),
+                thinking: String::new(),
+            });
+        }
+        if let Some(CodeEntry::Reply {
+            text,
+            thinking: thought,
+        }) = self.entries.last_mut()
+        {
+            if thinking {
+                thought.push_str(chunk);
+            } else {
+                text.push_str(chunk);
+            }
+        }
+    }
+
+    pub(super) fn call(&mut self, call: &CodeCall) {
+        let existing = self.entries.iter_mut().rev().find_map(|entry| match entry {
+            CodeEntry::Call(existing) if existing.call_id == call.call_id => Some(existing),
+            _ => None,
+        });
+        match existing {
+            Some(existing) => existing.clone_from(call),
+            None => self.push(CodeEntry::Call(call.clone())),
+        }
+    }
+
+    pub(super) fn end(&mut self, error: Option<&str>, undoable: bool) {
+        self.running = false;
+        self.undoable = undoable;
+        // A turn that ends leaves no card waiting and nothing running.
+        for entry in &mut self.entries {
+            if let CodeEntry::Call(call) = entry
+                && !call.state.settled()
+            {
+                call.state = CallState::Failed;
+                call.note
+                    .get_or_insert_with(|| "Stopped before it finished.".to_owned());
+            }
+        }
+        if let Some(error) = error {
+            self.push(CodeEntry::Notice {
+                text: error.to_owned(),
+                error: true,
+            });
+        }
+    }
+
+    pub(super) fn undone(&mut self, files: usize) {
+        self.undoable = false;
+        self.push(CodeEntry::Notice {
+            text: match files {
+                1 => "Undid the last turn's change to 1 file.".to_owned(),
+                n => format!("Undid the last turn's changes to {n} files."),
+            },
+            error: false,
+        });
+    }
+
+    fn push(&mut self, entry: CodeEntry) {
+        if self.entries.len() == MAX_ENTRIES {
+            self.entries.remove(0);
+        }
+        self.entries.push(entry);
+    }
+}
+
+/// Keeps the end of `output` within [`MAX_OUTPUT_CHARS`], on a character boundary.
+pub fn output_tail(output: &str) -> String {
+    let count = output.chars().count();
+    if count <= MAX_OUTPUT_CHARS {
+        return output.to_owned();
+    }
+    let skip = count - MAX_OUTPUT_CHARS;
+    let tail: String = output.chars().skip(skip).collect();
+    format!("… {skip} earlier characters not shown\n{tail}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CallKind, CallState, CodeCall, CodeEntry, CodeTranscript, MAX_ENTRIES};
+    use crate::code::diff::FileChange;
+
+    fn call(id: &str, state: CallState) -> CodeCall {
+        CodeCall {
+            call_id: id.into(),
+            kind: CallKind::Change,
+            summary: "Edit a.rs".into(),
+            state,
+            note: None,
+            output: String::new(),
+            change: Some(FileChange::between("a.rs", Some("a\n"), "b\n")),
+        }
+    }
+
+    #[test]
+    fn deltas_join_one_reply_until_a_tool_call_interrupts_it() {
+        let mut transcript = CodeTranscript::default();
+        transcript.start("fix it");
+        transcript.delta(true, "hmm");
+        transcript.delta(false, "Looking");
+        transcript.delta(false, " now.");
+        transcript.call(&call("1", CallState::Running));
+        transcript.delta(false, "Done.");
+        assert_eq!(transcript.entries.len(), 4);
+        assert_eq!(
+            transcript.entries[1],
+            CodeEntry::Reply {
+                text: "Looking now.".into(),
+                thinking: "hmm".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_call_updates_in_place_and_counts_toward_this_turns_changes() {
+        let mut transcript = CodeTranscript::default();
+        transcript.start("one");
+        transcript.call(&call("1", CallState::Asking));
+        assert_eq!(transcript.asking().count(), 1);
+        transcript.call(&call("1", CallState::Done));
+        assert_eq!(transcript.asking().count(), 0);
+        assert_eq!(transcript.changes_this_turn().len(), 1);
+        transcript.start("two");
+        assert_eq!(transcript.changes_this_turn().len(), 0);
+    }
+
+    #[test]
+    fn ending_a_turn_settles_waiting_cards_and_reports_errors() {
+        let mut transcript = CodeTranscript::default();
+        transcript.start("go");
+        transcript.call(&call("1", CallState::Asking));
+        transcript.end(Some("The model stopped responding."), true);
+        assert!(!transcript.running);
+        assert!(transcript.undoable);
+        assert_eq!(transcript.asking().count(), 0);
+        assert!(matches!(
+            transcript.entries.last(),
+            Some(CodeEntry::Notice { error: true, .. })
+        ));
+    }
+
+    #[test]
+    fn the_transcript_is_bounded() {
+        let mut transcript = CodeTranscript::default();
+        for n in 0..MAX_ENTRIES + 5 {
+            transcript.start(&n.to_string());
+        }
+        assert_eq!(transcript.entries.len(), MAX_ENTRIES);
+        assert_eq!(transcript.entries[0], CodeEntry::Prompt("5".into()));
+    }
+
+    #[test]
+    fn output_keeps_the_tail() {
+        let long = "x".repeat(super::MAX_OUTPUT_CHARS + 10) + "END";
+        let tail = super::output_tail(&long);
+        assert!(tail.ends_with("END"));
+        assert!(tail.starts_with("… 13 earlier"));
+    }
+}

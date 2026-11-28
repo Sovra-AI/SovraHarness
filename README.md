@@ -177,12 +177,20 @@ The interface includes a guided tour, a language picker, Arabic right-to-left
 layout, and adjustable text size. See the [getting started guide](docs/getting-started.md)
 for a tour of the features.
 
-The native developer **Code** workspace is in development on `feat/code-tab`.
-Its permission rules, checkpoints and persistent project-session service are
-implemented; the dedicated interface and project-editing tools are not available
-yet. See the [Code workspace roadmap](docs/superpowers/plans/2026-11-27-code-tab-roadmap.md)
-for the full release scope. The existing chat-based builder described above remains
-available.
+**Code** is a native coding workspace, Sovra's own take on OpenCode and the Claude
+Code desktop app, with no extra program to install. Choose **Open project**, type what
+you want and press Enter. The helper reads the project, edits files, runs your
+build and tests, and streams every step: each change appears as a `+N −M` diff. In
+**Manual** mode every edit and command waits for **Allow** or **Decline** on its card.
+**Allow all edits** switches the session to **Accept edits**; **Plan** only explores and
+proposes. **Undo changes** puts back every file the last request changed, and **Stop**
+ends a request at once. Each session keeps its own model, mode and unsent draft, and
+follows `AGENTS.md` / `CLAUDE.md` from the project. With web search on, the helper
+looks up current documentation. It works with Raspberry Pi, BeagleBone Black and other
+small boards: it checks the exact model, looks up its pinout, and reaches the board
+with your `ssh` commands, which you approve. Roadmap:
+[Code workspace roadmap](docs/superpowers/plans/2026-11-27-code-tab-roadmap.md).
+The chat-based builder described above remains available.
 
 ## Quick start
 

@@ -51,6 +51,17 @@ The working tree currently holds uncommitted Raspberry Pi, `/coding` and UI work
 git switch -c feat/code-tab
 ```
 
+## Status (2026-11-28)
+
+Sub-plans 1–3 are done. Sub-plan 4 works end to end: `CodeCommand::Send` / `Stop` /
+`Answer` / `Undo` and the streamed `CodeEvent` turn events. The runtime's
+`code/turn.rs` checks permissions, shows approval cards with diffs, writes through
+`LocalProjectFiles`, records checkpoints, and runs commands with live output via the
+terminal's process runner. The Code view renders the transcript, tool rows, approval
+cards, todos and the composer. Sub-plan 5 is partly in: line diffs on change cards
+and Undo for the last request. Web search and board guidance (Raspberry Pi,
+BeagleBone, ESP32, …) reach the helper. Chat's coding panel offers **Continue in Code**.
+
 ## Sub-plans
 
 | # | Sub-plan | Depends on | Delivers |

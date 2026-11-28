@@ -41,6 +41,23 @@ pub(crate) fn render(
         "Source preview · not saved yet"
     };
     let mut actions = h_flex().flex_shrink_0().flex_wrap().gap(t.space.small);
+    // Working in a real project folder: the same request continues in Code with one click.
+    let request = state
+        .messages
+        .iter()
+        .rev()
+        .find(|message| message.role == sovra_core::MessageRole::User)
+        .map(|message| message.text.clone())
+        .unwrap_or_default();
+    if !request.trim().is_empty() && !state.is_generating {
+        actions = actions.child(
+            design::button("code-continue-in-code", "Continue in Code", cx)
+                .tooltip("Open a project folder and keep working on this with the coding helper.")
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.continue_in_code(request.clone(), cx);
+                })),
+        );
+    }
     if let Some(artifact) = saved {
         let id = artifact.id.clone();
         actions = actions.child(

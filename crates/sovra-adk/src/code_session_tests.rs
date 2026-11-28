@@ -94,6 +94,7 @@ fn turn(prompt: &str, mode: PermissionMode) -> CodeTurn {
             path: "AGENTS.md".into(),
             text: "Run `just test` before finishing.".into(),
         }],
+        search: None,
     }
 }
 
@@ -218,6 +219,7 @@ fn oversized_project_instructions_are_cut() {
                 text: "never shown".into(),
             },
         ],
+        search: None,
         ..turn("x", PermissionMode::Manual)
     };
     let text = instruction("/work/app", &huge);
@@ -275,4 +277,12 @@ fn arguments_parse_with_defaults_and_bounds() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn the_guide_covers_boards_and_web_lookups() {
+    let text = instruction("/work/app", &turn("x", PermissionMode::Manual));
+    assert!(text.contains("BeagleBone Black"));
+    assert!(text.contains("/proc/device-tree/model"));
+    assert!(text.contains("web_search"));
 }

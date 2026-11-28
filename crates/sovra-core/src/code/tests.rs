@@ -151,7 +151,7 @@ fn draft_and_model_acknowledgements_do_not_change_another_session() {
     assert_eq!(state.sessions[0].draft, "My draft");
     assert_eq!(state.sessions[0].model, None);
     assert_eq!(state.sessions[1].model, model);
-    assert!(state.sessions[1].draft.is_empty());
+    assert_eq!(state.sessions[1].draft, "");
     assert_eq!(state.draft_errors["b"], "Disk full");
     state.apply(&CodeEvent::DraftSaved {
         session_id: "b".into(),

@@ -6,7 +6,10 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ScrollDelta, TestAppContext, point, px, size};
 use sovra_core::{
     Command, Event, NavTab,
-    code::{CodeCommand, CodeEvent, CodeSessionSummary, PermissionMode},
+    code::{
+        CallKind, CallState, CodeAnswer, CodeCall, CodeCommand, CodeEvent, CodeSessionSummary,
+        FileChange, PermissionMode,
+    },
     models::InterfaceScale,
 };
 use sovra_runtime::Client;
@@ -219,7 +222,7 @@ fn code_folder_picker_rename_and_sessions_work_at_every_size(cx: &mut TestAppCon
                 assert!(window.try_find("code-session-list").is_none());
                 reveal(window, "code-workspace-scroll", "code-model", cx);
                 reveal(window, "code-workspace-scroll", "code-mode", cx);
-                reveal(window, "code-workspace-scroll", "code-copy-draft", cx);
+                reveal(window, "code-composer", "code-copy-draft", cx);
             })
             .unwrap();
         }
@@ -260,7 +263,7 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
     );
     deliver(&events, CodeEvent::Opened(a.clone()), cx);
     cx.update_window(window.into(), |_, window, cx| {
-        reveal(window, "code-workspace-scroll", "code-draft", cx);
+        reveal(window, "code-composer", "code-draft", cx);
         window.click("code-draft", cx);
         window.input("First", cx);
     })
@@ -299,7 +302,7 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
             window.find("code-draft-status").label(),
             Some("Saving draft")
         );
-        reveal(window, "code-workspace-scroll", "code-copy-draft", cx);
+        reveal(window, "code-composer", "code-copy-draft", cx);
         window.click("code-copy-draft", cx);
         assert_eq!(
             cx.read_from_clipboard().unwrap().text().unwrap(),
@@ -334,7 +337,7 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
     );
     deliver(&events, CodeEvent::Opened(b), cx);
     cx.update_window(window.into(), |_, window, cx| {
-        reveal(window, "code-workspace-scroll", "code-copy-draft", cx);
+        reveal(window, "code-composer", "code-copy-draft", cx);
         window.click("code-copy-draft", cx);
         assert_eq!(
             cx.read_from_clipboard().unwrap().text().unwrap(),
@@ -354,7 +357,7 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
     a.draft = "First".into();
     deliver(&events, CodeEvent::Opened(a), cx);
     cx.update_window(window.into(), |_, window, cx| {
-        reveal(window, "code-workspace-scroll", "code-copy-draft", cx);
+        reveal(window, "code-composer", "code-copy-draft", cx);
         window.click("code-copy-draft", cx);
         assert_eq!(
             cx.read_from_clipboard().unwrap().text().unwrap(),
@@ -362,4 +365,146 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
         );
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn a_turn_streams_asks_for_approval_and_can_be_stopped_at_every_size(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        let mut s = session("t");
+        s.title = "Garden site".into();
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: vec![s.clone()],
+                sandboxed: false,
+            },
+            cx,
+        );
+        assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+        deliver(&events, CodeEvent::Opened(s.clone()), cx);
+        // A new session offers one-click examples that send straight away.
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-workspace-scroll", "code-example-0", cx);
+            window.click("code-example-0", cx);
+        })
+        .unwrap();
+        assert!(matches!(
+            take(&commands),
+            CodeCommand::Send { session_id, prompt } if session_id == s.id && prompt.starts_with("Explain")
+        ));
+        deliver(
+            &events,
+            CodeEvent::TurnStarted {
+                session_id: s.id.clone(),
+                prompt: "Explain this project".into(),
+            },
+            cx,
+        );
+        deliver(
+            &events,
+            CodeEvent::Delta {
+                session_id: s.id.clone(),
+                thinking: false,
+                text: "I'll update the **greeting**.".into(),
+            },
+            cx,
+        );
+        deliver(
+            &events,
+            CodeEvent::Call {
+                session_id: s.id.clone(),
+                call: CodeCall {
+                    call_id: "call-1".into(),
+                    kind: CallKind::Change,
+                    summary: "Edit src/lib.rs".into(),
+                    state: CallState::Asking,
+                    note: Some("Your permission mode asks before this.".into()),
+                    output: String::new(),
+                    change: Some(FileChange::between("src/lib.rs", Some("hello\n"), "hi\n")),
+                },
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-workspace-scroll", "code-allow", cx);
+            window.click("code-allow", cx);
+        })
+        .unwrap();
+        assert_eq!(
+            take(&commands),
+            CodeCommand::Answer {
+                session_id: s.id.clone(),
+                call_id: "call-1".into(),
+                answer: CodeAnswer::Allow,
+            }
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-composer", "code-stop", cx);
+            window.click("code-stop", cx);
+        })
+        .unwrap();
+        assert_eq!(
+            take(&commands),
+            CodeCommand::Stop {
+                session_id: s.id.clone()
+            }
+        );
+        deliver(
+            &events,
+            CodeEvent::TurnEnded {
+                session_id: s.id.clone(),
+                error: Some("Stopped.".into()),
+                undoable: true,
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-composer", "code-undo", cx);
+            window.click("code-undo", cx);
+        })
+        .unwrap();
+        assert_eq!(
+            take(&commands),
+            CodeCommand::Undo {
+                session_id: s.id.clone()
+            }
+        );
+        // Typing and pressing Enter sends the next request.
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-composer", "code-draft", cx);
+            window.click("code-draft", cx);
+            window.input("Add a test", cx);
+        })
+        .unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.press("enter", cx))
+            .unwrap();
+        let sent = std::iter::from_fn(|| commands.try_recv().ok())
+            .filter_map(|command| match command {
+                Command::Code(command @ CodeCommand::Send { .. }) => Some(command),
+                _ => None,
+            })
+            .next()
+            .expect("Enter sends the draft");
+        assert_eq!(
+            sent,
+            CodeCommand::Send {
+                session_id: s.id.clone(),
+                prompt: "Add a test".into()
+            }
+        );
+    }
 }

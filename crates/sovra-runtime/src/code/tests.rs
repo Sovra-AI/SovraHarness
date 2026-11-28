@@ -14,6 +14,7 @@ fn client(root: &Path) -> crate::Client {
         crate::RuntimeServices {
             code: Some(CodeConfig {
                 directory: root.to_owned(),
+                files: None,
             }),
             ..crate::RuntimeServices::default()
         },
@@ -445,5 +446,26 @@ async fn persisted_sessions_are_owner_private() {
             0
         );
     }
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn sending_without_file_access_explains_the_problem() {
+    let temp = tempfile::tempdir().unwrap();
+    let client = client(&temp.path().join("code"));
+    let session = open(&client, temp.path()).await;
+    send(
+        &client,
+        CodeCommand::Send {
+            session_id: session.id.clone(),
+            prompt: "Explain this project".into(),
+        },
+    );
+    // Without project file access the helper can't start; the reason is shown.
+    let event = next(&client).await;
+    assert!(
+        matches!(&event, CodeEvent::Error(message) if message.contains("Project file access")),
+        "{event:?}"
+    );
     stop(client).await;
 }

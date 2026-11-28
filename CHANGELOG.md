@@ -14,6 +14,19 @@ package version.
 
 ## [Unreleased]
 
+- **Code: a native coding workspace that works.** Open a project folder and type a
+  request; Enter sends it. The helper streams its reply, reads, searches, edits and
+  writes files, runs commands with live output, and keeps a visible plan. Every file
+  change shows a line diff with `+N −M` counts, on the approval card and in the
+  transcript. Manual mode asks before each edit and command (**Allow**, **Allow all
+  edits**, **Decline**); Plan refuses edits; deny rules always win. **Stop** ends a
+  request and declines waiting cards; **Undo changes** restores every file the last
+  request changed from content-addressed snapshots. A new session offers one-click
+  starting requests. Sessions use their own model, or the chat model when none is
+  chosen. With web search on, the helper looks up current docs and board details. Its
+  guide covers Raspberry Pi, BeagleBone Black, Jetson, ESP32, Pico and other boards:
+  identify the exact model first, then use `ssh`/`scp` or the board's own CLI.
+
 - **Code tab (in progress).** Developer permission modes (Manual, Accept edits, Plan,
   Auto, Bypass permissions; Bypass only while sandboxed). Path rules use
   project-relative globs (`*`, `?`, `**`). Paths outside the project folder are detected
@@ -26,7 +39,6 @@ package version.
   restores it after restart, supports rename and archive/restore, and preserves
   unreadable or newer-format saves instead of replacing them. Project instructions
   load from the nearest Git root to the selected folder, with bounded UTF-8 reads.
-  The Code tab interface and project-editing tools are still being built.
 
 - **Code tab helper tools (in progress).** The rules behind the Code helper's tools:
   read, list, find (globs such as `src/**/*.{ts,tsx}`), search, edit, write, run a

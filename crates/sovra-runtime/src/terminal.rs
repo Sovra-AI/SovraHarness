@@ -185,6 +185,15 @@ impl TerminalRuntime {
         ApprovalWatch(self.shared.clone())
     }
 
+    /// Runs Code tab commands with this shell and login environment. The Code tab
+    /// checks its own permission rules first, so the chat terminal's switch and
+    /// saved rules don't apply here.
+    pub(crate) fn command_host(&self) -> Option<CommandHost> {
+        self.shared.as_ref().map(|shared| CommandHost {
+            shared: Arc::clone(shared),
+        })
+    }
+
     pub(crate) fn handle(&self, command: TerminalCommand) {
         let Some(shared) = &self.shared else {
             return;
@@ -340,6 +349,43 @@ impl LoginEnvironment {
             .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))
             .map(|(_, value)| value.clone())
             .or_else(|| self.shared.search_path.clone())
+    }
+}
+
+/// Starts commands for the Code tab (see [`TerminalRuntime::command_host`]).
+#[derive(Debug, Clone)]
+pub(crate) struct CommandHost {
+    shared: Arc<Shared>,
+}
+
+impl CommandHost {
+    pub(crate) fn os(&self) -> sovra_core::terminal::HostOs {
+        self.shared.host.os
+    }
+
+    /// Runs `command` in `dir` until it exits, times out or `stop` fires. Output
+    /// lines stream to `output` as terminal events for `call_id` while it runs.
+    pub(crate) async fn run(
+        &self,
+        command: &str,
+        dir: &Path,
+        timeout: Duration,
+        call_id: &str,
+        output: &Sender<Event>,
+        stop: oneshot::Receiver<()>,
+    ) -> (CallStatus, String) {
+        let env = self.shared.login_env().await;
+        let job = process::Job {
+            host: &self.shared.host,
+            env,
+            command,
+            dir,
+            timeout,
+            call_id,
+            events: output,
+        };
+        let (status, capture) = process::run(job, stop).await;
+        (status, capture.render())
     }
 }
 
