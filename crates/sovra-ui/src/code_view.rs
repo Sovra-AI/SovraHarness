@@ -2,6 +2,7 @@
 //! call and change, approval cards, and a composer with durable drafts. Domain state
 //! belongs to the shell; this view only renders it and sends commands.
 
+mod git;
 mod transcript;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -138,6 +139,7 @@ pub(crate) struct CodeView {
     follow: (usize, usize),
     /// A request carried over from chat, placed in the next open session's composer.
     carried: Option<String>,
+    git: Entity<git::GitPanel>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -153,6 +155,7 @@ impl CodeView {
         let model = selector(Vec::new(), window, cx);
         let device = selector(Vec::new(), window, cx);
         let address = cx.new(|cx| InputState::new(window, cx).placeholder("Board address"));
+        let git = cx.new(|cx| git::GitPanel::new(shell.clone(), window, cx));
         let subscriptions = vec![
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe_in(&title, window, |view, _, event, _, cx| {
@@ -305,6 +308,7 @@ impl CodeView {
             scroll: gpui_kit::ScrollHandle::new(),
             follow: (0, 0),
             carried: None,
+            git,
             _subscriptions: subscriptions,
         }
     }
@@ -433,6 +437,9 @@ impl CodeView {
             | CodeEvent::DeviceChanged { .. }
             | CodeEvent::Error(_) => self.refresh.selection = true,
             CodeEvent::InstructionsLoaded { .. }
+            | CodeEvent::Git { .. }
+            | CodeEvent::Committed { .. }
+            | CodeEvent::GitFailed { .. }
             | CodeEvent::DraftSaved { .. }
             | CodeEvent::DraftFailed { .. }
             | CodeEvent::TurnStarted { .. }
@@ -1024,6 +1031,8 @@ impl CodeView {
                     cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
                 }),
         );
+        self.git.update(cx, |panel, _| panel.show(&session.id));
+        header = header.child(self.git.clone());
         if self.panels.rename {
             header = header.child(
                 v_flex()

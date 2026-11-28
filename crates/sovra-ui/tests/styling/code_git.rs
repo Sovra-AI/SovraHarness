@@ -1,0 +1,152 @@
+//! The Code session's git strip fits every window and sends real git commands.
+
+use super::code_workspace::{deliver, reveal, take};
+use gpui_kit::component::{Root, Theme, ThemeMode};
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AppContext as _, TestAppContext, px, size};
+use sovra_core::{
+    NavTab,
+    code::{CodeCommand, CodeEvent, CodeSessionSummary, GitStatus, PermissionMode},
+    models::InterfaceScale,
+};
+use sovra_runtime::Client;
+use sovra_ui::{Shell, design};
+
+fn session() -> CodeSessionSummary {
+    CodeSessionSummary {
+        id: "g".into(),
+        title: "Fix the calendar".into(),
+        folder: "/projects/garden".into(),
+        mode: PermissionMode::Manual,
+        model: None,
+        draft: String::new(),
+        archived: false,
+        device: None,
+    }
+}
+
+/// A long branch, tracking counts and more files than the strip lists.
+fn status() -> GitStatus {
+    let mut output = format!(
+        "# branch.oid {}\0# branch.head feature/{}\0# branch.upstream origin/main\0# branch.ab +2 -1\0",
+        "a".repeat(40),
+        "a-very-long-branch-name-".repeat(4)
+    );
+    for i in 0..60 {
+        output.push_str("? src/components/deeply/nested/folder/file");
+        output.push_str(&i.to_string());
+        output.push_str(".rs\0");
+    }
+    GitStatus::parse(&output)
+}
+
+#[gpui_kit::test]
+fn git_strip_commits_and_starts_worktrees_at_every_size(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let (client, commands, events) = Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+                Theme::change(mode, None, cx);
+            });
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let shell = cx.new(|cx| {
+                    let mut shell = Shell::new(0, window, cx);
+                    shell.select_tab(NavTab::Code, cx);
+                    shell
+                });
+                Root::new(shell, window, cx)
+            });
+            assert_eq!(take(&commands), CodeCommand::Load);
+            deliver(
+                &events,
+                CodeEvent::Loaded {
+                    sessions: vec![session()],
+                    sandboxed: false,
+                },
+                cx,
+            );
+            assert_eq!(
+                take(&commands),
+                CodeCommand::Resume {
+                    session_id: "g".into()
+                }
+            );
+            deliver(&events, CodeEvent::Opened(session()), cx);
+            deliver(
+                &events,
+                CodeEvent::Git {
+                    session_id: "g".into(),
+                    status: Some(status()),
+                },
+                cx,
+            );
+            let pane = "code-workspace-scroll";
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, pane, "code-git-branch", cx);
+                reveal(window, pane, "code-git-files", cx);
+                window.click("code-git-files", cx);
+                window.render_frame(cx);
+                // The list scrolls inside itself; at 200% it can be taller than the pane.
+                let list = window.find("code-git-file-list").bounds();
+                let bounds = window.find(pane).bounds();
+                assert!(list.left() >= bounds.left() && list.right() <= bounds.right());
+                reveal(window, pane, "code-git-commit", cx);
+                window.click("code-git-commit", cx);
+                reveal(window, pane, "code-git-message", cx);
+                window.click("code-git-message", cx);
+                window.input("Fix the calendar", cx);
+                reveal(window, pane, "code-git-commit-submit", cx);
+                window.click("code-git-commit-submit", cx);
+            })
+            .unwrap();
+            assert_eq!(
+                take(&commands),
+                CodeCommand::GitCommit {
+                    session_id: "g".into(),
+                    message: "Fix the calendar".into()
+                }
+            );
+            deliver(
+                &events,
+                CodeEvent::GitFailed {
+                    session_id: "g".into(),
+                    message: "Author identity unknown. Set user.name and user.email.".into(),
+                },
+                cx,
+            );
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, pane, "code-git-error", cx);
+                reveal(window, pane, "code-git-worktree", cx);
+                window.click("code-git-worktree", cx);
+                reveal(window, pane, "code-git-worktree-name", cx);
+                window.click("code-git-worktree-name", cx);
+                window.input("feat/side", cx);
+                reveal(window, pane, "code-git-create-worktree", cx);
+                window.click("code-git-create-worktree", cx);
+            })
+            .unwrap();
+            assert_eq!(
+                take(&commands),
+                CodeCommand::NewWorktree {
+                    session_id: "g".into(),
+                    branch: "feat/side".into()
+                }
+            );
+            deliver(
+                &events,
+                CodeEvent::Git {
+                    session_id: "g".into(),
+                    status: None,
+                },
+                cx,
+            );
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, pane, "code-git-none", cx);
+                assert!(window.try_find("code-git-error").is_none());
+            })
+            .unwrap();
+        }
+    }
+}

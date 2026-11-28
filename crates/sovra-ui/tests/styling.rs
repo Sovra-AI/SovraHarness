@@ -9,6 +9,8 @@ mod agent_progress;
 mod artifact_library;
 #[path = "styling/artifact_source.rs"]
 mod artifact_source;
+#[path = "styling/code_git.rs"]
+mod code_git;
 #[path = "styling/code_panel.rs"]
 mod code_panel;
 #[path = "styling/code_workspace.rs"]

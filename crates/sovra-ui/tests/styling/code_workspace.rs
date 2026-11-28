@@ -15,7 +15,7 @@ use sovra_core::{
 use sovra_runtime::Client;
 use sovra_ui::{Shell, design};
 
-fn take(commands: &async_channel::Receiver<Command>) -> CodeCommand {
+pub(super) fn take(commands: &async_channel::Receiver<Command>) -> CodeCommand {
     std::iter::from_fn(|| commands.try_recv().ok())
         .find_map(|command| match command {
             Command::Code(command) => Some(command),
@@ -24,7 +24,11 @@ fn take(commands: &async_channel::Receiver<Command>) -> CodeCommand {
         .expect("Code command")
 }
 
-fn deliver(events: &async_channel::Sender<Event>, event: CodeEvent, cx: &mut TestAppContext) {
+pub(super) fn deliver(
+    events: &async_channel::Sender<Event>,
+    event: CodeEvent,
+    cx: &mut TestAppContext,
+) {
     events
         .send_blocking(Event::Code(event))
         .expect("Code view still receives events");
@@ -50,7 +54,12 @@ fn session(id: &str) -> CodeSessionSummary {
     }
 }
 
-fn reveal(window: &mut gpui_kit::Window, pane: &'static str, id: &str, cx: &mut gpui_kit::App) {
+pub(super) fn reveal(
+    window: &mut gpui_kit::Window,
+    pane: &'static str,
+    id: &str,
+    cx: &mut gpui_kit::App,
+) {
     for _ in 0..200 {
         window.render_frame(cx);
         let bounds = window.find(pane).bounds();

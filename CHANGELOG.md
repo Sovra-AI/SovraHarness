@@ -50,7 +50,9 @@ package version.
   `.sovra/worktrees/` with its own session, copying the mode and model, so two tasks
   run side by side. Git runs as the `git` program with arguments (no shell), no
   prompts, a time limit and bounded output; `.sovra/` ignores itself, so the
-  project's `.gitignore` is never edited.
+  project's `.gitignore` is never edited. The session header shows a git strip:
+  branch with ↑/↓ counts, a changed-files list, and **Commit…**, **Branch…**,
+  **New worktree…** and refresh.
 
 - **Code tab (in progress).** Developer permission modes (Manual, Accept edits, Plan,
   Auto, Bypass permissions; Bypass only while sandboxed). Path rules use
