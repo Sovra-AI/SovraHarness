@@ -1,10 +1,13 @@
 //! Persistent, local, read-only folder ingestion. SQLite owns the derived index;
 //! capability directory handles bound source reads to explicitly granted roots.
 
+mod answers;
+mod automatic;
 mod catalogue;
 mod derived;
 mod graph;
 mod history;
+mod map;
 mod matching;
 mod report;
 mod scan;
@@ -26,7 +29,30 @@ use sovra_core::file_index::{
     IndexStatus, IndexedRoot, PassageRef, ScanCancellation, ScanObserver,
 };
 
-const SCHEMA_VERSION: i64 = 10;
+/// Batch writers reuse compiled SQL as each file passes through the same few
+/// catalogue, history and chunk updates. Statements return to the connection
+/// cache before the next transaction commits.
+trait BatchWrites {
+    fn execute_cached(&self, sql: &str, args: impl rusqlite::Params) -> rusqlite::Result<usize>;
+}
+impl BatchWrites for Connection {
+    fn execute_cached(&self, sql: &str, args: impl rusqlite::Params) -> rusqlite::Result<usize> {
+        self.prepare_cached(sql)?.execute(args)
+    }
+}
+
+/// The count and notification walks need only a type hint. Some filesystems
+/// omit it from directory entries, so fall back to no-follow entry metadata.
+fn entry_type(entry: &cap_std::fs::DirEntry) -> std::io::Result<cap_std::fs::FileType> {
+    let kind = entry.file_type()?;
+    if kind.is_file() || kind.is_dir() || kind.is_symlink() {
+        Ok(kind)
+    } else {
+        entry.metadata().map(|metadata| metadata.file_type())
+    }
+}
+
+const SCHEMA_VERSION: i64 = 16;
 
 #[derive(Debug)]
 pub struct LocalFileIndex {
@@ -158,6 +184,30 @@ impl LocalFileIndex {
                 tx.execute_batch(include_str!("partial_v10.sql"))
                     .map_err(|e| db_error(&e))?;
             }
+            if current < 11 {
+                tx.execute_batch(include_str!("knowledge_v11.sql"))
+                    .map_err(|e| db_error(&e))?;
+            }
+            if current < 12 {
+                tx.execute_batch(include_str!("word_forms_v12.sql"))
+                    .map_err(|e| db_error(&e))?;
+            }
+            if current < 13 {
+                tx.execute_batch(include_str!("answers_v13.sql"))
+                    .map_err(|e| db_error(&e))?;
+            }
+            if current < 14 {
+                tx.execute_batch(include_str!("mask_v14.sql"))
+                    .map_err(|e| db_error(&e))?;
+            }
+            if current < 15 {
+                tx.execute_batch("CREATE INDEX IF NOT EXISTS knowledge_property_id ON index_knowledge_relations(json_extract(kind,'$.property.id')); PRAGMA user_version=15;")
+                    .map_err(|e| db_error(&e))?;
+            }
+            if current < 16 {
+                tx.execute_batch(include_str!("automatic_v16.sql"))
+                    .map_err(|e| db_error(&e))?;
+            }
             tx.commit().map_err(|e| db_error(&e))?;
         }
         Ok(db)
@@ -165,6 +215,51 @@ impl LocalFileIndex {
 }
 
 impl FileIndex for LocalFileIndex {
+    fn table_wording(&self, reference: &PassageRef) -> Result<Option<String>, IndexError> {
+        let db = self.connect()?;
+        let mut stmt = db.prepare("SELECT c.body FROM index_files f JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_chunks c ON c.id=vc.chunk_id WHERE f.root_id=?1 AND f.id=?2 AND f.current_version=?3 AND f.available=1 ORDER BY vc.ordinal").map_err(|e|db_error(&e))?;
+        let mut rows = stmt
+            .query(params![
+                reference.root_id,
+                reference.file_id,
+                reference.version_id
+            ])
+            .map_err(|e| db_error(&e))?;
+        let mut whole = String::new();
+        while let Some(row) = rows.next().map_err(|e| db_error(&e))? {
+            let text: String = row.get(0).map_err(|e| db_error(&e))?;
+            let body = sovra_core::file_index::passage_wording(&text);
+            if whole.len() + body.len() > sovra_core::knowledge_analysis::MAX_ANALYSIS_BYTES {
+                return Ok(None);
+            }
+            whole.push_str(body);
+        }
+        Ok((!whole.is_empty()).then_some(whole))
+    }
+    fn binary_mask(
+        &self,
+        r: &PassageRef,
+    ) -> Result<Option<sovra_core::knowledge_analysis::mask::Mask>, IndexError> {
+        let db = self.connect()?;
+        let row:Option<(u16,u16,Vec<u8>)>=db.query_row("SELECT m.width,m.height,m.bits FROM index_masks m JOIN index_files f ON f.current_version=m.version_id JOIN index_version_chunks vc ON vc.version_id=m.version_id WHERE f.root_id=?1 AND f.id=?2 AND f.current_version=?3 AND f.available=1 AND vc.ordinal=?4",params![r.root_id,r.file_id,r.version_id,r.ordinal],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional().map_err(|e|db_error(&e))?;
+        row.map(|(w, h, b)| {
+            sovra_core::knowledge_analysis::mask::Mask::unpack(w.into(), h.into(), &b)
+                .ok_or_else(|| IndexError("The saved binary image is incomplete.".into()))
+        })
+        .transpose()
+    }
+    fn save_answer(
+        &self,
+        reference: &PassageRef,
+    ) -> Result<sovra_core::file_index::DatedAnswer, IndexError> {
+        self.store_answer(reference)
+    }
+    fn saved_answers(
+        &self,
+        before: Option<u64>,
+    ) -> Result<sovra_core::file_index::SavedAnswerPage, IndexError> {
+        self.answer_page(before)
+    }
     fn report(
         &self,
         query: &sovra_core::file_index::NoticeQuery,
@@ -172,6 +267,9 @@ impl FileIndex for LocalFileIndex {
         report::query(&mut self.connect()?, query)
     }
     fn summaries(&self) -> Option<&dyn sovra_core::file_index::summary::SummaryIndex> {
+        Some(self)
+    }
+    fn automatic(&self) -> Option<&dyn sovra_core::file_index::automatic::AutomaticIndex> {
         Some(self)
     }
     fn knowledge(&self) -> Option<&dyn sovra_core::file_index::graph::FileKnowledge> {
@@ -191,6 +289,14 @@ impl FileIndex for LocalFileIndex {
         reference: &sovra_core::file_index::HistoryPassageRef,
     ) -> Result<sovra_core::file_index::HistoricalPassage, IndexError> {
         history::read(&mut self.connect()?, reference)
+    }
+    fn map_folder(
+        &self,
+        root: &str,
+        after: &str,
+        history: bool,
+    ) -> Result<sovra_core::knowledge_map::MapPage, IndexError> {
+        map::folder_page(&self.connect()?, root, after, history)
     }
     fn catalogue(&self, query: &CatalogQuery) -> Result<CatalogPage, IndexError> {
         catalogue::query(&mut self.connect()?, query)
@@ -281,8 +387,11 @@ impl FileIndex for LocalFileIndex {
         let activity = history::begin(&tx, root_id)?;
         report::begin(&tx, root_id, activity)?;
         tx.commit().map_err(|e| db_error(&e))?;
+        let started = std::time::Instant::now();
         observer.progress(&root);
         let result = scan::run(&mut db, &mut root, &self.directory, observer, activity);
+        // One slow final file may finish between progress samples.
+        root.progress.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         match (observer.cancellation(), result) {
             (Some(ScanCancellation::Requested), _) => {
                 root.status = IndexStatus::Cancelled;
@@ -396,13 +505,35 @@ impl FileIndex for LocalFileIndex {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut db = self.connect()?;
         let tx = db.transaction().map_err(|error| db_error(&error))?;
-        tx.execute("DELETE FROM index_roots WHERE id=?1", [root_id])
+        // A home-directory grant can hold hundreds of thousands of files and
+        // millions of chunks. Per-file catalogue updates and per-chunk search
+        // index deletes make that removal look stuck. Suspend those row
+        // triggers, delete the grant, then rebuild search once. Grant-level
+        // triggers stay so saved quotations, summaries and pending reviews
+        // still follow the folder.
+        let triggers = suspend_row_triggers(&tx)?;
+        tx.execute("DELETE FROM index_files WHERE root_id=?1", [root_id])
             .map_err(|error| db_error(&error))?;
         tx.execute("DELETE FROM index_chunks WHERE NOT EXISTS (SELECT 1 FROM index_version_chunks vc WHERE vc.chunk_id=index_chunks.id)", []).map_err(|error| db_error(&error))?;
+        tx.execute_batch(
+            "INSERT INTO index_fts(index_fts) VALUES('rebuild');
+             INSERT INTO index_word_forms(index_word_forms) VALUES('rebuild');",
+        )
+        .map_err(|error| db_error(&error))?;
+        restore_row_triggers(&tx, &triggers)?;
+        tx.execute("DELETE FROM index_roots WHERE id=?1", [root_id])
+            .map_err(|error| db_error(&error))?;
         tx.commit().map_err(|error| db_error(&error))
     }
 
     fn search(&self, query: &IndexQuery) -> Result<Vec<IndexPassage>, IndexError> {
+        self.search_language(query, sovra_core::knowledge_analysis::Language::English)
+    }
+    fn search_language(
+        &self,
+        query: &IndexQuery,
+        language: sovra_core::knowledge_analysis::Language,
+    ) -> Result<Vec<IndexPassage>, IndexError> {
         query.validate()?;
         // Literal phrases, never file- or model-provided SQL/FTS operators.
         let terms = sovra_core::file_index::lexical_match(&query.text);
@@ -420,6 +551,29 @@ impl FileIndex for LocalFileIndex {
             .replace('_', "\\_")
             + "%";
         let db = self.connect()?;
+        // Identifiers, paths and explicitly quoted searches keep their literal tokens.
+        let literal = query
+            .text
+            .chars()
+            .any(|c| c.is_numeric() || matches!(c, '-' | '_' | '/' | '.' | '"' | ':' | '\\'));
+        let stemmed;
+        let mut source = query.text.as_str();
+        let (table, terms) = if literal {
+            ("index_fts".to_owned(), terms)
+        } else if language != sovra_core::knowledge_analysis::Language::English {
+            let table = matching::language_index(&db, language).map_err(|e| db_error(&e))?;
+            stemmed = language.stem_text(&query.text);
+            source = &stemmed;
+            (table, sovra_core::file_index::lexical_match(source))
+        } else if query
+            .text
+            .chars()
+            .any(|c| c.is_alphabetic() && !c.is_ascii())
+        {
+            ("index_fts".into(), terms)
+        } else {
+            ("index_word_forms".into(), terms)
+        };
         let started = std::time::Instant::now();
         db.progress_handler(
             1000,
@@ -427,21 +581,24 @@ impl FileIndex for LocalFileIndex {
         )
         .map_err(|error| db_error(&error))?;
         let sql = format!(
-            "{PASSAGES} JOIN index_fts ft ON ft.rowid=c.rowid WHERE index_fts MATCH ?1 AND f.available=1 AND f.current_version=v.id AND (?2='[]' OR f.root_id IN (SELECT value FROM json_each(?2))) AND f.path LIKE ?3 ESCAPE '\\' ORDER BY bm25(index_fts),f.root_id,f.path,vc.ordinal LIMIT ?4"
+            "{PASSAGES} JOIN {table} ft ON ft.rowid=c.rowid WHERE {table} MATCH ?1 AND f.available=1 AND f.current_version=v.id AND (?2='[]' OR f.root_id IN (SELECT value FROM json_each(?2))) AND f.path LIKE ?3 ESCAPE '\\' ORDER BY bm25({table}),f.root_id,f.path,vc.ordinal LIMIT ?4"
         );
         let mut stmt = db.prepare(&sql).map_err(|error| db_error(&error))?;
-        stmt.query_map(
-            params![
-                terms,
-                roots,
-                prefix,
-                i64::try_from(query.limit).expect("validated result limit fits i64")
-            ],
-            passage,
-        )
-        .map_err(|error| db_error(&error))?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|error| db_error(&error))
+        let limit = i64::try_from(query.limit).expect("validated result limit fits i64");
+        let mut run = |terms: &str| {
+            stmt.query_map(params![terms, roots, prefix, limit], passage)
+                .map_err(|error| db_error(&error))?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(|error| db_error(&error))
+        };
+        let found = run(&terms)?;
+        // A helper often searches with a phrase such as "Sam's weight changes
+        // and latest reading"; requiring every word then finds nothing. Fall back
+        // to any distinctive word, still ranked so passages matching more come first.
+        match sovra_core::file_index::lexical_any(source) {
+            Some(any) if found.is_empty() && any != terms => run(&any),
+            _ => Ok(found),
+        }
     }
 
     fn read(&self, reference: &PassageRef) -> Result<IndexPassage, IndexError> {
@@ -518,6 +675,47 @@ fn digest(bytes: &[u8]) -> String {
         encoded
     }
 }
+
+/// Row triggers whose per-record work dominates removal of a large folder.
+/// Names are a fixed allow-list: SQLite cannot bind an identifier.
+const ROW_TRIGGERS: &[&str] = &[
+    "catalogue_delete",
+    "summary_deleted_source",
+    "index_chunks_delete",
+    "word_forms_delete",
+];
+
+fn suspend_row_triggers(tx: &rusqlite::Transaction<'_>) -> Result<Vec<String>, IndexError> {
+    let mut saved = Vec::new();
+    for name in ROW_TRIGGERS {
+        let sql: Option<String> = tx
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?1",
+                [*name],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| db_error(&error))?;
+        let Some(sql) = sql else {
+            continue;
+        };
+        tx.execute(&format!("DROP TRIGGER {name}"), [])
+            .map_err(|error| db_error(&error))?;
+        saved.push(sql);
+    }
+    Ok(saved)
+}
+
+fn restore_row_triggers(
+    tx: &rusqlite::Transaction<'_>,
+    triggers: &[String],
+) -> Result<(), IndexError> {
+    for sql in triggers {
+        tx.execute(sql, []).map_err(|error| db_error(&error))?;
+    }
+    Ok(())
+}
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

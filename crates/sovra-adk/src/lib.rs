@@ -10,18 +10,22 @@ mod capabilities;
 mod code_activity;
 mod code_session;
 mod communications;
-pub mod decision_client;
+mod connected_tools;
 mod deep_research;
 mod documents;
 mod file_index;
 mod files;
 mod github;
 mod google;
+mod microsoft;
+mod source_analysis;
+pub use connected_tools::ConnectedTools;
 mod group_work;
 mod memory;
 mod native_ui;
 mod opencode;
 mod orchestrator;
+mod readiness;
 mod recall;
 mod remote_tools;
 mod reply_inputs;
@@ -29,9 +33,12 @@ mod required_delegation;
 mod schedules;
 mod skills;
 mod sources_footer;
+mod storage;
+mod system_messages;
 mod team;
 mod terminal;
 mod text_tool_calls;
+mod thinking;
 mod web_search;
 mod work_log;
 mod working_context;
@@ -42,8 +49,10 @@ pub use deep_research::{DeepResearchTurn, new_research_run_id};
 pub use github::GitHubTools;
 pub use google::GoogleTools;
 pub use group_work::{GroupLlm, HarnessWork, job_from_request};
+pub use microsoft::MicrosoftTools;
 pub use opencode::{OpenCodeTurn, new_opencode_run_id};
 pub use schedules::ScheduleTools;
+pub use storage::StorageTools;
 pub use team::TeamTurn;
 pub use web_search::SearchClient;
 
@@ -110,10 +119,22 @@ fn capability_providers(
             "For connected Gmail, Calendar, Drive, Contacts or Tasks, call GoogleWorkspace with the relevant request.",
         ),
         (
+            sovra_core::Capability::MicrosoftWorkspace,
+            microsoft::TOOL_NAMES,
+            microsoft::PROCEDURE,
+            microsoft::ROUTING,
+        ),
+        (
             sovra_core::Capability::GitHub,
             github::TOOL_NAMES.as_slice(),
             github::PROCEDURE,
             github::ROUTING,
+        ),
+        (
+            sovra_core::Capability::OnlineStorage,
+            storage::TOOL_NAMES.as_slice(),
+            storage::PROCEDURE,
+            storage::ROUTING,
         ),
         (
             sovra_core::Capability::Schedules,
@@ -136,6 +157,7 @@ fn capability_providers(
                 first_tool: match capability {
                     sovra_core::Capability::Messaging => Some("messaging_status"),
                     sovra_core::Capability::Schedules => Some("list_schedules"),
+                    sovra_core::Capability::OnlineStorage => Some("storage_list_places"),
                     _ => None,
                 },
             }));
@@ -159,8 +181,6 @@ pub enum Error {
     Session(#[source] adk_core::AdkError),
     #[error("ADK execution failure: {0}")]
     Execution(#[source] adk_core::AdkError),
-    #[error("Laya/OpenJev decision router unavailable: {0}")]
-    DecisionRouter(String),
     #[error("failed to build the web search client: {0}")]
     SearchClient(String),
     #[error("{0}")]
@@ -193,10 +213,15 @@ pub struct AdkHarness {
     memory_output: memory::OutputMode,
     /// Model underneath automatic folder evidence, so a later call can remove it.
     file_model: Option<Arc<dyn Llm>>,
+    /// The scoped folder reader, so a question the folders answer is not
+    /// forced to the web because it says "latest".
+    own_records: Option<Arc<dyn sovra_core::file_index::IndexedFiles>>,
     /// Set by [`AdkHarness::with_artifact_saver`]; team members inherit it.
     artifact_saver: Option<ArtifactSaver>,
     /// Skills the model may apply unasked; appended only while `load_skill` is offered.
     skill_guide: Option<String>,
+    /// Connected tool name → its own title, so the work log shows the title.
+    tool_titles: Arc<HashMap<String, String>>,
 }
 
 impl std::fmt::Debug for AdkHarness {
@@ -233,11 +258,13 @@ impl AdkHarness {
         if let Some(inner) = prepared.file_model.take() {
             prepared.llm = inner;
         }
+        prepared.own_records = None;
         let mut tools = prepared.base_tools.clone();
         tools.retain(|tool| !file_index::TOOL_NAMES.contains(&tool.name()));
         if prepared.tools_enabled
             && let Some(reader) = reader
         {
+            prepared.own_records = Some(Arc::clone(&reader));
             tools.extend(file_index::tools(&reader));
             prepared.file_model = Some(Arc::clone(&prepared.llm));
             prepared.llm = file_index::evidence::model(Arc::clone(&prepared.llm), reader);
@@ -261,7 +288,19 @@ impl AdkHarness {
         let mut tools = self.base_tools.clone();
         tools.retain(|tool| !tool.name().starts_with("connected_"));
         tools.extend(remote_tools::tools(offers, &caller));
-        self.rebuild(self.base_instruction.clone(), tools)
+        let mut harness = self.rebuild(self.base_instruction.clone(), tools)?;
+        harness.tool_titles = Arc::new(
+            offers
+                .iter()
+                .map(|offer| {
+                    (
+                        sovra_core::mcp::tool_alias(&offer.service_id, &offer.tool.name),
+                        offer.tool.title.clone(),
+                    )
+                })
+                .collect(),
+        );
+        Ok(harness)
     }
 
     /// Apply an explicitly selected procedure without inserting it into user history.
@@ -366,6 +405,26 @@ impl AdkHarness {
         model: &ModelInfo,
         secret: &ModelSecret,
     ) -> Result<Self, Error> {
+        Self::from_selected_model_with_readiness(
+            config,
+            connection,
+            model,
+            secret,
+            sovra_core::ai_tiers::ThinkingLevel::ModelDefault,
+            None,
+        )
+    }
+
+    /// As above, thinking at `thinking`, with runtime-owned local server preparation
+    /// at every inference call.
+    pub fn from_selected_model_with_readiness(
+        config: &AgentConfig,
+        connection: &ModelConnection,
+        model: &ModelInfo,
+        secret: &ModelSecret,
+        thinking: sovra_core::ai_tiers::ThinkingLevel,
+        readiness: Option<Arc<dyn sovra_core::models::ModelReadiness>>,
+    ) -> Result<Self, Error> {
         let llm: Arc<dyn Llm> = match connection.kind {
             ProviderKind::OpenRouter => Arc::new(
                 adk_model::OpenRouterClient::new(
@@ -435,9 +494,19 @@ impl AdkHarness {
                 if connection.base_url.starts_with("http://") {
                     anthropic = anthropic.allow_insecure_http();
                 }
+                let anthropic = thinking::anthropic_config(anthropic, model, thinking);
                 Arc::new(adk_model::AnthropicClient::new(anthropic).map_err(Error::ModelInit)?)
             }
         };
+        // Innermost, so evidence every outer wrapper adds is covered.
+        let llm = match connection.kind {
+            ProviderKind::OpenRouter | ProviderKind::Ollama | ProviderKind::OpenAiCompatible => {
+                system_messages::OneSystemMessage::wrap(llm)
+            }
+            ProviderKind::Anthropic => llm,
+        };
+        let llm = thinking::wrap(llm, connection.kind, model, thinking);
+        let llm = readiness::wrap(llm, connection, readiness);
         let tools = web_search::chat_tools(model.supports("tools"), None);
         let llm = admission::wrap(
             llm,
@@ -456,6 +525,7 @@ impl AdkHarness {
             model.supports("tools"),
         )?;
         harness.response_model = ResponseModel {
+            route: None,
             model_id: model.id.clone(),
             name: model.name.clone(),
             provider: connection.name.clone(),
@@ -465,6 +535,13 @@ impl AdkHarness {
             harness.secrets.push(secret.clone());
         }
         Ok(harness)
+    }
+
+    /// Labels this harness's replies with why it was chosen (shown beside the model name).
+    #[must_use]
+    pub fn with_route_note(mut self, note: String) -> Self {
+        self.response_model.route = Some(note);
+        self
     }
 
     /// Builds an `AdkHarness` backed by Google's `GeminiModel` and `adk-ui`'s native
@@ -477,6 +554,7 @@ impl AdkHarness {
         let model = GeminiModel::new(api_key, &config.model).map_err(Error::ModelInit)?;
         let mut harness = Self::with_llm_and_tools(config, Arc::new(model), native_ui::tools())?;
         harness.response_model = ResponseModel {
+            route: None,
             model_id: config.model.clone(),
             name: config.model.clone(),
             provider: "Google Gemini".into(),
@@ -670,6 +748,7 @@ impl AdkHarness {
     ) -> Result<Self, Error> {
         let web_search_enabled = web_search_enabled && tools_enabled;
         let response_model = ResponseModel {
+            route: None,
             model_id: llm.name().into(),
             name: llm.name().into(),
             provider: String::new(),
@@ -709,6 +788,7 @@ impl AdkHarness {
                 &llm,
             ),
             tools_enabled,
+            own_records: parent.and_then(|parent| parent.own_records.clone()),
         })?;
         let sessions = parent.map_or_else(
             || Arc::new(InMemorySessionService::new()),
@@ -737,12 +817,14 @@ impl AdkHarness {
             page_viewer: None,
             memory_output: memory::OutputMode::Prompt,
             file_model: parent.and_then(|parent| parent.file_model.clone()),
+            own_records: parent.and_then(|parent| parent.own_records.clone()),
             artifact_saver: None,
             skill_guide: None,
             root,
             search,
             web_search_enabled,
             tools_enabled,
+            tool_titles: Arc::default(),
         })
     }
 
@@ -816,14 +898,25 @@ impl AdkHarness {
         let started = std::time::Instant::now();
         // The log attaches to the reply being written, so its id only needs to
         // name the conversation.
-        let mut work = work_log::WorkTracker::new(format!("work-{session_id}"), started);
+        let mut work = work_log::WorkTracker::new(
+            format!("work-{session_id}"),
+            started,
+            Arc::clone(&self.tool_titles),
+        );
+        let mut closing = sovra_core::work::ClosingReply::default();
         while let Some(item) = stream.next().await {
             match item {
                 Ok(adk_event) => {
                     if work.observe(&adk_event) && !work.send(session_id, events).await {
                         return;
                     }
+                    if has_tool_step(&adk_event) {
+                        closing.tool_step();
+                    }
                     let delta = deltas.push(&adk_event);
+                    if let (_, Some(text)) = extract_output(&delta) {
+                        closing.text(&text);
+                    }
                     code_activity.push(session_id, &delta, events).await;
                     if !forward_adk_event(session_id, &delta, &mut response_model, started, events)
                         .await
@@ -855,6 +948,13 @@ impl AdkHarness {
                 }
             }
         }
+        if closing.needs_wrap_up()
+            && !self
+                .wrap_up(session_id, &mut response_model, started, events)
+                .await
+        {
+            return;
+        }
         if !work.is_empty() {
             work.finish(true);
             work.send(session_id, events).await;
@@ -869,6 +969,42 @@ impl AdkHarness {
                 session_id: session_id.to_owned(),
             })
             .await;
+    }
+
+    /// Asks the model once for the closing words a silent turn left out (what it did,
+    /// and what the person can do next) and streams them into the same reply. A
+    /// failure here only loses the summary; the work itself already finished.
+    async fn wrap_up(
+        &self,
+        session_id: &str,
+        response_model: &mut Option<ResponseModel>,
+        started: std::time::Instant,
+        events: &Sender<Event>,
+    ) -> bool {
+        let content = Content::new("user").with_text(sovra_core::work::WRAP_UP_PROMPT);
+        let mut stream = match self
+            .runner
+            .run_str(DEFAULT_USER_ID, session_id, content)
+            .await
+        {
+            Ok(stream) => stream,
+            Err(err) => {
+                tracing::warn!(%session_id, message = %self.safe_error(&err), "wrap-up request failed");
+                return true;
+            }
+        };
+        let mut deltas = EventTextDeltas::default();
+        while let Some(item) = stream.next().await {
+            let Ok(adk_event) = item else {
+                tracing::warn!(%session_id, "wrap-up stream ended early");
+                break;
+            };
+            let delta = deltas.push(&adk_event);
+            if !forward_adk_event(session_id, &delta, response_model, started, events).await {
+                return false;
+            }
+        }
+        true
     }
 
     /// Generates a short (3–6 word) conversation title using an isolated one-shot session
@@ -999,6 +1135,18 @@ fn rejected_key_message(provider: &str) -> String {
 }
 
 /// Splits model output into (reasoning, answer) text; either may be absent.
+/// True when the event calls a tool or carries a tool's answer.
+fn has_tool_step(event: &adk_core::Event) -> bool {
+    event.llm_response.content.as_ref().is_some_and(|content| {
+        content.parts.iter().any(|part| {
+            matches!(
+                part,
+                Part::FunctionCall { .. } | Part::FunctionResponse { .. }
+            )
+        })
+    })
+}
+
 fn extract_output(event: &adk_core::Event) -> (Option<String>, Option<String>) {
     let Some(content) = event.llm_response.content.as_ref() else {
         return (None, None);
@@ -1076,6 +1224,7 @@ mod tests {
                 Event::AgentResponseStarted {
                     session_id: "session-1".into(),
                     model: ResponseModel {
+                        route: None,
                         model_id: "fake-gemini".into(),
                         name: "fake-gemini".into(),
                         provider: String::new(),
@@ -1283,6 +1432,7 @@ mod tests {
             event.set_content(Content::new(role).with_text("not an assistant reply"));
             assert_eq!(extract_output(&event), (None, None));
             let mut model = Some(ResponseModel {
+                route: None,
                 model_id: "test".into(),
                 name: "Test model".into(),
                 provider: String::new(),

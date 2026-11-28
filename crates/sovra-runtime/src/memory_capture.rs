@@ -157,13 +157,17 @@ pub(crate) fn tap(
                     | Event::Memory(_)
                     | Event::Models(_)
                     | Event::Skills(_)
+                    | Event::Plugins(_)
                     | Event::Teams(_)
                     | Event::Artifacts(_)
+                    | Event::Decisions(_)
                     | Event::Connections(_)
                     | Event::RemoteControl(_)
                     | Event::Development(_)
                     | Event::Google(_)
                     | Event::GitHub(_)
+                    | Event::Microsoft(_)
+                    | Event::Storage(_)
                     | Event::Mcp(_)
                     | Event::Terminal(_)
                     | Event::Schedule(_)
@@ -171,6 +175,8 @@ pub(crate) fn tap(
                     | Event::Training(_)
                     | Event::Group(_)
                     | Event::FilePrepared(_)
+                    | Event::KnowledgeMapped { .. }
+                    | Event::Explored { .. }
                     | Event::FileIndex(_)
                     | Event::ChatHistoryLoaded { .. }
                     | Event::Ready { .. }

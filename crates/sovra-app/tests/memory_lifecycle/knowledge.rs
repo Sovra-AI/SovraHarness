@@ -2,10 +2,11 @@
 
 use super::*;
 use sovra_core::file_index::{FileIndex, IndexedRoot, ScanCancellation, ScanObserver};
+use sovra_core::knowledge_map::{Branch, Layer, MapRequest};
 
 const SOURCE_TEXT: &str = "The orchid greenhouse budget is 420 dollars.";
 
-struct Observer;
+pub(super) struct Observer;
 impl ScanObserver for Observer {
     fn cancellation(&self) -> Option<ScanCancellation> {
         None
@@ -150,6 +151,8 @@ fn indexed_knowledge_reaches_delegates_and_teams_and_revoked_grants_stop_reads()
         AgentConfig::default(),
         None,
         Some(ModelsConfig {
+            laya: None,
+            readiness: None,
             repository: fixture.repository.clone(),
             providers: vec![Arc::new(CompatibleProvider)],
         }),
@@ -204,6 +207,7 @@ fn indexed_knowledge_reaches_delegates_and_teams_and_revoked_grants_stop_reads()
             session_id: session.into(),
             prompt: prompt.clone(),
             context: ConversationContext::default(),
+            room: sovra_core::teams::TeamRoom::all_helpers(),
         }));
         let result = driver.wait(|event| matches!(event, Event::AgUi { session_id, event: sovra_core::AgUiEvent::RunFinished { .. } | sovra_core::AgUiEvent::RunError { .. } } if session_id == session));
         assert!(
@@ -228,4 +232,157 @@ fn indexed_knowledge_reaches_delegates_and_teams_and_revoked_grants_stop_reads()
             .iter()
             .all(|request| !request.body.to_string().contains(SOURCE_TEXT))
     );
+}
+
+#[test]
+fn explorer_combines_three_current_sources_and_respects_edits_and_removal_after_restart() {
+    use sovra_core::{
+        artifacts::{ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactKind, ArtifactSource},
+        file_index::{FileIndex, IndexCommand, IndexEvent, IndexStatus},
+        knowledge_analysis::{AnalysisOptions, Citation, Exploration, ExploreRequest},
+    };
+    fn search(driver: &mut Driver, id: u64) -> Exploration {
+        driver.send(Command::Explore(ExploreRequest {
+            id,
+            query: "Juniper".into(),
+            options: AnalysisOptions::default(),
+        }));
+        let Event::Explored { result, .. } =
+            driver.wait(|e| matches!(e,Event::Explored{request_id,..} if *request_id==id))
+        else {
+            unreachable!()
+        };
+        result.unwrap()
+    }
+    let fixture = Fixture::new();
+    let folder = fixture.root.join("folder");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("sample.txt"), "Juniper sample weighs 0.5 kg.").unwrap();
+    let store = Arc::new(sovra_files::LocalFileIndex::new(fixture.root.join("index")));
+    let root = store.add_root(&folder).unwrap();
+    store.set_auto_refresh(&root.id, false).unwrap();
+    let mut driver = fixture.start_with_index(Some(store.clone()));
+    driver.send(Command::FileIndex(IndexCommand::Refresh {
+        root_id: root.id.clone(),
+    }));
+    driver.wait(|e|matches!(e,Event::FileIndex(IndexEvent::Progress(r)) if r.status==IndexStatus::Ready && r.progress.indexed==1));
+    let MemoryReviewResult::Changed(note) =
+        driver.review(MemoryAction::Remember(sovra_core::MemoryNote {
+            text: "My Juniper reading was 500 g.".into(),
+        }))
+    else {
+        unreachable!()
+    };
+    driver.send(Command::Artifacts(ArtifactCommand::Save(ArtifactDraft {
+        title: "Juniper calibration".into(),
+        kind: ArtifactKind::Table,
+        language: "csv".into(),
+        source: ArtifactSource::default(),
+        content: "timestamp,value,unit,instrument\n2026-06-01,500,g,Juniper".into(),
+    })));
+    let Event::Artifacts(ArtifactEvent::Saved(item)) =
+        driver.wait(|e| matches!(e, Event::Artifacts(ArtifactEvent::Saved(_))))
+    else {
+        unreachable!()
+    };
+    driver.close();
+    let mut driver = fixture.start_with_index(Some(store));
+    // The map starts with every collection. Looking up the same term adds its
+    // cross-store agreement to that graph, keeping the exact file locator.
+    let mut map_request = |branch, id| {
+        driver.send(Command::KnowledgeMap(MapRequest {
+            id,
+            branch,
+            history: false,
+        }));
+        let Event::KnowledgeMapped { result, .. } =
+            driver.wait(|e| matches!(e,Event::KnowledgeMapped{request_id,..} if *request_id==id))
+        else {
+            unreachable!()
+        };
+        result.unwrap()
+    };
+    let overview = map_request(Branch::Overview, 10);
+    assert!(
+        Layer::ALL
+            .iter()
+            .all(|layer| overview.nodes.contains_key(&layer.hub()))
+    );
+    assert!(overview.nodes.contains_key(&format!("fact:{}", note.0)));
+    assert!(
+        overview
+            .nodes
+            .contains_key(&format!("artifact:{}", item.id))
+    );
+    let folder = overview.branches[&format!("root:{}", root.id)]
+        .clone()
+        .unwrap();
+    let files = map_request(folder, 11);
+    assert!(files.nodes.values().any(|n| n.label == "sample.txt"));
+    let searched = map_request(Branch::Search("Juniper".into()), 12);
+    let agreement = searched
+        .nodes
+        .values()
+        .find(|n| n.label.contains("Equivalent reading of 500 g"))
+        .unwrap();
+    assert_eq!(
+        searched
+            .links
+            .iter()
+            .filter(|l| l.from == agreement.id)
+            .count(),
+        3
+    );
+    let found = search(&mut driver, 1);
+    assert!(
+        found
+            .readings
+            .iter()
+            .any(|r| matches!(r.excerpt.citation, Citation::File { .. })),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .readings
+            .iter()
+            .any(|r| matches!(r.excerpt.citation, Citation::User { .. })),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .readings
+            .iter()
+            .any(|r| matches!(r.excerpt.citation, Citation::Artifact { .. })),
+        "{found:?}"
+    );
+    assert!(
+        found.shared.iter().any(|s| s.label.contains("500 g")
+            && s.sources.len() == 3
+            && s.sources.iter().any(|line| found.readings[line.reading]
+                .excerpt
+                .title
+                .contains("sample.txt"))
+            && s.sources
+                .iter()
+                .any(
+                    |line| found.readings[line.reading].excerpt.title == "Juniper calibration"
+                        && line.line == 2
+                )),
+        "{found:?}"
+    );
+    driver.send(Command::Artifacts(ArtifactCommand::Edit {
+        id: item.id.clone(),
+        title: "Updated calibration".into(),
+        content: "Oak sample".into(),
+    }));
+    driver.wait(
+        |e| matches!(e,Event::Artifacts(ArtifactEvent::Saved(a)) if a.title=="Updated calibration"),
+    );
+    driver.review(MemoryAction::Remove(note));
+    driver.send(Command::FileIndex(IndexCommand::Remove {
+        root_id: root.id,
+    }));
+    driver.wait(|e| matches!(e,Event::FileIndex(IndexEvent::Roots(roots)) if roots.is_empty()));
+    assert_eq!(search(&mut driver, 2).readings, Vec::new());
+    driver.close();
 }

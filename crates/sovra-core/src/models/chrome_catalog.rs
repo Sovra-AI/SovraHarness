@@ -15,7 +15,7 @@ struct Catalog {
 }
 
 // Empty cells use the standard English fallback until wording is translated.
-const WIDTH: usize = 94;
+const WIDTH: usize = 100;
 const _: [(); WIDTH] = [(); super::ChromeKey::ALL.len()];
 
 const PACK_FR: [&str; WIDTH] = [
@@ -27,6 +27,8 @@ const PACK_FR: [&str; WIDTH] = [
     "Mot de passe",
     "Se connecter à Sovra",
     "Créer le compte et commencer",
+    "",
+    "",
     "Connexion…",
     "Création de votre compte…",
     "Continuer avec Google",
@@ -113,6 +115,10 @@ const PACK_FR: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_ES: [&str; WIDTH] = [
@@ -124,6 +130,8 @@ const PACK_ES: [&str; WIDTH] = [
     "Contraseña",
     "Entrar en Sovra",
     "Crear la cuenta y empezar",
+    "",
+    "",
     "Entrando…",
     "Creando tu cuenta…",
     "Continuar con Google",
@@ -210,6 +218,10 @@ const PACK_ES: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_ZH: [&str; WIDTH] = [
@@ -221,6 +233,8 @@ const PACK_ZH: [&str; WIDTH] = [
     "密码",
     "登录 Sovra",
     "创建账户并开始",
+    "",
+    "",
     "正在登录…",
     "正在创建你的账户…",
     "使用 Google 继续",
@@ -307,6 +321,10 @@ const PACK_ZH: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_ZH_HANT: [&str; WIDTH] = [
@@ -318,6 +336,8 @@ const PACK_ZH_HANT: [&str; WIDTH] = [
     "密碼",
     "登入 Sovra",
     "建立帳戶並開始",
+    "",
+    "",
     "正在登入…",
     "正在建立你的帳戶…",
     "使用 Google 繼續",
@@ -404,6 +424,10 @@ const PACK_ZH_HANT: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_JA: [&str; WIDTH] = [
@@ -415,6 +439,8 @@ const PACK_JA: [&str; WIDTH] = [
     "パスワード",
     "Sovra にサインイン",
     "アカウントを作成して始める",
+    "",
+    "",
     "サインインしています…",
     "アカウントを作成しています…",
     "Google で続ける",
@@ -501,6 +527,10 @@ const PACK_JA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_HI: [&str; WIDTH] = [
@@ -512,6 +542,8 @@ const PACK_HI: [&str; WIDTH] = [
     "पासवर्ड",
     "Sovra में साइन इन करें",
     "खाता बनाएँ और शुरू करें",
+    "",
+    "",
     "साइन इन हो रहा है…",
     "आपका खाता बन रहा है…",
     "Google के साथ जारी रखें",
@@ -598,6 +630,10 @@ const PACK_HI: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_PT: [&str; WIDTH] = [
@@ -609,6 +645,8 @@ const PACK_PT: [&str; WIDTH] = [
     "Palavra-passe",
     "Entrar no Sovra",
     "Criar a conta e começar",
+    "",
+    "",
     "A entrar…",
     "A criar a tua conta…",
     "Continuar com o Google",
@@ -695,6 +733,10 @@ const PACK_PT: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_RU: [&str; WIDTH] = [
@@ -706,6 +748,8 @@ const PACK_RU: [&str; WIDTH] = [
     "Пароль",
     "Войти в Sovra",
     "Создать учётную запись и начать",
+    "",
+    "",
     "Вход…",
     "Создаём вашу учётную запись…",
     "Продолжить через Google",
@@ -792,6 +836,10 @@ const PACK_RU: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_DE: [&str; WIDTH] = [
@@ -803,6 +851,8 @@ const PACK_DE: [&str; WIDTH] = [
     "Passwort",
     "Bei Sovra anmelden",
     "Konto erstellen und loslegen",
+    "",
+    "",
     "Anmeldung läuft…",
     "Dein Konto wird erstellt…",
     "Weiter mit Google",
@@ -889,6 +939,10 @@ const PACK_DE: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_IT: [&str; WIDTH] = [
@@ -900,6 +954,8 @@ const PACK_IT: [&str; WIDTH] = [
     "Password",
     "Entra in Sovra",
     "Crea l'account e inizia",
+    "",
+    "",
     "Accesso in corso…",
     "Creazione del tuo account…",
     "Continua con Google",
@@ -986,6 +1042,10 @@ const PACK_IT: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_KO: [&str; WIDTH] = [
@@ -997,6 +1057,8 @@ const PACK_KO: [&str; WIDTH] = [
     "비밀번호",
     "Sovra에 로그인",
     "계정을 만들고 시작",
+    "",
+    "",
     "로그인 중…",
     "계정을 만드는 중…",
     "Google로 계속",
@@ -1083,6 +1145,10 @@ const PACK_KO: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_TR: [&str; WIDTH] = [
@@ -1094,6 +1160,8 @@ const PACK_TR: [&str; WIDTH] = [
     "Parola",
     "Sovra'ya giriş yap",
     "Hesap oluştur ve başla",
+    "",
+    "",
     "Giriş yapılıyor…",
     "Hesabınız oluşturuluyor…",
     "Google ile devam et",
@@ -1180,6 +1248,10 @@ const PACK_TR: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_NL: [&str; WIDTH] = [
@@ -1191,6 +1263,8 @@ const PACK_NL: [&str; WIDTH] = [
     "Wachtwoord",
     "Aanmelden bij Sovra",
     "Account maken en beginnen",
+    "",
+    "",
     "Bezig met aanmelden…",
     "Je account wordt gemaakt…",
     "Doorgaan met Google",
@@ -1277,6 +1351,10 @@ const PACK_NL: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_PL: [&str; WIDTH] = [
@@ -1288,6 +1366,8 @@ const PACK_PL: [&str; WIDTH] = [
     "Hasło",
     "Zaloguj się do Sovra",
     "Utwórz konto i zacznij",
+    "",
+    "",
     "Logowanie…",
     "Tworzenie konta…",
     "Kontynuuj z Google",
@@ -1374,6 +1454,10 @@ const PACK_PL: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_VI: [&str; WIDTH] = [
@@ -1385,6 +1469,8 @@ const PACK_VI: [&str; WIDTH] = [
     "Mật khẩu",
     "Đăng nhập vào Sovra",
     "Tạo tài khoản và bắt đầu",
+    "",
+    "",
     "Đang đăng nhập…",
     "Đang tạo tài khoản của bạn…",
     "Tiếp tục với Google",
@@ -1471,6 +1557,10 @@ const PACK_VI: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_TH: [&str; WIDTH] = [
@@ -1482,6 +1572,8 @@ const PACK_TH: [&str; WIDTH] = [
     "รหัสผ่าน",
     "ลงชื่อเข้าใช้ Sovra",
     "สร้างบัญชีแล้วเริ่มต้น",
+    "",
+    "",
     "กำลังลงชื่อเข้าใช้…",
     "กำลังสร้างบัญชีของคุณ…",
     "ดำเนินการต่อด้วย Google",
@@ -1568,6 +1660,10 @@ const PACK_TH: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_ID: [&str; WIDTH] = [
@@ -1579,6 +1675,8 @@ const PACK_ID: [&str; WIDTH] = [
     "Kata sandi",
     "Masuk ke Sovra",
     "Buat akun dan mulai",
+    "",
+    "",
     "Sedang masuk…",
     "Membuat akun Anda…",
     "Lanjutkan dengan Google",
@@ -1665,6 +1763,10 @@ const PACK_ID: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_MS: [&str; WIDTH] = [
@@ -1676,6 +1778,8 @@ const PACK_MS: [&str; WIDTH] = [
     "Kata laluan",
     "Log masuk ke Sovra",
     "Cipta akaun dan mula",
+    "",
+    "",
     "Sedang log masuk…",
     "Akaun anda sedang dicipta…",
     "Teruskan dengan Google",
@@ -1762,6 +1866,10 @@ const PACK_MS: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_UK: [&str; WIDTH] = [
@@ -1773,6 +1881,8 @@ const PACK_UK: [&str; WIDTH] = [
     "Пароль",
     "Увійти до Sovra",
     "Створити обліковий запис і почати",
+    "",
+    "",
     "Вхід…",
     "Створюємо ваш обліковий запис…",
     "Продовжити через Google",
@@ -1859,6 +1969,10 @@ const PACK_UK: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_SV: [&str; WIDTH] = [
@@ -1870,6 +1984,8 @@ const PACK_SV: [&str; WIDTH] = [
     "Lösenord",
     "Logga in i Sovra",
     "Skapa konto och börja",
+    "",
+    "",
     "Loggar in…",
     "Skapar ditt konto…",
     "Fortsätt med Google",
@@ -1956,6 +2072,10 @@ const PACK_SV: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_DA: [&str; WIDTH] = [
@@ -1967,6 +2087,8 @@ const PACK_DA: [&str; WIDTH] = [
     "Adgangskode",
     "Log ind i Sovra",
     "Opret konto og begynd",
+    "",
+    "",
     "Logger ind…",
     "Opretter din konto…",
     "Fortsæt med Google",
@@ -2053,6 +2175,10 @@ const PACK_DA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_FI: [&str; WIDTH] = [
@@ -2064,6 +2190,8 @@ const PACK_FI: [&str; WIDTH] = [
     "Salasana",
     "Kirjaudu Sovraan",
     "Luo tili ja aloita",
+    "",
+    "",
     "Kirjaudutaan…",
     "Tiliäsi luodaan…",
     "Jatka Googlella",
@@ -2150,6 +2278,10 @@ const PACK_FI: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_NO: [&str; WIDTH] = [
@@ -2161,6 +2293,8 @@ const PACK_NO: [&str; WIDTH] = [
     "Passord",
     "Logg inn i Sovra",
     "Opprett konto og start",
+    "",
+    "",
     "Logger inn…",
     "Oppretter kontoen din…",
     "Fortsett med Google",
@@ -2247,6 +2381,10 @@ const PACK_NO: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_CS: [&str; WIDTH] = [
@@ -2258,6 +2396,8 @@ const PACK_CS: [&str; WIDTH] = [
     "Heslo",
     "Přihlásit se do Sovra",
     "Vytvořit účet a začít",
+    "",
+    "",
     "Přihlašování…",
     "Vytváří se váš účet…",
     "Pokračovat přes Google",
@@ -2344,6 +2484,10 @@ const PACK_CS: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_EL: [&str; WIDTH] = [
@@ -2355,6 +2499,8 @@ const PACK_EL: [&str; WIDTH] = [
     "Κωδικός",
     "Σύνδεση στο Sovra",
     "Δημιουργία λογαριασμού και έναρξη",
+    "",
+    "",
     "Γίνεται σύνδεση…",
     "Δημιουργείται ο λογαριασμός σας…",
     "Συνέχεια με Google",
@@ -2441,6 +2587,10 @@ const PACK_EL: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_HE: [&str; WIDTH] = [
@@ -2452,6 +2602,8 @@ const PACK_HE: [&str; WIDTH] = [
     "סיסמה",
     "כניסה אל Sovra",
     "צרו חשבון והתחילו",
+    "",
+    "",
     "מתחברים…",
     "החשבון נוצר…",
     "המשיכו עם Google",
@@ -2538,6 +2690,10 @@ const PACK_HE: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_FA: [&str; WIDTH] = [
@@ -2549,6 +2705,8 @@ const PACK_FA: [&str; WIDTH] = [
     "گذرواژه",
     "ورود به Sovra",
     "ساخت حساب و شروع",
+    "",
+    "",
     "در حال ورود…",
     "حساب شما ساخته می‌شود…",
     "ادامه با Google",
@@ -2635,6 +2793,10 @@ const PACK_FA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_UR: [&str; WIDTH] = [
@@ -2646,6 +2808,8 @@ const PACK_UR: [&str; WIDTH] = [
     "پاس ورڈ",
     "Sovra میں داخل ہوں",
     "کھاتہ بنا کر شروع کریں",
+    "",
+    "",
     "داخل ہو رہے ہیں…",
     "آپ کا کھاتہ بن رہا ہے…",
     "Google کے ساتھ جاری رکھیں",
@@ -2732,6 +2896,10 @@ const PACK_UR: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_BN: [&str; WIDTH] = [
@@ -2743,6 +2911,8 @@ const PACK_BN: [&str; WIDTH] = [
     "পাসওয়ার্ড",
     "Sovra-তে সাইন ইন করুন",
     "অ্যাকাউন্ট তৈরি করে শুরু করুন",
+    "",
+    "",
     "সাইন ইন হচ্ছে…",
     "আপনার অ্যাকাউন্ট তৈরি হচ্ছে…",
     "Google দিয়ে চালিয়ে যান",
@@ -2829,6 +2999,10 @@ const PACK_BN: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_TA: [&str; WIDTH] = [
@@ -2840,6 +3014,8 @@ const PACK_TA: [&str; WIDTH] = [
     "கடவுச்சொல்",
     "Sovra-வில் உள்நுழையுங்கள்",
     "கணக்கை உருவாக்கி தொடங்குங்கள்",
+    "",
+    "",
     "உள்நுழைகிறது…",
     "உங்கள் கணக்கு உருவாகிறது…",
     "Google மூலம் தொடருங்கள்",
@@ -2926,6 +3102,10 @@ const PACK_TA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_TE: [&str; WIDTH] = [
@@ -2937,6 +3117,8 @@ const PACK_TE: [&str; WIDTH] = [
     "పాస్‌వర్డ్",
     "Sovra లో సైన్ ఇన్ చేయండి",
     "ఖాతా సృష్టించి ప్రారంభించండి",
+    "",
+    "",
     "సైన్ ఇన్ అవుతోంది…",
     "మీ ఖాతా సృష్టి అవుతోంది…",
     "Google తో కొనసాగించండి",
@@ -3023,6 +3205,10 @@ const PACK_TE: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_MR: [&str; WIDTH] = [
@@ -3034,6 +3220,8 @@ const PACK_MR: [&str; WIDTH] = [
     "पासवर्ड",
     "Sovra मध्ये साइन इन करा",
     "खाते तयार करा आणि सुरू करा",
+    "",
+    "",
     "साइन इन होत आहे…",
     "तुमचे खाते तयार होत आहे…",
     "Google सह पुढे चला",
@@ -3120,6 +3308,10 @@ const PACK_MR: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_GU: [&str; WIDTH] = [
@@ -3131,6 +3323,8 @@ const PACK_GU: [&str; WIDTH] = [
     "પાસવર્ડ",
     "Sovra માં સાઇન ઇન કરો",
     "ખાતું બનાવો અને શરૂ કરો",
+    "",
+    "",
     "સાઇન ઇન થઈ રહ્યું છે…",
     "તમારું ખાતું બની રહ્યું છે…",
     "Google સાથે ચાલુ રાખો",
@@ -3217,6 +3411,10 @@ const PACK_GU: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_KN: [&str; WIDTH] = [
@@ -3228,6 +3426,8 @@ const PACK_KN: [&str; WIDTH] = [
     "ಗುಪ್ತಪದ",
     "Sovra ಗೆ ಸೈನ್ ಇನ್ ಮಾಡಿ",
     "ಖಾತೆ ರಚಿಸಿ ಮತ್ತು ಪ್ರಾರಂಭಿಸಿ",
+    "",
+    "",
     "ಸೈನ್ ಇನ್ ಆಗುತ್ತಿದೆ…",
     "ನಿಮ್ಮ ಖಾತೆ ರಚನೆಯಾಗುತ್ತಿದೆ…",
     "Google ಮೂಲಕ ಮುಂದುವರಿಸಿ",
@@ -3314,6 +3514,10 @@ const PACK_KN: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_ML: [&str; WIDTH] = [
@@ -3325,6 +3529,8 @@ const PACK_ML: [&str; WIDTH] = [
     "പാസ്‌വേഡ്",
     "Sovra-യിൽ സൈൻ ഇൻ ചെയ്യുക",
     "അക്കൗണ്ട് സൃഷ്ടിച്ച് തുടങ്ങുക",
+    "",
+    "",
     "സൈൻ ഇൻ ചെയ്യുന്നു…",
     "നിങ്ങളുടെ അക്കൗണ്ട് സൃഷ്ടിക്കുന്നു…",
     "Google ഉപയോഗിച്ച് തുടരുക",
@@ -3411,6 +3617,10 @@ const PACK_ML: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_PA: [&str; WIDTH] = [
@@ -3422,6 +3632,8 @@ const PACK_PA: [&str; WIDTH] = [
     "ਪਾਸਵਰਡ",
     "Sovra ਵਿੱਚ ਸਾਈਨ ਇਨ ਕਰੋ",
     "ਖਾਤਾ ਬਣਾਓ ਅਤੇ ਸ਼ੁਰੂ ਕਰੋ",
+    "",
+    "",
     "ਸਾਈਨ ਇਨ ਹੋ ਰਿਹਾ ਹੈ…",
     "ਤੁਹਾਡਾ ਖਾਤਾ ਬਣ ਰਿਹਾ ਹੈ…",
     "Google ਨਾਲ ਜਾਰੀ ਰੱਖੋ",
@@ -3508,6 +3720,10 @@ const PACK_PA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_SW: [&str; WIDTH] = [
@@ -3519,6 +3735,8 @@ const PACK_SW: [&str; WIDTH] = [
     "Nenosiri",
     "Ingia kwenye Sovra",
     "Fungua akaunti na uanze",
+    "",
+    "",
     "Inaingia…",
     "Inaunda akaunti yako…",
     "Endelea na Google",
@@ -3605,6 +3823,10 @@ const PACK_SW: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_AM: [&str; WIDTH] = [
@@ -3616,6 +3838,8 @@ const PACK_AM: [&str; WIDTH] = [
     "የይለፍ ቃል",
     "ወደ Sovra ይግቡ",
     "መለያ ይፍጠሩ እና ይጀምሩ",
+    "",
+    "",
     "በመግባት ላይ…",
     "መለያዎን በመፍጠር ላይ…",
     "በ Google ይቀጥሉ",
@@ -3702,6 +3926,10 @@ const PACK_AM: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_HA: [&str; WIDTH] = [
@@ -3713,6 +3941,8 @@ const PACK_HA: [&str; WIDTH] = [
     "Kalmar sirri",
     "Shiga Sovra",
     "Ƙirƙiri asusu ka fara",
+    "",
+    "",
     "Ana shigawa…",
     "Ana ƙirƙirar asusunka…",
     "Ci gaba da Google",
@@ -3799,6 +4029,10 @@ const PACK_HA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_YO: [&str; WIDTH] = [
@@ -3810,6 +4044,8 @@ const PACK_YO: [&str; WIDTH] = [
     "Ọ̀rọ̀ aṣínà",
     "Wọlé sí Sovra",
     "Ṣẹ̀dá àkántì kí o sì bẹ̀rẹ̀",
+    "",
+    "",
     "Ó ń wọlé…",
     "Ó ń ṣẹ̀dá àkántì rẹ…",
     "Tẹ̀síwájú pẹ̀lú Google",
@@ -3896,6 +4132,10 @@ const PACK_YO: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_IG: [&str; WIDTH] = [
@@ -3907,6 +4147,8 @@ const PACK_IG: [&str; WIDTH] = [
     "Okwuntụghe",
     "Banye na Sovra",
     "Mepụta akaụntụ ma malite",
+    "",
+    "",
     "Na-abanye…",
     "Na-emepụta akaụntụ gị…",
     "Gaa n'ihu na Google",
@@ -3993,6 +4235,10 @@ const PACK_IG: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_ZU: [&str; WIDTH] = [
@@ -4004,6 +4250,8 @@ const PACK_ZU: [&str; WIDTH] = [
     "Iphasiwedi",
     "Ngena ku-Sovra",
     "Dala i-akhawunti bese uqala",
+    "",
+    "",
     "Kuyangena…",
     "Kudalwa i-akhawunti yakho…",
     "Qhubeka nge-Google",
@@ -4090,6 +4338,10 @@ const PACK_ZU: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_AF: [&str; WIDTH] = [
@@ -4101,6 +4353,8 @@ const PACK_AF: [&str; WIDTH] = [
     "Wagwoord",
     "Meld aan by Sovra",
     "Skep rekening en begin",
+    "",
+    "",
     "Besig om aan te meld…",
     "Besig om jou rekening te skep…",
     "Gaan voort met Google",
@@ -4187,6 +4441,10 @@ const PACK_AF: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_RO: [&str; WIDTH] = [
@@ -4198,6 +4456,8 @@ const PACK_RO: [&str; WIDTH] = [
     "Parolă",
     "Intră în Sovra",
     "Creează contul și începe",
+    "",
+    "",
     "Se face autentificarea…",
     "Ți se creează contul…",
     "Continuă cu Google",
@@ -4284,6 +4544,10 @@ const PACK_RO: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_HU: [&str; WIDTH] = [
@@ -4295,6 +4559,8 @@ const PACK_HU: [&str; WIDTH] = [
     "Jelszó",
     "Belépés a Sovrába",
     "Fiók létrehozása és kezdés",
+    "",
+    "",
     "Belépés…",
     "A fiókod készül…",
     "Tovább a Google-lal",
@@ -4381,6 +4647,10 @@ const PACK_HU: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_BG: [&str; WIDTH] = [
@@ -4392,6 +4662,8 @@ const PACK_BG: [&str; WIDTH] = [
     "Парола",
     "Вход в Sovra",
     "Създайте профил и започнете",
+    "",
+    "",
     "Влизане…",
     "Профилът ви се създава…",
     "Продължете с Google",
@@ -4478,6 +4750,10 @@ const PACK_BG: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_HR: [&str; WIDTH] = [
@@ -4489,6 +4765,8 @@ const PACK_HR: [&str; WIDTH] = [
     "Lozinka",
     "Prijava u Sovru",
     "Napravite račun i počnite",
+    "",
+    "",
     "Prijava u tijeku…",
     "Račun se stvara…",
     "Nastavite s Googleom",
@@ -4575,6 +4853,10 @@ const PACK_HR: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_SK: [&str; WIDTH] = [
@@ -4586,6 +4868,8 @@ const PACK_SK: [&str; WIDTH] = [
     "Heslo",
     "Prihlásiť sa do Sovra",
     "Vytvoriť účet a začať",
+    "",
+    "",
     "Prihlasovanie…",
     "Váš účet sa vytvára…",
     "Pokračovať cez Google",
@@ -4672,6 +4956,10 @@ const PACK_SK: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_SL: [&str; WIDTH] = [
@@ -4683,6 +4971,8 @@ const PACK_SL: [&str; WIDTH] = [
     "Geslo",
     "Prijava v Sovro",
     "Ustvarite račun in začnite",
+    "",
+    "",
     "Prijavljanje…",
     "Vaš račun nastaja…",
     "Nadaljujte z Googlom",
@@ -4769,6 +5059,10 @@ const PACK_SL: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_LT: [&str; WIDTH] = [
@@ -4780,6 +5074,8 @@ const PACK_LT: [&str; WIDTH] = [
     "Slaptažodis",
     "Prisijungti prie Sovra",
     "Sukurti paskyrą ir pradėti",
+    "",
+    "",
     "Jungiamasi…",
     "Kuriama jūsų paskyra…",
     "Tęsti su Google",
@@ -4866,6 +5162,10 @@ const PACK_LT: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_LV: [&str; WIDTH] = [
@@ -4877,6 +5177,8 @@ const PACK_LV: [&str; WIDTH] = [
     "Parole",
     "Pieteikties Sovra",
     "Izveidot kontu un sākt",
+    "",
+    "",
     "Notiek pieteikšanās…",
     "Tiek veidots jūsu konts…",
     "Turpināt ar Google",
@@ -4963,6 +5265,10 @@ const PACK_LV: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_ET: [&str; WIDTH] = [
@@ -4974,6 +5280,8 @@ const PACK_ET: [&str; WIDTH] = [
     "Parool",
     "Logi Sovrasse sisse",
     "Loo konto ja alusta",
+    "",
+    "",
     "Sisselogimine…",
     "Sinu kontot luuakse…",
     "Jätka Google'iga",
@@ -5060,6 +5368,10 @@ const PACK_ET: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_SR: [&str; WIDTH] = [
@@ -5071,6 +5383,8 @@ const PACK_SR: [&str; WIDTH] = [
     "Лозинка",
     "Пријава у Sovra",
     "Направите налог и почните",
+    "",
+    "",
     "Пријављивање…",
     "Налог се прави…",
     "Наставите преко Google-а",
@@ -5157,6 +5471,10 @@ const PACK_SR: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_BS: [&str; WIDTH] = [
@@ -5168,6 +5486,8 @@ const PACK_BS: [&str; WIDTH] = [
     "Lozinka",
     "Prijava u Sovru",
     "Napravite račun i počnite",
+    "",
+    "",
     "Prijava traje…",
     "Račun se pravi…",
     "Nastavite preko Googlea",
@@ -5254,6 +5574,10 @@ const PACK_BS: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_MK: [&str; WIDTH] = [
@@ -5265,6 +5589,8 @@ const PACK_MK: [&str; WIDTH] = [
     "Лозинка",
     "Најава во Sovra",
     "Создајте сметка и започнете",
+    "",
+    "",
     "Се најавува…",
     "Се создава вашата сметка…",
     "Продолжете со Google",
@@ -5351,6 +5677,10 @@ const PACK_MK: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_SQ: [&str; WIDTH] = [
@@ -5362,6 +5692,8 @@ const PACK_SQ: [&str; WIDTH] = [
     "Fjalëkalimi",
     "Hyni në Sovra",
     "Krijo llogarinë dhe fillo",
+    "",
+    "",
     "Po hyhet…",
     "Po krijohet llogaria juaj…",
     "Vazhdo me Google",
@@ -5448,6 +5780,10 @@ const PACK_SQ: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_KA: [&str; WIDTH] = [
@@ -5459,6 +5795,8 @@ const PACK_KA: [&str; WIDTH] = [
     "პაროლი",
     "Sovra-ში შესვლა",
     "ანგარიშის შექმნა და დაწყება",
+    "",
+    "",
     "შესვლა მიმდინარეობს…",
     "თქვენი ანგარიში იქმნება…",
     "გაგრძელება Google-ით",
@@ -5545,6 +5883,10 @@ const PACK_KA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_HY: [&str; WIDTH] = [
@@ -5556,6 +5898,8 @@ const PACK_HY: [&str; WIDTH] = [
     "Գաղտնաբառ",
     "Մուտք Sovra",
     "Ստեղծել հաշիվ և սկսել",
+    "",
+    "",
     "Մուտք է կատարվում…",
     "Ձեր հաշիվը ստեղծվում է…",
     "Շարունակել Google-ով",
@@ -5642,6 +5986,10 @@ const PACK_HY: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_AZ: [&str; WIDTH] = [
@@ -5653,6 +6001,8 @@ const PACK_AZ: [&str; WIDTH] = [
     "Şifrə",
     "Sovra-ya daxil olun",
     "Hesab yaradıb başlayın",
+    "",
+    "",
     "Daxil olunur…",
     "Hesabınız yaradılır…",
     "Google ilə davam edin",
@@ -5739,6 +6089,10 @@ const PACK_AZ: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_KK: [&str; WIDTH] = [
@@ -5750,6 +6104,8 @@ const PACK_KK: [&str; WIDTH] = [
     "Құпиясөз",
     "Sovra-ға кіру",
     "Тіркелгі жасап, бастау",
+    "",
+    "",
     "Кіру жүріп жатыр…",
     "Тіркелгіңіз жасалып жатыр…",
     "Google арқылы жалғастыру",
@@ -5836,6 +6192,10 @@ const PACK_KK: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_UZ: [&str; WIDTH] = [
@@ -5847,6 +6207,8 @@ const PACK_UZ: [&str; WIDTH] = [
     "Parol",
     "Sovra-ga kirish",
     "Hisob yaratib, boshlash",
+    "",
+    "",
     "Kirilmoqda…",
     "Hisobingiz yaratilmoqda…",
     "Google bilan davom eting",
@@ -5933,6 +6295,10 @@ const PACK_UZ: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_MN: [&str; WIDTH] = [
@@ -5944,6 +6310,8 @@ const PACK_MN: [&str; WIDTH] = [
     "Нууц үг",
     "Sovra-д нэвтрэх",
     "Бүртгэл үүсгээд эхлэх",
+    "",
+    "",
     "Нэвтэрч байна…",
     "Бүртгэлийг тань үүсгэж байна…",
     "Google-ээр үргэлжлүүлэх",
@@ -6030,6 +6398,10 @@ const PACK_MN: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_NE: [&str; WIDTH] = [
@@ -6041,6 +6413,8 @@ const PACK_NE: [&str; WIDTH] = [
     "पासवर्ड",
     "Sovra मा साइन इन गर्नुहोस्",
     "खाता बनाउनुहोस् र सुरु गर्नुहोस्",
+    "",
+    "",
     "साइन इन हुँदैछ…",
     "तपाईंको खाता बन्दैछ…",
     "Google सँग जारी राख्नुहोस्",
@@ -6127,6 +6501,10 @@ const PACK_NE: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_SI: [&str; WIDTH] = [
@@ -6138,6 +6516,8 @@ const PACK_SI: [&str; WIDTH] = [
     "මුරපදය",
     "Sovra වෙත පිවිසෙන්න",
     "ගිණුම සාදා ආරම්භ කරන්න",
+    "",
+    "",
     "පිවිසෙමින්…",
     "ඔබේ ගිණුම සාදමින්…",
     "Google සමඟ ඉදිරියට යන්න",
@@ -6224,6 +6604,10 @@ const PACK_SI: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_MY: [&str; WIDTH] = [
@@ -6235,6 +6619,8 @@ const PACK_MY: [&str; WIDTH] = [
     "စကားဝှက်",
     "Sovra သို့ ဝင်ရောက်ပါ",
     "အကောင့်ဖန်တီးပြီး စတင်ပါ",
+    "",
+    "",
     "ဝင်ရောက်နေသည်…",
     "သင့်အကောင့်ကို ဖန်တီးနေသည်…",
     "Google ဖြင့် ဆက်လုပ်ပါ",
@@ -6321,6 +6707,10 @@ const PACK_MY: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_KM: [&str; WIDTH] = [
@@ -6332,6 +6722,8 @@ const PACK_KM: [&str; WIDTH] = [
     "ពាក្យសម្ងាត់",
     "ចូលទៅ Sovra",
     "បង្កើតគណនី ហើយចាប់ផ្តើម",
+    "",
+    "",
     "កំពុងចូល…",
     "កំពុងបង្កើតគណនីរបស់អ្នក…",
     "បន្តជាមួយ Google",
@@ -6418,6 +6810,10 @@ const PACK_KM: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_LO: [&str; WIDTH] = [
@@ -6429,6 +6825,8 @@ const PACK_LO: [&str; WIDTH] = [
     "ລະຫັດຜ່ານ",
     "ເຂົ້າສູ່ Sovra",
     "ສ້າງບັນຊີ ແລະ ເລີ່ມ",
+    "",
+    "",
     "ກຳລັງເຂົ້າສູ່ລະບົບ…",
     "ກຳລັງສ້າງບັນຊີຂອງທ່ານ…",
     "ສືບຕໍ່ດ້ວຍ Google",
@@ -6515,6 +6913,10 @@ const PACK_LO: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_TL: [&str; WIDTH] = [
@@ -6526,6 +6928,8 @@ const PACK_TL: [&str; WIDTH] = [
     "Kontrasenyas",
     "Mag-sign in sa Sovra",
     "Gumawa ng account at magsimula",
+    "",
+    "",
     "Nagsa-sign in…",
     "Ginagawa ang account mo…",
     "Magpatuloy gamit ang Google",
@@ -6612,6 +7016,10 @@ const PACK_TL: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_CA: [&str; WIDTH] = [
@@ -6623,6 +7031,8 @@ const PACK_CA: [&str; WIDTH] = [
     "Contrasenya",
     "Inicia la sessió a Sovra",
     "Crea el compte i comença",
+    "",
+    "",
     "S'està iniciant la sessió…",
     "S'està creant el compte…",
     "Continua amb Google",
@@ -6709,6 +7119,10 @@ const PACK_CA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_EU: [&str; WIDTH] = [
@@ -6720,6 +7134,8 @@ const PACK_EU: [&str; WIDTH] = [
     "Pasahitza",
     "Hasi saioa Sovra-n",
     "Sortu kontua eta hasi",
+    "",
+    "",
     "Saioa hasten…",
     "Kontua sortzen…",
     "Jarraitu Google-rekin",
@@ -6806,6 +7222,10 @@ const PACK_EU: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_GL: [&str; WIDTH] = [
@@ -6817,6 +7237,8 @@ const PACK_GL: [&str; WIDTH] = [
     "Contrasinal",
     "Entra en Sovra",
     "Crea a conta e comeza",
+    "",
+    "",
     "Entrando na sesión…",
     "Creando a túa conta…",
     "Continúa con Google",
@@ -6903,6 +7325,10 @@ const PACK_GL: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_CY: [&str; WIDTH] = [
@@ -6914,6 +7340,8 @@ const PACK_CY: [&str; WIDTH] = [
     "Cyfrinair",
     "Mewngofnodi i Sovra",
     "Crëwch gyfrif a dechrau",
+    "",
+    "",
     "Yn mewngofnodi…",
     "Yn creu eich cyfrif…",
     "Parhau gyda Google",
@@ -7000,6 +7428,10 @@ const PACK_CY: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_GA: [&str; WIDTH] = [
@@ -7011,6 +7443,8 @@ const PACK_GA: [&str; WIDTH] = [
     "Pasfhocal",
     "Sínigh isteach i Sovra",
     "Cruthaigh cuntas agus tosaigh",
+    "",
+    "",
     "Ag síniú isteach…",
     "Ag cruthú do chuntais…",
     "Lean ar aghaidh le Google",
@@ -7097,6 +7531,10 @@ const PACK_GA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_IS: [&str; WIDTH] = [
@@ -7108,6 +7546,8 @@ const PACK_IS: [&str; WIDTH] = [
     "Lykilorð",
     "Skráðu þig inn í Sovra",
     "Búðu til reikning og byrjaðu",
+    "",
+    "",
     "Innskráning í gangi…",
     "Reikningurinn þinn er að verða til…",
     "Halda áfram með Google",
@@ -7194,6 +7634,10 @@ const PACK_IS: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_MT: [&str; WIDTH] = [
@@ -7205,6 +7649,8 @@ const PACK_MT: [&str; WIDTH] = [
     "Kelma tas-sigurtà",
     "Idħol f'Sovra",
     "Oħloq kont u ibda",
+    "",
+    "",
     "Qed jidħol…",
     "Qed jinħoloq il-kont tiegħek…",
     "Kompli b'Google",
@@ -7291,6 +7737,10 @@ const PACK_MT: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_LB: [&str; WIDTH] = [
@@ -7302,6 +7752,8 @@ const PACK_LB: [&str; WIDTH] = [
     "Passwuert",
     "Bei Sovra umellen",
     "Kont erstellen a starten",
+    "",
+    "",
     "Umellen…",
     "Äre Kont gëtt erstallt…",
     "Mat Google weidermaachen",
@@ -7388,6 +7840,10 @@ const PACK_LB: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_BE: [&str; WIDTH] = [
@@ -7399,6 +7855,8 @@ const PACK_BE: [&str; WIDTH] = [
     "Пароль",
     "Увайсці ў Sovra",
     "Стварыць запіс і пачаць",
+    "",
+    "",
     "Выконваецца ўваход…",
     "Ствараецца ваш уліковы запіс…",
     "Працягнуць з Google",
@@ -7485,6 +7943,10 @@ const PACK_BE: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_PS: [&str; WIDTH] = [
@@ -7496,6 +7958,8 @@ const PACK_PS: [&str; WIDTH] = [
     "پټنوم",
     "Sovra ته ننوتل",
     "حساب جوړ کړئ او پیل وکړئ",
+    "",
+    "",
     "ننوتل روان دي…",
     "ستاسو حساب جوړېږي…",
     "له Google سره دوام ورکړئ",
@@ -7582,6 +8046,10 @@ const PACK_PS: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_SD: [&str; WIDTH] = [
@@ -7593,6 +8061,8 @@ const PACK_SD: [&str; WIDTH] = [
     "پاسورڊ",
     "Sovra ۾ اندر اچو",
     "ڪاتو ٺاهي شروع ڪريو",
+    "",
+    "",
     "اندر اچي رهيا آهيون…",
     "توهان جو ڪاتو ٺهي رهيو آهي…",
     "Google سان جاري رکو",
@@ -7679,6 +8149,10 @@ const PACK_SD: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_KU: [&str; WIDTH] = [
@@ -7690,6 +8164,8 @@ const PACK_KU: [&str; WIDTH] = [
     "Şîfre",
     "Têkeve Sovra",
     "Hesab çêke û dest pê bike",
+    "",
+    "",
     "Têketin dimeşe…",
     "Hesabê te tê çêkirin…",
     "Bi Google re berdewam bike",
@@ -7776,6 +8252,10 @@ const PACK_KU: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_CKB: [&str; WIDTH] = [
@@ -7787,6 +8267,8 @@ const PACK_CKB: [&str; WIDTH] = [
     "وشەی نهێنی",
     "چوونەژوورەوە بۆ Sovra",
     "هەژمار دروست بکە و دەست پێبکە",
+    "",
+    "",
     "دەچێتە ژوورەوە…",
     "هەژمارەکەت دروست دەبێت…",
     "بە Google بەردەوام بە",
@@ -7873,6 +8355,10 @@ const PACK_CKB: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_YI: [&str; WIDTH] = [
@@ -7884,6 +8370,8 @@ const PACK_YI: [&str; WIDTH] = [
     "פאסווארט",
     "אריין אין Sovra",
     "שאַפט א קאנטע און הייבט אן",
+    "",
+    "",
     "מע מעלדט איין…",
     "די קאנטע ווערט געשאַפן…",
     "ווייטער מיט Google",
@@ -7970,6 +8458,10 @@ const PACK_YI: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_DV: [&str; WIDTH] = [
@@ -7981,6 +8473,8 @@ const PACK_DV: [&str; WIDTH] = [
     "ޕާސްވޯޑް",
     "Sovra އަށް ސައިން އިން ކުރޭ",
     "އެކައުންޓް ހަދައިގެން ފަށާ",
+    "",
+    "",
     "ސައިން އިންވަނީ…",
     "އެކައުންޓް ހަދަނީ…",
     "Google އާއި ގުޅިގެން ކުރިއަށް",
@@ -8067,6 +8561,10 @@ const PACK_DV: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_UG: [&str; WIDTH] = [
@@ -8078,6 +8576,8 @@ const PACK_UG: [&str; WIDTH] = [
     "پارول",
     "Sovra غا كىرىش",
     "ھېسابات قۇرۇپ باشلاڭ",
+    "",
+    "",
     "كىرىۋاتىدۇ…",
     "ھېساباتىڭىز قۇرۇلۇۋاتىدۇ…",
     "Google بىلەن داۋاملاشتۇرۇڭ",
@@ -8164,6 +8664,10 @@ const PACK_UG: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_SO: [&str; WIDTH] = [
@@ -8175,6 +8679,8 @@ const PACK_SO: [&str; WIDTH] = [
     "Erayga sirta",
     "Gal Sovra",
     "Samee akoon oo bilow",
+    "",
+    "",
     "Waa la gelayaa…",
     "Akoonkaaga waa la samaynayaa…",
     "Ku sii wad Google",
@@ -8261,6 +8767,10 @@ const PACK_SO: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_RW: [&str; WIDTH] = [
@@ -8272,6 +8782,8 @@ const PACK_RW: [&str; WIDTH] = [
     "Ijambo ry'ibanga",
     "Injira muri Sovra",
     "Kora konti utangire",
+    "",
+    "",
     "Urimo kwinjira…",
     "Urimo gukora konti yawe…",
     "Komeza na Google",
@@ -8358,6 +8870,10 @@ const PACK_RW: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_HT: [&str; WIDTH] = [
@@ -8369,6 +8885,8 @@ const PACK_HT: [&str; WIDTH] = [
     "Modpas",
     "Konekte sou Sovra",
     "Kreye kont epi kòmanse",
+    "",
+    "",
     "Ap konekte…",
     "Ap kreye kont ou…",
     "Kontinye ak Google",
@@ -8455,6 +8973,10 @@ const PACK_HT: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "",
+    "",
+    "",
 ];
 
 const PACK_JV: [&str; WIDTH] = [
@@ -8466,6 +8988,8 @@ const PACK_JV: [&str; WIDTH] = [
     "Sandhi",
     "Mlebu menyang Sovra",
     "Gawe akun lan miwiti",
+    "",
+    "",
     "Lagi mlebu…",
     "Lagi nggawé akunmu…",
     "Nerusaké nganggo Google",
@@ -8548,6 +9072,10 @@ const PACK_JV: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Tulis /help kanggo ndeleng kabeh katrampilan sing kasedhiya.",
+    "",
+    "",
+    "",
+    "",
     "",
     "",
     "",

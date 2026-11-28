@@ -55,7 +55,8 @@ impl RemoteMesh {
                     relays: Vec::new(),
                 })
             }
-            Reach::Internet => {
+            // Relay-only reach is a Groups diagnostic; phone control already prefers relays.
+            Reach::Internet | Reach::RelayOnly => {
                 let relays = iroh::defaults::prod::default_relay_map().urls::<Vec<RelayUrl>>();
                 let mesh = Self::on_relays(secret, relays).await?;
                 // The QR is encoded straight after bind. Without this wait it names a relay

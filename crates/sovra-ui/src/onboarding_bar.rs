@@ -63,6 +63,7 @@ fn step_icon(step: TourStep) -> IconName {
         TourStep::ConnectAi => IconName::Brain,
         TourStep::AskAnything => IconName::MessageCircle,
         TourStep::Skills => IconName::LayoutDashboard,
+        TourStep::Plugins => IconName::Puzzle,
         TourStep::Knowledge | TourStep::Training => IconName::BookOpen,
         TourStep::Connections => IconName::Plug,
         TourStep::Team => IconName::Users,
@@ -144,7 +145,11 @@ fn render_tour_coach_bar(
         .w_full()
         .max_w(t.layout.reading_width)
         .sovra_text(TextRole::Body, cx)
-        .child(step.explanation());
+        .child(design::text_with_slash_pills(
+            "tour",
+            step.explanation(),
+            cx,
+        ));
 
     let tip = step.try_this().map(|tip| {
         h_flex()

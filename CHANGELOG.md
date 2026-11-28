@@ -38,13 +38,20 @@ package version.
   links; writes are atomic and keep scripts executable; rewind snapshots are stored by
   content hash and checked before restoring.
 
+- **More room for the Knowledge map.** Compact panes use smaller outer spacing,
+  keeping the map usable at the minimum window size with 200% text.
+
+- **Supported WebAssembly runtime.** Updated Wasmi to 2.0.3 after its 2.0.2
+  release was withdrawn. Plugin sandbox limits and security checks stay in place.
+
 - **First-time Pi sign-in inside Sovra.** Enter the Pi account and password in a
   private field, confirm its connection identity, and let Sovra verify the model
   before remembering access. Later connections, health checks and project delivery
   reuse the saved sign-in. Changed identities stop before authentication; removing
   a connection forgets its credential. Existing trusted SSH keys still work.
   The Pi setup screen shows only Pi controls, with the generic server setup kept
-  on the other connection screens.
+  on the other connection screens. Returning to Add MCP server after Pi setup
+  restores the other service controls.
 
 - **GPIO answers show the diagram.** The Pi's GPIO tool now returns a native,
   clickable pin map directly in chat, with the board name and numbering. A
@@ -62,7 +69,8 @@ package version.
   a build script is one website project. Other source is saved as code. If
   nothing was written, the chat says so and does not claim a save. A question
   about what code means stays a normal answer. `/coding` still works and is
-  not required.
+  not required. Opening this skill from a team chat switches to the ordinary
+  coding conversation before you send the request.
 
 - **A simpler Pi workflow.** Connect and chat opens a conversation bound to the
   chosen device, with a collapsible native GPIO card. Guides and service settings
@@ -76,10 +84,6 @@ package version.
   Pico edge pins and keyboard orientation are covered. Compute Modules ask for
   the exact carrier before suggesting wiring. Guides and code can be saved;
   viewing a pin does not read or drive hardware.
-
-- **Model selection in small windows.** The catalogue scrolls when its heading
-  and filters fill the available height, keeping model choices reachable above
-  the status bar, including with enlarged text.
 
 - **Dependency security updates.** Updated URL parsing and archive readers after
   the required security gate reported RUSTSEC-2026-0592 and RUSTSEC-2026-0545
@@ -97,15 +101,777 @@ package version.
   without interrupting projects. Plugin readiness and device detection are
   presented separately. The capability is also listed on Skills.
 
-- **Your phone reaches this computer from any network, with nothing to host.** Phone
-  control now keeps an encrypted endpoint on every one of n0's public relays at once, under
-  the one desktop key, instead of the single nearest relay. A phone on a mobile network that
-  filters some relays (seen on a UAE 4G network: Singapore and Frankfurt cut mid-handshake,
-  US reachable) gets in through whichever relay it can reach, and a direct path is punched
-  from there as before. Starting phone control waits up to 4.5 s for the first relay so the
-  pairing code names one this computer is on. `SOVRA_REMOTE_RELAY=https://…[,https://…]`
-  optionally replaces n0's relays with ones you run; `packaging/relay` builds iroh-relay
-  1.4.1 for Cloud Run for that case.
+- Hover over a Knowledge map point or its label to highlight its direct connections. The rest of the map turns grey until the pointer moves away.
+
+- The Knowledge map fills the desktop workspace. Scroll over any point or label to zoom around the pointer. Search and filters open on demand.
+
+- **Explore all your knowledge on one map.** Open the map from Knowledge, show the collections you want and follow a relationship back to the wording behind it. Folder and finding counts cover the index, and you can draw more records as you explore.
+
+- **Helpers can use what Sovra found in your files.** The new
+  **See what's in your folders** skill lets a helper ask Sovra for an overview
+  first: how many files it sorted, what kinds they are, the parts of life they
+  cover, the kinds of things they mention, the relationship types saved, and
+  how many measurements, dated readings and tables it found. Then the helper
+  lists one kind at a time, optionally only the findings that mention a word,
+  unit or file name. It reads the cited line before giving an exact number.
+  Every chat with connected folders tells the model these findings exist, and
+  delegated helpers get the same read-only tools. The relationship search now
+  says which relationships came from a table, which from a sentence, and which
+  you approved, instead of calling them all "reviewed". **Explore reviewed file
+  connections** is now **Explore how things in your files connect**.
+- **Helpers stop missing what is in your files.** In tests with a local model,
+  questions about the person's own files went wrong in four ways, now fixed:
+  - A question like "What was Sam's latest weight reading?" went to the web
+    search helper because it sounded current. Questions about your own records
+    now stay with your folders unless you ask for the web.
+  - A file search for a phrase such as "Sam's weight changes and latest reading"
+    found nothing unless one passage held every word. Phrases of three or more
+    words now fall back to any of their words, best matches first, and "Sam's"
+    matches "Sam".
+  - When nothing matches the wording, Sovra now shows the model up to six
+    findings that mention the question's words. The weight log's rows never
+    say "weight", but its file name does.
+  - Findings now come in file and line order, so a model no longer reads a log
+    bottom to top and calls the oldest reading the latest.
+
+  Every date in a file tool's answer now also comes in plain UTC beside the
+  Unix number; one model had turned a November timestamp into February.
+- **Local and OpenAI-style models now see your folder passages.** Sovra sends
+  the passages that match your question as a separate system message. Ollama's
+  qwen3-coder kept only the first system message and silently dropped the
+  passages, and other OpenAI-style servers reject a system message after the
+  first. The model then answered that your files held nothing, even with the
+  matching line attached. For Ollama, OpenAI-compatible servers and OpenRouter,
+  the opening system messages are now combined into one, and later ones are sent
+  as notes. The passages also sit just before your question rather than above the
+  whole conversation. With qwen3-coder 30B, five everyday questions about test
+  folders (a weight log, a thermometer reading, an insurance letter, who grows
+  the basil, what the folders hold) were answered correctly and cited. Before,
+  they got "nothing found". Anthropic and Gemini were unaffected. Also:
+  - "latest" or "today" in a question no longer forces the web search helper
+    when your folders have a matching passage. "Search the web…" still does.
+  - When saved details find nothing, the model is told that this says nothing
+    about your files.
+  - A tool call that Qwen models write as text in their own
+    `<function=…><parameter=…>` form now runs, even with closing tags missing,
+    instead of showing as raw text.
+- **Smaller local models can answer with folders connected.** With a folder
+  connected, qwen2.5-coder 7B (a 32k window) refused every question as too
+  long, because the descriptions of every tool already filled the window. Now,
+  when a request is too long, Sovra first leaves out optional abilities: chat
+  cards, running a website, proposing new relationships, wording analysis and
+  file history. Only after that does it shorten the conversation or saved
+  details. Reading files, findings, saved details and helpers always stay. The
+  7B model then answered all four test questions correctly from the folders.
+- **Earlier "I couldn't find it" replies no longer mislead later chats.**
+  Every helper reply is kept as evidence, so a reply that found nothing was
+  later shown back to the model, which repeated it word for word with the
+  answer right beside the question. Saved details now leave out helper replies
+  that only say a search found nothing, and short replies that only announce a
+  search. Your own words and helper replies with content are still used. This
+  also covers replies saved before this change, so nothing needs to be deleted.
+- **Helpers no longer invent quotes from tables.** A small model wrote "Basil is
+  grown by Anna" in quotation marks although the file holds only a table row.
+  Helpers are now told to quote only wording that appears in a passage and to
+  describe a table row instead; the same model then answered plainly.
+
+## [0.9.0] — 2026-11-24
+
+- **Continue as guest.** The sign-in screen lets you open Sovra without a name, email, or password. The visit is remembered until you sign out. Creating an account or signing in takes its place. A guest cannot accept or end a company decision.
+
+- **Your team leads with people.** Each helper's card shows a face, a name, a job, and one line about how they sound. Open the card to chat, switch them on or off, edit, remove, or add them to a group. **Ask my team** and **Start a group chat** stay on the page. A new team starts with Alex, Morgan, Priya, Jamie, Sam, Robin, Noor, Kai, Scout, Quinn, and Mara. **Add a helper** also offers Engineer, Designer, Sales, Operations, Skeptic, Visionary, Diplomat, and Hustler. A team you already saved keeps your edits, anyone you switched off, and your own helpers, and gains any helper that was missing. Opening a helper says what they focus on and where they step back.
+
+- **A simpler Relationships & categories section.** Knowledge's former
+  **Relationships & taxonomy** section now opens on four numbers at a glance
+  and pills for what your files are and what they mention. Each relationship
+  reads as a short sentence, such as *Basil grown by Anna*, with one row of type
+  filters above the list. Opening one shows its facts and the file it came
+  from. Measurements, dates, tables and other findings show one kind at a time,
+  and the full list of types folds away under **What Sovra can recognise**.
+  Names a file defined, such as `food:grown_by`, read as plain words.
+  Findings say what they mean: "21 Cel (the same as 294.15 K) · measured with
+  thermometer", "the day of 2 March 2026 · 1 reading · average 294.15 K", and
+  "“notes” is matched by its root “note”". **Found in your files** shows the
+  five most common file kinds and counts the rest. **Analysis settings** is now
+  **Search options**, with the JSON box folded under **Custom rules for
+  experts**. Comments in code, programs, archives and data files are no longer
+  saved as possible relationships; already indexed folders keep the ones saved
+  before. A file called "notes" is no longer
+  filed under Learning & school on that word alone, and cards show the kinds of
+  things a relationship joins only when a table or you named them.
+
+- **Knowledge opens on one page.** Search files, saved details, and artifacts at
+  the top. Expand folders, relationships, personal details, and people together.
+  The overview shows folder activity and pending relationship reviews. Choose
+  a relationship type to find its saved examples and follow them to the source.
+  Saving a proposal updates the results and shows a confirmation in place.
+
+- **Knowledge classifies indexed files automatically.** File kinds, life areas,
+  subjects, relationships and other findings appear as Sovra processes saved
+  passages. Existing folders catch up on launch. Open a finding to read its
+  source. Structured relationships and connections inferred from wording retain
+  their distinct evidence labels.
+
+- **Link online storage.** **Connections → Online storage** links a storage
+  bucket or file server: Amazon S3, Cloudflare R2, Backblaze B2, Wasabi,
+  DigitalOcean Spaces, Google Cloud Storage, Hetzner, Scaleway, Akamai
+  (Linode), MinIO or any other S3-compatible service; Azure Blob Storage with a
+  shared access signature; and Nextcloud, ownCloud or any WebDAV file server or
+  NAS. Each service's form says where its keys are made and fills in the
+  address from the region. **Check and link** keeps a place only once the
+  service accepts it, and refusals say what to fix. **Browse files** shows
+  each folder. In chat, the new **Online storage helper** lists, finds and
+  reads files there (documents through the document reader), and saves a text
+  file only in places where saving is on, never replacing a file without
+  asking. Secrets stay in the keychain. See [Online storage](docs/online-storage.md).
+
+- **A clearer Connections page.** Links are grouped into AI, chat apps, your
+  accounts, files and storage, and extra tools, in a grid of cards with an
+  icon, a coloured status and a coloured edge for linked and needs-you cards.
+  A summary at the top counts what is linked, what needs you and what is
+  ready to add.
+
+- **Be in several groups, and share from chat.** A computer can now be in more
+  than one group: **Your groups** at the top of Groups switches between them,
+  and **＋ Start or join another group** adds one without leaving any. Each
+  group keeps its own people, notes, invites and history in its own file.
+  Under every reply in a chat, and beside your own messages, **Share with
+  <group>** sends it to a group in one press and says when it is shared. A
+  large group gets **Find a person** and **Search the notes**, notes come
+  twenty at a time, and the how-to steps fold away once a group is going. A
+  group that is not on screen shows how many new things were shared there, and
+  Sovra opens on the group you looked at last.
+
+- **Folder indexing is faster.** Initial scans write fewer database records per file,
+  repeat scans can confirm unchanged files, including large text files, without rereading
+  their contents, and long documents find each passage’s heading in a single pass.
+  The live card shows when Sovra is checking a file for changes or extracting its text.
+  The final elapsed time includes the last file and the check for removed files. See the [folder benchmarks](docs/performance.md#folder-indexing).
+
+- **Groups work across the internet, and say so.** An invite link now works
+  from anywhere for seven days instead of ten minutes, survives a restart of
+  the computer that made it, and can be copied again or cancelled under
+  **Invites waiting to be used**. Pasting a link shows which group it is for,
+  who sent it and how long it still works. If the inviting computer is switched
+  off, the joining one says **Still trying to reach them**, keeps trying, and
+  joins by itself when it answers. The Groups page shows whether this computer
+  **works anywhere with internet**, how many other computers are online, when
+  it last caught up, and has **Check now**; **People** shows each computer as
+  online with a direct or relayed connection, or when it was last seen.
+  Computers keep one connection open to each other and reuse it, so relayed
+  connections can become direct and large shares no longer time out after
+  fifteen seconds. A computer's address is only accepted from that computer.
+  `SOVRA_GROUP_REACH=relay` checks a group on a network that blocks direct
+  connections. Links sent over the internet are about half as long and no
+  longer list this computer's home-network addresses. Joining without naming
+  the computer, or inviting without a name, now asks for the name instead of
+  failing with "Only an admin can do that" and using up the link. A new link
+  appears at the top of **Invite someone**, and an old error message clears
+  once the next action works. Messages between computers are compressed (older
+  versions are still understood), catching up moves in smaller rounds, and a
+  document already on its way is no longer sent again beside itself: on a
+  relay-only connection a 435 KB document now arrives in about ten seconds
+  instead of thirty to sixty. Requests from one computer are answered side by
+  side, so a small question no longer waits behind a large document. Two
+  computers share one connection whoever opened it, so a computer that was
+  closed or restarted without a clean shutdown is answered at once on its new
+  connection instead of after a wait of about thirty seconds.
+
+- The Files page shows the active folder first, explains which folder is holding
+  the queue, and reports the current path, indexing stage, elapsed time and
+  processed counts during long reads and saves. Automatic scans rotate among
+  folders that are due for a check.
+
+- **Removing a Knowledge folder finishes.** Confirming Remove on Knowledge →
+  Files tells you the folder is being removed, then drops that folder's saved
+  index and quotations. The original files stay where they are. A large folder,
+  such as a home directory, no longer sits there as if Remove did nothing.
+
+- **Explore connected knowledge.** Search folder passages, your saved statements,
+  and current artifacts together. Inspect typed relationships, category hierarchies,
+  dataset profiles, unit conversions and tolerances, time windows, persistent
+  components and loops, word forms in eight languages, and binary image masks.
+  The evidence map links shared measurements and identifier paths to their exact
+  source lines. Results retain their source wording. Saved folder quotations survive restarts and
+  are deleted when the folder grant is removed. Folder scans reuse prepared SQLite
+  statements. See [Knowledge](docs/knowledge.md#explore-your-sources) and
+  [Performance](docs/performance.md#connected-knowledge).
+
+
+- **Saved work leads the Artifacts page.** Search, folders, favorites, kind, and
+  sort share one row, and opening a piece shows its name and writing before the
+  buttons. The same filters, copy, save, edit, and delete actions stay available.
+
+- **Coloured code on the Artifacts page.** A saved program in a language Sovra
+  already knows, such as Rust, shows a keyword and quoted text in two different
+  colours on the card and when you open it. Those colours follow light and dark
+  mode. Letters, notes, lists, and tables stay ordinary writing.
+
+- **Local AIs with a 32K memory can chat again.** The size check before each
+  message counted every byte as a token, so Sovra's own instructions and 31
+  tool descriptions (about 41 KB, roughly 12K real tokens) were refused by
+  models such as `qwen2.5-coder:7b` with "This request cannot fit the selected
+  model's input budget", even for "hello!". Plain ASCII text now counts as half
+  a token per byte; every other byte still counts as a full token, the worst
+  case for rare scripts. A refused request now logs its measured size.
+
+- **Choose how long your AI thinks.** My AIs has a thinking level for the chat
+  AI: AI decides, No thinking, Think a little, Think, Think hard or Think deeply.
+  Sovra sends it in each service's own form: OpenRouter `reasoning.effort`,
+  Anthropic adaptive thinking with effort (a token budget on older Claude
+  models), and `reasoning_effort` for Ollama and compatible servers. Memory and
+  file-summary requests never get one.
+
+- **Set thinking from the chat box.** The message box has the same six choices,
+  and the one you pick is the saved chat thinking level, so My AIs shows it too.
+  The words you typed stay as you typed them. While Choose an AI by how hard the
+  question is is on, each difficulty keeps its own AI and thinking level, and the
+  chat box says so. Grok models receive only an effort that model accepts: nothing
+  for grok-3, grok-4, grok-4-fast-reasoning or a multi-agent Grok; `none` and
+  `high` for grok-4.3; `low` and `high` for grok-4.5; `low` and `xhigh` for
+  grok-4.6 and later; and only `low`, `medium` or `high` for any other Grok id.
+
+- **A different AI for simple, medium and complex questions.** Turn on Choose an
+  AI by how hard the question is, then pick an AI and thinking level for each
+  difficulty (or keep your chat AI). Every message is sorted first, and the
+  reply's model label says which difficulty answered and why. Writing "think
+  hard" or "quickly" chooses for you. Try a question shows where a question
+  would go without sending it. A difficulty whose AI is unavailable uses the
+  chat AI.
+
+- **Laya sorts messages on this computer.** Laya, Convai's Apache-2.0 decision
+  model, is compiled into the Sovra executable through the pure-Rust
+  `laya-candle` port (new `sovra-laya` crate); there is no server or Python.
+  Download Laya fetches its multilingual checkpoint once (about 680 MB, fixed
+  revision, every file SHA-256 checked) and Delete Laya removes it. It reads
+  100+ languages and takes about a quarter of a second per message. Quick rules
+  keep deciding sure cases and take over when Laya is missing, unsure or slower
+  than 1.5 seconds. The quick rules now match whole words, so "current" no
+  longer counts as "rent". The preview-only cards on My AIs are replaced by
+  these working controls.
+
+- **Roadmap is up to date with v0.8.0.** It now says the decision record shipped
+  in v0.8.0, links to the latest release instead of naming a version, and records
+  the owner's choice that the person running Sovra picks the base model for future
+  shared training.
+
+- **Command cards stay in their place in the chat.** A command Sovra ran (for
+  example checking your computer pool) used to appear at the very bottom of the
+  conversation, below the reply that described it and below any later questions.
+  Each card now sits in the turn that ran it, right after your message.
+
+- **Taking your time to approve a command no longer ends the chat.** While Sovra
+  waited for you to choose **Allow once** on a command card, the wait counted as
+  the AI going quiet, so a slow answer ended the turn with "The AI stopped
+  responding". Time spent waiting for your decision no longer counts.
+
+- **Dependency refresh and a security fix.** `url` 2.5.9 fixes RUSTSEC-2026-0592
+  (a crash on deeply nested `blob:` addresses). Also updates `serde-saphyr` 2.1.1,
+  `scraper` 0.29, `resvg` 0.49, `flate2` 1.1.11, `notify` 8.2.2 and the pinned
+  GitHub Actions (checkout v7.0.1, upload/download-artifact, setup-dotnet,
+  azure/login, rust-cache, install-action). Replaces Dependabot PRs #4, #5, #6, #8
+  and #12, which were failing against an older `main`.
+
+- **Sovra always says how it went.** Some models finished a run of tool steps
+  (for example, setting up a computer pool) without a word, leaving only command
+  cards. When a turn used tools and said nothing afterwards, Sovra now asks once
+  for a short summary of what happened and what you can do next, in the same reply.
+
+- Removing a plugin now opens an offline cleanup guide. You can copy it, review
+  connections or draft a guided cleanup chat before confirming removal. Publishers
+  can include teardown instructions for their services and other computers.
+  Sovra reports incomplete package-file cleanup and retries it on startup.
+
+- **Official plugins, installed with one click.** **Plugins** now opens with
+  **Made by Sovra**: plugins the Sovra team publishes, each with what it does and
+  what it needs. **Install** adds the plugin and turns it on in one step (or just
+  turns it on if it is already here). The card then lists **What you can do next**
+  (for Computer pool: set up the pool, add another computer, run a job, check on
+  it), each a button that starts it in chat, and says how the pool differs from
+  the Training page. The first
+  is **Computer pool** (`Sovra-AI/sovra-compute-pool`), which joins your Linux
+  computers into one pool for big jobs such as AI training. Only plugins on Sovra's
+  own list can take this path, and Sovra still asks before running anything.
+
+- **Formatted text in chat cards.** The Saved details card, quick-reply questions
+  and other cards a helper adds now show bold text, lists and links like the
+  reply above them, instead of raw `**` marks.
+
+- **Skill pills in chat.** Pick any skill to add its name and icon to your draft.
+  Press Send to use it. Messages sent with a skill show its pill in the conversation.
+
+- Team chats can be with Sovra, one helper, or a chosen group. A question can
+  ask one helper or several, and the same helper can answer two parts at the
+  same time. A stray word does not pull in an extra helper when someone else
+  is the stronger match. Ask everyone when you want the whole group. The lead
+  joins when several helpers speak, and stops when the round repeats, adds
+  little, or they are unsure. A later round stays with the helpers in that
+  chat. The helpers button, Chat with one helper, a chosen group, and Ask my
+  team each open a new chat, even when one with those helpers already exists,
+  and leave the conversation you were in alone.
+
+- **SovraHarness is a plugin.** Add `Sovra-AI/SovraHarness` from **Plugins → Add
+  from GitHub**, or install `sovra-harness` in Claude Code, for skills that help
+  add a feature, change a screen, fix a bug, finish a change, and make your own
+  plugin. A test checks that Sovra adds every skill.
+
+- **Searching is faster.** Typing in the Models, chat history, Artifacts and People
+  searches no longer copies every model description, conversation and document
+  for each keystroke, and the Models page builds its filter choices without
+  looking every model up again. Measured on 2,000 models, 120 chats and 300
+  documents, each search is 8 to 24 times faster and now takes well under a
+  millisecond. The Artifacts and People pages also stop copying their whole
+  library on every redraw. New: `cargo bench -p sovra-core --bench search` and
+  [Performance](docs/performance.md).
+- **Small windows on Mac and Windows keep room for the conversation.** At large
+  text sizes in a small window, the keyboard tips under the message box make way
+  so the conversation stays readable, and the tips never run past the edges of
+  the message box. The Models page scrolls as a whole when it is short, so the
+  first model's **Use** button is never hidden under the status bar.
+- **GitHub checks run every test again.** The same-room code tests need the
+  local network, which GitHub's macOS 15 machines block, so they failed there on
+  every run and stopped the remaining tests. They now run on a Linux machine
+  (`--profile nearby`) and the macOS run skips only them (`--profile macos-ci`).
+- **Plugins can bring tools that run their own code, in a sealed box.** A GitHub
+  repository with `sovra-plugin.json` and a `plugin.wasm` adds tools that helpers
+  call for exact answers. The code cannot see your files or programs, reaches
+  only the internet addresses its plugin lists (never this computer or your
+  local network), and stops when it runs too long or asks for too much memory.
+  **Turn on** first shows what the code can reach; nothing runs until you choose
+  **Allow and turn on**. An update that gives the code something new to reach
+  comes back switched off. SovraHarness is the first such plugin: add
+  `Sovra-AI/SovraHarness` to count days between dates, find weekdays, and add
+  days to a date. See [Plugins with code](docs/plugins.md#plugins-with-code).
+
+- **Plugin code can only be turned on by you.** Sovra itself, not just the
+  Plugins page, refuses to switch on a plugin with code unless you approved the
+  exact version you were shown, so an update that lands while you look is
+  never switched on unseen. Plugin code is also held to a cap on the tables it
+  declares, ignores system proxy settings, refuses more IPv6 and IPv4 forms
+  that lead to the local network, and stops reaching the internet once its
+  call has timed out.
+
+- **The steps under a reply name tools in plain words.** A plugin's tool shows
+  its own title, like "Count the days between two dates", and so does a
+  connected service's tool when the service gives one, instead of its machine
+  name.
+
+- **Chats with cards, rows, code or badges save again.** Replies that showed one
+  of these failed to save, so the conversation was lost on restart. They are
+  saved now, and conversations saved before still open.
+
+- **Plugin tools that use the internet answer sooner.** Their requests share one
+  connection setup instead of starting from scratch each time, and changing the
+  plugin list no longer rereads every switched-on plugin's code from disk.
+
+- **One roadmap.** Open work is listed in [docs/roadmap.md](docs/roadmap.md).
+  Guides describe the current checkout. A gap in a guide states today's limit
+  and points at that page, instead of keeping a second list or a delivery date.
+
+- **Plugin actions stay with their fields.** Add from GitHub and Load catalog
+  are only as wide as their labels, beside the address boxes, instead of
+  stretching across the page.
+
+- The download site can use the official release as soon as it is published.
+  All three installers, executables, and update feeds are uploaded and checked
+  together before the release becomes public.
+
+- CI allows a cold macOS test build to finish and can validate a specific
+  release tag using the current runner configuration.
+
+- Release builds start on version bumps or matching tags. Each release tag
+  identifies the commit used to build all three installers, even if more work
+  lands on `main` during packaging.
+
+- **A clearer Plugins page.** Your plugins are now cards with an **On** or
+  **Off** label and where each came from. **What's included**, updates and the
+  remove warning open inside that plugin's card instead of at the bottom of the
+  page. With no plugins yet, **Add the example plugin** adds the template so you
+  can see how plugins work. **From GitHub** and **From a catalog** sit side by
+  side on wide windows, and **Open the plugin template** helps you make your
+  own. Problems show as warnings, and the "plugin list is ready" message is gone.
+
+## [0.8.0] — 2026-11-19
+
+- **Plugin skills show a real example.** A skill's card on the **Skills** page
+  used to show its command name, like `/plugin-d58da42cb19b11c0-thank-you-note`.
+  Now it shows the everyday request its author wrote with `sovra-example` in
+  `SKILL.md` (for example *"Help me thank my neighbour for watering my
+  plants"*), and **Try the example** puts it in the chat. A skill without one
+  says *Use it in chat* with its name. The plugin template has an example. This
+  also works for skill folders you import.
+
+- **A template for making your own plugin.** The new open-source (MIT)
+  [plugin template](https://github.com/Sovra-AI/sovra-plugin-template) is a
+  working plugin with one example skill. Choose **Use this template**, change
+  the words, and paste your copy's address into **Add from GitHub**. Its
+  **Check plugin** workflow runs Sovra's own GitHub import rules on every push
+  and fails if anything would be left out. Run the same check locally with
+  `cargo run -p sovra-skills --example check_repository -- FOLDER OWNER/REPO`.
+  The template's source is kept in `examples/plugin-template` and tested.
+
+- **Remove a plugin you no longer want.** Each installed plugin on the
+  **Plugins** page has **Remove**; press it, read what it does, and press
+  **Click again to remove**. Its skills leave Sovra straight away, even if it
+  was switched on, and its stored copy is deleted from this computer.
+  Connections you set up from it stay in **Connections**. You can add it again
+  later. Sovra also now deletes the stored copy of an older version after an
+  update, so updates no longer pile up old files.
+
+- **Add plugins straight from GitHub.** On the new **Plugins** page in the menu, paste a
+  repository address (`https://github.com/owner/repo` or `owner/repo`) and
+  choose **Add from GitHub**. Sovra adds every `SKILL.md` skill in the
+  repository, and suggests the web (HTTPS) connections listed in `.mcp.json`
+  or `.claude-plugin/plugin.json`. It is added switched off and fixed to the
+  commit it was read at. **Check for update** lists the skills and connections a
+  newer commit adds, changes or removes, and nothing changes until you choose
+  **Update**. Nothing from the repository is run: scripts, tool grants and
+  servers that start a program are left out. A skill that can't be used (too
+  large, or its name doesn't match its folder) is named and skipped, and the
+  rest are still added. Public repositories only, up to 32 skills each.
+  Each skill keeps the text files in its folder (reference documents,
+  templates, scripts as text), which a helper can read while the plugin is on.
+  **What's included** shows how many each skill has. Pictures, very large
+  files and anything over the limits are left out and counted in the message.
+  Files download six at a time, so a large collection such as
+  `anthropics/skills` (18 skills, about 240 files) is added in a second or two.
+  Adding a repository that is already there is refused before anything is
+  downloaded.
+
+- **Plugins have their own page.** A plugin brings skills and suggested
+  connections, so it is no longer a panel inside Skills. **Plugins** sits under
+  Skills in the menu, has its own stop on the guided tour, and `/plugins` opens
+  it. Skills from plugins still show on the Skills page under **From plugins**.
+
+- **My AI preview choices are the same height.** Use my chat model, Preview
+  effort by task, and Preview automatic choice share one height when they sit
+  in a row.
+
+- **Code on an artifact card stays readable.** A web page, picture, diagram, or
+  other code is shown as a few short source lines inside the card. A packed
+  page is split before each tag, so it is not one cut-off line. The card does
+  not run the page; Open still shows it in the browser.
+
+- **WhatsApp link instructions stay on the card.** The steps for scanning the
+  code wrap inside the link window, above the code and beside Cancel.
+
+- **Simpler My AIs:** shows the saved chat AI with Chat and Change AI, or the
+  next setup step. The three preview choices share one height. Effort controls
+  and decision-engine settings are gone. Internal task classification now runs entirely in the Sovra binary;
+  removed the Laya/OpenJev HTTP client and its per-prompt service call. Navigation
+  releases the previous page's keyboard focus so the new actions remain reachable.
+
+- Update the file reader to xberg 1.4.0 and pin Velopack's upstream
+  1.3.39-g8d2844f prerelease to remove their vulnerable ZIP dependencies. The
+  installer startup hook is unchanged; in-app updating remains off. Remove the
+  now-unused ZIP and spreadsheet security exceptions.
+
+- **Downloadable plugins:** Skills now browses paged HTTPS catalogs, including
+  GitHub Pages, downloads checksum-verified packages, and saves offline on/off
+  choices. Plugins can bundle skills and suggested service connections. A
+  versioned publisher contract and static catalog builder support large catalogs;
+  updates preserve publisher identity and reject changed or older versions.
+  Plugin authors get a versioned JSON Schema, explicit extension rules, and a
+  read-only catalog check with source-file errors before publishing.
+  CI also validates the published schema against JSON Schema Draft 2020-12.
+
+- The skills shortcut is shown as a book icon in a pill wherever the app used
+  to draw a forward slash: the new-chat reminder, the line under the message
+  box, the Skills page, the guided tour, each row in the skills menu, the note
+  when a skill name is not recognised, and the skill editor. Typing `/` still
+  opens that menu.
+
+- **Skills examples stay inside the card.** A long example on the Skills page
+  wraps inside its card, above Try in chat, Open now, and Try the example,
+  including “Find answers in your folders”. A web address in an example keeps
+  its slashes. The card's name still includes the full example.
+
+- **"Don't search the web" is respected.** Saying "do not search the web",
+  "don't google it" or "no need to search online" was read as a request to
+  search, so Sovra sent the whole sentence to the web search helper as a
+  search and answered from the results instead of from the chat (seen live
+  when asked to quote an earlier message). Refusals now let the AI answer from
+  the conversation; "search the web for…" still always searches.
+- Earlier messages of a chat are now placed after Sovra's instructions and
+  directly before the new message, in the order a model expects. They used to
+  come before the instructions, which a model could read as the start of a
+  new, empty conversation. The note that introduces them now tells the AI it
+  can see them, and that any earlier reply claiming otherwise was wrong: a
+  model shown the history still answered "I don't have access to the history
+  of your previous messages", then repeated that on every later turn.
+
+- **Chats running side by side no longer time out while they are working.**
+  The model connection's timeout used to cap the whole reply, so an answer that
+  searched the web several times, or that shared the AI with other chats running
+  at the same time, was stopped with "The model response timed out" just before
+  it answered (seen live: eight finished web searches, then a timeout at 60 s).
+  The timeout now counts only silence. Each piece of text, reasoning or helper
+  step restarts it, so a busy reply can run as long as it keeps making progress,
+  and a model that stops sending is still stopped. The same rule covers deep
+  research, team replies and replies about attached files.
+- **Deep research shows its progress while it writes.** A long write-up used to
+  say nothing until it ended, so deep research was stopped part-way ("Deep
+  research timed out") with three of its four goals already done, and the
+  next answer started over without that research. The board now shows
+  "Writing … · 350 words so far" every two seconds while a helper writes,
+  which also tells the chat the research is still working.
+
+- Expanded the decision-record guides with chat entry, account switching,
+  fresh acceptance after edits, and help when acceptance is unavailable.
+
+- **Privacy check: does a model repeat your text?** Sending a model never
+  sends your text file, but a small model can learn its text by heart and write
+  it back out. Every model trained here is now checked when it is made: given
+  32 beginnings from the text it learned, how much of what you really wrote
+  does it write back? **Your models** says so in plain words, the description
+  that goes with every backup says so, and a model that repeats your text is no
+  longer sent to your bucket or Ollama by itself; it waits for you to press the
+  button. A short note, the easiest to learn by heart, gets about a dozen
+  closely spaced beginnings rather than one or two, and the check runs on the
+  training engine's threads (under 0.4 s for a Large model). Measured: on the
+  recommended settings models repeated nothing; with the guards turned off
+  they repeated all of it.
+
+- **Fixed: the Training page and guides said a finished model never carries
+  your text.** They now explain that the text file never leaves but the model
+  can repeat parts of it.
+
+- **Enter in the password box signs you in.** On the sign-in page, Enter in the
+  password field does the same thing as the sign-in button, including when you
+  are creating an account. Enter in the email field does not submit. A second
+  Enter while sign-in is already in progress does nothing.
+
+- **WhatsApp reading is spelled out.** While Sovra is running and a linked
+  WhatsApp Web session is online, new message text arrives. A chat backfill
+  keeps people and chats and does not store old message text. A helper sees
+  only a short local list, not the phone's history. Groups are not answered
+  automatically. Status updates, broadcast lists, and newsletters are not stored.
+
+- **Keep company decisions and their reasons.** Artifacts → Decisions saves the
+  question, decision, company-written criteria, quoted passages, review date and
+  conditions that would end it. Chat replies offer **Record a decision**. A
+  different signed-in account must explicitly accept the saved version; writers
+  and unresolved company-written hard stops cannot approve it. Edits retain
+  earlier versions and require fresh acceptance. Review dates and confirmed
+  endings remove current-position status. Records stay on this computer, survive
+  restart and can be copied with their history.
+  The sign-in page now offers **Create another account**, so a second person can
+  join the review using the native controls.
+  A hard-stop check applies only to the exact wording reviewed, including when
+  someone saves immediately after changing that wording.
+
+- Release-workflow tests locate the invoked workspace instead of a compiled-in
+  checkout path, keeping the full CI gate usable with shared build caches.
+- The distributed-training check verifies that the saved model has the best
+  measured check score, which can come before the final round of a completed run.
+
+- **Saved chat is easier to find again.** A question can bring back another
+  statement from the same conversation when that statement shares a
+  distinctive word, and up to eight matching statements can be included when
+  they fit.
+- **Chat choices exclude batch-only models.** Models ending in `:batch` remain
+  browsable, but cannot be recommended or used for live chat, file reading or
+  summaries. A previously saved batch choice explains how to pick a chat model
+  before sending a request, instead of failing at the provider's chat endpoint.
+
+- **Connections shows a count.** The sidebar mark is the number of links that
+  are on. The Connections page still lists each kind and its own status.
+
+- **Discover skills in every new chat.** An animated `/help` reminder now appears
+  beside the message box, including before an AI is connected. It stops once you
+  start a draft and returns for each new chat. Reduced motion keeps the complete
+  hint still, and the explanation follows your interface language.
+
+## [0.7.0] — 2026-11-15
+
+- **Microsoft 365 connection.** A four-step Connections guide helps each person
+  register their own Microsoft connection, copy the desktop return address and
+  validate their public IDs before browser sign-in with PKCE. Work/school and
+  personal account instructions, an administrator help request, Edit setup and
+  confirmed Forget setup are included. Saved access and service switches survive
+  restart. Helpers can read
+  Outlook, OneDrive, contacts, To Do and OneNote, prepare email drafts, add
+  appointments without guests, and add to-dos. Optional SharePoint, Teams and
+  Planner access asks for additional permissions when needed. Office files use
+  the existing bounded document readers in the same binary. Google and Microsoft
+  share the native callback code. Installed binaries use the same guided setup;
+  no shared Sovra Microsoft registration or release variables are required.
+  Setup and troubleshooting follow Microsoft's documentation. Live sign-in
+  against a real personal/work registration remains an external verification step.
+
+- **Save the wording you read from a folder.** On Your folders, **Save this
+  answer** keeps the file, the lines, the wording, and the day that version was
+  read. That day is the UTC day the version was read, not a date inside the
+  file and not the file's modified time. A later edit of the file does not replace the
+  saved wording. A new search shows the updated text. File history still only
+  inspects retained observations and is not a copy of the original file.
+
+- **Run your trained models in Ollama.** Press **Add to Ollama** on a Small,
+  Medium or Large model, or turn on **Add finished models to Ollama**, and the
+  model is ready for `ollama run`. Sovra writes it as a GGUF file (llama.cpp's
+  `gpt2` kind with one token for each byte), starts Ollama if needed, checks
+  the version (0.40.15 or newer), and asks Ollama to write one byte before
+  saying it is done. Measured: Ollama writes byte for byte what Sovra writes
+  from the same beginning.
+
+- **Check a bucket or an Ollama from the command line.** The
+  `bucket_selftest` and `ollama_selftest` examples send real uploads and a real
+  model with Sovra's own senders; see
+  [Training: Checking a bucket or an Ollama](docs/training.md#checking-a-bucket-or-an-ollama).
+
+- **Back up finished models to your own storage bucket.** Save any
+  S3-compatible bucket (Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, MinIO
+  and others) on the Training page and turn on **Back up finished models**, or
+  press **Back up now**. Each backup is the model file, its GGUF form and a
+  short description. The secret key stays in the keychain. Uploads are signed
+  by Sovra itself, so no storage SDK is added and Sovra stays one executable.
+  Your text file never leaves, but a model can repeat parts of it; see the
+  privacy check below.
+
+- **The best version is the one you keep.** A run now keeps a copy of the
+  model as it was at its best check and hands that back when it ends. Saved
+  runs move to format version 4; runs saved by 0.6.0 still open.
+
+- **Steadier writing.** Try it and the live sample never pick a letter less
+  than a twentieth as likely as the model's first choice (min-p sampling), so
+  small models write fewer stray characters.
+
+- **Local model setup is clearer.** The getting-started, model, configuration
+  and network guides now explain automatic Ollama startup, manual startup for
+  other programs, connection wait settings, and memory and input-budget limits.
+  The local-server guide links the official APIs for all sixteen alternatives
+  and uses the current Connections controls.
+
+## [0.6.0] — 2026-11-14
+
+- **Training uses your graphics card when it helps.** Sovra now opens the
+  computer's graphics card itself, checks that it gives the same answers as
+  the processor, and trains Small, Medium and Large models on it when it is
+  at least one and a half times faster. Nothing is installed or switched on.
+  **This computer** shows **Graphics card** as the training engine and names
+  the card. If the card fails during a run, for example because another
+  program filled its memory, the run carries on with the processor. Measured
+  on one desktop (Ryzen 7 3700X, RTX 2080 Ti): 5 to 9 times the processor's
+  speed.
+
+- **Trained models are much better for the same work.** Each round now reads
+  short stretches from all over your text instead of one piece of it, and
+  takes one learning step instead of two. On a 280 kB text, the same amount
+  of work took a Medium model's check loss from 2.41 to 1.41, the same as a
+  textbook trainer reaches. Plain local steps are now recommended, the
+  step-size schedule is applied once instead of twice, and a short text is
+  read at most 120 times so it is not simply memorised. **Balanced**
+  and **Thorough** now give Medium and Large enough reading to get past the
+  point where they are no better than the Starter table, so they take longer
+  on a processor: Balanced measured about 1, 7 and 30 minutes for
+  Small, Medium and Large on an eight-core desktop that was also doing other work,
+  and about 10 seconds, 70 seconds and seven minutes on that
+  desktop's graphics card.
+
+- **Measure training yourself.** `cargo run --release -p sovra-train
+  --features gpu --example training_benchmark` runs real training runs and
+  reports speed and loss for each starting point, on the graphics card or the
+  processor. See [Training: Measuring it](docs/training.md#measuring-it).
+
+
+- **Connections shows every link that is on.** The sidebar mark names each
+  linked kind: WhatsApp, Telegram, Google, GitHub, an online AI, an AI on
+  this computer, a compatible service, and MCP servers. The Connections page
+  lists every kind with its own status, and WhatsApp connect and unlink stay
+  on the WhatsApp card.
+- **Local AI starts when you need it.** Sovra starts an installed Ollama server
+  for a selected local connection, connection tests, refreshes and downloads.
+  Startup is bounded, concurrent requests share one process, existing services
+  are reused, and only Sovra-owned processes stop with the app. Missing installs
+  and startup failures give actionable errors. Local chat turns allow at least
+  ten minutes for cold model loading instead of expiring after one minute.
+- **More local AI setup choices.** Named presets cover LM Studio, llama.cpp,
+  llama-cpp-python, LocalAI, Jan, GPT4All, vLLM, SGLang, text-generation-webui,
+  KoboldCpp, MLX LM, MLC LLM, Xinference, Docker Model Runner, Lemonade and
+  Hugging Face TGI, plus any other OpenAI-compatible
+  server. Presets share discovery and chat transport, allow editable addresses
+  and optional authentication, and use a ten-minute initial wait setting.
+  GPT4All uses complete replies and its supported token-limit field; current
+  llama.cpp defaults to port 9931.
+
+- **Train your own small AI with your group.** The Training page is rebuilt
+  around one path: choose what it should learn, a starting point and how
+  thorough to be, then press **Start training**. A sample, a model size suited
+  to this computer and the **Balanced** preset are already chosen. With
+  **Train with my group** on, computers in your group that turned on **Help the
+  group train** join in by themselves, and a slow or missing computer never
+  holds the run up. This replaces **Start with my group** and **Help this
+  computer**.
+
+- **Everyone in the group gets the finished model.** When a run started with
+  the group finishes or is stopped, every member's computer fetches the model
+  file, checks its size and fingerprint, and adds it to **Your models**.
+  Computers that were off get it when they are back. The owner sees **On N of
+  M computers in your group**, and **Share with my group** offers a model
+  trained without the group. Received models are never run as programs and
+  nothing is removed to make room.
+
+- **Choose a starting point.** Four built-in models: **Starter** (a table of
+  letter pairs, 65,536 values) and **Small**, **Medium** and **Large**
+  byte-level transformers (137,216, 875,520 and 2,817,280 values). Any model
+  in **Your models** can be trained further. Large trains on one computer
+  only and is given to the group with **Share with my group**; the group
+  helps train the other three. Pretrained models cannot be
+  imported, and these models do not replace your chat AI.
+
+- **Watch it learn.** A live chart of the loss and a check loss measured on
+  text kept back from training, plain-word readings of each number, speed,
+  time left, helpers joined, and a sample of what the model writes right now.
+
+- **This computer card.** Training shows the operating system, processor,
+  cores, total and free memory, the training engine in use, and which model
+  sizes this computer is comfortable with. The facts are read locally and are
+  not sent anywhere.
+
+- **Presets and Advanced settings.** **Quick try**, **Balanced** and
+  **Thorough** set everything. **Advanced** exposes rounds, text per packet,
+  windows, steps, both step sizes, optimizer, weight decay, step limit,
+  schedule, warm-up, check share and frequency, sample variety and length,
+  seed, stopping when stalled, processor threads and the helper lag and
+  time limits, each with a bounded range and **Reset to recommended**. It
+  also has **Help now** for helping one named computer by hand.
+
+- **Your models and Try it.** Finished and stopped runs are saved as models.
+  **Try it** continues a beginning you type. **Finish now and keep the model**
+  ends a run early and keeps the model so far, and starting a new run saves
+  an unfinished one first.
+
+- **Train from a text file.** **Use a text file** takes a plain UTF-8 `.txt`
+  or `.md` file. Text can now be up to 4 MiB, up from 64 KB.
+
+- **Help the group train is now a lasting choice.** The Groups switch means
+  "this computer may help a run a group member started with the group". It is
+  off until you turn it on and is remembered across restarts. It no longer
+  controls whether your own run is shared: only starting a run with
+  **Train with my group** does that, for that run, and that grant is never
+  saved. **Stop helping** holds until Sovra restarts or the switch is turned
+  off and on again. Membership is checked on both computers for every
+  training message; forged, replayed, late and mismatched updates are refused
+  and leave the saved run unchanged.
+
+- **Faster training and compact saved runs.** Training runs continuously in
+  short slices that give way to chat, instead of one round per tick. Saved
+  runs use a compact binary form, are written every few seconds to a minute
+  and always on pause, stop, finish and quit. The engine uses Burn's pure-Rust
+  processor backend with its vector and thread support, chosen explicitly.
+  Runs saved by 0.5.0 still open. Released builds train on the processor
+  only; the optional `gpu` build feature only lists graphics cards.
+
+- **Works alongside 0.5.0, with limits.** A computer on 0.5.0 can still help a
+  Starter run on its recommended settings. It cannot help other runs or
+  receive finished models, and it is asked again only every ten minutes.
+
+- **Training guide rewritten.** The README leads with training, and the
+  Training guide covers the first run, group training and delivery, each
+  number on the page, starting points, presets, every Advanced setting,
+  exactly what text and model data travels to whom, where files live, and the
+  limits. The swarm reference documents the model shapes, file formats, group
+  messages and tests.
 
 ## [0.5.0] — 2026-11-13
 

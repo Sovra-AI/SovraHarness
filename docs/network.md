@@ -14,35 +14,42 @@ additional destinations; it is not a network allowlist.
 | Connection | When it is used | Data and controls |
 | --- | --- | --- |
 | OpenRouter (`openrouter.ai`) | Catalog refresh for the default connection; inference after selecting its model | Catalog metadata and, for inference, model inputs. Remove the connection to stop its catalog refresh; choose another model to stop using its inference. |
-| Ollama (`localhost:11434` by default) | Catalog discovery, inference, optional embeddings, explicit model pulls | Content goes to the configured server. A model pull asks that server to download a model; its downloads may use the Internet. |
+| Ollama (`localhost:11434` by default) | Catalog discovery, inference, optional embeddings, explicit model pulls, and **Add to Ollama** on the Training page | Content goes to the configured server. A model pull asks that server to download a model; its downloads may use the Internet. **Add to Ollama** sends a finished model as a GGUF file to the Ollama on this computer only, then asks it to write one byte to check the model runs. |
+| Your storage bucket (the address you give on the Training page) | **Back up now**, or a finished run with **Back up finished models** on | One signed upload per file: a finished model trained here, its GGUF form and a short description. Nothing else is sent and nothing is read back. The address must be `https://` unless it is on this computer. Off until you save a bucket. See [Training](training.md#back-up-to-your-own-storage-bucket). |
 | OpenAI-compatible and Anthropic endpoints | When configured and used | Model inputs go to the configured URL. Check the destination before saving a connection. |
 | Gemini | Agent fallback when `GEMINI_API_KEY` or `GOOGLE_API_KEY` is configured | Model inputs. Remove unused environment credentials. |
-| Laya (`127.0.0.1:8011`) or OpenJev (OpenRouter decisions endpoint) | Routing evaluation or simulation | Routing prompt. The default Laya address is local. Select **Embedded Rust Heuristic** to avoid the decision request; routing settings reset at restart. |
 | MWMBL, English Wikipedia, optional SearXNG | Helper web search; scheduled research jobs | Search queries. Ordinary helper web search starts enabled; turn it off in helper settings. Review or remove scheduled research separately. |
 | Public web pages | Reading search results | Requests to the selected URLs. The web reader checks addresses and refuses private/loopback destinations. |
 | Google OAuth and APIs | Sign-in and connected Google tools | Consent, drafts, events, tasks, and requested files. Disconnect or disable individual services. |
 | GitHub OAuth and REST | Device sign-in, token validation, and GitHub tools | Account/repository operations. Disconnect in Sovra; revoke the token on GitHub to remove server-side access. |
 | WhatsApp Web and Telegram Bot API | While linked, including incoming messages and approved sends | Messaging content and account/session information. Unlink to stop the connection. |
-| Group peers, discovery, and encrypted relays | Group transport startup and synchronization | Peer metadata and encrypted group traffic. `SOVRA_GROUP_REACH=local` removes Internet discovery and relays, but still permits direct peer traffic. |
-| Group training peers | After **Start with my group** and another member's **Help this computer** | Chosen training text batches, model parameters and updates over the group connection. **Stop sharing**, **Stop helping** and the Groups training permission revoke access. Sharing and helping start off each launch. See [Training](training.md#what-is-shared). |
-| Phone-control peers, discovery, and encrypted relays | While phone access is enabled | Remote-control traffic. Access starts off each launch. `SOVRA_REMOTE_REACH=local` limits reach; it does not enable access. The desktop stays connected to every one of n0's public relays, so a phone gets in through whichever its network allows; `SOVRA_REMOTE_RELAY` replaces them with relays you run. |
+| Group peers, discovery, and encrypted relays | Group transport startup and synchronization. One connection stays open to each online group computer, with a small keep-alive every few seconds | Peer metadata and encrypted group traffic. The relay and the lookup service see this computer's public key and network addresses, not group content. `SOVRA_GROUP_REACH=local` removes Internet discovery and relays, but still permits direct peer traffic. |
+| Group training: helping | While a run started with **Train with my group** is running, with group computers that have **Help the group train** on or were chosen by hand | To helpers: pieces of the chosen text (up to 4,096 bytes each), the current model values and the settings for that piece. Back to the owner: an update made of numbers. Uses the group connection; no other destination. **Pause**, **Carry on without my group**, **Stop helping** and turning the Groups switch off stop it. The owner's grant is never saved, so nothing is shared after a restart until a new run is started with the group. See [Training](training.md#privacy-and-consent). |
+| Group training: model delivery | After a shared run finishes or **Share with my group**; every member's computer also asks the others for new models at start, when **Training** opens, and about every 30 seconds for computers seen recently | Finished model files (at most 16 MiB, in parts of up to 2 MiB) and their descriptions, to current group members only. Each computer fetches the file itself and checks it before keeping it. Leaving the group stops it. Training downloads nothing from the Internet. |
+| Phone-control peers, discovery, and encrypted relays | While phone access is enabled | Remote-control traffic. Access starts off each launch. `SOVRA_REMOTE_REACH=local` limits reach; it does not enable access. |
+| Hugging Face (`huggingface.co` and its download servers) | Only after **Download Laya** on My AIs | A one-time download of about 680 MB of Laya's files from a fixed revision of `convaiinnovations/laya`. Every file is checked against its SHA-256 before use. No messages or account details are sent. **Delete Laya** removes the files; after that, sorting uses the quick rules. |
 | Remote MCP servers | Reconnecting configured services and calling enabled tools | Tool arguments and configured credentials. Disable or remove the service. Local MCP programs have their own network access. |
 | jsDelivr | Opening a Mermaid artifact in the browser | The browser downloads the Mermaid script. Review generated web content for its own external resources. |
 
 Implementation: [composition root](../crates/sovra-app/src/main.rs),
 [provider adapters](../crates/sovra-providers/src),
 [search sources](../crates/sovra-adk/src/web_search/sources.rs),
-[decision client](../crates/sovra-adk/src/decision_client.rs),
 [group transport](../crates/sovra-mesh/src), and
 [browser previews](../crates/sovra-core/src/artifacts.rs).
 
+Sorting messages by difficulty runs inside the Sovra executable and sends no routing
+requests to a separate service. Laya, the optional sorting AI, also runs inside the
+executable, on this computer's processor; only its files are downloaded, once.
+
 ## Configure local operation
 
-1. Install and start a local model server with the models you need already available.
+1. Install a local model server with the models you need already available.
+   Sovra starts installed Ollama on the selected loopback address when needed;
+   start other programs separately. See [local model setup](local-models.md).
 2. Choose its local connection in Models and remove unused remote connections,
    including the default OpenRouter connection if you do not want catalog requests.
 3. Disable helper web search and remove scheduled research tasks.
-4. Choose the embedded router if you do not want decision-server requests.
+4. Leave Laya downloaded or use the quick rules; neither sends your messages anywhere.
 5. Leave unused cloud credentials and `SOVRA_SEARXNG_URL` unset.
 6. Disconnect messaging, Google, GitHub, and remote MCP services. Review local
    MCP programs and terminal commands separately; they are not network sandboxes.
@@ -53,4 +60,5 @@ Implementation: [composition root](../crates/sovra-app/src/main.rs),
 These settings control known integration paths. They do not provide a global
 "offline mode" or prevent arbitrary commands or web content from networking.
 Verify traffic in your deployment environment before relying on isolation.
-The app has installer hooks but no in-app update-check flow.
+The app has installer hooks but no in-app update-check flow. See the
+[roadmap](roadmap.md).

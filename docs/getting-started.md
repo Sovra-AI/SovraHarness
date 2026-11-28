@@ -12,9 +12,14 @@ the build prerequisites and run `cargo xtask dev`. Installed builds can be
 launched normally. The interface starts in English; the sign-in screen and Settings include a language
 picker and **Text size** from 75–200%.
 
-On a fresh workspace, create a local account with your name. Email and password
-are optional and must be supplied together. A name-only account can be reopened
-using its named sign-in button on this computer.
+On a fresh workspace, create a local account with your name, or choose
+**Continue as guest** and use Sovra without a name, email, or password. Email
+and password are optional and must be supplied together. Press Enter in the
+password box to sign in or finish creating the account. A name-only account can
+be reopened using its named sign-in button on this computer. A guest visit is
+remembered on the next launch until you sign out. Creating an account or
+signing in replaces that visit. A guest is not a second person for accepting or
+ending a company decision.
 Later launches restore the session or ask you to sign in. Google sign-in needs a
 configured desktop OAuth client; see [Google](google.md). Local accounts do not
 establish separate encrypted data stores or company SSO. The current sign-in
@@ -50,33 +55,52 @@ in Settings, replays it.
 4. Open **Skills** to find capabilities in plain words and try an example.
 
 The [Models guide](models.md) explains keys, discovery, costs and capabilities.
-For local models, start the model server separately; Sovra does not install or
-launch it for you. A local chat model alone does not disable web search, remote
+Install Ollama once; Sovra starts its local server when you test, refresh,
+download or use a model. Other local programs need their server started
+separately. See [local model setup](local-models.md) for presets and troubleshooting.
+A local chat model alone does not disable web search, remote
 tools or group networking; see [network destinations](network.md#network-destinations).
 
-## Try training on your computer
+## Keep a company decision
 
-Open **Training**, keep **Try the garden sample** selected, and choose
-**Start training**. This runs a tiny practice model inside Sovra without a chat
-provider or API key. Wait for saved progress to appear; **Pause** and
-**Resume saved training** let you continue later.
+Open **Artifacts → Decisions → New decision**, or choose **Record a decision**
+under a completed chat reply. Add the question, your company's criteria, quoted
+evidence, a review date and what would end the decision, then save the draft.
 
-To let computers in your group contribute, follow [Training together](training.md).
-The preview trains a tiny next-byte model; pretrained SLM fine-tuning is still
-being built, and training does not change the AI answering your chats.
+A second person signs in with a different local account to review and accept
+it. Continuing as a guest does not count. Use **Sign out**, then **Create another account** if that person is new here.
+The record becomes the company position only after **Confirm acceptance**.
+Edits retain earlier versions and need fresh acceptance. See
+[Decision records](decisions.md) for hard stops, review dates and the limits of
+local-account approval.
+
+## Train your own small AI
+
+Open **Training** and press **Start training**. The sample text, a model size
+suited to this computer and the **Balanced** preset are already chosen, and no
+chat provider or API key is needed. A chart and a sample of the model's own
+writing show it learning. When it finishes, find it under **Your models** and
+press **Try it**.
+
+If you are in a group, **Train with my group** lets group computers that turned
+on **Help the group train** join in, and gives everyone in the group the
+finished model. The [Training guide](training.md) covers your own text, the
+group steps, what is shared, and the limits. These are small models that write
+in the style you taught them; they do not change the AI answering your chats.
 
 ## Find the right feature
 
 | I want to… | Start here |
 | --- | --- |
-| Inspect routing and effort choices | [My AI's and routing](models.md#my-ais-and-routing) |
+| See or change your chat AI | [My AIs](models.md#my-ais) |
 | Attach a document, picture or recording | [Files in chat](files.md) |
 | Read or search a folder | [Skills and file knowledge](skills-and-file-knowledge.md) |
 | See what Sovra remembers and where it came from | [Reviewing knowledge](knowledge.md) |
 | Ask several helpers together or keep a reply | [Teams and artifacts](teams-and-artifacts.md) |
+| Keep a decision, its evidence and acceptance | [Decision records](decisions.md) |
 | Run something later | [Schedules](schedules.md) |
 | Share a detail with family or colleagues | [Groups](groups.md) |
-| Train a small practice model together | [Training](training.md) |
+| Train your own small AI, alone or with my group | [Training](training.md) |
 | Connect WhatsApp or Telegram | [Messaging](communications.md) |
 | Use Google services | [Google](google.md) |
 | Add tools from another service | [MCP servers](connected-services.md) |

@@ -1,7 +1,7 @@
 //! The main window's root view: title bar (when the app draws one), Login / 3-column Main Chat workspace, and status bar.
 
 use gpui_kit::component::{
-    ActiveTheme as _, TitleBar, h_flex,
+    ActiveTheme as _, Selectable as _, TitleBar, h_flex,
     input::{InputEvent, InputState, TextareaState},
     v_flex,
 };
@@ -12,8 +12,8 @@ use gpui_kit::{
 };
 use sovra_core::models::ChromeKey;
 use sovra_core::{
-    ChatHistoryFilter, Command, DecisionBackend, ModelTier, NavTab, RuntimeStatus, ScheduleCommand,
-    ScheduleStatus, ScreenRoute, SelectionMode, TimelineRange, WorkspaceState,
+    ChatHistoryFilter, Command, NavTab, RuntimeStatus, ScheduleCommand, ScheduleStatus,
+    ScreenRoute, TimelineRange, WorkspaceState,
 };
 
 use crate::RuntimeClient;
@@ -40,11 +40,18 @@ pub struct Shell {
     history_compact: bool,
     history_overlay_open: bool,
     inspector_docked: bool,
+    /// The window is short for its text size: the composer leaves out its tips.
+    pub(crate) short_window: bool,
     code_panel_open: bool,
     pub(crate) composer_input: Entity<TextareaState>,
+    /// Once a draft has been started, don't restart its introductory animation.
+    pub(crate) started_chat_drafts: std::collections::HashSet<String>,
     pub(crate) skills: sovra_core::skills::SkillCatalog,
     pub(crate) skill_menu: crate::skill_menu::MenuState,
     pub(crate) skill_library: crate::skill_library::SkillLibrary,
+    pub(crate) plugins: crate::plugin_browser::PluginBrowser,
+    pub(crate) knowledge_map: crate::knowledge_map::MapView,
+    pub(crate) explorer: crate::knowledge_explorer::ExplorerView,
     pub(crate) file_index: crate::file_index_view::FileIndexView,
     pub(crate) memory_view: Entity<crate::memory_view::MemoryView>,
     search_input: Entity<InputState>,
@@ -60,12 +67,14 @@ pub struct Shell {
     schedule_scroll: gpui_kit::ScrollHandle,
     schedule_timeline_range: TimelineRange,
     login_name_input: Entity<InputState>,
+    login_create_account: bool,
     login_email_input: Entity<InputState>,
     login_password_input: Entity<InputState>,
-    sim_route_input: Entity<InputState>,
-    pub(crate) my_ais_advanced_open: bool,
+    /// Enter in the password box uses the same sign-in as the button.
+    _login_password_events: Subscription,
     pub(crate) knowledge_times_open: bool,
-    pub(crate) knowledge_section: crate::knowledge_view::KnowledgeSection,
+    pub(crate) knowledge_open: std::collections::BTreeSet<crate::knowledge_view::KnowledgeSection>,
+    pub(crate) knowledge_vocabulary_open: bool,
     pub(crate) knowledge_scroll: gpui_kit::ScrollHandle,
     pub(crate) people_message_input: Entity<InputState>,
     pub(crate) people_email_input: Entity<InputState>,
@@ -79,13 +88,17 @@ pub struct Shell {
     /// Exact text of Message on `WhatsApp`, until that review appears in chat.
     pub(crate) people_open_review: Option<String>,
     models: Entity<crate::ModelsView>,
+    ai_tiers: Entity<crate::ai_tiers_view::AiTiersView>,
     team_view: Entity<crate::team_view::TeamView>,
     training_view: Entity<crate::training_view::TrainingView>,
     code_view: Entity<crate::code_view::CodeView>,
     artifacts_view: Entity<crate::artifacts_view::ArtifactsView>,
+    decisions_view: Entity<crate::decisions_view::DecisionsView>,
+    decisions_open: bool,
     /// The Google card on the Connections tab.
     google_card: Entity<crate::google_card::GoogleCard>,
     github_card: Entity<crate::github_card::GitHubCard>,
+    microsoft_card: Entity<crate::microsoft_card::MicrosoftCard>,
     _github_try_asking: Subscription,
     /// The conversation, rendered as a cached view: composer cursor blinks, sidebar
     /// and timer updates reuse its last frame instead of laying out every message.
@@ -147,7 +160,12 @@ impl Shell {
                     shift: false,
                 } => shell.submit_composer(window, cx),
                 InputEvent::Change => {
-                    shell.skill_menu = crate::skill_menu::MenuState::default();
+                    if !shell.composer_input.read(cx).value().is_empty() {
+                        shell
+                            .started_chat_drafts
+                            .insert(shell.state.session_id.clone());
+                    }
+                    shell.composer_changed(window, cx);
                     cx.notify();
                 }
                 InputEvent::Focus | InputEvent::Blur => {
@@ -160,6 +178,8 @@ impl Shell {
         let search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search anything..."));
         let skill_library = crate::skill_library::SkillLibrary::new(window, cx);
+        let plugins = crate::plugin_browser::PluginBrowser::new(window, cx);
+        let explorer = crate::knowledge_explorer::ExplorerView::new(window, cx);
         let file_index = crate::file_index_view::FileIndexView::new(window, cx);
         let history_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search chats…"));
@@ -193,10 +213,18 @@ impl Shell {
                 .placeholder(login_password_placeholder)
                 .masked(true)
         });
-        let sim_route_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Type any prompt to test Laya / OpenJev routing tree...")
-        });
+        let login_password_events =
+            cx.subscribe_in(&login_password_input, window, |shell, _, event, _, cx| {
+                if matches!(
+                    event,
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    }
+                ) {
+                    shell.submit_login(cx);
+                }
+            });
         let people_message_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Write a message"));
         let people_search_input =
@@ -215,6 +243,10 @@ impl Shell {
 
         let events = cx.global::<RuntimeClient>().0.events();
         let models = cx.new(|cx| crate::ModelsView::new(window, cx));
+        let ai_tiers = {
+            let models = models.clone();
+            cx.new(|cx| crate::ai_tiers_view::AiTiersView::new(models, window, cx))
+        };
         let memory_view =
             cx.new(|cx| crate::memory_view::MemoryView::new(models.clone(), window, cx));
         let models_navigation = cx.subscribe_in(
@@ -385,9 +417,12 @@ impl Shell {
                     shell.state.observe_time(wall_time());
                     let mut threads_to_persist = std::collections::BTreeSet::new();
                     for event in batch {
+                        shell.observe_knowledge_map(&event, cx);
+                        shell.explorer.observe(&event);
                         let memory_visible = shell.state.active_tab == NavTab::Knowledge
-                            && shell.knowledge_section
-                                == crate::knowledge_view::KnowledgeSection::Memories;
+                            && shell
+                                .knowledge_open
+                                .contains(&crate::knowledge_view::KnowledgeSection::Memories);
                         if let sovra_core::Event::Memory(sovra_core::MemoryEvent::Processed(job)) =
                             &event
                         {
@@ -427,13 +462,51 @@ impl Shell {
                                 reset_scroll
                             });
                             if reset_scroll && memory_visible {
-                                shell
-                                    .knowledge_scroll
-                                    .set_offset(gpui_kit::Point::default());
+                                shell.scroll_to_knowledge(
+                                    crate::knowledge_view::KnowledgeSection::Memories,
+                                );
                             }
                         }
                         if let sovra_core::Event::FileIndex(event) = &event {
+                            let discoveries_changed = match event {
+                                sovra_core::file_index::IndexEvent::Discoveries(Ok(summary)) => {
+                                    let previous = shell
+                                        .file_index
+                                        .state
+                                        .discoveries
+                                        .as_ref()
+                                        .and_then(|r| r.as_ref().ok());
+                                    !summary.working
+                                        || (!shell.file_index.state.knowledge_browser.loading
+                                            && previous.is_none_or(|old| {
+                                                old.predicates != summary.predicates
+                                            }))
+                                }
+                                _ => false,
+                            };
+                            let update_graph = discoveries_changed
+                                && shell.state.active_tab == NavTab::Knowledge
+                                && shell.knowledge_open.contains(
+                                    &crate::knowledge_view::KnowledgeSection::Relationships,
+                                )
+                                && shell.file_index.can_refresh_relationships();
                             shell.file_index.apply(event);
+                            if update_graph
+                                || matches!(
+                                    event,
+                                    sovra_core::file_index::IndexEvent::KnowledgeReviewed {
+                                        accepted: true,
+                                        ..
+                                    }
+                                )
+                            {
+                                let browser = &mut shell.file_index.state.knowledge_browser;
+                                let refresh = browser.browse(browser.query.clone());
+                                shell.index_command(refresh, cx);
+                            }
+                        }
+                        if let sovra_core::Event::Plugins(event) = &event {
+                            shell.plugins.state.apply(event);
                         }
                         if let sovra_core::Event::Skills(event) = &event {
                             shell.skill_library.notice = match shell.skills.apply(event) {
@@ -585,6 +658,11 @@ impl Shell {
                                 .artifacts_view
                                 .update(cx, |view, cx| view.artifact_event(event, cx));
                         }
+                        if let sovra_core::Event::Decisions(event) = &event {
+                            shell
+                                .decisions_view
+                                .update(cx, |view, cx| view.apply(event, cx));
+                        }
                         if let sovra_core::Event::Artifacts(
                             sovra_core::artifacts::ArtifactEvent::Deployed { url, .. },
                         ) = &event
@@ -600,6 +678,24 @@ impl Shell {
                             // still folds the same event below.
                             shell.models.update(cx, |models, cx| {
                                 models.google.apply(event);
+                                cx.notify();
+                            });
+                        }
+                        if let sovra_core::Event::Microsoft(event) = &event {
+                            if let sovra_core::microsoft::MicrosoftEvent::OpenSignIn { url } = event
+                            {
+                                cx.open_url(url);
+                            }
+                            shell.models.update(cx, |models, cx| {
+                                models.microsoft.apply(event);
+                                cx.notify();
+                            });
+                            shell.microsoft_card.update(cx, |_, cx| cx.notify());
+                        }
+                        if let sovra_core::Event::Storage(event) = &event {
+                            shell.models.update(cx, |models, cx| {
+                                models.storage.apply(event);
+                                models.storage_changed();
                                 cx.notify();
                             });
                         }
@@ -642,6 +738,8 @@ impl Shell {
                                 models.groups.group.is_some() && models.groups.work.use_group
                             });
                             shell.state.group_can_answer = can_answer;
+                            let groups = shell.models.read(cx).groups.groups_to_share_with();
+                            shell.chat.share.apply(event, groups);
                             shell
                                 .artifacts_view
                                 .update(cx, |view, cx| view.group_event(event, cx));
@@ -838,6 +936,10 @@ impl Shell {
             let shell = shell_handle.clone();
             cx.new(|cx| crate::artifacts_view::ArtifactsView::new(shell, window, cx))
         };
+        let decisions_view = {
+            let shell = shell_handle.clone();
+            cx.new(|cx| crate::decisions_view::DecisionsView::new(shell, window, cx))
+        };
         let google_card = {
             let shell = shell_handle.clone();
             cx.new(|cx| crate::google_card::GoogleCard::new(shell, window, cx))
@@ -851,6 +953,14 @@ impl Shell {
         };
         models.update(cx, |models, _| {
             models.github_card = Some(github_card.clone());
+        });
+        let microsoft_card = {
+            let shell = cx.entity().downgrade();
+            let scroll = models.read(cx).connections_scroll.clone();
+            cx.new(|cx| crate::microsoft_card::MicrosoftCard::new(shell, scroll, window, cx))
+        };
+        models.update(cx, |models, _| {
+            models.microsoft_card = Some(microsoft_card.clone());
         });
         let github_try_asking = cx.subscribe_in(
             &github_card,
@@ -872,7 +982,7 @@ impl Shell {
             &team_view,
             window,
             |shell, _, ask: &crate::team_view::AskTeam, window, cx| {
-                shell.ask_team(ask.member.as_deref(), window, cx);
+                shell.ask_team(ask, window, cx);
             },
         );
         Self {
@@ -894,11 +1004,16 @@ impl Shell {
             history_compact: Self::sidebar_rail(window),
             history_overlay_open: false,
             inspector_docked: design::WidthClass::of_window(window).fits_side_pane(),
+            short_window: design::is_short_window(window),
             code_panel_open: true,
             composer_input,
+            started_chat_drafts: std::collections::HashSet::new(),
             skills: sovra_core::skills::SkillCatalog::default(),
             skill_menu: crate::skill_menu::MenuState::default(),
             skill_library,
+            plugins,
+            knowledge_map: crate::knowledge_map::MapView::new(window, cx),
+            explorer,
             file_index,
             memory_view,
             search_input,
@@ -914,12 +1029,13 @@ impl Shell {
             schedule_scroll: gpui_kit::ScrollHandle::new(),
             schedule_timeline_range: TimelineRange::Hours24,
             login_name_input,
+            login_create_account: false,
             login_email_input,
             login_password_input,
-            sim_route_input,
-            my_ais_advanced_open: false,
+            _login_password_events: login_password_events,
             knowledge_times_open: false,
-            knowledge_section: crate::knowledge_view::KnowledgeSection::default(),
+            knowledge_open: std::collections::BTreeSet::new(),
+            knowledge_vocabulary_open: false,
             knowledge_scroll: gpui_kit::ScrollHandle::new(),
             people_message_input,
             people_email_input,
@@ -932,13 +1048,17 @@ impl Shell {
             models,
             code_view: cx
                 .new(|cx| crate::code_view::CodeView::new(shell_handle.clone(), window, cx)),
+            ai_tiers,
             training_view: cx.new(|cx| crate::training_view::TrainingView::new(window, cx)),
             team_view,
             artifacts_view,
+            decisions_view,
+            decisions_open: false,
             _team_ask: team_ask,
             _try_asking: try_asking,
             google_card,
             github_card,
+            microsoft_card,
             _github_try_asking: github_try_asking,
             turn_ticker: None,
             window_title: String::new(),
@@ -961,17 +1081,22 @@ impl Shell {
         match self.state.active_tab {
             NavTab::Code => self.code_view.update(cx, |_, cx| cx.notify()),
             NavTab::Team => self.team_view.update(cx, |_, cx| cx.notify()),
-            NavTab::Artifacts => self.artifacts_view.update(cx, |_, cx| cx.notify()),
+            NavTab::Artifacts => {
+                self.artifacts_view.update(cx, |_, cx| cx.notify());
+                self.decisions_view.update(cx, |_, cx| cx.notify());
+            }
             NavTab::Knowledge => self.memory_view.update(cx, |_, cx| cx.notify()),
             NavTab::Settings | NavTab::Connections => {
                 self.google_card.update(cx, |_, cx| cx.notify());
                 self.github_card.update(cx, |_, cx| cx.notify());
+                self.microsoft_card.update(cx, |_, cx| cx.notify());
             }
             NavTab::Chat
             | NavTab::MyAis
             | NavTab::Models
             | NavTab::Schedules
             | NavTab::Skills
+            | NavTab::Plugins
             | NavTab::Groups
             | NavTab::Training => {}
         }
@@ -1038,21 +1163,47 @@ impl Shell {
 
     /// Opens one artifact in the Artifacts page (from a chat card).
     pub fn open_artifact(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.decisions_open = false;
         self.select_tab(NavTab::Artifacts, cx);
         self.artifacts_view.update(cx, |view, cx| view.show(id, cx));
     }
 
-    /// "Ask my team" goes to Chat in team mode; "Ask Priya" pre-fills `@priya`.
+    pub(crate) fn open_decisions(&mut self, cx: &mut Context<Self>) {
+        self.decisions_open = true;
+        self.select_tab(NavTab::Artifacts, cx);
+        self.decisions_view
+            .update(cx, crate::decisions_view::DecisionsView::show);
+    }
+
+    pub(crate) fn record_decision(
+        &mut self,
+        draft: sovra_core::decisions::DecisionDraft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.decisions_open = true;
+        self.select_tab(NavTab::Artifacts, cx);
+        self.decisions_view
+            .update(cx, |view, cx| view.start(draft, window, cx));
+    }
+
+    /// Opens a separate chat for one helper, a chosen group, or every helper.
+    /// "Ask Priya" only pre-fills `@priya` and leaves the room alone.
     pub(crate) fn ask_team(
         &mut self,
-        member: Option<&str>,
+        ask: &crate::team_view::AskTeam,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.select_tab(NavTab::Chat, cx);
-        match member {
-            Some(id) => self.fill_composer_draft(&format!("@{id} "), window, cx),
-            None => self.state.team_mode = true,
+        if let Some(room) = &ask.room {
+            self.state.open_distinct_room(room.clone());
+        } else if let Some(id) = &ask.member {
+            self.fill_composer_draft(&format!("@{id} "), window, cx);
+        } else {
+            // A new helper chat. The conversation already open keeps its transcript.
+            self.state
+                .open_distinct_room(sovra_core::teams::TeamRoom::all_helpers());
         }
         self.composer_input
             .read(cx)
@@ -1063,11 +1214,26 @@ impl Shell {
 
     pub fn open_memory_source(&mut self, action: sovra_core::MemoryAction, cx: &mut Context<Self>) {
         self.select_tab(NavTab::Knowledge, cx);
+        self.select_knowledge_section(crate::knowledge_view::KnowledgeSection::Memories, cx);
         self.memory_view
             .update(cx, |view, cx| view.open_source(action, cx));
     }
 
+    pub(crate) fn navigate_to_tab(
+        &mut self,
+        tab: NavTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Native buttons preserve mouse focus. Release the old page's input so
+        // Tab reaches controls on the newly opened page.
+        self.focus_handle.focus(window, cx);
+        self.select_tab(tab, cx);
+    }
+
     pub fn select_tab(&mut self, tab: NavTab, cx: &mut Context<Self>) {
+        self.knowledge_map.close();
+        self.explorer.reading_personal_source = false;
         self.state.select_tab(tab);
         if tab == NavTab::Code {
             self.code_view.update(cx, crate::code_view::CodeView::load);
@@ -1108,7 +1274,10 @@ impl Shell {
             }
             cx.notify();
         });
-        if matches!(tab, NavTab::Models | NavTab::Settings | NavTab::Connections) {
+        if matches!(
+            tab,
+            NavTab::MyAis | NavTab::Models | NavTab::Settings | NavTab::Connections
+        ) {
             let _ = cx
                 .global::<RuntimeClient>()
                 .0
@@ -1181,50 +1350,20 @@ impl Shell {
         self.models.clone()
     }
 
-    pub fn set_routing_mode(&mut self, mode: SelectionMode, cx: &mut Context<Self>) {
-        self.state.set_routing_mode(mode);
-        self.sync_routing_to_runtime(cx);
-        self.refresh(cx);
+    /// The chat thinking picker My AIs and the composer both show.
+    pub(crate) fn ai_tiers(&self) -> &Entity<crate::ai_tiers_view::AiTiersView> {
+        &self.ai_tiers
     }
 
-    pub fn set_decision_backend(&mut self, backend: DecisionBackend, cx: &mut Context<Self>) {
-        self.state.set_decision_backend(backend);
-        self.sync_routing_to_runtime(cx);
-        self.refresh(cx);
-    }
-
-    pub fn cycle_specialist_tier(
+    /// Saves the chat thinking level without changing a difficulty's own model or level.
+    pub(crate) fn choose_chat_thinking(
         &mut self,
-        specialist_id: &str,
-        next_tier: ModelTier,
+        level: sovra_core::ai_tiers::ThinkingLevel,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(specialist) = self
-            .state
-            .specialists
-            .iter()
-            .find(|spec| spec.id == specialist_id)
-        else {
-            return;
-        };
-        // Effort changes must not silently pin the current global model to a helper.
-        let model_override = specialist.model_override.clone();
-        self.state
-            .set_specialist_model(specialist_id, model_override.clone(), next_tier);
-        let _ = cx
-            .global::<RuntimeClient>()
-            .0
-            .send(Command::SetSpecialistModel {
-                specialist_id: specialist_id.to_owned(),
-                model_override,
-                preferred_tier: next_tier,
-            });
-        self.refresh(cx);
-    }
-
-    pub fn toggle_my_ais_advanced(&mut self, cx: &mut Context<Self>) {
-        self.my_ais_advanced_open = !self.my_ais_advanced_open;
-        self.refresh(cx);
+        self.ai_tiers
+            .update(cx, |view, cx| view.choose_chat_thinking(level, window, cx));
     }
 
     pub fn toggle_knowledge_times(&mut self, cx: &mut Context<Self>) {
@@ -1232,37 +1371,14 @@ impl Shell {
         self.refresh(cx);
     }
 
-    pub fn simulate_route_from_input(&mut self, cx: &mut Context<Self>) {
-        let raw = self.sim_route_input.read(cx).value().to_string();
-        let prompt = if raw.trim().is_empty() {
-            "Debug and refactor this Rust trait implementation".to_owned()
-        } else {
-            raw
-        };
-        let _ = self.state.simulate_route_offline(&prompt);
-        let _ = cx
-            .global::<RuntimeClient>()
-            .0
-            .send(Command::SimulateRoute { prompt });
-        self.refresh(cx);
-    }
-
-    fn sync_routing_to_runtime(&self, cx: &mut Context<Self>) {
-        let _ = cx.global::<RuntimeClient>().0.send(Command::UpdateRouting {
-            mode: self.state.routing.mode,
-            backend: self.state.routing.backend,
-            global_model: self.state.routing.global_model.clone(),
-        });
-    }
-
     pub fn submit_login(&mut self, cx: &mut Context<Self>) {
+        if self.state.auth.busy() {
+            return;
+        }
         let email = self.login_email_input.read(cx).value().to_string();
         let password = self.login_password_input.read(cx).value().to_string();
         let full_name = self.login_name_input.read(cx).value().to_string();
-        // On a fresh install the first submit creates the account; afterwards it
-        // signs in. The runtime validates and answers with friendly errors.
-        let creating = !self.state.auth.has_accounts
-            && !matches!(self.state.auth.phase, sovra_core::AuthPhase::Unknown);
+        let creating = self.state.auth.creating_account(self.login_create_account);
         let command = if creating {
             sovra_core::AuthCommand::CreateAccount {
                 email,
@@ -1276,10 +1392,34 @@ impl Shell {
     }
 
     pub(crate) fn continue_local_profile(&mut self, account_id: String, cx: &mut Context<Self>) {
+        self.login_create_account = false;
         self.submit_auth(
             sovra_core::AuthCommand::ContinueLocalProfile { account_id },
             cx,
         );
+    }
+
+    pub(crate) fn continue_as_guest(&mut self, cx: &mut Context<Self>) {
+        if self.state.auth.busy() {
+            return;
+        }
+        self.submit_auth(sovra_core::AuthCommand::ContinueAsGuest, cx);
+    }
+
+    pub(crate) fn switch_login_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.auth.busy() {
+            return;
+        }
+        self.login_create_account = !self.login_create_account;
+        self.state.auth.error = None;
+        for input in [
+            &self.login_name_input,
+            &self.login_email_input,
+            &self.login_password_input,
+        ] {
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        cx.notify();
     }
 
     fn submit_auth(&mut self, command: sovra_core::AuthCommand, cx: &mut Context<Self>) {
@@ -1314,6 +1454,7 @@ impl Shell {
     }
 
     pub fn logout(&mut self, cx: &mut Context<Self>) {
+        self.login_create_account = false;
         let _ = cx
             .global::<RuntimeClient>()
             .0
@@ -1335,8 +1476,8 @@ impl Shell {
                     return;
                 }
                 // An explicit procedure uses the skill-aware orchestrator even
-                // when the preceding conversation was in team mode.
-                self.state.team_mode = false;
+                // when this chat was with helpers.
+                self.state.set_room(sovra_core::teams::TeamRoom::ordinary());
             }
             Ok(None) => {}
             Err(error) => {
@@ -1374,8 +1515,7 @@ impl Shell {
             let ids = files.iter().map(|file| file.id.clone()).collect();
             if self.state.submit_file_prompt(&prompt, files) {
                 self.state.file_drafts.remove(&self.state.session_id);
-                self.composer_input
-                    .update(cx, |input, cx| input.set_value("", window, cx));
+                self.clear_composer(window, cx);
                 self.chat.follow_latest();
                 let _ = cx.global::<RuntimeClient>().0.send(Command::RunWithFiles {
                     context: Some(sovra_core::ConversationContext::before_current_turn(
@@ -1394,9 +1534,7 @@ impl Shell {
         if text.trim().is_empty() {
             return;
         }
-        self.composer_input.update(cx, |input, cx| {
-            input.set_value("", window, cx);
-        });
+        self.clear_composer(window, cx);
         self.send_prompt_text(&text, window, cx);
     }
 
@@ -1517,6 +1655,12 @@ impl Shell {
         });
     }
 
+    fn clear_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.skill_menu = crate::skill_menu::MenuState::default();
+        self.composer_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+    }
+
     pub fn fill_composer_draft(
         &mut self,
         draft: &str,
@@ -1530,6 +1674,7 @@ impl Shell {
             input.replace_all(owned, window, cx);
             input.set_selected_range(end..end, cx);
         });
+        self.annotate_skill(window, cx);
         self.refresh(cx);
     }
 
@@ -1550,10 +1695,10 @@ impl Shell {
         self.history_overlay_open = false;
         let previous = self.state.session_id.clone();
         let _ = self.state.start_new_chat();
+        // Core may reuse an empty thread; New chat still starts a fresh introduction.
+        self.started_chat_drafts.remove(&self.state.session_id);
         self.persist_thread(&previous, cx);
-        self.composer_input.update(cx, |input, cx| {
-            input.set_value("", window, cx);
-        });
+        self.clear_composer(window, cx);
         self.refresh(cx);
     }
 
@@ -2023,6 +2168,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = Self::sidebar_rail(window);
         self.inspector_docked = design::WidthClass::of_window(window).fits_side_pane();
+        self.short_window = design::is_short_window(window);
         if self.history_compact != compact {
             self.history_compact = compact;
             self.history_overlay_open = false;
@@ -2208,13 +2354,18 @@ impl Shell {
     }
 
     fn render_body(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let t = design::tokens(cx);
         self.ensure_turn_ticker(cx);
+        // Count from the same phases the Connections page paints, including MCP
+        // and AI links that workspace state does not store.
+        let connections_summary = self.models.read(cx).connection_nav_summary();
         match self.state.route {
             ScreenRoute::Login => render_login_screen(
                 &self.login_name_input,
                 &self.login_email_input,
                 &self.login_password_input,
                 &self.state.auth.clone(),
+                self.state.auth.creating_account(self.login_create_account),
                 cx,
             )
             .into_any_element(),
@@ -2230,13 +2381,9 @@ impl Shell {
                     }
                     NavTab::Code => self.code_view.clone().into_any_element(),
                     NavTab::Training => self.training_view.clone().into_any_element(),
-                    NavTab::MyAis => render_my_ais_view(
-                        &self.state,
-                        &self.sim_route_input,
-                        self.my_ais_advanced_open,
-                        cx,
-                    )
-                    .into_any_element(),
+                    NavTab::MyAis => {
+                        render_my_ais_view(&self.models, &self.ai_tiers, cx).into_any_element()
+                    }
                     NavTab::Schedules => render_schedules_view(
                         &self.state,
                         &crate::schedules_view::ScheduleForm {
@@ -2282,18 +2429,49 @@ impl Shell {
                         .into_any_element(),
                     NavTab::Knowledge => render_knowledge_view(self, cx).into_any_element(),
                     NavTab::Skills => crate::skill_library::render(self, cx).into_any_element(),
+                    NavTab::Plugins => crate::plugin_browser::page(self, cx).into_any_element(),
                     NavTab::Team => div()
                         .flex_1()
                         .min_w_0()
                         .h_full()
                         .child(self.team_view.clone())
                         .into_any_element(),
-                    NavTab::Artifacts => div()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .child(self.artifacts_view.clone())
-                        .into_any_element(),
+                    NavTab::Artifacts => {
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .h_full()
+                            .child(
+                                h_flex()
+                                    .flex_wrap()
+                                    .gap(t.space.small)
+                                    .p(t.space.small)
+                                    .child(
+                                        design::button("saved-work-artifacts", "Saved work", cx)
+                                            .selected(!self.decisions_open)
+                                            .on_click(cx.listener(|shell, _, _, cx| {
+                                                shell.decisions_open = false;
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        design::button("saved-work-decisions", "Decisions", cx)
+                                            .selected(self.decisions_open)
+                                            .on_click(cx.listener(|shell, _, _, cx| {
+                                                shell.open_decisions(cx);
+                                            })),
+                                    ),
+                            )
+                            .child(div().flex_1().min_w_0().min_h_0().child(
+                                if self.decisions_open {
+                                    self.decisions_view.clone().into_any_element()
+                                } else {
+                                    self.artifacts_view.clone().into_any_element()
+                                },
+                            ))
+                            .into_any_element()
+                    }
                 };
 
                 let sidebar_collapsed = self.history_compact || self.state.history_collapsed;
@@ -2305,12 +2483,16 @@ impl Shell {
                     .min_h_0()
                     .w_full()
                     .overflow_hidden();
+                if self.state.active_tab == NavTab::Knowledge && self.knowledge_map.open {
+                    return body.child(center).into_any_element();
+                }
                 if design::is_rtl(cx) {
                     body = body.flex_row_reverse();
                 }
                 body = body
                     .child(render_sidebar(
                         &self.state,
+                        connections_summary.as_deref(),
                         &self.history_search_input,
                         &self.rename_thread_input,
                         sidebar_collapsed,
@@ -2327,6 +2509,7 @@ impl Shell {
                             };
                             overlay.child(render_sidebar(
                                 &self.state,
+                                connections_summary.as_deref(),
                                 &self.history_search_input,
                                 &self.rename_thread_input,
                                 false,

@@ -12,22 +12,96 @@ automatically.
 
 ## Start or join
 
-1. Open **Groups**. A computer can belong to one group at a time.
+1. Open **Groups**. A computer can be in several groups at once, such as a
+   family and a team at work. Each keeps its own people, notes, invites,
+   history and choices; nothing passes from one to another.
 2. Choose **Start a new group**, then enter the group name, your name, and the
    name of this computer. Alternatively choose **Join a group** and paste an
-   invitation link or enter the same-room code.
-3. Keep the inviting computer online until joining finishes. Same-room pairing
-   asks both people to compare the pictures and digits, then confirm they match.
+   invitation link or enter the same-room code. A pasted link says which group
+   it is for, who sent it and how long it still works before you press
+   **Join the group**.
+3. The inviting computer must be switched on with Sovra open at the moment the
+   other one joins. If it is not, the joining computer shows **Still trying to
+   reach them**, tries again every few seconds until the link runs out, and
+   joins by itself when the inviting computer answers. **Stop trying** ends it.
+   Same-room pairing asks both people to compare the pictures and digits, then
+   confirm they match.
 4. Use the **Getting started** list to invite someone, share a note, and make a
    second admin if appropriate.
 
 An admin can create an invitation link under **Invite someone**. It is copied
-for sharing privately and also shown as a QR code. Links are single-use and
-expire after ten minutes. Same-room codes allow one attempt within two minutes.
+for sharing privately and also shown as a QR code. The person can be anywhere
+with an internet connection. Links are single-use and expire after seven days.
+**Invites waiting to be used** lists every link nobody has used yet, with
+**Copy link again** and **Cancel invite**; cancelling stops the link at once.
+Unused invites are kept across restarts of the inviting computer. Same-room
+codes allow one attempt within two minutes and are not kept.
 **Add another of my own computers** associates another computer with your identity.
-Restarting the inviting app invalidates outstanding invitations.
+An invite needs the person's name, and joining needs a name for the computer;
+a missing name is asked for before anything is sent, and a join that fails
+does not use up the link.
+
+A link is a key to your group for whoever holds it, until it is used,
+cancelled or seven days old. Send it privately, and cancel it if it went to
+the wrong person. Everyone who joins appears under **People**.
+
+## Across the internet
+
+Group computers do not need to be on the same network. Under the group's name
+the page shows how this computer is connected:
+
+| Words on the screen | Meaning |
+| --- | --- |
+| **Works anywhere with internet** | Other computers can find this one from any network. |
+| **Getting connected…** | Sovra started less than about twenty seconds ago and is still reaching its relay. |
+| **No internet right now** | The relay cannot be reached. Sovra keeps trying. Shares are saved and sent later. |
+| **Same network only** | Sovra was started with `SOVRA_GROUP_REACH=local`. |
+
+The same card says how many of the other computers are online, when this
+computer last caught up, and has **Check now**. Under **People** each computer
+shows **Online now** with **direct connection** or **connected through a relay
+(still private, a little slower)**, or when it was last seen. A computer that
+is away catches up when it is next online; nothing needs to be sent again.
+
+Computers first reach each other through a relay and move to a direct
+connection when their routers allow it. Some networks never allow it, and
+those stay on the relay. Either way the traffic is encrypted between the two
+computers; a relay passes it along and cannot read it. Each computer keeps one
+connection open to every other online computer and reuses it.
+
+A relayed connection is slow. Measured on 2026-11-23 through n0's public relay
+with no direct path, a note arrived in under a second and a 435 KB document in
+about twelve seconds; the relay passed roughly 46 KB a second and reports that
+it rate-limits. In one run of five the relayed connection dropped under that
+limit and the document arrived after 44 seconds, on the next catch-up. A direct
+connection has no such limit. The same run was repeated between two network
+namespaces on one machine, each leaving through a different home router: same
+times, and the connection stayed relayed because both routers share one public
+address.
+
+## Several groups
+
+**Your groups** at the top of the page lists every group this computer is in.
+Press one to look at it. **＋ Start or join another group** shows the choice
+again without leaving any group; pressing a group there goes back. The groups
+that are not on screen keep catching up and receiving in the background, and
+their button says how much is new there (**Work · 12 people · 2 new**) until
+the group is opened. Sovra opens on the group that was looked at last.
+
+Leaving a group leaves only that one. A link to a group this computer is
+already in is refused here, before it is used. Asking the group, lending or
+borrowing an AI and training with the group act on the group on screen (or the
+first one while another is being started); helpers read the shared notes and
+documents of every group.
 
 ## Share work
+
+- In a chat, press **Share with <group>** under a reply, or beside something
+  you wrote. With several groups the button is **Share with a group** and
+  opens the list. The message goes to everyone in that group and the button
+  becomes **✓ Shared with <group>**; if it could not be shared, the reason is
+  shown there. A short message becomes a shared note; one longer than 2,000
+  characters becomes a shared document titled with its first line.
 
 - In **Shared notes**, write a detail, choose **Everyone**, a person, or a smaller
   circle, then press **Share**. Wait for confirmation before assuming it is saved.
@@ -58,7 +132,11 @@ embedding or indexing jobs. The relevant computers must be online.
 
 ## People, leaving, and history
 
-**People** lists members, roles, computers, and presence. Admins can change Admin/
+**People** lists members, roles, computers, and presence. A group of more than
+eight people gets a **Find a person** box. **Shared notes** gets a **Search the
+notes** box above eight notes and shows twenty at a time with **Show more**.
+The numbered steps on each page show while a group is getting started and
+fold behind **How do I use this page?** afterwards. Admins can change Admin/
 Member roles or remove people/computers after confirmation. The last admin cannot
 leave other people without an admin: appoint another first. If you are alone,
 leaving ends the group. Leaving removes all computers belonging to your person.
@@ -96,9 +174,9 @@ startup.
 | Piece | Where | What happens if it fails |
 | --- | --- | --- |
 | Device secret | Credential entry `group-device-key`, 32 raw bytes stored as hex | Groups are not started. Release builds use the OS keychain. A debug build launched with `SOVRA_DEV=1` (`cargo xtask dev`) uses `dev-credentials/` in app data, owner-only on Unix. |
-| Group record | `<app data>/groups/group.json` | A missing file is an empty record. A corrupt file is logged and the app starts with no group. |
-| Outstanding invites | Memory of the running app only | Restarting the inviting app burns every invite that was still on screen. The pasted link then fails as unknown. |
-| Reach | `SOVRA_GROUP_REACH` | `local` is direct connections only. Any other value, including unset, is Internet reach. Read at launch. See [configuration](configuration.md). |
+| Group record | `<app data>/groups/group.json` for the first group, `group-<32 hex digits>.json` beside it for each further one | A missing file is an empty record. A corrupt file is logged and that group does not start. The file of a group that was left is deleted. |
+| Outstanding invites | `invites` in `<app data>/groups/group.json`, each with its 128-bit secret, until used, cancelled or expired | The file is owner-only on Unix. Anyone who can read it can use an unused invite. Leaving the group removes them. Same-room codes stay in memory only. |
+| Reach | `SOVRA_GROUP_REACH` | `local` is direct connections only. `relay` never connects directly. Any other value, including unset, is Internet reach. Read at launch. See [configuration](configuration.md). |
 
 App data paths are in [configuration](configuration.md). On Linux the usual
 root is `$XDG_DATA_HOME/sovraharness` or `~/.local/share/sovraharness`.
@@ -115,14 +193,16 @@ the secret never sits in that JSON file.
 
 The record (`GroupRecord`) holds this computer's person id and names, the
 group id, the full membership log, the full knowledge log, and the last
-address learned for each peer. Invites are not in it.
+address learned for each peer, and the invites nobody has used yet. A computer's
+address is only accepted from that computer itself.
 
 If the credential store cannot keep the device key, or the network endpoint
 cannot bind, the Groups worker accepts **Load** and ignores it. The screen
 then stays on "Getting your group ready…". The words for a missing keychain
-exist on `GroupProblem::NoKeychain` and are not emitted today. A later
-command, if one were sent, would say "Groups aren't available in this session."
-or "Groups can't connect on this computer right now: …".
+exist on `GroupProblem::NoKeychain` and are not emitted today. That gap is on
+the [roadmap](roadmap.md). A later command, if one were sent, would say
+"Groups aren't available in this session." or "Groups can't connect on this
+computer right now: …".
 
 ## Protocol and authorization
 
@@ -143,19 +223,41 @@ below; the public UI exposes only the controls described in this guide.
 
 ## Train together
 
-The group can also contribute short training steps to one member's practice
-model. On **Training**, the owner chooses **Start with my group**; each helper
-chooses **Help this computer**. Both choices are explicit. Joining a group,
-answering questions or lending an AI does not enable training.
+A group's computers can train a small AI model together, and every member
+receives the finished model. The full steps are in the
+[Training guide](training.md#train-with-your-group); this section covers the
+group's side.
 
-The owner shares the selected training text and model with participating
-computers. **Groups → Borrow an AI → Help the group train** is a separate
-permission: switching it off revokes sharing, and switching it on alone does
-not expose a local run. Sharing and helping stay off after restarting.
+- **Starting a shared run.** On **Training**, the person who owns the run
+  leaves **Train with my group** on and presses **Start training**. That choice
+  is made for each run and is never saved: after a restart, nothing is shared
+  until a run is started with the group again.
+- **Helping.** Under **Your choices for this computer**, **Help the group
+  train** lets this computer help a run a group member started with the group.
+  It is off until you turn it on and it is remembered across restarts. With it
+  on, this computer helps by itself when it is not training its own model and
+  chat is not busy. **Stop helping** on the Training page stops until Sovra
+  restarts or the switch is turned off and on again.
+- **Receiving the model.** Every current member's computer receives a finished
+  shared model, whether or not **Help the group train** is on. Computers that
+  were away fetch it when they are next online. A received file is checked
+  against its fingerprint before it is kept, and it is never run as a program.
+- **What it does not unlock.** Joining a group, **Answer questions from my
+  group** and lending this computer's AI do not start training, send training
+  text or make this computer help. The helper switch does not expose a run
+  that was started without the group.
+- **Membership is checked both ways.** Each training request is checked
+  against the current member list before it is sent and before it is answered.
+  A removed computer is refused and stops helping without being told to.
 
-See [Training](training.md) for steps, saved progress and stopping controls.
-This is a tiny next-byte model preview; pretrained SLM fine-tuning is still
-being built.
+The owner sends helpers short pieces of the chosen text with the current
+model, over the group's encrypted connection. Helpers can read those pieces.
+Training messages are not sealed with the group's space keys, and they are not
+written to the group's signed history. See
+[Training: privacy and consent](training.md#privacy-and-consent).
+
+Computers on Sovra 0.5.0 cannot receive models and can help only a Starter run
+on its recommended settings. Use the same Sovra version across the group.
 
 ## Network
 
@@ -166,16 +268,39 @@ endpoint with ALPN `sovra/group/1`.
 | --- | --- | --- |
 | Internet | Default. Any `SOVRA_GROUP_REACH` other than `local`, including unset. | iroh preset `N0`: discovery and n0's public relays. Encrypted traffic may pass through a relay. This is a development reach, not a production relay commitment. |
 | Local only | `SOVRA_GROUP_REACH=local` before each participating app starts. | iroh preset `Minimal`: direct connections, no relays, no address lookup. |
+| Relay only | `SOVRA_GROUP_REACH=relay`. | Internet reach with the IP transports removed, so every packet crosses a relay. For checking a group on a network that blocks direct connections. |
 
-The endpoint's current relay URL and IP addresses are what a new link
-embeds. Hole punching and relay fallback are iroh's, on the Internet preset.
+A link embeds the endpoint's current relay URL. It carries this computer's IP
+addresses only when no relay is known (local reach, or no internet), so a link
+sent over the internet is short and does not list home-network addresses; a
+computer nearby still reaches a direct path after connecting through the relay.
+Making or re-copying a link waits up to three seconds for the relay first, so a
+link made straight after launch is not same-network only; the joining computer
+also looks the inviter up by key. Requests to one computer share one pooled
+QUIC connection, which is what lets a relayed connection move to a direct
+path. Each request has its own stream and is answered on its own task, so a
+small question does not wait behind a large document, and a request the
+runtime stops waiting for does not disturb the others. A connection that
+closes is dialled again by the next request. A connection carries requests
+both ways, so two computers share one whoever opened it; when a computer
+restarts without a goodbye, its first message arrives on a new connection and
+the other side answers on that one instead of dialling the address it had,
+which can hang for about thirty seconds. Computers on `sovra/group/1` still
+use one connection each way. Catching up runs with every computer at once, in rounds of
+at most 1 MiB of shared items, and allows five minutes per exchange. Frames are
+deflated when both computers offer `sovra/group/2`; a computer that only knows
+`sovra/group/1` is still served plain JSON. An item already on its way to a
+computer is not sent to it a second time by a catch-up that starts meanwhile. Hole punching and relay fallback are iroh's, on the
+Internet preset.
 There is no Sovra server in the path, and there is no promise that packets
 stay on the local network unless every participant was launched with `local`.
 
 ## Limits of this foundation
 
-Shipped today: one group per computer, signed membership, one-time ten-minute
-links with QR codes, same-room codes with the picture check, peer sync and
+Shipped today: several groups per computer, signed membership, one-time seven-day
+links with QR codes that survive a restart and can be cancelled, joining that
+keeps trying until the inviting computer answers, connection status per
+computer, same-room codes with the picture check, peer sync and
 push in rounds, encrypted spaces with key rotation, two-person spaces, shared
 details, memories, artifacts, helpers, skills and schedules, agreement,
 withdraw, erase, helper recall of usable details and artifacts with
@@ -185,8 +310,8 @@ Current boundaries between protocol support and screen controls:
 
 | Capability | State |
 | --- | --- |
-| Viewer and Contributor | The fold refuses additions from Viewers. No screen control sets either role yet. |
-| Correct a detail from the screen | `GroupCommand::Correct` and the dispute fold exist. The screen has no correction button, and Share does not set `replaces` or `valid_at`. |
+| Viewer and Contributor | The fold refuses additions from Viewers. No screen control sets either role. See the [roadmap](roadmap.md). |
+| Correct a detail from the screen | `GroupCommand::Correct` and the dispute fold exist. The screen has no correction button, and Share does not set `replaces` or `valid_at`. See the [roadmap](roadmap.md). |
 | Handed-off answers | Streamed, stoppable within a second, handed to the next free computer if the helper vanishes first. Chat only: no embedding or indexing jobs (another computer's vectors are not comparable), and no tools on the helping computer. |
 | Same-room codes | Need both computers on one network (mDNS). No SPAKE2: one guess per code plus the picture check. |
 | A second admin's extra signature to remove an admin | Not required. One admin's signature is enough. The last admin cannot be removed while other people remain, or demoted. |
@@ -205,6 +330,8 @@ the removal, their own group file is cleared.
 | QUIC messages and the `GroupStore` / `GroupTransport` ports | `crates/sovra-core/src/group/wire.rs` |
 | iroh endpoint, Ed25519, `groups/group.json` | `crates/sovra-mesh/src/lib.rs`, `crates/sovra-mesh/src/store.rs` |
 | Create, invite, join, admit, sync, broadcast, recall wrapper | `crates/sovra-runtime/src/groups.rs` |
+| One worker per group, which group is on screen, routing requests by group | `Host` and `Router` in that file |
+| Share from a chat message | `crates/sovra-ui/src/chat_share.rs`, `share_from_chat` in `crates/sovra-core/src/group/session.rs` |
 | Device key and reach | `crates/sovra-app/src/main.rs` (`group_device_key`, `group_services`) |
 | Groups tab (layout) | `crates/sovra-ui/src/groups_view.rs` |
 | Groups tab wording, pages and Getting started | `crates/sovra-core/src/group/guide.rs` |
@@ -212,6 +339,8 @@ the removal, their own group file is cleared.
 | Sealing, nearby (mDNS) discovery | `crates/sovra-mesh/src/cipher.rs`, `crates/sovra-mesh/src/lib.rs` |
 | Handing a turn to the group, answering without tools | `crates/sovra-adk/src/group_work.rs` |
 | Two real runtimes over iroh (pairing by link and code, sharing, asking) | `crates/sovra-app/tests/two_computers.rs` |
+| The same over n0's relays with no direct path | `two_computers_far_apart…` in that file, `#[ignore]`: needs the internet |
+| One run split across two programs, for two machines or two networks | `far_network_inviter` and `far_network_joiner` in that file, `#[ignore]`: they meet through `SOVRA_FAR_DIR` |
 | Helper instructions when group evidence is attached | `crates/sovra-adk/src/recall.rs` |
 | Evidence caps | `crates/sovra-core/src/memory/recall.rs` (`GroupEvidence`, six items) |
 

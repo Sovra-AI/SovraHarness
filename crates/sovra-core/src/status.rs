@@ -22,6 +22,7 @@ impl RuntimeStatus {
             }
             Event::Code(_)
             | Event::Training(_)
+            | Event::Decisions(_)
             | Event::Auth(_)
             | Event::Memory(_)
             | Event::Connections(_)
@@ -31,12 +32,17 @@ impl RuntimeStatus {
             | Event::Development(_)
             | Event::Models(_)
             | Event::Skills(_)
+            | Event::KnowledgeMapped { .. }
+            | Event::Explored { .. }
             | Event::FileIndex(_)
             | Event::Teams(_)
             | Event::Artifacts(_)
             | Event::Google(_)
             | Event::GitHub(_)
+            | Event::Microsoft(_)
+            | Event::Storage(_)
             | Event::Schedule(_)
+            | Event::Plugins(_)
             | Event::Group(_)
             | Event::AgUi { .. }
             | Event::FilePrepared(_)

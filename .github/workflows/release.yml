@@ -28,7 +28,48 @@ env:
   PACK_ID: SovraHarness
 
 jobs:
+  prepare:
+    name: Select release version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      build: ${{ steps.release.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: release
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          package_version() {
+            awk '
+              $0 == "[workspace.package]" { in_pkg = 1; next }
+              in_pkg && /^\[/ { in_pkg = 0 }
+              in_pkg && /^version = / { gsub(/"/, "", $3); print $3 }
+            '
+          }
+          version=$(package_version < Cargo.toml)
+          if [[ "$version" == "main" || ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Package version must be a semantic version, not the branch name (got: ${version:-empty})."
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package version v$version."
+            exit 1
+          fi
+          build=true
+          if [[ "$GITHUB_REF_TYPE" == "branch" && "$BEFORE" != "0000000000000000000000000000000000000000" ]]; then
+            previous=$(git show "$BEFORE:Cargo.toml" | package_version)
+            if [[ "$previous" == "$version" ]]; then build=false; fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
   package:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
     name: Package (${{ matrix.channel }})
     strategy:
       fail-fast: false
@@ -38,7 +79,8 @@ jobs:
           - { os: windows-latest, channel: win, exe: sovra.exe }
           - { os: ubuntu-24.04, channel: linux, exe: sovra }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    # A cold macOS build exceeded two hours before reaching the final link.
+    timeout-minutes: ${{ matrix.channel == 'osx' && 300 || 120 }}
     permissions:
       contents: read
       id-token: write # Azure OIDC for Windows signing
@@ -46,7 +88,7 @@ jobs:
       HAS_MAC_SIGNING: ${{ secrets.BUILD_CERTIFICATE_BASE64 != '' }}
       HAS_WIN_SIGNING: ${{ secrets.AZURE_CLIENT_ID != '' }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - if: runner.os == 'Linux'
@@ -67,37 +109,19 @@ jobs:
           echo "CARGO_BUILD_JOBS=2" >> "$GITHUB_ENV"
           free -h
           df -h /
+      - name: Limit parallel builds on the Apple Silicon runner
+        if: runner.os == 'macOS'
+        run: echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
       - run: rustup show
-      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Saving the large Linux target dir after the build failed the job
           # (and so skipped publishing) even though the build had succeeded.
           save-if: ${{ runner.os != 'Linux' }}
-      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: "8.0.x"
       - run: dotnet tool install -g vpk --version 1.2.161
-
-      - name: Read the package version
-        id: package_version
-        shell: bash
-        run: |
-          # The download feed uses the workspace package version. A push to
-          # main must not publish the branch name.
-          version=$(awk '
-            $0 == "[workspace.package]" { in_pkg = 1; next }
-            in_pkg && /^\[/ { in_pkg = 0 }
-            in_pkg && /^version = / { gsub(/"/, "", $3); print $3; exit }
-          ' Cargo.toml)
-          if [[ "$version" == "main" || ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Package version must be a semantic version, not the branch name (got: ${version:-empty})."
-            exit 1
-          fi
-          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match package version v$version."
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Build
         shell: bash
@@ -106,7 +130,7 @@ jobs:
           mkdir -p target/pack
           cp "target/release/${{ matrix.exe }}" target/pack/
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: executable-${{ matrix.channel }}
           path: target/release/${{ matrix.exe }}
@@ -134,7 +158,7 @@ jobs:
             --password "${{ secrets.APPLE_PASSWORD }}" --keychain "$KEYCHAIN"
 
       - if: runner.os == 'Windows' && env.HAS_WIN_SIGNING == 'true'
-        uses: azure/login@eec3c95657c1536435858eda1f3ff5437fee8474 # v2.3.0
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -143,7 +167,7 @@ jobs:
       - name: Package with Velopack
         shell: bash
         run: |
-          version="${{ steps.package_version.outputs.version }}"
+          version="${{ needs.prepare.outputs.version }}"
           ARGS=(pack --packId "$PACK_ID" --packVersion "$version" --packDir target/pack
                 --mainExe "${{ matrix.exe }}" --channel "${{ matrix.channel }}" --outputDir target/dist)
           if [[ "$RUNNER_OS" == "macOS" ]]; then
@@ -164,79 +188,106 @@ jobs:
         if: always() && runner.os == 'macOS'
         run: security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" || true
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-${{ matrix.channel }}
           path: target/dist
 
   publish:
     name: Publish GitHub Release + update feeds
-    needs: package
+    needs: [prepare, package]
+    concurrency:
+      group: publish-${{ needs.prepare.outputs.version }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
-      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
-        with:
-          dotnet-version: "8.0.x"
-      - run: dotnet tool install -g vpk --version 1.2.161
       - name: Upload each channel to one release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          version=$(awk '
-            $0 == "[workspace.package]" { in_pkg = 1; next }
-            in_pkg && /^\[/ { in_pkg = 0 }
-            in_pkg && /^version = / { gsub(/"/, "", $3); print $3; exit }
-          ' Cargo.toml)
-          if [[ "$version" == "main" || ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Refusing to publish the branch name as a version (got: ${version:-empty})."
-            exit 1
-          fi
+          version="${{ needs.prepare.outputs.version }}"
           tag="v$version"
+          # Velopack otherwise creates a tag at the current default branch tip,
+          # which can move while the three packages are building.
+          sha=$(git rev-parse HEAD)
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            if [[ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$sha" ]]; then
+              echo "::error::$tag points to a different commit than these binaries."
+              exit 1
+            fi
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$sha"
+          fi
           # Asset names are unique. macOS and Linux both build `sovra`, so the
           # release lists them as sovra-macos and sovra-linux. Windows is sovra.exe.
           # A tag with no assets, or with only some of these, is not updated yet.
           required=(sovra-macos sovra.exe sovra-linux)
+          required+=(SovraHarness-osx-Setup.pkg SovraHarness-win-Setup.exe SovraHarness.AppImage)
+          required+=(releases.osx.json releases.win.json releases.linux.json)
+          required+=("$PACK_ID-$version-osx-full.nupkg" "$PACK_ID-$version-full.nupkg" "$PACK_ID-$version-linux-full.nupkg")
+          required+=(SovraHarness-osx-Portable.zip SovraHarness-win-Portable.zip RELEASES)
+          uploaded_assets() {
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets \
+              --jq '.assets[] | select(.state == "uploaded" and .size > 0) | .name'
+          }
+          publish_draft() {
+            local draft_id
+            draft_id=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json databaseId,isDraft --jq 'select(.isDraft) | .databaseId')
+            if [[ -n "$draft_id" ]]; then
+              gh api --silent --method PATCH "repos/$GITHUB_REPOSITORY/releases/$draft_id" -F draft=false -f make_latest=legacy
+            fi
+          }
           have_all=0
-          if assets=$(gh release view "$tag" --repo "${{ github.repository }}" --json assets --jq '.assets[].name' 2>/dev/null); then
+          if assets=$(uploaded_assets); then
             have_all=1
             for name in "${required[@]}"; do
-              if ! grep -qx "$name" <<< "$assets"; then
+              if ! grep -Fxq -- "$name" <<< "$assets"; then
                 echo "$tag is missing $name"
                 have_all=0
               fi
             done
+          else
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+              --title "SovraHarness $tag" --generate-notes
           fi
           if [[ "$have_all" == "1" ]]; then
-            echo "$tag already has the macOS, Windows, and Linux executables. The same version is not published again."
+            publish_draft
+            echo "$tag already has the macOS, Windows, and Linux executables, installers and update feeds."
             exit 0
           fi
-          for channel in osx win linux; do
-            vpk upload github --repoUrl "${{ github.server_url }}/${{ github.repository }}" \
-              --token "$GH_TOKEN" --outputDir "dist/dist-$channel" --channel "$channel" \
-              --tag "$tag" --releaseName "SovraHarness $tag" \
-              --merge --publish
-          done
-          # `file#text` only sets a display label, so copy to the real asset
-          # names; otherwise macOS and Linux both upload as `sovra` and clash.
+          # vpk pack has already produced the per-channel feeds and packages.
+          # Stage their exact filenames. Replacing a partial draft on retry keeps
+          # each feed together with the package from the same build.
           mkdir -p named
+          for channel in osx win linux; do
+            output="dist/dist-$channel"
+            jq -er '.[].RelativeFileName' "$output/assets.$channel.json" > files.txt
+            while IFS= read -r file; do cp "$output/$file" named/; done < files.txt
+            cp "$output/releases.$channel.json" named/
+          done
+          cp dist/dist-win/RELEASES named/
           cp dist/executable-osx/sovra named/sovra-macos
           cp dist/executable-win/sovra.exe named/sovra.exe
           cp dist/executable-linux/sovra named/sovra-linux
-          gh release upload "$tag" --repo "${{ github.repository }}" --clobber \
-            named/sovra-macos named/sovra.exe named/sovra-linux
-          assets=$(gh release view "$tag" --repo "${{ github.repository }}" --json assets --jq '.assets[].name')
           for name in "${required[@]}"; do
-            if ! grep -qx "$name" <<< "$assets"; then
-              echo "::error::Release $tag is missing the executable $name."
+            test -s "named/$name" || { echo "::error::Missing build artifact: $name"; exit 1; }
+          done
+          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber named/*
+          assets=$(uploaded_assets)
+          for name in "${required[@]}"; do
+            if ! grep -Fxq -- "$name" <<< "$assets"; then
+              echo "::error::Release $tag is missing $name."
               exit 1
             fi
           done
+          publish_draft

@@ -31,6 +31,69 @@ fn person(n: u8) -> PersonId {
 }
 
 #[test]
+fn the_first_releases_training_switch_is_never_read_as_the_helper_permission() {
+    let record = GroupRecord::default();
+    assert!(!record.help_train && !record.training_help);
+    // A record saved while an owner was sharing a run on the first release.
+    let mut old = serde_json::to_value(&record).unwrap();
+    old["training_help"] = true.into();
+    old.as_object_mut().unwrap().remove("help_train");
+    let loaded: GroupRecord = serde_json::from_value(old).unwrap();
+    assert!(loaded.training_help);
+    assert!(!loaded.help_train);
+    // The permission itself survives a save and load.
+    let on = GroupRecord {
+        help_train: true,
+        ..GroupRecord::default()
+    };
+    let saved = serde_json::to_string(&on).unwrap();
+    assert!(
+        serde_json::from_str::<GroupRecord>(&saved)
+            .unwrap()
+            .help_train
+    );
+}
+
+#[test]
+fn every_training_message_requires_current_membership_in_the_named_group() {
+    let mut log = Log::family();
+    log.add(2, Role::Member, 2000);
+    let model = ContentHash::of(b"model");
+    for work in [
+        crate::training::TrainingPeerRequest::Status,
+        crate::training::TrainingPeerRequest::Offers { have: Vec::new() },
+        crate::training::TrainingPeerRequest::FetchModel { model, offset: 0 },
+        crate::training::TrainingPeerRequest::Received { model },
+        crate::training::TrainingPeerRequest::Announce { models: Vec::new() },
+    ] {
+        let request = PeerRequest::Training {
+            group: log.group,
+            work: work.clone(),
+        };
+        assert_eq!(
+            admits_request(Some(&log.state()), &device(2), &request),
+            Ok(())
+        );
+        assert_eq!(
+            admits_request(Some(&log.state()), &device(3), &request),
+            Err(Refusal::NotAMember)
+        );
+        assert_eq!(
+            admits_request(None, &device(2), &request),
+            Err(Refusal::WrongGroup)
+        );
+        let wrong = PeerRequest::Training {
+            group: GroupId([99; 32]),
+            work,
+        };
+        assert_eq!(
+            admits_request(Some(&log.state()), &device(2), &wrong),
+            Err(Refusal::WrongGroup)
+        );
+    }
+}
+
+#[test]
 fn training_messages_require_current_membership_in_the_named_group() {
     let mut log = Log::family();
     log.add(2, Role::Member, 2000);
@@ -1856,6 +1919,7 @@ fn helper(instructions: &str) -> Template {
         tagline: "Knows our garden".into(),
         instructions: instructions.into(),
         expertise: vec!["roses".into()],
+        personality: None,
     }
 }
 
@@ -1972,6 +2036,7 @@ fn templates_are_checked_for_names_words_and_size() {
         tagline,
         instructions,
         expertise: vec!["topic".into(); MAX_TEMPLATE_TOPICS + 1],
+        personality: None,
     };
     assert_eq!(check_template(&crowded), Err(TemplateError::TooManyTopics));
 }
@@ -2233,5 +2298,440 @@ fn benchmark_group_history() {
         assert_eq!(view.artifacts.len(), 1_000);
         assert!(view.rejected.is_empty());
         assert!(view.pending.is_empty());
+    }
+}
+
+// ---- groups across the internet --------------------------------------------
+
+#[test]
+fn an_invite_lasts_a_week_survives_a_restart_and_can_be_cancelled() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let group = Log::family().group;
+    let now = Timestamp(1_000);
+    let grandad = Invite::new(
+        group,
+        InviteKind::Person {
+            name: "Grandad".into(),
+            role: Role::Member,
+        },
+        [1; 16],
+        now,
+    );
+    let laptop = Invite::new(group, InviteKind::OwnDevice, [2; 16], Timestamp(2_000));
+    assert_eq!(grandad.expires_at, Timestamp(1_000 + 7 * DAY));
+
+    let mut book = InviteBook::default();
+    book.issue(grandad.clone());
+    book.issue(laptop.clone());
+    let waiting: Vec<String> = book.pending(now).iter().map(PendingInvite::who).collect();
+    assert_eq!(waiting, ["Grandad", "Another of your computers"]);
+
+    // Switched off overnight: the link sent yesterday still works the next day.
+    let next_day = Timestamp(now.millis() + DAY);
+    let mut book = InviteBook::restore(book.saved(next_day), next_day);
+    assert_eq!(book.pending(next_day).len(), 2);
+    assert_eq!(
+        book.redeem(&grandad.proof(b"t"), b"t", next_day),
+        Ok(grandad.clone())
+    );
+    // A used invite is remembered as used until it would have expired anyway.
+    let mut book = InviteBook::restore(book.saved(next_day), next_day);
+    assert_eq!(
+        book.redeem(&grandad.proof(b"t"), b"t", next_day),
+        Err(RedeemError::AlreadyUsed)
+    );
+    assert_eq!(book.pending(next_day).len(), 1);
+
+    // Cancelling stops the link at once.
+    let id = InviteId::of(&laptop);
+    assert_eq!(book.waiting(&id, next_day), Some(&laptop));
+    assert!(book.cancel(&id));
+    assert!(!book.cancel(&id));
+    assert_eq!(
+        book.redeem(&laptop.proof(b"t"), b"t", next_day),
+        Err(RedeemError::Unknown)
+    );
+
+    // Nothing expired is kept or restored.
+    let late = Timestamp(now.millis() + 8 * DAY);
+    assert_eq!(book.saved(late), Vec::new());
+    let mut stale = InviteBook::default();
+    stale.issue(grandad);
+    assert_eq!(
+        InviteBook::restore(stale.saved(now), late).pending(late),
+        []
+    );
+}
+
+#[test]
+fn time_left_is_said_in_days_hours_or_minutes() {
+    const MINUTE: i64 = 60_000;
+    let now = Timestamp(0);
+    let left = |ms: i64| time_left_label(Timestamp(ms), now);
+    assert_eq!(left(7 * 24 * 60 * MINUTE), "7 days");
+    assert_eq!(left(47 * 60 * MINUTE), "about 47 hours");
+    assert_eq!(left(3 * 60 * MINUTE), "about 3 hours");
+    assert_eq!(left(119 * MINUTE), "about 119 minutes");
+    assert_eq!(left(MINUTE), "about 1 minute");
+    assert_eq!(left(1), "about 1 minute");
+    assert_eq!(left(-5), "about 1 minute");
+}
+
+#[test]
+fn the_view_says_who_is_online_and_how_each_computer_is_connected() {
+    let log = family_of_three();
+    let now = Timestamp(10 * 60_000);
+    let mut view = GroupsView::default();
+    view.apply(GroupEvent::Loaded {
+        this_computer: device(1),
+        group: Some(log.state()),
+    });
+    assert_eq!(
+        view.connection_summary(now),
+        "None of the 2 other computers are online now. They will catch up when they are."
+    );
+    view.apply(GroupEvent::Presence(std::collections::BTreeMap::from([
+        (device(2), Timestamp(now.0 - 5_000)),
+        (device(3), Timestamp(now.0 - 5 * 60_000)),
+    ])));
+    view.apply(GroupEvent::Network(GroupNetwork {
+        reach: Reachability::Anywhere,
+        routes: std::collections::BTreeMap::from([(device(2), Route::Relayed)]),
+        checked_at: Some(now),
+        checking: false,
+    }));
+    assert_eq!(view.others_online(now), (1, 2));
+    assert_eq!(
+        view.connection_summary(now),
+        "1 of the 2 other computers are online now."
+    );
+    let status = |n: u8| -> String {
+        view.rows()
+            .into_iter()
+            .flat_map(|row| row.computers)
+            .find(|computer| computer.device == device(n))
+            .expect("in the roster")
+            .status(now)
+    };
+    assert_eq!(
+        status(2),
+        "Online now · connected through a relay (still private, a little slower)"
+    );
+    assert_eq!(
+        status(3),
+        "Seen 5 min ago · it will catch up when it's back online"
+    );
+
+    view.apply(GroupEvent::Presence(std::collections::BTreeMap::from([
+        (device(2), now),
+        (device(3), now),
+    ])));
+    assert_eq!(
+        view.connection_summary(now),
+        "All 2 other computers are online now."
+    );
+    view.apply(GroupEvent::Network(GroupNetwork {
+        reach: Reachability::Offline,
+        ..GroupNetwork::default()
+    }));
+    assert!(
+        view.connection_summary(now)
+            .starts_with("This computer is offline.")
+    );
+    for reach in [
+        Reachability::Connecting,
+        Reachability::Anywhere,
+        Reachability::SameNetworkOnly,
+        Reachability::Offline,
+    ] {
+        assert_ne!(reach.title(), "");
+        assert!(reach.detail().ends_with('.'), "{reach:?}");
+    }
+}
+
+#[test]
+fn a_used_or_cancelled_invite_takes_its_link_off_the_screen_and_waiting_is_explained() {
+    let log = Log::family();
+    let invite = Invite::new(log.group, InviteKind::OwnDevice, [4; 16], Timestamp(0));
+    let link = JoinLink::new(
+        log.group,
+        "Family".into(),
+        device(1),
+        "Mum".into(),
+        InviteKind::OwnDevice,
+        invite.secret,
+        invite.expires_at,
+        None,
+        Vec::new(),
+    )
+    .encode();
+    let pending = PendingInvite {
+        id: InviteId::of(&invite),
+        kind: invite.kind.clone(),
+        expires_at: invite.expires_at,
+    };
+    let mut view = GroupsView::default();
+    view.apply(GroupEvent::Loaded {
+        this_computer: device(1),
+        group: Some(log.state()),
+    });
+    view.apply(GroupEvent::InviteReady {
+        link: link.clone(),
+        expires_at: invite.expires_at,
+        qr: vec![vec![true]],
+    });
+    view.apply(GroupEvent::Problem(GroupProblem::BadInvite));
+    view.apply(GroupEvent::InviteReady {
+        link: link.clone(),
+        expires_at: invite.expires_at,
+        qr: vec![vec![true]],
+    });
+    assert_eq!(view.problem, None, "a success clears the last complaint");
+    view.apply(GroupEvent::Invites(vec![pending]));
+    assert_eq!(view.invite.as_ref().map(|(text, _)| text), Some(&link));
+    assert_eq!(view.pending_invites.len(), 1);
+
+    view.apply(GroupEvent::Invites(Vec::new()));
+    assert_eq!(view.invite, None);
+    assert_eq!(view.invite_qr, Vec::<Vec<bool>>::new());
+    assert_eq!(view.pairing, PairingStage::Idle);
+
+    let waiting = JoinWaiting {
+        group_name: "Family".into(),
+        inviter_name: "Mum".into(),
+        tries: 2,
+    };
+    assert_eq!(
+        waiting.message(),
+        "Waiting for Mum's computer to answer. Ask Mum to switch it on and open Sovra. You'll join “Family” by itself as soon as it answers, so you can leave this open."
+    );
+    let mut joining = GroupsView::default();
+    joining.apply(GroupEvent::Pairing(PairingStep::PeerConnected));
+    joining.apply(GroupEvent::JoinWaiting(Some(waiting)));
+    assert!(joining.join_waiting.is_some());
+    joining.apply(GroupEvent::Pairing(PairingStep::Cancel));
+    assert_eq!(joining.join_waiting, None);
+}
+
+#[test]
+fn joining_and_new_arrivals_are_said_once_in_plain_words() {
+    let mut log = Log::family();
+    let alone = log.state();
+    log.add(2, Role::Member, 2_000);
+    let with_dad = log.state();
+    log.push(
+        device(1),
+        3_000,
+        MembershipBody::AddDevice {
+            person: person(1),
+            device: device(9),
+            name: "Mum's tablet".into(),
+        },
+    );
+    let with_tablet = log.state();
+
+    // Mum's screen hears that Dad arrived, then that her own tablet did.
+    let mut mum = GroupsView::default();
+    mum.apply(GroupEvent::Loaded {
+        this_computer: device(1),
+        group: Some(alone),
+    });
+    assert_eq!(mum.notice, None, "opening the app is not news");
+    mum.apply(GroupEvent::Changed(with_dad.clone()));
+    assert_eq!(
+        mum.notice.as_deref(),
+        Some("🎉 Person 2 joined the group on “Computer 2”.")
+    );
+    mum.apply(GroupEvent::Changed(with_dad.clone()));
+    mum.apply(GroupEvent::Changed(with_tablet));
+    assert_eq!(
+        mum.notice.as_deref(),
+        Some("🎉 “Mum's tablet” was added as another of Mum's computers.")
+    );
+
+    // Dad's screen says he is in, and does not announce him to himself.
+    let mut dad = GroupsView::default();
+    dad.apply(GroupEvent::Loaded {
+        this_computer: device(2),
+        group: None,
+    });
+    dad.apply(GroupEvent::Pairing(PairingStep::PeerConnected));
+    dad.apply(GroupEvent::Pairing(PairingStep::SkipCode));
+    dad.apply(GroupEvent::Pairing(PairingStep::Admitted {
+        group: with_dad.group,
+    }));
+    dad.apply(GroupEvent::Loaded {
+        this_computer: device(2),
+        group: Some(with_dad.clone()),
+    });
+    assert_eq!(
+        dad.notice.as_deref(),
+        Some("🎉 You're in. This computer is now part of “Family”.")
+    );
+    dad.apply(GroupEvent::Changed(with_dad));
+    assert!(
+        dad.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("You're in"))
+    );
+    dad.apply(GroupEvent::LeftGroup);
+    assert_eq!(dad.notice, None);
+}
+
+// ---- several groups, and finding things in a large one ------------------------
+
+fn summary(name: &str, id: u8, shown: bool) -> GroupSummary {
+    GroupSummary {
+        group: GroupId([id; 32]),
+        name: name.into(),
+        people: usize::from(id),
+        you: "Mum".into(),
+        shown,
+        new: 0,
+    }
+}
+
+#[test]
+fn a_group_off_screen_says_how_much_is_new_there() {
+    let mut work = summary("Work", 2, false);
+    assert_eq!(work.spoken(), "Open the group Work");
+    work.new = 1;
+    assert_eq!(work.label(), "Work · 2 people · 1 new");
+    assert_eq!(
+        work.spoken(),
+        "Open the group Work. 1 new thing was shared there"
+    );
+    work.new = 3;
+    assert_eq!(
+        work.spoken(),
+        "Open the group Work. 3 new things were shared there"
+    );
+    work.shown = true;
+    assert_eq!(work.spoken(), "Work, the group you are looking at");
+}
+
+#[test]
+fn switching_groups_clears_what_was_said_about_the_last_one() {
+    let log = Log::family();
+    let mut view = GroupsView::default();
+    view.apply(GroupEvent::Memberships(vec![summary("Family", 1, true)]));
+    view.apply(GroupEvent::Loaded {
+        this_computer: device(1),
+        group: Some(log.state()),
+    });
+    view.apply(GroupEvent::Problem(GroupProblem::NotAllowed));
+    view.apply(GroupEvent::ShortCodeReady {
+        code: "123 456".into(),
+        expires_at: Timestamp(5),
+    });
+    view.apply(GroupEvent::Problem(GroupProblem::NotAllowed));
+    // The same group still on screen: nothing is lost.
+    view.apply(GroupEvent::Memberships(vec![
+        summary("Family", 1, true),
+        summary("Work", 2, false),
+    ]));
+    assert!(view.short_code.is_some());
+    assert!(view.problem.is_some());
+    assert_eq!(summary("Work", 2, false).label(), "Work · 2 people");
+    assert_eq!(summary("Family", 1, true).label(), "Family · 1 person");
+
+    view.apply(GroupEvent::Memberships(vec![
+        summary("Family", 1, false),
+        summary("Work", 2, true),
+    ]));
+    assert_eq!(view.short_code, None);
+    assert_eq!(view.problem, None);
+    assert_eq!(view.pairing, PairingStage::Idle);
+    let offered: Vec<String> = view
+        .groups_to_share_with()
+        .into_iter()
+        .map(|group| group.name)
+        .collect();
+    assert_eq!(
+        offered,
+        ["Work", "Family"],
+        "the group on screen comes first"
+    );
+
+    // Arriving in a group from the start-or-join page keeps "You're in".
+    let mut joining = GroupsView {
+        notice: Some("🎉 You're in.".into()),
+        ..GroupsView::default()
+    };
+    joining.apply(GroupEvent::Memberships(vec![summary("Family", 1, true)]));
+    assert!(joining.notice.is_some());
+}
+
+#[test]
+fn people_and_notes_can_be_found_by_typing_part_of_them() {
+    let log = family_of_three();
+    let mut view = GroupsView::default();
+    view.apply(GroupEvent::Loaded {
+        this_computer: device(1),
+        group: Some(log.state()),
+    });
+    assert_eq!(view.people_matching("").len(), 3);
+    let found: Vec<(usize, String)> = view
+        .people_matching("  PERSON 3 ")
+        .into_iter()
+        .map(|(place, row)| (place, row.name))
+        .collect();
+    assert_eq!(
+        found,
+        [(2, "Person 3".to_owned())],
+        "with its place in the full list"
+    );
+    assert_eq!(
+        view.people_matching("computer 2").len(),
+        1,
+        "or by a computer's name"
+    );
+    assert_eq!(view.people_matching("nobody").len(), 0);
+
+    let mut shared = Shared::new(&log);
+    shared.share(
+        device(2),
+        5_000,
+        "The boiler service is on 12 March",
+        Vec::new(),
+    );
+    shared.share(device(3), 6_000, "Grandad's birthday is 4 June", Vec::new());
+    view.apply(GroupEvent::Knowledge(
+        shared.view().details.values().cloned().collect(),
+    ));
+    assert_eq!(view.notes_matching("").len(), 2);
+    let boiler = view.notes_matching("march BOILER");
+    assert_eq!(boiler.len(), 1);
+    assert!(view.knowledge[boiler[0]].text.contains("boiler"));
+    assert_eq!(view.notes_matching("dentist"), Vec::<usize>::new());
+}
+
+#[test]
+fn a_piece_of_a_chat_is_shared_as_a_note_or_as_a_document_when_long() {
+    assert_eq!(
+        share_from_chat("  The plumber is Sam, 01234 567890  ", "m1"),
+        GroupCommand::Share {
+            text: "The plumber is Sam, 01234 567890".into(),
+            about: Vec::new(),
+            with: None,
+        }
+    );
+    let long = format!("## Holiday plan\n\n{}", "Day one. ".repeat(400));
+    match share_from_chat(&long, "m2") {
+        GroupCommand::ShareArtifact {
+            title,
+            kind,
+            content,
+            local_id,
+            with,
+            ..
+        } => {
+            assert_eq!(title, "Holiday plan");
+            assert_eq!(kind, crate::artifacts::ArtifactKind::Document);
+            assert_eq!(content, long.trim());
+            assert_eq!(local_id, "chat-m2");
+            assert_eq!(with, None);
+        }
+        other => panic!("a long piece is a document: {other:?}"),
     }
 }

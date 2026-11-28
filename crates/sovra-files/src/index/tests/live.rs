@@ -94,6 +94,37 @@ fn progress_events_arrive_during_the_scan_and_never_go_backwards() {
     assert_eq!((last.0, last.1, last.2), (200, 200, true));
 }
 
+#[test]
+fn completed_scan_keeps_the_time_spent_finishing_its_last_file() {
+    struct LastFile(AtomicBool);
+    impl ScanObserver for LastFile {
+        fn cancellation(&self) -> Option<ScanCancellation> {
+            None
+        }
+        fn progress(&self, root: &IndexedRoot) {
+            if root.status == IndexStatus::Scanning
+                && root.progress.handled == 1
+                && !self.0.swap(true, Ordering::Relaxed)
+            {
+                let (_hold, wait) = std::sync::mpsc::channel::<()>();
+                let _ = wait.recv_timeout(Duration::from_millis(25));
+            }
+        }
+    }
+    let fixture = Fixture::new();
+    fixture.write("file.txt", "Finished reading");
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    let observer = LastFile(AtomicBool::new(false));
+    let done = store.scan(&root.id, &observer).unwrap();
+    assert!(observer.0.load(Ordering::Relaxed));
+    assert!(done.progress.elapsed_ms >= 25);
+    assert_eq!(
+        store.list().unwrap()[0].progress.elapsed_ms,
+        done.progress.elapsed_ms
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn a_rename_and_a_new_hard_link_in_one_scan_keep_both_files() {
@@ -165,6 +196,48 @@ fn unchanged_files_are_confirmed_without_reading_them_again() {
     let rebudgeted = store.scan(&root.id, &Observer::default()).unwrap();
     assert!(rebudgeted.progress.bytes_read > 0);
     assert_eq!(rebudgeted.progress.indexed, 20);
+}
+
+#[test]
+fn unchanged_streamed_text_is_reused_with_its_original_citation() {
+    let fixture = Fixture::new();
+    let name = "large.txt";
+    fixture.write(
+        name,
+        &format!(
+            "{}\nStreameduniquemarker",
+            "long line of text\n".repeat(90_000)
+        ),
+    );
+    let path = fixture.source().join(name);
+    set_modified(&path, 3_600);
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    let first = store.scan(&root.id, &Observer::default()).unwrap();
+    assert!(first.progress.bytes_read > std::fs::metadata(&path).unwrap().len());
+    let hit = search(&store, "Streameduniquemarker").remove(0);
+
+    let mut options = root.scan_options;
+    options.documents = sovra_core::file_index::DocumentBudget::Large;
+    store.set_scan_options(&root.id, options).unwrap();
+    let again = store.scan(&root.id, &Observer::default()).unwrap();
+    assert_eq!((again.progress.reused, again.progress.bytes_read), (1, 0));
+    assert_eq!(store.read(&hit.reference).unwrap(), hit);
+
+    // An old streaming revision cannot take the metadata shortcut.
+    store
+        .connect()
+        .unwrap()
+        .execute("UPDATE index_versions SET extractor_revision='legacy'", [])
+        .unwrap();
+    assert!(
+        store
+            .scan(&root.id, &Observer::default())
+            .unwrap()
+            .progress
+            .bytes_read
+            > 0
+    );
 }
 
 #[test]

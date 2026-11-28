@@ -5,7 +5,7 @@ files in each crate add crate-specific rules; the closest file wins. Reasoning a
 `docs/architecture.md`.
 
 Native Rust desktop app (a local LLM agent harness). GPUI via `gpui-kit` for UI, tokio for
-async, Velopack for installers and update feeds (in-app update checks are not wired). Rust 1.99.1 (pinned), edition 2024.
+async, Velopack for installers and update feeds (in-app update checks are not wired; open work is only `docs/roadmap.md`). Rust 1.99.1 (pinned), edition 2024.
 
 ## Commands
 
@@ -21,6 +21,7 @@ async, Velopack for installers and update feeds (in-app update checks are not wi
 | Docs links + mermaid    | `cargo xtask check-docs`    |
 | One crate's tests       | `cargo nextest run -p <crate>` (or `cargo test -p <crate>`) |
 | Install dev tools       | `cargo xtask setup`         |
+| Speed benchmarks        | `cargo bench -p sovra-core --bench search` (before/after any optimisation; `docs/performance.md`) |
 | Release build + package | `cargo xtask dist`          |
 
 **Definition of done:** `cargo xtask ci` passes. Never report a task complete without running it;
@@ -89,9 +90,13 @@ crates/
   sovra-files     Attachment readers, folder indexing and local file IO.
   sovra-skills    Imported skill packages and bounded YAML parsing.
   sovra-google    Google OAuth and REST behind the core GoogleConnector port.
+  sovra-oauth     Shared native OAuth callback, PKCE and cancellation for account adapters.
+  sovra-microsoft Microsoft public-client OAuth and Graph behind core Microsoft ports.
   sovra-github    GitHub device-flow sign-in (or a pasted key) and REST behind the core
                   GitHubConnector port.
-  sovra-providers  HTTP catalogs, connection validation, OS credentials and model metadata.
+  sovra-providers  HTTP catalogs, connection validation, OS credentials, model metadata, and
+                  online storage (S3-language buckets, WebDAV, Azure Blob) behind the core
+                  StorageConnector port.
   sovra-runtime   tokio on a background thread; serves the UI over channels (Client).
   sovra-store-surreal  SurrealDB adapter for MemoryStore. The only crate naming surrealdb.
   sovra-whatsapp  WhatsApp Web client adapter for the core MessagingChannel port. The only
@@ -99,8 +104,15 @@ crates/
   sovra-telegram  Telegram Bot API adapter for the same port (reqwest long polling; the
                   runtime drives polling through ChannelSession::poll).
   sovra-mesh      Peer-to-peer groups adapter. The only crate naming iroh.
-  sovra-train     Local training on Burn (CPU; CubeCL GPU behind `gpu`) behind the
-                  core swarm Objective port. The only crate naming burn.
+  sovra-train     Training engine on Burn behind the core TrainingEngine port (and the
+                  swarm Objective port): built-in byte-level models on Burn's pure-Rust
+                  CPU backend, and on a graphics card that passes the engine's own
+                  checks when built with the `gpu` feature (`sovra-app` enables it).
+                  The only crate naming burn and sysinfo.
+  sovra-wasm      The sealed box plugin code runs in: a WebAssembly interpreter behind the
+                  core PluginCodeEngine port. The only crate naming wasmi.
+  sovra-laya      Laya decision model (candle, CPU) that sorts messages by difficulty,
+                  behind the core DifficultyJudge port. The only crate naming laya-candle.
   sovra-ui        GPUI views. The only crate allowed to use gpui-kit.
   sovra-app       binary + composition root: velopack hook, paths, logging, wiring. No logic.
 xtask/            automation: ci, hooks, layering rules (xtask/src/deps.rs)

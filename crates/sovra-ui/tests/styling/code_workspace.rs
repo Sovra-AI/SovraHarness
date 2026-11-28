@@ -22,7 +22,9 @@ fn take(commands: &async_channel::Receiver<Command>) -> CodeCommand {
 }
 
 fn deliver(events: &async_channel::Sender<Event>, event: CodeEvent, cx: &mut TestAppContext) {
-    events.send_blocking(Event::Code(event)).unwrap();
+    events
+        .send_blocking(Event::Code(event))
+        .expect("Code view still receives events");
     settle(cx);
 }
 
@@ -261,6 +263,11 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
         reveal(window, "code-workspace-scroll", "code-draft", cx);
         window.click("code-draft", cx);
         window.input("First", cx);
+    })
+    .unwrap();
+    // Separate updates, like real keystrokes: a change event carries no text, so
+    // edits made in one update would both be read back as the final value.
+    cx.update_window(window.into(), |_, window, cx| {
         window.input(" and newer", cx);
     })
     .unwrap();

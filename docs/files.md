@@ -197,7 +197,10 @@ inventory filters and saved-text previews are available in Knowledge → Files; 
 indexing work remains active. See [folder indexing](skills-and-file-knowledge.md).
 
 Knowledge opens to Files. Use Add folders, Browse all files, or a folder's Browse
-files and Scan report actions. Browsing and reports each open a focused view;
+files and Scan report actions. **Save this answer** on a search passage keeps the
+file, the lines, the wording, and the UTC day that version was read. A later edit of
+the file does not replace that saved wording. See
+[Save the wording you read](skills-and-file-knowledge.md#save-the-wording-you-read). Browsing and reports each open a focused view;
 Back to folders returns to the folder controls. Folder settings show three notice
 examples with a direct link to the full report. Memories and How it works remain
 available in the navigation above the scrolling content.
@@ -264,8 +267,8 @@ Cancellation takes effect at the decoder's cooperative checkpoints; formats with
 internal checkpoints may still finish their current decode first. Cancelled reads
 preserve the previous searchable version and do not count as failed files. Runtime
 owns the signal watcher and releases it when the decode finishes. The configured
-decoder timeout is still not enforced without Xberg's tokio-runtime feature; a hard
-parser deadline remains open work. Text-stream cancellation is checked between blocks.
+decoder timeout is still not enforced without Xberg's tokio-runtime feature. A hard
+parser deadline is on the [roadmap](roadmap.md). Text-stream cancellation is checked between blocks.
 
 Decoder processing warnings and per-input errors are retained as reader notes,
 separate from source text. Indexed documents with usable text and a reported

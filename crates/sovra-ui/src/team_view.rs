@@ -1,6 +1,5 @@
-//! Team page: the user's AI helpers, ported from `SovraSRX` Team ("Your
-//! teammates"). Plain words throughout: each helper is a card with a face, a
-//! job and one line on how they help; editing is one short form.
+//! Team page: the user's AI helpers. Each card is the person. Opening it is
+//! how you chat, switch them on or off, edit, remove, or add them to a group.
 //!
 //! The roster lives in [`sovra_core::WorkspaceState::team`] (the shell folds
 //! `Event::Teams`); this view owns only its form and asks the runtime to change
@@ -15,28 +14,35 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    AnyElement, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, WeakEntity, Window, div,
 };
 use sovra_core::Command;
-use sovra_core::teams::{TeamCommand, TeamMember, helper_templates, member_id_for};
+use sovra_core::teams::{TeamCommand, TeamMember, TeamRoom, helper_templates, member_id_for};
 
 use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::shell::Shell;
 
-/// "Ask my team" (or one member, by `@handle`): the shell switches to chat.
+/// Opens chat for this team. A room is its own conversation. A member only
+/// pre-fills `@handle`. Neither means "ask every helper in this chat".
 pub(crate) struct AskTeam {
     pub(crate) member: Option<String>,
+    pub(crate) room: Option<TeamRoom>,
 }
 
 pub(crate) struct TeamView {
     shell: WeakEntity<Shell>,
+    /// The helper whose card is open. Actions live here, not on the card.
+    opened: Option<String>,
     /// The member being edited; `builtin`/`id` are kept from it on save.
     editing: Option<TeamMember>,
     adding: bool,
     error: Option<String>,
+    /// Helpers chosen for the next group chat. The lead joins on their own.
+    picked: Vec<String>,
+    group_hint: Option<String>,
     name: Entity<InputState>,
     icon: Entity<InputState>,
     role: Entity<InputState>,
@@ -57,9 +63,12 @@ impl TeamView {
         };
         Self {
             shell,
+            opened: None,
             editing: None,
             adding: false,
             error: None,
+            picked: Vec::new(),
+            group_hint: None,
             name: input("e.g. Grace", window, cx),
             icon: input("One emoji, e.g. 🌻", window, cx),
             role: input("e.g. Garden expert", window, cx),
@@ -95,6 +104,9 @@ impl TeamView {
         self.instructions.update(cx, |input, cx| {
             input.set_value(member.instructions.clone(), window, cx);
         });
+        if !member.id.is_empty() {
+            self.opened = Some(member.id.clone());
+        }
         self.editing = Some(member);
         self.adding = false;
         self.error = None;
@@ -157,15 +169,29 @@ impl Render for TeamView {
         });
         let t = design::tokens(cx);
         let members = self.members(cx);
+        let opened = self.opened.as_ref().and_then(|id| {
+            members
+                .iter()
+                .enumerate()
+                .find(|(_, member)| member.id == *id)
+                .map(|(index, member)| (index, member.clone()))
+        });
         let mut page = v_flex()
             .w_full()
             .max_w(t.layout.page_width)
             .mx_auto()
             .gap(t.space.large)
-            .child(Self::header(cx))
-            .child(how_it_works(cx));
+            .child(self.header(cx));
         if let Some(member) = &self.editing {
             page = page.child(self.form(member, cx));
+        } else if let Some((index, member)) = &opened {
+            page = page.child(opened_helper(
+                member,
+                *index,
+                can_share,
+                self.picked.iter().any(|id| id == &member.id),
+                cx,
+            ));
         }
         page = page.child(
             h_flex()
@@ -174,13 +200,16 @@ impl Render for TeamView {
                 .w_full()
                 .flex_wrap()
                 .gap(t.space.medium)
-                .children(
-                    members
-                        .iter()
-                        .enumerate()
-                        .map(|(index, member)| member_card(member, index, can_share, cx)),
-                ),
+                .children(members.iter().enumerate().map(|(index, member)| {
+                    member_card(
+                        member,
+                        index,
+                        self.opened.as_deref() == Some(member.id.as_str()),
+                        cx,
+                    )
+                })),
         );
+        page = page.child(how_it_works(cx));
         page = page.child(self.add_section(&members, cx));
         v_flex()
             .id("sovra-team-view")
@@ -195,29 +224,66 @@ impl Render for TeamView {
 }
 
 impl TeamView {
-    fn header(cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
-        h_flex()
+        let intro = "A group of AI helpers, each good at something different. A question can ask one helper or several, and the same helper can answer two parts at once.";
+        v_flex()
             .w_full()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
             .gap(t.space.small)
             .child(
-                design::page_header(
-                    "Your team",
-                    "A group of AI helpers, each good at something different. Ask them together and they talk it through, then Alex sums up what to do.",
-                    cx,
-                )
-                .flex_1()
-                .min_w_0(),
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(t.space.small)
+                    .child(
+                        design::page_header("Your team", intro, cx)
+                            .id("team-page-intro")
+                            .test_support()
+                            .aria_label(intro)
+                            .flex_1()
+                            .min_w_0(),
+                    )
+                    .child(
+                        design::button("team-start-group", "Start a group chat", cx)
+                            .flex_shrink_0()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                if view.picked.len() < 2 {
+                                    view.group_hint = Some("Pick at least two helpers.".into());
+                                    cx.notify();
+                                    return;
+                                }
+                                let room = TeamRoom::group(view.picked.clone());
+                                view.picked.clear();
+                                view.group_hint = None;
+                                cx.emit(AskTeam {
+                                    member: None,
+                                    room: Some(room),
+                                });
+                            })),
+                    )
+                    .child(
+                        design::primary_button("team-ask", "Ask my team", cx)
+                            .flex_shrink_0()
+                            .accessibility_label("Ask my team a question in Chat")
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                cx.emit(AskTeam {
+                                    member: None,
+                                    room: None,
+                                });
+                            })),
+                    ),
             )
-            .child(
-                design::primary_button("team-ask", "Ask my team", cx)
-                    .flex_shrink_0()
-                    .accessibility_label("Ask my team a question in Chat")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(AskTeam { member: None }))),
-            )
+            .children(self.group_hint.clone().map(|hint| {
+                div()
+                    .id("team-group-hint")
+                    .test_support()
+                    .aria_label(hint.clone())
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(cx.theme().danger)
+                    .child(hint)
+            }))
     }
 
     fn form(&self, member: &TeamMember, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -381,7 +447,7 @@ impl TeamView {
                     .gap(t.space.medium)
                     .children(templates.into_iter().enumerate().map(|(index, template)| {
                         let pick = template.clone();
-                        card_shell(("team-template", index), cx)
+                        card_shell(("team-template", index), Surface::Glass, cx)
                             .child(member_identity(&template, cx))
                             .child(
                                 design::button(("team-template-add", index), "Add to my team", cx)
@@ -391,7 +457,7 @@ impl TeamView {
                             )
                     }))
                     .child(
-                        card_shell("team-template-blank", cx)
+                        card_shell("team-template-blank", Surface::Glass, cx)
                             .child(
                                 div()
                                     .sovra_text(TextRole::SectionTitle, cx)
@@ -417,6 +483,7 @@ impl TeamView {
                                             conductor: false,
                                             active: true,
                                             builtin: false,
+                                            personality: None,
                                         },
                                         window,
                                         cx,
@@ -455,18 +522,27 @@ fn how_it_works(cx: &mut Context<TeamView>) -> impl IntoElement + use<> {
             )
             .child(div().min_w_0().sovra_text(TextRole::Body, cx).child(text))
     };
+    let steps = [
+        ("1", "Pick one helper, or a few for a group."),
+        ("2", "A question can ask one helper or several."),
+        (
+            "3",
+            "Ask everyone when you want the whole group. Alex sums up.",
+        ),
+    ];
     h_flex()
         .id("team-how-it-works")
+        .test_support()
+        .aria_label(steps.map(|(_, text)| text).join(" "))
         .w_full()
         .flex_wrap()
         .gap(t.space.small)
-        .child(step("1", "Ask a question in your own words.", cx))
-        .child(step("2", "The right helpers share their view.", cx))
-        .child(step("3", "Alex sums up and suggests next steps.", cx))
+        .children(steps.map(|(n, text)| step(n, text, cx)))
 }
 
 fn card_shell(
     id: impl Into<gpui_kit::ElementId>,
+    surface: Surface,
     cx: &Context<TeamView>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let t = design::tokens(cx);
@@ -477,16 +553,11 @@ fn card_shell(
         .max_w(t.layout.card_max_width)
         .gap(t.space.small)
         .p(t.space.medium)
-        .sovra_surface(Surface::Glass, cx)
+        .sovra_surface(surface, cx)
 }
 
 fn member_identity(member: &TeamMember, cx: &Context<TeamView>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    let role = if member.conductor {
-        format!("{} · leads the team", member.role)
-    } else {
-        member.role.clone()
-    };
     h_flex()
         .w_full()
         .min_w_0()
@@ -500,32 +571,21 @@ fn member_identity(member: &TeamMember, cx: &Context<TeamView>) -> impl IntoElem
         .child(
             v_flex()
                 .min_w_0()
-                // Named for phones and screen readers, so each card says whose it is.
                 .child(
                     div()
-                        .id(SharedString::from(format!(
-                            "team-member-name-{}",
-                            member.id
-                        )))
-                        .test_support()
-                        .role(Role::Heading)
-                        .aria_label(member.name.clone())
                         .sovra_text(TextRole::SectionTitle, cx)
                         .text_ellipsis()
                         .child(member.name.clone()),
                 )
                 .child(
                     div()
-                        .id(SharedString::from(format!(
-                            "team-member-role-{}",
-                            member.id
-                        )))
-                        .test_support()
-                        .role(Role::Label)
-                        .aria_label(role.clone())
                         .sovra_text(TextRole::Caption, cx)
                         .text_color(t.text_secondary)
-                        .child(role),
+                        .child(if member.conductor {
+                            format!("{} · leads the team", member.role)
+                        } else {
+                            member.role.clone()
+                        }),
                 ),
         )
 }
@@ -533,10 +593,62 @@ fn member_identity(member: &TeamMember, cx: &Context<TeamView>) -> impl IntoElem
 fn member_card(
     member: &TeamMember,
     index: usize,
-    can_share: bool,
+    open: bool,
     cx: &mut Context<TeamView>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
+    let id = member.id.clone();
+    let line = member.personality_line().to_owned();
+    card_shell(
+        ("team-member", index),
+        if open {
+            Surface::Elevated
+        } else {
+            Surface::Glass
+        },
+        cx,
+    )
+    .test_support()
+    .cursor_pointer()
+    .aria_label(format!("{}, {}, {line}", member.name, member.role))
+    .opacity(if member.active {
+        1.
+    } else {
+        t.chat.action_idle_opacity
+    })
+    .on_click(cx.listener(move |view, _, _, cx| {
+        view.opened = Some(id.clone());
+        view.editing = None;
+        view.error = None;
+        cx.notify();
+    }))
+    .child(member_identity(member, cx))
+    .child(
+        div()
+            .id(("team-member-line", index))
+            .test_support()
+            .min_w_0()
+            .sovra_text(TextRole::Body, cx)
+            .text_color(t.text_secondary)
+            .child(line),
+    )
+}
+
+fn opened_helper(
+    member: &TeamMember,
+    index: usize,
+    can_share: bool,
+    picked: bool,
+    cx: &mut Context<TeamView>,
+) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    let focus = member.focus_line();
+    let steps_back = member.defer_line();
+    let summary = format!(
+        "{name}, {role}. What they focus on: {focus}. Where they step back: {steps_back}.",
+        name = member.name,
+        role = member.role,
+    );
     // Built-in helpers come with Sovra, so only the person's own are worth sharing.
     let share = (can_share && !member.builtin).then(|| {
         let template = sovra_core::group::Template::Helper {
@@ -546,6 +658,7 @@ fn member_card(
             tagline: member.tagline.clone(),
             instructions: member.instructions.clone(),
             expertise: member.expertise.clone(),
+            personality: member.personality.clone(),
         };
         design::button(("team-member-share", index), "Share with my group", cx)
             .ghost()
@@ -562,6 +675,8 @@ fn member_card(
     let toggled = member.clone();
     let edited = member.clone();
     let asked = member.id.clone();
+    let chat_id = member.id.clone();
+    let pick_id = member.id.clone();
     let remove = (!member.builtin).then(|| {
         let id = member.id.clone();
         design::button(("team-member-remove", index), "Remove", cx)
@@ -571,19 +686,33 @@ fn member_card(
                 TeamView::send(TeamCommand::RemoveMember { id: id.clone() }, cx);
             }))
     });
-    card_shell(("team-member", index), cx)
+    v_flex()
+        .id("team-member-open")
         .test_support()
-        .opacity(if member.active {
-            1.
-        } else {
-            t.chat.action_idle_opacity
-        })
+        .w_full()
+        .max_w(t.layout.reading_width)
+        .min_w_0()
+        .gap(t.space.small)
+        .p(t.space.medium)
+        .sovra_surface(Surface::Elevated, cx)
+        .aria_label(summary)
         .child(member_identity(member, cx))
         .child(
             div()
+                .id("team-member-focus")
+                .test_support()
+                .min_w_0()
+                .sovra_text(TextRole::Body, cx)
+                .child(format!("What they focus on: {focus}")),
+        )
+        .child(
+            div()
+                .id("team-member-defer")
+                .test_support()
+                .min_w_0()
                 .sovra_text(TextRole::Body, cx)
                 .text_color(t.text_secondary)
-                .child(member.tagline.clone()),
+                .child(format!("Where they step back: {steps_back}")),
         )
         .child(
             Switch::new(("team-member-active", index))
@@ -604,6 +733,44 @@ fn member_card(
                 .flex_wrap()
                 .gap(t.space.compact)
                 .children(member.active.then(|| {
+                    let chat_with = chat_id.clone();
+                    design::button(
+                        ("team-member-chat", index),
+                        format!("Chat with {}", member.name),
+                        cx,
+                    )
+                    .small()
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(AskTeam {
+                            member: None,
+                            room: Some(TeamRoom::direct(chat_with.clone())),
+                        });
+                    }))
+                }))
+                .children((member.active && !member.conductor).then(|| {
+                    let id = pick_id.clone();
+                    design::button(
+                        ("team-member-pick", index),
+                        if picked {
+                            "In this group"
+                        } else {
+                            "Add to group"
+                        },
+                        cx,
+                    )
+                    .small()
+                    .selected(picked)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if view.picked.iter().any(|picked| picked == &id) {
+                            view.picked.retain(|picked| picked != &id);
+                        } else {
+                            view.picked.push(id.clone());
+                        }
+                        view.group_hint = None;
+                        cx.notify();
+                    }))
+                }))
+                .children(member.active.then(|| {
                     design::button(
                         ("team-member-ask", index),
                         format!("Ask {}", member.name),
@@ -613,6 +780,7 @@ fn member_card(
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(AskTeam {
                             member: Some(asked.clone()),
+                            room: None,
                         });
                     }))
                 }))
@@ -629,30 +797,41 @@ fn member_card(
         )
 }
 
-/// In the chat box: one button switches between Sovra alone and the whole team.
+/// In the chat box: opens a new helper chat and leaves this conversation alone.
+/// When helpers are already in this chat, the same button returns it to Sovra.
 pub(crate) fn composer_team_button(
     shell: &Shell,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    let team = shell.state.team_mode;
+    let team = shell.state.room.is_team_chat();
     let button = design::round_icon_button("composer-team-mode", t.chat.send_size)
         .icon(gpui_kit::component::Icon::new(
             gpui_kit::assets::IconName::Users,
         ))
         .selected(team)
         .accessibility_label(if team {
-            "My team is answering. Click so only Sovra answers"
+            "Helpers are in this chat. Click so only Sovra answers"
         } else {
-            "Ask my team instead of Sovra"
+            "Start a new chat with my helpers"
         })
         .tooltip(if team {
-            "Your team answers · click for Sovra only"
+            "Helpers answer this chat · click for Sovra only"
         } else {
-            "Ask my team"
+            "New chat with my helpers"
         })
-        .on_click(cx.listener(|shell, _, _, cx| {
-            shell.state.team_mode = !shell.state.team_mode;
+        .on_click(cx.listener(|shell, _, window, cx| {
+            if shell.state.room.is_team_chat() {
+                shell.state.set_room(TeamRoom::ordinary());
+            } else {
+                shell.state.open_distinct_room(TeamRoom::all_helpers());
+                shell.select_tab(sovra_core::NavTab::Chat, cx);
+            }
+            shell
+                .composer_input
+                .read(cx)
+                .focus_handle(cx)
+                .focus(window, cx);
             shell.refresh(cx);
         }));
     if team {
@@ -673,17 +852,25 @@ pub(crate) fn composer_team_note(shell: &Shell, cx: &mut Context<Shell>) -> Opti
             crate::agui_widgets::render_docked_team_board(&activity, cx).into_any_element(),
         );
     }
-    if !shell.state.team_mode {
-        return None;
-    }
+    let blurb = sovra_core::teams::room_blurb(&shell.state.room, &shell.state.team.members)?;
     let t = design::tokens(cx);
-    let helpers = shell.state.team.active().filter(|m| !m.conductor).count();
+    let ask_everyone = shell.state.room.is_group().then(|| {
+        Switch::new("composer-ask-everyone")
+            .checked(shell.state.room.ask_everyone())
+            .label("Ask everyone")
+            .on_click(cx.listener(|shell, checked: &bool, _, cx| {
+                shell.state.set_ask_everyone(*checked);
+                shell.refresh(cx);
+            }))
+    });
     Some(
         h_flex()
             .id("composer-team-note")
             .test_support()
+            .aria_label(blurb.clone())
             .w_full()
             .min_w_0()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap(t.space.compact)
@@ -693,15 +880,15 @@ pub(crate) fn composer_team_note(shell: &Shell, cx: &mut Context<Shell>) -> Opti
                     .min_w_0()
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(t.text_secondary)
-                    .text_ellipsis()
-                    .child(format!("Your team ({helpers} helpers) will answer")),
+                    .child(blurb),
             )
+            .children(ask_everyone)
             .child(
                 design::button("composer-team-off", "Ask Sovra only", cx)
                     .xsmall()
                     .ghost()
                     .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.state.team_mode = false;
+                        shell.state.set_room(TeamRoom::ordinary());
                         shell.refresh(cx);
                     })),
             )

@@ -15,22 +15,46 @@ and are designed for someone with no technical experience.
 
 ## Ask a team and save work
 
-1. Open **Team**, choose the helpers you want, and use **Ask my team**.
-2. Review the team-mode indicator above the composer, then send your question.
-   **Ask Sovra only** returns to an ordinary chat.
-3. Watch the **Waiting / Working / Done** board as replies arrive. Use Stop to
-   interrupt a run.
+1. Open **Team**. Each card is a person: a face, a name, a job, and one line
+   about how they sound. Open a card to chat with that helper, switch them on
+   or off, edit them, remove a helper you added, or add them to a group. The
+   opened card says what they focus on and where they step back. **Ask my team**
+   and **Start a group chat** stay on the page. **Ask my team**, or the helpers
+   button in the chat box, opens a new chat and leaves the one you were in
+   alone. Ask everyone stays off until you turn it on. A new team starts with
+   Alex, Morgan, Priya, Jamie, Sam, Robin, Noor, Kai, Scout (looks things up on
+   the web), Quinn (prices and trade-offs), and Mara (the right words on the
+   right channel). **Add a helper** also offers Engineer, Designer, Sales,
+   Operations, Skeptic, Visionary, Diplomat, and Hustler, plus the helpers that
+   were already there. A team you already saved keeps your edits and anyone you
+   switched off, and gains any of these helpers that was missing.
+2. A question can ask one helper or several. The same helper can answer two
+   parts at the same time. A stray word does not pull in an extra helper when
+   someone else is the stronger match. Turn on **Ask everyone** when you want
+   the whole group to answer. **Ask Sovra only** returns to a normal chat.
+   Each chat keeps its own helpers. A later round only calls helpers who are
+   already in that chat.
+3. When several helpers speak, Alex joins. Alex stops if the next round repeats
+   the last one, adds little, or they are unsure. Watch the **Waiting / Working /
+   Done** board. A helper with nothing to add is named on their card. Use Stop
+   to interrupt a run.
 4. Choose **Save** on a reply or code block to keep it in Artifacts.
 
 Helpers use the model selected in Models. Members selected for a round work in
-parallel, then the Conductor decides whether another round is needed. Core rules
-bound rounds and reply counts. A member can pass without showing protocol text.
-Team replies retain their authorship; see [team memory](memory-capture-and-recall.md#one-team-turn).
+parallel, then Alex decides whether another round is needed. From the second
+round, a continue that repeats the previous round, adds little new wording, or
+is unsure hands the chat back. A turn stays within three rounds and eight
+replies. A helper can pass without showing protocol text. Team replies retain
+their authorship; see [team memory](memory-capture-and-recall.md#one-team-turn).
 
 In **Artifacts**, use folders, favorites, search, and sorting to find saved work.
 Editing keeps versions. Back and Cancel ask before discarding unsaved edits;
 a failed save keeps the draft. Deletion is soft and asks for confirmation.
 See the website section below for browser previews and build requirements.
+
+**Artifacts → Decisions** keeps a company decision as its own record, with
+criteria, cited wording, a second person's acceptance and retained versions.
+Chat replies also offer **Record a decision**. See [Decision records](decisions.md).
 
 ## Everything streams as AG-UI
 
@@ -94,7 +118,7 @@ The compiler lists every `match` that needs the new variant.
   - "Open in browser".
   - The live card says "Priya is answering…" and "Nothing to add".
 - **One obvious action per place.**
-  - The Team page has one primary button, **Ask my team**.
+  - The Team page leads with the helpers. **Ask my team** and **Start a group chat** stay on the page. Chat, on/off, edit, remove, and group pick are on the opened helper.
   - Each reply has **Save**.
   - Each artifact has **Copy**, **Save to my computer** and, for web pages, diagrams
     and pictures, **Open in browser**.
@@ -102,7 +126,9 @@ The compiler lists every `match` that needs the new variant.
   - Editing an artifact keeps the old content as a version.
   - Deleting is soft in the store and needs a second click ("Click again to delete").
   - Built-in helpers are switched off rather than deleted, and **Restore original**
-    brings back their settings.
+    brings back their settings, including how they sound and where they step back.
+  - A saved team gains any missing shipped helper. It does not overwrite an edit
+    or switch someone back on.
 - **Team mode is never a surprise.** While it is on, a note above the chat box says
   so and offers **Ask Sovra only**.
 - **Nothing is executed inside the app.**
@@ -125,8 +151,10 @@ The compiler lists every `match` that needs the new variant.
   single-member turn.
 - **`sovra-store-surreal`:** the roster and artifacts round-trip, and soft delete works.
 - **`sovra-runtime`:** through `Client`, the roster is seeded, edited, switched off and
-  reset. Artifacts are saved, edited, exported as CSV, opened and deleted. A team turn
-  with no AI connected explains how to connect one.
+  reset. A saved roster that already edited Alex and switched Morgan off loads again
+  with those changes and with Scout, Quinn, and Mara. Artifacts are saved, edited,
+  exported as CSV, opened and deleted. A team turn with no AI connected explains how
+  to connect one.
 - **`sovra-ui`:** headless tests cover:
   - the Team page at 640×420, at 2560×1440 and at 200% text size, in both themes;
   - "Ask my team" sending a team run;

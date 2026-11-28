@@ -14,6 +14,9 @@ pub use builtin::{SkillCardCopy, builtin_skills};
 
 pub const MAX_SKILL_BYTES: usize = 64 * 1024;
 pub const MAX_SKILLS: usize = 256;
+/// Skill metadata holding an everyday request for the Skills page, so a skill someone
+/// adds can show a real example instead of its command name.
+pub const EXAMPLE_METADATA_KEY: &str = "sovra-example";
 /// The standing list rides on every turn, so it is bounded; `load_skill` searches the rest.
 const AUTO_APPLY_LISTING_BYTES: usize = 6 * 1024;
 const AUTO_APPLY_DESCRIPTION_CHARS: usize = 280;
@@ -25,15 +28,18 @@ pub enum SkillAction {
     AddFiles,
     IndexFolder,
     Help,
+    Plugins,
     NewChat,
     Models,
     Training,
     Code,
     Knowledge,
+    ExploreKnowledge,
     Schedules,
     Agents,
     TeamChat,
     Artifacts,
+    Decisions,
     Connections,
     /// Opens Connections on the card that asks for a web address.
     ConnectService,
@@ -478,7 +484,9 @@ fn score(skill: &Skill, query: &str) -> Option<u8> {
         Some(3)
     } else if skill.name.contains(query) || title.contains(query) {
         Some(4)
-    } else if query.len() >= 3 && skill.description.to_lowercase().contains(query) {
+    } else if query.len() >= 3
+        && crate::text_search::Needle::new(query).found_in(&skill.description)
+    {
         Some(5)
     } else {
         None

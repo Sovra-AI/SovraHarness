@@ -16,7 +16,7 @@ use gpui_kit::{
     TestSupportExt as _, Window, div, relative,
 };
 use sovra_core::{
-    Command, NavTab,
+    Command,
     skills::{Skill, SkillCommand, SkillEvent, SkillKind, valid_name},
 };
 
@@ -38,10 +38,11 @@ pub(crate) enum SkillCategoryFilter {
     Presentation,
     Workspace,
     Custom,
+    Plugins,
 }
 
 impl SkillCategoryFilter {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::All,
         Self::Research,
         Self::Files,
@@ -50,6 +51,7 @@ impl SkillCategoryFilter {
         Self::Presentation,
         Self::Workspace,
         Self::Custom,
+        Self::Plugins,
     ];
 
     fn id(self) -> &'static str {
@@ -62,6 +64,7 @@ impl SkillCategoryFilter {
             Self::Presentation => "skill-filter-presentation",
             Self::Workspace => "skill-filter-workspace",
             Self::Custom => "skill-filter-custom",
+            Self::Plugins => "skill-filter-plugins",
         }
     }
 
@@ -76,6 +79,7 @@ impl SkillCategoryFilter {
             Self::Presentation => "Presentation",
             Self::Workspace => "Workspace",
             Self::Custom => OWN,
+            Self::Plugins => "Plugins",
         };
         GROUPS.iter().find(|group| group.key == key)
     }
@@ -285,25 +289,6 @@ impl SkillLibrary {
 }
 
 impl Shell {
-    pub(crate) fn show_skill_help(
-        &mut self,
-        name: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.skill_library.category = SkillCategoryFilter::All;
-        self.skill_library
-            .search
-            .update(cx, |input, cx| input.set_value(name, window, cx));
-        // An unfinished custom skill stays open; the requested card appears once
-        // the person saves or cancels that edit.
-        if self.skill_library.creating || self.skill_library.editing.is_some() {
-            self.skill_library.notice =
-                "Finish or cancel your current skill edit to see the requested helper.".into();
-        }
-        self.select_tab(NavTab::Skills, cx);
-    }
-
     fn save_skill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let view = &self.skill_library;
         if view.pending_save.is_some() {
@@ -568,10 +553,11 @@ fn render_header(
                 div()
                     .id("skills-tip")
                     .test_support()
+                    .aria_label(tip.clone())
                     .min_w_0()
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(t.text_secondary)
-                    .child(tip),
+                    .child(design::text_with_slash_pills("skills", &tip, cx)),
             ),
     )
 }
@@ -631,11 +617,18 @@ const OWN: &str = "Your skills";
 const OTHER: &str = "";
 
 /// Page order: your own first, everyday helpers next, shortcuts to Sovra's pages last.
-const GROUPS: [Group; 8] = [
+const GROUPS: [Group; 9] = [
     Group {
         key: OWN,
         heading: "Made by you",
         blurb: "Recipes you taught Sovra in your own words.",
+        icon: IconName::BookOpen,
+        tone: |tiles| tiles.categories[4],
+    },
+    Group {
+        key: "Plugins",
+        heading: "From plugins",
+        blurb: "Skills from plugins you have turned on.",
         icon: IconName::BookOpen,
         tone: |tiles| tiles.categories[4],
     },
@@ -691,6 +684,12 @@ const GROUPS: [Group; 8] = [
 ];
 
 fn group_key(skill: &Skill) -> &'static str {
+    if skill
+        .metadata
+        .contains_key(sovra_core::plugins::PLUGIN_METADATA_KEY)
+    {
+        return "Plugins";
+    }
     if !skill.builtin || skill.category == OWN {
         return OWN;
     }
@@ -700,7 +699,7 @@ fn group_key(skill: &Skill) -> &'static str {
         .map_or(OTHER, |group| group.key)
 }
 
-fn skill_icon(skill: &Skill) -> IconName {
+pub(crate) fn skill_icon(skill: &Skill) -> IconName {
     match skill.name.as_str() {
         "files" | "read-files" | "document-reader" | "document-author" | "documentation" => {
             IconName::FileText
@@ -722,6 +721,7 @@ fn skill_icon(skill: &Skill) -> IconName {
         "artifacts" | "save-artifact" => IconName::LibraryBig,
         "settings" => IconName::Settings,
         "models" => IconName::Box,
+        "storage" => IconName::Cloud,
         _ => GROUPS
             .iter()
             .find(|group| group.key == group_key(skill))
@@ -747,7 +747,7 @@ pub(crate) fn tile(icon: IconName, tone: design::TileTone, cx: &App) -> impl Int
         )
 }
 
-fn columns(width: design::WidthClass) -> usize {
+pub(crate) fn columns(width: design::WidthClass) -> usize {
     match width {
         design::WidthClass::Compact => 1,
         design::WidthClass::Medium => 2,
@@ -758,7 +758,7 @@ fn columns(width: design::WidthClass) -> usize {
 }
 
 /// Equal-width rows, so a short last row keeps the same card width as the rest.
-fn grid(cells: Vec<AnyElement>, columns: usize, cx: &App) -> impl IntoElement + use<> {
+pub(crate) fn grid(cells: Vec<AnyElement>, columns: usize, cx: &App) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let mut rows = Vec::new();
     let mut cells = cells.into_iter().peekable();
@@ -1032,9 +1032,18 @@ fn editor(view: &SkillLibrary, cx: &mut Context<Shell>) -> impl IntoElement + us
                 )
                 .child(
                     div()
+                        .id("skill-editor-slash-hint")
+                        .test_support()
+                        .aria_label(
+                            "Turn this off to use it only when you pick it from the / menu.",
+                        )
                         .sovra_text(TextRole::Caption, cx)
                         .text_color(t.text_secondary)
-                        .child("Turn this off to use it only when you pick it from the / menu."),
+                        .child(design::text_with_slash_pills(
+                            "skill-editor",
+                            "Turn this off to use it only when you pick it from the / menu.",
+                            cx,
+                        )),
                 ),
         )
         .child(
@@ -1163,17 +1172,21 @@ fn card(
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let name = skill.name.clone();
+    let run_name = name.clone();
+    let example_name = name.clone();
     let toggle_name = name.clone();
     let delete_name = name.clone();
     let confirm_name = name.clone();
     let editing = skill.clone();
     let enabled = skill.enabled;
-    let is_action = matches!(skill.kind, SkillKind::Action(_));
-    let kind = skill.kind.clone();
     let copy = skill.friendly_card_copy();
-    let sample_draft = copy.sample_draft.clone();
-    let use_draft = skill.composer_draft();
-    let show_example = sample_draft != use_draft;
+    let example_arguments = copy
+        .sample_draft
+        .split_once(char::is_whitespace)
+        .map_or("", |(_, args)| args)
+        .to_owned();
+    let coding_draft = (skill.name == sovra_core::CODING_SKILL).then(|| skill.composer_draft());
+    let show_example = coding_draft.is_none() && !example_arguments.trim().is_empty();
     let mut visible = format!(
         "{}\n{}\n{}",
         copy.friendly_title, copy.summary, copy.example_display
@@ -1182,7 +1195,11 @@ fn card(
         visible.push_str("\nOff");
     }
 
-    let primary_cta_label = if is_action { "Open now" } else { "Try in chat" };
+    let primary_cta_label = if skill.name == "raspberry-pi" {
+        "Open now"
+    } else {
+        "Try in chat"
+    };
     let primary_accessible_label = format!("{primary_cta_label}: {}", copy.friendly_title);
 
     let mut card = v_flex()
@@ -1230,8 +1247,13 @@ fn card(
         )
         .child(
             div()
+                .id(("skill-example", index))
+                .test_support()
                 .w_full()
                 .min_w_0()
+                .max_w_full()
+                .overflow_hidden()
+                .whitespace_normal()
                 .py(t.space.compact)
                 .px(t.space.small)
                 .rounded(t.radius.input)
@@ -1240,7 +1262,11 @@ fn card(
                 .bg(t.subtle)
                 .sovra_text(TextRole::Caption, cx)
                 .text_color(t.text_secondary)
-                .child(copy.example_display),
+                .child(
+                    design::paragraph(copy.example_display)
+                        .id(("skill-example-copy", index))
+                        .whitespace_normal(),
+                ),
         )
         // Pushes the buttons to the bottom so cards in a row line up.
         .child(div().flex_1());
@@ -1253,25 +1279,32 @@ fn card(
         .child(
             design::primary_button(("skill-use", index), primary_cta_label, cx)
                 .small()
-                .icon(if is_action {
-                    IconName::ArrowRight
-                } else {
-                    IconName::MessageCircle
-                })
+                .icon(IconName::MessageCircle)
                 .disabled(!enabled)
                 .accessibility_label(primary_accessible_label)
                 .on_click(cx.listener(move |shell, _, window, cx| {
-                    match kind {
-                        SkillKind::Action(action) => {
-                            // Opening a page must not replace an unfinished chat draft.
-                            let draft = shell.composer_input.read(cx).value().to_string();
-                            shell.run_skill_action(action, &draft, window, cx);
-                        }
-                        SkillKind::Procedure => {
-                            shell.select_tab(NavTab::Chat, cx);
-                            shell.fill_composer_draft(&use_draft, window, cx);
-                        }
+                    if let Some(draft) = &coding_draft {
+                        shell
+                            .state
+                            .set_room(sovra_core::teams::TeamRoom::ordinary());
+                        shell.select_tab(sovra_core::NavTab::Chat, cx);
+                        shell.fill_composer_draft(draft, window, cx);
+                        return;
                     }
+                    if run_name == "raspberry-pi" {
+                        shell.run_skill_action(
+                            sovra_core::skills::SkillAction::RaspberryPi,
+                            "",
+                            window,
+                            cx,
+                        );
+                        return;
+                    }
+                    let draft = shell.composer_input.read(cx).value();
+                    let arguments =
+                        crate::widgets::skill_pill::leading_skill(&shell.skills, &draft)
+                            .map_or(draft.as_ref(), |(_, range)| draft[range.end..].trim_start());
+                    shell.stage_skill(&run_name, arguments, window, cx);
                 })),
         )
         .children(show_example.then(|| {
@@ -1280,8 +1313,7 @@ fn card(
                 .ghost()
                 .disabled(!enabled)
                 .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.select_tab(NavTab::Chat, cx);
-                    shell.fill_composer_draft(&sample_draft, window, cx);
+                    shell.stage_skill(&example_name, &example_arguments, window, cx);
                 }))
         }));
 
@@ -1306,7 +1338,11 @@ fn card(
                 }),
         );
     }
-    if !skill.builtin {
+    if !skill.builtin
+        && !skill
+            .metadata
+            .contains_key(sovra_core::plugins::PLUGIN_METADATA_KEY)
+    {
         actions = actions
             .child(
                 design::button(("skill-edit", index), "Edit", cx)

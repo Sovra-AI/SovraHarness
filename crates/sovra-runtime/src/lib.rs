@@ -4,12 +4,14 @@
 //!
 //! The UI never sees tokio, and this crate never sees the UI.
 
+mod ai_tiers;
 mod artifacts;
 mod auth;
 mod chat_history;
 mod code;
 pub use code::CodeConfig;
 mod connections;
+mod decisions;
 mod development;
 mod private_storage;
 mod remote_control;
@@ -22,31 +24,41 @@ mod files;
 mod github;
 mod google;
 mod groups;
+mod knowledge_analysis;
+mod local_models;
 mod mcp;
 mod memory_capture;
 mod memory_review;
 mod memory_semantic;
+mod microsoft;
 mod model_priority;
 mod models;
+mod quiet_deadline;
+pub use local_models::LocalModelServers;
 mod recalling;
 mod remembering;
 mod schedules;
+mod secret_vault;
+pub use secret_vault::background_vault;
+mod plugins;
 mod skills;
+mod storage;
 mod terminal;
 pub use mcp::{PiPrograms, SAMPLE_SERVER_FLAG, run_raspberry_pi_mcp_server, run_sample_mcp_server};
 pub use terminal::TerminalConfig;
 mod teams;
 mod training;
+pub use ai_tiers::LayaSetup;
 pub use groups::{GroupServices, QrEncoder, TransportFactory, TransportFuture};
 pub use models::ModelsConfig;
 pub use schedules::{JsonScheduleStore, MemoryScheduleStore};
+pub use storage::StorageConfig;
 pub use training::TrainingConfig;
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_channel::{Receiver, Sender};
-use sovra_adk::decision_client::fetch_systemone_answers;
 use sovra_adk::{AdkHarness, SearchClient};
 use sovra_core::{
     AgentConfig, Command, Event, MemoryError, MemoryStore, RoutingConfig, SpecialistAgentSpec,
@@ -312,11 +324,16 @@ pub fn start_with_auth(
             models,
             files,
             skills,
+            plugins: None,
+            plugin_hosts: sovra_core::plugins::GitHubHosts::default(),
+            plugin_code: None,
             index,
             messaging,
             signin: google,
             google: None,
             github: None,
+            storage: None,
+            microsoft: None,
             development: None,
             remote_control: None,
             probes: Vec::new(),
@@ -341,6 +358,11 @@ pub struct RuntimeServices {
     pub models: Option<ModelsConfig>,
     pub files: Option<Arc<dyn sovra_core::files::FileStore>>,
     pub skills: Option<Arc<dyn sovra_core::skills::SkillStore>>,
+    pub plugins: Option<Arc<dyn sovra_core::plugins::PluginStore>>,
+    /// Where plugins added from a GitHub repository are read from.
+    pub plugin_hosts: sovra_core::plugins::GitHubHosts,
+    /// The sealed box plugin code runs in. `None` leaves code plugins' tools out.
+    pub plugin_code: Option<Arc<dyn sovra_core::plugins::PluginCodeEngine>>,
     pub index: Option<Arc<dyn sovra_core::file_index::FileIndex>>,
     pub messaging: MessagingChannels,
     /// Google Sign-In for the login screen.
@@ -349,6 +371,9 @@ pub struct RuntimeServices {
     pub google: Option<Arc<dyn sovra_core::google::GoogleConnector>>,
     /// The person's GitHub account (Connections page and agent tools).
     pub github: Option<Arc<dyn sovra_core::github::GitHubConnector>>,
+    pub microsoft: Option<Arc<dyn sovra_core::microsoft::MicrosoftConnector>>,
+    /// Online storage places (Connections page and agent tools). `None` hides them.
+    pub storage: Option<StorageConfig>,
     /// Local control follows the build startup policy and remains revocable in Settings.
     pub development: Option<DevelopmentConfig>,
     /// Independently paired phones; always starts disabled.
@@ -464,11 +489,16 @@ async fn serve(
         models,
         files,
         skills: skill_store,
+        plugins: plugin_store,
+        plugin_hosts,
+        plugin_code,
         index,
         messaging,
         signin,
         google,
         github,
+        microsoft,
+        storage,
         development,
         remote_control,
         probes,
@@ -507,12 +537,15 @@ async fn serve(
     );
     let google = google::GoogleRuntime::start(google, events.clone(), &handle);
     let github = github::GitHubRuntime::start(github, events.clone(), &handle);
+    let microsoft =
+        microsoft::MicrosoftRuntime::start(microsoft, files.clone(), events.clone(), &handle);
+    let storage = storage::StorageRuntime::start(storage, files.clone(), events.clone(), &handle);
     let groups = groups::GroupRuntime::start(group_services, events.clone(), &handle);
     let training =
         training::TrainingRuntime::start(training, events.clone(), groups.training(), &handle);
     let terminal = terminal::TerminalRuntime::start(terminal, events.clone(), &handle).await;
     let mut file_index = file_index::IndexRuntime::start(
-        index,
+        index.clone(),
         events.clone(),
         &handle,
         models.as_ref().map(|m| m.repository.clone()),
@@ -520,8 +553,19 @@ async fn serve(
     let file_jobs = files
         .as_ref()
         .map(|store| files::FileRuntime::start(store.clone(), events.clone(), &handle));
-    let load_skills = skill_store.is_some();
-    let skills = skills::SkillsRuntime::start(skill_store, events.clone(), &handle);
+    let load_skills = skill_store.is_some() || plugin_store.is_some();
+    let code_tools = Arc::new(plugins::code::CodeTools::default());
+    let skills = skills::SkillsRuntime::start(
+        skill_store,
+        plugins::PluginServices {
+            store: plugin_store,
+            hosts: plugin_hosts,
+            engine: plugin_code,
+            code: Arc::clone(&code_tools),
+        },
+        events.clone(),
+        &handle,
+    );
     let mut session_files = std::collections::BTreeMap::<String, Vec<String>>::new();
     let harness = build_harness(&agent_config);
     let search =
@@ -607,6 +651,17 @@ async fn serve(
         std::env::temp_dir().join("sovra-artifact-views"),
         terminal.project_access(),
     );
+    let mut explorer = knowledge_analysis::Explorer::new(
+        knowledge_analysis::Sources {
+            groups: groups.knowledge.clone(),
+            media: files.clone(),
+            files: index,
+            memory: memory.clone(),
+            control: memory_control.clone(),
+            artifacts: artifact_library.clone(),
+        },
+        events.clone(),
+    );
     let team = teams::TeamRuntime::new(memory.clone(), events.clone());
     connections.attach_store(memory.clone());
     tracing::info!(
@@ -641,6 +696,8 @@ async fn serve(
         .map(|config| development::DevelopmentRuntime::start(config, events.clone(), &handle));
     google.send(sovra_core::google::GoogleCommand::Load);
     github.send(sovra_core::github::GitHubCommand::Load);
+    microsoft.send(sovra_core::microsoft::MicrosoftCommand::Load);
+    storage.send(sovra_core::storage::StorageCommand::Load);
     let (schedules, events) = schedules::SchedulesRuntime::start(
         schedule_store,
         events,
@@ -688,6 +745,7 @@ async fn serve(
                     session_id,
                     prompt,
                     context,
+                    ..
                 }) if connections.private_access(session_id) => {
                     worker
                         .record_user(session_id, prompt, context.current())
@@ -744,10 +802,14 @@ async fn serve(
             Command::Code(command) => code.send(command),
             Command::Training(command) => training.send(command),
             Command::Auth(command) => auth.handle(command),
+            Command::Decisions(command) => auth.decisions(command),
             Command::Memory(command) => memory_review.send(command),
             Command::Skills(command) => skills.send(command),
+            Command::Plugins(command) => skills.send_plugin(command),
             Command::Google(command) => google.send(command),
             Command::GitHub(command) => github.send(command),
+            Command::Storage(command) => storage.send(command),
+            Command::Microsoft(command) => microsoft.send(command),
             Command::Schedule(command) => schedules.send(command),
             Command::Group(command) => {
                 if let Err(problem) = groups.send(command) {
@@ -763,6 +825,7 @@ async fn serve(
                 session_id,
                 prompt,
                 context,
+                room,
             }) => {
                 let selected = match models.as_ref() {
                     Some(models) => match models.execution.read().await.clone() {
@@ -830,6 +893,12 @@ async fn serve(
                 let base = base.with_google(google_tools.as_ref()).unwrap_or(base);
                 let github_tools = github.tools().await;
                 let base = base.with_github(github_tools.as_ref()).unwrap_or(base);
+                let microsoft_tools = microsoft.tools().await;
+                let base = base
+                    .with_microsoft(microsoft_tools.as_ref())
+                    .unwrap_or(base);
+                let storage_tools = storage.tools().await;
+                let base = base.with_storage(storage_tools.as_ref()).unwrap_or(base);
                 let schedule_tools = schedules.tools();
                 let base = base.with_schedules(Some(&schedule_tools)).unwrap_or(base);
                 if let Some(previous) = runs.remove(&session_id) {
@@ -856,16 +925,27 @@ async fn serve(
                 let run = team.with_events(output).spawn_run(
                     &handle,
                     base,
-                    session_id.clone(),
-                    prompt,
-                    context.team_history(),
-                    timeout,
+                    teams::TeamRunRequest {
+                        session_id: session_id.clone(),
+                        prompt,
+                        history: context.team_history(),
+                        room,
+                        timeout,
+                    },
                 );
                 runs.insert(session_id, run);
             }
             Command::Teams(command) => team.handle(&handle, command),
+            Command::KnowledgeMap(request) => explorer.map(&handle, request),
+            Command::Explore(request) => explorer.search(&handle, request),
             Command::Artifacts(command) => artifact_library.handle(&handle, command),
-            Command::Connections(command) => connections.handle(command),
+            Command::Connections(command) => {
+                // "Check links" asks every linked service, storage places included.
+                if matches!(command, sovra_core::connections::ConnectionCommand::Refresh) {
+                    storage.send(sovra_core::storage::StorageCommand::Load);
+                }
+                connections.handle(command);
+            }
             Command::RemoteControl(command) => remote_control.send(command),
             Command::Development(command) => {
                 if let Some(worker) = &development {
@@ -936,6 +1016,8 @@ async fn serve(
                         messaging: connections.messaging(&session_id),
                         google: google.tools().await,
                         github: github.tools().await,
+                        microsoft: microsoft.tools().await,
+                        storage: storage.tools().await,
                         terminal: if connections.private_access(&session_id) {
                             terminal.access()
                         } else {
@@ -1022,7 +1104,6 @@ async fn serve(
                     &handle,
                     routing_config.clone(),
                     specialists.clone(),
-                    agent_config.api_key.clone(),
                     prompt,
                     events.clone(),
                 );
@@ -1038,7 +1119,12 @@ async fn serve(
                 context,
             } => {
                 let (selected, timeout) = if let Some(models) = &models {
-                    match models.execution.read().await.clone() {
+                    let routed = models.route(&prompt).await;
+                    let execution = match routed {
+                        Some(execution) => execution,
+                        None => models.execution.read().await.clone(),
+                    };
+                    match execution {
                         models::ModelExecution::Legacy => match harness.clone() {
                             Some(harness) => (Some(harness), None),
                             None => (group_harness(&groups, &agent_config).await, None),
@@ -1109,6 +1195,16 @@ async fn serve(
                 } else {
                     None
                 };
+                let microsoft_tools = if private_access {
+                    microsoft.tools().await
+                } else {
+                    None
+                };
+                let storage_tools = if private_access {
+                    storage.tools().await
+                } else {
+                    None
+                };
                 let selected = selected.map(|base| {
                     if !private_access {
                         return base;
@@ -1118,6 +1214,10 @@ async fn serve(
                         .unwrap_or(base);
                     let base = base.with_google(google_tools.as_ref()).unwrap_or(base);
                     let base = base.with_github(github_tools.as_ref()).unwrap_or(base);
+                    let base = base
+                        .with_microsoft(microsoft_tools.as_ref())
+                        .unwrap_or(base);
+                    let base = base.with_storage(storage_tools.as_ref()).unwrap_or(base);
                     let base = match terminal.access() {
                         Some(access) => base.with_terminal(access).unwrap_or(base),
                         None => base,
@@ -1139,7 +1239,6 @@ async fn serve(
                         timeout,
                         routing: routing_config.clone(),
                         specialists: specialists.clone(),
-                        api_key: agent_config.api_key.clone(),
                         web_search_enabled,
                         search: search.clone(),
                         skills: skill_catalog.clone(),
@@ -1151,11 +1250,18 @@ async fn serve(
                         },
                         messaging: connections.messaging(&session_id),
                         remote_tools: if private_access {
-                            mcp.offers_for(&session_id)
+                            let mut offers = mcp.offers_for(&session_id);
+                            offers.extend(code_tools.offers());
+                            offers
                         } else {
                             Vec::new()
                         },
-                        remote_caller: mcp.caller(),
+                        remote_caller: Arc::new(plugins::code::ToolRouter {
+                            services: mcp.caller(),
+                            code: Arc::clone(&code_tools),
+                            handle: handle.clone(),
+                        }),
+                        approvals: terminal.approval_watch(),
                         pi_deployment: if private_access {
                             mcp.pi_deployment(&session_id)
                         } else {
@@ -1248,21 +1354,16 @@ fn spawn_route_simulation(
     handle: &tokio::runtime::Handle,
     routing: RoutingConfig,
     specialists: Vec<SpecialistAgentSpec>,
-    api_key: Option<String>,
     prompt: String,
     events: Sender<Event>,
 ) {
     drop(handle.spawn(async move {
-        let external = fetch_systemone_answers(&routing, api_key.as_deref(), &prompt)
-            .await
-            .ok()
-            .flatten();
         let evaluation = evaluate_routing(
             &routing,
             &specialists,
             &prompt,
-            external.as_ref(),
-            routing.backend,
+            None,
+            sovra_core::DecisionBackend::EmbeddedHeuristic,
         );
         let _ = events
             .send(Event::RouteEvaluated {
@@ -1343,7 +1444,6 @@ struct PromptJob {
     timeout: Option<std::time::Duration>,
     routing: RoutingConfig,
     specialists: Vec<SpecialistAgentSpec>,
-    api_key: Option<String>,
     web_search_enabled: bool,
     search: SearchClient,
     skills: Arc<sovra_core::skills::SkillCatalog>,
@@ -1351,7 +1451,8 @@ struct PromptJob {
     indexed_files: Option<Arc<dyn sovra_core::file_index::IndexedFiles>>,
     messaging: Option<Arc<dyn sovra_core::communications::MessagingAccess>>,
     remote_tools: Vec<sovra_core::mcp::ToolOffer>,
-    remote_caller: Arc<mcp::ServiceCaller>,
+    remote_caller: Arc<plugins::code::ToolRouter>,
+    approvals: terminal::ApprovalWatch,
     pi_deployment: Option<Arc<dyn sovra_core::raspberry_pi::PiDeployment>>,
 }
 
@@ -1367,7 +1468,6 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
         timeout,
         routing,
         specialists,
-        api_key,
         web_search_enabled,
         search,
         skills,
@@ -1376,8 +1476,13 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
         messaging,
         remote_tools,
         remote_caller,
+        approvals,
         pi_deployment,
     } = job;
+    let asking = {
+        let session_id = session_id.clone();
+        move || approvals.waiting_on_person(&session_id)
+    };
     let slot = Arc::new(std::sync::RwLock::new(harness.clone()));
     let harness_slot = Arc::clone(&slot);
     let interactive = model_priority::interactive();
@@ -1410,16 +1515,12 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
             private_access,
             &prompt,
         );
-        let external = fetch_systemone_answers(&routing, api_key.as_deref(), &prompt)
-            .await
-            .ok()
-            .flatten();
         let evaluation = evaluate_routing(
             &routing,
             &specialists,
             &prompt,
-            external.as_ref(),
-            routing.backend,
+            None,
+            sovra_core::DecisionBackend::EmbeddedHeuristic,
         );
         if events
             .send(Event::RouteEvaluated {
@@ -1526,21 +1627,22 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 run_id: sovra_adk::new_research_run_id(),
                 prompt,
             };
-            let run = adk.run_deep_research(&turn, &events);
             if let Some(timeout) = timeout {
-                if tokio::time::timeout(timeout, run).await.is_err() {
+                let (relay, relayed) = quiet_deadline::relay();
+                let run = adk.run_deep_research(&turn, &relay);
+                if quiet_deadline::forward(run, &relayed, &events, timeout, &asking).await.is_err() {
                     adk.interrupt(&session_id);
                     let _ = events
                         .send(Event::AgUi {
                             session_id,
                             event: sovra_core::AgUiEvent::RunError {
-                                message: "Deep research timed out. Increase the connection timeout or try a shorter question.".into(),
+                                message: "Deep research stopped making progress. Increase the connection timeout or try a shorter question.".into(),
                             },
                         })
                         .await;
                 }
             } else {
-                run.await;
+                adk.run_deep_research(&turn, &events).await;
             }
             return;
         }
@@ -1568,19 +1670,20 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
             }
             return;
         }
-        let run = adk.run_prompt(&session_id, &prompt, &events);
         if let Some(timeout) = timeout {
-            if tokio::time::timeout(timeout, run).await.is_err() {
+            let (relay, relayed) = quiet_deadline::relay();
+            let run = adk.run_prompt(&session_id, &prompt, &relay);
+            if quiet_deadline::forward(run, &relayed, &events, timeout, &asking).await.is_err() {
                 adk.interrupt(&session_id);
                 let _ = events
                     .send(Event::AgentError {
                         session_id,
-                        message: "The model response timed out. Increase the connection timeout or try again.".into(),
+                        message: "The AI stopped responding. Increase the connection timeout or try again.".into(),
                     })
                     .await;
             }
         } else {
-            run.await;
+            adk.run_prompt(&session_id, &prompt, &events).await;
         }
     });
     ActiveRun {
@@ -1641,6 +1744,67 @@ mod tests {
         assert_eq!(events.recv_blocking().unwrap(), Event::Pong);
         client.send(Command::Shutdown).unwrap();
         assert_eq!(events.recv_blocking().unwrap(), Event::Stopped);
+    }
+
+    #[tokio::test]
+    async fn routing_runs_inside_the_binary_even_with_a_legacy_backend_choice() {
+        use sovra_core::{DecisionBackend, SelectionMode, models::ModelKey};
+        assert_eq!(
+            RoutingConfig::default().backend,
+            DecisionBackend::EmbeddedHeuristic
+        );
+        let client = start("test").unwrap();
+        let events = client.events();
+        assert!(matches!(events.recv().await.unwrap(), Event::Ready { .. }));
+        let key = ModelKey {
+            connection_id: "saved".into(),
+            model_id: "my-chat-ai".into(),
+        };
+        for backend in DecisionBackend::ALL {
+            client
+                .send(Command::UpdateRouting {
+                    mode: SelectionMode::SingleGlobalModel,
+                    backend,
+                    global_model: Some(key.clone()),
+                })
+                .unwrap();
+            client
+                .send(Command::SimulateRoute {
+                    prompt: "Explain this Rust function".into(),
+                })
+                .unwrap();
+            let result = tokio::time::timeout(std::time::Duration::from_secs(2), events.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let Event::RouteEvaluated { evaluation } = result else {
+                panic!("expected embedded evaluation");
+            };
+            assert_eq!(evaluation.backend_used, DecisionBackend::EmbeddedHeuristic);
+            assert_eq!(evaluation.selected_model, key);
+            client
+                .send(Command::RunPrompt {
+                    context: None,
+                    session_id: "embedded".into(),
+                    prompt: "Hello".into(),
+                })
+                .unwrap();
+            let result = tokio::time::timeout(std::time::Duration::from_secs(2), events.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let Event::RouteEvaluated { evaluation } = result else {
+                panic!("expected embedded prompt classification");
+            };
+            assert_eq!(evaluation.backend_used, DecisionBackend::EmbeddedHeuristic);
+            assert_eq!(evaluation.selected_model, key);
+            assert!(matches!(
+                events.recv().await.unwrap(),
+                Event::AgentError { .. }
+            ));
+        }
+        client.send(Command::Shutdown).unwrap();
+        assert_eq!(events.recv().await.unwrap(), Event::Stopped);
     }
 
     #[test]

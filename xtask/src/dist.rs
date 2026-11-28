@@ -159,10 +159,7 @@ mod tests {
 
     /// The release workflow and the workspace manifest on disk, not a copy of either.
     fn shipped_release_sources() -> (String, String) {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .expect("xtask lives in the workspace")
-            .to_path_buf();
+        let root = crate::root().expect("release test runs from the invoked workspace");
         let manifest = std::fs::read_to_string(root.join("Cargo.toml")).expect("root Cargo.toml");
         let workflow = std::fs::read_to_string(root.join(".github/workflows/release.yml"))
             .expect("shipped release workflow");
@@ -238,7 +235,8 @@ mod tests {
         assert!(workflow.contains("version = "));
         assert!(workflow.contains("packVersion \"$version\""));
         assert!(workflow.contains("tag=\"v$version\""));
-        assert!(workflow.contains("--tag \"$tag\""));
+        assert!(workflow.contains("gh release create \"$tag\""));
+        assert!(workflow.contains("--verify-tag --draft"));
         assert!(workflow.contains("path: target/release/${{ matrix.exe }}"));
         assert!(!workflow.contains("VERSION=\"${GITHUB_REF_NAME#v}\""));
         assert!(!workflow.contains("--tag \"$GITHUB_REF_NAME\""));
@@ -279,14 +277,26 @@ mod tests {
             let rename = workflow.find(copy).expect("unique executable asset name");
             assert!(rename < upload, "asset is named before upload: {copy}");
         }
-        assert!(workflow[upload..].contains("named/sovra-macos named/sovra.exe named/sovra-linux"));
+        assert!(workflow[upload..].contains("--clobber named/*"));
         assert!(workflow.contains("for channel in osx win linux"));
         let missing = workflow
-            .find("Release $tag is missing the executable")
-            .expect("a missing executable fails the publish step");
+            .find("Release $tag is missing")
+            .expect("a missing release asset fails the publish step");
         let exit_missing = workflow[missing..]
             .find("exit 1")
             .expect("missing executable is a failed publish");
         assert!(exit_ok < upload && upload < missing && exit_missing > 0);
+        assert!(!workflow.contains("--merge --publish"));
+        for asset in [
+            "SovraHarness-osx-Setup.pkg",
+            "SovraHarness-win-Setup.exe",
+            "SovraHarness.AppImage",
+            "releases.osx.json",
+            "releases.win.json",
+            "releases.linux.json",
+        ] {
+            assert!(workflow[required..assets_check].contains(asset));
+        }
+        assert!(workflow[missing..].contains("publish_draft"));
     }
 }

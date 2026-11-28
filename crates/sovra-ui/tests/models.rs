@@ -1,5 +1,8 @@
 //! Model-library interactions exercise native controls, real layout and runtime messages.
 
+#[path = "support/nav.rs"]
+mod nav;
+
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
@@ -12,6 +15,9 @@ use sovra_core::models::{
 use sovra_core::{Command, Event};
 use sovra_runtime::Client;
 use sovra_ui::Shell;
+
+#[path = "models/batch.rs"]
+mod batch;
 
 fn open_shell(
     cx: &mut TestAppContext,
@@ -104,7 +110,7 @@ fn search_filters_favorites_and_non_chat_details(cx: &mut TestAppContext) {
 
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("nav-models", cx);
+        nav::click_in_sidebar(window, "nav-models", cx);
         window.click("models-browse-all", cx);
         assert!(window.find("sovra-models-view").visible());
         // Only models that can chat are listed until the user asks for other types.
@@ -200,7 +206,7 @@ fn setup_starts_with_one_connection_action_and_no_catalog_controls(cx: &mut Test
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("nav-models", cx);
+        nav::click_in_sidebar(window, "nav-models", cx);
         assert!(window.find("models-setup-home").visible());
         assert!(window.find("models-home-connect").visible());
         assert!(window.try_find("models-search").is_none());
@@ -244,7 +250,7 @@ fn choosing_a_model_waits_for_confirmation_then_goes_straight_to_chat(cx: &mut T
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("nav-models", cx);
+        nav::click_in_sidebar(window, "nav-models", cx);
         let choose = ("models-home-rec-btn", 0usize);
         assert_eq!(window.find(choose).label(), Some("Use this model"));
         window.click(choose, cx);
@@ -351,7 +357,7 @@ fn changing_the_selected_model_starts_on_its_card(cx: &mut TestAppContext) {
     let chosen_key = cx
         .update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            window.click("nav-models", cx);
+            nav::click_in_sidebar(window, "nav-models", cx);
             let shown = window
                 .within("models-home-active")
                 .find("models-home-active-name")
@@ -556,7 +562,7 @@ fn searching_the_change_list_keeps_the_matching_model(cx: &mut TestAppContext) {
     let query = "step";
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("nav-models", cx);
+        nav::click_in_sidebar(window, "nav-models", cx);
         window
             .within("models-home-active")
             .click("models-home-change", cx);
@@ -704,7 +710,7 @@ fn selected_model_change_control_stays_inside_the_window(cx: &mut TestAppContext
         cx.run_until_parked();
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            window.click("nav-models", cx);
+            nav::click_in_sidebar(window, "nav-models", cx);
             scroll_change_control_into_window(window, width, height, cx);
             let change = window
                 .within("models-home-active")
@@ -846,7 +852,7 @@ fn selected_model_choice_facts_stay_inside_the_window(cx: &mut TestAppContext) {
         cx.run_until_parked();
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            window.click("nav-models", cx);
+            nav::click_in_sidebar(window, "nav-models", cx);
             window
                 .within("models-home-active")
                 .click("models-home-change", cx);
@@ -898,7 +904,7 @@ fn assert_setup_fits_minimum_window(cx: &mut TestAppContext, mode: ThemeMode) {
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("nav-models", cx);
+        nav::click_in_sidebar(window, "nav-models", cx);
         let home = window.find("models-setup-home").bounds();
         let connect = window.find("models-home-connect");
         assert!(
@@ -943,7 +949,7 @@ fn selected_custom_connection_setup_asks_for_its_own_key(cx: &mut TestAppContext
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("nav-models", cx);
+        nav::click_in_sidebar(window, "nav-models", cx);
         assert!(window.find("models-home-add-key").visible());
         assert!(window.try_find("models-home-connect").is_none());
         window.click("models-home-add-key", cx);
@@ -1024,7 +1030,7 @@ fn next_setup_actions_fit_minimum_window_in_both_themes(cx: &mut TestAppContext)
             cx.run_until_parked();
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
-                window.click("nav-models", cx);
+                nav::click_in_sidebar(window, "nav-models", cx);
                 let home = window.find("models-setup-home").bounds();
                 let button = window.find(action.clone());
                 assert!(button.visible(), "next action must be visible: {button:?}");
@@ -1063,7 +1069,7 @@ fn assert_large_catalog_layout(cx: &mut TestAppContext, width: f32, height: f32,
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("nav-models", cx);
+        nav::click_in_sidebar(window, "nav-models", cx);
         window.click("models-browse-all", cx);
         assert_eq!(
             shell.read(cx).models().read(cx).visible_models().len(),
@@ -1129,7 +1135,7 @@ fn minimum_window_filters_keep_apply_action_visible(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("nav-models", cx);
+        nav::click_in_sidebar(window, "nav-models", cx);
         window.click("models-browse-all", cx);
         window.click("models-toggle-filters", cx);
         assert!(window.find("models-apply-filters").visible());
@@ -1172,7 +1178,7 @@ fn ollama_installed_models_and_download_panel_fit_minimum_window(cx: &mut TestAp
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("nav-models", cx);
+        nav::click_in_sidebar(window, "nav-models", cx);
         window.click("models-browse-all", cx);
         window.click(("model-scope", 2usize), cx);
         assert!(window.find(("model-row", 0usize)).visible());
@@ -1191,7 +1197,7 @@ fn connection_preset_and_save_acknowledgement_preserve_draft(cx: &mut TestAppCon
     let (window, _) = open_shell(cx, client, 1280., 2400.);
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("nav-connections", cx);
+        nav::click_in_sidebar(window, "nav-connections", cx);
         window.render_frame(cx);
         window.click("connection-action-compatible", cx);
         window.click(("connection-preset", 3usize), cx);
@@ -1293,7 +1299,7 @@ fn settings_saves_openrouter_key_through_secure_connection_protocol(cx: &mut Tes
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("nav-connections", cx);
+        nav::click_in_sidebar(window, "nav-connections", cx);
         window.render_frame(cx);
         assert!(window.find("connections-page").visible());
         window.click("connection-action-online-ai", cx);
@@ -1341,7 +1347,7 @@ fn saved_openrouter_key_stays_visible_and_can_be_tested_replaced_and_removed(
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("nav-connections", cx);
+        nav::click_in_sidebar(window, "nav-connections", cx);
         window.click("connection-action-online-ai", cx);
         window.click("connection-key", cx);
         window.input("test-key", cx);
@@ -1484,7 +1490,7 @@ fn existing_system_key_can_continue_without_creating_or_saving_another_key(
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("nav-connections", cx);
+        nav::click_in_sidebar(window, "nav-connections", cx);
         window.click("connection-action-online-ai", cx);
         window.render_frame(cx);
         assert!(window.try_find("openrouter-open-browser").is_none());
@@ -1569,7 +1575,7 @@ fn settings_keeps_advanced_and_technical_options_out_of_the_way(cx: &mut TestApp
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("nav-settings", cx);
+        nav::click_in_sidebar(window, "nav-settings", cx);
         window.render_frame(cx);
         assert!(window.find("settings-appearance").visible());
         assert!(
@@ -1578,7 +1584,7 @@ fn settings_keeps_advanced_and_technical_options_out_of_the_way(cx: &mut TestApp
         );
         assert!(window.try_find("connection-url").is_none());
         assert!(window.find("settings-open-connections").visible());
-        window.click("nav-connections", cx);
+        nav::click_in_sidebar(window, "nav-connections", cx);
         window.render_frame(cx);
         assert!(
             window.try_find("connection-url").is_none(),
@@ -1595,12 +1601,10 @@ fn settings_keeps_advanced_and_technical_options_out_of_the_way(cx: &mut TestApp
         assert!(window.try_find("connection-clear-key").is_none());
         window.click("connection-more-options", cx);
         window.render_frame(cx);
-        window.scroll(
-            "model-connection-form",
-            ScrollDelta::Pixels(point(px(0.), px(-2000.))),
-            cx,
-        );
-        window.render_frame(cx);
+        reveal(window, "connection-timeout", cx);
+        reveal(window, "connection-streaming", cx);
+        reveal(window, "connection-legacy-max-tokens", cx);
+        reveal(window, "connection-timeout", cx);
         assert!(window.find("connection-timeout").visible());
     })
     .unwrap();
@@ -1628,7 +1632,7 @@ fn appearance_choice_is_saved_and_restored(cx: &mut TestAppContext) {
     cx.update_window(window.into(), |_, window, cx| {
         assert!(!cx.theme().is_dark(), "saved Light choice applies on load");
         window.render_frame(cx);
-        window.click("nav-settings", cx);
+        nav::click_in_sidebar(window, "nav-settings", cx);
         window.render_frame(cx);
         window.click("settings-theme-dark", cx);
         assert!(cx.theme().is_dark());
@@ -1711,8 +1715,11 @@ fn default_chrome_is_english_and_choosing_another_language_updates_labels(cx: &m
             Some(chrome(&UiLanguage::default(), ChromeKey::ChatStarterEmail))
         );
         assert_eq!(
-            window.find("composer-hint").label(),
-            Some(chrome(&UiLanguage::default(), ChromeKey::ChatHintIdle))
+            window.find("chat-welcome-help-hint").label(),
+            Some(chrome(
+                &UiLanguage::default(),
+                ChromeKey::ChatWelcomeHelpHint
+            ))
         );
         assert_eq!(
             shell.read(cx).composer_placeholder(cx),
@@ -1756,7 +1763,7 @@ fn default_chrome_is_english_and_choosing_another_language_updates_labels(cx: &m
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("nav-settings", cx);
+        nav::click_in_sidebar(window, "nav-settings", cx);
         window.render_frame(cx);
         assert_eq!(
             window.find("nav-settings").label(),
@@ -1956,7 +1963,7 @@ fn default_chrome_is_english_and_choosing_another_language_updates_labels(cx: &m
             window.find("chat-new-btn").label(),
             Some(chrome(&UiLanguage::english(), ChromeKey::NavNewChatHint))
         );
-        window.click("nav-chat", cx);
+        nav::click_in_sidebar(window, "nav-chat", cx);
         window.render_frame(cx);
         let name = shell
             .read(cx)
@@ -1973,8 +1980,11 @@ fn default_chrome_is_english_and_choosing_another_language_updates_labels(cx: &m
             Some(welcome.as_str())
         );
         assert_eq!(
-            window.find("composer-hint").label(),
-            Some(chrome(&UiLanguage::english(), ChromeKey::ChatHintIdle))
+            window.find("chat-welcome-help-hint").label(),
+            Some(chrome(
+                &UiLanguage::english(),
+                ChromeKey::ChatWelcomeHelpHint
+            ))
         );
         assert_eq!(
             shell.read(cx).composer_placeholder(cx),
@@ -2047,7 +2057,7 @@ fn setup_with_saved_key_only_shows_step_two_and_curated_recommendations(cx: &mut
 
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("nav-models", cx);
+        nav::click_in_sidebar(window, "nav-models", cx);
         window.render_frame(cx);
 
         // Step 1 connection action must be hidden when key is already connected!
@@ -2129,7 +2139,7 @@ fn saving_a_key_during_setup_continues_to_the_next_step(cx: &mut TestAppContext)
         cx.run_until_parked();
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            window.click("nav-models", cx);
+            nav::click_in_sidebar(window, "nav-models", cx);
             window.click(
                 if chosen {
                     "models-home-add-key"
@@ -2214,11 +2224,31 @@ fn a_new_person_sees_one_next_step_in_an_empty_chat(cx: &mut TestAppContext) {
                 window.try_find("sovra-setup-coach-strip").is_none(),
                 "{at}: one call to action, not two"
             );
+            // The welcome card scrolls above the composer in a short window.
+            for _ in 0..40 {
+                window.render_frame(cx);
+                let action = window.find("chat-first-step-action").bounds();
+                let pane = window.find("chat-welcome").bounds();
+                if action.top() >= pane.top() && action.bottom() <= pane.bottom() {
+                    break;
+                }
+                window.scroll(
+                    "chat-welcome",
+                    ScrollDelta::Pixels(point(px(0.), pane.center().y - action.center().y)),
+                    cx,
+                );
+            }
+            window.render_frame(cx);
             let action = window.find("chat-first-step-action").bounds();
+            let pane = window.find("chat-welcome").bounds();
             let viewport = window.viewport_size();
             assert!(
-                action.left() >= px(0.) && action.right() <= viewport.width,
-                "{at}: the button fits the window"
+                action.left() >= px(0.)
+                    && action.right() <= viewport.width
+                    && action.top() >= pane.top()
+                    && action.bottom() <= pane.bottom()
+                    && window.find("chat-first-step-action").visible(),
+                "{at}: the button is reachable inside {pane:?}: {action:?}"
             );
             window.click("chat-first-step-action", cx);
             window.render_frame(cx);
@@ -2288,4 +2318,88 @@ fn sign_in_starts_in_english_offers_arabic_and_hides_google_until_set_up(cx: &mu
         assert!(window.find("login-google-btn").visible());
     })
     .expect("window exists");
+}
+
+#[gpui_kit::test]
+fn every_local_preset_is_reachable_at_all_supported_sizes(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let (client, _commands, events) = Client::loopback();
+            let (window, shell) = open_shell(cx, client, width, height);
+            events
+                .send_blocking(Event::Models(ModelEvent::Loaded {
+                    connections: vec![],
+                    preferences: ModelPreferences {
+                        interface_scale: InterfaceScale::from_percent(scale),
+                        appearance: if mode.is_dark() {
+                            sovra_core::models::Appearance::Dark
+                        } else {
+                            sovra_core::models::Appearance::Light
+                        },
+                        ..ModelPreferences::default()
+                    },
+                }))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.select_tab(sovra_core::NavTab::Connections, cx);
+                });
+                window.render_frame(cx);
+                // The page's real add-connection control, also used by onboarding.
+                for _ in 0..40 {
+                    let bounds = window.find("connection-action-compatible").bounds();
+                    let pane = window.find("connections-scroll").bounds();
+                    if bounds.top() >= pane.top() && bounds.bottom() <= pane.bottom() {
+                        break;
+                    }
+                    window.scroll(
+                        "connections-scroll",
+                        ScrollDelta::Pixels(point(px(0.), px(-150.))),
+                        cx,
+                    );
+                    window.render_frame(cx);
+                }
+                window.click("connection-action-compatible", cx);
+                window.render_frame(cx);
+                for (index, preset) in sovra_core::models::CONNECTION_PRESETS.iter().enumerate() {
+                    let id = ("connection-preset", index);
+                    let mut reached = false;
+                    for _ in 0..60 {
+                        window.render_frame(cx);
+                        let bounds = window.find(id).bounds();
+                        let pane = window.find("connections-scroll").bounds();
+                        assert!(
+                            bounds.left() >= pane.left() && bounds.right() <= pane.right(),
+                            "{} overflows at {width}/{scale}: {bounds:?} {pane:?}",
+                            preset.name
+                        );
+                        if bounds.top() >= pane.top() && bounds.bottom() <= pane.bottom() {
+                            reached = true;
+                            break;
+                        }
+                        let delta = if bounds.top() < pane.top() {
+                            pane.top() - bounds.top()
+                        } else {
+                            pane.bottom() - bounds.bottom()
+                        };
+                        window.scroll(
+                            "connections-scroll",
+                            ScrollDelta::Pixels(point(px(0.), delta)),
+                            cx,
+                        );
+                    }
+                    assert!(
+                        reached,
+                        "{} must be reachable at {width}/{scale}",
+                        preset.name
+                    );
+                    window.click(id, cx);
+                }
+            })
+            .unwrap();
+        }
+    }
 }

@@ -20,7 +20,13 @@ const LAYERS: &[(&str, &[&str])] = &[
     ("sovra-skills", &["sovra-core"]),
     // Google sign-in, keychain-held tokens and Google REST are their own IO boundary
     // behind the core GoogleConnector port; runtime receives it from the composition root.
-    ("sovra-google", &["sovra-core"]),
+    ("sovra-google", &["sovra-core", "sovra-oauth"]),
+    // Shared native OAuth socket/PKCE boundary prevents Google and Microsoft
+    // from maintaining separate callback parsers and cancellation mechanisms.
+    ("sovra-oauth", &["sovra-core"]),
+    // Microsoft Graph and rotating Microsoft credentials form a separate IO port;
+    // only the native callback/PKCE implementation is shared with Google.
+    ("sovra-microsoft", &["sovra-core", "sovra-oauth"]),
     // GitHub sign-in (device flow or a pasted key), keychain-held access and GitHub REST
     // are their own IO boundary behind the core GitHubConnector port, like Google.
     ("sovra-github", &["sovra-core"]),
@@ -43,8 +49,16 @@ const LAYERS: &[(&str, &[&str])] = &[
     ("sovra-mesh", &["sovra-core"]),
     // Local training: the Burn deep-learning framework (CPU by default, CubeCL GPU
     // backends behind a feature) is a heavy, distinct dependency set. It implements
-    // the core swarm `Objective` port so only parameter changes ever leave it.
+    // the core `TrainingEngine` and swarm `Objective` ports, so only plain data
+    // (parameter values, model files, hardware facts) ever leaves it.
     ("sovra-train", &["sovra-core"]),
+    // Plugin code runs in a WebAssembly interpreter, its own dependency set behind
+    // the core PluginCodeEngine port; runtime receives the engine from the composition root.
+    ("sovra-wasm", &["sovra-core"]),
+    // Laya, the local decision model that sorts messages by difficulty: candle tensors,
+    // a tokenizer and 640 MB of weights are a distinct dependency set behind the core
+    // DifficultyJudge/LayaLoader ports; runtime receives the loader from the root.
+    ("sovra-laya", &["sovra-core"]),
     ("sovra-ui", &["sovra-core", "sovra-runtime"]),
     (
         "sovra-app",
@@ -53,6 +67,8 @@ const LAYERS: &[(&str, &[&str])] = &[
             "sovra-files",
             "sovra-github",
             "sovra-google",
+            // Composition root supplies Microsoft Graph through its core port.
+            "sovra-microsoft",
             "sovra-mesh",
             "sovra-providers",
             "sovra-runtime",
@@ -63,6 +79,10 @@ const LAYERS: &[(&str, &[&str])] = &[
             "sovra-train",
             "sovra-ui",
             "sovra-whatsapp",
+            // Composition root supplies the plugin code sandbox through its core port.
+            "sovra-wasm",
+            // Composition root supplies the Laya loader through its core port.
+            "sovra-laya",
         ],
     ),
     ("xtask", &[]),
@@ -100,6 +120,26 @@ const EXTERNAL_OWNERS: &[(&str, &str, &str)] = &[
         "surrealdb",
         "sovra-store-surreal",
         "the database is an implementation detail behind the MemoryStore port",
+    ),
+    (
+        "burn",
+        "sovra-train",
+        "tensors and autodiff stay behind the core training ports; no other crate names Burn",
+    ),
+    (
+        "sysinfo",
+        "sovra-train",
+        "hardware probing is the training adapter's job; core carries the facts as plain data",
+    ),
+    (
+        "wasmi",
+        "sovra-wasm",
+        "plugin code runs only inside the sandbox adapter, behind the core PluginCodeEngine port",
+    ),
+    (
+        "laya-candle",
+        "sovra-laya",
+        "the decision model and its candle tensors stay behind the core DifficultyJudge port",
     ),
     (
         "velopack",
@@ -149,6 +189,12 @@ const EXTERNAL_OWNERS: &[(&str, &str, &str)] = &[
 /// `blake3` is pure hashing like `sha2`: content addresses and Merkle nodes for the swarm audit
 /// ledger (roadmap D5 chose BLAKE3 for shared records). It opens nothing and spawns nothing.
 const CORE_ALLOWED_EXTERNAL: &[&str] = &[
+    // Connected evidence uses the same pure CSV, calendar and Snowball rules in
+    // all three source adapters. None of these parsers reads files or clocks.
+    "csv",
+    "rust-stemmers",
+    "rust_decimal",
+    "time",
     "blake3",
     "serde",
     "serde_json",

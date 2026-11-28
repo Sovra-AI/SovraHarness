@@ -45,9 +45,18 @@ constants and dependency licenses when extending the taxonomy.
 
 ## Live progress (what a person sees)
 
+The Files page shows the active folder above the search controls. During a scan, the
+current relative path and stage distinguish reading a file from saving it to
+the index. The display distinguishes checking a saved file, reading its contents, extracting searchable text, and saving passages. Large files also show the passage being saved. The most recently processed file is labelled separately when the
+scanner has no active path to report. Processed files include reused, skipped
+and failed files. After ten seconds without a new progress signal, the panel
+shows how long that has been and hides the time estimate. Folders queued for
+their first scan name the active folder. Automatic checks rotate among due
+folders after each scan.
+
 | Rule | Why | Source |
 |---|---|---|
-| "Finding your files…" with an indeterminate bar while the walk counts, then "1,204 of 5,000 files read" with a determinate bar | Determinate when possible; never fake a percentage | [Apple HIG](https://developer.apple.com/design/human-interface-guidelines/progress-indicators), [NN/g](https://www.nngroup.com/articles/progress-indicators/) |
+| "Finding your files…" with an indeterminate bar while the walk counts, then "1,204 of 5,000 files processed" with a determinate bar | Determinate when possible; never fake a percentage | [Apple HIG](https://developer.apple.com/design/human-interface-guidelines/progress-indicators), [NN/g](https://www.nngroup.com/articles/progress-indicators/) |
 | Counts ("of 5,000 files") over bare percentages | Easier to understand | NN/g |
 | Time left only after a warm-up, from a smoothed rate (EMA, α = 0.3), rounded generously ("About 4 minutes left", "Almost done") | Avoid Spotlight-style jumping estimates | [NN/g](https://www.nngroup.com/articles/progress-indicators/), [Eclectic Light on Spotlight](https://eclecticlight.co/2024/11/19/when-and-how-to-rebuild-spotlight-indexes/) |
 | "What I've found so far" chips (icon + words + count), and "Your files seem to be about" | Waiting feels productive; mirrors Google/Apple Photos | [Google Photos](https://support.google.com/photos/answer/6193313), [Apple Photos](https://support.apple.com/en-gb/105081) |
@@ -61,7 +70,7 @@ constants and dependency licenses when extending the taxonomy.
 ```
 walker (1 thread) ──bounded jobs (2×readers)──▶ readers (N threads) ──bounded outcomes──▶ writer (SQLite)
   finds + opens files                           read, hash, extract                      batched transactions,
-  counts "discovered"                           skip known versions                      progress every 32 files / 100 ms
+  counts "discovered"                           skip known versions                      bounded batches and live progress
 ```
 
 - **An early count.** A listing-only pass (no files opened) finds the total while reading is
@@ -76,8 +85,10 @@ walker (1 thread) ──bounded jobs (2×readers)──▶ readers (N threads) �
   extracted text) travels with each result until the writer has saved it, so readers, the
   channel and the batch share one 512 MiB budget. Output growth never waits (readers waiting on
   each other could deadlock); it may overdraw the budget briefly, which holds back new files.
-- **One writer.** SQLite has one writer at a time; batching 32 results per transaction with a
-  per-file `SAVEPOINT` keeps failures isolated. Notices are flushed before each progress event,
+- **One writer.** The first 512 files are saved in batches of up to 32. Subsequent batches
+  can hold up to 256 results. The writer also flushes when the batch reaches 256 KiB of
+  newly processed source data or the progress timer reaches 100 ms. Each file has a
+  SQLite savepoint so a damaged file cannot roll back its neighbours. Notices are flushed before each progress event,
   so the Scan report always matches the counts on screen.
 - **Large text files** (≥ ⅓ of the attachment limit, sniffed from their first 8 KiB) go to the
   existing streaming reader on the writer thread, which writes as it reads. Large PDFs, office

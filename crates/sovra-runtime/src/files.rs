@@ -142,6 +142,8 @@ pub(crate) struct FilePrompt {
     pub(crate) messaging: Option<Arc<dyn sovra_core::communications::MessagingAccess>>,
     pub(crate) google: Option<sovra_adk::GoogleTools>,
     pub(crate) github: Option<sovra_adk::GitHubTools>,
+    pub(crate) storage: Option<sovra_adk::StorageTools>,
+    pub(crate) microsoft: Option<sovra_adk::MicrosoftTools>,
     /// Terminal access for private conversations; `None` when off or unavailable.
     pub(crate) terminal: Option<Arc<dyn sovra_core::terminal::TerminalAccess>>,
     pub(crate) context: Option<sovra_core::ConversationContext>,
@@ -293,7 +295,9 @@ async fn run(
             .with_indexed_files(job.indexed_files)?
             .with_messaging(job.messaging)?
             .with_google(job.google.as_ref())?
-            .with_github(job.github.as_ref())?;
+            .with_microsoft(job.microsoft.as_ref())?
+            .with_github(job.github.as_ref())?
+            .with_storage(job.storage.as_ref())?;
         let harness = match job.terminal {
             Some(access) => harness.with_terminal(access)?,
             None => harness,
@@ -315,14 +319,20 @@ async fn run(
         .unwrap_or(24_000)
         .min(24_000)
         / 2;
-    tokio::time::timeout(
+    // Reading many pages is slow but visible; stop only when progress stops.
+    let (relay, relayed) = crate::quiet_deadline::relay();
+    crate::quiet_deadline::forward(
+        harness.run_with_files(&job.session_id, &prompt, char_budget, &relay),
+        &relayed,
+        &job.events,
         timeout,
-        harness.run_with_files(&job.session_id, &prompt, char_budget, &job.events),
+        // Reading attached files runs no commands, so it never waits on an approval.
+        || false,
     )
     .await
     .map_err(|_| {
         FileError(
-            "The model took too long to read these files. Try again, or send fewer files at once."
+            "The AI stopped responding while reading these files. Try again, or send fewer files at once."
                 .into(),
         )
     })?;

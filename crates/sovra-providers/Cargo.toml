@@ -14,8 +14,10 @@ oauth2 = { workspace = true }
 futures = { workspace = true }
 keyring = { workspace = true }
 reqwest = { workspace = true }
+roxmltree = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 sovra-core = { workspace = true }
 thiserror = { workspace = true }
 url = { workspace = true }

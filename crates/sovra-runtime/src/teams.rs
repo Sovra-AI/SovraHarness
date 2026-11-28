@@ -5,11 +5,20 @@ use std::sync::Arc;
 
 use async_channel::Sender;
 use sovra_adk::{AdkHarness, TeamTurn};
-use sovra_core::teams::{self, TeamCommand, TeamEvent, TeamMember, TranscriptLine};
+use sovra_core::teams::{self, TeamCommand, TeamEvent, TeamMember, TeamRoom, TranscriptLine};
 use sovra_core::{AgUiEvent, Event, MemoryStore};
 use tokio::sync::Mutex;
 
 use crate::ActiveRun;
+
+/// One team turn the command loop is ready to start.
+pub(crate) struct TeamRunRequest {
+    pub session_id: String,
+    pub prompt: String,
+    pub history: Vec<TranscriptLine>,
+    pub room: TeamRoom,
+    pub timeout: Option<std::time::Duration>,
+}
 
 #[derive(Clone)]
 pub(crate) struct TeamRuntime {
@@ -96,7 +105,19 @@ impl TeamRuntime {
             && let Some(store) = &self.store
         {
             match store.load_team().await {
-                Ok(saved) => *members = saved,
+                Ok(Some(saved)) => {
+                    let before = saved.len();
+                    let merged = teams::merge_shipped(saved);
+                    let added = merged.len() != before;
+                    *members = Some(merged);
+                    if added
+                        && let Some(current) = members.as_ref()
+                        && let Err(error) = store.save_team(current).await
+                    {
+                        tracing::warn!(%error, "failed to save team");
+                    }
+                }
+                Ok(None) => {}
                 Err(error) => tracing::warn!(%error, "failed to load team"),
             }
         }
@@ -108,11 +129,15 @@ impl TeamRuntime {
         &self,
         handle: &tokio::runtime::Handle,
         harness: AdkHarness,
-        session_id: String,
-        prompt: String,
-        history: Vec<TranscriptLine>,
-        timeout: Option<std::time::Duration>,
+        request: TeamRunRequest,
     ) -> ActiveRun {
+        let TeamRunRequest {
+            session_id,
+            prompt,
+            history,
+            room,
+            timeout,
+        } = request;
         let runtime = self.clone();
         let slot = Arc::new(std::sync::RwLock::new(Some(harness.clone())));
         let interactive = crate::model_priority::interactive();
@@ -129,26 +154,33 @@ impl TeamRuntime {
                 prompt,
                 history,
                 members,
+                room,
             };
-            let run = harness.run_team(&turn, &runtime.events);
-            // Every member may take as long as one normal reply.
-            let limit =
-                timeout.map(|t| t * u32::try_from(teams::MAX_REPLIES_PER_TURN).unwrap_or(8));
-            match limit {
-                Some(limit) => {
-                    if tokio::time::timeout(limit, run).await.is_err() {
+            match timeout {
+                // A long team turn is fine while members keep replying; stop only
+                // when nobody has said anything for the whole timeout.
+                Some(quiet) => {
+                    let (relay, relayed) = crate::quiet_deadline::relay();
+                    let run = harness.run_team(&turn, &relay);
+                    // Team members have no terminal, so nobody is ever waiting on an approval card.
+                    if crate::quiet_deadline::forward(run, &relayed, &runtime.events, quiet, || {
+                        false
+                    })
+                    .await
+                    .is_err()
+                    {
                         let _ = runtime
                             .events
                             .send(Event::AgUi {
                                 session_id,
                                 event: AgUiEvent::RunError {
-                                    message: "Your team took too long to answer. Try again.".into(),
+                                    message: "Your team stopped responding. Try again.".into(),
                                 },
                             })
                             .await;
                     }
                 }
-                None => run.await,
+                None => harness.run_team(&turn, &runtime.events).await,
             }
         });
         ActiveRun {

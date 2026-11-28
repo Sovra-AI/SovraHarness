@@ -102,7 +102,16 @@ fn main() -> anyhow::Result<()> {
         credential_store(&data_dir),
         read_model_keys(),
     );
+    // One owner for the local model server, shared by chat and by Training's
+    // "Add to Ollama", so Ollama is never started twice.
+    let local_servers: Arc<dyn sovra_core::models::ModelReadiness> =
+        Arc::new(sovra_runtime::LocalModelServers::new(ollama_programs()));
+    let model_outlets = Arc::new(sovra_providers::HttpModelOutlets::new(
+        credential_store(&data_dir),
+        Some(local_servers.clone()),
+    ));
     let models = sovra_runtime::ModelsConfig {
+        readiness: Some(local_servers),
         repository: model_repository,
         providers: vec![
             Arc::new(sovra_providers::OpenRouterProvider),
@@ -110,6 +119,12 @@ fn main() -> anyhow::Result<()> {
             Arc::new(sovra_providers::CompatibleProvider),
             Arc::new(sovra_providers::AnthropicProvider),
         ],
+        // Laya's code is compiled into this executable; only its weights are fetched,
+        // once, into the app data folder when the person asks for them.
+        laya: Some(sovra_runtime::LayaSetup {
+            dir: data_dir.as_path().join("laya"),
+            loader: Arc::new(sovra_laya::CpuLayaLoader),
+        }),
     };
     // WhatsApp credentials (Signal keys) live in one SQLite file in the app data directory.
     let whatsapp = sovra_whatsapp::WhatsAppChannel::new(data_dir.as_path().join("whatsapp"));
@@ -131,6 +146,10 @@ fn main() -> anyhow::Result<()> {
         Arc::new(CredentialVault(credential_store(&data_dir))),
     )
     .context("failed to prepare GitHub connections")?;
+    let microsoft = sovra_microsoft::Microsoft::new(sovra_runtime::background_vault(Arc::new(
+        CredentialVault(credential_store(&data_dir)),
+    )))
+    .context("failed to prepare Microsoft connections")?;
     let client = sovra_runtime::start_with_services(
         VERSION,
         agent_config,
@@ -139,8 +158,9 @@ fn main() -> anyhow::Result<()> {
                 directory: data_dir.as_path().join("code"),
             }),
             training: Some(sovra_runtime::TrainingConfig {
-                engine: Arc::new(sovra_train::BurnTrainingEngine),
+                engine: Arc::new(sovra_train::BurnTrainingEngine::default()),
                 directory: data_dir.as_path().join("training"),
+                outlets: Some(model_outlets),
             }),
             memory: Some(memory),
             memory_extraction_slots: read_memory_extraction_slots(),
@@ -148,6 +168,11 @@ fn main() -> anyhow::Result<()> {
             files: Some(Arc::new(sovra_files::LocalFileStore::new(
                 data_dir.as_path().join("attachments"),
             ))),
+            plugins: Some(Arc::new(sovra_skills::LocalPluginStore::new(
+                data_dir.as_path().join("plugins"),
+            ))),
+            plugin_hosts: sovra_core::plugins::GitHubHosts::default(),
+            plugin_code: Some(Arc::new(sovra_wasm::WasmCodeEngine::default())),
             skills: Some(Arc::new(sovra_skills::LocalSkillStore::new(
                 data_dir.as_path().join("skills"),
             ))),
@@ -165,6 +190,13 @@ fn main() -> anyhow::Result<()> {
             signin: None,
             google: Some(Arc::new(google)),
             github: Some(Arc::new(github)),
+            microsoft: Some(Arc::new(microsoft)),
+            storage: Some(sovra_runtime::StorageConfig {
+                connector: Arc::new(sovra_providers::HttpStorage::new(credential_store(
+                    &data_dir,
+                ))),
+                directory: data_dir.as_path().join("storage"),
+            }),
             development: Some(development),
             remote_control: remote_services(&data_dir),
             probes: Vec::new(),
@@ -397,13 +429,16 @@ fn device_key(credentials: &dyn sovra_providers::CredentialStore, entry: &str) -
 }
 
 /// Groups: the device key, where the group record lives, and how far the network
-/// reaches (`SOVRA_GROUP_REACH=local` keeps it to direct, same-network connections).
+/// reaches (`SOVRA_GROUP_REACH=local` keeps it to direct, same-network connections;
+/// `relay` forces every packet through a relay).
 fn group_services(data_dir: &std::path::Path) -> Option<sovra_runtime::GroupServices> {
     let secret = device_key(credential_store(data_dir).as_ref(), GROUP_DEVICE_KEY)?;
-    let reach = if std::env::var_os("SOVRA_GROUP_REACH").is_some_and(|value| value == "local") {
-        sovra_mesh::Reach::LocalOnly
-    } else {
-        sovra_mesh::Reach::Internet
+    // `relay` sends everything through a relay, to check a group still works on a
+    // network that blocks direct connections. Anything else reaches the internet.
+    let reach = match std::env::var_os("SOVRA_GROUP_REACH") {
+        Some(value) if value == "local" => sovra_mesh::Reach::LocalOnly,
+        Some(value) if value == "relay" => sovra_mesh::Reach::RelayOnly,
+        Some(_) | None => sovra_mesh::Reach::Internet,
     };
     Some(sovra_runtime::GroupServices {
         transport: Box::new(move || {
@@ -418,6 +453,10 @@ fn group_services(data_dir: &std::path::Path) -> Option<sovra_runtime::GroupServ
         // The WhatsApp adapter owns the QR library; invite links reuse its encoder.
         qr: Some(Arc::new(sovra_whatsapp::qr_matrix)),
         helper_model: None,
+        // One more file beside `group.json` for each further group.
+        more: Some(Arc::new(sovra_mesh::FileGroupStores::new(
+            data_dir.join("groups"),
+        ))),
     })
 }
 
@@ -493,4 +532,26 @@ fn credential_store(data_dir: &std::path::Path) -> Arc<dyn sovra_providers::Cred
     } else {
         Arc::new(sovra_providers::OsCredentialStore)
     }
+}
+
+// Desktop launchers often omit user-installed CLI directories from PATH.
+fn ollama_programs() -> Vec<std::path::PathBuf> {
+    let mut programs = vec![std::path::PathBuf::from("ollama")];
+    if let Some(dirs) = directories::BaseDirs::new() {
+        programs.push(dirs.home_dir().join(".local/bin/ollama"));
+    }
+    #[cfg(target_os = "macos")]
+    programs.extend(
+        [
+            "/Applications/Ollama.app/Contents/Resources/ollama",
+            "/opt/homebrew/bin/ollama",
+            "/usr/local/bin/ollama",
+        ]
+        .map(std::path::PathBuf::from),
+    );
+    #[cfg(windows)]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        programs.push(std::path::PathBuf::from(local).join("Programs/Ollama/ollama.exe"));
+    }
+    programs
 }

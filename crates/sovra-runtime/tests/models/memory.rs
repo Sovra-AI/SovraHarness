@@ -527,6 +527,8 @@ async fn start(server: &Server, store: Arc<Store>, enabled: bool) -> (Fixture, C
             Box::pin(async move { Ok(store as Arc<dyn MemoryStore>) })
         })),
         Some(ModelsConfig {
+            laya: None,
+            readiness: None,
             repository: fixture.repo.clone(),
             providers: vec![Arc::new(CompatibleProvider)],
         }),
@@ -1187,6 +1189,7 @@ async fn ordinary_and_team_turns_can_plan_historical_memory_queries_over_real_ht
             session_id: "past-team".into(),
             prompt: "What tea did I prefer on June 1, 2020, as known on December 1, 2020?".into(),
             context: sovra_core::ConversationContext::default(),
+            room: sovra_core::teams::TeamRoom::all_helpers(),
         }))
         .unwrap();
     event(&client, |event| matches!(event, Event::AgUi { session_id, event: sovra_core::AgUiEvent::RunFinished { .. } } if session_id == "past-team")).await;
@@ -1219,9 +1222,10 @@ async fn selected_model_budget_trims_restored_context_and_rejects_oversized_curr
         assert!(!text.contains("OLDEST"));
         assert!(text.contains("shortened to fit"));
         assert!(!text.contains("sovra_optional_context"));
-        assert_eq!(request.body["max_completion_tokens"], 2048);
+        assert_eq!(request.body["max_tokens"], 2048);
+        assert!(request.body.get("max_completion_tokens").is_none());
         assert!(
-            text.len() + 2048 < 8192,
+            sovra_core::text_input_units(text.as_bytes()) + 2048 < 8192,
             "assembled HTTP request plus reply reserve must fit this fixture"
         );
         attachment_reply("memory-model")
@@ -1259,7 +1263,8 @@ async fn selected_model_budget_trims_restored_context_and_rejects_oversized_curr
         .send(Command::RunPrompt {
             context: Some(sovra_core::ConversationContext::default()),
             session_id: "oversized".into(),
-            prompt: "x".repeat(9000),
+            // ASCII counts half a unit per byte, so this is 9,000 units.
+            prompt: "x".repeat(18_000),
         })
         .unwrap();
     event(&client, |event| matches!(event, Event::AgentError { session_id, message } if session_id == "oversized" && message.contains("input budget"))).await;
@@ -1323,6 +1328,7 @@ async fn ordinary_and_team_turns_receive_cited_cross_conversation_evidence() {
             session_id: "new-team".into(),
             prompt: "Recommend tea for me".into(),
             context: sovra_core::ConversationContext::default(),
+            room: sovra_core::teams::TeamRoom::all_helpers(),
         }))
         .unwrap();
     event(&client, |event| matches!(event, Event::AgUi { session_id, event: sovra_core::AgUiEvent::RunFinished { .. } } if session_id == "new-team")).await;
@@ -1628,6 +1634,8 @@ async fn visible_conversation_context_survives_restart_and_model_change_with_rem
             Box::pin(async move { Ok(restored_store as Arc<dyn MemoryStore>) })
         })),
         Some(ModelsConfig {
+            laya: None,
+            readiness: None,
             repository: fixture.repo.clone(),
             providers: vec![Arc::new(CompatibleProvider)],
         }),

@@ -105,6 +105,8 @@ pub(crate) struct ChatPresentation {
     pub(crate) turn_started: Option<Instant>,
     was_generating: bool,
     pub(crate) composer_focused: bool,
+    /// "Share with group" on messages.
+    pub(crate) share: crate::chat_share::ChatShare,
 }
 
 fn markdown_view(
@@ -270,6 +272,7 @@ impl ChatPresentation {
             turn_started: None,
             was_generating: false,
             composer_focused: false,
+            share: crate::chat_share::ChatShare::default(),
         }
     }
 
@@ -331,6 +334,14 @@ impl ChatPresentation {
             }
         }
         let mut rows = Vec::with_capacity(self.rows.len() + 1);
+        // Command cards sit in the turn that ran them: right after the person's
+        // message, before the reply that reports on them.
+        let terminal: Vec<_> = state
+            .terminal
+            .calls()
+            .filter(|(_, view)| view.call.session_id == state.session_id)
+            .collect();
+        let mut placed = vec![false; terminal.len()];
         for (index, message) in state.messages.iter().enumerate() {
             let segments = match message.role {
                 MessageRole::User => 1,
@@ -343,6 +354,14 @@ impl ChatPresentation {
                 message: index,
                 segment,
             }));
+            if message.role == MessageRole::User {
+                for (slot, (call, view)) in terminal.iter().enumerate() {
+                    if view.after_message.as_deref() == Some(message.id.as_str()) {
+                        placed[slot] = true;
+                        rows.push(Row::Terminal { index: *call });
+                    }
+                }
+            }
         }
         rows.extend(
             state
@@ -353,12 +372,13 @@ impl ChatPresentation {
                 .filter(|(_, message)| message.session_id == state.session_id)
                 .map(|(index, _)| Row::Outbound { index }),
         );
+        // Cards whose turn is not in this conversation's messages keep the old place.
         rows.extend(
-            state
-                .terminal
-                .calls()
-                .filter(|(_, view)| view.call.session_id == state.session_id)
-                .map(|(index, _)| Row::Terminal { index }),
+            terminal
+                .iter()
+                .zip(&placed)
+                .filter(|(_, placed)| !**placed)
+                .map(|((index, _), _)| Row::Terminal { index: *index }),
         );
         if awaiting_first_output(state) {
             rows.push(Row::Waiting);
@@ -500,9 +520,7 @@ fn render_transcript(chat: &ChatPresentation, cx: &mut Context<Shell>) -> impl I
         .child(
             list(
                 chat.list.clone(),
-                cx.processor(|shell, index, _, cx| {
-                    render_row(&shell.state, &shell.chat, index, cx).into_any_element()
-                }),
+                cx.processor(|shell, index, _, cx| render_row(shell, index, cx).into_any_element()),
             )
             .size_full(),
         )
@@ -564,18 +582,22 @@ pub(crate) fn render_chat_column(
         .children(welcome.then(|| render_welcome(state, cx)))
         .child(transcript.clone().cached(area))
         .children(crate::skill_menu::render(shell, cx).map(|menu| {
-            // Keep a real hit target. A flexible chat column would otherwise
-            // shrink this menu to zero height and swallow its clicks.
+            // The menu yields to the message box. A fixed menu plus the thinking
+            // row pushed the box below a short window at large text size. One row
+            // stays clickable; the rest scrolls.
             h_flex()
                 .w_full()
-                .flex_shrink_0()
+                .flex_shrink_1()
+                .min_h(t.layout.compact_control_height)
                 .max_h(t.layout.command_menu_height)
+                .overflow_hidden()
                 .justify_center()
-                .child(column(cx).child(menu))
+                .child(column(cx).min_h_0().h_full().child(menu))
         }))
         .child(
             h_flex()
                 .w_full()
+                .flex_shrink_0()
                 .justify_center()
                 .child(column(cx).child(render_composer(shell, cx))),
         )
@@ -627,18 +649,9 @@ fn render_welcome(state: &WorkspaceState, cx: &mut Context<Shell>) -> impl IntoE
         .sovra_text(TextRole::Body, cx)
         .text_color(t.text_secondary)
         .child(subtitle);
-    let help_hint = design::chrome(cx, ChromeKey::ChatWelcomeHelpHint);
-    let mut help_hint_el = div()
-        .id("chat-welcome-help-hint")
-        .test_support()
-        .aria_label(help_hint)
-        .sovra_text(TextRole::Caption, cx)
-        .text_color(t.text_secondary)
-        .child(help_hint);
     if design::is_rtl(cx) {
         title_el = title_el.w_full().text_right();
         subtitle_el = subtitle_el.w_full().text_right();
-        help_hint_el = help_hint_el.w_full().text_right();
     }
     // Scrolls inside its pane in short windows, so the composer always fits.
     h_flex()
@@ -682,9 +695,7 @@ fn render_welcome(state: &WorkspaceState, cx: &mut Context<Shell>) -> impl IntoE
                                     );
                                 }))
                         }))
-                }))
-                // Points newcomers at the full list of skills without leaving the chat.
-                .children(starters.then_some(help_hint_el)),
+                })),
         )
 }
 
@@ -785,19 +796,15 @@ fn render_first_step(
     )
 }
 
-fn render_row(
-    state: &WorkspaceState,
-    chat: &ChatPresentation,
-    index: usize,
-    cx: &mut Context<Shell>,
-) -> impl IntoElement + use<> {
+fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let Shell { state, chat, .. } = shell;
     // Messages are 1.375rem apart; segments of one reply continue at paragraph spacing.
     let t = design::tokens(cx);
     let (message_gap, paragraph_gap) = (t.chat.message_padding, t.space.medium);
     let (row, top, bottom) = match chat.rows.get(index).copied() {
         Some(Row::Message { message, segment }) => match state.messages.get(message) {
             Some(msg) if msg.role == MessageRole::User => (
-                render_user_message(state, msg, message, cx).into_any_element(),
+                render_user_message(shell, msg, message, cx).into_any_element(),
                 message_gap,
                 message_gap,
             ),
@@ -870,7 +877,7 @@ fn render_row(
 }
 
 fn render_user_message(
-    state: &WorkspaceState,
+    shell: &Shell,
     msg: &ChatMessage,
     index: usize,
     cx: &Context<Shell>,
@@ -878,12 +885,19 @@ fn render_user_message(
     let t = design::tokens(cx);
     let chat = &t.chat;
     let copy_text = msg.text.clone();
+    let shortcut = crate::widgets::skill_pill::leading_skill(&shell.skills, &msg.text);
+    let body = shortcut.as_ref().map_or(msg.text.as_str(), |(_, range)| {
+        msg.text[range.end..]
+            .strip_prefix(char::is_whitespace)
+            .unwrap_or_default()
+    });
     h_flex()
         .id(("user-msg", index))
         .w_full()
         .justify_end()
         .items_start()
         .gap(chat.row_gap)
+        .children(shell.chat.share.control(&msg.id, &msg.text, index, cx))
         .child(
             design::button(("copy-user-message", index), "", cx)
                 .ghost()
@@ -936,11 +950,23 @@ fn render_user_message(
                         // Phones and screen readers read the conversation through these.
                         .role(Role::Comment)
                         .aria_label(msg.text.clone())
-                        .child(
-                            TextView::markdown(("user-text-md", index), msg.text.clone())
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(t.space.compact)
+                        .children(shortcut.map(|(skill, _)| {
+                            crate::widgets::skill_pill::pill(
+                                ("message-skill-pill", index),
+                                &skill.title,
+                                crate::skill_library::skill_icon(skill),
+                                cx,
+                            )
+                        }))
+                        .children((!body.is_empty()).then(|| {
+                            TextView::markdown(("user-text-md", index), body.to_owned())
                                 .selectable(true)
-                                .scrollable(false),
-                        ),
+                                .scrollable(false)
+                        })),
                 ),
         )
         .child(
@@ -953,7 +979,7 @@ fn render_user_message(
                 .rounded_full()
                 .bg(t.nav_active_background)
                 .sovra_text(TextRole::Caption, cx)
-                .child(state.user.initials.clone()),
+                .child(shell.state.user.initials.clone()),
         )
 }
 
@@ -1299,7 +1325,7 @@ fn render_assistant_segment(
             body.id(("assistant-answer", index))
                 .test_support()
                 .role(Role::Article)
-                .aria_label(sovra_core::hide_memory_citation_tokens(&msg.text))
+                .aria_label(sovra_core::hide_memory_citation_tokens(&msg.text).into_owned())
                 .into_any_element()
         } else {
             body.id(("assistant-segment", index * 100_000 + segment))
@@ -1338,13 +1364,22 @@ fn render_assistant_segment(
                     &citations, index, cx,
                 ));
             }
-            let copy_text = sovra_core::hide_memory_citation_tokens(&msg.text);
+            let copy_text = sovra_core::hide_memory_citation_tokens(&msg.text).into_owned();
             let saved = state
                 .artifacts
                 .artifacts
                 .iter()
                 .any(|artifact| artifact.source.message_id == msg.id);
             let save_text = copy_text.clone();
+            let share_text = copy_text.clone();
+            let decision_draft = sovra_core::decisions::DecisionDraft {
+                decision: copy_text.clone(),
+                chat: Some(sovra_core::decisions::DecisionEvidence {
+                    reference: format!("Chat {} / reply {}", state.session_id, msg.id),
+                    passage: copy_text.clone(),
+                }),
+                ..Default::default()
+            };
             let source = sovra_core::artifacts::ArtifactSource {
                 session_id: state.session_id.clone(),
                 message_id: msg.id.clone(),
@@ -1412,10 +1447,23 @@ fn render_assistant_segment(
                         })
                     }))
                     .children(
+                        answering
+                            .then(|| chat.share.control(&msg.id, &share_text, index, cx))
+                            .flatten(),
+                    )
+                    .children(
                         msg.model
                             .as_ref()
                             .map(|model| render_model_pill(model, index, cx)),
-                    ),
+                    )
+                    .children(answering.then(|| {
+                        design::button(("record-decision", index), "Record a decision", cx)
+                            .ghost()
+                            .xsmall()
+                            .on_click(cx.listener(move |shell, _, window, cx| {
+                                shell.record_decision(decision_draft.clone(), window, cx);
+                            }))
+                    })),
             );
         }
     }
@@ -1450,19 +1498,26 @@ fn render_model_pill(
     } else {
         &model.name
     };
-    let label = if model.provider.is_empty() {
+    let mut label = if model.provider.is_empty() {
         name.clone()
     } else {
         format!("{name} · {}", model.provider)
     };
+    if let Some(route) = &model.route {
+        label = format!("{label} · {route}");
+    }
     let details = format!(
-        "Response model: {name}\nModel ID: {}{}",
+        "Response model: {name}\nModel ID: {}{}{}",
         model.model_id,
         if model.provider.is_empty() {
             String::new()
         } else {
             format!("\nConnection: {}", model.provider)
-        }
+        },
+        model
+            .route
+            .as_ref()
+            .map_or_else(String::new, |route| format!("\nChosen for: {route}"))
     );
     h_flex()
         .id(("response-model", index))
@@ -2027,6 +2082,7 @@ mod tests {
         })
         .unwrap();
         let model = ResponseModel {
+            route: None,
             model_id: "organization/model-version-2026".into(),
             name: "A model with a deliberately long catalog display name".into(),
             provider: "My OpenRouter connection".into(),

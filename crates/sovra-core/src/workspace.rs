@@ -48,10 +48,13 @@ pub enum NavTab {
     Groups,
     Training,
     Code,
+    /// Add-ons from GitHub or a catalog: skills plus suggested connections, so
+    /// neither the Skills nor the Connections page alone describes them.
+    Plugins,
 }
 
 impl NavTab {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Chat,
         Self::Code,
         Self::Team,
@@ -61,6 +64,7 @@ impl NavTab {
         Self::MyAis,
         Self::Knowledge,
         Self::Skills,
+        Self::Plugins,
         Self::Models,
         Self::Schedules,
         Self::Connections,
@@ -71,7 +75,7 @@ impl NavTab {
         match self {
             Self::Code => "Code",
             Self::Chat => "Chat",
-            Self::MyAis => "My AI's",
+            Self::MyAis => "My AIs",
             Self::Knowledge => "Knowledge",
             Self::Models => "Models",
             Self::Schedules => "Schedules",
@@ -82,6 +86,7 @@ impl NavTab {
             Self::Connections => "Connections",
             Self::Groups => "Groups",
             Self::Training => "Training",
+            Self::Plugins => "Plugins",
         }
     }
 
@@ -100,6 +105,7 @@ impl NavTab {
             Self::Connections => crate::models::ChromeKey::NavConnections,
             Self::Groups => crate::models::ChromeKey::NavGroups,
             Self::Training => crate::models::ChromeKey::NavTraining,
+            Self::Plugins => crate::models::ChromeKey::NavPlugins,
         }
     }
 
@@ -118,6 +124,7 @@ impl NavTab {
             Self::Connections => crate::models::ChromeKey::NavConnectionsTooltip,
             Self::Groups => crate::models::ChromeKey::NavGroupsTooltip,
             Self::Training => crate::models::ChromeKey::NavTrainingTooltip,
+            Self::Plugins => crate::models::ChromeKey::NavPluginsTooltip,
         }
     }
 
@@ -153,6 +160,8 @@ pub enum TourStep {
     AskAnything,
     /// Skills: every built-in ability, each with an example to try.
     Skills,
+    /// Plugins: more skills and suggested connections from GitHub or a catalog.
+    Plugins,
     /// Knowledge: what Sovra remembers and how to check or correct it.
     Knowledge,
     /// Connections: Google, GitHub, `WhatsApp` and Telegram.
@@ -171,11 +180,12 @@ pub enum TourStep {
 }
 
 impl TourStep {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Welcome,
         Self::ConnectAi,
         Self::AskAnything,
         Self::Skills,
+        Self::Plugins,
         Self::Knowledge,
         Self::Connections,
         Self::Team,
@@ -195,14 +205,15 @@ impl TourStep {
             Self::ConnectAi => 1,
             Self::AskAnything => 2,
             Self::Skills => 3,
-            Self::Knowledge => 4,
-            Self::Connections => 5,
-            Self::Team => 6,
-            Self::Schedules => 7,
-            Self::SavedWork => 8,
-            Self::Groups => 9,
-            Self::Training => 10,
-            Self::MakeItYours => 11,
+            Self::Plugins => 4,
+            Self::Knowledge => 5,
+            Self::Connections => 6,
+            Self::Team => 7,
+            Self::Schedules => 8,
+            Self::SavedWork => 9,
+            Self::Groups => 10,
+            Self::Training => 11,
+            Self::MakeItYours => 12,
         }
     }
 
@@ -216,6 +227,7 @@ impl TourStep {
             Self::Welcome | Self::AskAnything => NavTab::Chat,
             Self::ConnectAi => NavTab::Models,
             Self::Skills => NavTab::Skills,
+            Self::Plugins => NavTab::Plugins,
             Self::Knowledge => NavTab::Knowledge,
             Self::Connections => NavTab::Connections,
             Self::Team => NavTab::Team,
@@ -233,13 +245,14 @@ impl TourStep {
             Self::ConnectAi => "Give Sovra a brain",
             Self::AskAnything => "Ask anything",
             Self::Skills => "See everything Sovra can do",
+            Self::Plugins => "Add more from others",
             Self::Knowledge => "Sovra remembers for you",
             Self::Connections => "Link your apps",
             Self::Team => "Meet your AI team",
             Self::Schedules => "Put jobs on autopilot",
             Self::SavedWork => "Find your saved work",
             Self::Groups => "Share with family or a team",
-            Self::Training => "Try training with your text",
+            Self::Training => "Teach your own small AI",
             Self::MakeItYours => "Make Sovra yours",
         }
     }
@@ -258,6 +271,9 @@ impl TourStep {
             }
             Self::Skills => {
                 "Each card is one thing Sovra can do for you, from searching the web to tidying a folder. You never need special words: just ask in chat. If you are not sure what to ask, press Try an example on any card."
+            }
+            Self::Plugins => {
+                "People share extra skills on GitHub or in lists called catalogs. Paste an address here to add them. Each one arrives switched off: look at what's included, then press Turn on. Nothing from it is run on your computer, and you choose when to update."
             }
             Self::Knowledge => {
                 "When you tell Sovra something worth keeping, like a birthday or your doctor's name, it saves it here so you never have to repeat yourself. Open any detail to see where it came from, correct it, or tell Sovra to forget it."
@@ -278,7 +294,7 @@ impl TourStep {
                 "Link up with people you trust, like your family or a small team, to pass notes, lists and questions to each other privately. Nothing is shared until you press Share."
             }
             Self::Training => {
-                "Choose a sample or paste your own text, then press Start training. Sovra saves after each short round. Start with my group lets your group's computers help with that text; Help this computer contributes to someone else's job. You can stop either at any time. Help the group train, in Groups, is the same choice and starts off. Answering questions or lending an AI does not turn it on. This early preview does not replace your chat AI. Larger models are still being built."
+                "Teach a small AI from your own writing, right on this computer. Pick the sample, paste some text or choose a text file, then press Start training and watch it learn: a live chart, its speed, and what it writes right now. If you are in a group, the group's computers that have turned on Help the group train join in, and everyone in the group gets the finished AI. Pause or stop whenever you like; what it has learned is always kept. It continues text in the style you taught it. It does not replace your chat AI."
             }
             Self::MakeItYours => {
                 "Write personal instructions, like \"keep answers short\" or \"I live in Dubai\", and Sovra follows them every time. Here you can also change the language, light or dark look, and text size."
@@ -308,9 +324,12 @@ impl TourStep {
                 Some("Press Create schedule, then type what Sovra should do and when.")
             }
             Self::Training => Some(
-                "Choose Try the garden sample, then Start training. Nothing starts until you press the button.",
+                "Press Start training to try the garden sample. Nothing starts, and no text leaves this computer, until you press the button.",
             ),
             Self::SavedWork | Self::Groups => None,
+            Self::Plugins => {
+                Some("Try pasting github.com/anthropics/skills, then press Add from GitHub.")
+            }
             Self::MakeItYours => {
                 Some("Press Take a guided tour at the bottom of the menu to watch this tour again.")
             }
@@ -449,16 +468,20 @@ pub struct WorkspaceState {
     pub team: crate::teams::TeamRoster,
     /// Saved artifacts, folded from [`Event::Artifacts`].
     pub artifacts: crate::artifacts::ArtifactLibrary,
+    pub decisions: crate::decisions::DecisionBook,
     /// Personal channel connections (`WhatsApp` Personal companion state, QR pairing, bridged messages).
     pub connections: crate::connections::ConnectionsState,
     /// The Google account, folded from [`Event::Google`].
     pub google: crate::google::GoogleConnection,
     /// The GitHub account, folded from [`Event::GitHub`].
     pub github: crate::github::GitHubConnection,
+    /// Online storage places on the Connections page.
+    pub storage: crate::storage::StorageBook,
+    pub microsoft: crate::microsoft::MicrosoftConnection,
     /// Terminal commands, approvals and saved rules, folded from [`Event::Terminal`].
     pub terminal: crate::terminal::TerminalState,
-    /// The composer sends prompts to the whole team instead of Sovra alone.
-    pub team_mode: bool,
+    /// Who answers in the open chat. Each conversation keeps its own.
+    pub room: crate::teams::TeamRoom,
     pub development: crate::development::DevelopmentState,
     pub remote_control: crate::remote_control::RemoteState,
     /// AG-UI `subagentRunId` → the member it belongs to, for attributing messages.
@@ -535,11 +558,14 @@ impl WorkspaceState {
             model_connections: Vec::new(),
             team: crate::teams::TeamRoster::default(),
             artifacts: crate::artifacts::ArtifactLibrary::default(),
+            decisions: crate::decisions::DecisionBook::default(),
             connections: crate::connections::ConnectionsState::default(),
             google: crate::google::GoogleConnection::default(),
             github: crate::github::GitHubConnection::default(),
+            storage: crate::storage::StorageBook::default(),
+            microsoft: crate::microsoft::MicrosoftConnection::default(),
             terminal: crate::terminal::TerminalState::default(),
-            team_mode: false,
+            room: crate::teams::TeamRoom::ordinary(),
             development: crate::development::DevelopmentState::default(),
             remote_control: crate::remote_control::RemoteState::default(),
             team_subagents: std::collections::BTreeMap::new(),
@@ -722,16 +748,85 @@ impl WorkspaceState {
 
     fn sync_active_thread(&mut self) {
         if let Some(thread) = self.threads.iter_mut().find(|t| t.id == self.session_id) {
+            thread.room.clone_from(&self.room);
             if thread.messages != self.messages {
                 thread.messages.clone_from(&self.messages);
                 thread.refresh_summary(thread.updated_at.max(self.observed_at));
             }
         } else {
             let mut thread = ChatThread::new(self.session_id.clone(), self.observed_at);
+            thread.room.clone_from(&self.room);
             thread.messages.clone_from(&self.messages);
             thread.refresh_summary(self.observed_at);
             self.threads.push(thread);
         }
+    }
+
+    /// Sets who answers this chat, and names an empty untitled chat after that room.
+    pub fn set_room(&mut self, room: crate::teams::TeamRoom) {
+        let previous = std::mem::replace(&mut self.room, room);
+        self.retitle_empty_thread(&previous);
+        self.sync_active_thread();
+    }
+
+    /// Turns ask-everyone on or off for the open group. Other chats are unchanged.
+    pub fn set_ask_everyone(&mut self, ask: bool) {
+        if self.room.is_group() {
+            let room = self.room.clone().with_ask_everyone(ask);
+            self.set_room(room);
+        }
+    }
+
+    fn retitle_empty_thread(&mut self, previous: &crate::teams::TeamRoom) {
+        let previous_title = crate::teams::room_title(previous, &self.team.members);
+        let next_title = crate::teams::room_title(&self.room, &self.team.members)
+            .unwrap_or_else(|| NEW_CHAT_TITLE.to_owned());
+        let session = self.session_id.clone();
+        let renamed = self.user_renamed_threads.contains(&session);
+        if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == session) {
+            if !thread.messages.is_empty() || renamed {
+                return;
+            }
+            let placeholder = thread.title == NEW_CHAT_TITLE
+                || thread.title.trim().is_empty()
+                || previous_title.as_deref() == Some(thread.title.as_str());
+            if placeholder {
+                thread.title = next_title;
+            }
+        }
+    }
+
+    /// Opens `room` as its own chat.
+    ///
+    /// The open empty untitled ordinary draft becomes that chat, so the first
+    /// press does not leave two blanks. Every other start appends a new
+    /// conversation. An older chat with the same helpers stays where it is.
+    pub fn open_distinct_room(&mut self, room: crate::teams::TeamRoom) -> ChatThread {
+        let adopt = self.active_thread().is_some_and(|thread| {
+            thread.messages.is_empty()
+                && thread.room.is_ordinary()
+                && (thread.title == NEW_CHAT_TITLE || thread.title.trim().is_empty())
+        });
+        if !adopt {
+            self.open_another_chat();
+        }
+        self.set_room(room);
+        self.active_thread()
+            .cloned()
+            .expect("opening a chat leaves one selected")
+    }
+
+    /// A new chat that is never an existing draft. A one-helper chat must stay put.
+    fn open_another_chat(&mut self) -> ChatThread {
+        self.sync_active_thread();
+        self.park_conversation();
+        self.history_filter = ChatHistoryFilter::Chats;
+        self.active_tab = NavTab::Chat;
+        self.renaming_thread_id = None;
+        let thread = ChatThread::new(self.fresh_thread_id(), self.observed_at);
+        self.threads.push(thread.clone());
+        self.focus_conversation(&thread);
+        thread
     }
 
     /// Starts a fresh chat conversation thread (or focuses an existing empty draft).
@@ -1256,6 +1351,7 @@ impl WorkspaceState {
                     && !active.messages.is_empty()
                 {
                     self.messages.clone_from(&active.messages);
+                    self.room.clone_from(&active.room);
                 }
                 None
             }
@@ -1342,6 +1438,9 @@ impl WorkspaceState {
                 | crate::MemoryEvent::Semantic(_),
             )
             | Event::Skills(_)
+            | Event::Plugins(_)
+            | Event::KnowledgeMapped { .. }
+            | Event::Explored { .. }
             | Event::FileIndex(_)
             | Event::Ready { .. }
             | Event::Pong
@@ -1355,6 +1454,10 @@ impl WorkspaceState {
                 self.artifacts.apply(artifact_event);
                 None
             }
+            Event::Decisions(event) => {
+                self.decisions.apply(event);
+                None
+            }
             Event::Connections(connection_event) => {
                 self.connections.apply(connection_event);
                 None
@@ -1363,12 +1466,32 @@ impl WorkspaceState {
                 self.google.apply(google_event);
                 None
             }
+            Event::Microsoft(event) => {
+                self.microsoft.apply(event);
+                None
+            }
             Event::GitHub(github_event) => {
                 self.github.apply(github_event);
                 None
             }
+            Event::Storage(event) => {
+                self.storage.apply(event);
+                None
+            }
             Event::Terminal(terminal_event) => {
                 self.terminal.apply(terminal_event);
+                // A command belongs to the turn the person started with their latest
+                // message, so the chat shows it there and not below newer replies.
+                if let crate::terminal::TerminalEvent::Call(call) = terminal_event
+                    && call.session_id == self.session_id
+                    && let Some(asked) = self
+                        .messages
+                        .iter()
+                        .rev()
+                        .find(|message| message.role == crate::agui::MessageRole::User)
+                {
+                    self.terminal.anchor(&call.call_id, &asked.id);
+                }
                 None
             }
             Event::Mcp(mcp_event) => {
@@ -1550,13 +1673,15 @@ impl WorkspaceState {
         }
     }
 
-    /// Whether `prompt` goes to the team: team mode, `/team …` or an `@member`.
-    /// Returns the prompt to send without the `/team` command.
+    /// Whether `prompt` goes to the helpers in this chat.
+    ///
+    /// A group or one-helper chat always does. An ordinary chat does only for
+    /// `/team` or an `@handle`. A plain name stays with Sovra.
     pub fn team_prompt<'a>(&self, prompt: &'a str) -> Option<&'a str> {
         if let Some(rest) = crate::teams::strip_team_command(prompt) {
             return Some(rest);
         }
-        (self.team_mode || crate::teams::mentions_member(prompt, &self.team.members))
+        (self.room.is_team_chat() || crate::teams::mentions_member(prompt, &self.team.members))
             .then_some(prompt)
     }
 
@@ -1729,6 +1854,62 @@ impl WorkspaceState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Regression: a pool check's command card showed below the reply that reported
+    /// on it, and an earlier turn's card below a later reply.
+    #[test]
+    fn a_command_card_stays_in_the_turn_that_ran_it() {
+        use crate::terminal::{
+            ApprovalPrompt, CallStatus, Permission, TerminalCall, TerminalEvent,
+        };
+        let mut state = WorkspaceState::new(0);
+        let session = state.session_id.clone();
+        let call = |id: &str, session: &str, status| {
+            Event::Terminal(TerminalEvent::Call(TerminalCall {
+                call_id: id.into(),
+                session_id: session.into(),
+                command: "dist-alloc nodes".into(),
+                description: "Check the pool".into(),
+                working_dir: "/home".into(),
+                status,
+                permission: Permission::Pending,
+                prompt: ApprovalPrompt::default(),
+            }))
+        };
+        let anchor = |state: &WorkspaceState, id: &str| {
+            state
+                .terminal
+                .call(id)
+                .and_then(|view| view.after_message.clone())
+        };
+        state
+            .messages
+            .push(ChatMessage::user("ask-1", "How is my pool?", "now"));
+        state
+            .messages
+            .push(ChatMessage::assistant("reply-1", "", "now", Vec::new()));
+        state.apply_event(&call("first", &session, CallStatus::AwaitingApproval));
+        assert_eq!(anchor(&state, "first").as_deref(), Some("ask-1"));
+
+        state
+            .messages
+            .push(ChatMessage::user("ask-2", "And now?", "now"));
+        state.apply_event(&call("first", &session, CallStatus::Running));
+        assert_eq!(
+            anchor(&state, "first").as_deref(),
+            Some("ask-1"),
+            "a later update never moves the card to a newer turn"
+        );
+        state.apply_event(&call("second", &session, CallStatus::Running));
+        assert_eq!(anchor(&state, "second").as_deref(), Some("ask-2"));
+
+        state.apply_event(&call("elsewhere", "another-chat", CallStatus::Running));
+        assert_eq!(
+            anchor(&state, "elsewhere"),
+            None,
+            "a card from a chat that is not open is not tied to this chat's messages"
+        );
+    }
 
     #[test]
     fn source_activity_does_not_split_or_absorb_the_streamed_reply() {
@@ -1927,11 +2108,13 @@ mod tests {
         let mut state = WorkspaceState::new(0);
         let session_id = state.session_id.clone();
         let first = crate::ResponseModel {
+            route: None,
             model_id: "provider/first".into(),
             name: "First model".into(),
             provider: "OpenRouter".into(),
         };
         let second = crate::ResponseModel {
+            route: None,
             model_id: "local/second".into(),
             name: "Second model".into(),
             provider: "Local server".into(),
@@ -2613,6 +2796,196 @@ mod tests {
                 &crate::models::UiLanguage::default(),
             ),
             "Sovra"
+        );
+    }
+
+    #[test]
+    fn each_chat_keeps_its_helpers_across_switches_and_reopen() {
+        use crate::teams::{TeamEvent, TeamRoom, default_team, route_speakers};
+
+        let mut state = WorkspaceState::new_at(7, Timestamp(1_000));
+        state.team.apply(&TeamEvent::Loaded {
+            members: default_team(),
+        });
+        let ordinary = state.session_id.clone();
+        state.submit_prompt("Just chatting with Sovra");
+        state.observe_time(Timestamp(2_000));
+        let sam = state.open_distinct_room(TeamRoom::direct("sam"));
+        assert_eq!(sam.title, "Chat with Sam");
+        assert_eq!(sam.room, TeamRoom::direct("sam"));
+        assert_ne!(sam.id, ordinary);
+        state.observe_time(Timestamp(3_000));
+        let group = state.open_distinct_room(TeamRoom::group(["priya", "morgan"]));
+        assert_eq!(group.title, "Morgan and Priya");
+        assert!(!group.room.ask_everyone());
+        state.set_ask_everyone(true);
+        assert!(state.room.ask_everyone());
+        let asked = route_speakers("hello", &state.team.members, &state.room, &[]);
+        assert_eq!(asked, ["morgan", "priya", "alex"]);
+        state.set_ask_everyone(false);
+        assert_eq!(
+            route_speakers("hello", &state.team.members, &state.room, &[]),
+            ["morgan"]
+        );
+        assert!(state.select_thread(&sam.id));
+        assert_eq!(state.room, TeamRoom::direct("sam"));
+        assert!(state.select_thread(&ordinary));
+        assert!(state.room.is_ordinary());
+        assert!(state.team_prompt("Priya, hello").is_none());
+        assert_eq!(state.team_prompt("@priya hello"), Some("@priya hello"));
+        assert!(state.select_thread(&group.id));
+        assert!(!state.room.ask_everyone());
+        state.set_ask_everyone(true);
+
+        let saved = state.threads.clone();
+        let mut reopened = WorkspaceState::new_at(8, Timestamp(4_000));
+        reopened.apply_event(&Event::ChatHistoryLoaded { threads: saved });
+        assert!(reopened.select_thread(&sam.id));
+        assert_eq!(reopened.room, TeamRoom::direct("sam"));
+        assert!(reopened.select_thread(&group.id));
+        assert!(reopened.room.ask_everyone());
+        assert_eq!(
+            reopened.active_thread().expect("group").title,
+            "Morgan and Priya"
+        );
+        assert!(reopened.select_thread(&ordinary));
+        assert!(reopened.room.is_ordinary());
+        assert_eq!(
+            reopened
+                .messages
+                .first()
+                .map(|message| message.text.as_str()),
+            Some("Just chatting with Sovra")
+        );
+    }
+
+    #[test]
+    fn each_helpers_start_opens_another_chat() {
+        use crate::teams::{TeamEvent, TeamRoom, default_team};
+
+        let mut state = WorkspaceState::new_at(9, Timestamp(5_000));
+        state.team.apply(&TeamEvent::Loaded {
+            members: default_team(),
+        });
+        let ordinary = state.session_id.clone();
+        state.submit_prompt("Just chatting with Sovra");
+        let original_text: Vec<String> = state
+            .messages
+            .iter()
+            .map(|message| message.text.clone())
+            .collect();
+
+        let first = state.open_distinct_room(TeamRoom::all_helpers());
+        assert_ne!(first.id, ordinary);
+        assert_eq!(first.room, TeamRoom::all_helpers());
+        assert!(!first.room.ask_everyone());
+        assert!(state.select_thread(&ordinary));
+        assert!(state.room.is_ordinary());
+        let second = state.open_distinct_room(TeamRoom::all_helpers());
+        assert_ne!(second.id, first.id);
+        assert_ne!(second.id, ordinary);
+        assert_eq!(second.room, TeamRoom::all_helpers());
+        assert!(!second.room.ask_everyone());
+        assert_thread_text(&state, &ordinary, &original_text);
+        assert!(
+            state
+                .threads
+                .iter()
+                .find(|thread| thread.id == ordinary)
+                .expect("the chat that already had a message")
+                .room
+                .is_ordinary()
+        );
+
+        assert!(state.select_thread(&ordinary));
+        let sam_first = state.open_distinct_room(TeamRoom::direct("sam"));
+        assert_eq!(sam_first.messages.len(), 0);
+        assert_eq!(sam_first.room, TeamRoom::direct("sam"));
+        assert!(state.select_thread(&ordinary));
+        let sam_second = state.open_distinct_room(TeamRoom::direct("sam"));
+        assert_ne!(sam_second.id, sam_first.id);
+        assert_eq!(sam_second.room, TeamRoom::direct("sam"));
+        let kept_sam = state
+            .threads
+            .iter()
+            .find(|thread| thread.id == sam_first.id)
+            .expect("the first chat with Sam");
+        assert_eq!(kept_sam.messages.len(), 0);
+        assert_eq!(kept_sam.room, TeamRoom::direct("sam"));
+        assert_thread_text(&state, &ordinary, &original_text);
+
+        assert!(state.select_thread(&ordinary));
+        let group_first = state.open_distinct_room(TeamRoom::group(["priya", "morgan"]));
+        state.submit_prompt("Plan the garden");
+        assert!(state.select_thread(&ordinary));
+        let group_second = state.open_distinct_room(TeamRoom::group(["priya", "morgan"]));
+        assert_ne!(group_second.id, group_first.id);
+        assert_eq!(group_first.room, TeamRoom::group(["priya", "morgan"]));
+        assert_eq!(group_second.room, TeamRoom::group(["priya", "morgan"]));
+        assert!(!group_first.room.ask_everyone());
+        assert!(!group_second.room.ask_everyone());
+        let kept_group = state
+            .threads
+            .iter()
+            .find(|thread| thread.id == group_first.id)
+            .expect("the first chosen group");
+        assert_eq!(kept_group.room, TeamRoom::group(["priya", "morgan"]));
+        assert!(
+            kept_group
+                .messages
+                .iter()
+                .any(|message| message.text == "Plan the garden")
+        );
+        assert_thread_text(&state, &ordinary, &original_text);
+
+        let mut blank = WorkspaceState::new_at(11, Timestamp(9_000));
+        blank.team.apply(&TeamEvent::Loaded {
+            members: default_team(),
+        });
+        let draft = blank.session_id.clone();
+        assert_eq!(blank.messages.len(), 0);
+        assert!(blank.room.is_ordinary());
+        assert_eq!(
+            blank.active_thread().expect("the open draft").title,
+            NEW_CHAT_TITLE
+        );
+        let adopted = blank.open_distinct_room(TeamRoom::all_helpers());
+        assert_eq!(adopted.id, draft);
+        assert_eq!(adopted.room, TeamRoom::all_helpers());
+        assert!(!adopted.room.ask_everyone());
+        assert_eq!(adopted.messages.len(), 0);
+        blank.start_new_chat();
+        let later_ordinary = blank.session_id.clone();
+        assert_ne!(later_ordinary, draft);
+        blank.submit_prompt("A different chat");
+        let later = blank.open_distinct_room(TeamRoom::all_helpers());
+        assert_ne!(later.id, draft);
+        assert_ne!(later.id, later_ordinary);
+        assert_eq!(later.room, TeamRoom::all_helpers());
+        assert!(!later.room.ask_everyone());
+        assert_ne!(blank.session_id, draft);
+        let still = blank
+            .threads
+            .iter()
+            .find(|thread| thread.id == draft)
+            .expect("the adopted draft");
+        assert_eq!(still.room, TeamRoom::all_helpers());
+        assert_eq!(still.messages.len(), 0);
+    }
+
+    fn assert_thread_text(state: &WorkspaceState, id: &str, text: &[String]) {
+        let thread = state
+            .threads
+            .iter()
+            .find(|thread| thread.id == id)
+            .expect("conversation");
+        assert_eq!(
+            thread
+                .messages
+                .iter()
+                .map(|message| message.text.as_str())
+                .collect::<Vec<_>>(),
+            text.iter().map(String::as_str).collect::<Vec<_>>()
         );
     }
 }

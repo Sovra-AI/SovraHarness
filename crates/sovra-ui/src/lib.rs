@@ -4,15 +4,19 @@
 //! (a [`sovra_runtime::Client`]); it never blocks and never touches tokio.
 
 mod agui_widgets;
+mod ai_tiers_view;
 mod app_menu;
+mod artifact_highlight;
 mod artifacts_view;
 mod assets;
 mod chat_history_view;
+mod chat_share;
 mod chat_view;
 mod code_panel;
 mod code_view;
 mod composer;
 mod connections_view;
+mod decisions_view;
 pub mod design;
 mod development_view;
 mod file_index_view;
@@ -20,12 +24,16 @@ mod github_card;
 mod google_card;
 mod groups_view;
 mod inspector;
+mod knowledge_explorer;
+mod knowledge_map;
 mod knowledge_review;
 mod knowledge_view;
 mod login;
 mod markdown_segments;
 mod memory_view;
 mod message_review;
+mod microsoft_card;
+mod microsoft_setup;
 mod model_connection_editor;
 mod model_details;
 mod model_home;
@@ -33,6 +41,7 @@ mod models_view;
 mod my_ais_view;
 mod native_surface;
 mod onboarding_bar;
+mod plugin_browser;
 mod raspberry_pi_gpio_view;
 mod raspberry_pi_pairing_view;
 mod raspberry_pi_view;
@@ -44,6 +53,7 @@ mod shell;
 mod sidebar;
 mod skill_library;
 mod skill_menu;
+mod storage_view;
 mod team_view;
 mod terminal_card;
 mod terminal_settings;
@@ -55,6 +65,9 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::{App, AppContext as _, Global, TitlebarOptions, WindowBounds, WindowOptions};
 use sovra_runtime::Client;
 
+pub use artifact_highlight::{
+    SavedWorkHighlight, saved_work_highlight_calls, take_saved_work_highlight,
+};
 pub use models_view::ModelsView;
 pub use shell::Shell;
 

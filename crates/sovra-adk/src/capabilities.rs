@@ -26,7 +26,13 @@ pub(crate) fn shared_knowledge_tools(
         .filter(|tool| {
             tool.is_read_only()
                 && (crate::file_index::TOOL_NAMES.contains(&tool.name())
-                    || matches!(tool.name(), crate::recall::LOOKUP_NAME | "read_attachment"))
+                    || matches!(
+                        tool.name(),
+                        crate::recall::LOOKUP_NAME
+                            | "read_attachment"
+                            | crate::source_analysis::ANALYZE
+                            | crate::source_analysis::SEARCH
+                    ))
         })
         .cloned()
 }
@@ -121,7 +127,10 @@ impl CapabilityProvider for WebSearchProvider {
              specific web-backed specialist before you answer, even if files are attached and \
              even if the topic mentions rust or code. Then cite only the titles and URLs it \
              returns. Greetings and questions you can answer reliably from general knowledge \
-             are answered by you directly."
+             are answered by you directly. A question about the user's own records, such as \
+             a reading, a budget, a date or a person in their files, is not a web question: \
+             when connected-folder passages or file tools are present, answer from those and \
+             search the web only if the user asks for the web."
         ))
     }
 }
@@ -133,6 +142,7 @@ pub(crate) fn is_provider_tool(name: &str) -> bool {
         || crate::communications::TOOL_NAMES.contains(&name)
         || crate::google::TOOL_NAMES.contains(&name)
         || crate::github::TOOL_NAMES.contains(&name)
+        || crate::storage::TOOL_NAMES.contains(&name)
         || crate::schedules::TOOL_NAMES.contains(&name)
 }
 

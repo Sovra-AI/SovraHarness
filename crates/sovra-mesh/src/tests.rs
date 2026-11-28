@@ -195,6 +195,57 @@ async fn the_group_record_survives_a_save_and_reload() {
     std::fs::remove_dir_all(dir).expect("cleans up");
 }
 
+#[tokio::test]
+async fn further_groups_each_get_a_file_of_their_own_that_goes_when_the_group_is_left() {
+    use sovra_core::group::GroupStores as _;
+    let dir = std::env::temp_dir().join(format!(
+        "sovra-mesh-stores-{}-{}",
+        std::process::id(),
+        line!()
+    ));
+    let first = FileGroupStore::new(&dir);
+    first
+        .save(&GroupRecord {
+            group: Some(GroupId([1; 32])),
+            ..GroupRecord::default()
+        })
+        .await
+        .expect("saves");
+    std::fs::write(dir.join("group-notes.json"), b"{}").expect("writes");
+    let stores = FileGroupStores::new(&dir);
+    assert!(
+        stores.existing().await.is_empty(),
+        "the first group and stray files are not further groups"
+    );
+
+    let work = stores.fresh().expect("a new place");
+    let club = stores.fresh().expect("another");
+    for (store, id) in [(&work, 2), (&club, 3)] {
+        store
+            .save(&GroupRecord {
+                group: Some(GroupId([id; 32])),
+                ..GroupRecord::default()
+            })
+            .await
+            .expect("saves");
+    }
+    let mut found = Vec::new();
+    for store in FileGroupStores::new(&dir).existing().await {
+        found.push(store.load().await.expect("loads").group);
+    }
+    found.sort();
+    assert_eq!(found, [Some(GroupId([2; 32])), Some(GroupId([3; 32]))]);
+
+    work.remove().await.expect("removes");
+    work.remove().await.expect("removing twice is fine");
+    assert_eq!(stores.existing().await.len(), 1);
+    assert_eq!(
+        first.load().await.expect("loads").group,
+        Some(GroupId([1; 32]))
+    );
+    std::fs::remove_dir_all(dir).expect("cleans up");
+}
+
 /// Answers a sync with a full, budget-sized batch of shared artifacts.
 struct BigLibrary(Vec<sovra_core::group::KnowledgeOp>);
 
@@ -459,4 +510,607 @@ async fn group_members_hear_each_others_broadcasts_over_iroh_gossip() {
     b.close().await;
     while a_server.join_next().await.is_some() {}
     while b_server.join_next().await.is_some() {}
+}
+
+// ---- groups across the internet --------------------------------------------
+
+/// Answers once `ready` is set; until then every answer is held back, like a
+/// large document crawling through a relay.
+struct Sleepy {
+    ready: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl PeerHandler for Sleepy {
+    async fn handle(&self, _from: DeviceId, _request: PeerRequest) -> PeerResponse {
+        while !self.ready.load(Ordering::SeqCst) {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        PeerResponse::Accepted
+    }
+}
+
+fn sync_request(mesh: &Mesh) -> PeerRequest {
+    PeerRequest::Sync {
+        group: GroupId([9; 32]),
+        membership: BTreeSet::new(),
+        knowledge: BTreeSet::new(),
+        from: mesh.address(),
+    }
+}
+
+fn pooled(mesh: &Mesh, device: &DeviceId) -> Option<usize> {
+    mesh.pool
+        .lock()
+        .expect("not poisoned")
+        .get(device)
+        .map(|pooled| pooled.connection.stable_id())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn requests_reuse_one_connection_and_a_restarted_computer_is_dialled_again() {
+    let a = Mesh::bind([21; 32], Reach::LocalOnly).await.expect("binds");
+    let b = Mesh::bind([22; 32], Reach::LocalOnly).await.expect("binds");
+    assert_eq!(a.reachability(), Reachability::SameNetworkOnly);
+    assert_eq!(a.route_to(&b.this_device()), None, "nothing open yet");
+    let recorder = Arc::new(Recorder {
+        seen_from: std::sync::Mutex::new(Vec::new()),
+        calls: AtomicUsize::new(0),
+    });
+    let mut server = serve(&b, recorder.clone());
+
+    a.request(&b.address(), sync_request(&a))
+        .await
+        .expect("delivered");
+    let first = pooled(&a, &b.this_device()).expect("the connection is kept");
+    a.request(&b.address(), sync_request(&a))
+        .await
+        .expect("delivered");
+    assert_eq!(
+        pooled(&a, &b.this_device()),
+        Some(first),
+        "the second request travels on the same connection"
+    );
+    assert_eq!(a.route_to(&b.this_device()), Some(Route::Direct));
+
+    // The other computer is switched off and on again (same key, new port).
+    b.close().await;
+    while server.join_next().await.is_some() {}
+    let b = Mesh::bind([22; 32], Reach::LocalOnly).await.expect("binds");
+    let mut server = serve(&b, recorder.clone());
+    tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        a.request(&b.address(), sync_request(&a)),
+    )
+    .await
+    .expect("answers in time")
+    .expect("a fresh connection replaces the dead one");
+    assert_ne!(pooled(&a, &b.this_device()), Some(first));
+    assert_eq!(recorder.calls.load(Ordering::SeqCst), 3);
+
+    a.close().await;
+    assert_eq!(
+        pooled(&a, &b.this_device()),
+        None,
+        "closing empties the pool"
+    );
+    b.close().await;
+    while server.join_next().await.is_some() {}
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn giving_up_on_one_request_does_not_cut_off_another_on_the_same_connection() {
+    let a = Mesh::bind([23; 32], Reach::LocalOnly).await.expect("binds");
+    let b = Mesh::bind([24; 32], Reach::LocalOnly).await.expect("binds");
+    let sleepy = Arc::new(Sleepy {
+        ready: std::sync::atomic::AtomicBool::new(false),
+    });
+    let mut server = serve(&b, sleepy.clone());
+    let address = b.address();
+
+    // A large document is on its way (here: an answer that takes its time).
+    let mut slow = tokio::task::JoinSet::new();
+    {
+        let (a, address) = (a.clone(), address.clone());
+        slow.spawn(async move { a.request(&address, sync_request(&a)).await });
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while pooled(&a, &b.this_device()).is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the connection opens");
+    let shared = pooled(&a, &b.this_device());
+
+    // Beside it, a small question runs out of time and is dropped by the runtime.
+    let gave_up = tokio::time::timeout(
+        std::time::Duration::from_millis(300),
+        a.request(&address, sync_request(&a)),
+    )
+    .await;
+    assert!(gave_up.is_err(), "no answer came in time");
+    assert_eq!(
+        pooled(&a, &b.this_device()),
+        shared,
+        "the connection the document is travelling on stays open"
+    );
+
+    // The document still arrives, on that same connection.
+    sleepy.ready.store(true, Ordering::SeqCst);
+    let response = tokio::time::timeout(std::time::Duration::from_secs(20), slow.join_next())
+        .await
+        .expect("answers in time")
+        .expect("the request was started")
+        .expect("task finishes")
+        .expect("the first request was not cut off");
+    assert_eq!(response, PeerResponse::Accepted);
+    assert_eq!(pooled(&a, &b.this_device()), shared);
+
+    a.close().await;
+    b.close().await;
+    while server.join_next().await.is_some() {}
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lone_request_that_is_given_up_on_does_not_leave_a_stuck_connection() {
+    let a = Mesh::bind([25; 32], Reach::LocalOnly).await.expect("binds");
+    let b = Mesh::bind([26; 32], Reach::LocalOnly).await.expect("binds");
+    let sleepy = Arc::new(Sleepy {
+        ready: std::sync::atomic::AtomicBool::new(false),
+    });
+    let mut server = serve(&b, sleepy.clone());
+
+    // Nothing else is on the connection when the runtime stops waiting: it may
+    // have gone quiet (the other computer restarted), so it is not kept.
+    let gave_up = tokio::time::timeout(
+        std::time::Duration::from_millis(500),
+        a.request(&b.address(), sync_request(&a)),
+    )
+    .await;
+    assert!(gave_up.is_err(), "no answer came");
+    assert_eq!(pooled(&a, &b.this_device()), None);
+
+    sleepy.ready.store(true, Ordering::SeqCst);
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        a.request(&b.address(), sync_request(&a)),
+    )
+    .await
+    .expect("answers in time")
+    .expect("delivered on a new connection");
+    assert_eq!(response, PeerResponse::Accepted);
+
+    a.close().await;
+    b.close().await;
+    while server.join_next().await.is_some() {}
+}
+
+/// A served computer whose every task can be stopped at once.
+struct Running {
+    mesh: Mesh,
+    server: tokio::task::JoinSet<()>,
+    connections: Arc<std::sync::Mutex<tokio::task::JoinSet<()>>>,
+}
+
+impl Running {
+    fn start(mesh: Mesh, handler: Arc<dyn PeerHandler>) -> Self {
+        let (spawn, connections) = spawner();
+        let serving = mesh.clone();
+        let mut server = tokio::task::JoinSet::new();
+        server.spawn(async move { serving.serve(handler, spawn).await });
+        Self {
+            mesh,
+            server,
+            connections,
+        }
+    }
+
+    /// Stops the computer with no goodbye: nothing is closed, no last packet is
+    /// sent, as when the power goes or the lid shuts.
+    async fn cut_off(mut self) {
+        self.server.abort_all();
+        while self.server.join_next().await.is_some() {}
+        let mut connections = std::mem::take(&mut *self.connections.lock().expect("not poisoned"));
+        connections.abort_all();
+        while connections.join_next().await.is_some() {}
+        drop(self.mesh);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_computer_that_restarts_without_saying_goodbye_is_reached_again_at_once() {
+    let a = Mesh::bind([27; 32], Reach::LocalOnly).await.expect("binds");
+    let b = Mesh::bind([28; 32], Reach::LocalOnly).await.expect("binds");
+    let recorder = || {
+        Arc::new(Recorder {
+            seen_from: std::sync::Mutex::new(Vec::new()),
+            calls: AtomicUsize::new(0),
+        })
+    };
+    let mut a_server = serve(&a, recorder());
+    let (b_device, b_address) = (b.this_device(), b.address());
+    let running = Running::start(b.clone(), recorder());
+    // Both ways, as two group computers that catch up with each other do.
+    a.request(&b_address, sync_request(&a))
+        .await
+        .expect("delivered");
+    b.request(&a.address(), sync_request(&b))
+        .await
+        .expect("delivered");
+    let old = pooled(&a, &b_device).expect("kept");
+
+    // B is cut off with no goodbye: no close reaches A, whose connection to it
+    // goes on looking open.
+    drop(b);
+    running.cut_off().await;
+
+    // B starts again and says hello, as a computer's first catch-up does.
+    let b = Mesh::bind([28; 32], Reach::LocalOnly).await.expect("binds");
+    let mut b_server = serve(&b, recorder());
+    tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        b.request(&a.address(), sync_request(&b)),
+    )
+    .await
+    .expect("answers in time")
+    .expect("the restarted computer reaches A");
+
+    // A's next request reaches the new B without waiting out the old connection.
+    let started = std::time::Instant::now();
+    // The old connection would take about thirty seconds to time out by itself.
+    tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        a.request(&b.address(), sync_request(&a)),
+    )
+    .await
+    .expect("no waiting for the old connection to time out")
+    .expect("delivered to the restarted computer");
+    assert_ne!(pooled(&a, &b.this_device()), Some(old));
+    assert!(started.elapsed() < std::time::Duration::from_secs(15));
+
+    a.close().await;
+    b.close().await;
+    while a_server.join_next().await.is_some() {}
+    while b_server.join_next().await.is_some() {}
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_already_waiting_on_a_computer_that_restarted_is_sent_again() {
+    let a = Mesh::bind([29; 32], Reach::LocalOnly).await.expect("binds");
+    let b = Mesh::bind([30; 32], Reach::LocalOnly).await.expect("binds");
+    let recorder = || {
+        Arc::new(Recorder {
+            seen_from: std::sync::Mutex::new(Vec::new()),
+            calls: AtomicUsize::new(0),
+        })
+    };
+    let mut a_server = serve(&a, recorder());
+    // The first B never answers, like one that froze just before it was cut off.
+    let b_device = b.this_device();
+    let running = Running::start(
+        b.clone(),
+        Arc::new(Sleepy {
+            ready: std::sync::atomic::AtomicBool::new(false),
+        }),
+    );
+    b.request(&a.address(), sync_request(&b))
+        .await
+        .expect("delivered");
+    let mut waiting = tokio::task::JoinSet::new();
+    {
+        let (a, address) = (a.clone(), b.address());
+        waiting.spawn(async move { a.request(&address, sync_request(&a)).await });
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while pooled(&a, &b_device).is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the request is on its way");
+    // The connection has been in use for a while when B is cut off.
+    tokio::time::sleep(SETTLED_AFTER + std::time::Duration::from_millis(200)).await;
+
+    drop(b);
+    running.cut_off().await;
+    let b = Mesh::bind([30; 32], Reach::LocalOnly).await.expect("binds");
+    let mut b_server = serve(&b, recorder());
+    b.request(&a.address(), sync_request(&b))
+        .await
+        .expect("the restarted computer reaches A");
+
+    // The waiting request is answered by the new B, long before the old
+    // connection would have timed out.
+    let response = tokio::time::timeout(std::time::Duration::from_secs(20), waiting.join_next())
+        .await
+        .expect("not left waiting for a computer that is gone")
+        .expect("the request was started")
+        .expect("task finishes")
+        .expect("sent again and answered");
+    assert!(matches!(response, PeerResponse::Synced { .. }));
+
+    a.close().await;
+    b.close().await;
+    while a_server.join_next().await.is_some() {}
+    while b_server.join_next().await.is_some() {}
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restarted_computer_is_answered_on_its_new_connection_despite_old_broadcast_links() {
+    let a = Mesh::bind([33; 32], Reach::LocalOnly).await.expect("binds");
+    let b = Mesh::bind([34; 32], Reach::LocalOnly).await.expect("binds");
+    let recorder = || {
+        Arc::new(Recorder {
+            seen_from: std::sync::Mutex::new(Vec::new()),
+            calls: AtomicUsize::new(0),
+        })
+    };
+    let mut a_server = serve(&a, recorder());
+    let old_address = b.address();
+    let running = Running::start(b.clone(), recorder());
+    // The broadcast layer keeps connections of its own between the two, which
+    // nothing here can close when B vanishes.
+    let (spawn_a, _a_tasks) = spawner();
+    let spawn_b: Spawn = {
+        let tasks = running.connections.clone();
+        Arc::new(move |task| {
+            tasks.lock().expect("not poisoned").spawn(task);
+        })
+    };
+    let topic = [6; 32];
+    let heard_by_b = Arc::new(Heard::default());
+    a.gossip_join(
+        topic,
+        vec![old_address.clone()],
+        Arc::new(Heard::default()),
+        spawn_a,
+    )
+    .await;
+    b.gossip_join(topic, vec![a.address()], heard_by_b.clone(), spawn_b)
+        .await;
+    a.request(&old_address, sync_request(&a))
+        .await
+        .expect("delivered");
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while heard_by_b.0.lock().expect("not poisoned").is_empty() {
+            a.gossip_send(topic, b"hello".to_vec()).await;
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("the broadcast link is up");
+
+    drop(b);
+    running.cut_off().await;
+    let b = Mesh::bind([34; 32], Reach::LocalOnly).await.expect("binds");
+    let mut b_server = serve(&b, recorder());
+    b.request(&a.address(), sync_request(&b))
+        .await
+        .expect("the restarted computer reaches A");
+
+    // Dialling B now would hang for half a minute behind the dead broadcast
+    // link. A answers on the connection B just opened instead.
+    tokio::time::timeout(
+        std::time::Duration::from_secs(8),
+        a.request(&old_address, sync_request(&a)),
+    )
+    .await
+    .expect("no waiting behind the old broadcast link")
+    .expect("delivered to the restarted computer");
+
+    a.close().await;
+    b.close().await;
+    while a_server.join_next().await.is_some() {}
+    while b_server.join_next().await.is_some() {}
+}
+
+fn random_key() -> [u8; 32] {
+    let mut key = [0u8; 32];
+    getrandom::fill(&mut key).expect("the OS has randomness");
+    key
+}
+
+/// Two computers that can never connect directly: every packet crosses n0's relays
+/// on the real internet, as between two homes whose routers block everything else.
+/// Run with `cargo test -p sovra-mesh far_apart -- --ignored`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the internet: talks through n0's public relays"]
+async fn two_computers_far_apart_reach_each_other_through_a_relay() {
+    const ONLINE_MS: u64 = 20_000;
+    let a = Mesh::bind(random_key(), Reach::RelayOnly)
+        .await
+        .expect("binds");
+    let b = Mesh::bind(random_key(), Reach::RelayOnly)
+        .await
+        .expect("binds");
+    a.wait_until_reachable(ONLINE_MS).await;
+    b.wait_until_reachable(ONLINE_MS).await;
+    assert_eq!(a.reachability(), Reachability::Anywhere);
+    assert_eq!(b.reachability(), Reachability::Anywhere);
+    let recorder = Arc::new(Recorder {
+        seen_from: std::sync::Mutex::new(Vec::new()),
+        calls: AtomicUsize::new(0),
+    });
+    let mut server = serve(&b, recorder.clone());
+
+    // As an invite link carries it: the key and the relay, no usable direct address.
+    let address = b.address();
+    assert!(
+        address.relay.is_some(),
+        "a reachable computer names its relay"
+    );
+    assert!(
+        address.addrs.is_empty(),
+        "a relay-only computer offers no direct address"
+    );
+    let started = std::time::Instant::now();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        a.request(&address, sync_request(&a)),
+    )
+    .await
+    .expect("answers in time")
+    .expect("delivered through the relay");
+    let first = started.elapsed();
+    assert_eq!(a.route_to(&b.this_device()), Some(Route::Relayed));
+    let started = std::time::Instant::now();
+    a.request(&address, sync_request(&a))
+        .await
+        .expect("delivered again");
+    tracing::info!(?first, again = ?started.elapsed(), "relayed round trips");
+
+    // As a saved group member is dialled after its relay changed: by key alone.
+    let c = Mesh::bind(random_key(), Reach::RelayOnly)
+        .await
+        .expect("binds");
+    c.wait_until_reachable(ONLINE_MS).await;
+    let by_key = PeerAddress {
+        device: b.this_device(),
+        relay: None,
+        addrs: Vec::new(),
+    };
+    tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        c.request(&by_key, sync_request(&c)),
+    )
+    .await
+    .expect("answers in time")
+    .expect("found by key and delivered through the relay");
+    assert_eq!(recorder.calls.load(Ordering::SeqCst), 3);
+
+    a.close().await;
+    c.close().await;
+    b.close().await;
+    while server.join_next().await.is_some() {}
+}
+
+// ---- deflated frames, and computers on an older Sovra ------------------------
+
+/// A sealed document as it travels: bytes written as hex inside JSON.
+fn big_question(len: usize) -> PeerRequest {
+    let mut bytes = vec![0u8; len / 2];
+    getrandom::fill(&mut bytes).expect("the OS has randomness");
+    PeerRequest::Ask {
+        group: GroupId([9; 32]),
+        question: serde_json::to_string(&sovra_core::group::Bytes(bytes)).expect("encodes"),
+    }
+}
+
+#[test]
+fn a_deflated_frame_is_about_half_the_size_and_is_never_unpacked_past_the_limit() {
+    use std::io::Write as _;
+    let request = big_question(400_000);
+    let plain = frame(&request, false);
+    let packed = frame(&request, true);
+    assert!(
+        packed.len() * 10 < plain.len() * 6,
+        "hex deflates to nearly the bytes it stands for: {} of {}",
+        packed.len(),
+        plain.len()
+    );
+    assert_eq!(unframe::<PeerRequest>(&packed, true), Ok(request.clone()));
+    assert_eq!(unframe::<PeerRequest>(&plain, false), Ok(request));
+    assert!(matches!(
+        unframe::<PeerRequest>(b"not deflate at all", true),
+        Err(TransportError::Protocol(_))
+    ));
+
+    // A few kilobytes on the wire that would unpack to far more than one message.
+    let mut packer = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
+    packer
+        .write_all(&vec![b' '; MAX_PEER_MESSAGE_BYTES * 4])
+        .expect("writes to memory");
+    let bomb = packer.finish().expect("finishes");
+    assert!(bomb.len() < 200_000);
+    assert_eq!(
+        unframe::<PeerRequest>(&bomb, true),
+        Err(TransportError::Protocol("message too large".into()))
+    );
+}
+
+/// A bare endpoint that speaks only the first protocol name, as Sovra 0.8 does.
+async fn older_sovra(key: u8) -> Endpoint {
+    Endpoint::builder(presets::Minimal)
+        .secret_key(SecretKey::from_bytes(&[key; 32]))
+        .alpns(vec![PEER_ALPN.to_vec()])
+        .bind()
+        .await
+        .expect("binds")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn computers_on_this_sovra_deflate_and_still_talk_to_an_older_one_both_ways() {
+    let new = Mesh::bind([31; 32], Reach::LocalOnly).await.expect("binds");
+    let other = Mesh::bind([32; 32], Reach::LocalOnly).await.expect("binds");
+    let recorder = Arc::new(Recorder {
+        seen_from: std::sync::Mutex::new(Vec::new()),
+        calls: AtomicUsize::new(0),
+    });
+    let mut server = serve(&other, recorder.clone());
+    new.request(&other.address(), sync_request(&new))
+        .await
+        .expect("delivered");
+    let negotiated = new
+        .pool
+        .lock()
+        .expect("not poisoned")
+        .get(&other.this_device())
+        .map(|pooled| pooled.connection.alpn().to_vec());
+    assert_eq!(negotiated.as_deref(), Some(PEER_ALPN_DEFLATE));
+
+    // An older computer calls this one: plain JSON in, plain JSON back.
+    let old = older_sovra(33).await;
+    let connection = old
+        .connect(Mesh::target(&other.address()).expect("valid"), PEER_ALPN)
+        .await
+        .expect("an older computer still connects");
+    let (mut send, mut recv) = connection.open_bi().await.expect("opens");
+    send.write_all(&encode(&sync_request(&new)))
+        .await
+        .expect("writes");
+    send.finish().expect("finishes");
+    let reply = recv
+        .read_to_end(MAX_PEER_MESSAGE_BYTES)
+        .await
+        .expect("reads");
+    assert!(matches!(
+        decode::<PeerResponse>(&reply),
+        Ok(PeerResponse::Synced { .. })
+    ));
+    connection.close(0u32.into(), b"done");
+
+    // This computer calls an older one: it falls back to plain JSON.
+    let answering = old.clone();
+    let mut old_server = tokio::task::JoinSet::new();
+    old_server.spawn(async move {
+        let connection = answering
+            .accept()
+            .await
+            .expect("a caller")
+            .await
+            .expect("handshake");
+        let (mut send, mut recv) = connection.accept_bi().await.expect("a request");
+        let bytes = recv
+            .read_to_end(MAX_PEER_MESSAGE_BYTES)
+            .await
+            .expect("reads");
+        assert!(decode::<PeerRequest>(&bytes).is_ok(), "plain JSON arrived");
+        send.write_all(&encode(&PeerResponse::Accepted))
+            .await
+            .expect("writes");
+        send.finish().expect("finishes");
+        connection.closed().await;
+    });
+    let response = new
+        .request(&peer_address(&old), sync_request(&new))
+        .await
+        .expect("delivered to the older computer");
+    assert_eq!(response, PeerResponse::Accepted);
+
+    new.close().await;
+    other.close().await;
+    old.close().await;
+    while server.join_next().await.is_some() {}
+    while old_server.join_next().await.is_some() {}
 }

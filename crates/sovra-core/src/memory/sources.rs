@@ -55,7 +55,111 @@ pub fn fuse_memory_sources(
     .collect()
 }
 
+/// Keep a few other statements from a conversation that already matched.
+///
+/// Callers pass only statements that share a distinctive question word and
+/// are not already ranked. At most two are placed immediately after the first
+/// ranked statement from that conversation, and the shared result limit still
+/// applies.
+pub fn attach_conversation_sources(
+    ranked: Vec<MemorySourceEvidence>,
+    same_conversation: Vec<MemorySourceEvidence>,
+    limit: usize,
+) -> Vec<MemorySourceEvidence> {
+    const EXTRAS_PER_CONVERSATION: usize = 2;
+    let mut pending: std::collections::BTreeMap<String, Vec<MemorySourceEvidence>> =
+        std::collections::BTreeMap::new();
+    for source in same_conversation {
+        pending
+            .entry(source.conversation.clone())
+            .or_default()
+            .push(source);
+    }
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut added = std::collections::BTreeMap::<String, usize>::new();
+    for source in ranked {
+        if out.len() >= limit {
+            break;
+        }
+        let conversation = source.conversation.clone();
+        if seen.insert((source.source_id.clone(), source.version)) {
+            out.push(source);
+        }
+        let Some(extras) = pending.get_mut(&conversation) else {
+            continue;
+        };
+        while out.len() < limit
+            && added.get(&conversation).copied().unwrap_or(0) < EXTRAS_PER_CONVERSATION
+        {
+            let Some(index) = extras
+                .iter()
+                .position(|extra| !seen.contains(&(extra.source_id.clone(), extra.version)))
+            else {
+                break;
+            };
+            let extra = extras.remove(index);
+            *added.entry(conversation.clone()).or_default() += 1;
+            seen.insert((extra.source_id.clone(), extra.version));
+            out.push(extra);
+        }
+    }
+    out
+}
+
+/// Wording of a helper reply that reports its own search came up empty.
+const ABSENCE_REPORTS: &[&str] = &[
+    "couldn't find",
+    "could not find",
+    "can't find",
+    "cannot find",
+    "unable to find",
+    "not able to find",
+    "don't have any information",
+    "do not have any information",
+    "don't have information",
+    "don't see any",
+    "do not see any",
+    "no results",
+    "isn't stored",
+    "is not stored",
+    "isn't a recorded",
+    "isn't any recorded",
+    "no recorded",
+];
+
+/// Wording of a helper reply that only announces a search it is about to make.
+const SEARCH_ANNOUNCEMENTS: &[&str] = &[
+    "let me look",
+    "let me search",
+    "let me check",
+    "i need to search",
+    "i'll search",
+    "i will search",
+    "i'll look",
+];
+
+/// Longer replies that announce a search usually go on to answer.
+const ANNOUNCEMENT_ONLY_BYTES: usize = 400;
+
 impl MemorySourceEvidence {
+    /// A helper reply saying it could not find something records that one
+    /// search came up empty, and a short reply that only announces a search
+    /// records nothing at all; neither is a fact about the world. Seen live:
+    /// such replies, recalled in later chats, were repeated word for word
+    /// although the answer was in a connected file beside the question.
+    pub fn is_helper_absence_report(&self) -> bool {
+        if self.origin != MemorySourceOrigin::AssistantOutput {
+            return false;
+        }
+        let text = self.quote.to_lowercase().replace('\u{2019}', "'");
+        ABSENCE_REPORTS.iter().any(|phrase| text.contains(phrase))
+            || (text.len() <= ANNOUNCEMENT_ONLY_BYTES
+                && SEARCH_ANNOUNCEMENTS
+                    .iter()
+                    .any(|phrase| text.contains(phrase)))
+    }
+
     /// Called only after storage has checked admission and current permissions.
     pub fn private_user(source: &Episode, query: &MemorySearch) -> Result<Self, MemoryError> {
         if !matches!(source.kind, EpisodeKind::UserMessage | EpisodeKind::Note) {
@@ -85,9 +189,17 @@ impl MemorySourceEvidence {
                 terms
                     .iter()
                     .any(|term| {
-                        source.content[offset..]
-                            .get(..term.len())
-                            .is_some_and(|text| text.to_lowercase() == *term)
+                        let text = &source.content.as_bytes()[offset..];
+                        // Terms are lowercase. An ASCII one compares bytes in place
+                        // instead of lowercasing a copy at every offset.
+                        if term.is_ascii() {
+                            text.get(..term.len())
+                                .is_some_and(|text| text.eq_ignore_ascii_case(term.as_bytes()))
+                        } else {
+                            source.content[offset..]
+                                .get(..term.len())
+                                .is_some_and(|text| text.to_lowercase() == *term)
+                        }
                     })
                     .then_some(offset)
             })
@@ -278,6 +390,46 @@ mod review_tests {
         source.kind = EpisodeKind::ToolResult;
         assert!(MemorySourceEvidence::private_admitted(&source, &query).is_err());
     }
+
+    #[test]
+    fn helper_replies_that_found_nothing_are_recognised_but_user_words_are_not() {
+        let evidence = |kind, text: &str| {
+            let source = Episode {
+                id: EpisodeId("episode:x".into()),
+                session_id: "chat".into(),
+                kind,
+                content: text.into(),
+                occurred_at: Timestamp(1),
+            };
+            MemorySourceEvidence::private_admitted(&source, &MemorySearch::default()).unwrap()
+        };
+        for reply in [
+            "The search returned no results, which means there isn't a recorded weight reading for Sam.",
+            "I couldn’t find any information about a specific thermometer reading.",
+            "I don't have any information about that.",
+            "I need to search for information about Sam's weight. Let me look into your saved details to find this information.",
+        ] {
+            assert!(
+                evidence(EpisodeKind::AgentMessage, reply).is_helper_absence_report(),
+                "{reply}"
+            );
+        }
+        assert!(
+            !evidence(
+                EpisodeKind::AgentMessage,
+                "Sam weighed 80.2 kg on 2 February."
+            )
+            .is_helper_absence_report()
+        );
+        assert!(
+            !evidence(
+                EpisodeKind::UserMessage,
+                "I couldn't find my keys this morning."
+            )
+            .is_helper_absence_report(),
+            "what the person said is always kept"
+        );
+    }
     #[test]
     fn unknown_origin_and_checking_are_not_presented_as_personal_facts() {
         let mut metadata = MemorySourceMetadata::default();
@@ -394,6 +546,35 @@ mod tests {
             ),
             vec![answer, revised]
         );
+    }
+
+    #[test]
+    fn same_conversation_statement_stays_beside_the_matched_turn() {
+        let source = |id: &str, conversation: &str| {
+            MemorySourceEvidence::private_user(
+                &Episode {
+                    id: EpisodeId(id.into()),
+                    session_id: conversation.into(),
+                    kind: EpisodeKind::UserMessage,
+                    occurred_at: Timestamp(1),
+                    content: id.into(),
+                },
+                &MemorySearch {
+                    text: id.into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let anchor = source("anchor", "chat");
+        let sibling = source("sibling", "chat");
+        let other = source("other", "elsewhere");
+        let attached = attach_conversation_sources(
+            vec![anchor.clone(), other.clone()],
+            vec![sibling.clone()],
+            3,
+        );
+        assert_eq!(attached, vec![anchor, sibling, other]);
     }
 
     #[test]

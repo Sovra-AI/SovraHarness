@@ -4,12 +4,15 @@
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+pub mod automatic;
 pub mod clustering;
 mod options;
 pub use options::{DocumentBudget, ScanOptions};
 
+mod dated;
 pub mod graph;
 mod knowledge_browser;
+pub use dated::{DatedAnswer, DatedReading, SavedAnswerPage};
 pub use knowledge_browser::KnowledgeBrowserState;
 mod history;
 pub mod live;
@@ -69,7 +72,10 @@ pub struct IndexProgress {
     /// The walk finished, so `discovered` is the true total and progress is determinate.
     #[serde(default)]
     pub walk_complete: bool,
-    /// Relative path most recently settled — "Now reading …".
+    /// Transient activity from the running scanner. Old snapshots need no migration.
+    #[serde(skip)]
+    pub activity: Option<live::ScanActivity>,
+    /// Relative path of the most recently processed file.
     #[serde(default)]
     pub current: Option<String>,
     #[serde(default)]
@@ -152,6 +158,15 @@ pub struct IndexPassage {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IndexCommand {
+    SaveAnswer(PassageRef),
+    ListAnswers {
+        before: Option<u64>,
+    },
+    BrowseFindings {
+        request_id: u64,
+        kind: crate::knowledge_analysis::FindingKind,
+        before: Option<i64>,
+    },
     BrowseKnowledge {
         request_id: u64,
         query: graph::GraphQuery,
@@ -214,6 +229,16 @@ pub enum IndexCommand {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IndexEvent {
+    Findings {
+        request_id: u64,
+        result: Result<automatic::FindingPage, IndexError>,
+    },
+    Discoveries(Result<automatic::DiscoveryOverview, IndexError>),
+    AnswerSaved(DatedAnswer),
+    SavedAnswers {
+        before: Option<u64>,
+        page: SavedAnswerPage,
+    },
     KnowledgeBrowsed {
         request_id: u64,
         result: Result<graph::GraphPage, IndexError>,
@@ -285,12 +310,17 @@ pub struct MonitorStatus {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IndexState {
+    pub finding_browser: automatic::FindingBrowser,
+    pub discoveries: Option<Result<automatic::DiscoveryOverview, IndexError>>,
     pub knowledge_browser: KnowledgeBrowserState,
     pub folder_addition: Option<FolderAddition>,
     pub report: ReportState,
     pub browser: BrowserState,
     pub roots: Vec<IndexedRoot>,
     pub passages: Vec<IndexPassage>,
+    /// Wording a person saved from a passage. A later search does not replace these.
+    pub saved_answers: Vec<DatedAnswer>,
+    pub next_saved_before: Option<u64>,
     pub request_id: u64,
     pub searching: bool,
     pub search_completed: bool,
@@ -298,7 +328,9 @@ pub struct IndexState {
     pub monitors: std::collections::BTreeMap<String, MonitorStatus>,
     pub semantic: Vec<semantic::SemanticStatus>,
     pub knowledge_pending: Vec<graph::KnowledgeProposal>,
+    pub knowledge_review_notice: Option<String>,
     pub knowledge_reviewing: std::collections::BTreeSet<u64>,
+    revoked_roots: std::collections::BTreeSet<String>,
     knowledge_reviewed: std::collections::BTreeSet<u64>,
 }
 
@@ -354,7 +386,12 @@ impl IndexState {
 
     /// A review starts only from a visible proposal and cannot be submitted twice.
     pub fn begin_review(&mut self, id: u64) -> bool {
-        self.knowledge_pending.iter().any(|p| p.id == id) && self.knowledge_reviewing.insert(id)
+        let started = self.knowledge_pending.iter().any(|p| p.id == id)
+            && self.knowledge_reviewing.insert(id);
+        if started {
+            self.knowledge_review_notice = None;
+        }
+        started
     }
 
     pub fn begin_search(&mut self) -> u64 {
@@ -365,13 +402,55 @@ impl IndexState {
         self.request_id
     }
 
+    fn remember_saved_answer(&mut self, answer: &DatedAnswer, newest: bool) {
+        if self
+            .roots
+            .iter()
+            .any(|root| root.id == answer.reference().root_id)
+            && !self
+                .saved_answers
+                .iter()
+                .any(|a| a.reference() == answer.reference())
+        {
+            if newest {
+                self.saved_answers.insert(0, answer.clone());
+            } else {
+                self.saved_answers.push(answer.clone());
+            }
+        }
+    }
+
     pub fn apply(&mut self, event: &IndexEvent) {
         match event {
+            IndexEvent::Findings { request_id, result } => {
+                if self.finding_browser.request_id == *request_id
+                    && self.finding_browser.kind.is_some()
+                {
+                    self.finding_browser.page = Some(result.clone());
+                }
+            }
+            IndexEvent::Discoveries(result) => {
+                if !result
+                    .as_ref()
+                    .is_ok_and(|r| r.roots.iter().any(|id| self.revoked_roots.contains(id)))
+                {
+                    self.discoveries = Some(result.clone());
+                }
+            }
             IndexEvent::KnowledgeBrowsed { request_id, result } => {
                 self.knowledge_browser.finish(*request_id, result);
             }
             IndexEvent::KnowledgeEvidence { request_id, result } => {
                 self.knowledge_browser.finish_evidence(*request_id, result);
+            }
+            IndexEvent::AnswerSaved(answer) => self.remember_saved_answer(answer, true),
+            IndexEvent::SavedAnswers { before, page } => {
+                if before.is_none() || self.next_saved_before == *before {
+                    for answer in &page.answers {
+                        self.remember_saved_answer(answer, false);
+                    }
+                    self.next_saved_before = page.next_before;
+                }
             }
             IndexEvent::FoldersAdded(result) => {
                 self.folder_addition = Some(result.clone());
@@ -396,7 +475,11 @@ impl IndexState {
                 self.knowledge_pending.retain(|p| p.id != *proposal_id);
                 self.knowledge_reviewing.remove(proposal_id);
                 self.knowledge_reviewed.insert(*proposal_id);
-                self.notice = Some(if *accepted {"Saved the reviewed inferences. Their sources and uncertainty remain attached."} else {"Rejected this knowledge proposal."}.into());
+                self.knowledge_review_notice = Some(if *accepted {
+                    "Relationship proposal saved. Its evidence is available in saved relationships."
+                } else {
+                    "Relationship proposal rejected."
+                }.into());
             }
             IndexEvent::Semantic(status) => self.semantic.clone_from(status),
             IndexEvent::SearchNotice {
@@ -408,11 +491,28 @@ impl IndexState {
                 }
             }
             IndexEvent::Roots(roots) => {
+                self.revoked_roots.extend(
+                    self.roots
+                        .iter()
+                        .filter(|old| !roots.iter().any(|r| r.id == old.id))
+                        .map(|r| r.id.clone()),
+                );
+                self.revoked_roots
+                    .retain(|id| !roots.iter().any(|r| &r.id == id));
+                if self
+                    .discoveries
+                    .as_ref()
+                    .and_then(|d| d.as_ref().ok())
+                    .is_some_and(|d| d.roots.iter().any(|id| self.revoked_roots.contains(id)))
+                {
+                    self.discoveries = None;
+                }
                 if self.roots.iter().any(|old| {
                     !roots
                         .iter()
                         .any(|new| new.id == old.id && new.scan_options == old.scan_options)
                 }) {
+                    self.finding_browser.close();
                     self.browser.invalidate();
                     self.knowledge_browser.invalidate();
                     self.report.invalidate();
@@ -426,6 +526,11 @@ impl IndexState {
                     .retain(|s| roots.iter().any(|r| r.id == s.setting.root_id));
                 self.passages
                     .retain(|p| roots.iter().any(|r| r.id == p.reference.root_id));
+                self.saved_answers.retain(|answer| {
+                    roots
+                        .iter()
+                        .any(|root| root.id == answer.reference().root_id)
+                });
                 self.knowledge_pending.retain(|p| {
                     p.required_roots
                         .iter()
@@ -471,6 +576,9 @@ impl IndexState {
                 }
             }
             IndexEvent::Error(message) => {
+                if !self.knowledge_reviewing.is_empty() {
+                    self.knowledge_review_notice = Some(message.clone());
+                }
                 self.knowledge_reviewing.clear();
                 self.notice = Some(message.clone());
                 self.searching = false;
@@ -522,6 +630,22 @@ pub enum ScanCancellation {
 }
 
 pub trait FileIndex: Send + Sync + std::fmt::Debug {
+    /// Whole extracted table when it fits one analysis, in saved chunk order.
+    fn table_wording(&self, _: &PassageRef) -> Result<Option<String>, IndexError> {
+        Ok(None)
+    }
+    fn binary_mask(
+        &self,
+        _reference: &PassageRef,
+    ) -> Result<Option<crate::knowledge_analysis::mask::Mask>, IndexError> {
+        Ok(None)
+    }
+    fn save_answer(&self, _: &PassageRef) -> Result<DatedAnswer, IndexError> {
+        Err(IndexError("This index cannot save quoted answers.".into()))
+    }
+    fn saved_answers(&self, _: Option<u64>) -> Result<SavedAnswerPage, IndexError> {
+        Ok(SavedAnswerPage::default())
+    }
     fn report(&self, _: &NoticeQuery) -> Result<NoticePage, IndexError> {
         Err(IndexError(
             "Full scan reports are unavailable in this session.".into(),
@@ -531,6 +655,9 @@ pub trait FileIndex: Send + Sync + std::fmt::Debug {
         None
     }
     fn knowledge(&self) -> Option<&dyn graph::FileKnowledge> {
+        None
+    }
+    fn automatic(&self) -> Option<&dyn automatic::AutomaticIndex> {
         None
     }
     fn semantic(&self) -> Option<&dyn semantic::SemanticIndex> {
@@ -556,7 +683,23 @@ pub trait FileIndex: Send + Sync + std::fmt::Debug {
     /// Removes the derived index and its access grant, never source files.
     fn remove(&self, root_id: &str) -> Result<(), IndexError>;
     fn search(&self, query: &IndexQuery) -> Result<Vec<IndexPassage>, IndexError>;
+    fn search_language(
+        &self,
+        query: &IndexQuery,
+        _language: crate::knowledge_analysis::Language,
+    ) -> Result<Vec<IndexPassage>, IndexError> {
+        self.search(query)
+    }
     fn read(&self, reference: &PassageRef) -> Result<IndexPassage, IndexError>;
+    /// Read a keyset page without recounting a large folder on every expansion.
+    fn map_folder(
+        &self,
+        _root: &str,
+        _after: &str,
+        _history: bool,
+    ) -> Result<crate::knowledge_map::MapPage, IndexError> {
+        Err(IndexError("Folder map browsing is unavailable.".into()))
+    }
     fn catalogue(&self, query: &CatalogQuery) -> Result<CatalogPage, IndexError>;
     fn history(&self, query: &FileHistoryQuery) -> Result<FileHistory, IndexError>;
     fn read_history(&self, reference: &HistoryPassageRef) -> Result<HistoricalPassage, IndexError>;
@@ -592,6 +735,19 @@ pub trait IndexedFiles: Send + Sync + std::fmt::Debug {
     async fn knowledge_evidence(&self, _: u64) -> Result<graph::GraphEvidence, IndexError> {
         Err(IndexError(
             "File knowledge is unavailable in this session.".into(),
+        ))
+    }
+    async fn discoveries(&self) -> Result<automatic::DiscoveryOverview, IndexError> {
+        Err(IndexError(
+            "Automatic file findings are unavailable in this session.".into(),
+        ))
+    }
+    async fn findings(
+        &self,
+        _: automatic::FindingQuery,
+    ) -> Result<automatic::FindingPage, IndexError> {
+        Err(IndexError(
+            "Automatic file findings are unavailable in this session.".into(),
         ))
     }
     async fn search_report(&self, query: IndexQuery) -> Result<semantic::SearchReport, IndexError> {
@@ -660,11 +816,29 @@ pub fn lexical_match(text: &str) -> String {
         .join(joiner)
 }
 
+/// Any distinctive word of `text`, for a retry when requiring every word found
+/// nothing. `None` below three such words, so a short search stays exact.
+pub fn lexical_any(text: &str) -> Option<String> {
+    let terms = content_terms(text);
+    (terms.len() >= 3).then(|| {
+        terms
+            .into_iter()
+            .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
+            .collect::<Vec<_>>()
+            .join(" OR ")
+    })
+}
+
 /// Distinctive tokens in first-seen order, capped so a long question stays bounded.
 pub fn content_terms(text: &str) -> Vec<String> {
     let mut terms = Vec::new();
     for raw in text.split_whitespace() {
         let token = raw.trim_matches(|c: char| !c.is_alphanumeric() && c != '-' && c != '_');
+        // "Sam's" is written "Sam" in a table or a list of names.
+        let token = token
+            .strip_suffix("'s")
+            .or_else(|| token.strip_suffix("\u{2019}s"))
+            .unwrap_or(token);
         if token.is_empty() || is_stopword(token) {
             continue;
         }
@@ -719,7 +893,73 @@ pub fn contextual_passage(
     body: &str,
     carried_section: Option<&str>,
 ) -> String {
-    let section = section_before(source, start_line).or_else(|| carried_section.map(str::to_owned));
+    PassageContext::new(path, source, carried_section).passage(start_line, body)
+}
+
+/// Builds source prefixes in line order without re-reading earlier source text
+/// for every chunk. A streamed block can inherit the preceding block's section.
+#[derive(Debug)]
+pub struct PassageContext<'a> {
+    source: &'a str,
+    lines: std::str::Lines<'a>,
+    next_line: u32,
+    heading: Option<&'a str>,
+    nearby: Option<&'a str>,
+    inherited: Option<&'a str>,
+    path: &'a str,
+}
+
+impl<'a> PassageContext<'a> {
+    pub fn new(path: &'a str, source: &'a str, inherited: Option<&'a str>) -> Self {
+        Self {
+            source,
+            lines: source.lines(),
+            next_line: 1,
+            heading: None,
+            nearby: None,
+            inherited,
+            path,
+        }
+    }
+
+    fn advance(&mut self, line: u32) {
+        if line < self.next_line {
+            self.lines = self.source.lines();
+            self.next_line = 1;
+            self.heading = None;
+            self.nearby = None;
+        }
+        while self.next_line < line {
+            let Some(text) = self.lines.next() else { break };
+            self.next_line += 1;
+            let trimmed = text.trim();
+            if let Some(title) = markdown_heading(trimmed) {
+                self.heading = Some(title);
+            } else if self.heading.is_none()
+                && !trimmed.is_empty()
+                && trimmed.chars().take(121).count() <= 120
+            {
+                self.nearby = Some(trimmed);
+            }
+        }
+    }
+
+    pub fn passage(&mut self, start_line: u32, body: &str) -> String {
+        self.advance(start_line);
+        format_passage(
+            self.path,
+            self.heading.or(self.nearby).or(self.inherited),
+            body,
+        )
+    }
+
+    pub fn last_section(mut self) -> Option<&'a str> {
+        self.advance(u32::MAX);
+        self.heading.or(self.nearby)
+    }
+}
+
+fn format_passage(path: &str, section: Option<&str>, body: &str) -> String {
     let mut prefix = format!("Source: {}\n", clamp_chars(path, 180));
     if let Some(section) = section {
         let section = clamp_chars(section.trim(), 160);
@@ -743,30 +983,21 @@ pub fn contextual_passage(
     text
 }
 
-/// Last heading (or nearby line) in a block, carried into the next streamed block.
-pub fn carried_section(source: &str) -> Option<String> {
-    section_before(source, u32::MAX)
+/// Remove the context the index added, preserving all bytes of the source body.
+pub fn passage_wording(text: &str) -> &str {
+    if text.starts_with("Source: ")
+        && let Some((_, body)) = text.split_once("\n\n")
+    {
+        return body;
+    }
+    text
 }
 
-fn section_before(source: &str, start_line: u32) -> Option<String> {
-    let before = usize::try_from(start_line.saturating_sub(1)).unwrap_or(usize::MAX);
-    let mut heading = None;
-    let mut nearby = None;
-    for (index, line) in source.lines().enumerate() {
-        if index >= before {
-            break;
-        }
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Some(title) = markdown_heading(trimmed) {
-            heading = Some(title.to_owned());
-        } else if trimmed.chars().count() <= 120 {
-            nearby = Some(trimmed.to_owned());
-        }
-    }
-    heading.or(nearby)
+/// Last heading (or nearby line) in a block, carried into the next streamed block.
+pub fn carried_section(source: &str) -> Option<String> {
+    PassageContext::new("", source, None)
+        .last_section()
+        .map(str::to_owned)
 }
 
 fn markdown_heading(line: &str) -> Option<&str> {
@@ -950,6 +1181,13 @@ mod tests {
             lexical_match("sunflower OR absent"),
             "\"sunflower\" AND \"OR\" AND \"absent\""
         );
+        assert_eq!(content_terms("Sam's weight"), ["Sam", "weight"]);
+        assert_eq!(content_terms("Sam’s log"), ["Sam", "log"]);
+        assert_eq!(lexical_any("sunflower budget"), None);
+        assert_eq!(
+            lexical_any("Sam's weight changes").as_deref(),
+            Some("\"Sam\" OR \"weight\" OR \"changes\"")
+        );
         let source = "# Keeper note\n\nThe allotment levy is forty-two dinars.\n";
         let stored = contextual_passage(
             "aa-misc.txt",
@@ -966,6 +1204,42 @@ mod tests {
             assert!(excluded_name(name));
         }
         assert!(!excluded_name("project-notes"));
+    }
+
+    #[test]
+    fn incremental_passage_context_keeps_citation_text_across_chunks_and_blocks() {
+        let source = "nearby line
+
+# First heading
+other line
+## 二番目
+Body
+";
+        let mut context = PassageContext::new("folder/note.txt", source, Some("Previous block"));
+        for (line, expected) in [
+            (1, "Previous block"),
+            (2, "nearby line"),
+            (2, "nearby line"),
+            (4, "First heading"),
+            (5, "First heading"),
+            (6, "二番目"),
+            (3, "nearby line"),
+        ] {
+            assert_eq!(
+                context.passage(line, "exact words"),
+                format!(
+                    "Source: folder/note.txt
+Section: {expected}
+
+exact words"
+                )
+            );
+        }
+        assert_eq!(context.last_section(), Some("二番目"));
+        assert_eq!(
+            PassageContext::new("x", "", Some("fallback")).last_section(),
+            None
+        );
     }
 
     #[test]
@@ -1034,5 +1308,71 @@ mod tests {
         });
         assert_eq!(state.passages, [] as [IndexPassage; 0]);
         assert!(!state.searching);
+    }
+
+    #[test]
+    fn a_saved_answer_keeps_its_wording_when_the_folder_search_changes() {
+        let mut state = IndexState::default();
+        state.apply(&IndexEvent::Roots(vec![IndexedRoot {
+            id: "scope".into(),
+            path: "/selected".into(),
+            status: IndexStatus::Ready,
+            progress: IndexProgress::default(),
+            issues: vec![],
+            completed_at: None,
+            auto_refresh: false,
+            scan_options: ScanOptions::default(),
+        }]));
+        let request_id = state.begin_search();
+        let passage = IndexPassage {
+            reference: PassageRef {
+                root_id: "scope".into(),
+                file_id: "file".into(),
+                version_id: "version-read".into(),
+                ordinal: 0,
+            },
+            path: "keeper-note.txt".into(),
+            text: "The allotment levy is forty-two dinars.".into(),
+            start_line: 3,
+            end_line: 4,
+            mime_type: "text/plain".into(),
+            note: None,
+            observed_at: 1_700_000_000,
+            modified_at: Some(1_600_000_000),
+        };
+        state.apply(&IndexEvent::Results {
+            request_id,
+            passages: vec![passage],
+        });
+        let saved = DatedAnswer::save(&state.passages[0]).unwrap();
+        state.apply(&IndexEvent::AnswerSaved(saved.clone()));
+        state.apply(&IndexEvent::AnswerSaved(saved.clone()));
+        assert_eq!(state.saved_answers.len(), 1);
+        let request_id = state.begin_search();
+        state.apply(&IndexEvent::Results {
+            request_id,
+            passages: vec![IndexPassage {
+                reference: PassageRef {
+                    version_id: "version-later".into(),
+                    ..saved.reference().clone()
+                },
+                path: "keeper-note.txt".into(),
+                text: "The allotment levy is ninety-nine dinars.".into(),
+                start_line: 3,
+                end_line: 4,
+                mime_type: "text/plain".into(),
+                note: None,
+                observed_at: 1_800_000_000,
+                modified_at: Some(1_800_000_000),
+            }],
+        });
+        let reading = state.saved_answers[0].reread();
+        assert_eq!(reading.wording, "The allotment levy is forty-two dinars.");
+        assert_eq!(reading.read_on, 1_700_000_000);
+        assert_eq!(reading.file, "keeper-note.txt");
+        assert_eq!((reading.start_line, reading.end_line), (3, 4));
+        assert_ne!(state.passages[0].text, reading.wording);
+        state.apply(&IndexEvent::Roots(vec![]));
+        assert_eq!(state.saved_answers.as_slice(), []);
     }
 }

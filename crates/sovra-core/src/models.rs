@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 mod destination;
+mod presets;
+pub use presets::{CONNECTION_PRESETS, ConnectionPreset};
 mod language;
 pub use destination::{ModelDestination, ModelWork, model_destinations};
 pub use language::{
@@ -30,6 +32,14 @@ impl ProviderKind {
         }
     }
 
+    /// Local servers need time to load model weights before the first answer.
+    pub fn default_timeout_seconds(self) -> u64 {
+        match self {
+            Self::Ollama | Self::OpenAiCompatible => 600,
+            Self::OpenRouter | Self::Anthropic => 60,
+        }
+    }
+
     pub fn default_url(self) -> &'static str {
         match self {
             Self::OpenRouter => "https://openrouter.ai/api/v1",
@@ -47,6 +57,14 @@ pub enum Authentication {
     ApiKey,
 }
 
+/// Token-limit spelling accepted by a compatible server.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TokenLimitField {
+    MaxCompletionTokens,
+    #[default]
+    MaxTokens,
+}
+
 /// Public connection metadata. Credentials are deliberately absent from this type.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelConnection {
@@ -58,6 +76,11 @@ pub struct ModelConnection {
     #[serde(default = "default_api_key_header")]
     pub api_key_header: String,
     pub timeout_seconds: u64,
+    /// Some compatible servers (for example `GPT4All`) only return complete replies.
+    #[serde(default = "default_streaming")]
+    pub streaming: bool,
+    #[serde(default)]
+    pub token_limit_field: TokenLimitField,
     pub organization: String,
     pub project: String,
     pub has_credential: bool,
@@ -84,7 +107,14 @@ impl ModelConnection {
                 ProviderKind::Ollama | ProviderKind::OpenAiCompatible => Authentication::None,
             },
             api_key_header: default_api_key_header(),
-            timeout_seconds: 60,
+            timeout_seconds: kind.default_timeout_seconds(),
+            streaming: true,
+            token_limit_field: match kind {
+                ProviderKind::Ollama | ProviderKind::OpenAiCompatible => TokenLimitField::MaxTokens,
+                ProviderKind::OpenRouter | ProviderKind::Anthropic => {
+                    TokenLimitField::MaxCompletionTokens
+                }
+            },
             organization: String::new(),
             project: String::new(),
             has_credential: false,
@@ -120,6 +150,10 @@ impl ModelConnection {
             None
         }
     }
+}
+
+fn default_streaming() -> bool {
+    true
 }
 
 fn default_api_key_header() -> String {
@@ -280,9 +314,27 @@ impl ModelInfo {
     }
 
     pub fn can_chat(&self) -> bool {
+        self.chat_unavailable_reason().is_none()
+    }
+
+    /// Shared explanation for model pickers and execution, including saved choices.
+    pub fn chat_unavailable_reason(&self) -> Option<&'static str> {
+        // OpenRouter's :batch variant uses its Batch API even when it advertises
+        // text and tools. Check the ID so old caches and manual entries are covered.
+        if self.id.ends_with(":batch") {
+            return Some(
+                "This is a batch-only model for queued jobs, so it cannot answer live chats. Open Models and choose a chat model without :batch.",
+            );
+        }
         // Compatible servers often omit capability metadata. They may be tried
         // explicitly; known non-text models remain unavailable for chat.
-        self.output_modalities.is_empty() || self.output_modalities.iter().any(|m| m == "text")
+        if self.output_modalities.is_empty() || self.output_modalities.iter().any(|m| m == "text") {
+            None
+        } else {
+            Some(
+                "This model produces a non-chat output, such as pictures, video or embeddings. Open Models and choose a chat model.",
+            )
+        }
     }
 
     pub fn kind(&self) -> ModelKind {
@@ -626,6 +678,9 @@ pub struct ModelPreferences {
     /// Whether the user has completed or dismissed the guided onboarding tutorial.
     #[serde(default)]
     pub onboarding_completed: bool,
+    /// AI and thinking level by question difficulty (`crate::ai_tiers`).
+    #[serde(default)]
+    pub tier_routing: crate::ai_tiers::TierRouting,
 }
 
 /// Deterministic setup progression stage so the UI only asks for what is still missing.
@@ -777,6 +832,9 @@ pub struct ModelsState {
     pub pull_progress: Option<String>,
     /// Why the chosen model cannot answer right now, as reported by the runtime.
     pub active_problem: Option<String>,
+    pub laya: crate::ai_tiers::LayaStatus,
+    /// The latest sample question sorted on My AIs.
+    pub tier_test: Option<(String, crate::ai_tiers::TierDecision)>,
 }
 
 impl ModelsState {
@@ -838,6 +896,7 @@ impl ModelsState {
                 self.preferences
                     .favorites
                     .retain(|k| k.connection_id != *id);
+                self.preferences.tier_routing.forget_connection(id);
                 if self
                     .preferences
                     .active
@@ -866,6 +925,10 @@ impl ModelsState {
             }
             ModelEvent::PullProgress(message) => self.pull_progress.clone_from(message),
             ModelEvent::ActiveModelStatus { problem } => self.active_problem.clone_from(problem),
+            ModelEvent::LayaStatus(status) => self.laya.clone_from(status),
+            ModelEvent::TierTested { prompt, decision } => {
+                self.tier_test = Some((prompt.clone(), decision.clone()));
+            }
         }
     }
 
@@ -1155,10 +1218,11 @@ impl ModelsState {
                     .models
                     .iter()
                     .filter(|model| {
-                        model
-                            .output_modalities
-                            .iter()
-                            .any(|output| output == "text")
+                        model.can_chat()
+                            && model
+                                .output_modalities
+                                .iter()
+                                .any(|output| output == "text")
                             && model.is_free()
                             && model.pricing.contains_key("prompt")
                             && model.pricing.contains_key("completion")
@@ -1175,10 +1239,39 @@ impl ModelsState {
     }
 
     pub fn filtered(&self, filter: &ModelFilter) -> Vec<ModelKey> {
+        self.filtered_models(filter)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect()
+    }
+
+    /// The models `filter` keeps, in display order, with their details, so callers
+    /// need not look each one up again.
+    pub fn filtered_models(&self, filter: &ModelFilter) -> Vec<(ModelKey, &ModelInfo)> {
+        let mut matches = self.unsorted_matches(filter);
+        matches.sort_by(|(ka, a), (kb, b)| {
+            let order = match filter.sort {
+                ModelSort::Name => crate::text_search::cmp_ignore_case(&a.name, &b.name),
+                ModelSort::Newest => b.created.cmp(&a.created),
+                ModelSort::Context => b.context_length.cmp(&a.context_length),
+                ModelSort::InputPrice => {
+                    compare_price(a.token_price("prompt"), b.token_price("prompt"))
+                }
+                ModelSort::OutputPrice => {
+                    compare_price(a.token_price("completion"), b.token_price("completion"))
+                }
+            };
+            order.then_with(|| ka.cmp(kb))
+        });
+        matches
+    }
+
+    /// The models `filter` keeps, in catalog order.
+    fn unsorted_matches(&self, filter: &ModelFilter) -> Vec<(ModelKey, &ModelInfo)> {
         let words: Vec<_> = filter
             .search
             .split_whitespace()
-            .map(str::to_lowercase)
+            .map(crate::text_search::Needle::new)
             .collect();
         let mut matches = Vec::new();
         for connection in &self.connections {
@@ -1205,18 +1298,28 @@ impl ModelsState {
                 continue;
             };
             for model in &catalog.snapshot.models {
+                // A word never holds a space, so matching each field alone finds what
+                // searching the fields joined by spaces would.
+                let fields = [
+                    model.id.as_str(),
+                    &model.name,
+                    &model.author,
+                    &model.description,
+                    &connection.name,
+                ];
+                if !words
+                    .iter()
+                    .all(|word| fields.iter().any(|field| word.found_in(field)))
+                {
+                    continue;
+                }
                 let key = model.key(&connection.id);
                 if filter.scope == CatalogScope::Favorites
                     && !self.preferences.favorites.contains(&key)
                 {
                     continue;
                 }
-                let searchable = format!(
-                    "{} {} {} {} {}",
-                    model.id, model.name, model.author, model.description, connection.name
-                )
-                .to_lowercase();
-                if !words.iter().all(|word| searchable.contains(word))
+                if filter.author.as_ref().is_some_and(|a| &model.author != a)
                     || filter.author.as_ref().is_some_and(|a| &model.author != a)
                     || filter.kind.is_some_and(|kind| model.kind() != kind)
                     || filter
@@ -1248,30 +1351,17 @@ impl ModelsState {
                 matches.push((key, model));
             }
         }
-        matches.sort_by(|(ka, a), (kb, b)| {
-            let order = match filter.sort {
-                ModelSort::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-                ModelSort::Newest => b.created.cmp(&a.created),
-                ModelSort::Context => b.context_length.cmp(&a.context_length),
-                ModelSort::InputPrice => {
-                    compare_price(a.token_price("prompt"), b.token_price("prompt"))
-                }
-                ModelSort::OutputPrice => {
-                    compare_price(a.token_price("completion"), b.token_price("completion"))
-                }
-            };
-            order.then_with(|| ka.cmp(kb))
-        });
-        matches.into_iter().map(|(key, _)| key).collect()
+        matches
     }
 
     pub fn facets(&self, scope: CatalogScope) -> CatalogFacets {
         let mut facets = CatalogFacets::default();
-        for key in self.filtered(&ModelFilter {
+        // The sets order themselves, so the matches need no sorting or lookup.
+        for (_, model) in self.unsorted_matches(&ModelFilter {
             scope,
             ..ModelFilter::default()
         }) {
-            if let Some(model) = self.model(&key) {
+            {
                 if !model.author.is_empty() {
                     facets.authors.insert(model.author.clone());
                 }
@@ -1362,6 +1452,20 @@ pub enum ModelCommand {
     SetOnboardingCompleted {
         completed: bool,
     },
+    /// Save the AI and thinking level used for each question difficulty.
+    SetTierRouting {
+        routing: crate::ai_tiers::TierRouting,
+    },
+    /// Download and verify Laya's weights into Sovra's data folder.
+    InstallLaya,
+    /// Stop an in-progress Laya download.
+    CancelLayaInstall,
+    /// Delete Laya's downloaded weights; sorting falls back to the quick sorter.
+    RemoveLaya,
+    /// Sort a sample question without sending it to any AI.
+    TestTierDecision {
+        prompt: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1402,6 +1506,12 @@ pub enum ModelEvent {
     ActiveModelStatus {
         problem: Option<String>,
     },
+    LayaStatus(crate::ai_tiers::LayaStatus),
+    /// The answer to [`ModelCommand::TestTierDecision`].
+    TierTested {
+        prompt: String,
+        decision: crate::ai_tiers::TierDecision,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -1423,6 +1533,13 @@ pub trait ModelProvider: Send + Sync {
         secret: &ModelSecret,
         model: &ModelInfo,
     ) -> Result<ModelInfo, ModelError>;
+}
+
+/// Runtime-owned preparation before contacting a user-selected model server.
+/// Implementations must not launch programs for remote or unrelated providers.
+#[async_trait::async_trait]
+pub trait ModelReadiness: Send + Sync {
+    async fn ensure_ready(&self, connection: &ModelConnection) -> Result<(), ModelError>;
 }
 
 #[cfg(test)]

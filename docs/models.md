@@ -7,7 +7,8 @@ that a service can answer with your account and available credit.
 ## Connect and choose a model
 
 1. Open **Models**. Use the guided OpenRouter setup or configure a local/compatible
-   service from Connections. Start local model servers separately.
+   service from Connections. Sovra starts installed local Ollama servers when
+   needed; start other local servers in their own programs.
 2. Save a connection key if required. **Check key** checks whether OpenRouter
    accepts it; saving a key and checking a key are distinct actions. A saved key
    is not proof of successful inference.
@@ -63,38 +64,96 @@ virtualized rather than rendering hundreds of rows at once.
 persists the choice. A missing credential opens its connection settings. Models
 advertised exclusively for images, video, embeddings, transcription or other
 non-chat outputs remain browsable but cannot be selected as the chat assistant.
+Batch-only variants (IDs ending in `:batch`) also remain browsable under **Other
+specialist tools**, but cannot be recommended or selected for live chat, file
+reading or summaries. A saved batch choice asks you to choose a model without
+`:batch`; Sovra does not silently switch to a differently priced model.
 The catalog is not an image/video generation interface. Servers that do not
 advertise capabilities can be tried explicitly; the server ultimately determines
 what the model supports. Switching models starts fresh provider history.
 
-## My AI's and routing
+## My AIs
 
-**My AIs** shows the chat model chosen in Models and lets you explore routing
-previews. Compare your chosen model, preferred effort per helper, and automatic
-routing rules. These previews do not switch the model answering chats or check
-connection availability; their settings last for the current app session. Expand
-**Preview an AI choice** to try a question without sending a chat.
+**My AIs** shows your saved chat AI with **Chat** and **Change AI**. If a
+connection key or a model is missing, the page offers the next setup step instead.
+The choice is the same one saved in Models and restored when Sovra starts.
 
-Choose **One AI for everything**, **Choose per task**, or **Automatic**,
-with Quick/Balanced/Thorough effort choices.
+### Thinking levels
 
-Routing evaluation and actual provider selection are separate. The current
-ordinary-chat runtime emits a route evaluation, then runs the harness built from
-the saved Models selection. A route's suggested model or tier does not prove that
-a different provider model answered. Use **Models** to change the execution model.
-Routing settings and specialist overrides currently live in runtime state and
-reset at restart.
+The chat box and **My AIs → How long your chat AI thinks** share one saved level:
+**AI decides**, **No thinking**, **Think a little**, **Think**, **Think hard** or
+**Think deeply**. The choice on the chat box is the one My AIs shows. **AI decides**
+sends no thinking setting. More thinking gives steadier answers to hard questions
+but is slower and costs more. Choosing a level does not change the words in the
+message.
 
-The default decision backend is Laya at `127.0.0.1:8011`. The optional OpenJev
-backend sends the routing prompt to OpenRouter's decisions endpoint. Failures
-fall back to embedded evaluation after a bounded 1.2-second request. Selecting
-**Embedded Rust Heuristic** avoids that decision request; merely selecting
-**One AI for everything** does not disable the backend request. Route simulation
-also contacts the selected backend. See the [network inventory](network.md#network-destinations).
+While **Choose an AI by how hard the question is** is off, a message uses that
+chat level. While it is on, each difficulty keeps its own AI and its own thinking
+level. The chat box says so, and changing its choice does not replace those.
 
-Implementation: `sovra-core/src/routing_tree.rs`,
-`sovra-adk/src/decision_client.rs`, `sovra-runtime/src/lib.rs`, and
-`sovra-ui/src/my_ais_view.rs`.
+Sovra translates an explicit level into that service's own parameter, and only a
+value that service accepts:
+
+| Service | What is sent |
+| --- | --- |
+| OpenRouter | `reasoning.effort` (`none`, `low`, `medium`, `high`, `max`), only when the model lists the `reasoning` parameter. Claude models get `minimal` instead of `none`, which OpenRouter rejects for them. |
+| Anthropic | For current thinking models, adaptive thinking with `output_config.effort`. **No thinking** is the lowest effort (`low`), not a switch-off, because newer models cannot disable thinking. Models from before adaptive thinking (Claude 3.7, 4.0, 4.1, 4.5) get a token budget only for an explicit think, not for **AI decides** or **No thinking**. |
+| Ollama | `reasoning_effort` only when the model lists thinking: `none`, `low`, `medium`, or `high`. **Think deeply** becomes `high`. Other models get nothing. This stays true even when the model id contains `grok`. |
+| Other compatible servers | `reasoning_effort` named `none`, `low`, `medium`, `high`, or `max`. |
+| Grok and xAI, on OpenRouter and on other compatible servers | See the Grok table. The parameter is `reasoning.effort` on OpenRouter (and only when the model lists `reasoning`) and `reasoning_effort` on a compatible server. |
+
+| Grok model | No thinking | Think deeply | Other explicit levels |
+| --- | --- | --- | --- |
+| `grok-3`, `grok-4`, `grok-4-fast-reasoning`, or a multi-agent Grok | nothing is sent | nothing is sent | nothing is sent |
+| `grok-4.3` | `none` | `high` | `low`, `medium`, `high` |
+| `grok-4.5` | `low` | `high` | `low`, `medium`, `high` |
+| `grok-4.6` and later (`grok-4.6` through `grok-4.9`, and `grok-5` and later majors) | `low` | `xhigh` | `low`, `medium`, `high` |
+| Any other id containing `grok` (`grok-3-mini`, `grok-4.20` that is not multi-agent, and anything the guide does not list) | `low` | `high` | `low`, `medium`, `high` |
+
+`grok-3`, `grok-4` and `grok-4-fast-reasoning` reject the field. On a multi-agent
+Grok the same field means how many agents run, not how deeply one thinks, so
+Sovra leaves it unset. `grok-4.5` and later cannot turn thinking off, so **No
+thinking** uses their lowest effort. `xhigh` is only sent where the current xAI
+reasoning guide accepts it. Those names never appear in the picker.
+
+Structured background requests (memory notes, file summaries) never get a thinking
+setting.
+
+### Choose an AI by how hard the question is
+
+Turn on **Choose an AI by how hard the question is** to use up to three AIs: one
+for **simple** questions (greetings, quick facts), one for **medium** questions
+(emails, summaries, explanations) and one for **complex** questions (code, maths,
+plans, research). Each has its own thinking level; by default simple questions do
+not think and complex questions think hard. A difficulty left on **Use my chat AI**
+uses the chat model at that difficulty's thinking level, so "think hard for complex
+questions" works with a single AI too. Each reply's model label says which
+difficulty and thinking level answered it and why, for example
+*Complex question · Think hard (it contains code)*.
+
+Every message is sorted before it is sent:
+
+- **Quick rules** (always available, instant): words such as "think hard",
+  "step by step", "quickly" or "briefly" choose for you; a greeting is simple; pasted
+  code, a proof or a very long request is complex; otherwise length and telling
+  words decide.
+- **Laya, on this computer**: [Laya](https://github.com/NandhaKishorM/laya) is a
+  small Apache-2.0 decision model from Convai Innovations. Its multilingual
+  checkpoint (mmBERT-base, 322M parameters, 100+ languages) runs inside the Sovra
+  executable through the pure-Rust [`laya-candle`](https://crates.io/crates/laya-candle)
+  port; there is no server, Python or separate program. **Download Laya** fetches its
+  files once (about 680 MB, fixed revision, SHA-256 checked) into the app data folder.
+  It loads in about two seconds and rates a message in roughly a quarter of a second
+  on a laptop processor. The quick rules still decide unmistakable cases, a firm
+  "complex" verdict is never lowered, and if Laya is missing, unsure, or takes longer
+  than 1.5 seconds, the quick rules answer instead. Laya's raw checkpoints are not
+  tuned for difficulty, so Sovra maps its scores onto the three tiers using bands
+  measured on real prompts.
+
+**Try a question** shows where a question would go without sending it to any AI.
+A difficulty whose AI cannot be prepared (for example, its connection was removed)
+falls back to the chat model instead of failing. Choices are saved with your other
+model preferences.
 
 ## Connections
 
@@ -110,7 +169,7 @@ prefixes are preserved. Common full endpoint suffixes are normalized.
 | Ollama hosted | `https://ollama.com` | Ollama | Bearer API key |
 | LM Studio | `http://localhost:1234/v1` | OpenAI-compatible | None, or the server's configured auth |
 | vLLM | `http://localhost:8000/v1` | OpenAI-compatible | None, or Bearer when configured |
-| llama.cpp server | `http://localhost:8080/v1` | OpenAI-compatible | None, or Bearer when configured |
+| llama.cpp server | `http://localhost:9931/v1` | OpenAI-compatible | None, or Bearer when configured |
 | Compatible remote API | `https://your-server.example/prefix/v1` | OpenAI-compatible | None, Bearer, or a named API-key header |
 | Anthropic Messages | `https://api.anthropic.com` | Anthropic | `x-api-key` |
 
@@ -119,7 +178,13 @@ The preset cannot guarantee compatibility with every gateway: an endpoint that
 only implements Responses, Gemini, Azure deployment-specific routes or OAuth
 needs its matching adapter. Optional OpenAI organization/project headers and a
 custom API-key header name are supported. Request/chat timeout is configurable
-between 5 and 600 seconds.
+between 5 and 600 seconds for individual catalog and connection requests. Local
+presets default to 600 seconds, and chat turns on loopback Ollama/compatible
+connections allow at least ten minutes even with an older saved wait setting.
+**Show technical options** also controls streaming and the token-limit field;
+the GPT4All preset uses complete replies and `max_tokens`.
+See [local model servers](local-models.md) for all 16 alternatives, their official
+API references, and version-specific ports and setup requirements.
 
 **Check connection** verifies discovery and, for OpenRouter, the key endpoint; it
 does not send a paid inference request. Saving is also possible when discovery
@@ -141,7 +206,14 @@ precedence; clearing it can reveal the environment fallback.
 
 ## Ollama
 
-Run your Ollama server separately. Discovery uses `/api/tags` and bounded
+Install Ollama once. For a selected local HTTP loopback connection, Sovra checks
+the server and starts `ollama serve` if needed. Connection checks, refreshes and
+explicit downloads also prepare the server. Startup waits up to 30 seconds and
+reports missing installations or startup failures. Remote servers, HTTPS and
+reverse-proxy paths remain externally managed. Existing services stay running
+when Sovra closes; servers started by Sovra belong to its runtime.
+
+Discovery uses `/api/tags` and bounded
 `/api/show` requests for context, model family, parameter size, quantization and
 capabilities. Advertised maximum context can exceed the server's configured
 runtime context. A detail lookup failure does not hide an installed model.

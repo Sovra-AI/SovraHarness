@@ -113,6 +113,12 @@ pub struct ModelsView {
     pub(crate) google: sovra_core::google::GoogleConnection,
     /// GitHub status for the catalogue. The shell copies each GitHub event here.
     pub(crate) github: sovra_core::github::GitHubConnection,
+    pub(crate) microsoft: sovra_core::microsoft::MicrosoftConnection,
+    /// Online storage places. The shell copies each storage event here.
+    pub(crate) storage: sovra_core::storage::StorageBook,
+    pub(crate) storage_form: Option<crate::storage_view::StorageForm>,
+    /// The place whose Unlink was pressed once; a second press unlinks it.
+    pub(crate) storage_remove_confirm: Option<String>,
     pub(crate) connection_form: Option<ConnectionForm>,
     pub(crate) manual_form: Option<ManualModelForm>,
     pub(crate) form_subscriptions: Vec<Subscription>,
@@ -139,6 +145,7 @@ pub struct ModelsView {
     pub(crate) google_card: Option<Entity<crate::google_card::GoogleCard>>,
     /// The GitHub card on the Connections tab. The shell owns the view.
     pub(crate) github_card: Option<Entity<crate::github_card::GitHubCard>>,
+    pub(crate) microsoft_card: Option<Entity<crate::microsoft_card::MicrosoftCard>>,
     pub(crate) services: sovra_core::mcp::McpState,
     pub(crate) service_name: Entity<InputState>,
     pub(crate) service_address: Entity<InputState>,
@@ -150,6 +157,7 @@ pub struct ModelsView {
     /// The Groups tab: this computer's group, folded from runtime events.
     pub(crate) groups: sovra_core::group::GroupsView,
     pub(crate) groups_form: crate::groups_view::GroupsForm,
+    pub(crate) connections_scroll: gpui_kit::ScrollHandle,
     scroll: UniformListScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -319,6 +327,10 @@ impl ModelsView {
             open_kind: None,
             google: sovra_core::google::GoogleConnection::default(),
             github: sovra_core::github::GitHubConnection::default(),
+            storage: sovra_core::storage::StorageBook::default(),
+            storage_form: None,
+            storage_remove_confirm: None,
+            microsoft: sovra_core::microsoft::MicrosoftConnection::default(),
             connection_form: None,
             manual_form: None,
             form_subscriptions: Vec::new(),
@@ -342,6 +354,7 @@ impl ModelsView {
             terminal: sovra_core::terminal::TerminalState::default(),
             google_card: None,
             github_card: None,
+            microsoft_card: None,
             services: sovra_core::mcp::McpState::default(),
             service_name,
             service_address,
@@ -351,6 +364,7 @@ impl ModelsView {
             services_screen,
             groups: sovra_core::group::GroupsView::default(),
             groups_form,
+            connections_scroll: gpui_kit::ScrollHandle::new(),
             scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
         }
@@ -502,18 +516,23 @@ impl ModelsView {
     }
 
     pub(crate) fn rebuild_rows(&mut self) {
-        self.rows = self.state.filtered(&self.filter);
-        if let Some(purpose) = self.choosing_purpose {
-            self.rows.retain(|key| {
-                self.state.model(key).is_some_and(|model| {
+        let purpose = self.choosing_purpose;
+        let rows = self
+            .state
+            .filtered_models(&self.filter)
+            .into_iter()
+            .filter(|(key, model)| {
+                purpose.is_none_or(|purpose| {
                     self.state
                         .connections
                         .iter()
                         .find(|connection| connection.id == key.connection_id)
                         .is_some_and(|connection| purpose.accepts(model, connection.kind))
                 })
-            });
-        }
+            })
+            .map(|(key, _)| key)
+            .collect();
+        self.rows = rows;
     }
 
     pub fn open_for_purpose(
@@ -1424,7 +1443,7 @@ impl ModelsView {
                 "No matching models"
             };
             let help = if self.filter.scope == CatalogScope::Ollama {
-                "Nothing here yet. Open the Ollama app on this computer, then press Refresh, or use Download a model."
+                "Nothing here yet. Install Ollama, then press Refresh or use Download a model. Sovra starts the local server for you."
             } else if self.filter.scope == CatalogScope::Custom {
                 "Nothing here yet. Use Connections to add another service, such as LM Studio."
             } else {
@@ -1523,8 +1542,9 @@ impl ModelsView {
             .size_full()
             .min_w_0()
             .min_h_0()
-            // Keep the filters and at least one catalogue row reachable when
-            // the header consumes a short window or enlarged interface.
+            // The catalog keeps room for its controls and one row. In a short window
+            // the header and that much may not both fit, so the page scrolls instead
+            // of letting the row run under the status bar where it cannot be clicked.
             .overflow_y_scroll()
             .p(if narrow {
                 t.space.small
@@ -1603,8 +1623,6 @@ impl ModelsView {
         }
         let mut body = h_flex()
             .flex_1()
-            .flex_shrink_0()
-            .items_stretch()
             .min_h(t.layout.catalog_min_height)
             .min_w_0()
             .gap(t.space.medium)

@@ -1,8 +1,7 @@
 //! The Connections page: one closed list of the links this app ships.
 //!
 //! A new kind is one [`CatalogueKind`] variant plus one row in [`KINDS`]. It does not
-//! add a sidebar item or a Settings section. Microsoft is known and deliberately
-//! unavailable, so it is never shown as linked. Each card's status
+//! add a sidebar item or a Settings section. Each card's status
 //! is independent: folding one kind cannot change another.
 //!
 //! The first screen is everyday words only. A token, secret, client id, or base URL
@@ -16,7 +15,9 @@ use crate::connections::{TelegramStatus, WhatsAppStatus};
 use crate::github::GitHubState;
 use crate::google::GoogleState;
 use crate::mcp::{McpPhase, McpService};
+use crate::microsoft::MicrosoftState;
 use crate::models::{CatalogState, ModelConnection, ProviderKind};
+use crate::storage::{PlaceStatus, StorageBook};
 
 /// How many installed links a refresh may probe at once.
 ///
@@ -37,11 +38,13 @@ pub enum CatalogueKind {
     Telegram,
     Google,
     GitHub,
+    Microsoft,
+    Storage,
     WebAddress,
 }
 
 impl CatalogueKind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::OnlineAi,
         Self::LocalAi,
         Self::CompatibleService,
@@ -49,6 +52,8 @@ impl CatalogueKind {
         Self::Telegram,
         Self::Google,
         Self::GitHub,
+        Self::Microsoft,
+        Self::Storage,
         Self::WebAddress,
     ];
 
@@ -61,24 +66,78 @@ impl CatalogueKind {
             Self::Telegram => "telegram",
             Self::Google => "google",
             Self::GitHub => "github",
+            Self::Microsoft => "microsoft",
+            Self::Storage => "storage",
             Self::WebAddress => "web-address",
+        }
+    }
+
+    /// The section of the page this kind sits in.
+    pub const fn group(self) -> CatalogueGroup {
+        match self {
+            Self::OnlineAi | Self::LocalAi | Self::CompatibleService => CatalogueGroup::Ai,
+            Self::WhatsApp | Self::Telegram => CatalogueGroup::Chat,
+            Self::Google | Self::GitHub | Self::Microsoft => CatalogueGroup::Accounts,
+            Self::Storage => CatalogueGroup::Storage,
+            Self::WebAddress => CatalogueGroup::Tools,
         }
     }
 }
 
-/// Products the app knows about and does not ship. Never linked, never listed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnavailableKind {
-    Microsoft,
+/// A section of the Connections page. Order is the order of the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CatalogueGroup {
+    Ai,
+    Chat,
+    Accounts,
+    Storage,
+    Tools,
 }
 
-impl UnavailableKind {
-    pub const ALL: [Self; 1] = [Self::Microsoft];
+impl CatalogueGroup {
+    pub const ALL: [Self; 5] = [
+        Self::Ai,
+        Self::Chat,
+        Self::Accounts,
+        Self::Storage,
+        Self::Tools,
+    ];
 
-    pub const fn label(self) -> &'static str {
+    pub const fn slug(self) -> &'static str {
         match self {
-            Self::Microsoft => "Microsoft",
+            Self::Ai => "ai",
+            Self::Chat => "chat",
+            Self::Accounts => "accounts",
+            Self::Storage => "storage",
+            Self::Tools => "tools",
         }
+    }
+
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Ai => "AI that answers you",
+            Self::Chat => "Chat apps",
+            Self::Accounts => "Your accounts",
+            Self::Storage => "Files and storage",
+            Self::Tools => "Extra tools",
+        }
+    }
+
+    pub const fn sentence(self) -> &'static str {
+        match self {
+            Self::Ai => "Where Sovra's answers come from.",
+            Self::Chat => "Talk to Sovra from your phone.",
+            Self::Accounts => "Let Sovra help with your email, calendar, documents and code.",
+            Self::Storage => "Buckets and file servers Sovra can look through and save to.",
+            Self::Tools => "Add-on tools that give Sovra new skills.",
+        }
+    }
+
+    /// The kinds in this section, in page order.
+    pub fn kinds(self) -> impl Iterator<Item = CatalogueKind> {
+        CatalogueKind::ALL
+            .into_iter()
+            .filter(move |kind| kind.group() == self)
     }
 }
 
@@ -113,7 +172,7 @@ pub struct KindCopy {
 }
 
 /// The closed list. Adding a kind means adding a row here and a variant above.
-pub const KINDS: [KindCopy; 8] = [
+pub const KINDS: [KindCopy; 10] = [
     KindCopy {
         kind: CatalogueKind::OnlineAi,
         title: "An online AI",
@@ -155,6 +214,18 @@ pub const KINDS: [KindCopy; 8] = [
         title: "GitHub",
         sentence: "Approve Sovra on GitHub's page and it can help with your code projects there.",
         action: "Connect GitHub",
+    },
+    KindCopy {
+        kind: CatalogueKind::Microsoft,
+        title: "Microsoft 365",
+        sentence: "Connect your own Outlook, OneDrive and other Microsoft services with guided setup.",
+        action: "Connect Microsoft 365",
+    },
+    KindCopy {
+        kind: CatalogueKind::Storage,
+        title: "Online storage",
+        sentence: "Link a storage bucket or file server, like Amazon S3, Cloudflare R2, Backblaze, Azure or Nextcloud, so Sovra can find, read and save files there.",
+        action: "Add storage",
     },
     KindCopy {
         kind: CatalogueKind::WebAddress,
@@ -215,6 +286,23 @@ impl ConnectionCatalogue {
         }
     }
 
+    /// How many kinds are linked, for the sidebar mark.
+    ///
+    /// `None` when nothing is linked. The number counts every linked kind, so
+    /// one name cannot stand in for the rest.
+    pub fn nav_summary(&self) -> Option<String> {
+        let count = self
+            .cards
+            .iter()
+            .filter(|card| card.phase == LinkPhase::Linked)
+            .count();
+        if count == 0 {
+            None
+        } else {
+            Some(count.to_string())
+        }
+    }
+
     /// Titles, sentences, actions, and status words shown before a card is opened.
     pub fn first_screen_copy(&self) -> String {
         let mut text = String::new();
@@ -240,13 +328,6 @@ pub fn first_screen_asks_for_secret(text: &str) -> bool {
         .any(|word| lower.contains(word))
 }
 
-/// Microsoft stays unavailable. There is no path that marks it linked.
-pub const fn unavailable_phase(kind: UnavailableKind) -> LinkPhase {
-    match kind {
-        UnavailableKind::Microsoft => LinkPhase::NotLinked,
-    }
-}
-
 /// The pieces the page already knows, plus any probe that has reported since refresh.
 #[derive(Debug)]
 pub struct CatalogueSources<'a> {
@@ -256,6 +337,8 @@ pub struct CatalogueSources<'a> {
     pub telegram: &'a TelegramStatus,
     pub google: &'a GoogleState,
     pub github: &'a GitHubState,
+    pub microsoft: &'a MicrosoftState,
+    pub storage: &'a StorageBook,
     pub services: &'a [McpService],
     /// A probe result replaces only that kind's derived phase.
     pub probed: &'a BTreeMap<CatalogueKind, LinkPhase>,
@@ -289,6 +372,8 @@ pub fn catalogue_from(sources: &CatalogueSources<'_>) -> ConnectionCatalogue {
         (CatalogueKind::Telegram, telegram_phase(sources.telegram)),
         (CatalogueKind::Google, google_phase(sources.google)),
         (CatalogueKind::GitHub, github_phase(sources.github)),
+        (CatalogueKind::Microsoft, microsoft_phase(sources.microsoft)),
+        (CatalogueKind::Storage, storage_phase(sources.storage)),
         (CatalogueKind::WebAddress, web_phase(sources.services)),
     ];
     for (kind, phase) in derived {
@@ -368,6 +453,15 @@ pub fn google_phase(state: &GoogleState) -> LinkPhase {
     }
 }
 
+pub fn microsoft_phase(state: &MicrosoftState) -> LinkPhase {
+    match state {
+        MicrosoftState::Loading | MicrosoftState::Connecting { .. } => LinkPhase::Working,
+        MicrosoftState::NeedsSetup | MicrosoftState::NeedsSignIn(_) => LinkPhase::NeedsYou,
+        MicrosoftState::NotConnected => LinkPhase::NotLinked,
+        MicrosoftState::Connected(_) => LinkPhase::Linked,
+    }
+}
+
 pub fn github_phase(state: &GitHubState) -> LinkPhase {
     match state {
         GitHubState::Loading | GitHubState::Connecting { .. } | GitHubState::CheckingKey => {
@@ -376,6 +470,34 @@ pub fn github_phase(state: &GitHubState) -> LinkPhase {
         GitHubState::NeedsSignIn(_) => LinkPhase::NeedsYou,
         GitHubState::NotConnected => LinkPhase::NotLinked,
         GitHubState::Connected(_) => LinkPhase::Linked,
+    }
+}
+
+pub fn storage_phase(book: &StorageBook) -> LinkPhase {
+    if book.places.is_empty() {
+        return LinkPhase::NotLinked;
+    }
+    let statuses: Vec<_> = book
+        .places
+        .iter()
+        .map(|view| book.status_of(&view.place.id))
+        .collect();
+    if statuses
+        .iter()
+        .any(|status| matches!(status, PlaceStatus::Problem(_)))
+        || book.places.iter().any(|view| !view.has_secret)
+    {
+        LinkPhase::NeedsYou
+    } else if statuses
+        .iter()
+        .any(|status| matches!(status, PlaceStatus::Checking))
+        && !statuses
+            .iter()
+            .any(|status| matches!(status, PlaceStatus::Works))
+    {
+        LinkPhase::Working
+    } else {
+        LinkPhase::Linked
     }
 }
 
@@ -430,6 +552,54 @@ mod tests {
     use crate::google::GoogleState;
     use crate::models::{CatalogState, ModelConnection, ProviderKind};
 
+    static NO_STORAGE: StorageBook = StorageBook {
+        loaded: false,
+        places: Vec::new(),
+        status: BTreeMap::new(),
+        browsing: None,
+        refused: None,
+        saved: None,
+        notice: None,
+    };
+
+    #[test]
+    fn every_kind_sits_in_one_section_and_sections_are_in_page_order() {
+        let mut seen = Vec::new();
+        for group in CatalogueGroup::ALL {
+            assert!(group.sentence().ends_with('.'));
+            assert!(!first_screen_asks_for_secret(group.title()));
+            assert!(!first_screen_asks_for_secret(group.sentence()));
+            let kinds: Vec<_> = group.kinds().collect();
+            assert!(!kinds.is_empty(), "{group:?} is empty");
+            seen.extend(kinds);
+        }
+        assert_eq!(seen, CatalogueKind::ALL);
+    }
+
+    #[test]
+    fn storage_card_follows_its_places() {
+        use crate::storage::{PlaceView, StoragePlace, StorageService};
+        let mut book = StorageBook::default();
+        assert_eq!(storage_phase(&book), LinkPhase::NotLinked);
+        let place = StoragePlace {
+            id: "place-1".into(),
+            ..StoragePlace::new(StorageService::CloudflareR2)
+        };
+        book.places.push(PlaceView {
+            place,
+            has_secret: true,
+        });
+        assert_eq!(storage_phase(&book), LinkPhase::Linked);
+        book.status.insert("place-1".into(), PlaceStatus::Checking);
+        assert_eq!(storage_phase(&book), LinkPhase::Working);
+        book.status
+            .insert("place-1".into(), PlaceStatus::Problem("keys".into()));
+        assert_eq!(storage_phase(&book), LinkPhase::NeedsYou);
+        book.status.insert("place-1".into(), PlaceStatus::Works);
+        book.places[0].has_secret = false;
+        assert_eq!(storage_phase(&book), LinkPhase::NeedsYou);
+    }
+
     fn sources<'a>(
         connections: &'a [ModelConnection],
         catalogs: &'a BTreeMap<String, CatalogState>,
@@ -446,6 +616,8 @@ mod tests {
             telegram,
             google,
             github: &GitHubState::NotConnected,
+            microsoft: &MicrosoftState::NotConnected,
+            storage: &NO_STORAGE,
             services,
             probed,
         }
@@ -482,18 +654,23 @@ mod tests {
     }
 
     #[test]
-    fn microsoft_is_never_linked_or_listed() {
+    fn microsoft_is_listed_but_only_linked_after_a_real_connection() {
         let catalogue = ConnectionCatalogue::fresh();
-        let listed = catalogue.first_screen_copy().to_ascii_lowercase();
-        for kind in UnavailableKind::ALL {
-            assert_ne!(unavailable_phase(kind), LinkPhase::Linked);
-            assert_eq!(unavailable_phase(kind), LinkPhase::NotLinked);
-            assert!(
-                !listed.contains(&kind.label().to_ascii_lowercase()),
-                "{} must stay off the first screen",
-                kind.label()
-            );
-        }
+        assert!(catalogue.first_screen_copy().contains("Microsoft 365"));
+        assert_eq!(
+            microsoft_phase(&MicrosoftState::NeedsSetup),
+            LinkPhase::NeedsYou
+        );
+        assert_eq!(
+            microsoft_phase(&MicrosoftState::NotConnected),
+            LinkPhase::NotLinked
+        );
+        assert_eq!(
+            microsoft_phase(&MicrosoftState::Connected(
+                crate::microsoft::MicrosoftAccount::default()
+            )),
+            LinkPhase::Linked
+        );
     }
 
     #[test]
@@ -516,6 +693,8 @@ mod tests {
                 telegram: &TelegramStatus::Disconnected,
                 google: &GoogleState::NotConnected,
                 github: &state,
+                microsoft: &MicrosoftState::NotConnected,
+                storage: &StorageBook::default(),
                 services: &[],
                 probed: &BTreeMap::new(),
             });
@@ -644,6 +823,71 @@ mod tests {
         assert_eq!(
             overridden.card(CatalogueKind::OnlineAi).phase,
             LinkPhase::Linked
+        );
+    }
+
+    #[test]
+    fn nav_summary_counts_every_linked_kind() {
+        assert_eq!(ConnectionCatalogue::fresh().nav_summary(), None);
+
+        let connecting = WhatsAppStatus::Connecting { pairing: false };
+        let working = catalogue_from(&sources(
+            &[],
+            &BTreeMap::new(),
+            &connecting,
+            &TelegramStatus::Disconnected,
+            &GoogleState::NotConnected,
+            &[],
+            &BTreeMap::new(),
+        ));
+        assert_eq!(working.nav_summary(), None);
+
+        let whatsapp = WhatsAppStatus::Connected {
+            device: crate::connections::LinkedDevice {
+                phone_display: "+1 555-0142".into(),
+                device_jid: "15550142:1@s.whatsapp.net".into(),
+                companion_name: "Sovra".into(),
+                linked_at: crate::memory::Timestamp(10_000),
+            },
+            online: true,
+        };
+        let only_whatsapp = catalogue_from(&sources(
+            &[],
+            &BTreeMap::new(),
+            &whatsapp,
+            &TelegramStatus::Disconnected,
+            &GoogleState::NotConnected,
+            &[],
+            &BTreeMap::new(),
+        ));
+        assert_eq!(only_whatsapp.nav_summary().as_deref(), Some("1"));
+
+        let google = GoogleState::Connected(crate::google::GoogleAccount::default());
+        let services = vec![McpService {
+            id: "files".into(),
+            name: "Files".into(),
+            address: "https://files.example".into(),
+            phase: McpPhase::Connected,
+            message: String::new(),
+            tools: Vec::new(),
+            ..McpService::default()
+        }];
+        let several = catalogue_from(&CatalogueSources {
+            connections: &[],
+            catalogs: &BTreeMap::new(),
+            whatsapp: &whatsapp,
+            telegram: &TelegramStatus::Disconnected,
+            google: &google,
+            github: &GitHubState::NotConnected,
+            microsoft: &MicrosoftState::NotConnected,
+            storage: &StorageBook::default(),
+            services: &services,
+            probed: &BTreeMap::new(),
+        });
+        assert_eq!(several.nav_summary().as_deref(), Some("3"));
+        assert_eq!(
+            several.card(CatalogueKind::Telegram).phase,
+            LinkPhase::NotLinked
         );
     }
 }

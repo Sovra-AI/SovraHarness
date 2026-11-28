@@ -8,6 +8,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+csv = { workspace = true }
+rust_decimal = { workspace = true }
+rust-stemmers = { workspace = true }
+time = { workspace = true, features = ["parsing"] }
 async-trait = { workspace = true }
 blake3 = { workspace = true }
 serde = { workspace = true }
@@ -15,6 +19,14 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 url = { workspace = true }
+
+[dev-dependencies]
+divan = { workspace = true }
+jsonschema = { workspace = true }
+
+[[bench]]
+name = "search"
+harness = false
 
 [lints]
 workspace = true

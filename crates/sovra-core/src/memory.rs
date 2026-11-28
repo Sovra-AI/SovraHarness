@@ -445,6 +445,15 @@ pub trait MemoryStore: Send + Sync {
         Ok(Vec::new())
     }
 
+    async fn search_source_language(
+        &self,
+        query: MemorySearch,
+        now: Timestamp,
+        _language: crate::knowledge_analysis::Language,
+    ) -> Result<Vec<MemorySourceEvidence>, MemoryError> {
+        self.search_memory_sources(query, now).await
+    }
+
     /// Explicitly revoke an original source and cancel its pending processing.
     /// Retain its content for review; derived facts must no longer enter recall.
     async fn stop_memory_source(&self, _id: &EpisodeId, _at: Timestamp) -> Result<(), MemoryError> {
@@ -663,6 +672,16 @@ pub trait MemoryStore: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Some adapters maintain current-version full-text postings. An adapter
+    /// returning None uses the runtime's session library.
+    async fn search_artifact_contents(
+        &self,
+        _query: &str,
+        _language: crate::knowledge_analysis::Language,
+    ) -> Result<Option<Vec<crate::knowledge_analysis::Excerpt>>, MemoryError> {
+        Ok(None)
+    }
+
     /// Upserts an artifact (its versions travel with it).
     async fn save_artifact(
         &self,
@@ -696,6 +715,36 @@ pub trait MemoryStore: Send + Sync {
     /// stay in the OS keychain behind the providers' credential store.
     async fn load_auth(&self) -> Result<Option<crate::auth::AuthRecords>, MemoryError> {
         Ok(None)
+    }
+
+    /// One page plus one look-ahead summary; full histories are loaded individually.
+    async fn list_decisions(
+        &self,
+        _offset: usize,
+    ) -> Result<Vec<crate::decisions::DecisionSummary>, MemoryError> {
+        Err(MemoryError::Backend(
+            "Decision storage is unavailable.".into(),
+        ))
+    }
+
+    async fn decision(
+        &self,
+        _id: &str,
+    ) -> Result<Option<crate::decisions::DecisionRecord>, MemoryError> {
+        Err(MemoryError::Backend(
+            "Decision storage is unavailable.".into(),
+        ))
+    }
+
+    /// Atomically refuses stale writes. Zero means the record must not exist yet.
+    async fn save_decision(
+        &self,
+        _record: &crate::decisions::DecisionRecord,
+        _expected_revision: u64,
+    ) -> Result<(), MemoryError> {
+        Err(MemoryError::Backend(
+            "Decision storage is unavailable.".into(),
+        ))
     }
 
     /// Saves sign-in accounts and the active session.

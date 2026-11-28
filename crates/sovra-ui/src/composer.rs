@@ -3,13 +3,15 @@
 //! Enter sends, Shift+Enter adds a line, Stop cancels.
 
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, button::ButtonVariants as _, h_flex,
-    input::Textarea, v_flex,
+    ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _,
+    button::ButtonVariants as _, h_flex, input::Textarea, v_flex,
 };
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    Animation, AnimationExt as _, AnyElement, Context, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    div, prelude::FluentBuilder as _,
 };
+use sovra_core::ai_tiers::ThinkingLevel;
 use sovra_core::files::AttachmentState;
 use sovra_core::models::ChromeKey;
 
@@ -31,6 +33,15 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
     let has_draft = !composer_input.read(cx).value().trim().is_empty() || has_files;
     let can_send = has_draft && files_ready && !(has_files && state.is_generating);
     let generating = state.is_generating;
+    let draft = composer_input.read(cx).value();
+    let selected_skill =
+        crate::widgets::skill_pill::leading_skill(&shell.skills, &draft).map(|(skill, range)| {
+            (
+                range,
+                skill.title.clone(),
+                crate::skill_library::skill_icon(skill),
+            )
+        });
     let mut bar = h_flex()
         .id("sovra-composer-bar")
         .w_full()
@@ -114,7 +125,7 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 .role(Role::Alert)
                 .aria_label(notice.clone())
                 .sovra_text(TextRole::Caption, cx)
-                .child(notice.clone())
+                .child(design::text_with_slash_pills("skill-notice", notice, cx))
         }))
         .children((!state.queued_prompts.is_empty()).then(|| {
             div()
@@ -229,6 +240,7 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 )
         }))
         .children(crate::team_view::composer_team_note(shell, cx))
+        .child(render_thinking(shell, cx))
         .child(
             bar.child(
                 design::round_icon_button("composer-add-files", c.send_size)
@@ -248,6 +260,28 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                     .py(t.space.compact)
                     .child(
                         Textarea::new(composer_input)
+                            .token(move |token, _, cx| {
+                                let Some((_, title, icon)) = selected_skill
+                                    .as_ref()
+                                    .filter(|(range, _, _)| *range == token.range())
+                                else {
+                                    return div()
+                                        .child(token.token().text().clone())
+                                        .into_any_element();
+                                };
+                                let mut pill = crate::widgets::skill_pill::pill(
+                                    "composer-skill-pill",
+                                    title,
+                                    *icon,
+                                    cx,
+                                )
+                                .h(token.line_height())
+                                .max_w(token.available_width());
+                                if token.is_selected() {
+                                    pill = pill.bg(cx.theme().selection);
+                                }
+                                pill.into_any_element()
+                            })
                             .aria_label(design::chrome(cx, ChromeKey::ChatComposerA11y))
                             .appearance(false)
                             .bordered(false),
@@ -264,22 +298,270 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
             }))
             .child(send),
         )
-        .child(h_flex().justify_center().child({
-            let hint = if has_files && generating {
-                design::chrome(cx, ChromeKey::ChatHintFilesGenerating)
-            } else if has_files {
-                design::chrome(cx, ChromeKey::ChatHintFiles)
-            } else if generating {
-                design::chrome(cx, ChromeKey::ChatHintGenerating)
-            } else {
-                design::chrome(cx, ChromeKey::ChatHintIdle)
-            };
+        .children(render_hint(shell, has_files, cx))
+}
+
+/// The line under the message box. An empty chat always shows how to get help.
+/// Once the conversation shows anything, tips are secondary: a window short for its
+/// text size leaves them out so the conversation keeps room to read. Notes about
+/// attached files always stay.
+fn render_hint(shell: &Shell, has_files: bool, cx: &Context<Shell>) -> Option<AnyElement> {
+    let state = &shell.state;
+    let generating = state.is_generating;
+    let row = h_flex().w_full().justify_center();
+    let conversation = !state.messages.is_empty()
+        || state
+            .connections
+            .outbound_messages
+            .iter()
+            .any(|message| message.session_id == state.session_id)
+        || state.terminal.calls_for(&state.session_id).next().is_some();
+    if shell.short_window && conversation && !has_files {
+        return None;
+    }
+    if state.messages.is_empty()
+        && !generating
+        && !has_files
+        && shell.composer_input.read(cx).value().is_empty()
+        && !shell.started_chat_drafts.contains(&state.session_id)
+    {
+        return Some(
+            row.child(render_help_hint(&state.session_id, cx))
+                .into_any_element(),
+        );
+    }
+    let hint = if has_files && generating {
+        design::chrome(cx, ChromeKey::ChatHintFilesGenerating)
+    } else if has_files {
+        design::chrome(cx, ChromeKey::ChatHintFiles)
+    } else if generating {
+        design::chrome(cx, ChromeKey::ChatHintGenerating)
+    } else {
+        design::chrome(cx, ChromeKey::ChatHintIdle)
+    };
+    Some(
+        row.child(
             div()
                 .id("composer-hint")
                 .test_support()
+                // Wrap inside the column; without a width limit the hint keeps its
+                // one-line width and spills past both edges at large text sizes.
+                .min_w_0()
+                .max_w_full()
                 .aria_label(hint)
                 .sovra_text(TextRole::Caption, cx)
                 .text_color(cx.theme().muted_foreground)
-                .child(hint)
-        }))
+                .child(design::text_with_slash_pills("composer", hint, cx)),
+        )
+        .into_any_element(),
+    )
+}
+
+fn render_help_hint(session_id: &str, cx: &Context<Shell>) -> impl IntoElement + use<> {
+    let hint = design::chrome(cx, ChromeKey::ChatWelcomeHelpHint);
+    let motion = design::tokens(cx).motion;
+    let label = div()
+        .id("chat-welcome-help-hint")
+        .test_support()
+        // Keep the complete instruction available to screen readers throughout the loop.
+        .aria_label(hint)
+        .relative()
+        .w_full()
+        .min_w_0()
+        .text_center()
+        .sovra_text(TextRole::Caption, cx)
+        .text_color(cx.theme().muted_foreground);
+    let Some((before, after)) = hint.split_once("/help") else {
+        return label
+            .child(design::text_with_slash_pills("welcome", hint, cx))
+            .into_any_element();
+    };
+    // The pill stays put. Only the letters after it are typed, and the hidden
+    // "help" reserves the width so the message box does not jump.
+    let typed = h_flex()
+        .items_center()
+        .child(design::slash_pill(
+            gpui_kit::SharedString::from("welcome-slash-pill-1"),
+            cx,
+        ))
+        .child(
+            div()
+                .relative()
+                .child(div().opacity(0.).child("help▏"))
+                .child(div().absolute().top_0().left_0().with_animation(
+                    gpui_kit::SharedString::from(format!("help-hint-{session_id}")),
+                    Animation::new(motion.help_hint).repeat(),
+                    move |text, progress| text.child(design::help_hint_command(progress)),
+                )),
+        );
+    label
+        .child(
+            h_flex()
+                .w_full()
+                .flex_wrap()
+                .items_center()
+                .justify_center()
+                .gap(design::tokens(cx).space.hair)
+                .child(before.to_string())
+                .child(if motion.help_hint.is_zero() {
+                    h_flex()
+                        .items_center()
+                        .child(design::slash_pill(
+                            gpui_kit::SharedString::from("welcome-slash-pill-1"),
+                            cx,
+                        ))
+                        .child("help")
+                        .into_any_element()
+                } else {
+                    typed.into_any_element()
+                })
+                .child(after.to_string()),
+        )
+        .into_any_element()
+}
+
+/// The six saved thinking levels, on the message box so My AIs cannot drift.
+///
+/// One scrolling row stays a single control tall. Wrapped rows of these labels
+/// pushed the send button off a small window at 200% text size.
+fn render_thinking(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    let current = shell.ai_tiers().read(cx).shown_chat_thinking(cx);
+    let sorting_on = shell
+        .models()
+        .read(cx)
+        .state()
+        .preferences
+        .tier_routing
+        .enabled;
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .flex_shrink_0()
+        .gap(t.space.compact)
+        .child(
+            h_flex()
+                .id("composer-thinking")
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .flex_nowrap()
+                .overflow_x_scroll()
+                .items_center()
+                .gap(t.space.small)
+                .aria_label(current.label())
+                .children(
+                    ThinkingLevel::ALL
+                        .iter()
+                        .copied()
+                        .enumerate()
+                        .map(|(index, level)| {
+                            design::button(("composer-thinking-option", index), level.label(), cx)
+                                .small()
+                                .flex_shrink_0()
+                                .min_h(t.layout.compact_control_height)
+                                .selected(level == current)
+                                .toggled(level == current)
+                                .accessibility_label(level.label())
+                                .on_click(cx.listener(move |shell, _, window, cx| {
+                                    shell.choose_chat_thinking(level, window, cx);
+                                }))
+                        }),
+                ),
+        )
+        .when(sorting_on, |row| {
+            row.child(
+                div()
+                    .id("composer-thinking-note")
+                    .test_support()
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .aria_label("Each difficulty keeps its own thinking level.")
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Each difficulty keeps its own thinking level."),
+            )
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::component::Root;
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{AppContext as _, TestAppContext, px, size};
+    use sovra_core::{Command, NavTab};
+    use sovra_runtime::Client;
+
+    #[gpui_kit::test]
+    fn help_hint_is_available_without_an_ai_and_returns_for_each_new_chat(cx: &mut TestAppContext) {
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut shell = None;
+        let window = cx.open_window(size(px(1100.), px(720.)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.state.models_loaded = true;
+                shell.state.has_active_llm = false;
+                shell.refresh(cx);
+            });
+            window.render_frame(cx);
+            assert!(window.find("chat-welcome-help-hint").visible());
+            assert!(window.find("welcome-slash-pill-1").visible());
+            assert!(shell.read(cx).composer_input.read(cx).value().is_empty());
+            assert_eq!(window.find("composer-send-btn").disabled(), Some(true));
+
+            shell.update(cx, |shell, cx| {
+                shell.fill_composer_draft("hello", window, cx);
+            });
+            window.render_frame(cx);
+            assert!(window.try_find("chat-welcome-help-hint").is_none());
+            assert!(window.find("composer-slash-pill-1").visible());
+            assert!(window.find("composer-hint").label().unwrap().contains('/'));
+        })
+        .unwrap();
+        // Input change subscriptions run after the update, just as between real keystrokes.
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.fill_composer_draft("", window, cx));
+            window.render_frame(cx);
+            assert!(window.try_find("chat-welcome-help-hint").is_none());
+        })
+        .unwrap();
+        cx.run_until_parked();
+
+        for _ in 0..2 {
+            cx.update_window(window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.start_new_chat(window, cx));
+                window.render_frame(cx);
+                assert!(window.find("chat-welcome-help-hint").visible());
+                shell.update(cx, |shell, cx| {
+                    shell.fill_composer_draft("/help ", window, cx);
+                });
+                window.render_frame(cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+                window.render_frame(cx);
+                assert_eq!(shell.read(cx).state.active_tab, NavTab::Skills);
+                shell.update(cx, |shell, cx| shell.select_tab(NavTab::Chat, cx));
+                window.render_frame(cx);
+                assert!(window.try_find("chat-welcome-help-hint").is_none());
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+        assert!(
+            !std::iter::from_fn(|| commands.try_recv().ok())
+                .any(|command| matches!(command, Command::RunPrompt { .. }))
+        );
+    }
 }

@@ -13,6 +13,7 @@ use crate::routing_tree::{DecisionBackend, RouteEvaluation, SelectionMode};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Code(crate::code::CodeCommand),
+    Decisions(crate::decisions::DecisionCommand),
     Training(crate::training::TrainingCommand),
     RemoteControl(crate::remote_control::RemoteCommand),
     Development(crate::development::DevelopmentCommand),
@@ -20,8 +21,11 @@ pub enum Command {
     Memory(crate::MemoryCommand),
     Models(crate::models::ModelCommand),
     Files(crate::files::FileCommand),
+    KnowledgeMap(crate::knowledge_map::MapRequest),
+    Explore(crate::knowledge_analysis::ExploreRequest),
     FileIndex(crate::file_index::IndexCommand),
     Skills(crate::skills::SkillCommand),
+    Plugins(crate::plugins::PluginCommand),
     Teams(crate::teams::TeamCommand),
     Artifacts(crate::artifacts::ArtifactCommand),
     Connections(crate::connections::ConnectionCommand),
@@ -29,6 +33,9 @@ pub enum Command {
     Google(crate::google::GoogleCommand),
     /// The GitHub account on the Connections page.
     GitHub(crate::github::GitHubCommand),
+    Microsoft(crate::microsoft::MicrosoftCommand),
+    /// Online storage places (S3 buckets, `WebDAV` folders, Azure containers).
+    Storage(crate::storage::StorageCommand),
     Mcp(crate::mcp::McpCommand),
     /// Terminal approvals and settings.
     Terminal(crate::terminal::TerminalCommand),
@@ -95,6 +102,7 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     Code(crate::code::CodeEvent),
+    Decisions(crate::decisions::DecisionEvent),
     Training(crate::training::TrainingEvent),
     RemoteControl(Box<crate::remote_control::RemoteEvent>),
     Development(crate::development::DevelopmentEvent),
@@ -102,13 +110,24 @@ pub enum Event {
     Memory(crate::MemoryEvent),
     Models(crate::models::ModelEvent),
     FilePrepared(crate::files::FilePrepared),
+    KnowledgeMapped {
+        request_id: u64,
+        result: Result<std::sync::Arc<crate::knowledge_map::MapPage>, String>,
+    },
+    Explored {
+        request_id: u64,
+        result: Result<crate::knowledge_analysis::Exploration, String>,
+    },
     FileIndex(crate::file_index::IndexEvent),
     Skills(crate::skills::SkillEvent),
+    Plugins(crate::plugins::PluginEvent),
     Teams(crate::teams::TeamEvent),
     Artifacts(crate::artifacts::ArtifactEvent),
     Connections(crate::connections::ConnectionEvent),
     Google(crate::google::GoogleEvent),
     GitHub(crate::github::GitHubEvent),
+    Microsoft(crate::microsoft::MicrosoftEvent),
+    Storage(crate::storage::StorageEvent),
     Mcp(crate::mcp::McpEvent),
     /// Terminal cards and settings. Not session-scoped: the state is shared and each
     /// call names its own conversation, so cards for background chats are kept too.
@@ -194,17 +213,23 @@ impl Event {
             Self::FilePrepared(prepared) => Some(&prepared.session_id),
             Self::Code(_)
             | Self::RemoteControl(_)
+            | Self::Decisions(_)
             | Self::Development(_)
             | Self::Auth(_)
             | Self::Memory(_)
             | Self::Models(_)
+            | Self::KnowledgeMapped { .. }
+            | Self::Explored { .. }
             | Self::FileIndex(_)
             | Self::Skills(_)
+            | Self::Plugins(_)
             | Self::Teams(_)
             | Self::Artifacts(_)
             | Self::Connections(_)
             | Self::Google(_)
             | Self::GitHub(_)
+            | Self::Microsoft(_)
+            | Self::Storage(_)
             | Self::Mcp(_)
             | Self::Terminal(_)
             | Self::Schedule(_)

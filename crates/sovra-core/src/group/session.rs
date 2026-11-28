@@ -4,13 +4,15 @@
 
 use super::federated::{AskRecord, FederatedSettings, GroupAnswer};
 use super::fold::GroupState;
-use super::keys::{DeviceId, OpHash, PersonId};
+use super::keys::{DeviceId, GroupId, OpHash, PersonId};
 use super::knowledge::SharedDetail;
 use super::membership::Role;
-use super::pairing::{InviteKind, PairingStage, PairingStep};
+use super::pairing::{InviteId, InviteKind, PairingStage, PairingStep, PendingInvite};
 use super::shared_artifact::SharedArtifact;
+use super::wire::{Reachability, Route};
 use crate::Timestamp;
 use crate::artifacts::ArtifactKind;
+use sha2::Digest as _;
 
 /// A request from the UI about groups.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +51,29 @@ pub enum GroupCommand {
         matches: bool,
     },
     CancelPairing,
+    /// Show the link of an invite that is still waiting, again (and copy it).
+    ShowInvite {
+        id: InviteId,
+    },
+    /// Stop a waiting invite's link from working.
+    CancelInvite {
+        id: InviteId,
+    },
+    /// "Check now": catch up with the other computers straight away.
+    CheckNow,
+    /// Show another of this computer's groups. Every later command is for it.
+    Switch {
+        group: GroupId,
+    },
+    /// Show the start-or-join choice again, to be in one more group. The groups
+    /// this computer is already in carry on in the background.
+    StartAnother,
+    /// Do `command` in `group` without showing that group: sharing from a chat
+    /// into a group that is not the one on screen.
+    In {
+        group: GroupId,
+        command: Box<Self>,
+    },
     Rename {
         name: String,
     },
@@ -104,8 +129,9 @@ pub enum GroupCommand {
     SetFederated(FederatedSettings),
     /// Turn work handoff on or off for this computer.
     SetWork(super::work::WorkSettings),
-    /// Let a computer in the group take one short training step on a run started
-    /// here. Starts off. Answering questions or lending an AI does not turn it on.
+    /// "Help the group train": let this computer help, on its own, with training
+    /// that someone in the group started with the group. Starts off and stays as
+    /// set. Answering questions or lending an AI does not turn it on.
     SetTrainingHelp(bool),
     /// "Ask my group": search the memories of computers that answer, once, now.
     AskGroup {
@@ -208,18 +234,136 @@ pub enum GroupEvent {
         settings: super::work::WorkSettings,
         recent: Vec<super::work::WorkRecord>,
     },
-    /// Whether this computer lets the group help with training. Starts off.
+    /// Whether this computer helps the group's training runs. Starts off.
     TrainingHelp(bool),
     /// What the group's computers answered to an "Ask my group" question.
     Answers {
         question: String,
         answers: Vec<GroupAnswer>,
     },
+    /// Every group this computer is in, and which one is on screen.
+    Memberships(Vec<GroupSummary>),
+    /// Something this computer shared was saved in `group` and is on its way to
+    /// the others. Said whichever group is on screen.
+    Shared {
+        group: GroupId,
+        group_name: String,
+    },
+    /// How this computer is connected: its reach and the way to each computer.
+    Network(GroupNetwork),
+    /// Invites made here that nobody has used yet.
+    Invites(Vec<PendingInvite>),
+    /// Joining by link: the inviting computer has not answered yet and this one
+    /// keeps trying. `None` once it stops.
+    JoinWaiting(Option<JoinWaiting>),
     /// This computer was removed from, or left, its group.
     LeftGroup,
     Problem(GroupProblem),
     /// This computer's audit history: what it shared and gave out, re-checked.
     Audit(crate::swarm::audit::AuditSummary),
+}
+
+/// One of this computer's groups, for the list to switch between them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupSummary {
+    pub group: GroupId,
+    pub name: String,
+    pub people: usize,
+    /// Who this computer's person is in that group.
+    pub you: String,
+    /// The group the Groups page is showing.
+    pub shown: bool,
+    /// Notes and documents that arrived since this group was last on screen.
+    pub new: usize,
+}
+
+impl GroupSummary {
+    /// "Family · 4 people", or "Family · 4 people · 2 new", for a button.
+    pub fn label(&self) -> String {
+        let size = format!(
+            "{} · {} {}",
+            self.name,
+            self.people,
+            if self.people == 1 { "person" } else { "people" }
+        );
+        if self.new == 0 {
+            size
+        } else {
+            format!("{size} · {} new", self.new)
+        }
+    }
+
+    /// What a screen reader says for the button that opens this group.
+    pub fn spoken(&self) -> String {
+        match (self.shown, self.new) {
+            (true, _) => format!("{}, the group you are looking at", self.name),
+            (false, 0) => format!("Open the group {}", self.name),
+            (false, 1) => format!("Open the group {}. 1 new thing was shared there", self.name),
+            (false, new) => format!(
+                "Open the group {}. {new} new things were shared there",
+                self.name
+            ),
+        }
+    }
+}
+
+/// How this computer is connected to its group right now.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GroupNetwork {
+    pub reach: Reachability,
+    /// How messages reach each computer this one has an open connection to.
+    pub routes: std::collections::BTreeMap<DeviceId, Route>,
+    /// When this computer last finished catching up with the others.
+    pub checked_at: Option<Timestamp>,
+    /// Catching up right now.
+    pub checking: bool,
+}
+
+impl GroupNetwork {
+    /// "Last checked a moment ago." for the Groups page.
+    pub fn checked_label(&self, now: Timestamp) -> String {
+        if self.checking {
+            return "Checking now…".to_owned();
+        }
+        let Some(at) = self.checked_at else {
+            return "Not checked yet.".to_owned();
+        };
+        let minutes = now.0.saturating_sub(at.0).max(0) / 60_000;
+        match minutes {
+            0 => "Last checked a moment ago.".to_owned(),
+            1 => "Last checked a minute ago.".to_owned(),
+            minutes if minutes < 60 => format!("Last checked {minutes} minutes ago."),
+            _ => "Last checked over an hour ago.".to_owned(),
+        }
+    }
+}
+
+/// Joining by link while the inviting computer is not answering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinWaiting {
+    pub group_name: String,
+    pub inviter_name: String,
+    /// How many times this computer has tried so far.
+    pub tries: u32,
+}
+
+impl JoinWaiting {
+    /// What to tell the person while this computer keeps trying.
+    pub fn message(&self) -> String {
+        let who = if self.inviter_name.trim().is_empty() {
+            "the person who invited you".to_owned()
+        } else {
+            self.inviter_name.trim().to_owned()
+        };
+        let group = if self.group_name.trim().is_empty() {
+            "the group".to_owned()
+        } else {
+            format!("“{}”", self.group_name.trim())
+        };
+        format!(
+            "Waiting for {who}'s computer to answer. Ask {who} to switch it on and open Sovra. You'll join {group} by itself as soon as it answers, so you can leave this open."
+        )
+    }
 }
 
 /// One row of the roster screen.
@@ -240,6 +384,29 @@ pub struct ComputerRow {
     pub is_this_computer: bool,
     /// When this computer last heard from it (`None`: not since it started).
     pub last_seen: Option<Timestamp>,
+    /// How messages reach it right now, when known.
+    pub route: Option<Route>,
+}
+
+impl ComputerRow {
+    pub fn is_online(&self, now: Timestamp) -> bool {
+        self.last_seen
+            .is_some_and(|seen| now.0.saturating_sub(seen.0) < ONLINE_WINDOW_MS)
+    }
+
+    /// "Online now · direct connection", or when it was last seen and that it
+    /// will catch up.
+    pub fn status(&self, now: Timestamp) -> String {
+        let presence = presence_label(self.last_seen, now);
+        if self.is_online(now) {
+            match self.route {
+                Some(route) => format!("{presence} · {}", route.label()),
+                None => presence,
+            }
+        } else {
+            format!("{presence} · it will catch up when it's back online")
+        }
+    }
 }
 
 /// A computer counts as online if it was heard from within this long (three sync
@@ -311,10 +478,23 @@ pub struct GroupsView {
     pub work: super::work::WorkSettings,
     /// Chat jobs this computer answered for others, newest first.
     pub recent_work: Vec<super::work::WorkRecord>,
-    /// Let the group help with training on this computer. Starts off.
+    /// "Help the group train": this computer helps the group's training runs on
+    /// its own while it is idle. Starts off.
     pub training_help: bool,
     /// This computer's audit history. Kept when leaving a group: history is never lost.
     pub audit: crate::swarm::audit::AuditSummary,
+    /// How this computer is connected.
+    pub network: GroupNetwork,
+    /// Invites made here that nobody has used yet, soonest to run out first.
+    pub pending_invites: Vec<PendingInvite>,
+    /// Joining by link and still waiting for the inviting computer.
+    pub join_waiting: Option<JoinWaiting>,
+    /// Good news worth saying once: this computer just joined, or someone else
+    /// did. Stays until the person dismisses it or newer news replaces it.
+    pub notice: Option<String>,
+    /// Every group this computer is in, by name. The fields above describe the
+    /// one marked `shown`; with none shown, the page is starting or joining one.
+    pub memberships: Vec<GroupSummary>,
 }
 
 impl Default for GroupsView {
@@ -339,6 +519,11 @@ impl Default for GroupsView {
             recent_work: Vec::new(),
             training_help: false,
             audit: crate::swarm::audit::AuditSummary::default(),
+            network: GroupNetwork::default(),
+            pending_invites: Vec::new(),
+            join_waiting: None,
+            notice: None,
+            memberships: Vec::new(),
         }
     }
 }
@@ -351,6 +536,15 @@ impl GroupsView {
                 this_computer,
                 group,
             } => {
+                // The join just finished: say so, the page has changed under them.
+                if let (None, Some(joined), PairingStage::Joined { .. }) =
+                    (&self.group, &group, &self.pairing)
+                {
+                    self.notice = Some(format!(
+                        "🎉 You're in. This computer is now part of “{}”.",
+                        joined.name
+                    ));
+                }
                 self.this_computer = Some(this_computer);
                 self.group = group;
                 self.loaded = true;
@@ -363,6 +557,9 @@ impl GroupsView {
                 if removed {
                     self.leave();
                 } else {
+                    if let Some(news) = self.arrivals(&state) {
+                        self.notice = Some(news);
+                    }
                     self.group = Some(state);
                 }
             }
@@ -374,15 +571,22 @@ impl GroupsView {
                 self.invite = Some((link, expires_at));
                 self.invite_qr = qr;
                 self.short_code = None;
+                // It worked: an earlier complaint no longer applies.
+                self.problem = None;
                 self.pairing = std::mem::replace(&mut self.pairing, PairingStage::Idle)
                     .advance(PairingStep::InviteShown { expires_at });
             }
             GroupEvent::ShortCodeReady { code, expires_at } => {
                 self.short_code = Some((code, expires_at));
+                self.problem = None;
                 self.pairing = std::mem::replace(&mut self.pairing, PairingStage::Idle)
                     .advance(PairingStep::InviteShown { expires_at });
             }
             GroupEvent::Pairing(step) => {
+                if matches!(step, PairingStep::PeerConnected) {
+                    // A new try starts with a clean page.
+                    self.problem = None;
+                }
                 let finished = matches!(
                     step,
                     PairingStep::Admitted { .. } | PairingStep::Failed(_) | PairingStep::Cancel
@@ -392,6 +596,7 @@ impl GroupsView {
                 if finished {
                     self.invite = None;
                     self.short_code = None;
+                    self.join_waiting = None;
                 }
             }
             GroupEvent::Knowledge(details) => self.knowledge = details,
@@ -408,6 +613,55 @@ impl GroupsView {
                 self.recent_work = recent;
             }
             GroupEvent::TrainingHelp(on) => self.training_help = on,
+            GroupEvent::Memberships(memberships) => {
+                // Another group came on screen: what was said about the last
+                // one (a link, a problem, an answer) is not about this one.
+                let shown = |list: &[GroupSummary]| {
+                    list.iter()
+                        .find(|group| group.shown)
+                        .map(|group| group.group)
+                };
+                // Arriving in a group from the start-or-join page keeps what
+                // that page just said ("You're in").
+                let before = shown(&self.memberships);
+                if before.is_some() && shown(&memberships) != before {
+                    self.invite = None;
+                    self.invite_qr.clear();
+                    self.short_code = None;
+                    self.pairing = PairingStage::Idle;
+                    self.pending_invites.clear();
+                    self.join_waiting = None;
+                    self.answers = None;
+                    self.problem = None;
+                    self.notice = None;
+                    self.last_seen.clear();
+                    self.network.routes.clear();
+                    self.network.checked_at = None;
+                }
+                self.memberships = memberships;
+            }
+            // The chat that shared it says so; the page shows the note itself.
+            GroupEvent::Shared { .. } => {}
+            GroupEvent::Network(network) => self.network = network,
+            GroupEvent::Invites(invites) => {
+                // A link still on screen whose invite was used or cancelled would
+                // only mislead: take it down with its invite.
+                let gone = self.invite.as_ref().is_some_and(|(link, _)| {
+                    super::link::JoinLink::parse(link, Timestamp(i64::MIN)).is_ok_and(|link| {
+                        let id = InviteId(sha2::Sha256::digest(link.secret).into());
+                        !invites.iter().any(|invite| invite.id == id)
+                    })
+                });
+                if gone {
+                    self.invite = None;
+                    self.invite_qr.clear();
+                    if matches!(self.pairing, PairingStage::ShowingInvite { .. }) {
+                        self.pairing = PairingStage::Idle;
+                    }
+                }
+                self.pending_invites = invites;
+            }
+            GroupEvent::JoinWaiting(waiting) => self.join_waiting = waiting,
             GroupEvent::LeftGroup => self.leave(),
             GroupEvent::Problem(problem) => self.problem = Some(problem),
             GroupEvent::Audit(summary) => self.audit = summary,
@@ -426,6 +680,80 @@ impl GroupsView {
         self.invite = None;
         self.short_code = None;
         self.pairing = PairingStage::Idle;
+        self.pending_invites.clear();
+        self.join_waiting = None;
+        self.notice = None;
+        self.network.routes.clear();
+        self.network.checked_at = None;
+    }
+
+    /// Who is in `next` that was not in the group a moment ago, as one sentence.
+    /// `None` when nobody new arrived, or this computer was not in a group yet.
+    fn arrivals(&self, next: &GroupState) -> Option<String> {
+        let before = self.group.as_ref()?;
+        let known = |device: &DeviceId| {
+            before
+                .people
+                .values()
+                .any(|member| member.devices.contains_key(device))
+        };
+        let news: Vec<String> = next
+            .people
+            .values()
+            .flat_map(|member| {
+                let new_person = !before.people.contains_key(&member.person);
+                member
+                    .devices
+                    .iter()
+                    .filter(|(device, _)| !known(device) && Some(**device) != self.this_computer)
+                    .map(move |(_, entry)| {
+                        if new_person {
+                            format!("{} joined the group on “{}”", member.name, entry.name)
+                        } else {
+                            format!(
+                                "“{}” was added as another of {}'s computers",
+                                entry.name, member.name
+                            )
+                        }
+                    })
+            })
+            .collect();
+        (!news.is_empty()).then(|| format!("🎉 {}.", news.join(", and ")))
+    }
+
+    /// Other computers in the group: how many are online now, and how many there are.
+    pub fn others_online(&self, now: Timestamp) -> (usize, usize) {
+        let others: Vec<ComputerRow> = self
+            .rows()
+            .into_iter()
+            .flat_map(|row| row.computers)
+            .filter(|computer| !computer.is_this_computer)
+            .collect();
+        (
+            others.iter().filter(|c| c.is_online(now)).count(),
+            others.len(),
+        )
+    }
+
+    /// One line under the group's name: who is reachable right now.
+    pub fn connection_summary(&self, now: Timestamp) -> String {
+        let (online, total) = self.others_online(now);
+        match (self.network.reach, total) {
+            (Reachability::Offline, _) => {
+                "This computer is offline. Your group will catch up when the internet is back."
+                    .to_owned()
+            }
+            (_, 0) => "No other computers yet. Invite someone to get going.".to_owned(),
+            (_, 1) if online == 1 => "The other computer is online now.".to_owned(),
+            (_, 1) => {
+                "The other computer isn't online now. It will catch up when it is.".to_owned()
+            }
+            (_, total) if online == total => format!("All {total} other computers are online now."),
+            (_, total) if online == 0 => format!(
+                "None of the {total} other computers are online now. They will catch up when they are."
+            ),
+            (_, total) => format!("{online} of the {total} other computers are online now."),
+        }
     }
 
     /// This computer's person in the group, if any.
@@ -528,6 +856,7 @@ impl GroupsView {
                         fingerprint: device.fingerprint(),
                         is_this_computer: Some(*device) == me,
                         last_seen: self.last_seen.get(device).copied(),
+                        route: self.network.routes.get(device).copied(),
                     })
                     .collect(),
             })
@@ -540,6 +869,104 @@ impl GroupsView {
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
         rows
+    }
+}
+
+/// A group with more people than this gets a box to find one by name.
+pub const FIND_PEOPLE_FROM: usize = 8;
+/// A group with more notes than this gets a box to search them.
+pub const FIND_NOTES_FROM: usize = 8;
+/// How many notes the page shows before "Show more".
+pub const NOTES_PAGE: usize = 20;
+
+/// Whether `text` holds every word typed into a find box (any case, any order).
+fn holds(text: &str, wanted: &str) -> bool {
+    let text = text.to_lowercase();
+    wanted
+        .to_lowercase()
+        .split_whitespace()
+        .all(|word| text.contains(word))
+}
+
+impl GroupsView {
+    /// The people whose name, or one of whose computers, matches what was typed,
+    /// each with its place in [`Self::rows`]. Everyone when nothing is typed.
+    pub fn people_matching(&self, wanted: &str) -> Vec<(usize, PersonRow)> {
+        self.rows()
+            .into_iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                holds(&row.name, wanted)
+                    || row
+                        .computers
+                        .iter()
+                        .any(|computer| holds(&computer.name, wanted))
+            })
+            .collect()
+    }
+
+    /// The places in [`Self::knowledge`] of the notes that match what was typed:
+    /// their words, who shared them, or what they are about. All of them when
+    /// nothing is typed. Newest first, as the list is kept.
+    pub fn notes_matching(&self, wanted: &str) -> Vec<usize> {
+        self.knowledge
+            .iter()
+            .enumerate()
+            .filter(|(_, detail)| {
+                holds(
+                    &format!(
+                        "{} {} {} {}",
+                        detail.text,
+                        detail.shared_by,
+                        detail.computer,
+                        detail.about.join(" ")
+                    ),
+                    wanted,
+                )
+            })
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    /// The groups to offer when sharing from a chat: every group this computer
+    /// is in, the one on screen first.
+    pub fn groups_to_share_with(&self) -> Vec<GroupSummary> {
+        let mut groups = self.memberships.clone();
+        groups.sort_by_key(|group| !group.shown);
+        groups
+    }
+}
+
+/// What sharing a piece of a chat into a group sends: a note when it is short
+/// enough to be one, otherwise a document with its first line as the title.
+/// `message` names the chat message, so sharing it twice is the same document.
+pub fn share_from_chat(text: &str, message: &str) -> GroupCommand {
+    let text = text.trim();
+    if text.chars().count() <= super::knowledge::MAX_SHARED_DETAIL_CHARS {
+        return GroupCommand::Share {
+            text: text.to_owned(),
+            about: Vec::new(),
+            with: None,
+        };
+    }
+    let first_line = text
+        .lines()
+        .map(|line| line.trim_matches(|c: char| c == '#' || c == '*' || c.is_whitespace()))
+        .find(|line| !line.is_empty())
+        .unwrap_or("Shared from a chat");
+    let title: String = if first_line.chars().count() > 60 {
+        format!("{}…", first_line.chars().take(59).collect::<String>())
+    } else {
+        first_line.to_owned()
+    };
+    GroupCommand::ShareArtifact {
+        title,
+        kind: ArtifactKind::Document,
+        language: String::new(),
+        content: text.to_owned(),
+        new_version_of: None,
+        local_id: format!("chat-{message}"),
+        with: None,
     }
 }
 

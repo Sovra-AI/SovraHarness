@@ -1,0 +1,554 @@
+# Downloadable plugins
+
+Sovra's plugins bundle reusable instructions and suggested service connections,
+and a plugin from GitHub can also bring tools whose code runs in a sealed box
+([Plugins with code](#plugins-with-code)). There are two ways to get one: paste a public GitHub repository
+address, or load a catalog that a publisher hosts as static JSON files (for
+example on GitHub Pages). Either way, Sovra stores the plugin on this computer
+and checks it before use. Neither needs a running registry server.
+
+## The Plugins page
+
+Open **Plugins** in the menu on the left. **Your plugins** lists each plugin
+as a card: where it came from, its version, an **On** or **Off** label, and its
+buttons (**Turn on**/**Turn off**, **What's included**, **Check for update** for
+GitHub plugins, and **Remove**). **What's included**, an update's list of
+changes, and the remove warning open inside that plugin's card. A search box
+appears once there are more than three plugins or a catalog is loaded.
+
+**Made by Sovra** comes first: the official plugins, each as a card saying what
+it does, what it needs, and an **Install** button. See
+[Official plugins](#official-plugins).
+
+With no plugins yet, the page offers **Add the example plugin**, which adds the
+[plugin template](https://github.com/Sovra-AI/sovra-plugin-template) from GitHub
+(switched off, like any other). **Add a plugin** has a card for each way in,
+**From GitHub** and **From a catalog**, side by side when the page is wide
+enough, and **Open the plugin template** for making your own. Messages about
+the last action appear at the top of the page; problems are shown as warnings.
+
+## Official plugins
+
+Official plugins are made and kept working by the Sovra team. The list lives in
+[`sovra-core/src/plugins/official.rs`](../crates/sovra-core/src/plugins/official.rs):
+each entry names a public `Sovra-AI` repository and the plain-language copy its
+card shows (an everyday title, a summary, what it does, what it needs, and what
+it is not) and its **next steps**: up to four buttons, each starting one of its
+skills in chat with a ready request. A core test keeps that copy short and free
+of jargon.
+
+| Plugin | Repository | What it does |
+| --- | --- | --- |
+| Computer pool | [Sovra-AI/sovra-compute-pool](https://github.com/Sovra-AI/sovra-compute-pool) | Joins your Linux computers into one pool and runs big jobs, such as AI training, across their processors, memory and graphics cards |
+
+**Install** sends `PluginCommand::InstallOfficial`. The runtime refuses any ID
+that is not on the list, so this path can never be pointed at another address.
+If the plugin is not here yet, it is added exactly as **Add from GitHub** would add
+it (same checks, same limits, pinned to the newest commit) and saved switched on
+in the same step, so its skills are ready at once. If it is already here, it is
+only turned on; nothing is downloaded. The card then says **Installed · On** and
+lists **What you can do next**. For Computer pool these are **Set up the pool**,
+**Add another computer**, **Run a job** and **Check on the pool**. Each one opens
+chat with that skill and a request ready to send, so there is always an obvious
+next step after setup. The card also says that the pool is separate from the
+**Training** page: Training teaches Sovra's own small models with your group, and
+the pool runs programs you choose on your computers. It also appears under **Your plugins** with its everyday name,
+where **Turn off**, **Check for update** and **Remove** work as for any plugin.
+
+Turning on at install is the only difference from other GitHub plugins, and it
+never applies to code: an official plugin that brings
+[code](#plugins-with-code) is added switched off like any other, and its card's
+**Turn on** shows what the code can reach before **Allow and turn on**
+(`turns_on_at_install` in core). Official
+plugins are still instructions: they get no extra tools or permissions, and
+when one asks Sovra to run something on the computer (Computer pool installs
+and starts its program, for example), the normal
+[terminal approval card](terminal.md) asks first.
+
+To add an official plugin, publish it under `Sovra-AI` so that
+`check_repository` passes with nothing left out, add an entry to
+`OFFICIAL_PLUGINS` (and its icon in `plugin_browser::official_icon`), and add it
+to the table above.
+
+## Start from the template
+
+The quickest way to make a plugin is the open-source (MIT)
+[plugin template](https://github.com/Sovra-AI/sovra-plugin-template). Choose
+**Use this template**, make the copy public, change the example skill, and paste
+the copy's address into **Add from GitHub**. Its source lives in this repository
+at [`examples/plugin-template`](../examples/plugin-template), where a test checks
+that it is added with every skill and file.
+
+The template's **Check plugin** workflow runs the read-only repository check on
+each push. Run it yourself on a local checkout with:
+
+```sh
+cargo run -p sovra-skills --example check_repository -- \
+  /path/to/repository OWNER/REPOSITORY
+```
+
+It applies the same rules and the same code as **Add from GitHub** to the folder
+(everything except `.git`, as it would be once pushed). It fails when nothing
+can be added, or when anything would be left out, and names each item.
+It lists the skills and suggested connections that would be added.
+
+## This repository as a plugin
+
+SovraHarness is itself a plugin, laid out like the template. Adding
+`Sovra-AI/SovraHarness` from GitHub gives its
+[date tools](#this-repository-is-a-code-plugin) and six skills, switched off:
+
+| Skill | What it helps with |
+| --- | --- |
+| `add-a-sovra-feature` | A new command, helper, tool or connection, from `sovra-core` to the screen, including its Skills page entry |
+| `change-sovra-screens` | Screen changes that follow the styling and responsive-layout rules |
+| `fix-a-sovra-bug` | Reproduce, find the layer, write the failing test first, then fix |
+| `finish-a-sovra-change` | `cargo xtask ci`, a check in the app, the changelog and a gitmoji commit |
+| `make-a-sovra-plugin` | Making a plugin from the template, with the import rules as a file it can read |
+| `thank-you-note` | The template's example skill, which comes from `examples/plugin-template` |
+
+The first five live in [`skills/`](../skills) and point to `AGENTS.md` and these
+guides instead of copying them, so they are meant for a SovraHarness checkout.
+`.claude-plugin/plugin.json` gives the description; `.claude-plugin/marketplace.json`
+lets Claude Code install the same skills with
+`/plugin install sovra-harness --marketplace Sovra-AI/SovraHarness` (Claude Code reads
+only `skills/`, so it has five). A `sovra-skills` test runs the repository check on
+this checkout without its `target` and worktree folders, and fails if any skill
+would be left out.
+
+## Plugins with code
+
+A plugin can bring **tools**: small programs a helper calls to get an exact
+answer, like counting the days between two dates. Their code is one WebAssembly
+module that Sovra runs in a **sealed box**:
+
+- It cannot see your files, your other programs, the clock, or anything else on
+  this computer. Sovra gives it nothing but the tool's request.
+- It can use the internet only if its plugin lists addresses, and then only those
+  addresses, over HTTPS. A listed name that points at this computer or your local
+  network is refused.
+- Every tool call starts from a fresh copy and has a fixed budget of work
+  (about a few seconds), 64 MB of memory, and at most eight internet requests.
+  A tool that runs over is stopped and the helper is told why.
+
+**Turn on** for a plugin with code first shows what it adds and what it can
+reach, in its card. Nothing runs until you choose **Allow and turn on**. The
+card shows a **Tools** label, and **What's included** lists each tool. An update
+that lets code run for the first time, or reach an address it could not reach
+before, says so in its list of changes and comes back switched off, so you
+approve the new access yourself. An update that only changes the code or its
+tools, with nothing new to reach, stays on: like browser extension permissions,
+the question is asked again when access widens, because the code can still
+reach only addresses its publisher already controlled and you already allowed.
+Its list of changes still says the code changed. The runtime holds the same rule, not just the
+page: a plugin with code is only switched on by an approval naming the exact
+package you were shown (`PluginCommand::AllowCode` with its checksum), so a
+plain switch-on from anywhere else, or an approval for an older version, is
+refused.
+
+Tools from switched-on plugins are offered to helpers in chats that may use your
+connected services, the same way as tools from **Connections**.
+
+### This repository is a code plugin
+
+SovraHarness itself is the first one: paste `Sovra-AI/SovraHarness` into **Add
+from GitHub** to get its date tools (count the days between two dates, find the
+weekday of a date, and find the date some days before or after another). They
+need no internet. The same plugin brings its skills too; see
+[This repository as a plugin](#this-repository-as-a-plugin).
+
+Its source is [`examples/code-plugin`](../examples/code-plugin), a small Rust
+crate. `cargo xtask plugin-wasm` rebuilds the root `plugin.wasm` from it, and
+`cargo xtask ci` checks that the committed file is exactly what the source builds
+to. The build rewrites every absolute path, so the module names no one's computer.
+
+### Publisher contract: code (API version 2)
+
+Put two files at the top of the repository:
+
+```text
+sovra-plugin.json   the tools, and any internet addresses the code may contact
+plugin.wasm         the code: a WebAssembly module, at most 2 MB
+```
+
+```json
+{
+  "description": "Exact date sums.",
+  "tools": [{
+    "name": "weekday",
+    "title": "Find the day of the week for a date",
+    "description": "Use to find which day of the week a calendar date falls on.",
+    "input_schema": {
+      "type": "object",
+      "properties": { "date": { "type": "string" } },
+      "required": ["date"]
+    }
+  }],
+  "network": []
+}
+```
+
+| Field | Contract |
+| --- | --- |
+| `description` | Optional; used when `.claude-plugin/plugin.json` gives none |
+| `tools` | 1 to 16 tools |
+| Tool `name` | What the module receives: lowercase letters, digits and `_`, starting with a letter, at most 48 bytes, unique |
+| Tool `title`, `description` | Plain words for people (at most 120 bytes) and for the helper deciding when to call it (at most 1000 bytes) |
+| Tool `input_schema` | A JSON Schema object (`"type": "object"`), at most 16 KB |
+| `network` | Up to eight host names, like `api.example.com`: lowercase, no scheme, port, path, wildcard or IP address, and not a local name such as `localhost` or `*.local` |
+
+Unknown fields are refused. A repository with `sovra-plugin.json` but no root
+`plugin.wasm`, or a manifest or module that breaks these rules, is not added at
+all: code is never quietly dropped. A `plugin.wasm` without `sovra-plugin.json`
+is never downloaded. The package Sovra stores has `api_version` 2 and carries the
+module in base64 with its SHA-256; older Sovra versions refuse it. Catalog
+packages cannot carry code.
+
+The module's side, checked when the plugin is added and again before it runs:
+
+- **Exports:** `memory`; `sovra_alloc(len: i32) -> i32`, which returns room for
+  `len` bytes; and `sovra_call(name_ptr, name_len, args_ptr, args_len: i32) -> i64`.
+  Sovra writes the tool name and its JSON arguments into memory from
+  `sovra_alloc`, and `sovra_call` returns `(pointer << 32) | length` of a UTF-8
+  JSON reply: `{"text": "…"}` for the answer, or `{"error": "…"}` for a sentence
+  the helper can pass on. Replies are at most 256 KB.
+- **Imports:** only from the module `sovra`. `log(ptr, len: i32)` writes a line
+  to Sovra's log (32 lines per call). With `network` addresses listed, also
+  `fetch(ptr, len: i32) -> i32`, which takes a JSON request (`url`, and
+  optionally `method` GET/POST/PUT/PATCH/DELETE, `headers` and a text `body` up
+  to 256 KB) and returns the length of the JSON reply, `{"status", "body"}` or
+  `{"error"}`; then `take_reply(ptr: i32)` copies that reply into memory from
+  `sovra_alloc`. Redirects are not followed, replies are cut off at 1 MB, and
+  headers such as `Host` and `Cookie` cannot be set. Requests ignore system proxy
+  settings, and an address that leads to this computer or the local network,
+  including IPv6 forms that carry such an IPv4 address (NAT64, 6to4), is refused.
+  Requests stop when the 60-second call time runs out. Any other import, WASI
+  included, is refused.
+- **Limits per call:** 64 MB of memory, 10,000 function-table entries, one
+  instance, and a fixed instruction budget. A module that declares more cannot
+  start.
+
+[`examples/code-plugin/src/lib.rs`](../examples/code-plugin/src/lib.rs) is a
+complete module in Rust, built for `wasm32-unknown-unknown`. The read-only
+`check_repository` example also lists a repository's tools and what its code can
+reach, and refuses a module Sovra would not run.
+
+||||||| parent of 59686dd (✨ feat(plugins): make SovraHarness itself a Sovra and Claude Code plugin)
+## Add from GitHub
+
+Open **Plugins** (in the menu on the left), paste a repository address into **Add from GitHub**,
+and choose **Add from GitHub**. These forms all work:
+`https://github.com/owner/repo`, `github.com/owner/repo.git` and `owner/repo`.
+Paste the repository's main address. A link to a folder or file inside it
+(`/tree/…`, `/blob/…`) is refused.
+
+Sovra reads the newest commit on the repository's default branch and takes:
+
+- **Skills:** every `SKILL.md` in the
+  [Agent Skills format](skills-and-file-knowledge.md#add-reusable-instructions),
+  in any folder. Folders that start with a dot are skipped, except `.claude`.
+  So are `node_modules`, `target`, `vendor` and `__pycache__`. Each skill's
+  `name` must match its folder, apart from a `SKILL.md` at the repository root.
+  When one skill name appears in two places, the first usable path in sorted
+  order is used. A skill that can't be used (a file over 64 KB, a name that
+  doesn't match its folder, unreadable frontmatter, or a name longer than 32
+  characters) is left out and named in the message. The rest are still added.
+  An optional `sovra-example` in a skill's `metadata` is the everyday request
+  its **Skills** page card shows (one line, at most 200 bytes); without it, the
+  card names the skill instead of showing its command.
+- **Suggested connections:** servers in `.mcp.json` at the root and in the
+  `mcpServers` object of `.claude-plugin/plugin.json` that have an HTTPS `url`.
+  At most eight are kept. Servers that start a program (`command`) and plain
+  HTTP addresses are left out. **Set up connection** works as it does for
+  catalog plugins.
+
+Each skill also keeps the **text files in its folder**: reference documents,
+templates, and scripts (kept as text only). Files inside a nested skill's
+folder belong to that skill. Hidden files, `node_modules` and the like,
+pictures and other non-text files, and files over 128 KB are left out. A skill
+keeps at most 64 files, and a repository at most 1.5 MB of them; when there are
+more, the smallest files are kept first, so every skill gets its short guides.
+The rest are left out. The message gives the number left out for each skill. The skill's
+instructions end with a list of its files, so the helper can read one when the
+instructions mention it (`load_skill` with the skill name and the file's path
+as `resource`). Files can only be read while the plugin is switched on.
+
+`allowed-tools` does not grant tools, and nothing from the repository is run,
+scripts included, except a `plugin.wasm` described by `sovra-plugin.json`, which
+runs only in the sealed box (see [Plugins with code](#plugins-with-code)). The
+title is `owner/repo`. The description comes from `plugin.json`, otherwise from
+`sovra-plugin.json`, otherwise from the repository's GitHub description.
+
+A repository is added **switched off**, like a catalog download, and is fixed
+to the commit it was read at. The plugin's card shows the first seven
+characters of that commit. **Check for update** reads the newest commit again.
+If the commit is the same, Sovra says it is up to date and downloads nothing
+else. Otherwise it lists each skill and connection that the newer commit adds,
+changes or removes, and any it would leave out. **Update** installs exactly what was listed, keeping the
+on/off choice; **Not now** keeps the installed copy. A repository that is
+already added cannot be added a second time; Sovra says so before asking GitHub
+for anything. Use **Check for update** instead.
+
+Files are downloaded six at a time from one shared queue, so one slow file
+does not hold up the rest. Adding `anthropics/skills` (18 skills, about 240
+files) takes one to two seconds on a typical connection. A skill file is read
+from the package of the one plugin its skill belongs to, never by opening every
+switched-on plugin.
+
+Limits:
+
+- Public repositories only. Requests are not signed in, so GitHub allows about
+  60 an hour from one computer. Adding a repository makes three of those
+  requests and an up-to-date check makes two; file contents are downloaded
+  from the commit's raw file addresses.
+- Up to 32 skills per repository (catalog packages stay at 16), 64 KB per
+  `SKILL.md`, and 8 MB for the whole plugin with its files and code (catalog packages
+  stay at 512 KB and cannot include files). Every skill also counts toward
+  Sovra's 256-skill total.
+- Redirects are refused. A renamed or moved repository asks for its new
+  address. A plugin stays tied to the repository address it was added from.
+- A repository is identified as `io.github.<owner>.<repo>` (lowercased). That
+  is a name, not proof of ownership. Trust comes from the repository you choose.
+
+## Remove a plugin
+
+Choose **Remove** to review cleanup while the plugin is still installed.
+This works offline and with the plugin switched off. The review shows the
+installed version's cleanup instructions, if supplied, and the connections
+it suggested. Open **Connections** to remove a service you actually configured.
+**Copy guide** keeps the instructions available after removal or on another
+computer. **Guide me in chat** prepares an editable request for you to send.
+
+If you used the plugin to set something up, check each computer involved.
+For example, stopping a Computer Pool worker on one machine leaves the other
+workers running. Save any job results first. If the publisher did not provide
+a guide, Sovra shows general steps you can use with your setup history.
+
+Choose **Click again to remove** to delete the local package, withdraw its
+skills from future turns and discard its pending update. A turn already in
+progress can finish with its original skill snapshot. Removing the package
+does not execute the guide. You choose which external changes to undo.
+If Sovra cannot delete unused package files it reports the problem and retries
+when you reopen the app. You can add the plugin again later.
+
+**For publishers.** To include a guide, add a normal skill named
+`uninstall-plugin` to a catalog package or a GitHub plugin. Put the complete
+teardown steps in its instructions. Name the affected machines, services,
+credentials and data, how to undo each setup option, and how to verify the
+result. The uninstall review displays that text without running commands.
+
+## Use a catalog
+
+Open **Plugins** (in the menu on the left), paste the full HTTPS address of `catalog.json`, and
+choose **Load catalog**. No default publisher is configured. The last successfully
+loaded catalog address is saved; leaving the address box empty loads that address.
+Its plugins appear under **Available from this catalog**; use **Previous page**
+and **Next page** to browse. The search box searches the current remote page
+and all installed metadata; it is not a global remote search.
+
+**Add** downloads a plugin switched off (**Update** when a newer version of
+one you have is listed). **What's included** shows its skills
+and suggested connections. **Turn on** makes its skills available in chat and
+under **From plugins** on the Skills page, including automatic selection when the
+description matches a request. **Turn off** removes those skills from future
+turns; it does not interrupt a turn already using a snapshot of the skill library.
+
+**Set up connection** opens the existing Connections form with the name and
+address filled in. The person still chooses to connect and completes that
+service's authentication. Connections have their own lifecycle: turning a plugin
+off does not disconnect an independently configured service. Stop it in
+**Connections**. A catalog package cannot contain credentials, shell commands,
+binaries, installation scripts, or permission grants. Code comes only from a
+GitHub repository, as described in [Plugins with code](#plugins-with-code).
+
+Installed packages and their on/off choices work offline after restart. Failed
+downloads, invalid packages and incompatible updates leave the installed version
+and its choice intact. Updates preserve the on/off choice, except that an update
+which gives a plugin's code something new to reach comes back switched off. There
+are no automatic updates or dependency downloads. To uninstall one, see
+[Remove a plugin](#remove-a-plugin).
+
+## Publisher contract: version 1
+
+The authoritative parser and types are
+[`sovra-core/src/plugins.rs`](../crates/sovra-core/src/plugins.rs).
+The [example package](../examples/plugins/packages/weekly-planning-1.0.0.json)
+and [example catalog](../examples/plugins/catalog.json) are checked in tests.
+Unknown fields, repeated JSON fields, unsupported format versions and invalid
+contents are rejected. All strings are UTF-8.
+
+### Validate while authoring
+
+The [version 1 JSON Schema](../schemas/plugins-v1.schema.json) describes both
+packages and catalog pages, with reusable definitions for their entries, skills
+and services. Associate it with those JSON files in your editor's settings for
+field completion and structural validation. Keep the association in editor
+settings: `$schema` is not an accepted field inside a plugin package or catalog.
+
+Before publishing a collection, run the read-only check:
+
+```sh
+cargo run -p sovra-skills --example check_catalog -- \
+  https://YOUR-ACCOUNT.github.io/YOUR-REPOSITORY \
+  examples/plugins/packages
+```
+
+Exit status zero means the source packages and proposed catalog pages passed
+the same preparation used by the catalog builder. A failed package identifies
+its source path. The check leaves the source folder unchanged and creates no
+publication folder, so it can run in a publisher's CI before deployment.
+
+The schema catches field names, types, required contributions and array bounds.
+The shared Rust parser also checks UTF-8 byte budgets, URL policy, unique plugin
+IDs and skill names, and numeric version bounds. JSON Schema string lengths
+count characters; they cannot replace the byte limits. Exact downloaded bytes,
+checksums and catalog/package agreement are checked during publication and
+installation. Contract tests validate the schema against its declared standard
+and exercise both validators against the examples and invalid packages. The schema uses
+[JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12/json-schema-validation).
+
+### Version and extension rules
+
+| Version | What it identifies | When to change it |
+| --- | --- | --- |
+| Package `version` | One immutable release of a plugin ID | Any change to the published package bytes, including descriptions and instructions |
+| `schema_version` | The fields and structure of a package or catalog | A new field, contribution shape, or incompatible format change |
+| `api_version` | What Sovra must understand to use a package | A new host capability or changed interpretation of existing contributions |
+
+Version 1 accepts the `skills` and `services` contributions described below.
+A new contribution needs its schema, core validation, runtime behavior and
+contract tests implemented together before a publisher emits it. Bump the
+relevant versions and preserve fixtures for supported older versions; do not
+extend version 1 by putting executable behavior in instruction text or adding
+unknown fields. A catalog can display an entry for a newer API, but the current
+host will leave its download unavailable. Publishers targeting older hosts
+should retain a compatible catalog URL while introducing a newer contract.
+
+### Package
+
+A package is one self-contained JSON document:
+
+```json
+{
+  "schema_version": 1,
+  "api_version": 1,
+  "id": "io.github.your-account.weekly-planning",
+  "version": "1.0.0",
+  "title": "Weekly planning",
+  "description": "Help choosing priorities and planning your week.",
+  "skills": [{
+    "name": "plan",
+    "title": "Plan a calmer week",
+    "description": "Turn your tasks into a manageable plan.",
+    "instructions": "Ask what needs doing this week. Suggest three priorities and leave room for rest."
+  }],
+  "services": [{
+    "name": "My planning service",
+    "address": "https://service.example/mcp"
+  }]
+}
+```
+
+| Field | Contract |
+| --- | --- |
+| `schema_version` | File format version, currently exactly `1` |
+| `api_version` | Host capability contract, currently exactly `1`; catalog entries for other APIs can be displayed but cannot be installed |
+| `id` | Stable reverse-domain identifier, at least three dot-separated lowercase name segments, at most 128 bytes; use a namespace you control |
+| `version` | Immutable `major.minor.patch`, each an unsigned 32-bit integer without leading zeroes; prerelease and range syntax are not accepted. That gap is on the [roadmap](roadmap.md) |
+| `title`, `description` | Plain descriptions, required, at most 120 and 1000 bytes respectively; must match the catalog |
+| `skills` | Up to 16 procedures; no aliases, actions, tool grants or filesystem resources |
+| Skill `name` | Unique within the package; lowercase letters/digits joined with single hyphens, at most 32 bytes |
+| Skill `instructions` | Nonempty text, at most 64 KiB, subject to the total package limit |
+| `services` | Up to eight named HTTPS MCP addresses, configured separately through Connections |
+
+At least one skill or service is required. Package size is at most 512 KiB.
+Names and descriptions also pass Sovra's existing skill validation. Instruction
+text remains lower-priority procedure guidance; it does not create capabilities
+or bypass a tool's existing approval and access rules.
+
+Skill command names are `plugin-<identity-hash>-<skill-name>`, where the hash is
+the first 16 lowercase hex characters of SHA-256 of the plugin ID. Human titles
+stay readable. The combined skill catalog checks every command for collisions,
+including built-ins and personal skills. Plugin-owned skills are managed through
+their package, not overwritten through the personal skill editor.
+
+### Catalog pages
+
+Each page has `schema_version: 1`, a `plugins` array, and optional `next` and
+`previous` absolute page addresses (or `null`). An entry contains `id`, `version`,
+`api_version`, `title`, `description`, `package_url`, and the lowercase hex
+`sha256` of the **exact downloaded package bytes**. Whitespace changes require a
+new checksum. Catalog pages contain no instruction bodies.
+
+Each page is bounded to 128 entries and 256 KiB; there is no fixed page count in
+the client. Only the current page is kept. Navigation retains the original
+catalog address as publisher identity. Multiple catalogs can be used in sequence;
+installed plugins remember their own originating catalog.
+
+Addresses must be HTTPS without embedded credentials, queries or fragments.
+HTTP loopback addresses are accepted for local development. Downloads reject
+redirects, have a 20-second total timeout, and enforce byte limits even when the
+server omits its content length. Publish direct JSON addresses.
+
+An update must retain the plugin ID and originating catalog URL. Downgrades and
+different bytes under an already-installed version are rejected. A checksum
+detects mismatched downloads; it is **not** a publisher signature. Reverse-domain
+IDs are names, not proof of domain ownership. Trust comes from the catalog the
+person chooses and its HTTPS delivery. Keep catalog URLs stable.
+
+## Build and host a catalog
+
+Put the latest package for each plugin into a source folder, then run:
+
+```sh
+cargo run -p sovra-skills --example publish_catalog -- \
+  https://YOUR-ACCOUNT.github.io/YOUR-REPOSITORY \
+  examples/plugins/packages /tmp/sovra-plugin-site
+```
+
+The output directory must be new. The builder uses the app's actual validation,
+rejects duplicate identities, sorts entries by title, writes immutable
+`packages/<sha256>.json` files, and generates linked pages of 48 entries. A build
+accepts up to 10,000 input files. It reads one package at a time rather than
+holding all instruction bodies in memory. Copy the generated output into the
+catalog repository's publishing folder, preserving the `packages/` directory.
+The example's placeholder addresses are replaced by the supplied base URL.
+
+Configure that repository's **Settings → Pages** to publish its chosen branch
+folder or a GitHub Actions artifact. GitHub supports branch publication from the
+root or `/docs`; Actions can publish the generated artifact directly. See
+[GitHub's publishing-source instructions](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
+The app needs the final `<base-url>/catalog.json` address, not the repository URL.
+No repository is created or published by the builder.
+
+Publish packages before the catalog that references them, and keep old package
+URLs available while clients may still have earlier catalog pages. Publish a new
+version for every package change. A catalog deployment should replace its pages
+together so page navigation does not mix releases.
+
+## Scaling and boundaries
+
+| Layer | What grows, and how it is bounded |
+| --- | --- |
+| Discovery | Paged metadata, no startup network crawl and no eager package downloads |
+| Installed inventory | Up to 4096 entries and an 8 MiB private JSON index; the UI renders 20 installed entries at a time |
+| Package storage | Separate immutable files named by checksum; updates replace the index atomically, not every installed package |
+| Activation | Only enabled package contents enter the skill catalog; Sovra's existing 256-skill limit includes built-in and personal skills, and activation fails clearly if that budget is exceeded |
+| Failure isolation | A damaged active package is reported and omitted at startup while installed controls remain available to turn it off |
+| Updates | Explicit, serialized, checksum-verified and identity-bound; there is no rollback UI |
+| Cache collection | After install, update or removal, Sovra deletes unreferenced regular `<sha256>.json` files. The index and unrelated files stay in place. Incomplete uninstall cleanup is reported and collection runs again on startup or skill refresh. |
+
+Core owns validation, identity rules, commands/events and the UI reducer.
+`sovra-skills` owns private storage and publisher filesystem IO behind the core
+`PluginStore` port. It reuses the existing bounded file helpers rather than
+adding another archive extractor. `sovra-runtime` owns bounded HTTP downloads and
+one serialized library worker; shutdown cancels its task. `sovra-app` supplies the
+plugin storage path once. The UI sends commands and renders events.
+
+Version 1 established that boundary; API version 2 adds sealed-box code from
+GitHub repositories on top of it. Code `sovra-wasm` runs behind the core
+`PluginCodeEngine` port, which `sovra-app` supplies; the runtime keeps the set of
+switched-on code plugins current and owns their network gate. Dependency
+solving, signed catalogs, code in catalog packages, global remote search and
+multi-catalog discovery need explicit contracts and tests before being
+supported. Follow the version and extension rules above when adding them.

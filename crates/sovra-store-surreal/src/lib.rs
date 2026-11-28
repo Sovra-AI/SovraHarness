@@ -10,6 +10,8 @@
 //! Fact writes and their provenance/replacement edges commit together. A failed
 //! correction must never leave a new belief beside an unchanged or missing source.
 
+mod artifact_search;
+mod decisions;
 mod facts;
 mod ingestion;
 mod lifecycle;
@@ -171,11 +173,13 @@ impl SurrealStore {
                     None
                 }
             }
-            Some(2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | schema::SCHEMA_VERSION) => Some(
-                self.embedding_index()
-                    .await?
-                    .ok_or_else(|| MemoryError::Backend("missing memory index metadata".into()))?,
-            ),
+            Some(2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | schema::SCHEMA_VERSION) => {
+                Some(
+                    self.embedding_index().await?.ok_or_else(|| {
+                        MemoryError::Backend("missing memory index metadata".into())
+                    })?,
+                )
+            }
             Some(other) => {
                 return Err(MemoryError::Backend(format!(
                     "unsupported memory schema {other}; open it with a compatible Sovra version"
@@ -217,12 +221,18 @@ impl SurrealStore {
         } else {
             ""
         };
+        let artifact_migration = if version.is_some_and(|v| v < 14) && has_table("artifact") {
+            "UPDATE artifact SET search_title=(encoding::json::decode(artifact_json)).title, searchable=string::concat((encoding::json::decode(artifact_json)).title,'\\n',(encoding::json::decode(artifact_json)).content) WHERE deleted_at IS NONE;"
+        } else {
+            ""
+        };
+        // Version 13 adds the decision table; existing records need no data rewrite.
         // Version 12 separates whole-source revocation from raw wording withdrawn by a fact edit.
         // Existing revocations remain conservative; missing raw_withdrawn_at means none.
         // Version 11 adds optional source/time fields inside serialized chat messages.
         // Serde defaults preserve legacy unknown provenance; no evidence is invented.
         let statements = format!(
-            "BEGIN TRANSACTION;\n{}\n{}\nUPSERT meta:embedding SET model = $model, dimension = $dimension;\nUPSERT meta:remembering SET enabled = enabled ?? true, generation = generation ?? 0, revision = revision ?? 0;\nUPSERT meta:memory_semantic SET generation = generation ?? 0, revision = revision ?? 0;\n{withdrawal_migration}\n{source_migration}\n{attribution_migration}\n{dependency_migration}\nUPSERT meta:memory_facts SET revision = revision ?? 0;\nUPSERT meta:schema SET version = $version;\nCOMMIT TRANSACTION;",
+            "BEGIN TRANSACTION;\n{}\n{}\nUPSERT meta:embedding SET model = $model, dimension = $dimension;\nUPSERT meta:remembering SET enabled = enabled ?? true, generation = generation ?? 0, revision = revision ?? 0;\nUPSERT meta:memory_semantic SET generation = generation ?? 0, revision = revision ?? 0;\n{withdrawal_migration}\n{source_migration}\n{attribution_migration}\n{dependency_migration}\n{artifact_migration}\nUPSERT meta:memory_facts SET revision = revision ?? 0;\nUPSERT meta:schema SET version = $version;\nCOMMIT TRANSACTION;",
             schema::STATIC_SCHEMA,
             schema::hnsw_index(self.config.embedding_dimension),
         );
@@ -419,7 +429,21 @@ impl MemoryStore for SurrealStore {
         query: sovra_core::MemorySearch,
         now: Timestamp,
     ) -> Result<Vec<sovra_core::MemorySourceEvidence>, MemoryError> {
-        self.evidence_sources(query, now).await
+        self.evidence_sources(
+            query,
+            now,
+            sovra_core::knowledge_analysis::Language::English,
+            true,
+        )
+        .await
+    }
+    async fn search_source_language(
+        &self,
+        query: sovra_core::MemorySearch,
+        now: Timestamp,
+        language: sovra_core::knowledge_analysis::Language,
+    ) -> Result<Vec<sovra_core::MemorySourceEvidence>, MemoryError> {
+        self.evidence_sources(query, now, language, false).await
     }
     async fn stop_memory_source(&self, id: &EpisodeId, at: Timestamp) -> Result<(), MemoryError> {
         self.revoke_evidence(id, at).await
@@ -782,6 +806,7 @@ impl MemoryStore for SurrealStore {
     async fn save_chat_thread(&self, thread: &ChatThread) -> Result<(), MemoryError> {
         let messages_json = serde_json::to_string(&thread.messages)
             .map_err(|e| MemoryError::Backend(format!("serialize chat messages: {e}")))?;
+        let room_json = sovra_core::teams::room_to_json(&thread.room);
         let record_id = RecordId::new("chat_thread", entity_key(&thread.id));
         let row = ChatThreadRow {
             session_id: thread.id.clone(),
@@ -797,6 +822,7 @@ impl MemoryStore for SurrealStore {
             last_message_preview: thread.last_message_preview.clone(),
             messages_json,
             deleted_at: thread.deleted_at.map(Timestamp::millis),
+            room_json,
         };
         self.query(
             "UPSERT $record CONTENT $data;",
@@ -810,7 +836,7 @@ impl MemoryStore for SurrealStore {
         let rows: Vec<ChatThreadRow> = self
             .query(
                 "SELECT session_id, title, kind, schedule_id, pinned, created_at, updated_at, \
-                 last_message_preview, messages_json, deleted_at FROM chat_thread \
+                 last_message_preview, messages_json, deleted_at, room_json FROM chat_thread \
                  WHERE deleted_at IS NONE ORDER BY updated_at DESC LIMIT $limit;",
                 ("limit", i64::try_from(limit).unwrap_or(i64::MAX)),
             )
@@ -864,6 +890,13 @@ impl MemoryStore for SurrealStore {
         Ok(())
     }
 
+    async fn search_artifact_contents(
+        &self,
+        query: &str,
+        language: sovra_core::knowledge_analysis::Language,
+    ) -> Result<Option<Vec<sovra_core::knowledge_analysis::Excerpt>>, MemoryError> {
+        self.artifact_excerpts(query, language).await.map(Some)
+    }
     async fn list_artifacts(&self) -> Result<Vec<Artifact>, MemoryError> {
         let rows: Vec<ArtifactRow> = self
             .query(
@@ -883,22 +916,47 @@ impl MemoryStore for SurrealStore {
             .collect()
     }
 
+    async fn list_decisions(
+        &self,
+        offset: usize,
+    ) -> Result<Vec<sovra_core::decisions::DecisionSummary>, MemoryError> {
+        self.decision_list(offset).await
+    }
+
+    async fn decision(
+        &self,
+        id: &str,
+    ) -> Result<Option<sovra_core::decisions::DecisionRecord>, MemoryError> {
+        self.decision_get(id).await
+    }
+
+    async fn save_decision(
+        &self,
+        record: &sovra_core::decisions::DecisionRecord,
+        expected_revision: u64,
+    ) -> Result<(), MemoryError> {
+        self.decision_save(record, expected_revision).await
+    }
+
     async fn save_artifact(&self, artifact: &Artifact) -> Result<(), MemoryError> {
         let artifact_json = serde_json::to_string(artifact)
             .map_err(|e| MemoryError::Backend(format!("serialize artifact: {e}")))?;
-        let row = ArtifactRow {
-            artifact_id: artifact.id.clone(),
-            updated_at: artifact.updated_at.millis(),
-            artifact_json,
-            deleted_at: None,
-        };
+        let mut data = surrealdb::types::Object::default();
+        data.insert("artifact_id", artifact.id.clone());
+        data.insert("updated_at", artifact.updated_at.millis());
+        data.insert("artifact_json", artifact_json);
+        data.insert(
+            "searchable",
+            format!("{}\n{}", artifact.title, artifact.content),
+        );
+        data.insert("search_title", artifact.title.clone());
         self.query(
             "UPSERT $record CONTENT $data;",
             (
                 "record",
                 RecordId::new("artifact", entity_key(&artifact.id)),
                 "data",
-                row,
+                data,
             ),
         )
         .await?;
@@ -907,7 +965,7 @@ impl MemoryStore for SurrealStore {
 
     async fn delete_artifact(&self, id: &str, at: Timestamp) -> Result<(), MemoryError> {
         self.query(
-            "UPDATE $record SET deleted_at = $at;",
+            "UPDATE $record SET deleted_at = $at, searchable=NONE, search_title=NONE;",
             (
                 "record",
                 RecordId::new("artifact", entity_key(id)),
@@ -1020,6 +1078,7 @@ struct ChatThreadRow {
     last_message_preview: String,
     messages_json: String,
     deleted_at: Option<i64>,
+    room_json: Option<String>,
 }
 
 impl ChatThreadRow {
@@ -1041,6 +1100,7 @@ impl ChatThreadRow {
             last_message_preview: self.last_message_preview,
             messages,
             deleted_at: self.deleted_at.map(Timestamp),
+            room: sovra_core::teams::room_from_json(self.room_json.as_deref()),
         })
     }
 }

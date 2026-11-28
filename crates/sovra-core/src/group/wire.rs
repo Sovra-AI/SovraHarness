@@ -33,12 +33,21 @@ use super::membership::MembershipOp;
 /// The application protocol name negotiated in the QUIC handshake. Versioned so
 /// computers on different releases can be told apart.
 pub const PEER_ALPN: &[u8] = b"sovra/group/1";
+/// The same messages with every frame deflated. Shared documents travel as hex
+/// inside JSON, twice their size; through a relay, which passes only tens of
+/// kilobytes a second, halving that is the difference between seconds and
+/// minutes. Computers offer both names and fall back to [`PEER_ALPN`] with a
+/// computer that only knows the first.
+pub const PEER_ALPN_DEFLATE: &[u8] = b"sovra/group/2";
 /// Largest single message either way; a group's whole history fits comfortably.
 pub const MAX_PEER_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
 
 /// Most shared-knowledge bytes one message carries. Shared artifacts make a history
 /// larger than one message; whatever does not fit follows on the next sync round.
-pub const MAX_REPLY_KNOWLEDGE_BYTES: usize = 6 * 1024 * 1024;
+/// Kept small so that on a slow relayed connection each round lands, is saved
+/// and never has to be sent again, instead of one huge message that is lost
+/// whole if the connection drops near its end.
+pub const MAX_REPLY_KNOWLEDGE_BYTES: usize = 1024 * 1024;
 
 /// Keeps operations, in order, until `budget` bytes of JSON are used. The first one
 /// is always kept so every round makes progress. Returns whether any were left out.
@@ -118,8 +127,10 @@ pub enum PeerRequest {
         group: GroupId,
         have: std::collections::BTreeMap<DeviceId, u64>,
     },
-    /// Fetch a short training interval or return its result. Sharing and helping
-    /// require separate explicit consent; group membership alone starts no work.
+    /// Training between group computers: work packets for a shared run, finding
+    /// such a run, and fetching finished models. Membership alone starts no work
+    /// and shares no text: a run is served only after its owner explicitly started
+    /// it with the group, and a computer helps only with its owner's permission.
     Training {
         group: GroupId,
         work: crate::training::TrainingPeerRequest,
@@ -187,7 +198,9 @@ pub enum Refusal {
     NotAnswering,
     /// This computer is not helping with work now (off, no AI, or busy).
     NotHelping,
-    /// This computer's owner has not turned on helping the group train.
+    /// Sent by computers on the first training release when their training switch
+    /// was off. Newer computers answer a training request they cannot serve with
+    /// `TrainingPeerResponse::Unavailable` instead, and still understand this.
     NotTraining,
 }
 
@@ -245,6 +258,68 @@ pub struct PeerAddress {
     pub addrs: Vec<String>,
 }
 
+/// How far this computer's group connection reaches right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Reachability {
+    /// Still finding its way onto the internet after starting.
+    #[default]
+    Connecting,
+    /// Computers in the group can find this one from anywhere on the internet.
+    Anywhere,
+    /// Started for the same network only: no relays and no lookups.
+    SameNetworkOnly,
+    /// Meant to reach the internet, but it cannot right now.
+    Offline,
+}
+
+impl Reachability {
+    /// A short heading for the Groups page.
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Connecting => "Getting connected…",
+            Self::Anywhere => "Works anywhere with internet",
+            Self::SameNetworkOnly => "Same network only",
+            Self::Offline => "No internet right now",
+        }
+    }
+
+    /// One plain sentence: what this means for the person.
+    pub const fn detail(self) -> &'static str {
+        match self {
+            Self::Connecting => {
+                "Sovra is finding its way onto the internet. This takes a few seconds."
+            }
+            Self::Anywhere => {
+                "People in your group can be at home, at work or in another country. Their computers find this one over the internet."
+            }
+            Self::SameNetworkOnly => {
+                "This computer was started in same-network mode, so it only reaches computers on the same Wi-Fi or office network."
+            }
+            Self::Offline => {
+                "Sovra keeps trying on its own. Anything you share is saved here and sent as soon as the internet is back."
+            }
+        }
+    }
+}
+
+/// How messages travel between this computer and another one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    /// Straight between the two computers.
+    Direct,
+    /// Passed along, still locked, by a relay because no straight way was found.
+    Relayed,
+}
+
+impl Route {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Direct => "direct connection",
+            Self::Relayed => "connected through a relay (still private, a little slower)",
+        }
+    }
+}
+
 /// Why a request could not be delivered.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TransportError {
@@ -299,6 +374,18 @@ pub trait GroupTransport: Send + Sync {
     async fn nearby_pairing(&self, hint: u8, listen_ms: u64) -> Vec<PeerAddress>;
     /// How others can reach this computer right now (for join links).
     fn address(&self) -> PeerAddress;
+    /// How far this computer reaches right now. Transports with nothing to wait
+    /// for (tests) are always reachable.
+    fn reachability(&self) -> Reachability {
+        Reachability::Anywhere
+    }
+    /// Waits, for at most `wait_ms`, until [`Self::address`] is one a computer
+    /// far away can use, so a link made straight after starting still works.
+    async fn wait_until_reachable(&self, _wait_ms: u64) {}
+    /// How messages to `device` travel right now, when a connection to it is open.
+    fn route_to(&self, _device: &DeviceId) -> Option<Route> {
+        None
+    }
     /// Accepts connections and hands each request to `handler`, until [`Self::close`].
     /// Each connection runs on `spawn`.
     async fn serve(&self, handler: Arc<dyn PeerHandler>, spawn: Spawn);
@@ -322,16 +409,35 @@ pub struct GroupRecord {
     pub knowledge: Vec<KnowledgeOp>,
     /// Last known way to reach each computer, learned from links and sync.
     pub addresses: Vec<PeerAddress>,
+    /// When the Groups page last showed this group, so a computer in several
+    /// groups opens on the one its person looked at last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown_at: Option<crate::Timestamp>,
+    /// Invites this computer made that have not expired, so a link sent to
+    /// someone far away still works after this computer restarts. The file is
+    /// owner-only; a cancelled or expired invite is removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invites: Vec<super::pairing::SavedInvite>,
     /// Whether this computer answers and asks the group's memories (both off at first).
     #[serde(default)]
     pub federated: super::federated::FederatedSettings,
     /// Whether this computer helps with, and hands off, chat work (both off at first).
     #[serde(default)]
     pub work: super::work::WorkSettings,
-    /// Whether a group computer may take one short training step on a run started
-    /// here. Off until the owner turns it on. Answering and chat help do not imply it.
+    /// Left over from the first training release, where it meant "serve the run I
+    /// started" and was cleared on every launch. Nothing reads it now: serving a
+    /// run needs an explicit start with the group in this app session, which is
+    /// never saved. Kept so older records still load; see `help_train`.
     #[serde(default)]
     pub training_help: bool,
+    /// "Help the group train": whether this computer may, on its own, help a run
+    /// that someone in the group started with the group. Off until the owner turns
+    /// it on, and it stays as set across restarts. It only ever lends processor
+    /// time: this computer's own text and files are never sent. Answering and
+    /// chat help do not imply it. A separate field from `training_help` so a
+    /// value saved by the first release is never read as this permission.
+    #[serde(default)]
+    pub help_train: bool,
     /// This computer's signed audit history (`crate::swarm::audit`). Re-checked
     /// entry by entry on every start; never trusted as saved.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -358,4 +464,19 @@ pub enum GroupStoreError {
 pub trait GroupStore: Send + Sync {
     async fn load(&self) -> Result<GroupRecord, GroupStoreError>;
     async fn save(&self, record: &GroupRecord) -> Result<(), GroupStoreError>;
+    /// Forgets the record for good, when this computer has left its group and
+    /// the place is not needed again. Stores that cannot remove keep an empty one.
+    async fn remove(&self) -> Result<(), GroupStoreError> {
+        self.save(&GroupRecord::default()).await
+    }
+}
+
+/// Where the records of further groups live: a computer can be in several
+/// groups, each with its own [`GroupStore`]. Implemented by an adapter.
+#[async_trait::async_trait]
+pub trait GroupStores: Send + Sync {
+    /// The stores saved earlier, besides the first one the runtime was given.
+    async fn existing(&self) -> Vec<Arc<dyn GroupStore>>;
+    /// A new, empty place for one more group; `None` when none can be made.
+    fn fresh(&self) -> Option<Arc<dyn GroupStore>>;
 }

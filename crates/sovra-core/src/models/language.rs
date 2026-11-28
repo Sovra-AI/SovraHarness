@@ -150,6 +150,8 @@ pub enum ChromeKey {
     LoginPassword,
     LoginSignIn,
     LoginCreateStart,
+    LoginCreateAnother,
+    LoginUseExisting,
     LoginSigningIn,
     LoginCreating,
     LoginGoogle,
@@ -236,10 +238,14 @@ pub enum ChromeKey {
     NavGroupsTooltip,
     LoginName,
     LoginNamePlaceholder,
+    NavPlugins,
+    NavPluginsTooltip,
+    LoginContinueGuest,
+    LoginGuestHint,
 }
 
 impl ChromeKey {
-    pub const ALL: [Self; 94] = [
+    pub const ALL: [Self; 100] = [
         Self::LoginWelcomeTitle,
         Self::LoginWelcomeSubtitle,
         Self::LoginCreateTitle,
@@ -248,6 +254,8 @@ impl ChromeKey {
         Self::LoginPassword,
         Self::LoginSignIn,
         Self::LoginCreateStart,
+        Self::LoginCreateAnother,
+        Self::LoginUseExisting,
         Self::LoginSigningIn,
         Self::LoginCreating,
         Self::LoginGoogle,
@@ -334,6 +342,10 @@ impl ChromeKey {
         Self::NavTrainingTooltip,
         Self::NavCode,
         Self::NavCodeTooltip,
+        Self::NavPlugins,
+        Self::NavPluginsTooltip,
+        Self::LoginContinueGuest,
+        Self::LoginGuestHint,
     ];
 }
 
@@ -998,6 +1010,8 @@ fn arabic(key: ChromeKey) -> &'static str {
         ChromeKey::LoginPassword => "كلمة المرور",
         ChromeKey::LoginSignIn => "تسجيل الدخول إلى Sovra",
         ChromeKey::LoginCreateStart => "إنشاء الحساب والبدء",
+        ChromeKey::LoginCreateAnother => "إنشاء حساب آخر",
+        ChromeKey::LoginUseExisting => "استخدام حساب موجود",
         ChromeKey::LoginSigningIn => "جارٍ تسجيل الدخول…",
         ChromeKey::LoginCreating => "جارٍ إنشاء حسابك…",
         ChromeKey::LoginGoogle => "المتابعة باستخدام Google",
@@ -1026,7 +1040,7 @@ fn arabic(key: ChromeKey) -> &'static str {
         ChromeKey::NavArtifactsTooltip => "المستندات والرمز والجداول والملاحظات المحفوظة",
         ChromeKey::NavSchedulesTooltip => "المهام والإيجازات المحفوظة لتشغيلها في أي وقت",
         ChromeKey::NavModelsTooltip => "اربط واختر نموذج الذكاء الاصطناعي",
-        ChromeKey::NavMyAisTooltip => "اختر كيف يختار Sovra أفضل ذكاء لكل مهمة",
+        ChromeKey::NavMyAisTooltip => "اعرض الذكاء الاصطناعي الذي يجيب عن رسائلك أو غيّره",
         ChromeKey::NavKnowledgeTooltip => "شاهد كيف يتذكّر Sovra الحقائق ويقرأ ملفاتك",
         ChromeKey::NavSkillsTooltip => "اختصارات وسير عمل جاهزة",
         ChromeKey::NavSettingsTooltip => "المظهر وحجم النص وكيف يكلّمك Sovra",
@@ -1087,11 +1101,15 @@ fn arabic(key: ChromeKey) -> &'static str {
         ChromeKey::NavCode => "البرمجة",
         ChromeKey::NavCodeTooltip => "العمل على ملفات مشروع على هذا الكمبيوتر",
         ChromeKey::NavTraining => "التدريب",
-        ChromeKey::NavTrainingTooltip => "درّب نموذجاً صغيراً على هذا الكمبيوتر",
+        ChromeKey::NavTrainingTooltip => "علّم نموذج ذكاء اصطناعي خاصاً بك، مع مجموعتك",
+        ChromeKey::NavPlugins => "الإضافات",
+        ChromeKey::NavPluginsTooltip => "أضف مهارات واتصالات من GitHub أو من فهرس تثق به",
         ChromeKey::NavGroups => "المجموعات",
         ChromeKey::NavGroupsTooltip => "شارك مع عائلتك أو فريقك",
         ChromeKey::LoginName => "اسمك",
         ChromeKey::LoginNamePlaceholder => "اكتب اسمك",
+        ChromeKey::LoginContinueGuest => "المتابعة كضيف",
+        ChromeKey::LoginGuestHint => "تجوّل دون حساب. سجّل الدخول لاحقاً إذا أردت اسمك على ما تحفظه.",
     }
 }
 
@@ -1107,6 +1125,8 @@ fn english(key: ChromeKey) -> &'static str {
         ChromeKey::LoginPassword => "Password",
         ChromeKey::LoginSignIn => "Sign in to Sovra",
         ChromeKey::LoginCreateStart => "Create account & start",
+        ChromeKey::LoginCreateAnother => "Create another account",
+        ChromeKey::LoginUseExisting => "Use an existing account",
         ChromeKey::LoginSigningIn => "Signing in…",
         ChromeKey::LoginCreating => "Creating your account…",
         ChromeKey::LoginGoogle => "Continue with Google",
@@ -1127,7 +1147,7 @@ fn english(key: ChromeKey) -> &'static str {
         ChromeKey::NavArtifacts => "Artifacts",
         ChromeKey::NavSchedules => "Schedules",
         ChromeKey::NavModels => "Models",
-        ChromeKey::NavMyAis => "My AI's",
+        ChromeKey::NavMyAis => "My AIs",
         ChromeKey::NavKnowledge => "Knowledge",
         ChromeKey::NavSkills => "Skills",
         ChromeKey::NavSettings | ChromeKey::SettingsTitle => "Settings",
@@ -1137,7 +1157,7 @@ fn english(key: ChromeKey) -> &'static str {
         ChromeKey::NavArtifactsTooltip => "Saved documents, code, tables & notes",
         ChromeKey::NavSchedulesTooltip => "Saved tasks & briefings to run anytime",
         ChromeKey::NavModelsTooltip => "Connect & choose which AI model to use",
-        ChromeKey::NavMyAisTooltip => "Choose how Sovra picks the best AI for each task",
+        ChromeKey::NavMyAisTooltip => "See or change the AI that answers your messages",
         ChromeKey::NavKnowledgeTooltip => "See how Sovra remembers facts & reads your files",
         ChromeKey::NavSkillsTooltip => "Reusable /slash shortcuts & workflows",
         ChromeKey::NavSettingsTooltip => "Appearance, text size, and how Sovra talks to you",
@@ -1200,11 +1220,19 @@ fn english(key: ChromeKey) -> &'static str {
         ChromeKey::NavCode => "Code",
         ChromeKey::NavCodeTooltip => "Work on a project on this computer",
         ChromeKey::NavTraining => "Training",
-        ChromeKey::NavTrainingTooltip => "Train a small model on this computer",
+        ChromeKey::NavTrainingTooltip => "Teach your own AI model, with your group",
+        ChromeKey::NavPlugins => "Plugins",
+        ChromeKey::NavPluginsTooltip => {
+            "Add skills and connections from GitHub or a catalog you trust"
+        }
         ChromeKey::NavGroups => "Groups",
         ChromeKey::NavGroupsTooltip => "Share with your family or team",
         ChromeKey::LoginName => "Your name",
         ChromeKey::LoginNamePlaceholder => "What should we call you?",
+        ChromeKey::LoginContinueGuest => "Continue as guest",
+        ChromeKey::LoginGuestHint => {
+            "Look around without an account. Sign in later if you want your name on what you save."
+        }
     }
 }
 
@@ -1254,6 +1282,17 @@ mod tests {
         assert!(
             has_arabic_script(password),
             "Arabic login password placeholder: {password}"
+        );
+        assert_eq!(
+            chrome(&UiLanguage::english(), ChromeKey::LoginContinueGuest),
+            "Continue as guest"
+        );
+        let guest = chrome(&arabic, ChromeKey::LoginContinueGuest);
+        assert!(has_arabic_script(guest), "Arabic guest button: {guest}");
+        let guest_hint = chrome(&arabic, ChromeKey::LoginGuestHint);
+        assert!(
+            has_arabic_script(guest_hint),
+            "Arabic guest hint: {guest_hint}"
         );
         assert_eq!(
             chrome(&UiLanguage::english(), ChromeKey::SettingsTitle),

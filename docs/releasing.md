@@ -1,12 +1,10 @@
 # Building and releasing installers
 
-Sovra uses the Velopack 1.2.161 packaging CLI for native installers and update
-feeds. The Rust SDK is pinned to published prerelease **1.3.39-g8d2844f**, whose
-archive dependency includes security fixes absent from SDK 1.2.161. The CLI
-version below is separate from that SDK pin. Before publishing installers,
-verify the SDK/CLI combination on each release platform. The app handles
-Velopack install hooks at startup, but does not yet check for or apply updates
-through an in-app update flow.
+Sovra uses the Velopack 1.2.161 CLI for native installers and update feeds. The
+Rust startup library is pinned separately to 1.3.39-g8d2844f because the stable
+1.2 library requires vulnerable ZIP dependencies. Its install-hook implementation
+is unchanged. The app handles install hooks at startup, but does not check for
+or apply updates through an in-app update flow.
 
 ## Build a local installer
 
@@ -33,7 +31,7 @@ explicitly uses the checkout's `target/`, even if `CARGO_TARGET_DIR` is set.
 | Linux | `.AppImage` | ARM64, x86-64 |
 
 These mappings are not proof that every architecture has been release-tested.
-A push to `main`, and a matching `vX.Y.Z` tag, packages macOS `sovra` on
+A version bump on `main`, or a matching `vX.Y.Z` tag, packages macOS `sovra` on
 `macos-15`, Windows `sovra.exe` on `windows-latest`, and Linux `sovra` on
 `ubuntu-24.04`, with `cargo build --release --locked --package sovra-app`.
 That workflow does not provide the full local architecture matrix. Build each
@@ -44,7 +42,9 @@ installer on its target OS.
 1. Update the workspace version in `Cargo.toml` and keep `Cargo.lock` consistent.
 2. Move the relevant **Unreleased** entries in `CHANGELOG.md` under the release
    version and date; update user guides for changed behavior.
-3. Run `cargo xtask ci`. Resolve failures before releasing.
+3. Run `cargo xtask ci`. Resolve failures before releasing. To recheck an
+   existing release with the current CI runners, use `gh workflow run ci.yml
+   --ref main -f revision=vX.Y.Z`.
 4. Build and install-test the packages on their target systems. Verify normal
    startup, credential storage and Development mode starting off.
 5. Verify signing configuration and the resulting signatures before distribution.
@@ -52,7 +52,8 @@ installer on its target OS.
    The workflow reads the package version from `Cargo.toml` (never the branch
    name `main`), keeps that version and the changelog heading together, builds
    the three release executables, and publishes that version on the existing
-   GitHub Release and Velopack feed. A matching `vX.Y.Z` tag runs the same
+   GitHub Release and Velopack feed. The tag is tied to the commit that built
+   the packages. Later commits with the same version skip packaging. A matching `vX.Y.Z` tag runs the same
    [release.yml](../.github/workflows/release.yml) when the tag equals `v` plus
    that package version. A release that already has the macOS, Windows, and
    Linux executables is not published again. A release that exists but is
@@ -62,9 +63,11 @@ installer on its target OS.
 
 The workflow builds with the lockfile (`cargo build --release --locked --package sovra-app`)
 on `macos-15` (`sovra`), `windows-latest` (`sovra.exe`), and `ubuntu-24.04`
-(`sovra`), packages each platform, then publishes all three channels to one
-GitHub Release with Velopack update feeds. Signing still skips when its secrets
-are absent. In-app update checking is not implemented. It does not run the
+(`sovra`), packages each platform, then uploads the three channels into a draft. Once every executable, installer,
+feed, and full update package is attached, it publishes the GitHub Release.
+The website uses that public release directly. Signing still skips when its secrets
+are absent. In-app update checking is not implemented. See the
+[roadmap](roadmap.md). It does not run the
 entire CI suite itself, so release from a reviewed revision with green CI.
 
 ## Signing

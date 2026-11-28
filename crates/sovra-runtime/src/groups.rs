@@ -22,13 +22,13 @@ use sovra_core::group::{
     federated_items, fold_space, lanes_of, log_ask, sealed_aad, spaces_of,
 };
 use sovra_core::group::{
-    DeviceId, GroupCommand, GroupEvent, GroupId, GroupProblem, GroupRecord, GroupState, GroupStore,
-    GroupTransport, Invite, InviteBook, InviteKind, JoinLink, KnowledgeBody, KnowledgeOp,
-    KnowledgeRejection, KnowledgeView, LinkError, MAX_REPLY_KNOWLEDGE_BYTES, MembershipBody,
-    MembershipOp, PairingFailure, PairingStep, PeerAddress, PeerHandler, PeerRequest, PeerResponse,
-    PersonId, RedeemError, Refusal, Rejection, SharedArtifact, SharedDetail, SignatureVerifier,
-    Spawn, UnsignedOp, admits_request, check_artifact, check_share, fold, invite_proof,
-    join_transcript, within_budget,
+    DeviceId, GroupCommand, GroupEvent, GroupId, GroupNetwork, GroupProblem, GroupRecord,
+    GroupState, GroupStore, GroupTransport, Invite, InviteBook, InviteId, InviteKind, JoinLink,
+    JoinWaiting, KnowledgeBody, KnowledgeOp, KnowledgeRejection, KnowledgeView, LinkError,
+    MAX_REPLY_KNOWLEDGE_BYTES, MembershipBody, MembershipOp, PairingFailure, PairingStep,
+    PeerAddress, PeerHandler, PeerRequest, PeerResponse, PersonId, RedeemError, Refusal, Rejection,
+    SharedArtifact, SharedDetail, SignatureVerifier, Spawn, UnsignedOp, admits_request,
+    check_artifact, check_share, fold, invite_proof, join_transcript, within_budget,
 };
 use sovra_core::group::{
     SHORT_CODE_LIFETIME_MS, ShortCodeWindow, code_hint, code_transcript, format_code,
@@ -42,7 +42,7 @@ use sovra_core::{Event, Timestamp};
 use tokio::sync::{Mutex, RwLock};
 
 mod training;
-pub(crate) use training::GroupTraining;
+pub(crate) use training::{BULKY, GroupTraining, PeerReply, QUICK};
 
 /// Builds the transport once the runtime's reactor is running (iroh needs it).
 pub type TransportFuture =
@@ -62,6 +62,9 @@ pub struct GroupServices {
     /// A fixed AI to answer group members' work with (an always-on helper box, or a
     /// test). `None` answers with whichever AI this computer has selected.
     pub helper_model: Option<Arc<dyn sovra_core::group::WorkModel>>,
+    /// Where further groups are kept, so this computer can be in several.
+    /// `None` keeps it to the one group in `store`.
+    pub more: Option<Arc<dyn sovra_core::group::GroupStores>>,
 }
 
 impl std::fmt::Debug for GroupServices {
@@ -74,9 +77,35 @@ impl std::fmt::Debug for GroupServices {
 const SYNC_EVERY: Duration = Duration::from_secs(20);
 /// A request to another computer gives up after this long.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// Catching up may carry a megabyte of shared documents through a relay that
+/// passes only tens of kilobytes a second. Giving up early would start the same
+/// message again from nothing, for ever; a computer that has really gone is
+/// noticed by the connection itself within seconds, long before this.
+const SYNC_TIMEOUT: Duration = Duration::from_mins(5);
+/// How long making a link waits for this computer to be reachable from far away,
+/// so a link made straight after starting carries more than same-network addresses.
+const REACHABLE_WAIT_MS: u64 = 3_000;
+/// How long the first catch-up after starting waits for the internet.
+const STARTUP_REACH_WAIT_MS: u64 = 5_000;
+/// How often this computer looks at whether it can still be reached.
+const REACH_WATCH_EVERY: Duration = Duration::from_secs(3);
+/// Joining by link says "still trying" once an answer has taken this long. A
+/// computer that is switched off is only given up on after about half a minute,
+/// which is too long to leave someone looking at "Connecting…".
+const JOIN_PATIENCE: Duration = Duration::from_secs(5);
+/// How often a waiting join looks at whether it was stopped.
+const JOIN_STOP_POLL: Duration = Duration::from_millis(250);
+/// Joining by link keeps trying while the inviting computer does not answer:
+/// these waits between tries, then the last one again and again.
+const JOIN_RETRY_WAITS: [Duration; 4] = [
+    Duration::from_secs(3),
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(20),
+];
 /// Most catch-up rounds with one computer per sync; each round carries up to
 /// `MAX_REPLY_KNOWLEDGE_BYTES`, so this bounds one sync at a few hundred megabytes.
-const MAX_SYNC_ROUNDS: usize = 32;
+const MAX_SYNC_ROUNDS: usize = 192;
 
 /// What the Groups screens show of the shared lane.
 struct SharedNow {
@@ -102,13 +131,23 @@ pub(crate) type LocalModel = Arc<
 /// group's computers (federated recall) and to answer them from this computer's memory.
 #[derive(Clone, Default)]
 pub(crate) struct GroupKnowledge(
-    /// One view per space this computer's person is in; the whole group first.
-    Arc<RwLock<Vec<KnowledgeView>>>,
+    /// For each group this computer is in (by its place in the host): one view
+    /// per space its person is in, the whole group first. Helpers read them all.
+    Arc<RwLock<std::collections::BTreeMap<u64, VisibleGroup>>>,
     Arc<std::sync::RwLock<Option<LocalMemory>>>,
     Arc<std::sync::RwLock<Option<std::sync::Weak<Groups>>>>,
     Arc<std::sync::RwLock<Option<LocalModel>>>,
     Arc<std::sync::RwLock<Option<crate::training::PeerInbox>>>,
 );
+
+struct VisibleGroup {
+    name: String,
+    id: String,
+    views: Vec<KnowledgeView>,
+    members: std::collections::BTreeMap<PersonId, String>,
+}
+
+mod knowledge_map;
 
 impl GroupKnowledge {
     fn local_reader(&self) -> Option<Arc<dyn sovra_core::MemoryReader>> {
@@ -146,7 +185,8 @@ impl GroupKnowledge {
         let (details, artifacts) = {
             let views = self.0.read().await;
             let mut hits: Vec<SharedHit> = views
-                .iter()
+                .values()
+                .flat_map(|g| &g.views)
                 .flat_map(|view| view.search(question, sovra_core::MAX_GROUP_EVIDENCE_ITEMS))
                 .collect();
             hits.sort_by(|a, b| b.score.total_cmp(&a.score));
@@ -155,7 +195,8 @@ impl GroupKnowledge {
                     .map(|hit| evidence(&hit.detail))
                     .collect::<Vec<_>>(),
                 views
-                    .iter()
+                    .values()
+                    .flat_map(|g| &g.views)
                     .flat_map(|view| view.search_artifacts(question, ARTIFACT_EVIDENCE_ITEMS))
                     .take(ARTIFACT_EVIDENCE_ITEMS)
                     .map(artifact_evidence)
@@ -295,6 +336,413 @@ fn spawner(
     })
 }
 
+/// Every group this computer is in. Each has its own worker ([`Groups`]) with its
+/// own saved record, people, keys and history; they share one network identity.
+/// The host starts them, hands each incoming request to the group it is about,
+/// and decides which group the Groups page is showing.
+struct Host {
+    shared: Shared,
+    /// Where further groups are kept; `None` keeps this computer to one group.
+    stores: Option<Arc<dyn sovra_core::group::GroupStores>>,
+    next_slot: std::sync::atomic::AtomicU64,
+    state: Mutex<HostState>,
+}
+
+struct HostState {
+    groups: Vec<Arc<Groups>>,
+    /// The place ([`Groups::slot`]) of the group on screen.
+    shown: u64,
+    /// The place kept empty on purpose while its person starts or joins one more
+    /// group. Any other place without a group is given up.
+    setup: Option<u64>,
+}
+
+impl HostState {
+    fn at(&self, slot: u64) -> Option<Arc<Groups>> {
+        self.groups
+            .iter()
+            .find(|groups| groups.slot == slot)
+            .cloned()
+    }
+}
+
+impl Host {
+    /// Starts a worker for every saved group and shows the first.
+    async fn open(self: &Arc<Self>, first: Arc<dyn GroupStore>) {
+        let mut stores = vec![first];
+        if let Some(more) = &self.stores {
+            stores.extend(more.existing().await);
+        }
+        let mut state = self.state.lock().await;
+        for store in stores {
+            let groups = self.add(&mut state, store).await;
+            if state.groups.len() == 1 {
+                state.shown = groups.slot;
+            }
+        }
+        // Show the group its person looked at last, if this computer is in any.
+        let mut shown = state.shown;
+        let mut latest = None;
+        for groups in &state.groups {
+            let inner = groups.inner.lock().await;
+            if inner.record.group.is_some() && latest.is_none_or(|at| inner.record.shown_at > at) {
+                latest = Some(inner.record.shown_at);
+                shown = groups.slot;
+            }
+        }
+        self.show(&mut state, shown).await;
+        drop(state);
+        self.tidy().await;
+    }
+
+    /// Starts the worker for one saved (or empty) record and its upkeep.
+    async fn add(
+        self: &Arc<Self>,
+        state: &mut HostState,
+        store: Arc<dyn GroupStore>,
+    ) -> Arc<Groups> {
+        let slot = self
+            .next_slot
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let groups = Arc::new(Groups::open(self.shared.clone(), store, slot).await);
+        state.groups.push(groups.clone());
+        let syncing = groups.clone();
+        (self.shared.spawn)(Box::pin(async move {
+            // Straight after starting, this computer is not on the internet
+            // yet; a first catch-up before then would miss everyone far away
+            // and wait a whole round to try again.
+            syncing
+                .transport
+                .wait_until_reachable(STARTUP_REACH_WAIT_MS)
+                .await;
+            while !syncing.retired.load(std::sync::atomic::Ordering::SeqCst) {
+                syncing.sync_all().await;
+                tokio::time::sleep(SYNC_EVERY).await;
+            }
+        }));
+        let watching = groups.clone();
+        (self.shared.spawn)(Box::pin(async move {
+            // Losing or regaining the internet shows on the screen within
+            // seconds, and coming back online catches up at once instead of
+            // at the next round.
+            let mut last = watching.transport.reachability();
+            while !watching.retired.load(std::sync::atomic::Ordering::SeqCst) {
+                tokio::time::sleep(REACH_WATCH_EVERY).await;
+                let reach = watching.transport.reachability();
+                if reach == last {
+                    continue;
+                }
+                last = reach;
+                if reach == sovra_core::group::Reachability::Anywhere {
+                    watching.sync_all().await;
+                } else {
+                    watching.publish_network(false).await;
+                }
+            }
+        }));
+        groups
+    }
+
+    /// Puts the group in place `slot` on the screen and says everything about it.
+    async fn show(&self, state: &mut HostState, slot: u64) {
+        state.shown = slot;
+        for groups in &state.groups {
+            groups
+                .shown
+                .store(groups.slot == slot, std::sync::atomic::Ordering::SeqCst);
+        }
+        // Helpers, training and handed-off work use the group on screen, or the
+        // first one while its person is busy starting another.
+        let mut used = state.at(slot);
+        if let Some(shown) = &used
+            && shown.group().await.is_none()
+        {
+            for groups in &state.groups {
+                if groups.group().await.is_some() {
+                    used = Some(groups.clone());
+                    break;
+                }
+            }
+        }
+        *self
+            .shared
+            .knowledge
+            .2
+            .write()
+            .expect("groups handle lock is never poisoned") = used.as_ref().map(Arc::downgrade);
+        self.memberships(state).await;
+        if let Some(groups) = state.at(slot) {
+            // Remembered across restarts: the app opens on this group again.
+            {
+                let mut inner = groups.inner.lock().await;
+                if inner.record.group.is_some() {
+                    inner.record.shown_at = Some(now());
+                    groups.persist(&inner).await;
+                }
+            }
+            groups.publish_loaded().await;
+            groups.publish_presence().await;
+        }
+    }
+
+    /// Tells the screen which groups this computer is in.
+    async fn memberships(&self, state: &HostState) {
+        let me = self.shared.transport.this_device();
+        let mut list = Vec::new();
+        for groups in &state.groups {
+            let inner = groups.inner.lock().await;
+            let Some(roster) = &inner.roster else {
+                continue;
+            };
+            // Whatever is here while the group is on screen has been seen. A
+            // group not shown since the app started counts from what it had.
+            let now_holds = {
+                let shared = Groups::shared(&inner);
+                shared.details.len() + shared.artifacts.len()
+            };
+            let seen = &groups.seen;
+            let order = std::sync::atomic::Ordering::SeqCst;
+            if groups.slot == state.shown || seen.load(order) == usize::MAX {
+                seen.store(now_holds, order);
+            }
+            let new = now_holds.saturating_sub(seen.load(order));
+            list.push(sovra_core::group::GroupSummary {
+                new,
+                group: roster.group,
+                name: roster.name.clone(),
+                people: roster.people.len(),
+                you: roster
+                    .owner_of(&me)
+                    .map(|member| member.name.clone())
+                    .unwrap_or_default(),
+                shown: groups.slot == state.shown,
+            });
+        }
+        let _ = self
+            .shared
+            .events
+            .send(Event::Group(Box::new(GroupEvent::Memberships(list))))
+            .await;
+    }
+
+    /// Gives up places that no longer hold a group (this computer left it or was
+    /// removed), keeps the screen on a group that exists, and refreshes the list.
+    async fn tidy(&self) {
+        let mut state = self.state.lock().await;
+        let mut held = Vec::new();
+        for groups in &state.groups {
+            held.push((groups.slot, groups.group().await.is_some()));
+        }
+        let holds = |slot: u64| held.iter().any(|(at, group)| *at == slot && *group);
+        // The place set aside for one more group has its group now.
+        if state.setup.is_some_and(holds) {
+            state.setup = None;
+        }
+        let first_group = held.iter().find(|(_, group)| *group).map(|(slot, _)| *slot);
+        // An empty place on screen with no group anywhere is where the first
+        // group gets started; with groups elsewhere, show one of those.
+        if !holds(state.shown) && state.setup != Some(state.shown) {
+            match first_group {
+                Some(slot) => self.show(&mut state, slot).await,
+                None => state.setup = Some(state.shown),
+            }
+        }
+        let keep = (state.shown, state.setup);
+        let gone: Vec<Arc<Groups>> = state
+            .groups
+            .iter()
+            .filter(|groups| {
+                !holds(groups.slot) && groups.slot != keep.0 && Some(groups.slot) != keep.1
+            })
+            .cloned()
+            .collect();
+        for groups in gone {
+            groups
+                .retired
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            self.shared.knowledge.0.write().await.remove(&groups.slot);
+            if let Err(error) = groups.store.remove().await {
+                tracing::warn!(%error, "a left group's record could not be removed");
+            }
+            state.groups.retain(|kept| kept.slot != groups.slot);
+        }
+        self.memberships(&state).await;
+    }
+
+    /// The empty place for starting or joining one more group, made if needed.
+    async fn setup_place(self: &Arc<Self>, state: &mut HostState) -> Option<u64> {
+        for groups in &state.groups {
+            if groups.group().await.is_none() {
+                state.setup = Some(groups.slot);
+                return Some(groups.slot);
+            }
+        }
+        let store = self.stores.as_ref()?.fresh()?;
+        let groups = self.add(state, store).await;
+        state.setup = Some(groups.slot);
+        Some(groups.slot)
+    }
+
+    async fn say(&self, problem: GroupProblem) {
+        let _ = self
+            .shared
+            .events
+            .send(Event::Group(Box::new(GroupEvent::Problem(problem))))
+            .await;
+    }
+
+    async fn command(self: &Arc<Self>, command: GroupCommand) {
+        let mut state = self.state.lock().await;
+        match command {
+            GroupCommand::Switch { group } => {
+                let mut found = None;
+                for groups in &state.groups {
+                    if groups.group().await == Some(group) {
+                        found = Some(groups.slot);
+                    }
+                }
+                if let Some(slot) = found {
+                    // Leaving the start-or-join page gives its place up.
+                    state.setup = None;
+                    self.show(&mut state, slot).await;
+                    drop(state);
+                    self.tidy().await;
+                } else {
+                    drop(state);
+                    self.say(not_in_that_group()).await;
+                }
+            }
+            GroupCommand::StartAnother => {
+                if let Some(slot) = self.setup_place(&mut state).await {
+                    self.show(&mut state, slot).await;
+                } else {
+                    drop(state);
+                    self.say(one_group_only()).await;
+                }
+            }
+            GroupCommand::In { group, command } => {
+                let mut found = None;
+                for groups in &state.groups {
+                    if groups.group().await == Some(group) {
+                        found = Some(groups.clone());
+                    }
+                }
+                drop(state);
+                match found {
+                    Some(groups) => groups.command(*command).await,
+                    None => self.say(not_in_that_group()).await,
+                }
+            }
+            command @ (GroupCommand::Create { .. }
+            | GroupCommand::Join { .. }
+            | GroupCommand::JoinWithCode { .. }) => {
+                // A link to a group this computer is already in would only be
+                // refused by the other side, after spending its one use.
+                if let GroupCommand::Join { link, .. } = &command
+                    && let Ok(link) = JoinLink::parse(link, now())
+                {
+                    for groups in &state.groups {
+                        if groups.group().await == Some(link.group) {
+                            drop(state);
+                            self.say(GroupProblem::Other(
+                                "This computer is already in that group.".into(),
+                            ))
+                            .await;
+                            return;
+                        }
+                    }
+                }
+                // Starting or joining while a group is on screen means one more
+                // group: it gets a place of its own.
+                let shown = state.at(state.shown);
+                let needs_place = match &shown {
+                    Some(groups) => groups.group().await.is_some(),
+                    None => true,
+                };
+                let target = if needs_place {
+                    if let Some(slot) = self.setup_place(&mut state).await {
+                        self.show(&mut state, slot).await;
+                        state.at(slot)
+                    } else {
+                        drop(state);
+                        self.say(one_group_only()).await;
+                        return;
+                    }
+                } else {
+                    shown
+                };
+                drop(state);
+                if let Some(groups) = target {
+                    groups.command(command).await;
+                }
+            }
+            command => {
+                let shown = state.at(state.shown);
+                drop(state);
+                if let Some(groups) = shown {
+                    groups.command(command).await;
+                }
+            }
+        }
+    }
+
+    /// The group an incoming request is about.
+    async fn about(&self, request: &PeerRequest) -> Option<Arc<Groups>> {
+        let state = self.state.lock().await;
+        let group = match request {
+            // A same-room code names no group: it belongs to whichever group
+            // here is showing a code or waiting for the pictures to be compared.
+            PeerRequest::JoinByCode { .. } | PeerRequest::ConfirmJoin { .. } => {
+                for groups in &state.groups {
+                    let inner = groups.inner.lock().await;
+                    if inner.short.is_some() || inner.pending_pair.is_some() {
+                        return Some(groups.clone());
+                    }
+                }
+                return state.at(state.shown);
+            }
+            PeerRequest::Join { group, .. }
+            | PeerRequest::Sync { group, .. }
+            | PeerRequest::Push { group, .. }
+            | PeerRequest::Ask { group, .. }
+            | PeerRequest::Work { group, .. }
+            | PeerRequest::WorkNext { group, .. }
+            | PeerRequest::WorkCancel { group, .. }
+            | PeerRequest::AuditSync { group, .. }
+            | PeerRequest::Training { group, .. } => *group,
+        };
+        for groups in &state.groups {
+            if groups.group().await == Some(group) {
+                return Some(groups.clone());
+            }
+        }
+        None
+    }
+}
+
+fn not_in_that_group() -> GroupProblem {
+    GroupProblem::Other("This computer isn't in that group any more.".into())
+}
+
+fn one_group_only() -> GroupProblem {
+    GroupProblem::Other("This computer can only be in one group. Leave it first.".into())
+}
+
+/// Hands each request from another computer to the group it is about.
+struct Router(Arc<Host>);
+
+#[async_trait::async_trait]
+impl PeerHandler for Router {
+    async fn handle(&self, from: DeviceId, request: PeerRequest) -> PeerResponse {
+        match self.0.about(&request).await {
+            Some(groups) => GroupHandler(groups).handle(from, request).await,
+            None => PeerResponse::Refused {
+                reason: Refusal::WrongGroup,
+            },
+        }
+    }
+}
+
 impl GroupRuntime {
     pub(crate) fn start(
         services: Option<GroupServices>,
@@ -347,40 +795,44 @@ impl GroupRuntime {
                     return;
                 }
             };
-            let groups = Arc::new(
-                Groups::open(
+            let (changed, changes) = async_channel::bounded::<()>(1);
+            let host = Arc::new(Host {
+                shared: Shared {
                     transport,
-                    services.store,
-                    services.qr,
+                    qr: services.qr,
                     events,
-                    readers.clone(),
-                    spawn.clone(),
-                )
-                .await,
-            );
-            *readers
-                .2
-                .write()
-                .expect("groups handle lock is never poisoned") = Some(Arc::downgrade(&groups));
-            let serving = groups.clone();
+                    knowledge: readers.clone(),
+                    spawn: spawn.clone(),
+                    changed,
+                },
+                stores: services.more,
+                next_slot: std::sync::atomic::AtomicU64::new(0),
+                state: Mutex::new(HostState {
+                    groups: Vec::new(),
+                    shown: 0,
+                    setup: None,
+                }),
+            });
+            host.open(services.store).await;
+            let serving = host.clone();
             spawn(Box::pin(async move {
-                let handler: Arc<dyn PeerHandler> = Arc::new(GroupHandler(serving.clone()));
+                let handler: Arc<dyn PeerHandler> = Arc::new(Router(serving.clone()));
                 serving
+                    .shared
                     .transport
-                    .serve(handler, serving.spawn.clone())
+                    .serve(handler, serving.shared.spawn.clone())
                     .await;
             }));
-            let syncing = groups.clone();
+            let tidying = host.clone();
             spawn(Box::pin(async move {
-                loop {
-                    syncing.sync_all().await;
-                    tokio::time::sleep(SYNC_EVERY).await;
+                while changes.recv().await.is_ok() {
+                    tidying.tidy().await;
                 }
             }));
             while let Ok(command) = receiver.recv().await {
-                groups.command(command).await;
+                host.command(command).await;
             }
-            groups.transport.close().await;
+            host.shared.transport.close().await;
         }));
         Self {
             commands,
@@ -669,6 +1121,9 @@ struct Inner {
     limiter: AskLimiter,
     /// When each other computer was last heard from (any successful exchange).
     last_seen: std::collections::BTreeMap<DeviceId, Timestamp>,
+    /// Times "Help the group train" was turned on since the app started, so
+    /// training notices an off-and-on however quick it was.
+    help_turned_on: u64,
     /// Computers that recently did not answer, and until when they are skipped.
     quiet_until: std::collections::BTreeMap<DeviceId, Timestamp>,
     /// Chat jobs this computer answered for others, newest first (not saved).
@@ -686,6 +1141,15 @@ struct Inner {
     pending_pair: Option<PendingPair>,
     /// A same-room join this computer started, waiting for its person's answer.
     joining: Option<CodeJoin>,
+    /// Counts joins by link and their cancellations: a waiting join stops as soon
+    /// as this is no longer the number it started with.
+    join_run: u64,
+    /// When this computer last finished catching up with the others.
+    checked_at: Option<Timestamp>,
+    /// Shared items on their way to each computer right now. A large document
+    /// takes many seconds through a relay; a catch-up that starts meanwhile must
+    /// not send the same thing again beside it and halve the speed of both.
+    pushing: std::collections::BTreeMap<DeviceId, BTreeSet<OpHash>>,
     /// This computer's signed audit history, rebuilt from `record.audit` at start.
     audit: AuditLedger,
     /// Whether every saved entry verified. If not, nothing more is appended, so a
@@ -737,17 +1201,40 @@ struct Groups {
     knowledge: GroupKnowledge,
     spawn: Spawn,
     inner: Mutex<Inner>,
+    /// This group's place among the groups this computer is in.
+    slot: u64,
+    /// Whether the Groups page is showing this group.
+    shown: std::sync::atomic::AtomicBool,
+    /// Set once this computer has left the group and its place is given up.
+    retired: std::sync::atomic::AtomicBool,
+    /// Tells the host that the list of groups may have changed.
+    changed: Sender<()>,
+    /// How many notes and documents this group held when it was last on
+    /// screen; what it holds beyond that is new to its person.
+    seen: std::sync::atomic::AtomicUsize,
+}
+
+/// What a group worker shares with the others on this computer.
+#[derive(Clone)]
+struct Shared {
+    transport: Arc<dyn GroupTransport>,
+    qr: Option<QrEncoder>,
+    events: Sender<Event>,
+    knowledge: GroupKnowledge,
+    spawn: Spawn,
+    changed: Sender<()>,
 }
 
 impl Groups {
-    async fn open(
-        transport: Arc<dyn GroupTransport>,
-        store: Arc<dyn GroupStore>,
-        qr: Option<QrEncoder>,
-        events: Sender<Event>,
-        knowledge: GroupKnowledge,
-        spawn: Spawn,
-    ) -> Self {
+    async fn open(shared: Shared, store: Arc<dyn GroupStore>, slot: u64) -> Self {
+        let Shared {
+            transport,
+            qr,
+            events,
+            knowledge,
+            spawn,
+            changed,
+        } = shared;
         let record = match store.load().await {
             Ok(record) => record,
             Err(error) => {
@@ -772,9 +1259,6 @@ impl Groups {
             verifier.as_ref(),
         );
         let mut record = record;
-        // Training consent is for this app session. Restoring a paused model
-        // must never let another computer restart work or retrieve its text.
-        record.training_help = false;
         record.audit_witnesses = audit::verified_marks(
             &audit,
             std::mem::take(&mut record.audit_witnesses),
@@ -789,16 +1273,25 @@ impl Groups {
             events,
             knowledge,
             spawn,
+            slot,
+            shown: std::sync::atomic::AtomicBool::new(false),
+            retired: std::sync::atomic::AtomicBool::new(false),
+            changed,
+            seen: std::sync::atomic::AtomicUsize::new(usize::MAX),
             inner: Mutex::new(Inner {
                 record,
                 roster: None,
                 view: KnowledgeView::default(),
                 pairs: std::collections::BTreeMap::new(),
                 invites: InviteBook::default(),
+                join_run: 0,
+                checked_at: None,
+                pushing: std::collections::BTreeMap::new(),
                 asks: Vec::new(),
                 limiter: AskLimiter::default(),
                 quiet_until: std::collections::BTreeMap::new(),
                 last_seen: std::collections::BTreeMap::new(),
+                help_turned_on: 0,
                 work_log: Vec::new(),
                 work_limiter: AskLimiter::default(),
                 jobs: std::collections::BTreeMap::new(),
@@ -815,9 +1308,11 @@ impl Groups {
         };
         {
             let mut inner = groups.inner.lock().await;
+            // Links made before the last restart still work until they expire.
+            inner.invites = InviteBook::restore(std::mem::take(&mut inner.record.invites), now());
+            Self::keep_invites(&mut inner);
             groups.refold(&mut inner).await;
         }
-        groups.publish_loaded().await;
         groups
     }
 
@@ -825,8 +1320,35 @@ impl Groups {
         self.transport.this_device()
     }
 
-    async fn emit(&self, event: GroupEvent) {
+    /// The group this worker holds, if it has one yet (or still).
+    async fn group(&self) -> Option<GroupId> {
+        self.inner.lock().await.record.group
+    }
+
+    /// Says `event` to the screen even when another group is showing.
+    async fn tell(&self, event: GroupEvent) {
         let _ = self.events.send(Event::Group(Box::new(event))).await;
+    }
+
+    async fn emit(&self, event: GroupEvent) {
+        // Something that went wrong is said wherever it happened: a share from a
+        // chat into a group that is not on screen must not fail silently.
+        if matches!(event, GroupEvent::Problem(_)) {
+            self.tell(event).await;
+            return;
+        }
+        if matches!(
+            event,
+            GroupEvent::Loaded { .. } | GroupEvent::Changed(_) | GroupEvent::LeftGroup
+        ) {
+            // The list of this computer's groups may read differently now.
+            let _ = self.changed.try_send(());
+        }
+        // Only the group on screen speaks to the screen; the others carry on
+        // quietly and say everything again when they are shown.
+        if self.shown.load(std::sync::atomic::Ordering::SeqCst) {
+            let _ = self.events.send(Event::Group(Box::new(event))).await;
+        }
     }
 
     /// Signs `event` with the device key and appends it to this computer's audit
@@ -996,7 +1518,26 @@ impl Groups {
         }
         let mut all = vec![inner.view.clone()];
         all.extend(inner.pairs.values().cloned());
-        *self.knowledge.0.write().await = all;
+        let mut visible = self.knowledge.0.write().await;
+        if let Some(roster) = &inner.roster
+            && roster.owner_of(&self.me()).is_some()
+        {
+            visible.insert(
+                self.slot,
+                VisibleGroup {
+                    name: roster.name.clone(),
+                    id: roster.group.to_hex(),
+                    views: all,
+                    members: roster
+                        .people
+                        .iter()
+                        .map(|(id, m)| (*id, m.name.clone()))
+                        .collect(),
+                },
+            );
+        } else {
+            visible.remove(&self.slot);
+        }
     }
 
     /// Folds each space, opens any lane keys granted to this computer and any sealed
@@ -1204,7 +1745,7 @@ impl Groups {
                 Self::shared(&inner),
                 inner.record.federated,
                 inner.asks.clone(),
-                inner.record.training_help,
+                inner.record.help_train,
             )
         };
         self.emit(GroupEvent::Loaded {
@@ -1217,20 +1758,54 @@ impl Groups {
         self.emit(GroupEvent::TrainingHelp(training_help)).await;
         self.publish_work().await;
         self.publish_audit().await;
+        self.publish_invites().await;
+        self.publish_network(false).await;
     }
 
-    /// Owner's choice to let a group computer take one training step. Starts off.
+    /// Copies the invites worth keeping into the record, ready to be saved.
+    fn keep_invites(inner: &mut Inner) {
+        inner.record.invites = inner.invites.saved(now());
+    }
+
+    async fn publish_invites(&self) {
+        let pending = self.inner.lock().await.invites.pending(now());
+        self.emit(GroupEvent::Invites(pending)).await;
+    }
+
+    /// Tells the screen how this computer is connected: its reach, and the way
+    /// messages travel to each computer it has an open connection to.
+    async fn publish_network(&self, checking: bool) {
+        let (peers, checked_at) = {
+            let inner = self.inner.lock().await;
+            (self.peers(&inner), inner.checked_at)
+        };
+        let routes = peers
+            .iter()
+            .filter_map(|peer| Some((peer.device, self.transport.route_to(&peer.device)?)))
+            .collect();
+        self.emit(GroupEvent::Network(GroupNetwork {
+            reach: self.transport.reachability(),
+            routes,
+            checked_at,
+            checking,
+        }))
+        .await;
+    }
+
+    /// "Help the group train": whether this computer may lend its processor to
+    /// a run another computer of the group started. It is kept across restarts
+    /// and says nothing about this computer's own runs: only an explicit start
+    /// with the group lets others see a run's text.
     pub(super) async fn set_training_help(&self, on: bool) {
         {
             let mut inner = self.inner.lock().await;
-            inner.record.training_help = on;
+            if on && !inner.record.help_train {
+                inner.help_turned_on = inner.help_turned_on.wrapping_add(1);
+            }
+            inner.record.help_train = on;
             self.persist(&inner).await;
         }
         self.emit(GroupEvent::TrainingHelp(on)).await;
-    }
-
-    pub(super) async fn training_help(&self) -> bool {
-        self.inner.lock().await.record.training_help
     }
 
     async fn publish_work(&self) {
@@ -1409,6 +1984,16 @@ impl Groups {
         record.addresses.push(address);
     }
 
+    /// Keeps the address a computer gave for itself. An address naming any other
+    /// computer is dropped: nobody may say where someone else lives.
+    fn remember_own(record: &mut GroupRecord, from: DeviceId, address: PeerAddress) {
+        if address.device == from {
+            Self::remember(record, address);
+        } else {
+            tracing::debug!(peer = %from.fingerprint(), "ignored an address for another computer");
+        }
+    }
+
     /// Other computers currently in the roster, with the best known address.
     fn peers(&self, inner: &Inner) -> Vec<PeerAddress> {
         let me = self.me();
@@ -1433,7 +2018,18 @@ impl Groups {
     }
 
     async fn ask(&self, to: &PeerAddress, request: PeerRequest) -> Result<PeerResponse, String> {
-        match tokio::time::timeout(REQUEST_TIMEOUT, self.transport.request(to, request)).await {
+        self.ask_within(to, request, REQUEST_TIMEOUT).await
+    }
+
+    /// Like [`Self::ask`] with its own time limit: short for a small question,
+    /// longer for a message that carries a model.
+    async fn ask_within(
+        &self,
+        to: &PeerAddress,
+        request: PeerRequest,
+        limit: Duration,
+    ) -> Result<PeerResponse, String> {
+        match tokio::time::timeout(limit, self.transport.request(to, request)).await {
             Ok(Ok(response)) => {
                 self.saw(to.device).await;
                 Ok(response)
@@ -1458,6 +2054,18 @@ impl Groups {
             (self.spawn)(Box::pin(async move {
                 // A two-person space's history only ever goes to that pair's computers.
                 let knowledge = groups.for_device(knowledge, &peer.device).await;
+                // Whatever is already on its way to this computer is left alone.
+                let (knowledge, sending) = {
+                    let mut inner = groups.inner.lock().await;
+                    let on_the_way = inner.pushing.entry(peer.device).or_default();
+                    let knowledge: Vec<KnowledgeOp> = knowledge
+                        .into_iter()
+                        .filter(|op| !on_the_way.contains(&op.hash()))
+                        .collect();
+                    let sending: Vec<OpHash> = knowledge.iter().map(KnowledgeOp::hash).collect();
+                    on_the_way.extend(sending.iter().copied());
+                    (knowledge, sending)
+                };
                 if membership.is_empty() && knowledge.is_empty() {
                     return;
                 }
@@ -1466,7 +2074,16 @@ impl Groups {
                     membership,
                     knowledge,
                 };
-                if let Err(error) = groups.ask(&peer, request).await {
+                let sent = groups.ask_within(&peer, request, SYNC_TIMEOUT).await;
+                {
+                    let mut inner = groups.inner.lock().await;
+                    if let Some(on_the_way) = inner.pushing.get_mut(&peer.device) {
+                        for hash in &sending {
+                            on_the_way.remove(hash);
+                        }
+                    }
+                }
+                if let Err(error) = sent {
                     tracing::debug!(%error, peer = %peer.device.fingerprint(), "push not delivered; sync will retry");
                 }
             }));
@@ -1548,7 +2165,7 @@ impl Groups {
             .as_ref()
             .is_some_and(|roster| !roster.admits(&self.me()));
         if removed {
-            Self::forget_group(&mut inner.record);
+            Self::forget_group(&mut inner);
             self.refold(&mut inner).await;
         }
         self.persist(&inner).await;
@@ -1563,22 +2180,30 @@ impl Groups {
         true
     }
 
-    fn forget_group(record: &mut GroupRecord) {
+    fn forget_group(inner: &mut Inner) {
+        let record = &mut inner.record;
         record.group = None;
         record.membership.clear();
         record.knowledge.clear();
         record.addresses.clear();
+        // Invites to a group this computer is no longer in admit nobody.
+        record.invites.clear();
+        inner.invites = InviteBook::default();
     }
 
     /// Asks every other computer what this one missed, and sends what they missed.
     async fn sync_all(self: &Arc<Self>) {
-        let (peers, group) = {
+        let found = {
             let inner = self.inner.lock().await;
-            let Some(group) = inner.record.group else {
-                return;
-            };
-            (self.peers(&inner), group)
+            inner.record.group.map(|group| (self.peers(&inner), group))
         };
+        let Some((peers, group)) = found else {
+            // Not in a group yet: the Join page still says whether this computer
+            // is on the internet.
+            self.publish_network(false).await;
+            return;
+        };
+        self.publish_network(true).await;
         // Keep the group's broadcast topic joined with everyone known, and remind it
         // where this computer's history stands so witnesses can vouch for it.
         let handler: Arc<dyn GossipHandler> = Arc::new(GroupHandler(self.clone()));
@@ -1591,16 +2216,21 @@ impl Groups {
             )
             .await;
         self.announce_checkpoint().await;
-        for peer in peers {
+        // Every computer at once: across the internet one that is switched off
+        // takes seconds to give up on, and the others should not wait behind it.
+        futures::future::join_all(peers.iter().map(|peer| async move {
             // A large history arrives over several rounds; stop once a round brings
             // nothing new.
             for _ in 0..MAX_SYNC_ROUNDS {
-                if !self.sync_round(&peer).await {
+                if !self.sync_round(peer).await {
                     break;
                 }
             }
-        }
+        }))
+        .await;
+        self.inner.lock().await.checked_at = Some(now());
         self.publish_presence().await;
+        self.publish_network(false).await;
     }
 
     /// One exchange with `peer`. Returns whether it brought anything new.
@@ -1722,7 +2352,7 @@ impl Groups {
         peer: &PeerAddress,
         request: PeerRequest,
     ) -> bool {
-        match self.ask(peer, request).await {
+        match self.ask_within(peer, request, SYNC_TIMEOUT).await {
             Ok(PeerResponse::Synced {
                 membership: theirs,
                 knowledge: their_knowledge,
@@ -1789,12 +2419,30 @@ impl Groups {
                 link,
                 computer_name,
             } => {
-                self.join(&link, computer_name).await;
-                // A join hands over as much history as fits in one message; fetch the
-                // rest (and meet the other computers) straight away.
+                // The inviting computer may be far away and switched off: joining
+                // keeps trying on its own task so Cancel is heard meanwhile.
+                let run = {
+                    let mut inner = self.inner.lock().await;
+                    inner.join_run = inner.join_run.wrapping_add(1);
+                    inner.join_run
+                };
+                let groups = self.clone();
+                (self.spawn)(Box::pin(async move {
+                    groups.join(&link, computer_name, run).await;
+                    // A join hands over as much history as fits in one message; fetch
+                    // the rest (and meet the other computers) straight away.
+                    groups.sync_all().await;
+                }));
+            }
+            GroupCommand::ShowInvite { id } => self.show_invite(id).await,
+            GroupCommand::CancelInvite { id } => self.cancel_invite(id).await,
+            GroupCommand::CheckNow => {
                 let groups = self.clone();
                 (self.spawn)(Box::pin(async move { groups.sync_all().await }));
             }
+            // The host answers these: they are about which group, not one group.
+            GroupCommand::Switch { .. } | GroupCommand::StartAnother => {}
+            GroupCommand::In { command, .. } => Box::pin(self.command(*command)).await,
             GroupCommand::ShowShortCode { kind } => self.show_short_code(kind).await,
             GroupCommand::JoinWithCode {
                 code,
@@ -1808,6 +2456,11 @@ impl Groups {
             }
             GroupCommand::ConfirmCode { matches } => self.confirm_code(matches).await,
             GroupCommand::CancelPairing => {
+                {
+                    // Stops a join by link that is still waiting for an answer.
+                    let mut inner = self.inner.lock().await;
+                    inner.join_run = inner.join_run.wrapping_add(1);
+                }
                 self.emit(GroupEvent::Pairing(PairingStep::Cancel)).await;
             }
             GroupCommand::Rename { name } => self.membership(MembershipBody::Rename { name }).await,
@@ -2081,6 +2734,10 @@ impl Groups {
                 "This computer is already in a group. Leave it first.".into(),
             )))
             .await;
+            return;
+        }
+        if !sovra_core::group::valid_name(&computer_name) {
+            self.emit(GroupEvent::Problem(unnamed_computer())).await;
             return;
         }
         let Some(person) = random::<32>() else {
@@ -2406,14 +3063,20 @@ impl Groups {
             membership: vec![op],
             knowledge: Vec::new(),
             addresses: Vec::new(),
+            shown_at: Some(now()),
+            // A new group starts with no invites out.
+            invites: Vec::new(),
             federated: inner.record.federated,
             work: inner.record.work,
+            // Read by nothing; kept so an older record's value is not lost.
             training_help: inner.record.training_help,
+            help_train: inner.record.help_train,
             // History outlives any one group.
             audit: std::mem::take(&mut inner.record.audit),
             peer_audit: std::mem::take(&mut inner.record.peer_audit),
             audit_witnesses: std::mem::take(&mut inner.record.audit_witnesses),
         };
+        inner.invites = InviteBook::default();
         self.refold(&mut inner).await;
         self.persist(&inner).await;
         drop(inner);
@@ -2441,6 +3104,18 @@ impl Groups {
                 .await;
             return;
         }
+        if let InviteKind::Person { name, .. } = &kind
+            && !sovra_core::group::valid_name(name)
+        {
+            // A link without a usable name could never let anyone in.
+            drop(inner);
+            self.emit(GroupEvent::Problem(GroupProblem::Other(format!(
+                "Type their name first, so the group knows who joined. A name can be up to {} characters.",
+                sovra_core::group::MAX_NAME_CHARS
+            ))))
+            .await;
+            return;
+        }
         let Some(secret) = random::<16>() else {
             drop(inner);
             self.emit(GroupEvent::Problem(GroupProblem::Other(
@@ -2451,10 +3126,30 @@ impl Groups {
         };
         let at = now();
         inner.invites.prune(at);
-        let invite = Invite::new(roster.group, kind.clone(), secret, at);
-        let expires_at = invite.expires_at;
-        inner.invites.issue(invite);
-        let address = self.transport.address();
+        let invite = Invite::new(roster.group, kind, secret, at);
+        inner.invites.issue(invite.clone());
+        Self::keep_invites(&mut inner);
+        self.persist(&inner).await;
+        drop(inner);
+        self.show_link(&roster, &invite).await;
+        self.publish_invites().await;
+    }
+
+    /// Shows an invite's link and QR code. The link is written afresh each time
+    /// so it carries where this computer can be reached now, not where it was
+    /// when the invite was made.
+    async fn show_link(&self, roster: &GroupState, invite: &Invite) {
+        // Straight after starting, this computer only knows its same-network
+        // addresses; a moment's wait lets the link work from far away too.
+        self.transport.wait_until_reachable(REACHABLE_WAIT_MS).await;
+        let me = self.me();
+        let mut address = self.transport.address();
+        if address.relay.is_some() {
+            // A computer far away cannot use this one's home addresses, and one
+            // nearby finds the direct way by itself once connected. Leaving them
+            // out keeps the link short and says nothing about the home network.
+            address.addrs.clear();
+        }
         let link = JoinLink::new(
             roster.group,
             roster.name.clone(),
@@ -2463,14 +3158,13 @@ impl Groups {
                 .owner_of(&me)
                 .map(|member| member.name.clone())
                 .unwrap_or_default(),
-            kind,
-            secret,
-            expires_at,
+            invite.kind.clone(),
+            invite.secret,
+            invite.expires_at,
             address.relay,
             address.addrs,
         )
         .encode();
-        drop(inner);
         let qr = self
             .qr
             .as_ref()
@@ -2478,10 +3172,42 @@ impl Groups {
             .unwrap_or_default();
         self.emit(GroupEvent::InviteReady {
             link,
-            expires_at,
+            expires_at: invite.expires_at,
             qr,
         })
         .await;
+    }
+
+    /// "Show the link again" for an invite that is still waiting.
+    async fn show_invite(&self, id: InviteId) {
+        let found = {
+            let inner = self.inner.lock().await;
+            inner
+                .roster
+                .clone()
+                .zip(inner.invites.waiting(&id, now()).cloned())
+        };
+        if let Some((roster, invite)) = found {
+            self.show_link(&roster, &invite).await;
+        } else {
+            self.emit(GroupEvent::Problem(GroupProblem::Other(
+                "That invite isn't waiting any more. Make a new one.".into(),
+            )))
+            .await;
+            self.publish_invites().await;
+        }
+    }
+
+    /// Stops a waiting invite's link from working, here and after a restart.
+    async fn cancel_invite(&self, id: InviteId) {
+        {
+            let mut inner = self.inner.lock().await;
+            if inner.invites.cancel(&id) {
+                Self::keep_invites(&mut inner);
+                self.persist(&inner).await;
+            }
+        }
+        self.publish_invites().await;
     }
 
     /// Takes the history a group handed this computer and becomes a member.
@@ -2506,7 +3232,7 @@ impl Groups {
             .and_then(|roster| roster.owner_of(&me))
             .map(|member| (member.person, member.name.clone()));
         let Some((person, name)) = member else {
-            Self::forget_group(&mut inner.record);
+            Self::forget_group(&mut inner);
             self.refold(&mut inner).await;
             drop(inner);
             self.emit(GroupEvent::Pairing(PairingStep::Failed(
@@ -2530,7 +3256,28 @@ impl Groups {
         self.publish_loaded().await;
     }
 
-    async fn join(&self, link: &str, computer_name: String) {
+    /// Whether join number `run` is still the one this computer is on.
+    async fn still_joining(&self, run: u64) -> bool {
+        self.inner.lock().await.join_run == run
+    }
+
+    /// Returns once join number `run` was stopped or replaced.
+    async fn join_stopped(&self, run: u64) {
+        while self.still_joining(run).await {
+            tokio::time::sleep(JOIN_STOP_POLL).await;
+        }
+    }
+
+    async fn say_waiting(&self, link: &JoinLink, tries: u32) {
+        self.emit(GroupEvent::JoinWaiting(Some(JoinWaiting {
+            group_name: link.group_name.clone(),
+            inviter_name: link.inviter_name.clone(),
+            tries,
+        })))
+        .await;
+    }
+
+    async fn join(&self, link: &str, computer_name: String, run: u64) {
         let link = match JoinLink::parse(link, now()) {
             Ok(link) => link,
             Err(error) => {
@@ -2552,6 +3299,10 @@ impl Groups {
             .await;
             return;
         }
+        if !sovra_core::group::valid_name(&computer_name) {
+            self.emit(GroupEvent::Problem(unnamed_computer())).await;
+            return;
+        }
         let Some(person) = random::<32>() else {
             self.emit(GroupEvent::Problem(GroupProblem::Other(
                 "This computer couldn't make a secure key. Try again.".into(),
@@ -2571,50 +3322,109 @@ impl Groups {
         };
         self.emit(GroupEvent::Pairing(PairingStep::PeerConnected))
             .await;
-        let request = PeerRequest::Join {
-            group: link.group,
-            proof: invite_proof(
-                &link.secret,
-                &join_transcript(&link.inviter, &me, &link.group),
-            ),
-            person: PersonId(person),
-            person_name,
-            computer_name: computer_name.clone(),
-            from: self.transport.address(),
-        };
-        match self.ask(&inviter, request).await {
-            Ok(PeerResponse::Joined {
-                membership,
-                knowledge,
-            }) => {
-                self.finish_join(link.group, inviter, membership, knowledge, computer_name)
-                    .await;
+        // The inviting computer learns where to find this one from the request.
+        self.transport.wait_until_reachable(REACHABLE_WAIT_MS).await;
+        let mut tries: u32 = 0;
+        loop {
+            if !self.still_joining(run).await {
+                // Cancelled (the screen already heard) or replaced by a newer join.
+                return;
             }
-            Ok(PeerResponse::Refused { reason }) => {
+            if now() >= link.expires_at {
                 self.emit(GroupEvent::Pairing(PairingStep::Failed(
-                    PairingFailure::Refused,
+                    PairingFailure::Expired,
                 )))
                 .await;
-                self.emit(GroupEvent::Problem(refusal_problem(reason)))
+                self.emit(GroupEvent::Problem(GroupProblem::InviteExpired))
                     .await;
+                return;
             }
-            Ok(other) => {
-                tracing::debug!(?other, "unexpected join answer");
-                self.emit(GroupEvent::Pairing(PairingStep::Failed(
-                    PairingFailure::Refused,
-                )))
-                .await;
-                self.emit(GroupEvent::Problem(GroupProblem::BadInvite))
+            let request = PeerRequest::Join {
+                group: link.group,
+                proof: invite_proof(
+                    &link.secret,
+                    &join_transcript(&link.inviter, &me, &link.group),
+                ),
+                person: PersonId(person),
+                person_name: person_name.clone(),
+                computer_name: computer_name.clone(),
+                from: self.transport.address(),
+            };
+            // One request, watched three ways: its answer, the moment it has
+            // taken long enough to say so, and the person pressing Stop.
+            let answer = {
+                let ask = self.ask_within(&inviter, request, SYNC_TIMEOUT);
+                let stopped = self.join_stopped(run);
+                tokio::pin!(ask, stopped);
+                let early = tokio::select! {
+                    answer = &mut ask => Some(answer),
+                    () = &mut stopped => return,
+                    () = tokio::time::sleep(JOIN_PATIENCE) => None,
+                };
+                if let Some(answer) = early {
+                    answer
+                } else {
+                    self.say_waiting(&link, tries.saturating_add(1)).await;
+                    tokio::select! {
+                        answer = &mut ask => answer,
+                        () = &mut stopped => return,
+                    }
+                }
+            };
+            match answer {
+                Ok(PeerResponse::Joined {
+                    membership,
+                    knowledge,
+                }) => {
+                    self.finish_join(link.group, inviter, membership, knowledge, computer_name)
+                        .await;
+                    return;
+                }
+                Ok(PeerResponse::Refused { reason }) => {
+                    self.emit(GroupEvent::Pairing(PairingStep::Failed(
+                        PairingFailure::Refused,
+                    )))
                     .await;
-            }
-            Err(error) => {
-                tracing::info!(%error, "join request not delivered");
-                self.emit(GroupEvent::Pairing(PairingStep::Failed(
-                    PairingFailure::Unreachable,
-                )))
-                .await;
-                self.emit(GroupEvent::Problem(GroupProblem::Unreachable))
+                    // "Not a member" here means the inviting computer could
+                    // not add this one, not that anyone lacks permission.
+                    let problem = match reason {
+                        Refusal::NotAMember => GroupProblem::Other(
+                            "Their computer couldn't add this one. Ask them for a new invite."
+                                .into(),
+                        ),
+                        reason => refusal_problem(reason),
+                    };
+                    self.emit(GroupEvent::Problem(problem)).await;
+                    return;
+                }
+                Ok(other) => {
+                    tracing::debug!(?other, "unexpected join answer");
+                    self.emit(GroupEvent::Pairing(PairingStep::Failed(
+                        PairingFailure::Refused,
+                    )))
                     .await;
+                    self.emit(GroupEvent::Problem(GroupProblem::BadInvite))
+                        .await;
+                    return;
+                }
+                Err(error) => {
+                    // Not there yet: switched off, asleep, or still starting. The
+                    // link stays good for days, so keep trying until it answers.
+                    tracing::info!(%error, tries, "join request not delivered; trying again");
+                    if !self.still_joining(run).await {
+                        return;
+                    }
+                    let wait = JOIN_RETRY_WAITS[usize::try_from(tries)
+                        .map_or(JOIN_RETRY_WAITS.len() - 1, |index| {
+                            index.min(JOIN_RETRY_WAITS.len() - 1)
+                        })];
+                    tries = tries.saturating_add(1);
+                    self.say_waiting(&link, tries).await;
+                    tokio::select! {
+                        () = tokio::time::sleep(wait) => {}
+                        () = self.join_stopped(run) => return,
+                    }
+                }
             }
         }
     }
@@ -2656,7 +3466,7 @@ impl Groups {
             .as_ref()
             .is_some_and(|roster| !roster.admits(&self.me()));
         if left {
-            Self::forget_group(&mut inner.record);
+            Self::forget_group(&mut inner);
             self.refold(&mut inner).await;
         }
         self.persist(&inner).await;
@@ -2673,6 +3483,12 @@ impl Groups {
 
     /// Signs a knowledge change, keeps it only if the rules accept it, and sends it.
     async fn knowledge(self: &Arc<Self>, space: Space, body: KnowledgeBody) {
+        let sharing = matches!(
+            body,
+            KnowledgeBody::Share { .. }
+                | KnowledgeBody::ShareArtifact { .. }
+                | KnowledgeBody::ShareTemplate { .. }
+        );
         let checked = match &body {
             KnowledgeBody::Share { text, about, .. } => {
                 check_share(text, about).map_err(|error| error.to_string())
@@ -2818,8 +3634,18 @@ impl Groups {
         if !new_ops.is_empty() {
             self.broadcast(roster.group, peers, &[], &new_ops);
         }
+        let saved = problem.is_none();
         if let Some(problem) = problem {
             self.emit(GroupEvent::Problem(problem)).await;
+        }
+        if sharing && saved {
+            // Said whichever group is on screen: a chat may have shared into
+            // this one from elsewhere and is waiting to hear it worked.
+            self.tell(GroupEvent::Shared {
+                group: roster.group,
+                group_name: roster.name.clone(),
+            })
+            .await;
         }
         self.publish_changed(roster_now, shared).await;
         if audit_changed {
@@ -2837,6 +3663,12 @@ impl Groups {
         computer_name: String,
         address: PeerAddress,
     ) -> PeerResponse {
+        if !sovra_core::group::valid_name(&computer_name) {
+            // Refused before the invite is looked at, so the link stays good.
+            return PeerResponse::Refused {
+                reason: Refusal::Malformed,
+            };
+        }
         let mut inner = self.inner.lock().await;
         let me = self.me();
         let invite = match inner
@@ -2854,16 +3686,29 @@ impl Groups {
                 };
             }
         };
-        self.admit_kind(
-            inner,
-            from,
-            group,
-            invite.kind,
-            person,
-            computer_name,
-            address,
-        )
-        .await
+        // The invite is spent: keep that across a restart too.
+        Self::keep_invites(&mut inner);
+        let id = InviteId::of(&invite);
+        let response = self
+            .admit_kind(
+                inner,
+                from,
+                group,
+                invite.kind,
+                person,
+                computer_name,
+                address,
+            )
+            .await;
+        if matches!(response, PeerResponse::Refused { .. }) {
+            // Nobody arrived, so the link is not spent.
+            let mut inner = self.inner.lock().await;
+            inner.invites.reopen(&id);
+            Self::keep_invites(&mut inner);
+            self.persist(&inner).await;
+        }
+        self.publish_invites().await;
+        response
     }
 
     /// Signs a new computer's addition (and its person's, for a person invite), hands
@@ -2930,7 +3775,7 @@ impl Groups {
             added.push(op);
         }
         inner.record.membership.extend(added.iter().cloned());
-        Self::remember(&mut inner.record, address);
+        Self::remember_own(&mut inner.record, from, address);
         self.refold(&mut inner).await;
         // The newcomer can read the history of every space it belongs to: hand it
         // every key held here for those spaces.
@@ -3046,13 +3891,10 @@ impl PeerHandler for GroupHandler {
             } => groups.work_next(from, id, offset).await,
             PeerRequest::WorkCancel { id, .. } => groups.work_cancel(from, id).await,
             PeerRequest::Training { group, work } => {
-                // Membership is already checked. Answering and chat help do not
-                // count: the owner must turn training help on, and it starts off.
-                if !groups.training_help().await {
-                    return PeerResponse::Refused {
-                        reason: Refusal::NotTraining,
-                    };
-                }
+                // Membership is already checked. No saved switch opens a run:
+                // the training actor serves work only for a run its person
+                // started with the group in this app session, and answers
+                // "unavailable" otherwise.
                 groups.knowledge.training_request(group, from, work).await
             }
             other => groups.serve_peer(from, other).await,
@@ -3070,7 +3912,7 @@ impl Groups {
                 ..
             } => {
                 let mut inner = self.inner.lock().await;
-                Self::remember(&mut inner.record, address);
+                Self::remember_own(&mut inner.record, from, address);
                 let mine_membership: BTreeSet<_> = inner
                     .record
                     .membership
@@ -3100,6 +3942,14 @@ impl Groups {
                                     .knowledge
                                     .iter()
                                     .filter(|op| !knowledge.contains(&op.hash()))
+                                    // Already being sent to this computer: it
+                                    // will have it without a second copy.
+                                    .filter(|op| {
+                                        !inner
+                                            .pushing
+                                            .get(&from)
+                                            .is_some_and(|sending| sending.contains(&op.hash()))
+                                    })
                                     .cloned()
                                     .collect(),
                                 &from,
@@ -3352,6 +4202,14 @@ impl Groups {
     }
 }
 
+/// What to say when someone tries to join without naming their computer.
+fn unnamed_computer() -> GroupProblem {
+    GroupProblem::Other(format!(
+        "Give this computer a name first, like “Grandad's laptop”. A name can be up to {} characters.",
+        sovra_core::group::MAX_NAME_CHARS
+    ))
+}
+
 fn membership_problem(rejection: Rejection) -> GroupProblem {
     match rejection {
         Rejection::NotAllowed => GroupProblem::NotAllowed,
@@ -3537,9 +4395,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn map_pages_visible_group_spaces_and_omits_redacted_details() {
+        let groups = GroupKnowledge::default();
+        let template = view_with_dads_detail()
+            .details
+            .into_values()
+            .next()
+            .unwrap();
+        let mut lanes = [KnowledgeView::default(), KnowledgeView::default()];
+        for n in 0..35u8 {
+            let mut d = template.clone();
+            d.id = OpHash([n; 32]);
+            d.text = format!("Observation {n}");
+            if n == 33 {
+                d.status = sovra_core::group::DetailStatus::Redacted;
+            }
+            lanes[usize::from(n % 2)].details.insert(d.id, d);
+        }
+        for (n, name, views) in [(0, "Family", Vec::from(lanes)), (1, "Office", Vec::new())] {
+            groups.0.write().await.insert(
+                n,
+                VisibleGroup {
+                    id: name.into(),
+                    name: name.into(),
+                    views,
+                    members: std::collections::BTreeMap::new(),
+                },
+            );
+        }
+        let mut map = groups.map_page(true, None).await;
+        assert!(map.nodes.contains_key("group:Office"));
+        let Some(sovra_core::knowledge_map::Branch::GroupRecords(group, after)) =
+            map.branches["group:Family"].clone()
+        else {
+            panic!("the group needs another page");
+        };
+        map.merge(groups.map_page(true, Some((&group, after))).await);
+        assert_eq!(
+            map.nodes
+                .keys()
+                .filter(|id| id.starts_with("shared:"))
+                .count(),
+            34
+        );
+        assert_eq!(map.branches["group:Family"], None);
+        assert!(
+            !map.nodes
+                .contains_key(&format!("shared:{}", OpHash([33; 32]).to_hex()))
+        );
+    }
+
+    #[tokio::test]
     async fn a_helpers_recall_carries_shared_group_details_with_who_shared_them() {
         let knowledge = GroupKnowledge::default();
-        *knowledge.0.write().await = vec![view_with_dads_detail()];
+        knowledge.0.write().await.insert(
+            0,
+            VisibleGroup {
+                name: "Family".into(),
+                id: "group".into(),
+                views: vec![view_with_dads_detail()],
+                members: std::collections::BTreeMap::new(),
+            },
+        );
         let reader = knowledge
             .wrap(Some(Arc::new(Empty)))
             .expect("wraps an existing reader");

@@ -7,10 +7,11 @@ Neither an imported skill nor a model's request grants access to new files or to
 ## Find and use a skill
 
 1. Open **Skills** and search or browse the capability cards.
-2. Choose **Open now** for a workspace action, or **Try in chat** / **Try the example**
-   to prepare a draft. Review the draft before sending.
-3. You can also type `/` in the composer to search shortcuts and choose one with
-   the keyboard. Missing arguments produce a usage hint.
+2. Choose **Try in chat** to add the skill to your draft as a pill with its name and icon.
+   **Try the example** also fills in a sample request. Edit the request, then press **Send**
+   to run the skill or open its workspace action.
+3. You can also type `/` in the composer. Choose a shortcut with Tab or Enter, or type its
+   full name and a space. Missing arguments produce a usage hint.
 
 An explicit shortcut selects a procedure before model execution. Some actions,
 such as opening a page, do not need a model call. Model procedures keep your
@@ -51,6 +52,8 @@ tool availability constrains the list. A model-selected skill is not treated as
 an explicit user selection. Untrusted messaging senders do not receive private
 skills or their resources. Package metadata can disable automatic use with
 `sovra-auto-apply: false` or `disable-model-invocation: true`.
+`sovra-example` in a skill's metadata is the everyday request its **Skills** page
+card shows and **Try the example** puts in the chat.
 
 ## Add and read folders
 
@@ -67,10 +70,12 @@ passages without a filename in the question. The query's folder grants still
 bound access. External models may receive retrieved passages when answering.
 
 Use **Refresh** to reconcile changes. **Pause** stops automatic updates;
-cancelling a scan also pauses them. Removing a folder revokes indexed retrieval
-and deletes its index without changing the original files. Re-adding a folder
-does not restore old revoked access references. A cancelled or incomplete scan
-does not mark all unvisited files as deleted.
+cancelling a scan also pauses them. **Remove**, then **Remove index**, revokes
+indexed retrieval and deletes that folder's index and saved quotations without
+changing the original files. Sovra says the folder is being removed until it
+leaves the list. Re-adding a folder does not restore old revoked access
+references. A cancelled or incomplete scan does not mark all unvisited files
+as deleted.
 
 Folder settings control document-reading budgets and optional meaning search.
 For supported formats, partial-reading warnings, saved-text navigation, and
@@ -85,14 +90,71 @@ For progress and classification, see [File understanding](file-ontology.md).
 - `/file-history` inspects retained observations and extracted-text versions.
   Filesystem timestamps are not dates of events described inside a document.
   Historical reads require the original folder grant to remain valid.
+  History is not a byte-for-byte backup of the original file, and it is not
+  where a saved answer keeps its wording.
 - `/map-files` proposes relationships grounded in source passages. Review and
-  explicitly save a proposal before it becomes reviewed knowledge. Model
+  explicitly save a proposal in **Knowledge → Relationships & categories** before it becomes reviewed knowledge. Model
   confidence is not a calibrated truth score. Source access, provenance, and
   revocation remain separate from accepting an interpretation.
+- `/file-findings` (**See what's in your folders**) lets a helper use what Sovra
+  already worked out on its own. `overview_file_knowledge` gives the counts:
+  file kinds, parts of life, kinds of things mentioned, relationship types, and
+  how many findings of each kind there are. `list_file_findings` lists one kind
+  at a time — `measurement`, `dated_series`, `table`, `relationship`,
+  `word_form`, `number_pattern` or `reading_limit` — and can keep only findings
+  whose wording or file path contains some text. Each finding carries the path,
+  line and a passage reference, and the helper reads that passage before giving
+  an exact value. Every chat turn with connected folders tells the model these
+  tools exist. Delegated helpers get them with the other read-only file tools;
+  they never get `propose_file_knowledge`. When no passage matches a
+  question's wording, the turn instead carries up to six findings whose
+  wording or file path contains one of its first three distinctive words.
+- File search requires every word of a short search. A search of three or
+  more distinctive words that matches nothing is retried with any of them,
+  ranked so passages with more of the words come first. Every timestamp in a
+  file tool result also has a `<name>_utc` copy in plain UTC.
+- Matching passages are inserted just before the latest question. For Ollama,
+  OpenAI-compatible servers and OpenRouter, Sovra then sends one leading system
+  message and turns any later system entry into a user-role note. Some servers
+  keep only the first system message or reject later ones.
+- A question that sounds current ("latest", "today") is forced to web search
+  only when the connected folders have no matching passage, unless the person
+  explicitly asks to search the web.
+- `query_file_knowledge` returns every saved relationship. Each one's
+  `basis.tier` says where it came from: `deterministic_extraction` (a table),
+  `heuristic_extraction` (sentence wording, so check the cited passage), or
+  `model_inference` (a helper's proposal that you approved).
+
+Reviewed proposals can introduce a stable domain class or property identifier.
+A property declares the subject and object classes it accepts. Follow a named
+relationship in either direction or use **is a** to follow the category hierarchy.
+The review retains the cited version and rejects incompatible endpoints and
+category cycles. For local analysis across private notes, files, and saved work,
+see [Explore your sources](knowledge.md#explore-your-sources).
 
 Readers use opaque, version-bound references. Refreshing or revoking a source
 invalidates stale current references instead of combining passages from different
 versions. Partial text remains labelled even when every saved part has been read.
+
+## Save the wording you read
+
+On **Your folders**, search first, then press **Save this answer** under the
+passage you want to keep. You do not need a shortcut to do this.
+
+The saved card names three things:
+
+- **File** — the file the passage came from.
+- **Passage** — the lines and the wording Sovra read.
+- **Read on** — the UTC day that version was read. This is not a date written
+  in the file, and it is not the time the file was last modified.
+
+The folder index keeps the quotation and its citation across restarts. Repeated saves of the same passage keep one card. Search again to
+see the updated text. The card under **Answers you saved** still shows the
+wording, file, lines, and read date from the version you saved.
+
+Saving does not change the file. If you remove the folder, that saved answer
+is deleted with its grant. `/file-history` still only inspects retained
+observations.
 
 ## Meaning search
 

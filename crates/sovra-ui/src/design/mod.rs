@@ -19,16 +19,35 @@ use sovra_core::models::{ChromeKey, UiLanguage};
 
 pub use paragraph::paragraph;
 pub use responsive::{
-    WidthClass, initial_window_bounds, interface_scale, set_interface_scale, width_probe,
+    WidthClass, initial_window_bounds, interface_scale, is_short_window, set_interface_scale,
+    width_probe,
 };
 pub use styles::{
     FitsPane, SovraStyled, Surface, TextRole, button, markdown_style, page_header, primary_button,
     round_icon_button, title_button,
 };
+pub(crate) use styles::{slash_pill, text_with_slash_pills};
 pub use tokens::{
     AccentTokens, ChatTokens, GraphTokens, LayoutTokens, MotionTokens, RadiusTokens, SovraTokens,
     SpaceTokens, TileTokens, TileTone, tokens,
 };
+
+/// Letters typed after the skills pill. The `/` itself is never drawn as text.
+pub(crate) fn help_hint_command(progress: f32) -> &'static str {
+    if progress < 0.12 {
+        "▏"
+    } else if progress < 0.22 {
+        "h▏"
+    } else if progress < 0.32 {
+        "he▏"
+    } else if progress < 0.42 {
+        "hel▏"
+    } else if progress < 0.52 {
+        "help▏"
+    } else {
+        "help"
+    }
+}
 
 struct UiLanguageState(UiLanguage);
 

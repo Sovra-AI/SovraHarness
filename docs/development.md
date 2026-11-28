@@ -69,6 +69,7 @@ sets that flag. Keep test data and credentials outside the checkout. See
 | `cargo xtask check-styles` | Native styling boundaries |
 | `cargo xtask fix` | Apply formatting and Clippy fixes; review the diff afterward |
 | `cargo nextest run -p <crate>` | Test one crate |
+| `cargo bench -p sovra-core --bench search` | Time the search hot paths; see [Performance](performance.md) |
 
 For UI behavior changes, inspect and exercise the native app using Development
 MCP as required by [AGENTS.md](../AGENTS.md). Headless tests complement that check.
@@ -102,8 +103,10 @@ profiles can produce additional dependency artifacts; do not clean after every e
 ## Sign-in integration status
 
 Local account creation accepts a name, optionally paired email/password, and
-Google sign-in with a configured desktop OAuth client. The runtime persists
-account/session records through `MemoryStore`; passwords use Argon2id hashes.
+Google sign-in with a configured desktop OAuth client. **Continue as guest**
+stores a session only, with no account. That visit cannot accept or end a
+company decision. The runtime persists account/session records through
+`MemoryStore`; passwords use Argon2id hashes.
 Signing out clears the session without deleting the account or workspace data.
 Local accounts are not separate encrypted data stores or company SSO.
 

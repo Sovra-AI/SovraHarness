@@ -1,19 +1,30 @@
 //! Check the design contract where failures affect readability or real UI behaviour.
 
+#[path = "support/nav.rs"]
+mod nav;
+
 #[path = "styling/agent_progress.rs"]
 mod agent_progress;
 #[path = "styling/artifact_library.rs"]
 mod artifact_library;
+#[path = "styling/artifact_source.rs"]
+mod artifact_source;
 #[path = "styling/code_panel.rs"]
 mod code_panel;
 #[path = "styling/code_workspace.rs"]
 mod code_workspace;
+#[path = "styling/composer_hint.rs"]
+mod composer_hint;
 #[path = "styling/connection_feedback.rs"]
 mod connection_feedback;
+#[path = "styling/decisions.rs"]
+mod decisions;
 #[path = "styling/development.rs"]
 mod development;
 #[path = "styling/file_knowledge.rs"]
 mod file_knowledge;
+#[path = "styling/help_hint.rs"]
+mod help_hint;
 #[path = "styling/knowledge_profile.rs"]
 mod knowledge_profile;
 #[path = "styling/memory_citations.rs"]
@@ -28,8 +39,10 @@ mod memory_graph;
 mod memory_sources;
 #[path = "styling/messaging.rs"]
 mod messaging;
-#[path = "styling/model_catalog.rs"]
-mod model_catalog;
+#[path = "styling/microsoft.rs"]
+mod microsoft;
+#[path = "styling/plugins.rs"]
+mod plugins;
 #[path = "styling/raspberry_pi.rs"]
 mod raspberry_pi;
 #[path = "styling/remote_control.rs"]
@@ -38,10 +51,16 @@ mod remote_control;
 mod research_board;
 #[path = "styling/schedules.rs"]
 mod schedules;
+#[path = "styling/skills_example.rs"]
+mod skills_example;
+#[path = "styling/storage.rs"]
+mod storage;
 #[path = "styling/terminal.rs"]
 mod terminal;
 #[path = "styling/training.rs"]
 mod training;
+#[path = "styling/whatsapp_link.rs"]
+mod whatsapp_link;
 #[path = "styling/workspace_fit.rs"]
 mod workspace_fit;
 
@@ -50,27 +69,6 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Hsla, Rgba, TestAppContext, px, size};
 use sovra_runtime::Client;
 use sovra_ui::{Shell, design};
-
-/// Clicks a sidebar tab. In small windows the icon rail scrolls, so first bring the
-/// icon fully into view, as a person would.
-fn click_nav(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App, id: &'static str) {
-    if let Some(rail) = window.try_find("chat-history-rail-collapsed") {
-        for _ in 0..40 {
-            let (rail, icon) = (rail.bounds(), window.find(id).bounds());
-            if icon.top() >= rail.top() && icon.bottom() <= rail.bottom() {
-                break;
-            }
-            let dy = if icon.top() < rail.top() { 40. } else { -40. };
-            window.scroll(
-                "chat-history-rail-collapsed",
-                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(dy))),
-                cx,
-            );
-            window.render_frame(cx);
-        }
-    }
-    window.click(id, cx);
-}
 
 fn contrast(a: Hsla, b: Hsla) -> f32 {
     let luminance = |color: Hsla| {
@@ -184,6 +182,7 @@ fn both_modes_keep_native_components_and_product_surfaces_readable(cx: &mut Test
         cx.set_reduce_motion(true);
         let motion = design::tokens(cx).motion;
         assert!(motion.enter.is_zero() && motion.exit.is_zero() && motion.press.is_zero());
+        assert!(motion.help_hint.is_zero());
         assert_eq!(motion.enter_distance, px(0.));
     });
 }
@@ -202,7 +201,7 @@ fn appearance_lives_in_settings_at_minimum_and_default_window_sizes(cx: &mut Tes
             // The title bar stays empty: no product name, no appearance switch.
             assert!(window.try_find("toggle-appearance").is_none());
             assert!(window.try_find("title-logo").is_none());
-            click_nav(window, cx, "nav-settings");
+            nav::click_in_sidebar(window, "nav-settings", cx);
             window.render_frame(cx);
             for id in ["settings-theme-light", "settings-theme-dark"] {
                 let button = window.find(id);
@@ -263,8 +262,12 @@ fn buttons_and_clickable_controls_use_pointer_cursor(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn routing_choices_are_keyboard_operable(cx: &mut TestAppContext) {
-    let (client, _commands, _events) = Client::loopback();
+fn my_ais_actions_are_keyboard_operable(cx: &mut TestAppContext) {
+    use sovra_core::{
+        Event, NavTab,
+        models::{ModelConnection, ModelEvent, ModelKey, ModelPreferences, ProviderKind},
+    };
+    let (client, _commands, events) = Client::loopback();
     cx.update(|cx| sovra_ui::init(client, cx));
     let mut shell_entity = None;
     let window = cx.open_window(size(px(1100.), px(720.)), |window, cx| {
@@ -273,25 +276,46 @@ fn routing_choices_are_keyboard_operable(cx: &mut TestAppContext) {
         Root::new(shell, window, cx)
     });
     let shell = shell_entity.unwrap();
+    let mut connection = ModelConnection::new("test", ProviderKind::OpenRouter);
+    connection.has_credential = true;
+    events
+        .send_blocking(Event::Models(ModelEvent::Loaded {
+            connections: vec![connection],
+            preferences: ModelPreferences {
+                active: Some(ModelKey {
+                    connection_id: "test".into(),
+                    model_id: "chat-ai".into(),
+                }),
+                ..Default::default()
+            },
+        }))
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click("nav-my-ais", cx);
-        window.render_frame(cx);
-        for _ in 0..50 {
-            window.press("tab", cx);
-            if window.find(("routing-mode-btn", 1usize)).focused() == Some(true) {
-                break;
+        for (id, destination) in [
+            ("my-ais-chat-btn", NavTab::Chat),
+            ("open-models-catalog-btn", NavTab::Models),
+        ] {
+            window.render_frame(cx);
+            nav::click_in_sidebar(window, "nav-my-ais", cx);
+            window.render_frame(cx);
+            for _ in 0..50 {
+                window.press("tab", cx);
+                if window.find(id).focused() == Some(true) {
+                    break;
+                }
             }
+            assert_eq!(
+                window.find(id).focused(),
+                Some(true),
+                "keyboard focus must reach {id}"
+            );
+            window.press("space", cx);
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).workspace().active_tab, destination);
         }
-        assert_eq!(
-            window.find(("routing-mode-btn", 1usize)).focused(),
-            Some(true)
-        );
-        window.press("space", cx);
-        assert_eq!(
-            shell.read(cx).workspace().routing.mode,
-            sovra_core::SelectionMode::PerAgentModel
-        );
     })
     .unwrap();
 }
@@ -307,7 +331,7 @@ fn workspace_pages_and_actions_fit_compact_windows(cx: &mut TestAppContext) {
     });
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        click_nav(window, cx, "nav-schedules");
+        nav::click_in_sidebar(window, "nav-schedules", cx);
         window.render_frame(cx);
         window.click("schedule-create-toggle-btn", cx);
         window.render_frame(cx);
@@ -362,12 +386,13 @@ fn workspace_pages_and_actions_fit_compact_windows(cx: &mut TestAppContext) {
                 ("nav-knowledge", "sovra-knowledge-view"),
                 ("nav-schedules", "sovra-schedules-view"),
                 ("nav-skills", "sovra-skills-view"),
+                ("nav-plugins", "sovra-plugins-view"),
                 ("nav-settings", "sovra-settings-view"),
                 ("nav-connections", "connections-page"),
                 ("nav-groups", "sovra-groups-view"),
                 ("nav-models", "models-setup-home"),
             ] {
-                click_nav(window, cx, tab);
+                nav::click_in_sidebar(window, tab, cx);
                 window.render_frame(cx);
                 let bounds = window.find(page).bounds();
                 assert!(
@@ -601,7 +626,7 @@ fn wide_windows_keep_a_centred_readable_column(cx: &mut TestAppContext) {
             (left - right).abs() < px(80.),
             "column is centred: {left:?} vs {right:?}"
         );
-        window.click("nav-connections", cx);
+        nav::click_in_sidebar(window, "nav-connections", cx);
         window.render_frame(cx);
         let connections = window.find("connections-page").bounds();
         assert!(
@@ -632,12 +657,13 @@ fn workspace_pages_fit_at_double_interface_size(cx: &mut TestAppContext) {
             ("nav-knowledge", "sovra-knowledge-view"),
             ("nav-schedules", "sovra-schedules-view"),
             ("nav-skills", "sovra-skills-view"),
+            ("nav-plugins", "sovra-plugins-view"),
             ("nav-settings", "sovra-settings-view"),
             ("nav-connections", "connections-page"),
             ("nav-groups", "sovra-groups-view"),
             ("nav-models", "models-setup-home"),
         ] {
-            click_nav(window, cx, tab);
+            nav::click_in_sidebar(window, tab, cx);
             window.render_frame(cx);
             let bounds = window.find(page).bounds();
             assert!(
@@ -645,7 +671,7 @@ fn workspace_pages_fit_at_double_interface_size(cx: &mut TestAppContext) {
                 "{page} overflows horizontally at 200%: {bounds:?}"
             );
         }
-        click_nav(window, cx, "nav-settings");
+        nav::click_in_sidebar(window, "nav-settings", cx);
         window.render_frame(cx);
         let larger = window.find("settings-text-larger");
         assert!(larger.bounds().right() <= dimensions.width);

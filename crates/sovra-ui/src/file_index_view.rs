@@ -13,9 +13,7 @@ use gpui_kit::{
 };
 use sovra_core::{
     Command, NavTab,
-    file_index::{
-        IndexCommand, IndexQuery, IndexState, IndexStatus, IndexedRoot, MonitorMode, MonitorStatus,
-    },
+    file_index::{IndexCommand, IndexQuery, IndexState, IndexStatus, IndexedRoot, MonitorMode},
     skills::{SkillAction, SkillKind},
 };
 
@@ -26,12 +24,13 @@ use crate::{
 };
 
 mod browser;
-mod knowledge;
+pub(crate) mod knowledge;
 mod live;
 mod report;
 mod selection;
 
 pub(crate) struct FileIndexView {
+    pub(crate) discovery_source: Option<sovra_core::file_index::PassageRef>,
     knowledge: knowledge::KnowledgeView,
     browser: browser::BrowserView,
     report: report::ReportView,
@@ -39,6 +38,8 @@ pub(crate) struct FileIndexView {
     search: Entity<InputState>,
     _search: gpui_kit::Subscription,
     removing: Option<String>,
+    /// Folder grants whose removal has been confirmed and not yet reported done.
+    pending_removal: std::collections::BTreeSet<String>,
     detailed_roots: std::collections::BTreeSet<String>,
     options: std::collections::BTreeMap<String, sovra_core::file_index::ScanOptions>,
     picker: Option<Task<()>>,
@@ -50,8 +51,14 @@ pub(crate) struct FileIndexView {
 impl FileIndexView {
     pub(crate) fn apply(&mut self, event: &sovra_core::file_index::IndexEvent) {
         self.state.apply(event);
-        if matches!(event, sovra_core::file_index::IndexEvent::FoldersAdded(_)) {
-            self.state.notice = None;
+        match event {
+            sovra_core::file_index::IndexEvent::Roots(roots) => {
+                self.pending_removal
+                    .retain(|id| roots.iter().any(|root| root.id == *id));
+            }
+            sovra_core::file_index::IndexEvent::Error(_) => self.pending_removal.clear(),
+            sovra_core::file_index::IndexEvent::FoldersAdded(_) => self.state.notice = None,
+            _ => {}
         }
         if matches!(event, sovra_core::file_index::IndexEvent::Error(_)) {
             self.options.clear();
@@ -88,6 +95,7 @@ impl FileIndexView {
             },
         );
         Self {
+            discovery_source: None,
             knowledge: knowledge::KnowledgeView::new(window, cx),
             browser: browser::BrowserView::new(window, cx),
             report: report::ReportView::new(window, cx),
@@ -95,6 +103,7 @@ impl FileIndexView {
             search,
             _search: search_subscription,
             removing: None,
+            pending_removal: std::collections::BTreeSet::new(),
             detailed_roots: std::collections::BTreeSet::new(),
             options: std::collections::BTreeMap::new(),
             picker: None,
@@ -149,6 +158,11 @@ impl Shell {
     }
 
     pub(crate) fn index_command(&mut self, command: IndexCommand, cx: &mut Context<Self>) {
+        let findings_request = if let IndexCommand::BrowseFindings { request_id, .. } = &command {
+            Some(*request_id)
+        } else {
+            None
+        };
         let knowledge_request = match &command {
             IndexCommand::BrowseKnowledge { request_id, .. } => Some((*request_id, false)),
             IndexCommand::KnowledgeEvidence { request_id, .. } => Some((*request_id, true)),
@@ -174,6 +188,14 @@ impl Shell {
             .0
             .send(Command::FileIndex(command))
         {
+            if let Some(request_id) = findings_request {
+                self.file_index
+                    .state
+                    .apply(&sovra_core::file_index::IndexEvent::Findings {
+                        request_id,
+                        result: Err(sovra_core::file_index::IndexError(error.to_string())),
+                    });
+            }
             if let Some((request_id, evidence)) = knowledge_request {
                 let error = sovra_core::file_index::IndexError(error.to_string());
                 self.file_index.state.apply(&if evidence {
@@ -276,9 +298,6 @@ impl Shell {
 }
 
 pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    if shell.file_index.knowledge.active {
-        return knowledge::render(shell, cx).into_any_element();
-    }
     let t = design::tokens(cx);
     let state = &shell.file_index.state;
     if browser::is_open(shell) {
@@ -291,18 +310,18 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
     let mut panel = v_flex().id("file-index-panel").test_support().min_w_0().w_full().gap(t.space.small)
         .sovra_surface(Surface::Matte, cx).p(t.space.medium)
         .child(div().sovra_text(TextRole::SectionTitle, cx).child("Your folders"))
-        .child(h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small)
-            .child(design::button("index-folder", "Add folders", cx).max_w_full().on_click(cx.listener(|shell, _, window, cx| shell.choose_index_folder(window, cx))))
-            .child(knowledge::entry(cx)))
+        .child(design::button("index-folder", "Add folders", cx).self_start().max_w_full()
+            .on_click(cx.listener(|shell, _, window, cx| shell.choose_index_folder(window, cx))))
         .child(div().sovra_text(TextRole::Caption, cx).child("Choose one or more folders to search on this computer. Chat sends requested file details and saved passages to your selected AI service. Files stay in their original folders."))
         .children(state.notice.as_ref().map(|notice| div().sovra_text(TextRole::Body, cx).child(notice.clone())))
         .children(selection::render(shell, cx))
         .children((!state.roots.is_empty()).then(|| div().id("index-capture-summary").test_support()
             .role(gpui_kit::Role::Status).aria_label(capture_summary.clone())
             .min_w_0().sovra_text(TextRole::Body, cx).child(capture_summary)))
+        .children(state.roots.iter().filter(|root| root.status == IndexStatus::Scanning).map(|root| folder_card(shell, root, cx)))
         .children((!state.roots.is_empty()).then(|| render_search(shell, cx)))
         .children((!state.roots.is_empty()).then(|| browser::render(shell, cx)))
-        .children(state.roots.iter().map(|root| root_row(root, state.monitors.get(&root.id), state.semantic.iter().find(|s| s.setting.root_id == root.id), shell.file_index.removing.as_deref() == Some(root.id.as_str()), shell.file_index.detailed_roots.contains(&root.id), shell.file_index.options.get(&root.id).copied(), cx)));
+        .children(state.roots.iter().filter(|root| root.status != IndexStatus::Scanning).map(|root| folder_card(shell, root, cx)));
     if let Some(root_id) = shell
         .file_index
         .semantic_root
@@ -357,9 +376,7 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
             )),
         ));
     }
-    panel
-        .child(crate::knowledge_review::render(state, cx))
-        .into_any_element()
+    panel.into_any_element()
 }
 
 fn render_search(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
@@ -376,7 +393,7 @@ fn render_search(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + u
             .child(
                 div()
                     .sovra_text(TextRole::Caption, cx)
-                    .child("Enter a word or phrase from a file to see its saved text and source."),
+                    .child("Enter a word or phrase from a file to see its saved text and source. Press Save this answer to keep the wording you read."),
             )
             .child(Input::new(&shell.file_index.search).aria_label("Search indexed files"))
             .child(
@@ -438,32 +455,128 @@ fn render_search(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + u
         if let Some(note) = &passage.note {
             result = result.child(div().sovra_text(TextRole::Caption, cx).child(note.clone()));
         }
+        let reference = passage.reference.clone();
+        let already = state
+            .saved_answers
+            .iter()
+            .any(|answer| answer.reference() == &passage.reference);
+        result = result.child(
+            design::button(
+                ("save-dated-answer", index),
+                if already { "Saved" } else { "Save this answer" },
+                cx,
+            )
+            .disabled(already)
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.index_command(IndexCommand::SaveAnswer(reference.clone()), cx);
+                cx.notify();
+            })),
+        );
         panel = panel.child(result);
+    }
+    if !state.saved_answers.is_empty() || state.next_saved_before.is_some() {
+        panel = panel.child(
+            div()
+                .sovra_text(TextRole::SectionTitle, cx)
+                .child("Answers you saved"),
+        );
+        for (index, answer) in state.saved_answers.iter().enumerate() {
+            let words = answer.screen_words();
+            let preview: String = answer.wording().chars().take(800).collect();
+            panel = panel.child(
+                v_flex()
+                    .id(("saved-dated-answer", index))
+                    .test_support()
+                    .aria_label(words)
+                    .min_w_0()
+                    .gap(t.space.compact)
+                    .p(t.space.small)
+                    .sovra_surface(Surface::Subtle, cx)
+                    .child(
+                        div()
+                            .sovra_text(TextRole::Caption, cx)
+                            .child(format!("File: {}", answer.file())),
+                    )
+                    .child(div().sovra_text(TextRole::Caption, cx).child(format!(
+                        "Passage: lines {}–{}",
+                        answer.start_line(),
+                        answer.end_line()
+                    )))
+                    .child(div().sovra_text(TextRole::Body, cx).child(preview))
+                    .child(
+                        div()
+                            .sovra_text(TextRole::Caption, cx)
+                            .child(answer.read_date_sentence()),
+                    )
+                    .child(
+                        div()
+                            .sovra_text(TextRole::Body, cx)
+                            .child("A later edit of the file does not replace this wording."),
+                    ),
+            );
+        }
+        if let Some(before) = state.next_saved_before {
+            panel = panel.child(
+                design::button("older-saved-answers", "More saved answers", cx).on_click(
+                    cx.listener(move |shell, _, _, cx| {
+                        shell.index_command(
+                            IndexCommand::ListAnswers {
+                                before: Some(before),
+                            },
+                            cx,
+                        );
+                    }),
+                ),
+            );
+        }
     }
     panel
 }
 
-fn root_row(
+enum RemovalPrompt {
+    None,
+    Confirm,
+    Working,
+}
+
+fn folder_card(
+    shell: &Shell,
     root: &IndexedRoot,
-    monitor: Option<&MonitorStatus>,
-    semantic: Option<&sovra_core::file_index::semantic::SemanticStatus>,
-    removing: bool,
-    detailed: bool,
-    pending_options: Option<sovra_core::file_index::ScanOptions>,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
+    let state = &shell.file_index.state;
+    let monitor = state.monitors.get(&root.id);
+    let semantic = state.semantic.iter().find(|s| s.setting.root_id == root.id);
+    let pending_options = shell.file_index.options.get(&root.id).copied();
+    let detailed = shell.file_index.detailed_roots.contains(&root.id);
+    let removal = if shell.file_index.pending_removal.contains(&root.id) {
+        RemovalPrompt::Working
+    } else if shell.file_index.removing.as_deref() == Some(root.id.as_str()) {
+        RemovalPrompt::Confirm
+    } else {
+        RemovalPrompt::None
+    };
     let t = design::tokens(cx);
     let has_notices =
         !root.issues.is_empty() || root.progress.skipped > 0 || root.progress.failed > 0;
+    let queued;
     let status = match root.status {
         IndexStatus::Pending => {
-            if root.auto_refresh {
-                "Waiting to read this folder"
+            if root.auto_refresh
+                && let Some(active) = state
+                    .roots
+                    .iter()
+                    .find(|r| r.status == IndexStatus::Scanning)
+            {
+                queued = format!("Queued · currently scanning {}", active.path.display());
+                &queued
+            } else if root.auto_refresh {
+                "Queued for indexing"
             } else {
                 "Paused — turn on automatic updates to read it"
             }
         }
-        IndexStatus::Scanning => "Reading your files…",
+        IndexStatus::Scanning => "Scanning",
         IndexStatus::Ready if has_notices => "Done — a few files need a look",
         IndexStatus::Ready => "Done — ready to search",
         IndexStatus::Cancelled => "Stopped — press Refresh to carry on",
@@ -499,22 +612,26 @@ fn root_row(
                 )))
                 .test_support()
                 .role(gpui_kit::Role::Status)
-                .aria_label(status)
+                .aria_label(status.to_owned())
                 .sovra_text(TextRole::Body, cx)
-                .child(status),
+                .child(status.to_owned()),
         );
         let row = match live::found_summary(root, cx) {
             Some(found) => row.child(found),
             None => row,
         };
-        // The plain-number detail stays for people who want it, in everyday words.
-        row.child(div().sovra_text(TextRole::Caption, cx).child(format!(
+        if root.status == IndexStatus::Pending && root.completed_at.is_none() {
+            row
+        } else {
+            // The plain-number detail stays for people who want it, in everyday words.
+            row.child(div().sovra_text(TextRole::Caption, cx).child(format!(
             "Last time: {} new or changed · {} already saved · {} left out · {} couldn't be read",
             sovra_core::file_index::ontology::group_digits(progress.indexed),
             sovra_core::file_index::ontology::group_digits(progress.reused),
             sovra_core::file_index::ontology::group_digits(progress.skipped),
             sovra_core::file_index::ontology::group_digits(progress.failed),
         )))
+        }
     };
     if has_notices {
         row = row.child(div()
@@ -687,23 +804,40 @@ fn root_row(
             })),
         );
     }
-    actions = actions.child(
-        design::button(
-            gpui_kit::SharedString::from(format!("remove-index-{remove_id}")),
-            "Remove",
-            cx,
-        )
-        .on_click(cx.listener(move |shell, _, _, cx| {
-            shell.file_index.removing = Some(remove_id.clone());
-            cx.notify();
-        })),
-    );
+    if matches!(removal, RemovalPrompt::Working) {
+        row = row.child(
+            div()
+                .id(gpui_kit::SharedString::from(format!(
+                    "index-removing-{remove_id}"
+                )))
+                .test_support()
+                .min_w_0()
+                .sovra_text(TextRole::Body, cx)
+                .child("Removing this folder from Knowledge. The original files stay in place."),
+        );
+    } else {
+        actions = actions.child(
+            design::button(
+                gpui_kit::SharedString::from(format!("remove-index-{remove_id}")),
+                "Remove",
+                cx,
+            )
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.file_index.removing = Some(remove_id.clone());
+                cx.notify();
+            })),
+        );
+    }
     row = row.child(actions);
-    if removing {
+    if matches!(removal, RemovalPrompt::Confirm) {
         let id = root.id.clone();
         row = row.child(div().sovra_text(TextRole::Body, cx).child("Remove this folder's saved index and access grant? The original files stay in place. Knowledge review history stays on this device but becomes unavailable, including after re-adding this folder."))
             .child(h_flex().flex_wrap().gap(t.space.small)
-                .child(design::button(gpui_kit::SharedString::from(format!("confirm-remove-index-{id}")), "Remove index", cx).on_click(cx.listener(move |shell, _, _, cx| { shell.file_index.removing = None; shell.index_command(IndexCommand::Remove { root_id: id.clone() }, cx); })))
+                .child(design::button(gpui_kit::SharedString::from(format!("confirm-remove-index-{id}")), "Remove index", cx).on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.file_index.removing = None;
+                    shell.file_index.pending_removal.insert(id.clone());
+                    shell.index_command(IndexCommand::Remove { root_id: id.clone() }, cx);
+                })))
                 .child(design::button(gpui_kit::SharedString::from(format!("keep-index-{}", root.id)), "Keep", cx).on_click(cx.listener(|shell, _, _, cx| { shell.file_index.removing = None; cx.notify(); }))));
     }
     let details_id = root.id.clone();
@@ -1113,9 +1247,102 @@ mod tests {
         );
         cx.update_window(window.into(), |_, window, cx| {
             click_control(window, cx, "confirm-remove-index-chosen");
+            window.render_frame(cx);
+            assert!(
+                window.find("index-removing-chosen").bounds().size.height > px(0.),
+                "confirming removal says the folder is being removed"
+            );
+            assert!(shell.read(cx).file_index.pending_removal.contains("chosen"));
         })
         .unwrap();
         assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command, Command::FileIndex(IndexCommand::Remove { root_id }) if root_id == "chosen")));
+        events
+            .send_blocking(Event::FileIndex(IndexEvent::Roots(vec![])))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("index-removing-chosen").is_none());
+            assert_eq!(shell.read(cx).file_index.pending_removal.len(), 0);
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn saving_a_folder_answer_shows_the_file_passage_and_read_date(cx: &mut TestAppContext) {
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut shell = None;
+        let window = cx.open_window(size(px(1280.), px(1000.)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.file_index.apply(&IndexEvent::Roots(vec![root()]));
+                shell.select_tab(NavTab::Knowledge, cx);
+                shell.select_knowledge_section(crate::knowledge_view::KnowledgeSection::Files, cx);
+            });
+            window.render_frame(cx);
+            assert!(window.try_find(("save-dated-answer", 0usize)).is_none());
+            assert!(window.try_find(("saved-dated-answer", 0usize)).is_none());
+            shell.update(cx, |shell, _cx| {
+                let request_id = shell.file_index.state.begin_search();
+                shell.file_index.apply(&IndexEvent::Results {
+                    request_id,
+                    passages: vec![sovra_core::file_index::IndexPassage {
+                        reference: sovra_core::file_index::PassageRef {
+                            root_id: "chosen".into(),
+                            file_id: "file".into(),
+                            version_id: "version-read".into(),
+                            ordinal: 0,
+                        },
+                        path: "keeper-note.txt".into(),
+                        text: "The allotment levy is forty-two dinars.".into(),
+                        start_line: 3,
+                        end_line: 4,
+                        mime_type: "text/plain".into(),
+                        note: None,
+                        observed_at: 1_700_000_000,
+                        modified_at: Some(1_600_000_000),
+                    }],
+                });
+            });
+            window.render_frame(cx);
+            window.click(("save-dated-answer", 0usize), cx);
+            assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|c| matches!(c, Command::FileIndex(IndexCommand::SaveAnswer(r)) if r.version_id=="version-read")));
+            shell.update(cx, |shell, cx| {
+                let answer=sovra_core::file_index::DatedAnswer::save(&shell.file_index.state.passages[0]).unwrap();
+                shell.file_index.apply(&IndexEvent::AnswerSaved(answer));
+                cx.notify();
+            });
+            window.render_frame(cx);
+            let words = window
+                .find(("saved-dated-answer", 0usize))
+                .label()
+                .expect("saved answer is on screen")
+                .to_string();
+            assert!(words.contains("keeper-note.txt"), "{words}");
+            assert!(words.contains("lines 3–4"), "{words}");
+            assert!(words.contains("forty-two dinars"), "{words}");
+            assert!(words.contains("14 November 2023"), "{words}");
+            assert!(
+                words.contains("This date is when this version was read."),
+                "{words}"
+            );
+            assert!(
+                words.contains("A later edit of the file does not replace this wording."),
+                "{words}"
+            );
+            assert!(!words.contains("13 September 2020"), "{words}");
+            let lower = words.to_ascii_lowercase();
+            assert!(!lower.contains("market"), "{words}");
+            assert!(!lower.contains("licen"), "{words}");
+            assert!(!lower.contains("industry"), "{words}");
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

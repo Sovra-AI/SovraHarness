@@ -47,6 +47,44 @@ impl Computer {
     }
 
     fn configured(name: &str, key: u8, facts: &[&str], training: bool, fresh: bool) -> Self {
+        Self::open(
+            name,
+            [key; 32],
+            facts,
+            training,
+            fresh,
+            sovra_mesh::Reach::LocalOnly,
+        )
+    }
+
+    /// A computer that can never be reached directly: everything it sends and
+    /// receives crosses a relay on the internet. Its key is new each run, so two
+    /// runs at once never look like one computer to the relay.
+    fn far_away(name: &str) -> Self {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut key = [0u8; 32];
+        for (index, chunk) in key.chunks_mut(8).enumerate() {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            (
+                std::time::SystemTime::now(),
+                std::process::id(),
+                name,
+                index,
+            )
+                .hash(&mut hasher);
+            chunk.copy_from_slice(&hasher.finish().to_le_bytes());
+        }
+        Self::open(name, key, &[], false, true, sovra_mesh::Reach::RelayOnly)
+    }
+
+    fn open(
+        name: &str,
+        key: [u8; 32],
+        facts: &[&str],
+        training: bool,
+        fresh: bool,
+        reach: sovra_mesh::Reach,
+    ) -> Self {
         let facts: Vec<String> = facts.iter().map(|fact| (*fact).to_owned()).collect();
         let memory: Option<sovra_runtime::MemoryFactory> = (!facts.is_empty()).then(|| {
             Box::new(move || {
@@ -76,14 +114,15 @@ impl Computer {
             AgentConfig::default(),
             RuntimeServices {
                 training: training.then(|| sovra_runtime::TrainingConfig {
-                    engine: Arc::new(sovra_train::BurnTrainingEngine),
+                    engine: Arc::new(sovra_train::BurnTrainingEngine::processor()),
                     directory: dir.join("training"),
+                    outlets: None,
                 }),
                 memory,
                 groups: Some(GroupServices {
                     transport: Box::new(move || {
                         Box::pin(async move {
-                            sovra_mesh::Mesh::bind([key; 32], sovra_mesh::Reach::LocalOnly)
+                            sovra_mesh::Mesh::bind(key, reach)
                                 .await
                                 .map(|mesh| {
                                     Arc::new(mesh) as Arc<dyn sovra_core::group::GroupTransport>
@@ -91,9 +130,10 @@ impl Computer {
                                 .map_err(|error| error.to_string())
                         })
                     }),
-                    store: Arc::new(sovra_mesh::FileGroupStore::new(store_dir)),
+                    store: Arc::new(sovra_mesh::FileGroupStore::new(store_dir.clone())),
                     qr: None,
                     helper_model: None,
+                    more: Some(Arc::new(sovra_mesh::FileGroupStores::new(store_dir))),
                 }),
                 ..RuntimeServices::default()
             },
@@ -420,4 +460,310 @@ async fn two_computers_in_the_same_room_join_by_code_and_matching_pictures() {
         .roster("Dad in the group by code", |state| state.people.len() == 2)
         .await;
     assert_eq!(joined.name, "Family");
+}
+
+/// Two computers that can never connect directly, as in two homes whose routers
+/// block everything else: the invite, the join and every share cross n0's relays
+/// on the real internet. Needs the internet, so it runs only when asked:
+/// `cargo test -p sovra-app --test two_computers far_apart -- --ignored`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the internet: talks through n0's public relays"]
+async fn two_computers_far_apart_form_a_group_and_share_through_a_relay() {
+    let mum = Computer::far_away("far-mum");
+    let dad = Computer::far_away("far-dad");
+
+    mum.send(GroupCommand::Create {
+        name: "Family".into(),
+        your_name: "Mum".into(),
+        computer_name: "Mum's laptop".into(),
+    });
+    mum.roster("the new group", |state| state.name == "Family")
+        .await;
+    mum.send(GroupCommand::InvitePerson {
+        name: "Dad".into(),
+        role: Role::Member,
+    });
+    let link = mum
+        .wait("an invite link", |event| match event {
+            GroupEvent::InviteReady { link, .. } => Some(link),
+            _ => None,
+        })
+        .await;
+    let read = sovra_core::group::JoinLink::parse(&link, sovra_core::Timestamp(0))
+        .expect("a link Sovra made");
+    assert!(
+        read.relay.is_some(),
+        "a link made straight after starting still says how to reach Mum from afar"
+    );
+    assert!(read.addrs.is_empty(), "no direct address to fall back on");
+
+    dad.send(GroupCommand::Join {
+        link,
+        computer_name: "Dad's desktop".into(),
+    });
+    dad.roster("Dad in the group", |state| state.people.len() == 2)
+        .await;
+
+    // A note one way, and a document far bigger than a note the other way.
+    dad.send(GroupCommand::Share {
+        text: "The boiler service is booked for 12 March".into(),
+        about: vec!["boiler".into()],
+        with: None,
+    });
+    mum.wait("Dad's detail on Mum's laptop", |event| match event {
+        GroupEvent::Knowledge(details) if details.iter().any(|d| d.text.contains("12 March")) => {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    let letter = "A long letter to the family.\n".repeat(15_000);
+    mum.send(GroupCommand::ShareArtifact {
+        title: "Family letter".into(),
+        kind: ArtifactKind::Checklist,
+        language: String::new(),
+        content: letter.clone(),
+        new_version_of: None,
+        local_id: "art-letter".into(),
+        with: None,
+    });
+    let received = dad
+        .artifacts("Mum's letter on Dad's desktop", |artifacts| {
+            artifacts.iter().any(|a| a.title == "Family letter")
+        })
+        .await;
+    assert_eq!(
+        received
+            .iter()
+            .find(|a| a.title == "Family letter")
+            .map(|a| a.content.len()),
+        Some(letter.len()),
+        "the whole document arrived"
+    );
+
+    // Both screens can say the connection is relayed.
+    for (computer, who) in [(&mum, "Mum"), (&dad, "Dad")] {
+        computer.send(GroupCommand::CheckNow);
+        computer
+            .wait(&format!("{who}'s relayed route"), |event| match event {
+                GroupEvent::Network(network)
+                    if network.reach == sovra_core::group::Reachability::Anywhere
+                        && network
+                            .routes
+                            .values()
+                            .any(|route| *route == sovra_core::group::Route::Relayed) =>
+                {
+                    Some(())
+                }
+                _ => None,
+            })
+            .await;
+    }
+}
+
+// ---- two processes on two networks -------------------------------------------
+//
+// The next two tests are one run split across two programs, so each can be
+// started on a different network (two machines, or two network namespaces each
+// behind its own router). They meet through the files in `SOVRA_FAR_DIR`, as
+// people do through an email: the inviter leaves the link there.
+//
+//   SOVRA_FAR_DIR=/shared/dir cargo test -p sovra-app --test two_computers \
+//       far_network_inviter -- --ignored --exact
+//   SOVRA_FAR_DIR=/shared/dir cargo test -p sovra-app --test two_computers \
+//       far_network_joiner -- --ignored --exact
+
+fn far_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(
+        std::env::var_os("SOVRA_FAR_DIR").expect("SOVRA_FAR_DIR names a folder both sides share"),
+    )
+}
+
+/// Waits for the other program to leave `name` in the shared folder.
+async fn far_file(name: &str) -> String {
+    let path = far_dir().join(name);
+    tokio::time::timeout(Duration::from_secs(120), async {
+        loop {
+            if let Ok(text) = std::fs::read_to_string(&path)
+                && !text.is_empty()
+            {
+                return text;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the other side never wrote {name}"))
+}
+
+fn far_note(name: &str, text: &str) {
+    let path = far_dir().join(name);
+    let partial = far_dir().join(format!("{name}.partial"));
+    std::fs::write(&partial, text).expect("the shared folder is writable");
+    std::fs::rename(&partial, &path).expect("the shared folder is writable");
+}
+
+impl Computer {
+    /// A computer with ordinary internet reach and a key that is new each run.
+    fn on_the_internet(name: &str) -> Self {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut key = [0u8; 32];
+        for (index, chunk) in key.chunks_mut(8).enumerate() {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            (
+                std::time::SystemTime::now(),
+                std::process::id(),
+                name,
+                index,
+            )
+                .hash(&mut hasher);
+            chunk.copy_from_slice(&hasher.finish().to_le_bytes());
+        }
+        if std::env::var_os("SOVRA_FAR_LOG").is_some() {
+            let _ = tracing_subscriber::fmt()
+                .with_env_filter("sovra_mesh=debug,sovra_runtime=debug,iroh=warn")
+                .with_writer(std::io::stderr)
+                .with_ansi(false)
+                .try_init();
+        }
+        // `SOVRA_FAR_REACH=relay` keeps every packet on a relay, for a network
+        // where nothing else gets through.
+        let reach = if std::env::var_os("SOVRA_FAR_REACH").is_some_and(|value| value == "relay") {
+            sovra_mesh::Reach::RelayOnly
+        } else {
+            sovra_mesh::Reach::Internet
+        };
+        Self::open(name, key, &[], false, true, reach)
+    }
+
+    /// Watches how this computer reaches the other one for `watch` and returns
+    /// every route it saw, in order. It only listens: a relay passes little, and
+    /// asking again and again would crowd out the document being sent.
+    async fn routes_seen(&self, watch: Duration) -> Vec<String> {
+        let mut seen: Vec<String> = Vec::new();
+        let until = tokio::time::Instant::now() + watch;
+        loop {
+            let left = until.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() {
+                return seen;
+            }
+            let Some(route) = self
+                .try_wait(left, |event| match event {
+                    GroupEvent::Network(network) if !network.checking => {
+                        Some(network.routes.values().next().copied())
+                    }
+                    _ => None,
+                })
+                .await
+            else {
+                return seen;
+            };
+            let label = match route {
+                Some(sovra_core::group::Route::Direct) => "direct",
+                Some(sovra_core::group::Route::Relayed) => "relayed",
+                None => "none",
+            };
+            if seen.last().map(String::as_str) != Some(label) {
+                seen.push(label.to_owned());
+            }
+            if label == "direct" {
+                return seen;
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "one half of a two-network run: needs SOVRA_FAR_DIR and the joiner"]
+async fn far_network_inviter() {
+    let started = std::time::Instant::now();
+    let mum = Computer::on_the_internet("net-mum");
+    mum.send(GroupCommand::Create {
+        name: "Family".into(),
+        your_name: "Mum".into(),
+        computer_name: "Mum's laptop".into(),
+    });
+    mum.roster("the new group", |state| state.name == "Family")
+        .await;
+    mum.send(GroupCommand::InvitePerson {
+        name: "Dad".into(),
+        role: Role::Member,
+    });
+    let link = mum
+        .wait("an invite link", |event| match event {
+            GroupEvent::InviteReady { link, .. } => Some(link),
+            _ => None,
+        })
+        .await;
+    far_note("link", &link);
+    mum.roster("Dad in the group", |state| state.people.len() == 2)
+        .await;
+    let joined = started.elapsed();
+
+    mum.wait("Dad's note on Mum's laptop", |event| match event {
+        GroupEvent::Knowledge(details) if details.iter().any(|d| d.text.contains("12 March")) => {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    let letter = "A long letter to the family.\n".repeat(15_000);
+    let sent = std::time::Instant::now();
+    mum.send(GroupCommand::ShareArtifact {
+        title: "Family letter".into(),
+        kind: ArtifactKind::Checklist,
+        language: String::new(),
+        content: letter,
+        new_version_of: None,
+        local_id: "art-letter".into(),
+        with: None,
+    });
+    let routes = mum.routes_seen(Duration::from_secs(45)).await;
+    let arrived = far_file("joiner").await;
+    far_note(
+        "inviter",
+        &format!(
+            "joined after {joined:?}; routes {routes:?}; letter confirmed {:?} after sending; joiner said: {arrived}",
+            sent.elapsed()
+        ),
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "one half of a two-network run: needs SOVRA_FAR_DIR and the inviter"]
+async fn far_network_joiner() {
+    let link = far_file("link").await;
+    let started = std::time::Instant::now();
+    let dad = Computer::on_the_internet("net-dad");
+    dad.send(GroupCommand::Join {
+        link,
+        computer_name: "Dad's desktop".into(),
+    });
+    dad.roster("Dad in the group", |state| state.people.len() == 2)
+        .await;
+    let joined = started.elapsed();
+    dad.send(GroupCommand::Share {
+        text: "The boiler service is booked for 12 March".into(),
+        about: vec!["boiler".into()],
+        with: None,
+    });
+    let waiting = std::time::Instant::now();
+    let received = dad
+        .artifacts("Mum's letter on Dad's desktop", |artifacts| {
+            artifacts.iter().any(|a| a.title == "Family letter")
+        })
+        .await;
+    let letter = waiting.elapsed();
+    let bytes = received
+        .iter()
+        .find(|a| a.title == "Family letter")
+        .map_or(0, |a| a.content.len());
+    assert_eq!(bytes, 435_000, "the whole document arrived");
+    let routes = dad.routes_seen(Duration::from_secs(45)).await;
+    far_note(
+        "joiner",
+        &format!(
+            "joined after {joined:?}; letter of {bytes} bytes after {letter:?}; routes {routes:?}"
+        ),
+    );
 }

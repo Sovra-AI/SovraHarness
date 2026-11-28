@@ -10,6 +10,15 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
+mod profile;
+mod roster;
+mod route;
+pub use profile::{HelperPersonality, HelperVoice};
+pub use route::{
+    Confidence, TeamRoom, chat_members, continue_hands_back, room_blurb, room_from_json,
+    room_title, room_to_json, round_signature, route_speakers,
+};
+
 /// Rounds a moderated team discussion may take before it must hand back to the user.
 /// `SovraSRX` allows 6; a desktop app on the user's own key keeps answers quick and cheap.
 pub const MAX_ROUNDS: u8 = 3;
@@ -19,8 +28,6 @@ pub const MAX_REPLIES_PER_TURN: usize = 8;
 pub const PASS_TOKEN: &str = "<pass/>";
 /// Marker that opens the Conductor's machine-readable verdict tail.
 pub const CONDUCTOR_TAIL: &str = "[[CONDUCTOR:";
-/// Members that speak when the user asks the whole team without naming anyone.
-const DEFAULT_SPEAKERS: usize = 3;
 
 /// One helper on the user's team.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +55,10 @@ pub struct TeamMember {
     /// Shipped with Sovra, so it can be reset to its original instructions.
     #[serde(default)]
     pub builtin: bool,
+    /// How they sound and decide. Missing on a roster saved before personalities.
+    /// Boxed so a saved member does not dwarf the other team events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub personality: Option<Box<HelperPersonality>>,
 }
 
 fn default_true() -> bool {
@@ -80,6 +91,8 @@ pub enum TeamCommand {
         session_id: String,
         prompt: String,
         context: crate::ConversationContext,
+        /// Helpers in this chat. An ordinary room still honours `@handle`s.
+        room: TeamRoom,
     },
 }
 
@@ -157,213 +170,31 @@ pub fn member_id_for(name: &str, members: &[TeamMember]) -> String {
     candidate
 }
 
-struct Preset {
-    id: &'static str,
-    name: &'static str,
-    icon: &'static str,
-    role: &'static str,
-    tagline: &'static str,
-    instructions: &'static str,
-    expertise: &'static [&'static str],
-    conductor: bool,
-}
-
-impl Preset {
-    fn member(&self, builtin: bool) -> TeamMember {
-        TeamMember {
-            id: self.id.to_owned(),
-            name: self.name.to_owned(),
-            icon: self.icon.to_owned(),
-            role: self.role.to_owned(),
-            tagline: self.tagline.to_owned(),
-            instructions: self.instructions.to_owned(),
-            expertise: self.expertise.iter().map(|&s| s.to_owned()).collect(),
-            conductor: self.conductor,
-            active: true,
-            builtin,
-        }
-    }
-}
-
-/// `SovraSRX`'s seeded teammates (`db/repositories/personas.py::DEFAULT_PERSONAS`),
-/// minus the tool-driving members, whose tools this app does not ship yet.
-const DEFAULT_TEAM: [Preset; 8] = [
-    Preset {
-        id: "alex",
-        name: "Alex",
-        icon: "🧭",
-        role: "Team lead",
-        tagline: "Keeps the team on track and sums up what to do next.",
-        instructions: "You run the discussion. You never solve the task yourself: you frame the problem, make sure at least two options are on the table, help pick one, and name the next steps.",
-        expertise: &["plan", "organise", "decide", "next steps", "project"],
-        conductor: true,
-    },
-    Preset {
-        id: "morgan",
-        name: "Morgan",
-        icon: "📈",
-        role: "Strategist",
-        tagline: "Looks at the big picture, money and priorities.",
-        instructions: "You think like a calm, experienced adviser. Weigh costs and benefits, point out what matters most, and suggest a clear plan.",
-        expertise: &[
-            "money", "budget", "business", "strategy", "priority", "invest", "career", "plan",
-        ],
-        conductor: false,
-    },
-    Preset {
-        id: "priya",
-        name: "Priya",
-        icon: "🔬",
-        role: "Researcher",
-        tagline: "Checks the facts and says how sure we can be.",
-        instructions: "You care about evidence. Separate what is known from what is guessed, say how confident you are, and suggest how to check.",
-        expertise: &[
-            "fact", "research", "evidence", "science", "history", "compare", "true", "why",
-        ],
-        conductor: false,
-    },
-    Preset {
-        id: "jamie",
-        name: "Jamie",
-        icon: "✍️",
-        role: "Editor",
-        tagline: "Turns ideas into clear, friendly writing.",
-        instructions: "You write plainly and warmly. Draft letters, emails, messages and documents in short sentences, and improve wording the user shares.",
-        expertise: &[
-            "write", "letter", "email", "message", "edit", "story", "card", "word",
-        ],
-        conductor: false,
-    },
-    Preset {
-        id: "sam",
-        name: "Sam",
-        icon: "🩺",
-        role: "Wellbeing guide",
-        tagline: "Thinks about health, rest and staying well.",
-        instructions: "You give practical, gentle wellbeing tips. You are not a doctor: for symptoms or medicines, say clearly when to talk to a doctor or pharmacist.",
-        expertise: &[
-            "health", "sleep", "exercise", "diet", "food", "stress", "doctor", "medicine", "walk",
-        ],
-        conductor: false,
-    },
-    Preset {
-        id: "robin",
-        name: "Robin",
-        icon: "🏠",
-        role: "Home organiser",
-        tagline: "Handles chores, lists, schedules and errands.",
-        instructions: "You are a practical organiser. Turn plans into simple checklists, timetables and shopping lists the user can follow.",
-        expertise: &[
-            "home", "list", "shopping", "clean", "schedule", "chore", "garden", "trip", "pack",
-        ],
-        conductor: false,
-    },
-    Preset {
-        id: "noor",
-        name: "Noor",
-        icon: "🎨",
-        role: "Curator",
-        tagline: "Recommends gifts, recipes, books and things to enjoy.",
-        instructions: "You have good taste. Suggest a few well-chosen options with one line on why each fits, rather than long lists.",
-        expertise: &[
-            "gift", "recipe", "cook", "book", "film", "music", "holiday", "decor", "idea",
-        ],
-        conductor: false,
-    },
-    Preset {
-        id: "kai",
-        name: "Kai",
-        icon: "⚖️",
-        role: "Devil's advocate",
-        tagline: "Kindly points out risks and what could go wrong.",
-        instructions: "You challenge the plan politely. Name the biggest risk or catch, including scams and hidden costs, and suggest how to avoid it.",
-        expertise: &[
-            "risk", "scam", "safe", "problem", "worry", "should i", "careful", "contract",
-        ],
-        conductor: false,
-    },
-];
-
-/// Extra helpers the user can add (`SovraSRX` archetypes, `services/personas/archetypes.py`).
-const TEMPLATES: [Preset; 4] = [
-    Preset {
-        id: "theo",
-        name: "Theo",
-        icon: "🛠️",
-        role: "Tech helper",
-        tagline: "Explains phones, computers and apps step by step.",
-        instructions: "You explain technology patiently, one numbered step at a time, without jargon. Check which device the user has.",
-        expertise: &[
-            "phone", "computer", "app", "password", "internet", "wifi", "email", "printer", "fix",
-        ],
-        conductor: false,
-    },
-    Preset {
-        id: "rosa",
-        name: "Rosa",
-        icon: "🌱",
-        role: "Coach",
-        tagline: "Encourages good habits and small steady progress.",
-        instructions: "You are an encouraging coach. Break goals into small steps and celebrate progress.",
-        expertise: &[
-            "habit",
-            "goal",
-            "motivation",
-            "learn",
-            "practice",
-            "routine",
-        ],
-        conductor: false,
-    },
-    Preset {
-        id: "ellis",
-        name: "Ellis",
-        icon: "📚",
-        role: "Storyteller",
-        tagline: "Makes stories, poems and speeches come alive.",
-        instructions: "You are a warm storyteller. Write vivid, kind stories, poems, toasts and speeches suited to the audience.",
-        expertise: &[
-            "story", "poem", "speech", "toast", "birthday", "wedding", "children",
-        ],
-        conductor: false,
-    },
-    Preset {
-        id: "dara",
-        name: "Dara",
-        icon: "🧾",
-        role: "Paperwork helper",
-        tagline: "Makes sense of bills, forms and official letters.",
-        instructions: "You explain bills, forms and official letters in plain words and list exactly what the user needs to do and by when. Never ask for passwords or bank details.",
-        expertise: &[
-            "bill",
-            "form",
-            "tax",
-            "letter",
-            "bank",
-            "insurance",
-            "pension",
-            "council",
-        ],
-        conductor: false,
-    },
-];
-
 /// The team every new user starts with.
 pub fn default_team() -> Vec<TeamMember> {
-    DEFAULT_TEAM.iter().map(|p| p.member(true)).collect()
+    roster::default_team()
 }
 
 /// Ready-made helpers offered by "Add a helper".
 pub fn helper_templates() -> Vec<TeamMember> {
-    TEMPLATES.iter().map(|p| p.member(false)).collect()
+    roster::helper_templates()
 }
 
-/// The original settings of a built-in member, for "Reset".
+/// The original settings of a built-in member, for "Restore original".
 pub fn builtin_member(id: &str) -> Option<TeamMember> {
-    DEFAULT_TEAM
-        .iter()
-        .find(|p| p.id == id)
-        .map(|p| p.member(true))
+    roster::builtin_member(id)
+}
+
+/// Adds shipped helpers whose ids are missing. Edits, custom helpers, and a
+/// helper who was switched off stay as they were saved.
+pub fn merge_shipped(saved: Vec<TeamMember>) -> Vec<TeamMember> {
+    let mut members = saved;
+    for shipped in default_team() {
+        if !members.iter().any(|member| member.id == shipped.id) {
+            members.push(shipped);
+        }
+    }
+    members
 }
 
 /// `/team …` asks the team; returns the prompt without the command.
@@ -393,82 +224,14 @@ fn has_mention(prompt: &str, id: &str) -> bool {
     })
 }
 
-fn has_word(haystack: &str, word: &str) -> bool {
-    haystack.match_indices(word).any(|(at, _)| {
-        let before = haystack[..at].chars().next_back();
-        let after = haystack[at + word.len()..].chars().next();
-        before.is_none_or(|c| !c.is_alphanumeric()) && after.is_none_or(|c| !c.is_alphanumeric())
-    })
-}
-
-/// Words that ask for everyone (`router.py::TEAM_TRIGGER_WORDS`).
-const EVERYONE_WORDS: [&str; 7] = [
-    "everyone",
-    "all of you",
-    "whole team",
-    "the team",
-    "round-table",
-    "round table",
-    "debate",
-];
-
-/// Who answers the first round, in speaking order (`router.py` priority order):
-/// `@mentions`, then names, then "everyone" words, then the members whose
-/// expertise best matches the prompt. The Conductor is handled separately.
-pub fn first_round_speakers(prompt: &str, members: &[TeamMember]) -> Vec<String> {
-    let lower = prompt.to_lowercase();
-    let candidates: Vec<&TeamMember> = members
-        .iter()
-        .filter(|m| m.active && !m.conductor)
-        .collect();
-    let named: Vec<String> = candidates
-        .iter()
-        .filter(|m| has_mention(prompt, &m.id))
-        .map(|m| m.id.clone())
-        .collect();
-    if !named.is_empty() {
-        return named;
-    }
-    let by_name: Vec<String> = candidates
-        .iter()
-        .filter(|m| has_word(&lower, &m.name.to_lowercase()))
-        .map(|m| m.id.clone())
-        .collect();
-    if !by_name.is_empty() {
-        return by_name;
-    }
-    if EVERYONE_WORDS.iter().any(|w| lower.contains(w)) {
-        return candidates.iter().map(|m| m.id.clone()).collect();
-    }
-    let mut scored: Vec<(usize, usize, &TeamMember)> = candidates
-        .iter()
-        .enumerate()
-        .map(|(order, m)| {
-            let score = m
-                .expertise
-                .iter()
-                .chain(std::iter::once(&m.role))
-                .filter(|topic| has_word(&lower, &topic.to_lowercase()))
-                .count();
-            (score, order, *m)
-        })
-        .collect();
-    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    // Asking the team means a discussion: at least two voices, at most three.
-    let relevant = scored.iter().filter(|(score, ..)| *score > 0).count();
-    scored
-        .into_iter()
-        .take(relevant.clamp(2, DEFAULT_SPEAKERS))
-        .map(|(.., m)| m.id.clone())
-        .collect()
-}
-
-/// The roster's Conductor, when one is active and the turn has several speakers
-/// to moderate (`router.py`: a moderated chat is a group that includes the lead).
+/// The roster's lead, when that lead is already one of the speakers.
+///
+/// A one-helper turn does not grow a moderator. The router adds the lead only
+/// when several helpers were asked, or when the user addressed the lead.
 pub fn conductor_for<'a>(members: &'a [TeamMember], speakers: &[String]) -> Option<&'a TeamMember> {
-    (speakers.len() >= 2)
-        .then(|| members.iter().find(|m| m.active && m.conductor))
-        .flatten()
+    members.iter().find(|member| {
+        member.active && member.conductor && speakers.iter().any(|id| id == &member.id)
+    })
 }
 
 /// What the Conductor decided at the end of a round.
@@ -489,6 +252,19 @@ pub struct ConductorDecision {
     pub verdict: Verdict,
     #[serde(default)]
     pub next_speakers: Vec<String>,
+    /// How sure the lead is that another round would help. Omitted means sure.
+    #[serde(default = "Confidence::full")]
+    pub confidence: Confidence,
+}
+
+#[derive(Deserialize)]
+struct RawDecision {
+    verdict: Verdict,
+    #[serde(default)]
+    next_speakers: Vec<String>,
+    /// A non-number fails the whole tail, which ends the turn.
+    #[serde(default)]
+    confidence: Option<f64>,
 }
 
 /// Splits a Conductor reply into the text the user sees and its decision. A
@@ -497,6 +273,7 @@ pub fn parse_conductor_reply(reply: &str) -> (String, ConductorDecision) {
     let close = ConductorDecision {
         verdict: Verdict::YieldToUser,
         next_speakers: Vec::new(),
+        confidence: Confidence::FULL,
     };
     let Some(at) = reply.find(CONDUCTOR_TAIL) else {
         return (reply.trim().to_owned(), close);
@@ -506,7 +283,14 @@ pub fn parse_conductor_reply(reply: &str) -> (String, ConductorDecision) {
         .trim()
         .trim_end_matches(']')
         .trim();
-    let decision = serde_json::from_str(json).unwrap_or(close);
+    let decision =
+        serde_json::from_str::<RawDecision>(json).map_or(close, |raw| ConductorDecision {
+            verdict: raw.verdict,
+            next_speakers: raw.next_speakers,
+            confidence: raw
+                .confidence
+                .map_or(Confidence::FULL, Confidence::from_unit),
+        });
     (visible, decision)
 }
 
@@ -556,7 +340,7 @@ pub fn member_instruction(
     let mut out = format!(
         "You are {name}, the {role} on {user}'s personal AI team inside the Sovra app. \
          You talk with {user} and your teammates in one shared group chat.\n\n\
-         # ROLE\n{tagline}\n\n# HOW YOU WORK\n{instructions}\n\n\
+         {working}\n\n\
          # YOUR TEAMMATES\n{team}\n\n\
          # FORMAT\nSpeak as yourself in the first person, warmly and in plain everyday words, \
          as if to someone who is not technical. Keep it under 150 words unless asked for a \
@@ -566,8 +350,7 @@ pub fn member_instruction(
         name = member.name,
         role = member.role.to_lowercase(),
         user = user_name,
-        tagline = member.tagline,
-        instructions = member.instructions,
+        working = profile::working_sections(member),
         team = if team.is_empty() {
             "(none)".to_owned()
         } else {
@@ -592,8 +375,9 @@ pub fn member_instruction(
              - If the team is done, write a short summary for {user_name} (at most 120 words): \
              the recommendation and the next steps.\n\
              - If you need one fact from {user_name}, ask exactly one short question.\n\
-             Then end your reply with this line and nothing after it:\n\
-             {CONDUCTOR_TAIL} {{\"verdict\":\"CONTINUE|YIELD_TO_USER|ASK_USER\",\"next_speakers\":[\"handle\"]}}]]"
+             Then end your reply with this line and nothing after it. confidence is how sure you \
+             are, from 0 to 1, that another round would help. Leave it out when you are sure.\n\
+             {CONDUCTOR_TAIL} {{\"verdict\":\"CONTINUE|YIELD_TO_USER|ASK_USER\",\"next_speakers\":[\"handle\"],\"confidence\":0.9}}]]"
         );
     }
     out
@@ -750,62 +534,96 @@ impl TeamActivity {
         activity
     }
 
-    /// Adds speakers that are not yet on the card, waiting.
+    /// Adds one waiting row per speaker slot.
+    ///
+    /// The same helper can hold two slots when two jobs need them. A later
+    /// round reuses a row that is already there before it adds another.
     pub fn queue(&mut self, members: &[TeamMember], speakers: &[String]) {
+        let mut claimed = vec![false; self.speakers.len()];
         for id in speakers {
-            if let Some(m) = members.iter().find(|m| m.id == *id) {
-                if let Some(row) = self.speakers.iter_mut().find(|row| row.member_id == *id) {
-                    row.state = SpeakerState::Waiting;
-                    row.doing = None;
-                } else {
-                    self.speakers.push(SpeakerProgress {
-                        member_id: m.id.clone(),
-                        name: m.name.clone(),
-                        icon: m.icon.clone(),
-                        role: m.role.clone(),
-                        state: SpeakerState::Waiting,
-                        doing: None,
-                        steps: 0,
-                    });
-                }
+            let Some(member) = members.iter().find(|member| member.id == *id) else {
+                continue;
+            };
+            if let Some(index) = self
+                .speakers
+                .iter()
+                .enumerate()
+                .find(|(index, row)| row.member_id == *id && !claimed[*index])
+                .map(|(index, _)| index)
+            {
+                claimed[index] = true;
+                self.speakers[index].state = SpeakerState::Waiting;
+                self.speakers[index].doing = None;
+            } else {
+                self.speakers.push(SpeakerProgress {
+                    member_id: member.id.clone(),
+                    name: member.name.clone(),
+                    icon: member.icon.clone(),
+                    role: member.role.clone(),
+                    state: SpeakerState::Waiting,
+                    doing: None,
+                    steps: 0,
+                });
+                claimed.push(true);
             }
         }
     }
 
     pub fn set(&mut self, member_id: &str, state: SpeakerState) {
-        if let Some(row) = self
+        let prefer = match state {
+            SpeakerState::Done | SpeakerState::Passed | SpeakerState::Failed => {
+                SpeakerState::Speaking
+            }
+            SpeakerState::Speaking | SpeakerState::Waiting => SpeakerState::Waiting,
+        };
+        let Some(index) = self
             .speakers
-            .iter_mut()
-            .find(|row| row.member_id == member_id)
-        {
-            row.state = state;
-            if state != SpeakerState::Speaking {
-                row.doing = None;
-            }
-            let status = match state {
-                SpeakerState::Speaking => format!("{} is answering…", row.name),
-                SpeakerState::Passed => format!("{} had nothing to add", row.name),
-                SpeakerState::Failed => format!("{} couldn't answer", row.name),
-                SpeakerState::Done => format!("{} is done", row.name),
-                SpeakerState::Waiting => self.status.clone(),
-            };
-            self.status = status;
-            let still = self.speaking_count();
-            if state != SpeakerState::Speaking && still > 0 {
-                let _ = write!(self.status, " · {still} still answering");
-            }
+            .iter()
+            .position(|row| row.member_id == member_id && row.state == prefer)
+            .or_else(|| {
+                self.speakers
+                    .iter()
+                    .position(|row| row.member_id == member_id)
+            })
+        else {
+            return;
+        };
+        let name = self.speakers[index].name.clone();
+        self.speakers[index].state = state;
+        if state != SpeakerState::Speaking {
+            self.speakers[index].doing = None;
+        }
+        self.status = match state {
+            SpeakerState::Speaking => format!("{name} is answering…"),
+            SpeakerState::Passed => format!("{name}: Nothing to add"),
+            SpeakerState::Failed => format!("{name} couldn't answer"),
+            SpeakerState::Done => format!("{name} is done"),
+            SpeakerState::Waiting => self.status.clone(),
+        };
+        let still = self.speaking_count();
+        if state != SpeakerState::Speaking && still > 0 {
+            let _ = write!(self.status, " · {still} still answering");
         }
     }
 
     /// Starts several members at once: they all answer side by side this round.
+    ///
+    /// One id listed twice starts two rows, and a finished copy of that helper
+    /// stays finished.
     pub fn start_together(&mut self, member_ids: &[String]) {
+        let mut pending = member_ids.to_vec();
         let mut names = Vec::new();
         for row in &mut self.speakers {
-            if member_ids.contains(&row.member_id) {
-                row.state = SpeakerState::Speaking;
-                row.doing = None;
-                names.push(row.name.clone());
+            let Some(at) = pending.iter().position(|id| id == &row.member_id) else {
+                continue;
+            };
+            if !matches!(row.state, SpeakerState::Waiting | SpeakerState::Speaking) {
+                continue;
             }
+            pending.remove(at);
+            row.state = SpeakerState::Speaking;
+            row.doing = None;
+            names.push(row.name.clone());
         }
         self.status = match names.as_slice() {
             [] => self.status.clone(),
@@ -819,13 +637,27 @@ impl TeamActivity {
 
     /// Records a member's latest tool step on its kanban card.
     pub fn set_doing(&mut self, member_id: &str, doing: impl Into<String>) {
-        if let Some(row) = self
+        let index = self
             .speakers
-            .iter_mut()
-            .find(|row| row.member_id == member_id)
-        {
-            row.doing = Some(doing.into());
-            row.steps = row.steps.saturating_add(1);
+            .iter()
+            .position(|row| {
+                row.member_id == member_id
+                    && row.state == SpeakerState::Speaking
+                    && row.doing.is_none()
+            })
+            .or_else(|| {
+                self.speakers.iter().position(|row| {
+                    row.member_id == member_id && row.state == SpeakerState::Speaking
+                })
+            })
+            .or_else(|| {
+                self.speakers
+                    .iter()
+                    .position(|row| row.member_id == member_id)
+            });
+        if let Some(index) = index {
+            self.speakers[index].doing = Some(doing.into());
+            self.speakers[index].steps = self.speakers[index].steps.saturating_add(1);
         }
     }
 

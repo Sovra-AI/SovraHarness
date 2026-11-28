@@ -1,5 +1,6 @@
-//! The sign-in gate: a name on a new account, optional email and password, and
-//! Google Sign-In via the browser (RFC 8252 loopback hand-off).
+//! The sign-in gate: a name on a new account, optional email and password,
+//! continuing as a guest, and Google Sign-In via the browser (RFC 8252 loopback
+//! hand-off).
 //!
 //! Pure rendering over [`sovra_core::AuthState`]; every decision lives in the
 //! core reducer and the runtime. The adapted glass look comes from
@@ -27,12 +28,10 @@ pub(crate) fn render_login_screen(
     email_input: &Entity<InputState>,
     password_input: &Entity<InputState>,
     auth: &AuthState,
+    creating: bool,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    // Until the runtime reports, the form reads as a sign-in; the first
-    // submit on a fresh install creates the account instead.
-    let creating = !auth.has_accounts && !matches!(auth.phase, AuthPhase::Unknown);
     let (title, subtitle) = if creating {
         (
             design::chrome(cx, ChromeKey::LoginCreateTitle),
@@ -127,6 +126,27 @@ fn login_form(
     v_flex()
         .w_full()
         .gap(t.space.small)
+        .when(auth.has_accounts, |form| {
+            form.child(
+                design::button(
+                    "login-account-mode",
+                    design::chrome(
+                        cx,
+                        if creating {
+                            ChromeKey::LoginUseExisting
+                        } else {
+                            ChromeKey::LoginCreateAnother
+                        },
+                    ),
+                    cx,
+                )
+                .w_full()
+                .disabled(busy)
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.switch_login_form(window, cx);
+                })),
+            )
+        })
         .when(!creating && !auth.local_profiles.is_empty(), |form| {
             form.child(
                 v_flex().w_full().gap(t.space.small).children(
@@ -220,6 +240,31 @@ fn login_form(
                 .on_click(cx.listener(|shell, _, _, cx| {
                     shell.submit_login(cx);
                 })),
+        )
+        .child(
+            design::button(
+                "login-guest-btn",
+                design::chrome(cx, ChromeKey::LoginContinueGuest),
+                cx,
+            )
+            .w_full()
+            .disabled(busy)
+            .on_click(cx.listener(|shell, _, _, cx| {
+                shell.continue_as_guest(cx);
+            })),
+        )
+        .child(
+            div()
+                .id("login-guest-hint")
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .text_color(t.text_secondary)
+                .sovra_text(TextRole::Caption, cx)
+                .child(design::paragraph(design::chrome(
+                    cx,
+                    ChromeKey::LoginGuestHint,
+                ))),
         )
         // Only offered when this copy can sign in with Google; otherwise the button
         // would lead to an error about setup the person cannot do yet.

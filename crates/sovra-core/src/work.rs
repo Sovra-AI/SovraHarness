@@ -49,6 +49,40 @@ pub const REPEATED_CALL_MESSAGE: &str = "You already made this exact call severa
 /// Shown to the person when a turn hits [`PARENT_MAX_STEPS`].
 pub const STEP_LIMIT_MESSAGE: &str = "I stopped after many steps so this wouldn't run on forever (and use up your AI credit). Ask me to carry on, or narrow the question, and I'll pick it up from here.";
 
+/// Asked of the model, once, when a turn did work but ended without a word to the
+/// person, so they are never left reading tool cards with no idea what happened.
+pub const WRAP_UP_PROMPT: &str = "You finished working but did not tell me anything. Do not call any tools now. In plain, friendly words, say in two or three sentences what you did and whether it worked, then list the next things I can do or ask you, one short line each.";
+
+/// Follows one turn to tell whether it ended with something said to the person after
+/// its last tool step. Text written before the tools ran does not count: the person
+/// needs to hear how the work went.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClosingReply {
+    used_tools: bool,
+    spoke_after_tools: bool,
+}
+
+impl ClosingReply {
+    /// A tool was called or answered.
+    pub fn tool_step(&mut self) {
+        self.used_tools = true;
+        self.spoke_after_tools = false;
+    }
+
+    /// The model wrote reply text.
+    pub fn text(&mut self, text: &str) {
+        if !text.trim().is_empty() {
+            self.spoke_after_tools = true;
+        }
+    }
+
+    /// True when the turn used tools and then stopped without telling the person
+    /// anything, so it should be asked for [`WRAP_UP_PROMPT`].
+    pub fn needs_wrap_up(&self) -> bool {
+        self.used_tools && !self.spoke_after_tools
+    }
+}
+
 /// True when an agent error is the loop's step cap rather than a real failure.
 pub fn is_step_limit_error(message: &str) -> bool {
     message.contains("Max iterations")
@@ -159,6 +193,9 @@ pub struct StepCall<'a> {
     pub args: &'a Value,
     /// Set when the call hands work to a specialist helper: its display name.
     pub asks_helper: Option<&'a str>,
+    /// The tool's own title, when it came with one (a plugin's or a connected
+    /// service's tool): shown instead of its machine name.
+    pub title: Option<&'a str>,
     pub at_ms: u64,
 }
 
@@ -182,6 +219,8 @@ impl WorkActivity {
                 ask_label(name, call.args),
                 Some(call.id.to_owned()),
             )
+        } else if let Some(title) = call.title.filter(|title| !title.trim().is_empty()) {
+            (StepKind::Other, clip(title.trim()), None)
         } else {
             let (kind, label) = describe_step(call.tool, call.args);
             (kind, label, None)
@@ -442,6 +481,17 @@ pub fn describe_step(tool: &str, args: &Value) -> (StepKind, String) {
             StepKind::Read,
             with("Reading", &["file_name", "path", "name", "title"]),
         ),
+        "overview_file_knowledge" => (
+            StepKind::Read,
+            "Looking at what's in your folders".to_owned(),
+        ),
+        "list_file_findings" => (
+            StepKind::Search,
+            with(
+                "Looking through what Sovra found for",
+                &["contains", "kind"],
+            ),
+        ),
         "list_attachments" | "list_indexed_folders" => {
             (StepKind::Read, "Looking through your files".to_owned())
         }
@@ -603,6 +653,32 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn a_turn_that_works_in_silence_is_asked_to_wrap_up() {
+        let mut quiet = ClosingReply::default();
+        assert!(
+            !quiet.needs_wrap_up(),
+            "a plain answer with no tools needs nothing more"
+        );
+        quiet.text("I'll set up the pool now.");
+        quiet.tool_step();
+        quiet.tool_step();
+        assert!(
+            quiet.needs_wrap_up(),
+            "words before the tools don't say how they went"
+        );
+        quiet.text("  \n");
+        assert!(quiet.needs_wrap_up(), "whitespace is not a reply");
+        quiet.text("The pool is running. Next: add another computer.");
+        assert!(!quiet.needs_wrap_up());
+        quiet.tool_step();
+        assert!(
+            quiet.needs_wrap_up(),
+            "a later tool step needs its own closing words"
+        );
+        assert!(WRAP_UP_PROMPT.contains("Do not call any tools"));
+    }
+
     fn call<'a>(id: &'a str, tool: &'a str, args: &'a Value, at_ms: u64) -> StepCall<'a> {
         StepCall {
             id,
@@ -611,6 +687,7 @@ mod tests {
             tool,
             args,
             asks_helper: None,
+            title: None,
             at_ms,
         }
     }
@@ -668,6 +745,7 @@ mod tests {
         let request = json!({"request": "What are today's opening hours of the Louvre and the British Museum in London?"});
         log.start(StepCall {
             asks_helper: Some("Web Search helper"),
+            title: None,
             ..call("a", "WebSearchAgent", &request, 0)
         });
         let label = &log.steps[0].label;
@@ -717,6 +795,7 @@ mod tests {
         let request = json!({"request": "find a recipe"});
         let ask = |id, tool, name| StepCall {
             asks_helper: Some(name),
+            title: None,
             ..call(id, tool, &request, 0)
         };
         log.start(ask("a", "WebSearchAgent", "Web Search helper"));

@@ -12,13 +12,14 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    Window, canvas, div, fill, point, size,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window, canvas, div, fill, point, size,
 };
 use sovra_core::Command;
 use sovra_core::connection_catalogue::{
-    CatalogueKind, CatalogueSources, ConnectionCatalogue, LinkPhase, catalogue_from,
+    CatalogueCard, CatalogueGroup, CatalogueKind, CatalogueSources, ConnectionCatalogue, KINDS,
+    LinkPhase, catalogue_from, whatsapp_phase,
 };
 use sovra_core::connections::{
     ConnectionCommand, ConnectionsState, TelegramSettings, TelegramStatus, WhatsAppQrTicket,
@@ -68,55 +69,73 @@ impl ModelsView {
         let t = design::tokens(cx);
         let state = &self.connections;
         let linked = state.whatsapp.is_linked();
+        let phase = whatsapp_phase(&state.whatsapp);
+        let phase_color = match phase {
+            LinkPhase::Linked => cx.theme().success,
+            LinkPhase::NeedsYou => cx.theme().danger,
+            LinkPhase::NotLinked | LinkPhase::Working => t.text_secondary,
+        };
+        let copy = KINDS
+            .iter()
+            .find(|row| row.kind == CatalogueKind::WhatsApp)
+            .expect("WhatsApp is one of the shipped connections");
 
-        let mut section = settings_section(
-            "settings-connections",
-            "WhatsApp",
-            "Link your own WhatsApp to this app. Click Connect, scan the code with your phone, then message yourself on WhatsApp to talk to Sovra. You can also ask in Chat to prepare a WhatsApp message and review it before sending.",
-            cx,
-        )
-        .child(
-            h_flex()
-                .w_full()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap(t.space.small)
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(t.space.compact)
-                        .child(
-                            Icon::new(IconName::MessageCircle)
-                                .small()
-                                .text_color(cx.theme().link),
-                        )
-                        .child(div().sovra_text(TextRole::Body, cx).child("WhatsApp"))
-                        .child(
-                            div()
-                                .id("whatsapp-status-badge")
-                                .test_support()
-                                .child(pill(state.whatsapp.badge_label().to_owned(), cx)),
-                        ),
-                )
-                .child(if linked {
-                    design::button("whatsapp-disconnect-top", "Unlink WhatsApp", cx)
-                        .small()
-                        .ghost()
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.send_connection(ConnectionCommand::DisconnectWhatsApp, cx);
-                        }))
-                } else {
-                    design::primary_button("whatsapp-connect-btn", "Connect WhatsApp", cx)
-                        .small()
-                        .icon(IconName::MessageCircle)
-                        .tooltip("Show a code to scan with WhatsApp on your phone")
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.send_connection(ConnectionCommand::StartWhatsAppPairing, cx);
-                        }))
-                }),
-        );
+        let mut section = v_flex()
+            .id("settings-connections")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .p(t.space.medium)
+            .gap(t.space.small)
+            .sovra_surface(Surface::Matte, cx)
+            .child(
+                div()
+                    .id("settings-connections-title")
+                    .test_support()
+                    .aria_label(copy.title)
+                    .sovra_text(TextRole::SectionTitle, cx)
+                    .child(copy.title),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .sovra_text(TextRole::Body, cx)
+                    .child(copy.sentence),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(t.space.small)
+                    .child(
+                        div()
+                            .id("whatsapp-status-badge")
+                            .test_support()
+                            .aria_label(phase.label())
+                            .min_w_0()
+                            .text_color(phase_color)
+                            .sovra_text(TextRole::Caption, cx)
+                            .child(phase.label()),
+                    )
+                    .child(if linked {
+                        design::button("whatsapp-disconnect-top", "Unlink WhatsApp", cx)
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.send_connection(ConnectionCommand::DisconnectWhatsApp, cx);
+                            }))
+                    } else {
+                        design::primary_button("whatsapp-connect-btn", "Connect WhatsApp", cx)
+                            .small()
+                            .icon(IconName::MessageCircle)
+                            .tooltip("Show a code to scan with WhatsApp on your phone")
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.send_connection(ConnectionCommand::StartWhatsAppPairing, cx);
+                            }))
+                    }),
+            );
 
         if let Some(notice) = &state.notice {
             section = section.child(
@@ -551,40 +570,55 @@ impl ModelsView {
                 .into_any_element(),
         };
 
+        let instructions = "On your phone, open WhatsApp → Settings (or ⋮) → Linked devices → Link a device, then point the camera at the code. It will show as Sovra connection.";
         v_flex()
             .id("whatsapp-qr-modal")
             .test_support()
             .w_full()
+            .min_w_0()
+            .max_w_full()
             .p(t.space.medium)
             .gap(t.space.medium)
             .sovra_surface(Surface::Elevated, cx)
             .child(
-                h_flex()
+                v_flex()
                     .w_full()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(t.space.small)
+                    .min_w_0()
+                    .gap(t.space.hair)
                     .child(
-                        v_flex()
-                            .gap(t.space.hair)
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .items_center()
+                            .justify_between()
+                            .gap(t.space.small)
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .whitespace_normal()
                                     .sovra_text(TextRole::SectionTitle, cx)
                                     .child("Link WhatsApp to this computer"),
                             )
-                            .child(caption(
-                                "On your phone, open WhatsApp → Settings (or ⋮) → Linked devices → Link a device, then point the camera at the code. It will show as Sovra connection.",
-                                cx,
-                            )),
+                            .child(
+                                design::button("whatsapp-qr-close", "Cancel", cx)
+                                    .small()
+                                    .ghost()
+                                    .flex_shrink_0()
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.send_connection(ConnectionCommand::CancelPairing, cx);
+                                    })),
+                            ),
                     )
                     .child(
-                        design::button("whatsapp-qr-close", "Cancel", cx)
-                            .small()
-                            .ghost()
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.send_connection(ConnectionCommand::CancelPairing, cx);
-                            })),
+                        caption(instructions, cx)
+                            .id("whatsapp-link-instructions")
+                            .test_support()
+                            .aria_label(instructions)
+                            .w_full()
+                            .min_w_0()
+                            .max_w_full()
+                            .whitespace_normal(),
                     ),
             )
             .child(body)
@@ -790,6 +824,22 @@ impl ModelsView {
         cx: &mut Context<Self>,
     ) {
         self.manual_form = None;
+        if kind == CatalogueKind::WebAddress
+            && self.services_screen.mode == crate::service_connect_view::AddMode::RaspberryPi
+        {
+            self.services_screen.mode = crate::service_connect_view::AddMode::Web;
+        }
+        if kind == CatalogueKind::Microsoft
+            && matches!(
+                self.microsoft.state,
+                sovra_core::microsoft::MicrosoftState::NotConnected
+                    | sovra_core::microsoft::MicrosoftState::NeedsSignIn(_)
+            )
+        {
+            let _ = cx.global::<RuntimeClient>().0.send(Command::Microsoft(
+                sovra_core::microsoft::MicrosoftCommand::Connect,
+            ));
+        }
         match kind {
             CatalogueKind::OnlineAi => self.open_openrouter_key_editor(window, cx),
             CatalogueKind::CompatibleService => self.open_openai_compatible_editor(window, cx),
@@ -798,6 +848,8 @@ impl ModelsView {
             | CatalogueKind::Telegram
             | CatalogueKind::Google
             | CatalogueKind::GitHub
+            | CatalogueKind::Microsoft
+            | CatalogueKind::Storage
             | CatalogueKind::WebAddress => {
                 self.connections_page = true;
                 self.settings_open = false;
@@ -837,9 +889,16 @@ impl ModelsView {
             telegram: &self.connections.telegram,
             google: &self.google.state,
             github: &self.github.state,
+            microsoft: &self.microsoft.state,
+            storage: &self.storage,
             services: &self.services.services,
             probed: &self.connections.probed,
         })
+    }
+
+    /// Sidebar count for the Connections tab, from the same catalogue the page shows.
+    pub(crate) fn connection_nav_summary(&self) -> Option<String> {
+        self.current_catalogue().nav_summary()
     }
 
     fn connections_frame(&self, cx: &mut Context<Self>, body: AnyElement) -> AnyElement {
@@ -864,6 +923,7 @@ impl ModelsView {
             .child(
                 v_flex()
                     .id("connections-scroll")
+                    .track_scroll(&self.connections_scroll)
                     .w_full()
                     .flex_1()
                     .min_h_0()
@@ -888,103 +948,246 @@ impl ModelsView {
     fn render_catalogue(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let catalogue = self.current_catalogue();
-        let mut rows = Vec::new();
-        for card in catalogue.cards() {
-            let slug = card.kind.slug();
-            let kind = card.kind;
-            let phase = card.phase.label();
-            let color = match card.phase {
-                LinkPhase::Linked => cx.theme().success,
-                LinkPhase::NeedsYou => cx.theme().danger,
-                LinkPhase::NotLinked | LinkPhase::Working => t.text_secondary,
-            };
-            rows.push(
+        let columns = crate::skill_library::columns(self.width_class);
+        let count = |phase: LinkPhase| {
+            catalogue
+                .cards()
+                .iter()
+                .filter(|card| card.phase == phase)
+                .count()
+        };
+        let (linked, needs_you, working) = (
+            count(LinkPhase::Linked),
+            count(LinkPhase::NeedsYou),
+            count(LinkPhase::Working),
+        );
+        let available = catalogue.cards().len() - linked - needs_you - working;
+        let chip = |id: &'static str, icon: IconName, text: String, color: Hsla, cx: &App| {
+            h_flex()
+                .id(id)
+                .test_support()
+                .aria_label(text.clone())
+                .flex_shrink_0()
+                .items_center()
+                .gap(t.space.compact)
+                .px(t.space.small)
+                .py(t.space.hair)
+                .rounded(t.radius.pill)
+                .border_1()
+                .border_color(t.material_border)
+                .bg(t.subtle)
+                .child(Icon::new(icon).size(t.layout.icon_small).text_color(color))
+                .child(div().sovra_text(TextRole::Caption, cx).child(text))
+        };
+        let mut summary = h_flex()
+            .id("connections-summary")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .gap(t.space.small)
+            .child(chip(
+                "connections-summary-linked",
+                IconName::CircleCheck,
+                format!("{linked} linked"),
+                cx.theme().success,
+                cx,
+            ));
+        if needs_you > 0 {
+            summary = summary.child(chip(
+                "connections-summary-needs-you",
+                IconName::CircleAlert,
+                format!("{needs_you} need you"),
+                cx.theme().danger,
+                cx,
+            ));
+        }
+        if working > 0 {
+            summary = summary.child(chip(
+                "connections-summary-working",
+                IconName::LoaderCircle,
+                format!("{working} working on it"),
+                t.text_secondary,
+                cx,
+            ));
+        }
+        summary = summary.child(chip(
+            "connections-summary-available",
+            IconName::Plus,
+            format!("{available} ready to add"),
+            t.text_secondary,
+            cx,
+        ));
+
+        let mut page = v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.large)
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_end()
+                    .justify_between()
+                    .gap(t.space.medium)
+                    .child(div().flex_1().min_w_0().child(design::page_header(
+                        "Connections",
+                        "Link the apps, accounts and storage you already use. Each link is separate, and you can switch any of them off.",
+                        cx,
+                    )))
+                    .child(
+                        design::button("connections-refresh", "Check links", cx)
+                            .icon(IconName::CircleCheck)
+                            .tooltip("Ask every linked service whether it still works")
+                            .flex_shrink_0()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.send_connection(ConnectionCommand::Refresh, cx);
+                            })),
+                    ),
+            )
+            .child(summary);
+
+        for group in CatalogueGroup::ALL {
+            let cells: Vec<AnyElement> = group
+                .kinds()
+                .map(|kind| Self::render_catalogue_card(catalogue.card(kind), cx))
+                .collect();
+            page = page.child(
                 v_flex()
                     .id(gpui_kit::SharedString::from(format!(
-                        "connection-card-{slug}"
+                        "connections-group-{}",
+                        group.slug()
                     )))
                     .test_support()
                     .w_full()
                     .min_w_0()
-                    .p(t.space.medium)
                     .gap(t.space.small)
-                    .sovra_surface(Surface::Matte, cx)
                     .child(
                         div()
-                            .id(gpui_kit::SharedString::from(format!(
-                                "connection-title-{slug}"
-                            )))
-                            .aria_label(card.title)
-                            .test_support()
+                            .min_w_0()
                             .sovra_text(TextRole::SectionTitle, cx)
-                            .child(card.title),
+                            .child(group.title()),
                     )
-                    .child(
-                        div()
-                            .id(gpui_kit::SharedString::from(format!(
-                                "connection-sentence-{slug}"
-                            )))
-                            .aria_label(card.sentence)
-                            .test_support()
-                            .min_w_0()
-                            .sovra_text(TextRole::Body, cx)
-                            .child(card.sentence),
-                    )
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .flex_wrap()
-                            .items_center()
-                            .justify_between()
-                            .gap(t.space.small)
-                            .child(
-                                div()
-                                    .id(gpui_kit::SharedString::from(format!(
-                                        "connection-status-{slug}"
-                                    )))
-                                    .aria_label(phase)
-                                    .test_support()
-                                    .text_color(color)
-                                    .child(phase),
-                            )
-                            .child(
-                                design::primary_button(
-                                    gpui_kit::SharedString::from(format!(
-                                        "connection-action-{slug}"
-                                    )),
-                                    card.action,
-                                    cx,
-                                )
-                                .flex_shrink_0()
-                                .on_click(cx.listener(
-                                    move |view, _, window, cx| {
-                                        view.open_catalogue_kind(kind, window, cx);
-                                    },
-                                )),
-                            ),
-                    )
-                    .into_any_element(),
+                    .child(caption(group.sentence(), cx))
+                    .child(crate::skill_library::grid(cells, columns, cx)),
             );
         }
-        v_flex()
-            .w_full()
+        page.into_any_element()
+    }
+
+    fn render_catalogue_card(card: &CatalogueCard, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let slug = card.kind.slug();
+        let kind = card.kind;
+        let phase = card.phase.label();
+        let (color, status_icon) = match card.phase {
+            LinkPhase::Linked => (cx.theme().success, IconName::CircleCheck),
+            LinkPhase::NeedsYou => (cx.theme().danger, IconName::CircleAlert),
+            LinkPhase::Working => (t.text_secondary, IconName::LoaderCircle),
+            LinkPhase::NotLinked => (t.text_secondary, IconName::Circle),
+        };
+        let tone = t.tiles.categories[match kind.group() {
+            CatalogueGroup::Ai => 0,
+            CatalogueGroup::Chat => 1,
+            CatalogueGroup::Accounts => 2,
+            CatalogueGroup::Storage => 3,
+            CatalogueGroup::Tools => 4,
+        }];
+        let mut tile = v_flex()
+            .id(gpui_kit::SharedString::from(format!(
+                "connection-card-{slug}"
+            )))
+            .test_support()
+            .size_full()
             .min_w_0()
-            .gap(t.space.medium)
-            .child(design::page_header(
-                "Connections",
-                "Each link is separate. Open one when you want to set it up.",
-                cx,
-            ))
-            .child(
-                design::button("connections-refresh", "Check links", cx).on_click(cx.listener(
-                    |view, _, _, cx| {
-                        view.send_connection(ConnectionCommand::Refresh, cx);
-                    },
-                )),
-            )
-            .children(rows)
-            .into_any_element()
+            .p(t.space.medium)
+            .gap(t.space.small)
+            .sovra_surface(Surface::Matte, cx);
+        // The edge says at a glance which links work and which need a look.
+        tile = match card.phase {
+            LinkPhase::Linked => tile.border_color(cx.theme().success.opacity(0.55)),
+            LinkPhase::NeedsYou => tile.border_color(cx.theme().danger.opacity(0.6)),
+            LinkPhase::NotLinked | LinkPhase::Working => tile,
+        };
+        let action = design::button(
+            gpui_kit::SharedString::from(format!("connection-action-{slug}")),
+            card.action,
+            cx,
+        );
+        let action = match card.phase {
+            LinkPhase::NotLinked | LinkPhase::NeedsYou => action.primary(),
+            LinkPhase::Linked | LinkPhase::Working => action,
+        };
+        tile.child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .items_start()
+                .gap(t.space.medium)
+                .child(crate::skill_library::tile(kind_icon(kind), tone, cx))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(t.space.hair)
+                        .child(
+                            div()
+                                .id(gpui_kit::SharedString::from(format!(
+                                    "connection-title-{slug}"
+                                )))
+                                .aria_label(card.title)
+                                .test_support()
+                                .min_w_0()
+                                .sovra_text(TextRole::SectionTitle, cx)
+                                .child(card.title),
+                        )
+                        .child(
+                            h_flex()
+                                .id(gpui_kit::SharedString::from(format!(
+                                    "connection-status-{slug}"
+                                )))
+                                .aria_label(phase)
+                                .test_support()
+                                .min_w_0()
+                                .items_center()
+                                .gap(t.space.compact)
+                                .text_color(color)
+                                .child(Icon::new(status_icon).size(t.layout.icon_small))
+                                .child(div().sovra_text(TextRole::Caption, cx).child(phase)),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .id(gpui_kit::SharedString::from(format!(
+                    "connection-sentence-{slug}"
+                )))
+                .aria_label(card.sentence)
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .whitespace_normal()
+                .sovra_text(TextRole::Body, cx)
+                .text_color(t.text_secondary)
+                .child(card.sentence),
+        )
+        // Keeps every card's button on the same line within a row.
+        .child(div().flex_1())
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .justify_end()
+                .child(
+                    action
+                        .flex_shrink_0()
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.open_catalogue_kind(kind, window, cx);
+                        })),
+                ),
+        )
+        .into_any_element()
     }
 
     fn render_open_connection(
@@ -1003,10 +1206,15 @@ impl ModelsView {
                 || caption("Google is not available in this window.", cx).into_any_element(),
                 |card| div().w_full().min_w_0().child(card).into_any_element(),
             ),
+            CatalogueKind::Microsoft => self.microsoft_card.clone().map_or_else(
+                || caption("Microsoft 365 is not available in this window.", cx).into_any_element(),
+                IntoElement::into_any_element,
+            ),
             CatalogueKind::GitHub => self.github_card.clone().map_or_else(
                 || caption("GitHub is not available in this window.", cx).into_any_element(),
                 |card| div().w_full().min_w_0().child(card).into_any_element(),
             ),
+            CatalogueKind::Storage => self.render_storage_section(cx),
             CatalogueKind::WebAddress => self.render_service_connect_section(cx).into_any_element(),
         };
         let feedback = matches!(
@@ -1041,6 +1249,8 @@ impl ModelsView {
                 design::button("connections-back", "All connections", cx).on_click(cx.listener(
                     |view, _, _, cx| {
                         view.open_kind = None;
+                        view.storage_form = None;
+                        view.storage_remove_confirm = None;
                         view.connection_form = None;
                         view.form_subscriptions.clear();
                         view.manual_form = None;
@@ -1086,5 +1296,21 @@ impl ModelsView {
                     })),
             )
             .into_any_element()
+    }
+}
+
+/// The picture on each kind's card.
+fn kind_icon(kind: CatalogueKind) -> IconName {
+    match kind {
+        CatalogueKind::OnlineAi => IconName::Globe,
+        CatalogueKind::LocalAi => IconName::Cpu,
+        CatalogueKind::CompatibleService => IconName::Plug,
+        CatalogueKind::WhatsApp => IconName::MessageCircle,
+        CatalogueKind::Telegram => IconName::Send,
+        CatalogueKind::Google => IconName::Mail,
+        CatalogueKind::GitHub => IconName::Code,
+        CatalogueKind::Microsoft => IconName::Briefcase,
+        CatalogueKind::Storage => IconName::Cloud,
+        CatalogueKind::WebAddress => IconName::Puzzle,
     }
 }

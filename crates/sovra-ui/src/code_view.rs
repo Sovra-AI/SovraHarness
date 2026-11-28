@@ -15,7 +15,7 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _,
     IntoElement, KeyBinding, ListAlignment, ListState, ParentElement as _, Render, Role,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _,
-    WeakEntity, Window, div, list, px,
+    WeakEntity, Window, div, list,
 };
 use sovra_core::{
     Command, NavTab,
@@ -80,13 +80,23 @@ struct Snapshot {
     draft_error: Option<String>,
 }
 
+#[derive(Default)]
+struct OpenPanels {
+    sessions: bool,
+    instructions: bool,
+    rename: bool,
+}
+
+struct ControlRefresh {
+    models: bool,
+    selection: bool,
+}
+
 pub(crate) struct CodeView {
     shell: WeakEntity<Shell>,
     width_class: design::WidthClass,
-    sessions_open: bool,
+    panels: OpenPanels,
     archived: bool,
-    instructions_open: bool,
-    renaming: bool,
     pending: Option<CodeCommand>,
     retry: Option<CodeCommand>,
     notice: Option<String>,
@@ -97,8 +107,7 @@ pub(crate) struct CodeView {
     mode: Entity<Selector>,
     model: Entity<Selector>,
     choices: Vec<CodeModelChoice>,
-    models_dirty: bool,
-    controls_dirty: bool,
+    refresh: ControlRefresh,
     selected: Option<String>,
     drafts: BTreeMap<String, Draft>,
     session_list: ListState,
@@ -165,10 +174,8 @@ impl CodeView {
         Self {
             shell,
             width_class: design::WidthClass::Compact,
-            sessions_open: false,
+            panels: OpenPanels::default(),
             archived: false,
-            instructions_open: false,
-            renaming: false,
             pending: None,
             retry: None,
             notice: None,
@@ -179,11 +186,23 @@ impl CodeView {
             mode,
             model,
             choices: Vec::new(),
-            models_dirty: true,
-            controls_dirty: true,
+            refresh: ControlRefresh {
+                models: true,
+                selection: true,
+            },
             selected: None,
             drafts: BTreeMap::new(),
-            session_list: ListState::new(1, ListAlignment::Top, px(0.)),
+            // The list only measures rows inside its overdraw and cannot scroll past
+            // measured rows: with none, a header that exactly fills a short pane hides
+            // every session below it.
+            session_list: ListState::new(
+                1,
+                ListAlignment::Top,
+                design::tokens(cx)
+                    .layout
+                    .list_row_min_height
+                    .to_pixels(window.rem_size()),
+            ),
             shown_sessions: Vec::new(),
             _subscriptions: subscriptions,
         }
@@ -240,7 +259,7 @@ impl CodeView {
     }
 
     pub(crate) fn models_changed(&mut self, cx: &mut Context<Self>) {
-        self.models_dirty = true;
+        self.refresh.models = true;
         cx.notify();
     }
 
@@ -264,7 +283,7 @@ impl CodeView {
         }
         match event {
             CodeEvent::Loaded { .. } => {
-                self.controls_dirty = true;
+                self.refresh.selection = true;
                 if let Some(id) = &state.active {
                     self.send(
                         CodeCommand::Resume {
@@ -275,9 +294,9 @@ impl CodeView {
                 }
             }
             CodeEvent::Opened(_) => {
-                self.sessions_open = false;
-                self.renaming = false;
-                self.controls_dirty = true;
+                self.panels.sessions = false;
+                self.panels.rename = false;
+                self.refresh.selection = true;
             }
             CodeEvent::Archived { .. } => {
                 if let Some(id) = &state.active {
@@ -289,10 +308,10 @@ impl CodeView {
                     );
                 }
             }
-            CodeEvent::Renamed { .. } => self.renaming = false,
+            CodeEvent::Renamed { .. } => self.panels.rename = false,
             CodeEvent::ModeChanged { .. }
             | CodeEvent::ModelChanged { .. }
-            | CodeEvent::Error(_) => self.controls_dirty = true,
+            | CodeEvent::Error(_) => self.refresh.selection = true,
             CodeEvent::InstructionsLoaded { .. }
             | CodeEvent::DraftSaved { .. }
             | CodeEvent::DraftFailed { .. } => {}
@@ -350,8 +369,9 @@ impl CodeView {
                     }
                     Ok(Ok(None)) => {}
                     _ => {
-                        view.notice =
-                            Some("The folder picker could not open. Try Open project again.".into())
+                        view.notice = Some(
+                            "The folder picker could not open. Try Open project again.".into(),
+                        );
                     }
                 }
                 cx.notify();
@@ -373,25 +393,25 @@ impl CodeView {
     }
 
     fn sync_controls(&mut self, snapshot: &Snapshot, window: &mut Window, cx: &mut Context<Self>) {
-        if self.models_dirty {
+        if self.refresh.models {
             self.choices = self
                 .shell
                 .upgrade()
                 .map(|s| s.read(cx).code_model_choices(cx))
                 .unwrap_or_default();
-            self.models_dirty = false;
-            self.controls_dirty = true;
+            self.refresh.models = false;
+            self.refresh.selection = true;
         }
         let selected = snapshot.active.as_ref().map(|s| s.id.clone());
         if selected != self.selected {
             self.selected = selected;
-            self.controls_dirty = true;
-            self.renaming = false;
+            self.refresh.selection = true;
+            self.panels.rename = false;
         }
-        if !self.controls_dirty {
+        if !self.refresh.selection {
             return;
         }
-        self.controls_dirty = false;
+        self.refresh.selection = false;
         let modes: Vec<_> = PermissionMode::ALL
             .into_iter()
             .filter(|mode| mode.available(snapshot.sandboxed))
@@ -455,9 +475,15 @@ impl CodeView {
             state
         });
         let session_id = session.id.clone();
+        let mut sent = session.draft.clone();
         let events = cx.subscribe(&input, move |view, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 let draft = input.read(cx).value().to_string();
+                // One edit can raise several change events; save each text once.
+                if draft == sent {
+                    return;
+                }
+                sent.clone_from(&draft);
                 if let Err(error) =
                     cx.global::<RuntimeClient>()
                         .0
@@ -551,7 +577,7 @@ impl CodeView {
                         design::button("code-close-sessions", "Close", cx)
                             .ghost()
                             .on_click(cx.listener(|view, _, _, cx| {
-                                view.sessions_open = false;
+                                view.panels.sessions = false;
                                 cx.notify();
                             })),
                     ),
@@ -614,7 +640,9 @@ impl CodeView {
                     .ghost()
                     .selected(active)
                     .w_full()
-                    .h(t.layout.list_row_min_height)
+                    .h_auto()
+                    .min_h(t.layout.control_height)
+                    .py(t.space.compact)
                     .accessibility_label(format!(
                         "{} {}",
                         if row.archived { "Restore" } else { "Resume" },
@@ -651,7 +679,7 @@ impl CodeView {
                                 session_id: id.clone(),
                             },
                             cx,
-                        )
+                        );
                     })),
             )
             .into_any_element()
@@ -682,7 +710,12 @@ impl CodeView {
                         .gap(t.space.small)
                         .child(
                             div()
+                                .id("code-session-title")
+                                .test_support()
+                                // A zero basis lets the buttons squeeze a long title to a
+                                // sliver; a real basis wraps them onto their own line instead.
                                 .flex_1()
+                                .flex_basis(t.layout.card_min_width)
                                 .min_w_0()
                                 .whitespace_normal()
                                 .sovra_text(TextRole::PageTitle, cx)
@@ -695,9 +728,9 @@ impl CodeView {
                                 .on_click(cx.listener(|view, _, window, cx| {
                                     if let Some(session) = view.active(cx) {
                                         view.title.update(cx, |input, cx| {
-                                            input.set_value(session.title, window, cx)
+                                            input.set_value(session.title, window, cx);
                                         });
-                                        view.renaming = true;
+                                        view.panels.rename = true;
                                         cx.notify();
                                     }
                                 })),
@@ -712,7 +745,7 @@ impl CodeView {
                                             session_id: id.clone(),
                                         },
                                         cx,
-                                    )
+                                    );
                                 })),
                         ),
                 )
@@ -731,17 +764,17 @@ impl CodeView {
                                 .child(path.clone()),
                         )
                         .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(path.clone()))
+                            cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
                         }),
                 );
-            if self.renaming {
+            if self.panels.rename {
                 body = body.child(
                     v_flex()
                         .min_w_0()
                         .gap(t.space.small)
                         .child(
                             Input::new(&self.title)
-                                .accessibility_id("code-session-name")
+                                .id("code-session-name")
                                 .aria_label("Session name")
                                 .w_full(),
                         )
@@ -758,7 +791,7 @@ impl CodeView {
                                     design::button("code-cancel-name", "Cancel", cx)
                                         .ghost()
                                         .on_click(cx.listener(|view, _, _, cx| {
-                                            view.renaming = false;
+                                            view.panels.rename = false;
                                             cx.notify();
                                         })),
                                 ),
@@ -777,6 +810,7 @@ impl CodeView {
                     .child(
                         div().w_full().h(t.layout.control_height).child(
                             Select::new(&self.mode)
+                                .cursor_pointer()
                                 .id("code-mode")
                                 .accessibility_label("Code permission mode")
                                 .disabled(self.pending.is_some())
@@ -797,7 +831,7 @@ impl CodeView {
                     .child(design::button("code-manage-models", "Manage models", cx).ghost().on_click(cx.listener(|view, _, _, cx| {
                         let _ = view.shell.update(cx, |shell, cx| shell.select_tab(NavTab::Models, cx));
                     }))))
-                .child(div().w_full().h(t.layout.control_height).child(Select::new(&self.model).id("code-model").accessibility_label("Code session model").disabled(self.pending.is_some()).size_full()))
+                .child(div().w_full().h(t.layout.control_height).child(Select::new(&self.model).cursor_pointer().id("code-model").accessibility_label("Code session model").disabled(self.pending.is_some()).size_full()))
                 .child(div().whitespace_normal().sovra_text(TextRole::Caption, cx).text_color(t.text_secondary).child("Models with confirmed tool support appear first. Your choice applies to this session.")));
             let draft = self.draft(session, window, cx);
             let saved = draft.read(cx).value().as_ref() == session.draft;
@@ -823,15 +857,16 @@ impl CodeView {
                                     .on_click(move |_, _, cx| {
                                         cx.write_to_clipboard(ClipboardItem::new_string(
                                             copy.read(cx).value().to_string(),
-                                        ))
+                                        ));
                                     }),
                             ),
                     )
                     .child(
-                        Textarea::new(&draft)
-                            .accessibility_id("code-draft")
-                            .aria_label("Describe your next code change")
-                            .w_full(),
+                        div().id("code-draft").test_support().w_full().child(
+                            Textarea::new(&draft)
+                                .aria_label("Describe your next code change")
+                                .w_full(),
+                        ),
                     )
                     .child(
                         div()
@@ -863,13 +898,13 @@ impl CodeView {
                     cx,
                 )
                 .ghost()
-                .selected(self.instructions_open)
+                .selected(self.panels.instructions)
                 .on_click(cx.listener(|view, _, _, cx| {
-                    view.instructions_open = !view.instructions_open;
+                    view.panels.instructions = !view.panels.instructions;
                     cx.notify();
                 })),
             );
-            if self.instructions_open {
+            if self.panels.instructions {
                 body = body.child(div().whitespace_normal().sovra_text(TextRole::Caption, cx).child("Instructions apply from the project root to this folder. Permission controls still apply."));
                 for file in &snapshot.files {
                     body = body.child(
@@ -937,12 +972,12 @@ impl Render for CodeView {
                 cx.listener(|view, _: &OpenProject, window, cx| view.choose_folder(window, cx)),
             )
             .on_action(cx.listener(|view, _: &ToggleSessions, _, cx| {
-                view.sessions_open = !view.sessions_open;
+                view.panels.sessions = !view.panels.sessions;
                 cx.notify();
             }))
             .on_action(cx.listener(|view, _: &ClosePanel, _, cx| {
-                view.sessions_open = false;
-                view.renaming = false;
+                view.panels.sessions = false;
+                view.panels.rename = false;
                 cx.notify();
             }))
             .child(design::width_probe(cx, |view: &mut Self| {
@@ -962,9 +997,9 @@ impl Render for CodeView {
                         design::button("code-toggle-sessions", "Sessions", cx)
                             .ghost()
                             .icon(IconName::PanelLeftOpen)
-                            .selected(self.sessions_open)
+                            .selected(self.panels.sessions)
                             .on_click(cx.listener(|view, _, _, cx| {
-                                view.sessions_open = !view.sessions_open;
+                                view.panels.sessions = !view.panels.sessions;
                                 cx.notify();
                             })),
                     )
@@ -1026,7 +1061,7 @@ impl Render for CodeView {
             );
         }
         let mut panes = h_flex().flex_1().min_w_0().min_h_0();
-        if self.sessions_open && docked {
+        if self.panels.sessions && docked {
             panes = panes
                 .child(
                     div()
@@ -1047,7 +1082,7 @@ impl Render for CodeView {
                         .child(self.project(&snapshot, window, cx)),
                 );
         } else {
-            let main = if self.sessions_open {
+            let main = if self.panels.sessions {
                 self.sessions(&snapshot, cx)
             } else {
                 self.project(&snapshot, window, cx)

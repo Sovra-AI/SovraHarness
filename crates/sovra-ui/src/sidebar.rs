@@ -21,10 +21,11 @@ use crate::chat_history_view::render_chat_history_section;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::shell::{Shell, logo};
 
-const PRIMARY_TABS: [NavTab; 7] = [
+const PRIMARY_TABS: [NavTab; 8] = [
     NavTab::Chat,
     NavTab::Code,
     NavTab::Skills,
+    NavTab::Plugins,
     NavTab::Team,
     NavTab::Artifacts,
     NavTab::Schedules,
@@ -42,6 +43,7 @@ const AI_SETUP_TABS: [NavTab; 6] = [
 
 pub(crate) fn render_sidebar(
     state: &WorkspaceState,
+    connections_summary: Option<&str>,
     history_search_input: &Entity<InputState>,
     rename_thread_input: &Entity<InputState>,
     collapsed: bool,
@@ -82,11 +84,12 @@ pub(crate) fn render_sidebar(
                 .child(
                     div()
                         .id("sidebar-nav-scroll")
+                        .test_support()
                         .w_full()
                         .min_h_0()
                         .flex_shrink(1.0)
                         .overflow_y_scroll()
-                        .child(render_nav_list(state, cx)),
+                        .child(render_nav_list(state, connections_summary, cx)),
                 )
                 .child(div().w_full().border_b_1().border_color(border))
                 .child(render_chat_history_section(
@@ -300,10 +303,15 @@ fn nav_tab_meta(tab: NavTab) -> (&'static str, IconName) {
         NavTab::Connections => ("nav-connections", IconName::Link),
         NavTab::Groups => ("nav-groups", IconName::Heart),
         NavTab::Training => ("nav-training", IconName::BookOpen),
+        NavTab::Plugins => ("nav-plugins", IconName::Puzzle),
     }
 }
 
-fn nav_context_badge(tab: NavTab, state: &WorkspaceState) -> Option<(String, bool)> {
+fn nav_context_badge(
+    tab: NavTab,
+    state: &WorkspaceState,
+    connections_summary: Option<&str>,
+) -> Option<(String, bool)> {
     match tab {
         NavTab::Models if state.models_loaded && !state.has_active_llm => Some((
             sovra_core::models::chrome(&state.language, ChromeKey::NavSetupBadge).to_owned(),
@@ -315,14 +323,17 @@ fn nav_context_badge(tab: NavTab, state: &WorkspaceState) -> Option<(String, boo
         NavTab::Schedules if !state.schedules.is_empty() => {
             Some((state.schedules.len().to_string(), false))
         }
-        NavTab::Connections if state.connections.whatsapp.is_connected() => {
-            Some(("WhatsApp".to_owned(), true))
-        }
+        // A count of every linked catalogue kind. Zero hides the mark.
+        NavTab::Connections => connections_summary.map(|summary| (summary.to_owned(), true)),
         _ => None,
     }
 }
 
-fn render_nav_list(state: &WorkspaceState, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+fn render_nav_list(
+    state: &WorkspaceState,
+    connections_summary: Option<&str>,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let active = state.active_tab;
     let tour = state.tour_step.map(|s| (s.target_tab(), s.step_number()));
@@ -335,7 +346,7 @@ fn render_nav_list(state: &WorkspaceState, cx: &mut Context<Shell>) -> impl Into
             tab,
             tab == active,
             spot,
-            nav_context_badge(tab, state),
+            nav_context_badge(tab, state, connections_summary),
             cx,
         ));
     }
@@ -358,7 +369,7 @@ fn render_nav_list(state: &WorkspaceState, cx: &mut Context<Shell>) -> impl Into
             tab,
             tab == active,
             spot,
-            nav_context_badge(tab, state),
+            nav_context_badge(tab, state, connections_summary),
             cx,
         ));
     }
@@ -376,12 +387,17 @@ fn badge_pill(
     div()
         .id(id)
         .test_support()
+        .aria_label(text.clone())
+        .max_w(t.layout.filter_width)
+        .min_w_0()
+        .flex_shrink(1.)
         .px(t.space.compact)
         .py(t.space.hair)
         .rounded(t.radius.pill)
         .bg(bg)
         .sovra_text(TextRole::Caption, cx)
         .text_color(fg)
+        .truncate()
         .child(text)
 }
 
@@ -468,7 +484,9 @@ fn render_nav_item(
             .children(spot_pill)
             .children(ctx_pill)
         })
-        .on_click(cx.listener(move |shell, _, _, cx| shell.select_tab(tab, cx)))
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.navigate_to_tab(tab, window, cx);
+        }))
 }
 
 fn render_user_profile(

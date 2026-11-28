@@ -14,6 +14,7 @@ use sovra_core::{
 };
 use tokio::sync::Notify;
 
+mod discovery;
 mod monitor;
 mod semantic;
 
@@ -34,6 +35,7 @@ pub(crate) struct IndexRuntime {
     wake: Arc<Notify>,
     stopped: Arc<AtomicBool>,
     actor: tokio::task::JoinHandle<()>,
+    discovery: Option<tokio::task::JoinHandle<()>>,
     semantic: Option<semantic::Runtime>,
     readers: Vec<tokio::task::JoinHandle<()>>,
     handle: tokio::runtime::Handle,
@@ -53,6 +55,10 @@ impl IndexRuntime {
             .map(|(store, repository)| {
                 semantic::Runtime::start(store.clone(), repository, events.clone(), handle)
             });
+        let discovery = store
+            .as_ref()
+            .filter(|s| s.automatic().is_some())
+            .map(|s| discovery::start(s.clone(), events.clone(), handle));
         let reader = store.as_ref().map(|store| {
             Arc::new(Reader(
                 store.clone(),
@@ -86,6 +92,7 @@ impl IndexRuntime {
             wake,
             stopped,
             actor,
+            discovery,
             semantic,
             readers: vec![],
             handle: handle.clone(),
@@ -171,10 +178,13 @@ impl IndexRuntime {
                 tokens.insert(root_id.clone(), Arc::new(AtomicBool::new(false)));
             }
             IndexCommand::List
+            | IndexCommand::ListAnswers { .. }
+            | IndexCommand::SaveAnswer(_)
             | IndexCommand::Report { .. }
             | IndexCommand::Browse { .. }
             | IndexCommand::Preview { .. }
             | IndexCommand::Search { .. }
+            | IndexCommand::BrowseFindings { .. }
             | IndexCommand::BrowseKnowledge { .. }
             | IndexCommand::KnowledgeEvidence { .. }
             | IndexCommand::ListKnowledge
@@ -241,6 +251,25 @@ impl IndexRuntime {
                             })
                         }
                         IndexCommand::List => store.list().map(IndexEvent::Roots),
+                        IndexCommand::SaveAnswer(reference) => {
+                            store.save_answer(&reference).map(IndexEvent::AnswerSaved)
+                        }
+                        IndexCommand::ListAnswers { before } => store
+                            .saved_answers(before)
+                            .map(|page| IndexEvent::SavedAnswers { before, page }),
+                        IndexCommand::BrowseFindings {
+                            request_id,
+                            kind,
+                            before,
+                        } => Ok(IndexEvent::Findings {
+                            request_id,
+                            result: store
+                                .automatic()
+                                .ok_or_else(|| {
+                                    IndexError("Automatic findings are unavailable.".into())
+                                })
+                                .and_then(|index| index.findings(kind, before)),
+                        }),
                         IndexCommand::BrowseKnowledge { request_id, query } => {
                             Ok(IndexEvent::KnowledgeBrowsed {
                                 request_id,
@@ -337,7 +366,24 @@ async fn run_actor(
     .await;
     match roots {
         Ok(Ok(roots)) => {
-            let _ = events.try_send(Event::FileIndex(IndexEvent::Roots(roots.clone())));
+            if events
+                .send(Event::FileIndex(IndexEvent::Roots(roots.clone())))
+                .await
+                .is_err()
+            {
+                return;
+            }
+            let answer_store = store.clone();
+            let answer_page = tokio::task::spawn_blocking(move || answer_store.saved_answers(None))
+                .await
+                .map(|r| r.map(|page| IndexEvent::SavedAnswers { before: None, page }));
+            if events
+                .send(Event::FileIndex(worker_event(answer_page)))
+                .await
+                .is_err()
+            {
+                return;
+            }
             let knowledge_store = store.clone();
             let pending = tokio::task::spawn_blocking(move || {
                 knowledge_store.knowledge().map_or_else(
@@ -473,6 +519,8 @@ fn mutate(
             None
         }
         IndexCommand::List
+        | IndexCommand::ListAnswers { .. }
+        | IndexCommand::SaveAnswer(_)
         | IndexCommand::Report { .. }
         | IndexCommand::Browse { .. }
         | IndexCommand::Preview { .. }
@@ -480,6 +528,7 @@ fn mutate(
         | IndexCommand::SetAutoRefresh { .. }
         | IndexCommand::Search { .. }
         | IndexCommand::ConfigureSemantic { .. }
+        | IndexCommand::BrowseFindings { .. }
         | IndexCommand::BrowseKnowledge { .. }
         | IndexCommand::KnowledgeEvidence { .. }
         | IndexCommand::ListKnowledge
@@ -500,6 +549,7 @@ fn mutate(
         };
         let observer = Observer {
             root_id: id.clone(),
+            last_progress: Arc::default(),
             controls: controls.clone(),
             token,
             stopped,
@@ -519,6 +569,10 @@ fn mutate(
 
 fn read_failure(command: &IndexCommand, message: String) -> IndexEvent {
     match command {
+        IndexCommand::BrowseFindings { request_id, .. } => IndexEvent::Findings {
+            request_id: *request_id,
+            result: Err(IndexError(message)),
+        },
         IndexCommand::BrowseKnowledge { request_id, .. } => IndexEvent::KnowledgeBrowsed {
             request_id: *request_id,
             result: Err(IndexError(message)),
@@ -540,6 +594,8 @@ fn read_failure(command: &IndexCommand, message: String) -> IndexEvent {
             result: Err(IndexError(message)),
         },
         IndexCommand::List
+        | IndexCommand::ListAnswers { .. }
+        | IndexCommand::SaveAnswer(_)
         | IndexCommand::ListKnowledge
         | IndexCommand::ReviewKnowledge { .. }
         | IndexCommand::AddRoot { .. }
@@ -602,6 +658,14 @@ fn knowledge(
         .ok_or_else(|| IndexError("File knowledge is unavailable in this session.".into()))
 }
 
+fn automatic(
+    store: &dyn FileIndex,
+) -> Result<&dyn sovra_core::file_index::automatic::AutomaticIndex, IndexError> {
+    store.automatic().ok_or_else(|| {
+        IndexError("Automatic file findings are unavailable in this session.".into())
+    })
+}
+
 #[async_trait::async_trait]
 impl sovra_core::file_index::IndexedFiles for Reader {
     async fn propose_knowledge(
@@ -634,6 +698,24 @@ impl sovra_core::file_index::IndexedFiles for Reader {
     ) -> Result<sovra_core::file_index::graph::GraphEvidence, IndexError> {
         let store = self.0.clone();
         retrieve(move || knowledge(store.as_ref())?.evidence(id)).await
+    }
+    async fn discoveries(
+        &self,
+    ) -> Result<sovra_core::file_index::automatic::DiscoveryOverview, IndexError> {
+        let store = self.0.clone();
+        retrieve(move || {
+            automatic(store.as_ref())?
+                .overview(None)?
+                .ok_or_else(|| IndexError("Sovra has not finished sorting files yet.".into()))
+        })
+        .await
+    }
+    async fn findings(
+        &self,
+        query: sovra_core::file_index::automatic::FindingQuery,
+    ) -> Result<sovra_core::file_index::automatic::FindingPage, IndexError> {
+        let store = self.0.clone();
+        retrieve(move || automatic(store.as_ref())?.search(&query)).await
     }
     async fn search_report(
         &self,
@@ -710,6 +792,9 @@ impl Drop for IndexRuntime {
     fn drop(&mut self) {
         self.stopped.store(true, Ordering::Relaxed);
         self.actor.abort();
+        if let Some(task) = &self.discovery {
+            task.abort();
+        }
         for task in &self.readers {
             task.abort();
         }
@@ -719,6 +804,7 @@ impl Drop for IndexRuntime {
 #[derive(Clone)]
 struct Observer {
     root_id: String,
+    last_progress: Arc<Mutex<Option<std::time::Instant>>>,
     controls: SharedControls,
     token: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
@@ -768,6 +854,17 @@ impl ScanObserver for Observer {
         }
     }
     fn progress(&self, root: &IndexedRoot) {
+        // Coalesce fast batches before cloning their paths and issue lists into UI events.
+        if root.status == sovra_core::file_index::IndexStatus::Scanning {
+            let mut last = self
+                .last_progress
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if last.is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(200)) {
+                return;
+            }
+            *last = Some(std::time::Instant::now());
+        }
         let _ = self
             .events
             .try_send(Event::FileIndex(IndexEvent::Progress(root.clone())));
@@ -786,12 +883,17 @@ fn report(
     result: Result<Result<IndexEvent, IndexError>, tokio::task::JoinError>,
     events: &Sender<Event>,
 ) {
-    let event = match result {
+    let _ = events.try_send(Event::FileIndex(worker_event(result)));
+}
+
+fn worker_event(
+    result: Result<Result<IndexEvent, IndexError>, tokio::task::JoinError>,
+) -> IndexEvent {
+    match result {
         Ok(Ok(event)) => event,
         Ok(Err(error)) => IndexEvent::Error(error.to_string()),
         Err(_) => IndexEvent::Error(
             "The indexing worker stopped unexpectedly. Refresh the folder to retry.".into(),
         ),
-    };
-    let _ = events.try_send(Event::FileIndex(event));
+    }
 }

@@ -19,15 +19,20 @@ sovra-core = { workspace = true }
 sovra-files = { workspace = true }
 sovra-github = { workspace = true }
 sovra-google = { workspace = true }
+sovra-microsoft = { workspace = true }
 sovra-mesh = { workspace = true }
 sovra-providers = { workspace = true }
 sovra-runtime = { workspace = true }
 sovra-skills = { workspace = true }
 sovra-store-surreal = { workspace = true }
 sovra-ui = { workspace = true }
-sovra-train = { workspace = true }
+# `gpu`: the shipped app trains on a working graphics card when the computer has
+# one, and on the processor otherwise. The engine opens and checks the card itself.
+sovra-train = { workspace = true, features = ["gpu"] }
 sovra-telegram = { workspace = true }
 sovra-whatsapp = { workspace = true }
+sovra-laya = { workspace = true }
+sovra-wasm = { workspace = true }
 tracing = { workspace = true }
 tracing-appender = { workspace = true }
 tracing-subscriber = { workspace = true }
@@ -37,6 +42,7 @@ velopack = { workspace = true }
 async-channel = { workspace = true }
 async-trait = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 # The two-computer test waits on runtime events with a deadline; the app itself never
 # names tokio (the runtime owns it).
 tokio = { workspace = true }

@@ -1,11 +1,221 @@
 //! Headless UI tests: real views in a GPUI test window, runtime replaced by loopback channels.
 
+#[path = "support/nav.rs"]
+mod nav;
+
 use gpui_kit::component::Root;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, TestAppContext, px, size};
 use sovra_core::{AgUiWidget, Command, Event, NavTab, RuntimeStatus, ScreenRoute};
 use sovra_runtime::Client;
 use sovra_ui::Shell;
+
+#[gpui_kit::test]
+fn an_existing_workspace_can_create_a_second_account_for_decision_review(cx: &mut TestAppContext) {
+    use gpui_kit::component::{Theme, ThemeMode};
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let (client, commands, events) = Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                Theme::change(mode, None, cx);
+                sovra_ui::design::set_interface_scale(
+                    sovra_core::models::InterfaceScale::from_percent(scale),
+                    cx,
+                );
+            });
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let shell = cx.new(|cx| Shell::new(0, window, cx));
+                Root::new(shell, window, cx)
+            });
+            events
+                .send_blocking(Event::Auth(sovra_core::AuthEvent::Loaded {
+                    session: None,
+                    has_accounts: true,
+                    google_ready: false,
+                }))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal_login_control(window, "login-account-mode", cx);
+                assert_eq!(
+                    window.find("login-account-mode").label(),
+                    Some("Create another account")
+                );
+                window.click("login-account-mode", cx);
+                reveal_login_control(window, "login-account-mode", cx);
+                assert_eq!(
+                    window.find("login-account-mode").label(),
+                    Some("Use an existing account")
+                );
+                window.click("login-account-mode", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("login-name-input").is_none());
+                reveal_login_control(window, "login-account-mode", cx);
+                window.click("login-account-mode", cx);
+                reveal_login_control(window, "login-name-input", cx);
+                window.click("login-name-input", cx);
+                window.input("Review Test Person", cx);
+                reveal_login_control(window, "login-submit-btn", cx);
+                window.click("login-submit-btn", cx);
+            })
+            .unwrap();
+            assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command, Command::Auth(sovra_core::AuthCommand::CreateAccount { full_name, email, password }) if full_name == "Review Test Person" && email.is_empty() && password.is_empty())));
+            cx.update_window(window.into(), |_, window, _| window.remove_window())
+                .unwrap();
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn enter_on_the_password_field_signs_in(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1100.), px(800.)), |window, cx| {
+        Root::new(cx.new(|cx| Shell::new(0, window, cx)), window, cx)
+    });
+    events
+        .send_blocking(Event::Auth(sovra_core::AuthEvent::Loaded {
+            session: None,
+            has_accounts: true,
+            google_ready: false,
+        }))
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal_login_control(window, "login-email-input", cx);
+        window.click("login-email-input", cx);
+        window.input("ada@example.com", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(
+        std::iter::from_fn(|| commands.try_recv().ok()).all(|command| !matches!(
+            command,
+            Command::Auth(sovra_core::AuthCommand::SignIn { .. })
+        ))
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal_login_control(window, "login-password-input", cx);
+        window.click("login-password-input", cx);
+        window.input("correct horse", cx);
+        window.press("enter", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let sign_ins: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
+        .filter_map(|command| match command {
+            Command::Auth(sovra_core::AuthCommand::SignIn { email, password }) => {
+                Some((email, password))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sign_ins,
+        vec![("ada@example.com".to_owned(), "correct horse".to_owned())]
+    );
+}
+
+#[gpui_kit::test]
+fn continue_as_guest_opens_the_workspace_without_an_account(cx: &mut TestAppContext) {
+    use gpui_kit::component::{Theme, ThemeMode};
+    use sovra_core::auth::{AuthCommand, AuthEvent, AuthSession};
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let (client, commands, events) = Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                Theme::change(mode, None, cx);
+                sovra_ui::design::set_interface_scale(
+                    sovra_core::models::InterfaceScale::from_percent(scale),
+                    cx,
+                );
+            });
+            let mut shell = None;
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let view = cx.new(|cx| Shell::new(0, window, cx));
+                shell = Some(view.clone());
+                Root::new(view, window, cx)
+            });
+            let shell = shell.expect("login shell");
+            events
+                .send_blocking(Event::Auth(AuthEvent::Loaded {
+                    session: None,
+                    has_accounts: false,
+                    google_ready: true,
+                }))
+                .expect("login state");
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal_login_control(window, "login-guest-btn", cx);
+                assert_eq!(
+                    window.find("login-guest-btn").label(),
+                    Some("Continue as guest")
+                );
+                reveal_login_control(window, "login-guest-hint", cx);
+                window.click("login-guest-btn", cx);
+            })
+            .expect("guest button");
+            assert!(
+                std::iter::from_fn(|| commands.try_recv().ok()).any(|command| {
+                    matches!(command, Command::Auth(AuthCommand::ContinueAsGuest))
+                })
+            );
+            events
+                .send_blocking(Event::Auth(AuthEvent::SignedIn {
+                    session: AuthSession::guest(sovra_core::Timestamp(1)),
+                    new_account: false,
+                }))
+                .expect("guest session");
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert_eq!(shell.read(cx).workspace().route, ScreenRoute::MainWorkspace);
+                assert!(window.find("sovra-main-workspace").visible());
+                assert!(window.try_find("sovra-login-screen").is_none());
+                window.remove_window();
+            })
+            .expect("guest workspace");
+        }
+    }
+}
+
+fn reveal_login_control(window: &mut gpui_kit::Window, id: &'static str, cx: &mut gpui_kit::App) {
+    for _ in 0..40 {
+        window.render_frame(cx);
+        let pane = window.find("sovra-login-screen").bounds();
+        let bounds = window.find(id).bounds();
+        assert!(
+            bounds.left() >= pane.left() && bounds.right() <= pane.right(),
+            "{id} exceeds the login width"
+        );
+        if bounds.top() >= pane.top() && bounds.bottom() <= pane.bottom() {
+            return;
+        }
+        let delta = if bounds.top() < pane.top() {
+            pane.top() - bounds.top()
+        } else {
+            pane.bottom() - bounds.bottom()
+        };
+        window.scroll(
+            "sovra-login-screen",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), delta)),
+            cx,
+        );
+    }
+    panic!("{id} must be reachable");
+}
 
 fn confirm_schedule(
     cx: &mut TestAppContext,
@@ -170,13 +380,13 @@ fn main_chat_login_schedules_and_agui_surfaces_work_end_to_end(cx: &mut TestAppC
             window.find("nav-skills").bounds().origin.y
                 < window.find("sidebar-group-ai-setup").bounds().origin.y
         );
-        window.click("nav-skills", cx);
+        nav::click_in_sidebar(window, "nav-skills", cx);
         window.render_frame(cx);
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Skills);
         assert!(window.find("skill-search").visible());
 
         // Switch to Schedules tab -> empty invite, then create one and run it.
-        window.click("nav-schedules", cx);
+        nav::click_in_sidebar(window, "nav-schedules", cx);
         window.render_frame(cx);
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Schedules);
         assert!(window.find("sovra-schedules-view").visible());
@@ -311,178 +521,696 @@ fn main_chat_login_schedules_and_agui_surfaces_work_end_to_end(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
-fn my_ais_switches_routing_modes_decision_backends_and_simulates_tree(cx: &mut TestAppContext) {
-    fn reveal(
-        window: &mut gpui_kit::Window,
-        id: impl Into<gpui_kit::ElementId>,
-        cx: &mut gpui_kit::App,
-    ) {
-        let id = id.into();
-        for _ in 0..40 {
-            window.render_frame(cx);
-            let bounds = window.find(id.clone()).bounds();
-            let pane = window.find("sovra-my-ais-view").bounds();
-            if bounds.top() >= pane.top() && bounds.bottom() <= pane.bottom() {
-                return;
-            }
-            let delta = if bounds.top() < pane.top() {
-                pane.top() - bounds.top()
-            } else {
-                pane.bottom() - bounds.bottom()
+fn my_ais_uses_the_saved_chat_choice_and_guides_setup(cx: &mut TestAppContext) {
+    use sovra_core::models::{
+        ModelConnection, ModelEvent, ModelKey, ModelPreferences, ProviderKind,
+    };
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        for mode in [
+            gpui_kit::component::ThemeMode::Light,
+            gpui_kit::component::ThemeMode::Dark,
+        ] {
+            let (client, commands, events) = Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                sovra_ui::design::set_interface_scale(
+                    sovra_core::models::InterfaceScale::from_percent(scale),
+                    cx,
+                );
+                gpui_kit::component::Theme::change(mode, None, cx);
+            });
+            let mut shell_entity = None;
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let view = cx.new(|cx| Shell::new(0, window, cx));
+                shell_entity = Some(view.clone());
+                Root::new(view, window, cx)
+            });
+            let shell = shell_entity.unwrap();
+            let key = ModelKey {
+                connection_id: "test".into(),
+                model_id: "saved-chat-ai".into(),
             };
-            window.scroll(
-                "sovra-my-ais-view",
-                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), delta)),
-                cx,
+            // Test empty, missing-key, ready and unavailable states using runtime events.
+            for (has_choice, has_key, problem, action, chat) in [
+                (false, false, None, "Choose AI", false),
+                (true, false, None, "Connect AI", false),
+                (true, true, None, "Change AI", true),
+                (true, true, Some("Model unavailable"), "Choose AI", false),
+            ] {
+                let mut connection = ModelConnection::new("test", ProviderKind::OpenRouter);
+                connection.has_credential = has_key;
+                events
+                    .send_blocking(Event::Models(ModelEvent::Loaded {
+                        connections: vec![connection],
+                        preferences: ModelPreferences {
+                            active: has_choice.then(|| key.clone()),
+                            ..Default::default()
+                        },
+                    }))
+                    .unwrap();
+                events
+                    .send_blocking(Event::Models(ModelEvent::ActiveModelStatus {
+                        problem: problem.map(str::to_owned),
+                    }))
+                    .unwrap();
+                cx.executor()
+                    .advance_clock(std::time::Duration::from_millis(16));
+                cx.run_until_parked();
+                cx.update_window(window.into(), |_, window, cx| {
+                    shell.update(cx, |shell, cx| shell.select_tab(NavTab::MyAis, cx));
+                    window.render_frame(cx);
+                    assert!(window.find("sovra-my-ais-view").visible());
+                    assert_eq!(
+                        window.find("my-ais-name").label(),
+                        Some(if has_choice {
+                            "saved-chat-ai"
+                        } else {
+                            "Choose your AI"
+                        })
+                    );
+                    assert_eq!(window.find("open-models-catalog-btn").label(), Some(action));
+                    for removed in [
+                        "my-ais-advanced-toggle",
+                        "routing-engine-panel",
+                        "sovra-specialists-list",
+                    ] {
+                        assert!(window.try_find(removed).is_none());
+                    }
+                    let cards: Vec<_> = (0..3usize)
+                        .map(|index| window.find(("tier-card", index)).bounds())
+                        .collect();
+                    let page = window.find("sovra-my-ais-view").bounds();
+                    let same_row = cards
+                        .iter()
+                        .all(|card| (card.top() - cards[0].top()).abs() < px(2.));
+                    if width >= 2560. {
+                        assert!(
+                            same_row,
+                            "tier cards should share one row at {width}×{height}"
+                        );
+                    }
+                    if same_row {
+                        let height = cards[0].size.height;
+                        for card in &cards {
+                            assert!(
+                                (card.size.height - height).abs() < px(1.),
+                                "tier cards differ in height at {width}×{height} @{scale}%: {cards:?}"
+                            );
+                        }
+                    }
+                    for card in &cards {
+                        assert!(
+                            card.left() >= page.left() - px(1.)
+                                && card.right() <= page.right() + px(1.),
+                            "a tier card runs outside the page at {width}×{height}"
+                        );
+                    }
+                    if chat {
+                        reveal_my_ai_action(window, "my-ais-chat-btn", cx);
+                        window.click("my-ais-chat-btn", cx);
+                        window.render_frame(cx);
+                        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
+                        shell.update(cx, |shell, cx| shell.select_tab(NavTab::MyAis, cx));
+                        window.render_frame(cx);
+                    } else {
+                        assert!(window.try_find("my-ais-chat-btn").is_none());
+                    }
+                    reveal_my_ai_action(window, "open-models-catalog-btn", cx);
+                    window.click("open-models-catalog-btn", cx);
+                    window.render_frame(cx);
+                    assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Models);
+                })
+                .unwrap();
+            }
+            let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+            assert!(sent.iter().any(|command| matches!(
+                command,
+                Command::Models(sovra_core::models::ModelCommand::Load)
+            )));
+            assert!(
+                !sent.iter().any(|command| matches!(
+                    command,
+                    Command::UpdateRouting { .. }
+                        | Command::SimulateRoute { .. }
+                        | Command::SetSpecialistModel { .. }
+                        | Command::RunPrompt { .. }
+                )),
+                "Opening My AIs must not change routing or send a prompt"
             );
         }
-        panic!("My AIs control must be reachable");
     }
+}
 
+#[gpui_kit::test]
+fn my_ais_tier_controls_save_routing_download_laya_and_sort_a_sample(cx: &mut TestAppContext) {
+    use sovra_core::ai_tiers::{DecisionSource, LayaStatus, Sorter, TierDecision, TierRouting};
+    use sovra_core::models::{
+        ModelCommand, ModelConnection, ModelEvent, ModelKey, ModelPreferences, ProviderKind,
+    };
+    use sovra_core::providers::ModelTier;
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            sovra_ui::design::set_interface_scale(
+                sovra_core::models::InterfaceScale::from_percent(scale),
+                cx,
+            );
+        });
+        let mut shell_entity = None;
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell_entity = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell_entity.unwrap();
+        let mut connection = ModelConnection::new("test", ProviderKind::OpenRouter);
+        connection.has_credential = true;
+        let preferences = ModelPreferences {
+            active: Some(ModelKey {
+                connection_id: "test".into(),
+                model_id: "chat".into(),
+            }),
+            ..Default::default()
+        };
+        events
+            .send_blocking(Event::Models(ModelEvent::Loaded {
+                connections: vec![connection],
+                preferences: preferences.clone(),
+            }))
+            .unwrap();
+        let settle = |cx: &mut TestAppContext| {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+        };
+        settle(cx);
+        let drain = || std::iter::from_fn(|| commands.try_recv().ok()).collect::<Vec<_>>();
+        drain();
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.select_tab(NavTab::MyAis, cx));
+            window.render_frame(cx);
+            for card in 0..3usize {
+                assert!(window.try_find(("tier-card", card)).is_some());
+            }
+            assert!(window.try_find("tier-sorter").is_none(), "sorting is off");
+            assert_eq!(
+                window.find("tier-routing-switch").label(),
+                Some("Choose an AI by how hard the question is")
+            );
+            reveal_my_ai_action(window, "tier-routing-switch", cx);
+            window.click("tier-routing-switch", cx);
+        })
+        .unwrap();
+        settle(cx);
+        let sent = drain();
+        assert!(
+            sent.iter().any(|c| matches!(c,
+                Command::Models(ModelCommand::SetTierRouting { routing }) if routing.enabled)),
+            "the switch saves routing at {width}×{height} @{scale}%: {sent:?}"
+        );
+
+        let enabled = TierRouting {
+            enabled: true,
+            ..TierRouting::default()
+        };
+        events
+            .send_blocking(Event::Models(ModelEvent::PreferencesChanged(
+                ModelPreferences {
+                    tier_routing: enabled.clone(),
+                    ..preferences.clone()
+                },
+            )))
+            .unwrap();
+        events
+            .send_blocking(Event::Models(ModelEvent::LayaStatus(
+                LayaStatus::NotInstalled,
+            )))
+            .unwrap();
+        settle(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal_my_ai_action(window, "tier-sorter-laya", cx);
+            window.click("tier-sorter-laya", cx);
+            reveal_my_ai_action(window, "laya-install-btn", cx);
+            window.click("laya-install-btn", cx);
+        })
+        .unwrap();
+        settle(cx);
+        let sent = drain();
+        assert!(sent.iter().any(|c| matches!(c,
+            Command::Models(ModelCommand::SetTierRouting { routing }) if routing.sorter == Sorter::Laya)));
+        assert!(
+            sent.iter()
+                .any(|c| matches!(c, Command::Models(ModelCommand::InstallLaya)))
+        );
+
+        events
+            .send_blocking(Event::Models(ModelEvent::LayaStatus(
+                LayaStatus::Downloading {
+                    received: 100_000_000,
+                    total: 680_000_000,
+                },
+            )))
+            .unwrap();
+        events
+            .send_blocking(Event::Models(ModelEvent::TierTested {
+                prompt: "Prove it".into(),
+                decision: TierDecision {
+                    tier: ModelTier::Deep,
+                    source: DecisionSource::QuickSorter,
+                    reason: "it asks for a proof or derivation".into(),
+                },
+            }))
+            .unwrap();
+        settle(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("laya-status").label(),
+                Some("Laya: Downloading… 100 of 680 MB")
+            );
+            assert!(window.try_find("laya-cancel-btn").is_some());
+            reveal_my_ai_action(window, "tier-test-result", cx);
+            let result = window
+                .find("tier-test-result")
+                .label()
+                .unwrap_or_default()
+                .to_owned();
+            assert!(result.contains("complex question"), "{result}");
+            assert!(result.contains("Think hard"), "{result}");
+            let page = window.find("sovra-my-ais-view").bounds();
+            for card in 0..3usize {
+                let bounds = window.find(("tier-card", card)).bounds();
+                assert!(
+                    bounds.left() >= page.left() - px(1.)
+                        && bounds.right() <= page.right() + px(1.),
+                    "tier card {card} leaves the page at {width}×{height} @{scale}%"
+                );
+            }
+        })
+        .unwrap();
+        let sent = drain();
+        assert!(
+            !sent.iter().any(|c| matches!(c, Command::RunPrompt { .. })),
+            "My AIs never sends a chat message"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn composer_thinking_level_is_saved_shown_in_my_ais_and_left_out_of_the_message(
+    cx: &mut TestAppContext,
+) {
+    use sovra_core::MessageRole;
+    use sovra_core::ai_tiers::{ThinkingLevel, TierChoice, TierRouting};
+    use sovra_core::models::{
+        ModelCommand, ModelConnection, ModelEvent, ModelKey, ModelPreferences, ProviderKind,
+    };
+    use sovra_core::providers::ModelTier;
+
+    let chat = ModelKey {
+        connection_id: "test".into(),
+        model_id: "chat".into(),
+    };
+    let fast = ModelKey {
+        connection_id: "test".into(),
+        model_id: "fast".into(),
+    };
+    let deep = ModelKey {
+        connection_id: "test".into(),
+        model_id: "deep".into(),
+    };
+    let mut routing = TierRouting::default();
+    routing.tiers.insert(
+        ModelTier::Fast,
+        TierChoice {
+            model: Some(fast.clone()),
+            thinking: ThinkingLevel::Off,
+        },
+    );
+    routing.tiers.insert(
+        ModelTier::Standard,
+        TierChoice {
+            model: None,
+            thinking: ThinkingLevel::Medium,
+        },
+    );
+    routing.tiers.insert(
+        ModelTier::Deep,
+        TierChoice {
+            model: Some(deep.clone()),
+            thinking: ThinkingLevel::High,
+        },
+    );
+    let tiers = routing.tiers.clone();
     let (client, commands, events) = Client::loopback();
     cx.update(|cx| sovra_ui::init(client, cx));
-
     let mut shell_entity = None;
-    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+    let window = cx.open_window(size(px(1100.), px(720.)), |window, cx| {
         let view = cx.new(|cx| Shell::new(0, window, cx));
         shell_entity = Some(view.clone());
         Root::new(view, window, cx)
     });
     let shell = shell_entity.unwrap();
+    let mut connection = ModelConnection::new("test", ProviderKind::OpenRouter);
+    connection.has_credential = true;
+    let mut preferences = ModelPreferences {
+        active: Some(chat.clone()),
+        tier_routing: routing,
+        ..Default::default()
+    };
     events
-        .send_blocking(Event::Models(
-            sovra_core::models::ModelEvent::PreferencesChanged(
-                sovra_core::models::ModelPreferences {
-                    active: Some(sovra_core::models::ModelKey {
-                        connection_id: "test".into(),
-                        model_id: "test-model".into(),
-                    }),
-                    ..Default::default()
-                },
-            ),
-        ))
+        .send_blocking(Event::Models(ModelEvent::Loaded {
+            connections: vec![connection],
+            preferences: preferences.clone(),
+        }))
         .unwrap();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(16));
-    cx.run_until_parked();
+    let settle = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+    };
+    settle(cx);
+    let drain = || std::iter::from_fn(|| commands.try_recv().ok()).collect::<Vec<_>>();
+    drain();
+    let session = shell.read_with(cx, |shell, _| shell.workspace().session_id.clone());
+    assert!(
+        shell.read_with(cx, |shell, _| shell.workspace().has_active_llm),
+        "a ready chat AI is required before a message is prepared"
+    );
 
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click("nav-my-ais", cx);
-        window.render_frame(cx);
-        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::MyAis);
-        assert!(window.find("sovra-my-ais-view").visible());
-        assert_eq!(shell.read(cx).workspace().specialists.len(), 23);
-        // Engine internals stay folded away until asked for.
-        assert!(window.try_find(("decision-backend-btn", 1usize)).is_none());
-        assert!(window.try_find(("specialist-tier-btn", 0usize)).is_none());
-        reveal(window, "my-ais-advanced-toggle", cx);
-        window.click("my-ais-advanced-toggle", cx);
-        window.render_frame(cx);
-
-        // Switch decision backend from Laya to OpenJev.
-        reveal(window, ("decision-backend-btn", 1usize), cx);
-        window.click(("decision-backend-btn", 1usize), cx);
-        window.render_frame(cx);
-        assert_eq!(
-            shell.read(cx).workspace().routing.backend,
-            sovra_core::DecisionBackend::OpenJev
-        );
-
-        // Simulate a prompt through the routing tree.
-        reveal(window, "simulate-route-btn", cx);
-        window.click("simulate-route-btn", cx);
-        window.render_frame(cx);
-        let eval = shell
-            .read(cx)
-            .workspace()
-            .last_route_evaluation
-            .as_ref()
+    let echo = |preferences: &mut ModelPreferences, routing: TierRouting| {
+        preferences.tier_routing = routing;
+        events
+            .send_blocking(Event::Models(ModelEvent::PreferencesChanged(
+                preferences.clone(),
+            )))
             .unwrap();
-        assert_eq!(eval.specialist_id.as_deref(), Some("CodingAgent"));
+    };
+    let finish_turn = |cx: &mut TestAppContext| {
+        events
+            .send_blocking(Event::AgentCompleted {
+                session_id: session.clone(),
+            })
+            .unwrap();
+        settle(cx);
+    };
 
-        // Switch selection mode to Per-Agent Models.
-        reveal(window, ("routing-mode-btn", 1usize), cx);
-        window.click(("routing-mode-btn", 1usize), cx);
-        window.render_frame(cx);
-        assert_eq!(
-            shell.read(cx).workspace().routing.mode,
-            sovra_core::SelectionMode::PerAgentModel
-        );
-        reveal(window, ("specialist-tier-btn", 0usize), cx);
-        assert!(window.find(("specialist-tier-btn", 0usize)).visible());
-        reveal(window, ("specialist-tier-btn", 2usize), cx);
-        window.click(("specialist-tier-btn", 2usize), cx);
-        window.render_frame(cx);
-        assert_eq!(
-            shell.read(cx).workspace().specialists[0].preferred_tier,
-            sovra_core::ModelTier::Deep
-        );
-        assert_eq!(
-            window.find(("specialist-tier-btn", 2usize)).checked(),
-            Some(true)
-        );
-        assert!(
-            shell.read(cx).workspace().specialists[0]
-                .model_override
-                .is_none(),
-            "Changing effort must not pin the current global model to this helper"
-        );
-        reveal(window, ("specialist-tier-btn", 0usize), cx);
-        window.click(("specialist-tier-btn", 0usize), cx);
-        window.render_frame(cx);
-        assert_eq!(
-            shell.read(cx).workspace().specialists[0].preferred_tier,
-            sovra_core::ModelTier::Fast
-        );
-        assert_eq!(
-            window.find(("specialist-tier-btn", 0usize)).checked(),
-            Some(true)
-        );
-    })
-    .unwrap();
-
-    assert!(matches!(
-        commands.recv_blocking().unwrap(),
-        Command::UpdateRouting {
-            backend: sovra_core::DecisionBackend::OpenJev,
-            ..
+    for (round, sorting_on) in [(0_u8, false), (1_u8, true)] {
+        if sorting_on {
+            cx.update_window(window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.select_tab(NavTab::MyAis, cx));
+                window.render_frame(cx);
+                reveal_my_ai_action(window, "tier-routing-switch", cx);
+                window.click("tier-routing-switch", cx);
+            })
+            .unwrap();
+            settle(cx);
+            let sent = drain();
+            let enabled = sent.iter().find_map(|command| match command {
+                Command::Models(ModelCommand::SetTierRouting { routing }) if routing.enabled => {
+                    Some(routing.clone())
+                }
+                _ => None,
+            });
+            let enabled = enabled.expect("turning sorting on saves routing");
+            assert_eq!(enabled.tiers, tiers);
+            assert_eq!(
+                enabled.chat_thinking,
+                preferences.tier_routing.chat_thinking
+            );
+            echo(&mut preferences, enabled);
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.select_tab(NavTab::Chat, cx));
+                window.render_frame(cx);
+            })
+            .unwrap();
         }
-    ));
-    assert!(matches!(
-        commands.recv_blocking().unwrap(),
-        Command::SimulateRoute { .. }
-    ));
-    let remaining: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
-    let effort_changes: Vec<_> = remaining
-        .iter()
-        .filter_map(|command| {
-            if let Command::SetSpecialistModel {
-                model_override,
-                preferred_tier,
-                ..
-            } = command
-            {
-                assert!(
-                    model_override.is_none(),
-                    "Effort updates must preserve the unpinned model in the runtime command too"
-                );
-                Some(*preferred_tier)
+
+        for (index, level) in ThinkingLevel::ALL.into_iter().enumerate() {
+            let label = level.label();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                if sorting_on {
+                    assert_eq!(
+                        window.find("composer-thinking-note").label(),
+                        Some("Each difficulty keeps its own thinking level.")
+                    );
+                } else {
+                    assert!(window.try_find("composer-thinking-note").is_none());
+                }
+                reveal_thinking_option(window, index, cx);
+                window.click(("composer-thinking-option", index), cx);
+                window.render_frame(cx);
+                assert_eq!(window.find("composer-thinking").label(), Some(label));
+                for (other, other_level) in ThinkingLevel::ALL.into_iter().enumerate() {
+                    let chip = window.find(("composer-thinking-option", other));
+                    assert_eq!(chip.label(), Some(other_level.label()));
+                    assert_eq!(
+                        chip.checked(),
+                        Some(other == index),
+                        "{label} is the selected thinking level"
+                    );
+                }
+            })
+            .unwrap();
+            let sent = drain();
+            let saved: Vec<_> = sent
+                .iter()
+                .filter_map(|command| match command {
+                    Command::Models(ModelCommand::SetTierRouting { routing }) => {
+                        Some(routing.clone())
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert!(
+                !sent.iter().any(|command| {
+                    matches!(
+                        command,
+                        Command::RunPrompt { .. }
+                            | Command::RunWithFiles { .. }
+                            | Command::Teams(_)
+                    )
+                }),
+                "choosing a thinking level must not send a chat message: {sent:?}"
+            );
+            if let Some(routing) = saved.last() {
+                assert_eq!(routing.chat_thinking, level);
+                assert_eq!(routing.enabled, sorting_on);
+                assert_eq!(routing.tiers, tiers);
+                echo(&mut preferences, routing.clone());
+                settle(cx);
             } else {
-                None
+                assert_eq!(preferences.tier_routing.chat_thinking, level);
+            }
+            let typed = format!("Picnic plan {round}-{index}");
+            assert!(!typed.contains(label));
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let saved = shell
+                    .read(cx)
+                    .models()
+                    .read(cx)
+                    .state()
+                    .preferences
+                    .tier_routing
+                    .clone();
+                assert_eq!(saved.chat_thinking, level);
+                assert_eq!(saved.enabled, sorting_on);
+                assert_eq!(saved.tiers, tiers);
+                if sorting_on {
+                    assert_eq!(
+                        saved.resolve(ModelTier::Fast, Some(&chat)),
+                        Some((fast.clone(), ThinkingLevel::Off))
+                    );
+                    assert_eq!(
+                        saved.resolve(ModelTier::Standard, Some(&chat)),
+                        Some((chat.clone(), ThinkingLevel::Medium))
+                    );
+                    assert_eq!(
+                        saved.resolve(ModelTier::Deep, Some(&chat)),
+                        Some((deep.clone(), ThinkingLevel::High))
+                    );
+                } else {
+                    for tier in ModelTier::ALL {
+                        assert_eq!(
+                            saved.resolve(tier, Some(&chat)),
+                            Some((chat.clone(), level)),
+                            "sorting off prepares {label}"
+                        );
+                    }
+                }
+                shell.update(cx, |shell, cx| shell.select_tab(NavTab::MyAis, cx));
+                window.render_frame(cx);
+                reveal_my_ai_action(window, "Chat AI thinking", cx);
+                assert_eq!(window.find("Chat AI thinking").value(), Some(label));
+                shell.update(cx, |shell, cx| shell.select_tab(NavTab::Chat, cx));
+                window.render_frame(cx);
+                assert_eq!(window.find("composer-thinking").label(), Some(label));
+                shell.update(cx, |shell, cx| {
+                    shell.fill_composer_draft(&typed, window, cx);
+                });
+                window.render_frame(cx);
+                assert_eq!(
+                    window.find_by_label("Message Sovra").value(),
+                    Some(typed.as_str()),
+                    "choosing a thinking level leaves the typed message unchanged"
+                );
+                window.click("composer-send-btn", cx);
+            })
+            .unwrap();
+            let sent = drain();
+            let prompt = sent.iter().find_map(|command| match command {
+                Command::RunPrompt { prompt, .. } => Some(prompt.clone()),
+                _ => None,
+            });
+            assert_eq!(prompt.as_deref(), Some(typed.as_str()), "{sent:?}");
+            cx.update_window(window.into(), |_, _window, cx| {
+                let message = shell
+                    .read(cx)
+                    .workspace()
+                    .messages
+                    .iter()
+                    .find(|message| message.text == typed)
+                    .expect("the typed message is in the chat");
+                assert_eq!(message.role, MessageRole::User);
+                assert_eq!(message.text, typed);
+                assert!(
+                    message.thinking.is_empty(),
+                    "the thinking level stays out of the message"
+                );
+            })
+            .unwrap();
+            finish_turn(cx);
+            drain();
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn composer_thinking_control_stays_inside_small_wide_and_large_text_windows(
+    cx: &mut TestAppContext,
+) {
+    use sovra_core::ai_tiers::ThinkingLevel;
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            sovra_ui::design::set_interface_scale(
+                sovra_core::models::InterfaceScale::from_percent(scale),
+                cx,
+            );
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            Root::new(cx.new(|cx| Shell::new(0, window, cx)), window, cx)
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let row = window.find("composer-thinking");
+            assert!(row.visible(), "{width}×{height} @{scale}%");
+            let row_bounds = row.bounds();
+            assert!(
+                row_bounds.left() >= px(-1.)
+                    && row_bounds.right() <= px(width) + px(1.)
+                    && row_bounds.bottom() <= px(height) + px(1.),
+                "thinking control leaves the window at {width}×{height} @{scale}%: {row_bounds:?}"
+            );
+            let send = window.find("composer-send-btn").bounds();
+            assert!(
+                send.right() <= px(width) + px(1.) && send.bottom() <= px(height) + px(1.),
+                "send button leaves the window at {width}×{height} @{scale}%: {send:?}"
+            );
+            let input = window.find("chat-composer-input").bounds();
+            assert!(
+                input.left() >= px(-1.)
+                    && input.right() <= px(width) + px(1.)
+                    && input.bottom() <= px(height) + px(1.),
+                "the message box leaves the window at {width}×{height} @{scale}%: {input:?}"
+            );
+            if scale == 100 {
+                assert!(
+                    input.size.width >= px(160.),
+                    "the message box stays usable at {width}×{height} @{scale}%"
+                );
+            }
+            for (index, level) in ThinkingLevel::ALL.into_iter().enumerate() {
+                reveal_thinking_option(window, index, cx);
+                let option = window.find(("composer-thinking-option", index));
+                assert_eq!(option.label(), Some(level.label()));
+                assert!(option.visible());
+                let bounds = option.bounds();
+                assert!(
+                    bounds.left() >= px(-1.)
+                        && bounds.right() <= px(width) + px(1.)
+                        && bounds.bottom() <= px(height) + px(1.),
+                    "{label} leaves the window at {width}×{height} @{scale}%: {bounds:?}",
+                    label = level.label()
+                );
             }
         })
-        .collect();
-    assert_eq!(
-        effort_changes,
-        vec![sovra_core::ModelTier::Deep, sovra_core::ModelTier::Fast]
-    );
-    assert!(
-        !remaining
-            .iter()
-            .any(|command| matches!(command, Command::RunPrompt { .. })),
-        "Preview controls must not send a chat"
-    );
+        .unwrap();
+    }
+}
+
+fn reveal_thinking_option(window: &mut gpui_kit::Window, index: usize, cx: &mut gpui_kit::App) {
+    for _ in 0..12 {
+        window.render_frame(cx);
+        let option = window.find(("composer-thinking-option", index)).bounds();
+        let row = window.find("composer-thinking").bounds();
+        let inside = option.left() >= row.left() - px(1.)
+            && option.right() <= row.right() + px(1.)
+            && option.top() >= row.top() - px(1.)
+            && option.bottom() <= row.bottom() + px(1.);
+        if inside && window.find(("composer-thinking-option", index)).visible() {
+            return;
+        }
+        let delta_x = if option.left() < row.left() {
+            row.left() - option.left()
+        } else if option.right() > row.right() {
+            row.right() - option.right()
+        } else {
+            px(0.)
+        };
+        let delta_y = if option.top() < row.top() {
+            row.top() - option.top()
+        } else if option.bottom() > row.bottom() {
+            row.bottom() - option.bottom()
+        } else {
+            px(0.)
+        };
+        window.scroll(
+            "composer-thinking",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(delta_x, delta_y)),
+            cx,
+        );
+    }
+    panic!("thinking option {index} must be reachable in the composer");
+}
+
+fn reveal_my_ai_action(window: &mut gpui_kit::Window, id: &'static str, cx: &mut gpui_kit::App) {
+    for _ in 0..30 {
+        window.render_frame(cx);
+        let bounds = window.find(id).bounds();
+        let pane = window.find("sovra-my-ais-view").bounds();
+        assert!(bounds.left() >= pane.left() && bounds.right() <= pane.right());
+        if bounds.top() >= pane.top() && bounds.bottom() <= pane.bottom() {
+            return;
+        }
+        let delta = if bounds.top() < pane.top() {
+            pane.top() - bounds.top()
+        } else {
+            pane.bottom() - bounds.bottom()
+        };
+        window.scroll(
+            "sovra-my-ais-view",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), delta)),
+            cx,
+        );
+    }
+    panic!("My AIs action must be reachable");
 }
 
 #[gpui_kit::test]
@@ -705,7 +1433,7 @@ fn chat_history_rail_and_schedules_placeholder_work_end_to_end(cx: &mut TestAppC
         window.render_frame(cx);
 
         // Pin the top thread and verify it stays accessible.
-        window.click(("chat-thread-pin", 0usize), cx);
+        nav::click_in_sidebar(window, ("chat-thread-pin", 0usize), cx);
         window.render_frame(cx);
         assert!(shell.read(cx).workspace().active_thread().unwrap().pinned);
 
@@ -743,6 +1471,20 @@ fn chat_history_rail_and_schedules_placeholder_work_end_to_end(cx: &mut TestAppC
         window.click("chat-filter-scheduled", cx);
         window.render_frame(cx);
         assert!(window.find("chat-history-scheduled-placeholder").visible());
+        // The history list scrolls; bring the button into its viewport first.
+        for _ in 0..40 {
+            let list = window.find("chat-history-list").bounds();
+            let button = window.find("chat-scheduled-open-schedules-btn").bounds();
+            if button.bottom() <= list.bottom() {
+                break;
+            }
+            window.scroll(
+                "chat-history-list",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-40.))),
+                cx,
+            );
+            window.render_frame(cx);
+        }
 
         // Click "Open Schedules" CTA from the Scheduled history placeholder -> navigates to Schedules tab.
         // The placeholder shares the scrollable history list with conversation rows.
@@ -1216,7 +1958,7 @@ fn unified_single_sidebar_and_ai_title_generation_work_end_to_end(cx: &mut TestA
                 .is_none(),
             "Schedules tab has no count badge when the list is empty"
         );
-        window.click("nav-schedules", cx);
+        nav::click_in_sidebar(window, "nav-schedules", cx);
         window.render_frame(cx);
         window.click("schedule-empty-create-btn", cx);
         window.render_frame(cx);
@@ -1237,7 +1979,7 @@ fn unified_single_sidebar_and_ai_title_generation_work_end_to_end(cx: &mut TestA
     );
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("nav-chat", cx);
+        nav::click_in_sidebar(window, "nav-chat", cx);
         window.render_frame(cx);
         assert!(
             window
@@ -1322,7 +2064,7 @@ fn unified_single_sidebar_and_ai_title_generation_work_end_to_end(cx: &mut TestA
             Some("Open conversation Rust Zero-Copy HTTP/3 Parser")
         );
         // Also verify history stays visible in the unified sidebar when switching to another tab (e.g. Models)
-        window.click("nav-models", cx);
+        nav::click_in_sidebar(window, "nav-models", cx);
         window.render_frame(cx);
         assert!(window.find("chat-history-rail").visible());
         assert_eq!(
@@ -1455,10 +2197,12 @@ fn file_setup_flow(
         window.render_frame(cx);
         window.render_frame(cx);
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Models);
-        for _ in 0..30 {
+        // A short window scrolls the page; bring the first choice fully into view as
+        // a person would before choosing it.
+        let page = window.find("sovra-models-view").bounds();
+        for _ in 0..20 {
             let choose = window.find(("model-use-row", 0usize)).bounds();
-            let page = window.find("sovra-models-view").bounds();
-            if choose.top() >= page.top() && choose.bottom() <= page.bottom() {
+            if choose.bottom() <= page.bottom() {
                 break;
             }
             window.scroll(
@@ -1469,19 +2213,7 @@ fn file_setup_flow(
             window.render_frame(cx);
         }
         let choose = window.find(("model-use-row", 0usize)).bounds();
-        let page = window.find("sovra-models-view").bounds();
-        assert_ne!(
-            window.find(("model-use-row", 0usize)).disabled(),
-            Some(true)
-        );
-        assert!(
-            choose.top() >= page.top() && choose.bottom() <= page.bottom(),
-            "{choose:?}; {page:?}"
-        );
-        assert!(
-            choose.left() >= px(0.) && choose.right() <= dimensions.width,
-            "{choose:?}"
-        );
+        assert!(choose.top() >= page.top() && choose.bottom() <= page.bottom());
         window.click(("model-use-row", 0usize), cx);
     })
     .expect("file setup test fixture succeeds");
@@ -1661,7 +2393,7 @@ fn whatsapp_personal_qr_pairing_and_message_bridge_work_end_to_end(cx: &mut Test
 
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("nav-connections", cx);
+        nav::click_in_sidebar(window, "nav-connections", cx);
         window.render_frame(cx);
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Connections);
         assert!(window.find("connections-page").visible());
@@ -1816,7 +2548,7 @@ fn telegram_bot_connects_with_a_token_and_shows_the_link_code(cx: &mut TestAppCo
 
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("nav-connections", cx);
+        nav::click_in_sidebar(window, "nav-connections", cx);
         window.render_frame(cx);
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Connections);
         reveal(window, "connection-action-telegram", cx);

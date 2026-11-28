@@ -15,10 +15,11 @@ use sovra_core::group::{
     SharedArtifact, SharedDetail, Signature, SignatureVerifier, Spawn, TransportError,
 };
 use sovra_core::training::{
-    BYTE_MODEL_PARAMETERS, TrainingCommand, TrainingEngine, TrainingError, TrainingEvent,
-    TrainingPeerRequest, TrainingPeerResponse, TrainingPhase, TrainingProgress, TrainingRecipe,
-    TrainingResult, TrainingSession, TrainingSource, TrainingState, TrainingTask,
-    encode_parameters,
+    Architecture, BYTE_MODEL_PARAMETERS, BaseModel, HardwareInfo, MetricPoint, ModelFacts,
+    ModelHeader, TrainingCommand, TrainingEngine, TrainingError, TrainingEvent,
+    TrainingPeerRequest, TrainingPeerResponse, TrainingPhase, TrainingPlan, TrainingPlanSummary,
+    TrainingProgress, TrainingRecipe, TrainingResult, TrainingSession, TrainingState, TrainingTask,
+    encode_model, encode_parameters, inspect_model,
 };
 use sovra_core::{AgentConfig, Command, Event};
 use sovra_runtime::{Client, GroupServices, RuntimeServices, TrainingConfig};
@@ -56,6 +57,9 @@ struct Network {
     audit_visible_prefix: Mutex<Option<u64>>,
     completed_checkpoints: Mutex<BTreeSet<(DeviceId, u64)>>,
     delivered_gossip: Mutex<BTreeSet<GossipDelivery>>,
+    /// While set, pushes of shared items wait here, like a large document
+    /// crawling through a relay.
+    slow_pushes: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
 }
 
 /// Recipient, topic and content hash, matching content-based gossip suppression.
@@ -266,20 +270,31 @@ impl GroupTransport for LoopTransport {
             .get(&to.device)
             .cloned()
             .ok_or_else(|| TransportError::Unreachable("not listening".into()))?;
-        // Round-trip through JSON, as the real wire does.
-        let request: PeerRequest =
-            serde_json::from_slice(&serde_json::to_vec(&request).expect("encodes"))
-                .expect("decodes");
+        let slow = self.net.slow_pushes.lock().expect("not poisoned").clone();
+        if let (Some(gate), PeerRequest::Push { knowledge, .. }) = (slow, &request)
+            && !knowledge.is_empty()
+        {
+            let _through = gate.acquire().await.expect("the gate stays open");
+        }
+        // Round-trip through JSON, as the real wire does, with its size cap.
+        let encoded = serde_json::to_vec(&request).expect("encodes");
+        assert!(
+            encoded.len() <= sovra_core::group::MAX_PEER_MESSAGE_BYTES,
+            "a request must fit one peer message"
+        );
+        let request: PeerRequest = serde_json::from_slice(&encoded).expect("decodes");
         let mut response = handler.handle(self.me, request).await;
         if let PeerResponse::AuditEntries { entries } = &mut response
             && let Some(prefix) = *self.net.audit_visible_prefix.lock().expect("not poisoned")
         {
             entries.retain(|entry| entry.body.seq <= prefix);
         }
-        Ok(
-            serde_json::from_slice(&serde_json::to_vec(&response).expect("encodes"))
-                .expect("decodes"),
-        )
+        let encoded = serde_json::to_vec(&response).expect("encodes");
+        assert!(
+            encoded.len() <= sovra_core::group::MAX_PEER_MESSAGE_BYTES,
+            "a reply must fit one peer message"
+        );
+        Ok(serde_json::from_slice(&encoded).expect("decodes"))
     }
 
     async fn close(&self) {
@@ -305,12 +320,37 @@ impl GroupStore for MemoryStore {
     }
 }
 
+/// Where a test computer keeps the records of its further groups.
+#[derive(Default)]
+struct MemoryStores(Mutex<Vec<Arc<MemoryStore>>>);
+
+#[async_trait::async_trait]
+impl sovra_core::group::GroupStores for MemoryStores {
+    async fn existing(&self) -> Vec<Arc<dyn GroupStore>> {
+        self.0
+            .lock()
+            .expect("not poisoned")
+            .iter()
+            .filter(|store| store.0.lock().expect("not poisoned").group.is_some())
+            .map(|store| store.clone() as Arc<dyn GroupStore>)
+            .collect()
+    }
+
+    fn fresh(&self) -> Option<Arc<dyn GroupStore>> {
+        let store = Arc::new(MemoryStore::default());
+        self.0.lock().expect("not poisoned").push(store.clone());
+        Some(store)
+    }
+}
+
 /// One computer: a full runtime with its events.
 struct Computer {
     device: DeviceId,
     client: Client,
     events: async_channel::Receiver<Event>,
     store: Arc<MemoryStore>,
+    /// The records of its further groups.
+    more: Arc<MemoryStores>,
 }
 
 impl Computer {
@@ -348,6 +388,27 @@ impl Computer {
         store: Arc<MemoryStore>,
         training: Option<TrainingConfig>,
     ) -> Self {
+        Self::open_with(net, n, helper, store, training, Arc::default())
+    }
+
+    /// The same computer switched on again with every group it saved.
+    fn restart_all(
+        net: &Arc<Network>,
+        n: u8,
+        store: Arc<MemoryStore>,
+        more: Arc<MemoryStores>,
+    ) -> Self {
+        Self::open_with(net, n, None, store, None, more)
+    }
+
+    fn open_with(
+        net: &Arc<Network>,
+        n: u8,
+        helper: Option<Arc<dyn sovra_core::group::WorkModel>>,
+        store: Arc<MemoryStore>,
+        training: Option<TrainingConfig>,
+        more: Arc<MemoryStores>,
+    ) -> Self {
         let device = DeviceId([n; 32]);
         let transport: Arc<dyn GroupTransport> = Arc::new(LoopTransport {
             me: device,
@@ -367,6 +428,7 @@ impl Computer {
                     store: store.clone(),
                     qr: None,
                     helper_model: helper,
+                    more: Some(more.clone()),
                 }),
                 training,
                 ..RuntimeServices::default()
@@ -379,6 +441,7 @@ impl Computer {
             client,
             events,
             store,
+            more,
         }
     }
 
@@ -1297,6 +1360,7 @@ async fn a_shared_helper_and_schedule_reach_others_as_templates_to_copy() {
             tagline: "Knows our garden".into(),
             instructions: "Water the roses on Sundays.".into(),
             expertise: Vec::new(),
+            personality: None,
         },
         with: None,
     });
@@ -1753,38 +1817,80 @@ use sovra_core::swarm::learn::scavenger::{GridSettings, GridSyncer};
 struct CountingEngine {
     assignments: Arc<std::sync::atomic::AtomicU64>,
     learner_calls: Arc<std::sync::atomic::AtomicU64>,
+    /// Whether `work` returns a well-formed result that changes nothing,
+    /// standing in for a real learner on a helping computer.
+    helpful: bool,
 }
 
 impl CountingEngine {
     fn new() -> Arc<Self> {
+        Self::build(false)
+    }
+
+    fn helpful() -> Arc<Self> {
+        Self::build(true)
+    }
+
+    fn build(helpful: bool) -> Arc<Self> {
         Arc::new(Self {
             assignments: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             learner_calls: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            helpful,
         })
+    }
+
+    fn assigned(&self) -> u64 {
+        self.assignments.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn learned(&self) -> u64 {
+        self.learner_calls.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
 impl TrainingEngine for CountingEngine {
+    fn hardware(&self) -> HardwareInfo {
+        HardwareInfo::default()
+    }
+
     fn create(
         &self,
+        plan: &TrainingPlan,
         text: &str,
+        base: Option<&[u8]>,
         run: ContentHash,
     ) -> Result<Box<dyn TrainingSession>, TrainingError> {
+        if base.is_some() {
+            return Err(TrainingError::InvalidModel);
+        }
         Ok(Box::new(LeaseSession::start(
+            plan.summary(Architecture::STARTER, text.len()),
             text,
             run,
             self.assignments.clone(),
         )?))
     }
 
+    fn inspect(&self, model: &[u8]) -> Result<ModelFacts, TrainingError> {
+        inspect_model(model)
+    }
+
+    fn generate(&self, _: &[u8], _: &str, _: u16, _: u32, _: u64) -> Result<String, TrainingError> {
+        Err(TrainingError::InvalidModel)
+    }
+
     fn restore(&self, _: &[u8]) -> Result<Box<dyn TrainingSession>, TrainingError> {
         Err(TrainingError::InvalidCheckpoint)
     }
 
-    fn work(&self, _: TrainingTask, _: DeviceId) -> Result<TrainingResult, TrainingError> {
+    fn work(&self, task: TrainingTask, worker: DeviceId) -> Result<TrainingResult, TrainingError> {
         self.learner_calls
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Err(TrainingError::InvalidWork)
+        if !self.helpful {
+            return Err(TrainingError::InvalidWork);
+        }
+        task.parameters(worker)?;
+        Ok(zero_result(&task))
     }
 }
 
@@ -1796,6 +1902,7 @@ struct LeaseBatch {
 }
 
 struct LeaseSession {
+    plan: TrainingPlanSummary,
     text: String,
     cursor: usize,
     grid: GridSyncer,
@@ -1805,6 +1912,7 @@ struct LeaseSession {
 
 impl LeaseSession {
     fn start(
+        plan: TrainingPlanSummary,
         text: &str,
         run: ContentHash,
         assignments: Arc<std::sync::atomic::AtomicU64>,
@@ -1819,6 +1927,7 @@ impl LeaseSession {
         )
         .map_err(|_| TrainingError::Step)?;
         Ok(Self {
+            plan,
             text: text.to_owned(),
             cursor: 0,
             grid,
@@ -1830,8 +1939,44 @@ impl LeaseSession {
 
 impl TrainingSession for LeaseSession {
     fn advance(&mut self, _: u64) -> Result<(), TrainingError> {
-        // These tests isolate received work from local background progress.
+        // These tests isolate received work from local background progress: a
+        // local round takes a moment and changes nothing.
+        let started = std::time::Instant::now();
+        let round = Duration::from_millis(5);
+        while started.elapsed() < round {
+            std::thread::park_timeout(round.saturating_sub(started.elapsed()));
+        }
         Ok(())
+    }
+
+    fn plan(&self) -> TrainingPlanSummary {
+        self.plan.clone()
+    }
+
+    fn metrics(&self) -> Option<MetricPoint> {
+        None
+    }
+
+    fn sample(&self) -> Option<(u32, String)> {
+        None
+    }
+
+    fn repeat_check(&self) -> Option<sovra_core::training::RepeatCheck> {
+        None
+    }
+
+    fn export(&self) -> Result<Vec<u8>, TrainingError> {
+        encode_model(
+            &ModelHeader {
+                base: BaseModel::Starter,
+                architecture: Architecture::STARTER,
+                rounds: self.progress().rounds,
+                tokens: self.grid.tokens(),
+                loss_milli: None,
+                check_loss_milli: None,
+            },
+            self.grid.params(),
+        )
     }
 
     fn progress(&self) -> TrainingProgress {
@@ -1895,8 +2040,9 @@ impl TrainingSession for LeaseSession {
         let task = TrainingTask {
             recipe: TrainingRecipe::ByteBigramV1,
             lease,
-            model: encode_parameters(self.grid.params())?,
+            model: encode_parameters(self.grid.params(), Architecture::STARTER)?,
             text: self.text[start..end].to_owned(),
+            starts: Vec::new(),
         };
         let cursor_after = if end == self.text.len() {
             0
@@ -1931,7 +2077,7 @@ impl TrainingSession for LeaseSession {
         if batch.lease != result.lease || batch.tokens != result.tokens {
             return Err(TrainingError::InvalidWork);
         }
-        let contribution = result.contribution(worker)?;
+        let contribution = result.contribution(worker, Architecture::STARTER)?;
         self.grid
             .merge(std::slice::from_ref(&contribution), now_ms)
             .map_err(|_| TrainingError::InvalidWork)?;
@@ -1948,7 +2094,7 @@ impl Computer {
                     self.events.recv().await.expect("runtime running")
                     && pred(&state)
                 {
-                    return state;
+                    return *state;
                 }
             }
         })
@@ -2028,6 +2174,7 @@ impl TrainedFamily {
             Some(TrainingConfig {
                 engine: engine.clone(),
                 directory: dir.path().join("training"),
+                outlets: None,
             }),
         );
         mum.send(GroupCommand::Create {
@@ -2049,9 +2196,9 @@ impl TrainedFamily {
         let roster = mum.roster(|state| state.people.len() == 2).await;
         let outsider = Computer::start(&net, n + 2);
         mum.client
-            .send(Command::Training(TrainingCommand::Start(
-                TrainingSource::Sample,
-            )))
+            .send(Command::Training(TrainingCommand::Start(Box::new(
+                training_plan(false),
+            ))))
             .expect("start");
         mum.training(|state| state.phase == TrainingPhase::Running)
             .await;
@@ -2086,9 +2233,9 @@ impl TrainedFamily {
     async fn share(&mut self) {
         self.mum
             .client
-            .send(Command::Training(TrainingCommand::StartShared(
-                TrainingSource::Sample,
-            )))
+            .send(Command::Training(TrainingCommand::Start(Box::new(
+                training_plan(true),
+            ))))
             .expect("share selected text");
         self.paused = self
             .mum
@@ -2110,11 +2257,39 @@ impl TrainedFamily {
     }
 }
 
+/// The Starter model on the built-in sample; `with_group` is the one explicit
+/// choice that lets the group's computers be given pieces of the text.
+fn training_plan(with_group: bool) -> TrainingPlan {
+    let mut plan = TrainingPlan::recommended(&HardwareInfo::default(), with_group);
+    plan.base = sovra_core::training::TrainingBase::Fresh(BaseModel::Starter);
+    plan.settings = sovra_core::training::TrainingSettings::recommended(
+        sovra_core::training::TrainingPreset::Balanced,
+        Architecture::STARTER,
+        sovra_core::training::SAMPLE_TEXT.len(),
+        &HardwareInfo::default(),
+    );
+    plan.with_group = with_group;
+    plan
+}
+
+fn unavailable(response: &PeerResponse) -> bool {
+    matches!(
+        response,
+        PeerResponse::Training {
+            work: TrainingPeerResponse::Unavailable
+        }
+    )
+}
+
 fn zero_result(task: &TrainingTask) -> TrainingResult {
     TrainingResult {
         lease: task.lease.clone(),
         tokens: task.expected_tokens().expect("token count"),
-        pseudo_gradient: encode_parameters(&vec![0.0; BYTE_MODEL_PARAMETERS]).expect("gradient"),
+        pseudo_gradient: encode_parameters(
+            &vec![0.0; BYTE_MODEL_PARAMETERS],
+            Architecture::STARTER,
+        )
+        .expect("gradient"),
     }
 }
 
@@ -2130,7 +2305,7 @@ fn rejected(response: &PeerResponse) -> bool {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn group_training_help_starts_off_and_only_a_matching_update_is_saved() {
     let mut family = TrainedFamily::start(81).await;
-    assert!(!family.mum.store.0.lock().expect("store").training_help);
+    assert!(!family.mum.store.0.lock().expect("store").help_train);
 
     assert_eq!(
         refusal(
@@ -2154,14 +2329,12 @@ async fn group_training_help_starts_off_and_only_a_matching_update_is_saved() {
         ),
         sovra_core::group::Refusal::WrongGroup
     );
-    assert_eq!(
-        refusal(
-            family
-                .ask(family.dad.device, TrainingPeerRequest::Work)
-                .await
-        ),
-        sovra_core::group::Refusal::NotTraining
-    );
+    // Nothing but an explicit start with the group opens a run: a member is
+    // told there is nothing to help with, and learns nothing about the run.
+    for request in [TrainingPeerRequest::Work, TrainingPeerRequest::Status] {
+        let response = family.ask(family.dad.device, request).await;
+        assert!(unavailable(&response), "{response:?}");
+    }
 
     family.mum.send(GroupCommand::SetFederated(
         sovra_core::group::FederatedSettings {
@@ -2189,14 +2362,12 @@ async fn group_training_help_starts_off_and_only_a_matching_update_is_saved() {
             _ => None,
         })
         .await;
-    assert_eq!(
-        refusal(
-            family
-                .ask(family.dad.device, TrainingPeerRequest::Work)
-                .await
-        ),
-        sovra_core::group::Refusal::NotTraining
-    );
+    // Nothing but an explicit start with the group opens a run: a member is
+    // told there is nothing to help with, and learns nothing about the run.
+    for request in [TrainingPeerRequest::Work, TrainingPeerRequest::Status] {
+        let response = family.ask(family.dad.device, request).await;
+        assert!(unavailable(&response), "{response:?}");
+    }
     assert_eq!(
         family
             .engine
@@ -2212,26 +2383,79 @@ async fn group_training_help_starts_off_and_only_a_matching_update_is_saved() {
         0
     );
     assert_eq!(family.saved(), (family.rounds, family.next_lease));
-    assert!(!family.mum.store.0.lock().expect("store").training_help);
+    assert!(!family.mum.store.0.lock().expect("store").help_train);
 
+    // "Help the group train" lends this computer's processor to others. It
+    // never opens this computer's own run, paused or running.
     family.mum.send(GroupCommand::SetTrainingHelp(true));
     family
         .mum
         .wait(|event| matches!(event, GroupEvent::TrainingHelp(true)).then_some(()))
         .await;
-    assert!(family.mum.store.0.lock().expect("store").training_help);
+    assert!(family.mum.store.0.lock().expect("store").help_train);
+    let response = family
+        .ask(family.dad.device, TrainingPeerRequest::Work)
+        .await;
     assert!(
-        matches!(
-            family
-                .ask(family.dad.device, TrainingPeerRequest::Work)
-                .await,
-            PeerResponse::Training {
-                work: TrainingPeerResponse::Unavailable
-            }
-        ),
-        "a general permission does not expose a paused local-only run"
+        unavailable(&response),
+        "a general permission does not expose a paused local-only run: {response:?}"
     );
+    family
+        .mum
+        .client
+        .send(Command::Training(TrainingCommand::Resume))
+        .expect("resume");
+    let local = family
+        .mum
+        .training(|state| state.phase == TrainingPhase::Running)
+        .await;
+    assert_eq!(local.sharing, None);
+    for request in [TrainingPeerRequest::Work, TrainingPeerRequest::Status] {
+        let response = family.ask(family.dad.device, request).await;
+        assert!(
+            unavailable(&response),
+            "a general permission does not expose a running local-only run: {response:?}"
+        );
+    }
+    assert_eq!(
+        family
+            .engine
+            .assignments
+            .load(std::sync::atomic::Ordering::SeqCst),
+        family.assignments
+    );
+    family
+        .mum
+        .client
+        .send(Command::Training(TrainingCommand::Pause))
+        .expect("pause");
+    family
+        .mum
+        .training(|state| state.phase == TrainingPhase::Paused)
+        .await;
+    assert_eq!(family.saved(), (family.rounds, family.next_lease));
     family.share().await;
+
+    // Only now can a member see what is being trained, and only a member.
+    let status = family
+        .ask(family.dad.device, TrainingPeerRequest::Status)
+        .await;
+    let PeerResponse::Training {
+        work: TrainingPeerResponse::Running(summary),
+    } = status
+    else {
+        panic!("expected the shared run's summary, got {status:?}");
+    };
+    assert_eq!(summary.base, BaseModel::Starter);
+    assert_eq!(summary.name, training_plan(true).name);
+    assert_eq!(
+        refusal(
+            family
+                .ask(family.outsider.device, TrainingPeerRequest::Status)
+                .await
+        ),
+        sovra_core::group::Refusal::NotAMember
+    );
 
     let assigned = family
         .ask(family.dad.device, TrainingPeerRequest::Work)
@@ -2305,6 +2529,18 @@ async fn group_training_help_starts_off_and_only_a_matching_update_is_saved() {
     };
     assert_eq!(u64::from(progress.rounds), rounds + 1);
     assert_eq!(family.saved().0, rounds + 1);
+    // The owner's page shows who helped and how much.
+    let helped = family.mum.training(|state| state.helped_rounds == 1).await;
+    let dad = helped
+        .group
+        .as_ref()
+        .expect("group")
+        .peers
+        .iter()
+        .find(|peer| peer.device == family.dad.device)
+        .expect("dad is listed");
+    assert_eq!((dad.rounds, dad.helping), (1, false));
+    assert_eq!(helped.phase, TrainingPhase::Running);
     let replay = family
         .ask(
             family.dad.device,
@@ -2319,6 +2555,37 @@ async fn group_training_help_starts_off_and_only_a_matching_update_is_saved() {
             .learner_calls
             .load(std::sync::atomic::Ordering::SeqCst),
         0
+    );
+    // A helper's bad updates never paused the owner's run.
+    let running = family
+        .mum
+        .training(|state| state.phase == TrainingPhase::Running)
+        .await;
+    assert_eq!(running.error, None);
+
+    // The owner takes the grant back: the run carries on, and nothing more
+    // leaves this computer.
+    let before = family
+        .engine
+        .assignments
+        .load(std::sync::atomic::Ordering::SeqCst);
+    family
+        .mum
+        .client
+        .send(Command::Training(TrainingCommand::StopSharing))
+        .expect("stop sharing");
+    let private = family.mum.training(|state| state.sharing.is_none()).await;
+    assert_eq!(private.phase, TrainingPhase::Running);
+    for request in [TrainingPeerRequest::Work, TrainingPeerRequest::Status] {
+        let response = family.ask(family.dad.device, request).await;
+        assert!(unavailable(&response), "{response:?}");
+    }
+    assert_eq!(
+        family
+            .engine
+            .assignments
+            .load(std::sync::atomic::Ordering::SeqCst),
+        before
     );
 }
 
@@ -2399,11 +2666,650 @@ async fn a_dropped_training_helper_does_not_change_the_saved_run() {
         .await;
     assert!(rejected(&stale), "{stale:?}");
     assert_eq!(family.saved().0, rounds + 1);
+
+    // A computer that keeps taking work and never returns any is made to wait:
+    // each packet costs the owner a save.
+    let before = family
+        .engine
+        .assignments
+        .load(std::sync::atomic::Ordering::SeqCst);
+    for _ in 0..3 {
+        let taken = family
+            .ask(family.dad.device, TrainingPeerRequest::Work)
+            .await;
+        assert!(
+            matches!(
+                taken,
+                PeerResponse::Training {
+                    work: TrainingPeerResponse::Assigned(_)
+                }
+            ),
+            "{taken:?}"
+        );
+    }
+    let refused = family
+        .ask(family.dad.device, TrainingPeerRequest::Work)
+        .await;
+    assert!(unavailable(&refused), "{refused:?}");
+    assert_eq!(
+        family
+            .engine
+            .assignments
+            .load(std::sync::atomic::Ordering::SeqCst),
+        before + 3
+    );
     assert_eq!(
         family
             .engine
             .learner_calls
             .load(std::sync::atomic::Ordering::SeqCst),
         0
+    );
+}
+
+#[path = "groups/training_together.rs"]
+mod training_together;
+
+// ---- groups across the internet --------------------------------------------
+
+impl Computer {
+    async fn invites(
+        &self,
+        pred: impl Fn(&[sovra_core::group::PendingInvite]) -> bool,
+    ) -> Vec<sovra_core::group::PendingInvite> {
+        self.wait(|event| match event {
+            GroupEvent::Invites(invites) if pred(&invites) => Some(invites),
+            _ => None,
+        })
+        .await
+    }
+
+    async fn problem(&self) -> sovra_core::group::GroupProblem {
+        self.wait(|event| match event {
+            GroupEvent::Problem(problem) => Some(problem),
+            _ => None,
+        })
+        .await
+    }
+}
+
+fn invite(name: &str) -> GroupCommand {
+    GroupCommand::InvitePerson {
+        name: name.into(),
+        role: Role::Member,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_sent_far_away_works_after_a_restart_and_stops_when_cancelled() {
+    let net = Arc::new(Network::default());
+    let mum = founded(&net, 81).await;
+    mum.send(invite("Dad"));
+    let link = mum.link().await;
+    let waiting = mum.invites(|invites| invites.len() == 1).await;
+    assert_eq!(waiting[0].who(), "Dad");
+    assert_eq!(
+        mum.store.0.lock().expect("not poisoned").invites.len(),
+        1,
+        "an unused invite is saved"
+    );
+
+    // Mum's computer is switched off overnight. Dad uses yesterday's link.
+    let store = mum.store.clone();
+    drop(mum);
+    let mum = Computer::restart(&net, 81, store);
+    mum.send(GroupCommand::Load);
+    mum.invites(|invites| invites.len() == 1).await;
+    let dad = Computer::start(&net, 82);
+    dad.send(GroupCommand::Join {
+        link: link.clone(),
+        computer_name: "Desktop".into(),
+    });
+    dad.roster(|state| state.people.len() == 2).await;
+    mum.invites(<[_]>::is_empty).await;
+
+    // The link for an invite that is still waiting can be shown again, and a
+    // cancelled invite lets nobody in.
+    mum.send(invite("Gran"));
+    let first = mum.link().await;
+    let waiting = mum.invites(|invites| invites.len() == 1).await;
+    mum.send(GroupCommand::ShowInvite { id: waiting[0].id });
+    assert_eq!(mum.link().await, first, "the same invite, shown again");
+    mum.send(GroupCommand::CancelInvite { id: waiting[0].id });
+    mum.invites(<[_]>::is_empty).await;
+    assert!(
+        mum.store
+            .0
+            .lock()
+            .expect("not poisoned")
+            .invites
+            .iter()
+            .all(|saved| saved.used),
+        "a cancelled invite is not kept"
+    );
+    let gran = Computer::start(&net, 83);
+    gran.send(GroupCommand::Join {
+        link: first,
+        computer_name: "Tablet".into(),
+    });
+    assert_eq!(
+        gran.problem().await,
+        sovra_core::group::GroupProblem::BadInvite
+    );
+    mum.send(GroupCommand::ShowInvite { id: waiting[0].id });
+    assert!(matches!(
+        mum.problem().await,
+        sovra_core::group::GroupProblem::Other(_)
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn joining_keeps_trying_until_the_inviting_computer_is_back_and_can_be_stopped() {
+    let net = Arc::new(Network::default());
+    let mum = founded(&net, 84).await;
+    mum.send(invite("Dad"));
+    let dads_link = mum.link().await;
+    mum.send(invite("Gran"));
+    let grans_link = mum
+        .wait(|event| match event {
+            GroupEvent::InviteReady { link, .. } if link != dads_link => Some(link),
+            _ => None,
+        })
+        .await;
+
+    // Mum's computer is switched off when the others paste their links.
+    net.off.lock().expect("not poisoned").insert(mum.device);
+    let dad = Computer::start(&net, 85);
+    let gran = Computer::start(&net, 86);
+    for (computer, link) in [(&dad, dads_link), (&gran, grans_link)] {
+        computer.send(GroupCommand::Join {
+            link,
+            computer_name: "Far away".into(),
+        });
+        let waiting = computer
+            .wait(|event| match event {
+                GroupEvent::JoinWaiting(Some(waiting)) => Some(waiting),
+                _ => None,
+            })
+            .await;
+        assert_eq!(waiting.inviter_name, "Mum");
+        assert_eq!(waiting.group_name, "Family");
+        assert_eq!(waiting.tries, 1);
+    }
+
+    // Gran changes her mind; Dad leaves his computer trying.
+    gran.send(GroupCommand::CancelPairing);
+    gran.wait(|event| {
+        matches!(
+            event,
+            GroupEvent::Pairing(sovra_core::group::PairingStep::Cancel)
+        )
+        .then_some(())
+    })
+    .await;
+
+    // Mum switches her computer on: Dad joins by himself, Gran does not.
+    net.off.lock().expect("not poisoned").remove(&mum.device);
+    dad.roster(|state| state.people.len() == 2).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        gran.store.0.lock().expect("not poisoned").group,
+        None,
+        "a stopped join never joins later"
+    );
+    assert_eq!(
+        mum.invites(|invites| invites.len() == 1).await[0].who(),
+        "Gran",
+        "the invite nobody used is still waiting"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_computer_cannot_say_where_another_computer_is_found() {
+    let net = Arc::new(Network::default());
+    let mum = founded(&net, 87).await;
+    mum.send(invite("Dad"));
+    let link = mum.link().await;
+    let dad = Computer::start(&net, 88);
+    dad.send(GroupCommand::Join {
+        link,
+        computer_name: "Desktop".into(),
+    });
+    let family = dad.roster(|state| state.people.len() == 2).await;
+
+    let handler = net
+        .handlers
+        .lock()
+        .expect("not poisoned")
+        .get(&mum.device)
+        .cloned()
+        .expect("mum listening");
+    for (device, relay) in [
+        (DeviceId([99; 32]), "https://elsewhere.example"),
+        (dad.device, "https://dads-relay.example"),
+    ] {
+        let response = handler
+            .handle(
+                dad.device,
+                PeerRequest::Sync {
+                    group: family.group,
+                    membership: BTreeSet::new(),
+                    knowledge: BTreeSet::new(),
+                    from: PeerAddress {
+                        device,
+                        relay: Some(relay.into()),
+                        addrs: Vec::new(),
+                    },
+                },
+            )
+            .await;
+        assert!(matches!(response, PeerResponse::Synced { .. }));
+    }
+    // The next save shows what Mum's computer kept.
+    mum.send(GroupCommand::Share {
+        text: "The bins go out on Tuesday".into(),
+        about: Vec::new(),
+        with: None,
+    });
+    mum.knowledge(|details| has(details, "The bins go out on Tuesday"))
+        .await;
+    // Dad's own word about himself is kept (his next catch-up may refresh it);
+    // his word about anyone else never is.
+    let kept = mum.store.0.lock().expect("not poisoned").addresses.clone();
+    assert_eq!(
+        kept.iter()
+            .map(|address| address.device)
+            .collect::<Vec<_>>(),
+        [dad.device]
+    );
+    assert!(
+        kept.iter()
+            .all(|address| address.relay.as_deref() != Some("https://elsewhere.example"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_screen_hears_how_this_computer_is_connected_and_check_now_catches_up() {
+    let net = Arc::new(Network::default());
+    let mum = founded(&net, 89).await;
+    mum.send(GroupCommand::CheckNow);
+    let network = mum
+        .wait(|event| match event {
+            GroupEvent::Network(network) if network.checked_at.is_some() => Some(network),
+            _ => None,
+        })
+        .await;
+    assert_eq!(network.reach, sovra_core::group::Reachability::Anywhere);
+    assert!(!network.checking);
+    assert!(network.routes.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_missing_name_is_asked_for_and_never_uses_up_the_invite() {
+    let net = Arc::new(Network::default());
+    let mum = founded(&net, 91).await;
+
+    // An invite for nobody in particular could never let anyone in.
+    mum.send(invite("   "));
+    assert!(matches!(
+        mum.problem().await,
+        sovra_core::group::GroupProblem::Other(words) if words.starts_with("Type their name first")
+    ));
+
+    mum.send(invite("Dad"));
+    let link = mum.link().await;
+    mum.invites(|invites| invites.len() == 1).await;
+
+    // Dad forgets to name his computer: he is told, and nothing is sent.
+    let dad = Computer::start(&net, 92);
+    dad.send(GroupCommand::Join {
+        link: link.clone(),
+        computer_name: String::new(),
+    });
+    assert!(matches!(
+        dad.problem().await,
+        sovra_core::group::GroupProblem::Other(words)
+            if words.starts_with("Give this computer a name first")
+    ));
+
+    // An older Sovra that sends the blank name anyway is refused, and the link
+    // is still good afterwards.
+    let parsed = sovra_core::group::JoinLink::parse(&link, sovra_core::Timestamp(0))
+        .expect("a link Sovra made");
+    let handler = net
+        .handlers
+        .lock()
+        .expect("not poisoned")
+        .get(&mum.device)
+        .cloned()
+        .expect("mum listening");
+    let response = handler
+        .handle(
+            dad.device,
+            PeerRequest::Join {
+                group: parsed.group,
+                proof: sovra_core::group::invite_proof(
+                    &parsed.secret,
+                    &sovra_core::group::join_transcript(&mum.device, &dad.device, &parsed.group),
+                ),
+                person: sovra_core::group::PersonId([92; 32]),
+                person_name: "Dad".into(),
+                computer_name: " ".into(),
+                from: PeerAddress {
+                    device: dad.device,
+                    relay: None,
+                    addrs: Vec::new(),
+                },
+            },
+        )
+        .await;
+    assert_eq!(
+        response,
+        PeerResponse::Refused {
+            reason: sovra_core::group::Refusal::Malformed
+        }
+    );
+    dad.send(GroupCommand::Join {
+        link,
+        computer_name: "Desktop".into(),
+    });
+    dad.roster(|state| state.people.len() == 2).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_document_on_its_way_is_not_sent_again_by_a_catch_up() {
+    let net = Arc::new(Network::default());
+    let mum = founded(&net, 93).await;
+    mum.send(invite("Dad"));
+    let link = mum.link().await;
+    let dad = Computer::start(&net, 94);
+    dad.send(GroupCommand::Join {
+        link,
+        computer_name: "Desktop".into(),
+    });
+    let family = dad.roster(|state| state.people.len() == 2).await;
+    mum.roster(|state| state.people.len() == 2).await;
+
+    let handler = net
+        .handlers
+        .lock()
+        .expect("not poisoned")
+        .get(&mum.device)
+        .cloned()
+        .expect("mum listening");
+    let catch_up = || PeerRequest::Sync {
+        group: family.group,
+        membership: BTreeSet::new(),
+        knowledge: BTreeSet::new(),
+        from: PeerAddress {
+            device: dad.device,
+            relay: None,
+            addrs: vec!["loopback".into()],
+        },
+    };
+    let shared_ops = |response: PeerResponse| match response {
+        PeerResponse::Synced { knowledge, .. } => knowledge.len(),
+        other => panic!("unexpected answer: {other:?}"),
+    };
+    let before = shared_ops(handler.handle(dad.device, catch_up()).await);
+
+    // Mum shares a note; on a slow connection it is still on its way to Dad.
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    *net.slow_pushes.lock().expect("not poisoned") = Some(gate.clone());
+    mum.send(GroupCommand::Share {
+        text: "The long family letter".into(),
+        about: Vec::new(),
+        with: None,
+    });
+    mum.knowledge(|details| has(details, "The long family letter"))
+        .await;
+
+    // Dad's computer catches up meanwhile. Mum's does not send a second copy
+    // beside the first.
+    let everything = shared_ops(handler.handle(dad.device, catch_up()).await);
+    assert_eq!(everything, before, "nothing on its way is offered again");
+
+    // The first copy arrives; from then on a catch-up offers it as usual.
+    gate.add_permits(64);
+    dad.knowledge(|details| has(details, "The long family letter"))
+        .await;
+    *net.slow_pushes.lock().expect("not poisoned") = None;
+    let mut after = everything;
+    for _ in 0..50 {
+        after = shared_ops(handler.handle(dad.device, catch_up()).await);
+        if after > everything {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        after > everything,
+        "once it has arrived, a catch-up offers the note as usual"
+    );
+}
+
+// ---- several groups on one computer ------------------------------------------
+
+impl Computer {
+    async fn groups(
+        &self,
+        pred: impl Fn(&[sovra_core::group::GroupSummary]) -> bool,
+    ) -> Vec<sovra_core::group::GroupSummary> {
+        self.wait(|event| match event {
+            GroupEvent::Memberships(groups) if pred(&groups) => Some(groups),
+            _ => None,
+        })
+        .await
+    }
+}
+
+fn names(groups: &[sovra_core::group::GroupSummary]) -> Vec<(&str, bool)> {
+    groups
+        .iter()
+        .map(|group| (group.name.as_str(), group.shown))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_computer_can_be_in_several_groups_and_keeps_them_apart() {
+    let net = Arc::new(Network::default());
+    let mum = founded(&net, 101).await;
+    // Dad already runs a group of his own for work.
+    let dad = Computer::start(&net, 102);
+    dad.send(GroupCommand::Create {
+        name: "Work".into(),
+        your_name: "David".into(),
+        computer_name: "Office PC".into(),
+    });
+    let work = dad.roster(|state| state.name == "Work").await.group;
+    assert_eq!(
+        names(&dad.groups(|groups| groups.len() == 1).await),
+        [("Work", true)]
+    );
+
+    // Mum's link adds a second group beside it; nothing has to be left first.
+    mum.send(invite("Dad"));
+    let link = mum.link().await;
+    dad.send(GroupCommand::Join {
+        link: link.clone(),
+        computer_name: "Office PC".into(),
+    });
+    let family = dad.roster(|state| state.name == "Family").await.group;
+    let both = dad
+        .groups(|groups| groups.len() == 2 && groups.iter().any(|g| g.name == "Family" && g.shown))
+        .await;
+    assert_eq!(names(&both), [("Work", false), ("Family", true)]);
+    assert_eq!(both[1].you, "Dad");
+    assert_eq!(both[0].you, "David");
+    // The same link again is refused here, without troubling Mum's computer.
+    dad.send(GroupCommand::Join {
+        link,
+        computer_name: "Office PC".into(),
+    });
+    assert_eq!(
+        dad.problem().await,
+        sovra_core::group::GroupProblem::Other("This computer is already in that group.".into())
+    );
+
+    // A note for the family, and one for work sent without leaving the page.
+    dad.send(GroupCommand::Share {
+        text: "Football practice moved to Thursday".into(),
+        about: Vec::new(),
+        with: None,
+    });
+    mum.knowledge(|details| has(details, "Football practice moved to Thursday"))
+        .await;
+    dad.send(GroupCommand::In {
+        group: work,
+        command: Box::new(GroupCommand::Share {
+            text: "Payroll runs on the 25th".into(),
+            about: Vec::new(),
+            with: None,
+        }),
+    });
+    let told = dad
+        .wait(|event| match event {
+            GroupEvent::Shared { group, group_name } if group == work => Some(group_name),
+            _ => None,
+        })
+        .await;
+    assert_eq!(told, "Work");
+
+    // Each group shows only its own notes, and Mum never hears the work one.
+    dad.send(GroupCommand::Switch { group: work });
+    let at_work = dad
+        .knowledge(|details| has(details, "Payroll runs on the 25th"))
+        .await;
+    assert!(!has(&at_work, "Football practice moved to Thursday"));
+    assert_eq!(
+        names(
+            &dad.groups(|groups| groups.iter().any(|g| g.name == "Work" && g.shown))
+                .await
+        ),
+        [("Work", true), ("Family", false)]
+    );
+    // While Work is on screen, the family group still receives what Mum shares.
+    mum.send(GroupCommand::Share {
+        text: "Dinner is at seven".into(),
+        about: Vec::new(),
+        with: None,
+    });
+    mum.knowledge(|details| has(details, "Dinner is at seven"))
+        .await;
+    // The list says something new is waiting there.
+    let waiting = dad
+        .groups(|groups| groups.iter().any(|g| g.name == "Family" && g.new > 0))
+        .await;
+    assert_eq!(waiting[1].label(), "Family · 2 people · 1 new");
+    assert_eq!(waiting[0].new, 0);
+    dad.send(GroupCommand::Switch { group: family });
+    let at_home = dad
+        .knowledge(|details| has(details, "Dinner is at seven"))
+        .await;
+    assert!(has(&at_home, "Football practice moved to Thursday"));
+    assert!(!has(&at_home, "Payroll runs on the 25th"));
+    let mums = mum.store.0.lock().expect("not poisoned").clone();
+    assert!(
+        mums.knowledge
+            .iter()
+            .all(|op| op.unsigned().group == family),
+        "nothing from Work ever reached Mum's computer"
+    );
+
+    // Switched off and on again: both groups are still there.
+    let (store, more) = (dad.store.clone(), dad.more.clone());
+    drop(dad);
+    let dad = Computer::restart_all(&net, 102, store, more);
+    dad.send(GroupCommand::Load);
+    assert_eq!(
+        names(&dad.groups(|groups| groups.len() == 2).await),
+        [("Work", false), ("Family", true)],
+        "it opens on the group looked at last, with nothing counted as new"
+    );
+
+    // Leaving one group leaves the other untouched and puts it on screen.
+    dad.send(GroupCommand::Switch { group: work });
+    dad.roster(|state| state.name == "Work").await;
+    dad.send(GroupCommand::Leave);
+    assert_eq!(
+        names(&dad.groups(|groups| groups.len() == 1).await),
+        [("Family", true)]
+    );
+    dad.send(GroupCommand::Load);
+    dad.roster(|state| state.name == "Family" && state.people.len() == 2)
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn starting_another_group_can_be_abandoned_and_a_stranger_to_a_group_is_refused() {
+    let net = Arc::new(Network::default());
+    let mum = founded(&net, 103).await;
+    mum.groups(|groups| groups.len() == 1).await;
+
+    // "Start or join another group" shows the choice again; going back to the
+    // group gives the empty place up.
+    mum.send(GroupCommand::StartAnother);
+    mum.wait(|event| matches!(event, GroupEvent::Loaded { group: None, .. }).then_some(()))
+        .await;
+    assert_eq!(
+        names(&mum.groups(|groups| groups.iter().all(|g| !g.shown)).await),
+        [("Family", false)]
+    );
+    let family = mum
+        .store
+        .0
+        .lock()
+        .expect("not poisoned")
+        .group
+        .expect("founded");
+    mum.send(GroupCommand::Switch { group: family });
+    mum.roster(|state| state.name == "Family").await;
+    assert_eq!(
+        names(&mum.groups(|groups| groups.iter().any(|g| g.shown)).await),
+        [("Family", true)]
+    );
+    assert!(
+        mum.more
+            .0
+            .lock()
+            .expect("not poisoned")
+            .iter()
+            .all(|store| store.0.lock().expect("not poisoned").group.is_none()),
+        "the abandoned place holds no group"
+    );
+
+    // A request about a group this computer is not in is refused at the door.
+    let handler = net
+        .handlers
+        .lock()
+        .expect("not poisoned")
+        .get(&mum.device)
+        .cloned()
+        .expect("mum listening");
+    let response = handler
+        .handle(
+            DeviceId([104; 32]),
+            PeerRequest::Push {
+                group: sovra_core::group::GroupId([9; 32]),
+                membership: Vec::new(),
+                knowledge: Vec::new(),
+            },
+        )
+        .await;
+    assert_eq!(
+        response,
+        PeerResponse::Refused {
+            reason: sovra_core::group::Refusal::WrongGroup
+        }
+    );
+    mum.send(GroupCommand::In {
+        group: sovra_core::group::GroupId([9; 32]),
+        command: Box::new(GroupCommand::CheckNow),
+    });
+    assert_eq!(
+        mum.problem().await,
+        sovra_core::group::GroupProblem::Other(
+            "This computer isn't in that group any more.".into()
+        )
     );
 }
