@@ -64,7 +64,8 @@ the runtime services it calls).
    - [x] Shadow git store under `data_dir/code/snapshot/<hash(project)>` (bare repo,
      work tree = project, own index; honours `.gitignore`, excludes `.git`/`.sovra`);
      a tree is taken before every turn; works in any folder, repository or not.
-     Not done: skipping untracked files > 2 MiB, per-step (not per-turn) trees.
+     Untracked files > 2 MiB are skipped (done). Not done: per-step (not per-turn)
+     trees, the ten-minute `git gc` pack.
    - [x] `CodeCommand::RevertTo { turn }` restores every file that differs from the
      snapshot before that request (changes made by commands included) and answers
      with `Undone`. Still open (UI/session engine): put the prompt back in the

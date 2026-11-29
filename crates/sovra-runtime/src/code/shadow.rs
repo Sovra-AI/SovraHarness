@@ -16,6 +16,10 @@ use super::git::git_env;
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
 /// Files restored per `git checkout` call, to keep the command line short.
 const RESTORE_BATCH: usize = 200;
+/// A file the shadow doesn't track yet is left out of snapshots above this size, as
+/// `OpenCode` leaves it out: build outputs and downloads that aren't ignored would
+/// otherwise fill the store and slow every request.
+const MAX_UNTRACKED_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
 /// The shadow repository for one project folder.
 #[derive(Debug, Clone)]
@@ -99,11 +103,52 @@ impl Shadow {
             .map_err(|error| error.to_string())
     }
 
-    /// Records the folder as it is now and returns the tree id.
+    /// Records the folder as it is now and returns the tree id. Files the shadow
+    /// doesn't track yet and larger than [`MAX_UNTRACKED_FILE_BYTES`] are left out.
     pub(super) async fn snapshot(&self) -> Result<String, String> {
         self.ensure().await?;
-        self.run(&["add", "--all", "--", "."]).await?;
+        let large = self.large_untracked().await?;
+        if large.is_empty() {
+            self.run(&["add", "--all", "--", "."]).await?;
+        } else {
+            // Any number of exclusions fits in a pathspec file, unlike a command line.
+            let mut spec = String::from(".\0");
+            for path in &large {
+                let _ = write!(spec, ":(exclude){path}\0");
+            }
+            let spec_file = self.git_dir.join("pathspec");
+            tokio::fs::write(&spec_file, spec)
+                .await
+                .map_err(|error| format!("Could not write the snapshot pathspec: {error}"))?;
+            let spec_path = spec_file.to_string_lossy().into_owned();
+            self.run(&[
+                "add",
+                "--all",
+                "--pathspec-file-nul",
+                "--pathspec-from-file",
+                &spec_path,
+            ])
+            .await?;
+        }
         Ok(self.run(&["write-tree"]).await?.trim().to_owned())
+    }
+
+    /// Untracked, not-ignored files over the size bound, as `/`-separated paths.
+    async fn large_untracked(&self) -> Result<Vec<String>, String> {
+        let listed = self
+            .run(&["ls-files", "--others", "--exclude-standard", "-z"])
+            .await?;
+        let mut large = Vec::new();
+        for path in listed.split('\0').filter(|path| !path.is_empty()) {
+            let full = self.work_tree.join(path);
+            if let Ok(meta) = tokio::fs::symlink_metadata(&full).await
+                && meta.is_file()
+                && meta.len() > MAX_UNTRACKED_FILE_BYTES
+            {
+                large.push(path.to_owned());
+            }
+        }
+        Ok(large)
     }
 
     /// Makes the folder match `tree` for every path that differs from the folder's
@@ -192,6 +237,32 @@ mod tests {
             "ignored files are neither saved nor restored"
         );
         assert_eq!(shadow.restore(&before).await.unwrap(), [] as [String; 0]);
+    }
+
+    #[tokio::test]
+    async fn big_new_files_stay_out_of_snapshots_and_restores() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("small.bin"), vec![1_u8; 1024]).unwrap();
+        std::fs::write(
+            project.join("big.bin"),
+            vec![2_u8; usize::try_from(MAX_UNTRACKED_FILE_BYTES).unwrap() + 1],
+        )
+        .unwrap();
+        let shadow = Shadow::new(&temp.path().join("code"), &project);
+        let tree = shadow.snapshot().await.unwrap();
+        let listed = shadow
+            .run(&["ls-tree", "-r", "--name-only", &tree])
+            .await
+            .unwrap();
+        let names: Vec<&str> = listed.lines().collect();
+        assert_eq!(names, ["small.bin"], "{listed}");
+        // The big file is neither saved nor brought back.
+        std::fs::remove_file(project.join("big.bin")).unwrap();
+        std::fs::write(project.join("small.bin"), vec![3_u8; 8]).unwrap();
+        assert_eq!(shadow.restore(&tree).await.unwrap(), ["small.bin"]);
+        assert!(!project.join("big.bin").exists());
     }
 
     #[tokio::test]

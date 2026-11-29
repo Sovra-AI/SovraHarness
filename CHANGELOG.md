@@ -151,7 +151,8 @@ package version.
   untouched; `.gitignore` is respected; it works in folders that aren't repositories)
   and records the project just before each request. **Revert to this request** puts
   every changed file back, including files a command changed, and removes files the
-  request created.
+  request created. New files over 2 MiB that nothing tracks yet (build output, downloads)
+  stay out of snapshots, as in OpenCode, so the store stays small.
 
 - **Code: headless runs for scripts and CI.** `sovra --code-headless --folder <dir>
   --prompt <text> [--mode manual|accept-edits|plan|auto] [--auto] [--continue]
