@@ -24,6 +24,13 @@ ignore = [
   # and Cargo links one SQLite per binary. Exposure needs a database (+ -wal) written by a less
   # trusted party; Sovra only opens databases it created in its own data folder.
   { id = "RUSTSEC-2026-0459", reason = "Approved exception: whatsapp-rust-sqlite-storage 0.7.0 pins libsqlite3-sys ^0.37 and no fixed release exists; Sovra opens only its own SQLite files. Remove when the WhatsApp storage crate allows libsqlite3-sys >= 0.39." },
+  # User-approved 2026-11-30: curve25519-dalek's AVX-512 scalar-multiplication bug. The
+  # backend is never built here: 4.x enables it only on nightly with runtime CPU detection,
+  # and Sovra builds on stable 1.99.1 with no backend cfg or AVX-512 target features on
+  # macOS arm64, Windows x86_64 and Linux x86_64, so the serial backend always runs. The
+  # 5.x copy (iroh) is already on 5.1.0; 4.1.3 arrives through jsonwebtoken in surrealdb
+  # 3.3.4, whose fix exists only in curve25519-dalek 5.x.
+  { id = "RUSTSEC-2026-0620", reason = "Approved exception: curve25519-dalek 4.1.3 via jsonwebtoken in surrealdb 3.3.4; the AVX-512 backend is never compiled (stable toolchain, no backend cfg, no AVX-512 target features). Remove when surrealdb's jsonwebtoken chain uses curve25519-dalek >= 5.1.0." },
 ]
 
 [licenses]
