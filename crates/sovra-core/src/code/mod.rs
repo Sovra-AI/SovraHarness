@@ -14,6 +14,7 @@ mod glob;
 mod headless;
 mod mode;
 mod models;
+mod output;
 mod path;
 mod permissions;
 mod tools;
@@ -44,6 +45,10 @@ pub use headless::{
 };
 pub use mode::PermissionMode;
 pub use models::{CodeModelChoice, code_model_choices, valid_model_key};
+pub use output::{
+    DEFAULT_SEARCH_LIMIT, TAIL_LINES, alternate_name, clamp_line, did_you_mean, format_glob,
+    format_grep, format_listing, not_found_message, number_lines,
+};
 pub use path::{ProjectPath, resolve};
 pub use permissions::{
     AskReason, CheckContext, Decision, DenyReason, PermissionRule, PermissionSet, RuleEffect,
@@ -70,8 +75,8 @@ pub struct ProjectInstruction {
 pub use tools::{
     CodeToolOutcome, CodeToolRequest, DEFAULT_READ_LINES, EditError, FolderEntry, Found, GrepMatch,
     MAX_LINE_CHARS, MAX_PAGE_BYTES, MAX_RESULTS, MAX_TEXT_BYTES, MAX_TODOS, ProjectAccess,
-    ProjectFileError, ProjectFiles, TodoItem, TodoStatus, apply_edit, glob_patterns, number_lines,
-    readable, validate_todos,
+    ProjectFileError, ProjectFiles, TodoItem, TodoStatus, apply_edit, glob_patterns, readable,
+    validate_todos,
 };
 
 /// One Code session as the session sidebar lists it.

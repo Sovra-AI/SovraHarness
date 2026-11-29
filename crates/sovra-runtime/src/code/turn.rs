@@ -3,7 +3,6 @@
 //! `sovra-adk`; this is the [`ProjectAccess`] it calls.
 
 use std::collections::HashMap;
-use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -13,10 +12,11 @@ use async_channel::Sender;
 use sovra_core::Event;
 use sovra_core::code::{
     AskReason, CallKind, CallState, CheckContext, CheckpointLog, CodeAgent, CodeAnswer, CodeCall,
-    CodeEvent, CodeToolOutcome, CodeToolRequest, Decision, DenyReason, FileChange, PermissionMode,
-    PermissionRule, PermissionSet, ProjectAccess, ProjectFileError, ProjectFiles, RuleTarget,
-    ToolAction, apply_edit, glob_patterns, number_lines, output_tail, readable, session_rules,
-    validate_todos,
+    CodeEvent, CodeToolOutcome, CodeToolRequest, DEFAULT_READ_LINES, Decision, DenyReason,
+    FileChange, PermissionMode, PermissionRule, PermissionSet, ProjectAccess, ProjectFileError,
+    ProjectFiles, RuleTarget, ToolAction, alternate_name, apply_edit, did_you_mean, format_glob,
+    format_grep, format_listing, glob_patterns, not_found_message, number_lines, output_tail,
+    readable, session_rules, validate_todos,
 };
 use sovra_core::terminal::{CallStatus, HostOs, TerminalEvent};
 use tokio::sync::oneshot;
@@ -241,10 +241,72 @@ fn deny_note(reason: DenyReason) -> &'static str {
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, ProjectFileError> + Send + 'static,
 ) -> Result<T, String> {
+    blocking_typed(work)
+        .await?
+        .map_err(|error| error.to_string())
+}
+
+/// Like [`blocking`], keeping the file error so a caller can answer a missing file
+/// or a folder differently.
+async fn blocking_typed<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, ProjectFileError> + Send + 'static,
+) -> Result<Result<T, ProjectFileError>, String> {
     tokio::task::spawn_blocking(work)
         .await
-        .map_err(|_| "The file operation stopped unexpectedly.".to_owned())?
-        .map_err(|error| error.to_string())
+        .map_err(|_| "The file operation stopped unexpectedly.".to_owned())
+}
+
+/// `OpenCode`'s answer to a read of a missing file: a sibling that differs only in
+/// look-alike characters is read instead; otherwise the error lists up to three
+/// names the helper probably meant.
+async fn read_missing(
+    files: Arc<dyn ProjectFiles>,
+    root: String,
+    path: String,
+    offset: usize,
+    limit: usize,
+) -> Result<String, String> {
+    let (folder, name) = match path.rsplit_once('/') {
+        Some((folder, name)) => (folder.to_owned(), name.to_owned()),
+        None => (String::new(), path.clone()),
+    };
+    let listed = {
+        let (files, root, folder) = (Arc::clone(&files), root.clone(), folder.clone());
+        blocking_typed(move || files.list(&root, &folder)).await?
+    };
+    let Ok(found) = listed else {
+        return Err(not_found_message(&path, &[]));
+    };
+    let names: Vec<&str> = found
+        .items
+        .iter()
+        .map(|entry| entry.path.rsplit('/').next().unwrap_or(&entry.path))
+        .collect();
+    let in_folder = |name: &str| {
+        if folder.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{folder}/{name}")
+        }
+    };
+    if let Some(alternate) = alternate_name(&names, &name) {
+        let alternate = in_folder(alternate);
+        let text = {
+            let (files, root, alternate) = (files, root, alternate.clone());
+            blocking_typed(move || files.read_text(&root, &alternate)).await?
+        };
+        if let Ok(text) = text {
+            return Ok(format!(
+                "(read {alternate}; the name differs only in look-alike characters)\n{}",
+                number_lines(&text, offset, limit)
+            ));
+        }
+    }
+    let suggestions: Vec<String> = did_you_mean(&names, &name)
+        .iter()
+        .map(|suggestion| in_folder(suggestion))
+        .collect();
+    Err(not_found_message(&path, &suggestions))
 }
 
 impl Access {
@@ -342,44 +404,37 @@ impl Access {
                 offset,
                 limit,
             } => {
-                let text = blocking(move || files.read_text(&root, &path)).await?;
-                Ok(number_lines(&text, offset, limit))
+                let read = {
+                    let (files, root, path) = (Arc::clone(&files), root.clone(), path.clone());
+                    blocking_typed(move || files.read_text(&root, &path)).await?
+                };
+                match read {
+                    Ok(text) => Ok(number_lines(&text, offset, limit)),
+                    // Reading a folder lists it, paged like a file.
+                    Err(ProjectFileError::IsFolder(_)) => {
+                        let found = blocking(move || files.list(&root, &path)).await?;
+                        Ok(format_listing(&found, offset, limit))
+                    }
+                    Err(ProjectFileError::NotFound(_)) => {
+                        read_missing(files, root, path, offset, limit).await
+                    }
+                    Err(error) => Err(error.to_string()),
+                }
             }
             CodeToolRequest::List { path } => {
                 let found = blocking(move || files.list(&root, &path)).await?;
-                let mut out = String::new();
-                for entry in &found.items {
-                    let _ = writeln!(
-                        out,
-                        "{}{}",
-                        entry.path,
-                        if entry.is_folder { "/" } else { "" }
-                    );
-                }
-                if found.items.is_empty() {
-                    out.push_str("(empty folder)");
-                }
-                if found.truncated {
-                    out.push_str("(more entries not shown)");
-                }
-                Ok(out)
+                Ok(format_listing(&found, 1, DEFAULT_READ_LINES))
             }
-            CodeToolRequest::Glob { pattern } => {
+            CodeToolRequest::Glob { pattern, limit } => {
                 let patterns = glob_patterns(&pattern).map_err(|error| error.to_string())?;
                 let found = blocking(move || files.glob(&root, "", &patterns, &visible)).await?;
-                let mut out = found.items.join("\n");
-                if found.items.is_empty() {
-                    "No files matched.".clone_into(&mut out);
-                }
-                if found.truncated {
-                    out.push_str("\n(more files matched; narrow the pattern)");
-                }
-                Ok(out)
+                Ok(format_glob(&found, limit))
             }
             CodeToolRequest::Grep {
                 pattern,
                 path,
                 include,
+                limit,
             } => {
                 let include = match include {
                     Some(glob) => glob_patterns(&glob).map_err(|error| error.to_string())?,
@@ -388,17 +443,7 @@ impl Access {
                 let found =
                     blocking(move || files.grep(&root, &path, &pattern, &include, &visible))
                         .await?;
-                let mut out = String::new();
-                for hit in &found.items {
-                    let _ = writeln!(out, "{}:{}: {}", hit.path, hit.line, hit.text);
-                }
-                if found.items.is_empty() {
-                    out.push_str("No matches.");
-                }
-                if found.truncated {
-                    out.push_str("(more matches; narrow the search)");
-                }
-                Ok(out)
+                Ok(format_grep(&found, limit))
             }
             CodeToolRequest::Edit { .. } | CodeToolRequest::Write { .. } => {
                 let prepared = prepared.ok_or("The change could not be prepared.")?;

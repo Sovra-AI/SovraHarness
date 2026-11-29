@@ -53,6 +53,16 @@ package version.
   also take **Not now, do this instead** with a sentence the helper continues from
   rather than retrying. Plan mode still refuses edits whatever the rules say.
 
+- **Code: reading and searching answer the way OpenCode does.** A read page stops at
+  2,000 lines or 50 KiB and says which line to continue from; long lines are cut with
+  `... (line truncated to 2000 chars)`; asking for a line past the end shows the last
+  100 lines instead of failing; reading a folder lists it, folders first, paged the same
+  way. Find and search return at most 100 results unless the helper asks for more, with
+  OpenCode's `Found N matches` layout and truncation note. A missing file answers
+  `File not found` with up to three "Did you mean" names from the same folder, and a
+  name that differs only in look-alike characters (curly apostrophes, non-breaking
+  spaces) is read in its place.
+
 - **Code: OpenCode's default rules and helper presets.** Every session starts from
   OpenCode's base policy: `.env` files ask before they are read (`.env.example` doesn't),
   and everything else follows the permission mode. Plan mode runs as OpenCode's plan

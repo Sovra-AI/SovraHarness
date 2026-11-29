@@ -1,10 +1,9 @@
 //! The Code helper's tools as data: what it asks for, which permission check each
-//! request needs, and the pure rules for edits, globs, line numbering and the todo
-//! list. The runtime implements [`ProjectAccess`] (check, approval wait, IO) over a
+//! request needs, and the pure rules for edits, globs and the todo list (what the
+//! helper reads back is formatted in `output.rs`). The runtime implements [`ProjectAccess`] (check, approval wait, IO) over a
 //! [`ProjectFiles`] adapter; the agent harness only translates model calls.
 
 use std::fmt;
-use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -39,13 +38,15 @@ pub enum CodeToolRequest {
     /// The entries of one folder.
     List { path: String },
     /// Files matching a glob such as `src/**/*.{ts,tsx}`, ignoring what git ignores.
-    Glob { pattern: String },
+    Glob { pattern: String, limit: usize },
     /// Lines matching a regular expression under `path`, optionally only in files
     /// matching `include`.
     Grep {
         pattern: String,
         path: String,
         include: Option<String>,
+        /// Most matches to return; `OpenCode` defaults to 100.
+        limit: usize,
     },
     /// Replaces `old` with `new` in one file. `old` must match exactly once unless
     /// `replace_all`.
@@ -93,7 +94,7 @@ impl CodeToolRequest {
         match self {
             Self::Read { path, .. } => format!("Read {path}"),
             Self::List { path } => format!("List {}", display_folder(path)),
-            Self::Glob { pattern } => format!("Find {pattern}"),
+            Self::Glob { pattern, .. } => format!("Find {pattern}"),
             Self::Grep { pattern, path, .. } => {
                 format!("Search {} for {pattern}", display_folder(path))
             }
@@ -513,40 +514,6 @@ fn expand_braces(pattern: &str) -> Result<Vec<String>, ProjectFileError> {
         out.extend(expand_braces(&format!("{head}{choice}{tail}"))?);
     }
     Ok(out)
-}
-
-/// `cat -n` style lines `offset..offset + limit` (1-based), each cut at
-/// [`MAX_LINE_CHARS`], with a note when the file goes on.
-pub fn number_lines(text: &str, offset: usize, limit: usize) -> String {
-    let offset = offset.max(1);
-    let total = text.lines().count();
-    if total == 0 {
-        return "(empty file)".to_owned();
-    }
-    if offset > total {
-        return format!("(the file has {total} lines; offset {offset} is past the end)");
-    }
-    let width = total.to_string().len();
-    let mut out = String::new();
-    let mut last = offset - 1;
-    for (index, line) in text.lines().enumerate().skip(offset - 1).take(limit) {
-        // A page is bounded in bytes too, so long lines can't make one huge.
-        if out.len() >= MAX_PAGE_BYTES {
-            break;
-        }
-        let shown: String = line.chars().take(MAX_LINE_CHARS).collect();
-        let cut = if shown.len() < line.len() { "…" } else { "" };
-        let _ = writeln!(out, "{:>width$}\t{shown}{cut}", index + 1);
-        last = index + 1;
-    }
-    if last < total {
-        let _ = write!(
-            out,
-            "(lines {offset}–{last} of {total}; read again with offset {} for more)",
-            last + 1
-        );
-    }
-    out
 }
 
 /// One item of the helper's plan for a task.

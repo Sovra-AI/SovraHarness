@@ -17,8 +17,8 @@ use async_channel::Sender;
 use futures::StreamExt as _;
 use serde_json::{Value, json};
 use sovra_core::code::{
-    CodeToolRequest, DEFAULT_READ_LINES, PermissionMode, ProjectAccess, ProjectInstruction,
-    TodoItem, TodoStatus,
+    CodeToolRequest, DEFAULT_READ_LINES, DEFAULT_SEARCH_LIMIT, MAX_RESULTS, PermissionMode,
+    ProjectAccess, ProjectInstruction, TodoItem, TodoStatus,
 };
 use sovra_core::terminal::{DEFAULT_TIMEOUT_SECS, MAX_TIMEOUT_SECS};
 
@@ -378,7 +378,10 @@ impl Tool for CodeTool {
             }),
             Kind::Find => json!({
                 "type": "object",
-                "properties": { "pattern": path("Glob pattern.") },
+                "properties": {
+                    "pattern": path("Glob pattern."),
+                    "limit": { "type": "integer", "minimum": 1, "description": format!("Maximum number of matching files to return (default: {DEFAULT_SEARCH_LIMIT}).") }
+                },
                 "required": ["pattern"]
             }),
             Kind::Search => json!({
@@ -386,7 +389,8 @@ impl Tool for CodeTool {
                 "properties": {
                     "pattern": path("Regular expression to find."),
                     "path": path("Folder to search (default: the project folder)."),
-                    "include": path("Only search files matching this glob, such as `*.rs`.")
+                    "include": path("Only search files matching this glob, such as `*.rs`."),
+                    "limit": { "type": "integer", "minimum": 1, "description": format!("Maximum number of matching lines to return (default: {DEFAULT_SEARCH_LIMIT}).") }
                 },
                 "required": ["pattern"]
             }),
@@ -482,6 +486,9 @@ fn parse(kind: Kind, args: &Value) -> Result<CodeToolRequest, String> {
         Kind::List => CodeToolRequest::List { path: folder() },
         Kind::Find => CodeToolRequest::Glob {
             pattern: required("pattern")?,
+            limit: number("limit")
+                .unwrap_or(DEFAULT_SEARCH_LIMIT)
+                .clamp(1, MAX_RESULTS),
         },
         Kind::Search => CodeToolRequest::Grep {
             pattern: required("pattern")?,
@@ -490,6 +497,9 @@ fn parse(kind: Kind, args: &Value) -> Result<CodeToolRequest, String> {
                 .map(str::trim)
                 .filter(|glob| !glob.is_empty())
                 .map(str::to_owned),
+            limit: number("limit")
+                .unwrap_or(DEFAULT_SEARCH_LIMIT)
+                .clamp(1, MAX_RESULTS),
         },
         Kind::Edit => CodeToolRequest::Edit {
             path: required("path")?,

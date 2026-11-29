@@ -38,9 +38,25 @@ impl ProjectFiles for Memory {
             .ok_or_else(|| ProjectFileError::NotFound(relative.to_owned()))
     }
 
-    fn list(&self, _: &str, _: &str) -> Result<Found<FolderEntry>, ProjectFileError> {
+    fn list(&self, _: &str, relative: &str) -> Result<Found<FolderEntry>, ProjectFileError> {
+        let prefix = if relative.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", relative.trim_end_matches('/'))
+        };
+        let files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut items: Vec<FolderEntry> = files
+            .keys()
+            .filter_map(|key| key.strip_prefix(&prefix))
+            .filter(|rest| !rest.is_empty() && !rest.contains('/'))
+            .map(|name| FolderEntry {
+                path: format!("{prefix}{name}"),
+                is_folder: false,
+            })
+            .collect();
+        items.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(Found {
-            items: Vec::new(),
+            items,
             truncated: false,
         })
     }
@@ -454,5 +470,43 @@ fn the_rule_preset_follows_the_mode_and_the_project_default_agent() {
     assert_eq!(
         shared.decision(&env, context(PermissionMode::Plan)),
         Decision::Allow
+    );
+}
+
+#[tokio::test]
+async fn a_missing_file_suggests_what_was_meant() {
+    let (access, memory, _events) = setup(PermissionMode::AcceptEdits);
+    memory
+        .write("", "src/main.rs", b"fn main() {}\n")
+        .expect("seed");
+    let outcome = access
+        .call(
+            "c-missing",
+            CodeToolRequest::Read {
+                path: "src/mainn.rs".into(),
+                offset: 1,
+                limit: 10,
+            },
+        )
+        .await;
+    assert_eq!(
+        outcome,
+        CodeToolOutcome::Failed(
+            "File not found: src/mainn.rs\n\nDid you mean one of these?\nsrc/main.rs".into()
+        )
+    );
+    let outcome = access
+        .call(
+            "c-gone",
+            CodeToolRequest::Read {
+                path: "docs/none.md".into(),
+                offset: 1,
+                limit: 10,
+            },
+        )
+        .await;
+    assert_eq!(
+        outcome,
+        CodeToolOutcome::Failed("File not found: docs/none.md".into())
     );
 }

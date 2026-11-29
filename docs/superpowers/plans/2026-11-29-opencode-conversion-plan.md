@@ -90,16 +90,18 @@ the runtime services it calls).
      commands, instructions, skills, mcp.servers, formatter, snapshots, tool_output,
      compaction, worktree.directory, model, default_agent), with `{env:}`/`{file:}`.
 4. **Tools** (rules in core, IO in runtime, wiring by peer)
-   - [ ] read: numbered lines, 2000-line/50 KiB pages with `next`, lines cut at 2000
-     chars, directory listing, images/PDF ≤ 20 MiB to the model, "Did you mean".
+   - [x] read: numbered lines, 2000-line/50 KiB pages with `next`, lines cut at 2000
+     chars, tail for offsets past the end, directory listing (paged), "Did you mean"
+     and look-alike alternates (`code/output.rs`). Still open: images/PDF ≤ 20 MiB to
+     the model, the missing-folder message, lazy nested `AGENTS.md` after a read.
    - [x] edit: exact → normalised quotes/dashes/spaces → trailing-whitespace-
      insensitive; CRLF kept; `replaceAll`; zero-match "closest lines" hint; formatter.
    - [ ] write: parents created, BOM kept. patch: only if a GPT model is chosen.
    - [ ] shell: 120 s default, **background on timeout**, background jobs with
      `<background-result>` notification, env vars, SIGTERM→SIGKILL 3 s, output tail
      with full log file; `!cmd` from the composer.
-   - [ ] grep/glob: 100 results, 30 s, OpenCode output format (reuse `ignore`+
-     `grep-regex` crates; no bundled rg).
+   - [x] grep/glob: 100 results by default (`limit`), OpenCode output format and
+     truncation note. Still open: the 30 s search deadline.
    - [ ] webfetch (5 MB, redirects checked, markdown/text/html), websearch (reuse
      Sovra's search client; first use asks), question (own-answer option),
      subagent (background child session, depth 1, explore/general), todowrite

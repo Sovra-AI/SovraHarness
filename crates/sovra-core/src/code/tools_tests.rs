@@ -1,11 +1,10 @@
 use super::{
     CodeToolOutcome, CodeToolRequest, DEFAULT_READ_LINES, EditError, MAX_LINE_CHARS,
-    MAX_PAGE_BYTES, TodoItem, TodoStatus, apply_edit, glob_patterns, number_lines, readable,
-    validate_todos,
+    MAX_PAGE_BYTES, TodoItem, TodoStatus, apply_edit, glob_patterns, readable, validate_todos,
 };
 use crate::code::{
-    CheckContext, PathPattern, PermissionMode, PermissionRule, PermissionSet, ProjectPath,
-    RuleEffect, RuleTarget, ToolAction,
+    CheckContext, DEFAULT_SEARCH_LIMIT, PathPattern, PermissionMode, PermissionRule, PermissionSet,
+    ProjectPath, RuleEffect, RuleTarget, ToolAction, number_lines,
 };
 use crate::terminal::HostOs;
 
@@ -53,6 +52,7 @@ fn requests_map_onto_the_permission_check() {
     assert_eq!(todo.action(ROOT), None);
     let glob = CodeToolRequest::Glob {
         pattern: "**/*.rs".to_owned(),
+        limit: DEFAULT_SEARCH_LIMIT,
     };
     assert_eq!(
         glob.action(ROOT),
@@ -176,10 +176,14 @@ fn reads_number_lines_and_point_at_the_rest() {
         "2\tb\n3\tc\n(lines 2–3 of 4; read again with offset 4 for more)"
     );
     assert_eq!(number_lines(text, 1, 10), "1\ta\n2\tb\n3\tc\n4\td\n");
-    assert!(number_lines(text, 9, 1).contains("past the end"));
+    // Past the end reads the tail, as OpenCode does.
+    assert_eq!(
+        number_lines(text, 9, 1),
+        "4\td\n(the file has 4 lines; offset 9 is past the end, so these are lines 4–4)"
+    );
     assert_eq!(number_lines("", 1, 1), "(empty file)");
     let long = "x".repeat(MAX_LINE_CHARS + 5);
-    assert!(number_lines(&long, 1, 1).ends_with("…\n"));
+    assert!(number_lines(&long, 1, 1).ends_with("... (line truncated to 2000 chars)\n"));
 }
 
 #[test]
