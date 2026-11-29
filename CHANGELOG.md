@@ -27,6 +27,9 @@ package version.
   (`tools`, `permission` maps, `maxSteps`, `prompt`) are migrated with rule order kept;
   later files override earlier ones; `default_agent` falls back to build, then the first
   agent that can be picked.
+  Agent files are found on disk with links followed and `node_modules` skipped, the
+  author's key order is kept (it decides which rule wins), and frontmatter with an
+  unquoted colon is retried quoted, as OpenCode does; unreadable files are reported.
 
 - **Code tab skill files (in progress).** Rules for OpenCode-style skills: `SKILL.md`
   folders (and top-level `*.md` files) under `.claude/skills`, `.agents/skills`,

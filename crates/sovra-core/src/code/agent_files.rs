@@ -489,6 +489,34 @@ pub fn default_agent<'a>(
         .or_else(|| agents.iter().find(|agent| selectable(agent)))
 }
 
+/// Agent files found on disk, plus the ones that couldn't be read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FoundAgentFiles {
+    /// In load order: folder by folder, each folder's files sorted.
+    pub files: Vec<AgentFile>,
+    /// `(path, reason)` for files skipped as unreadable or not valid frontmatter.
+    pub skipped: Vec<(String, String)>,
+}
+
+/// Finds and reads agent files. Implemented in `sovra-skills`; the runtime calls it
+/// on a blocking worker.
+pub trait AgentFiles: Send + Sync + std::fmt::Debug {
+    fn read(&self, folders: &[String]) -> FoundAgentFiles;
+}
+
+/// Every agent the files define, in load order; bad files are added to `skipped`.
+pub fn parse_all(found: &FoundAgentFiles) -> (Vec<AgentOverride>, Vec<(String, String)>) {
+    let mut skipped = found.skipped.clone();
+    let mut agents = Vec::new();
+    for file in &found.files {
+        match parse_agent_file(file) {
+            Ok(agent) => agents.push(agent),
+            Err(reason) => skipped.push((file.path.clone(), reason)),
+        }
+    }
+    (agents, skipped)
+}
+
 #[cfg(test)]
 #[path = "agent_files_tests.rs"]
 mod tests;
