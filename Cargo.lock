@@ -15683,6 +15683,7 @@ dependencies = [
  "serde-saphyr 2.1.1",
  "serde_json",
  "sovra-core",
+ "tempfile",
 ]
 
 [[package]]

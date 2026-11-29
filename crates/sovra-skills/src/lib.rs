@@ -1,10 +1,12 @@
 //! Private local skill packages. Parsing and filesystem IO are bounded and run on
 //! runtime-owned blocking workers; resources are data, never executable authority.
 
+mod code;
 mod format;
 mod plugins;
 mod publish;
 mod repository;
+pub use code::LocalSkillFiles;
 pub use plugins::LocalPluginStore;
 pub use publish::{check_catalog, publish_catalog};
 pub use repository::{RepositoryCheck, check_repository};

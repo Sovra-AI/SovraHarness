@@ -143,7 +143,7 @@ pub fn merge(found: impl IntoIterator<Item = CodeSkill>) -> Vec<CodeSkill> {
 }
 
 /// The skills the model is told about: described, not opted out, and not denied.
-pub fn listed<'a>(skills: &'a [CodeSkill], denied: impl Fn(&str) -> bool) -> Vec<&'a CodeSkill> {
+pub fn listed(skills: &[CodeSkill], denied: impl Fn(&str) -> bool) -> Vec<&CodeSkill> {
     skills
         .iter()
         .filter(|skill| skill.description.is_some() && skill.autoinvoke != Some(false))
@@ -220,8 +220,7 @@ pub fn mentioned<'a>(prompt: &str, skills: &'a [CodeSkill]) -> Vec<&'a CodeSkill
         let Some(id) = word.strip_prefix('@') else {
             continue;
         };
-        let id =
-            id.trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | ')'));
+        let id = id.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
         if let Some(skill) = skills.iter().find(|skill| skill.id == id)
             && !found.iter().any(|seen| seen.id == skill.id)
         {

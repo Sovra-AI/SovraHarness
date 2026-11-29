@@ -147,5 +147,8 @@ fn at_mentions_force_known_skills_once() {
     let found = mentioned("Use @audit, then @release. Also @audit and @nope", &skills);
     let ids: Vec<&str> = found.iter().map(|skill| skill.id.as_str()).collect();
     assert_eq!(ids, ["audit", "release"]);
-    assert!(mentioned("email me@example.com", &skills).is_empty());
+    assert_eq!(
+        mentioned("email me@example.com", &skills),
+        Vec::<&CodeSkill>::new()
+    );
 }

@@ -20,6 +20,9 @@ package version.
   `disable-model-invocation` and `opencode/autoinvoke` respected; the helper is shown each
   described skill's id, name and description and loads the body on demand; `@skill-id`
   in a request names a skill directly.
+  Skill folders are read in place, linked folders followed, dot folders and
+  `node_modules` skipped, files over 256 KB ignored, and frontmatter that isn't valid YAML
+  (an unquoted colon) still read line by line.
 
 - **Code tab web fetch (in progress).** Rules for the Code helper fetching a web page:
   http(s) only, no user name or password in the address, the `#fragment` dropped,

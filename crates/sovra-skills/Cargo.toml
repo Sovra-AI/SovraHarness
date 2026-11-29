@@ -13,5 +13,8 @@ serde = { workspace = true }
 serde-saphyr = { workspace = true }
 sovra-core = { workspace = true }
 
+[dev-dependencies]
+tempfile = { workspace = true }
+
 [lints]
 workspace = true
