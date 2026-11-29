@@ -20,6 +20,7 @@ mod output;
 mod path;
 mod permissions;
 pub mod question;
+pub mod retry;
 pub mod skills;
 pub mod subagent;
 mod tools;

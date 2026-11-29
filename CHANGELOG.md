@@ -14,6 +14,11 @@ package version.
 
 ## [Unreleased]
 
+- **Code helper retry schedule (in progress).** OpenCode's rules for retrying a failed
+  model call: waits of 2 s doubling to at most 10 s for up to ten retries, a provider's
+  retry-after honoured up to 15 minutes, at most three retries of timed-out attempts,
+  and a separate one-hour budget (waits up to 30 s) while the network is unreachable.
+
 - **Code tab guide.** `docs/code-tab.md` explains skills, agent files, fetching web
   pages, answering the helper's questions, helper agents and long results.
 
