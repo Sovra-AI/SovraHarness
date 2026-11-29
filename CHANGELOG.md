@@ -14,6 +14,9 @@ package version.
 
 ## [Unreleased]
 
+- **Code tab guide.** `docs/code-tab.md` explains skills, agent files, fetching web
+  pages, answering the helper's questions, helper agents and long results.
+
 - **Code helper hands tasks to helper agents.** OpenCode's `subagent` tool: the helper can
   give a self-contained task to `explore` (fast, read-only searching) or `general`
   (multi-step work), which runs with a fresh conversation and that agent's rules and
@@ -21,6 +24,8 @@ package version.
   agent; its edits ask by the session's mode and Undo covers them. One level deep: a
   subagent can't start another. Unlike OpenCode 2.4 the call waits for the report rather
   than running in the background.
+  A subagent's commands always run in front and stop at their timeout, so nothing it
+  starts is left running in the background after it reports.
 
 - **Code helper asks questions and keeps long output whole.** OpenCode's `question` tool:
   the helper can stop and ask one or more multiple-choice questions; the card shows the

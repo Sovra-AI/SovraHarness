@@ -375,6 +375,7 @@ permissions and service limits.
 | [Models](docs/models.md) | Providers, keys, and choosing your chat AI |
 | [Files](docs/files.md) and [Knowledge](docs/knowledge.md) | Attachments, saved details, sources, and a saved answer that keeps the wording read from a file |
 | [Teams and artifacts](docs/teams-and-artifacts.md) | Helpers and saved work |
+| [Code tab](docs/code-tab.md) | Skills, agent files, web pages, questions and helper agents for the coding helper |
 | [Schedules](docs/schedules.md) and [Groups](docs/groups.md) | Recurring work and sharing |
 | [Connections](docs/connected-services.md) | MCP tools and service setup |
 | [Online storage](docs/online-storage.md) | Buckets and file servers: services, setup, what Sovra may do, privacy and limits |

@@ -334,6 +334,53 @@ struct Prepared {
     change: FileChange,
 }
 
+/// How a call waits for its command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wait {
+    /// Return at once; the result arrives as a background notice.
+    Not,
+    /// Wait this long, then let the command carry on in the background.
+    Until(Duration),
+    /// Wait until the command ends (it is stopped at its own limit).
+    ToTheEnd,
+}
+
+/// Where one command runs and how long it may take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CommandPlan {
+    background: bool,
+    /// When the command itself is stopped.
+    limit: Duration,
+    wait: Wait,
+}
+
+impl CommandPlan {
+    /// A background command is stopped at its timeout; a foreground one that moves to
+    /// the background keeps the long bound, as `OpenCode` keeps it running. A subagent
+    /// finishes its work inside its own turn, so its commands never go to the
+    /// background: they run in front and stop at their timeout.
+    fn new(background: bool, subagent: bool, timeout_secs: u64) -> Self {
+        let timeout = Duration::from_secs(timeout_secs);
+        match (subagent, background) {
+            (true, _) => Self {
+                background: false,
+                limit: timeout,
+                wait: Wait::ToTheEnd,
+            },
+            (false, true) => Self {
+                background: true,
+                limit: timeout,
+                wait: Wait::Not,
+            },
+            (false, false) => Self {
+                background: false,
+                limit: BACKGROUND_LIMIT,
+                wait: Wait::Until(timeout),
+            },
+        }
+    }
+}
+
 /// Removes a waiting card if the turn is dropped (Stop) while it waits.
 struct WaitGuard<'a> {
     shared: &'a Shared,
@@ -967,30 +1014,24 @@ impl Access {
         if !workdir.trim().is_empty() {
             dir.push(workdir.trim());
         }
+        let plan = CommandPlan::new(background, self.agent.is_some(), timeout_secs);
+        let background = plan.background;
         let (done_tx, done_rx) = oneshot::channel::<(CallStatus, String)>();
         let job = Job {
             host,
             command: command.to_owned(),
             dir,
-            // A background command is stopped at its timeout; a foreground one that
-            // moved to the background keeps the long bound, as OpenCode keeps it running.
-            limit: if background {
-                Duration::from_secs(timeout_secs)
-            } else {
-                BACKGROUND_LIMIT
-            },
+            limit: plan.limit,
             row: call.clone(),
             events: self.events.clone(),
             shared: Arc::clone(&self.shared),
         };
         let task = self.spawner.spawn(job.run(done_tx));
         self.shared.add_job(call.call_id.clone(), task);
-        let waited = if background {
-            None
-        } else {
-            tokio::time::timeout(Duration::from_secs(timeout_secs), done_rx)
-                .await
-                .ok()
+        let waited = match plan.wait {
+            Wait::Not => None,
+            Wait::Until(limit) => tokio::time::timeout(limit, done_rx).await.ok(),
+            Wait::ToTheEnd => Some(done_rx.await),
         };
         match waited {
             Some(Ok((status, output))) => {
