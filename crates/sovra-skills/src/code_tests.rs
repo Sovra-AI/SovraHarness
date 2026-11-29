@@ -64,7 +64,10 @@ fn finds_skill_folders_and_top_level_files_and_skips_hidden_or_ignored() {
     let files = LocalSkillFiles.sample_files(release);
     assert_eq!(files.len(), 1);
     assert!(files[0].ends_with("release/scripts/tag.sh"));
-    assert_eq!(LocalSkillFiles.sample_files(&skills[1]), Vec::<String>::new());
+    assert_eq!(
+        LocalSkillFiles.sample_files(&skills[1]),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
