@@ -157,6 +157,8 @@ fn setup(mode: PermissionMode) -> (Arc<Access>, Arc<Memory>, async_channel::Rece
         remote: None,
         spawner: tokio::runtime::Handle::current(),
         in_background: Mutex::new(std::collections::HashSet::new()),
+        agent: None,
+        harness: Mutex::new(None),
     });
     (access, memory, received)
 }
@@ -530,6 +532,8 @@ fn with_tools(redirect: &str, skills: Vec<sovra_core::code::skills::CodeSkill>) 
         remote: None,
         spawner: tokio::runtime::Handle::current(),
         in_background: Mutex::new(std::collections::HashSet::new()),
+        agent: None,
+        harness: Mutex::new(None),
     });
     access.set_skills(skills);
     access
@@ -873,6 +877,8 @@ async fn connected_service_calls_follow_the_rules_and_reach_the_service() {
         remote: Some(Arc::new(FakeRemote)),
         spawner: tokio::runtime::Handle::current(),
         in_background: Mutex::new(std::collections::HashSet::new()),
+        agent: None,
+        harness: Mutex::new(None),
     });
     let request = || CodeToolRequest::Connected {
         service_id: "figma".into(),
@@ -984,5 +990,83 @@ async fn background_results_are_queued_for_the_next_turn_once() {
     assert_eq!(
         outcome,
         CodeToolOutcome::Failed("Commands aren't available on this computer.".into())
+    );
+}
+
+fn child_of(access: &Access, agent: CodeAgent) -> Arc<Access> {
+    Arc::new(Access {
+        shared: Arc::clone(&access.shared),
+        files: Arc::clone(&access.files),
+        commands: None,
+        events: access.events.clone(),
+        serial: Arc::clone(&access.serial),
+        skills: Mutex::new(Vec::new()),
+        skill_files: None,
+        web: None,
+        formatters: Arc::clone(&access.formatters),
+        output: None,
+        remote: None,
+        agent: Some(agent),
+        harness: Mutex::new(None),
+        spawner: tokio::runtime::Handle::current(),
+        in_background: Mutex::new(std::collections::HashSet::new()),
+    })
+}
+
+#[tokio::test]
+async fn a_subagent_runs_by_its_own_agents_rules_and_cannot_delegate() {
+    use sovra_core::code::subagent::SubagentRequest;
+
+    // The parent accepts edits; an explore child still may only look.
+    let (parent, memory, events) = setup(PermissionMode::AcceptEdits);
+    let child = child_of(&parent, CodeAgent::Explore);
+    assert!(parent.offers_subagents());
+    assert!(!child.offers_subagents());
+
+    let outcome = child.call("c1", edit()).await;
+    assert!(
+        matches!(outcome, CodeToolOutcome::Refused(_)),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        memory.get("src/lib.rs").as_deref(),
+        Some("pub fn add() -> i32 {\n    1\n}\n"),
+        "explore can't edit"
+    );
+    let refused = next_call(&events).await;
+    assert!(
+        refused.summary.starts_with("Explore · "),
+        "{}",
+        refused.summary
+    );
+
+    let read = child
+        .call(
+            "c2",
+            CodeToolRequest::Read {
+                path: "src/lib.rs".into(),
+                offset: 1,
+                limit: 10,
+            },
+        )
+        .await;
+    assert!(matches!(read, CodeToolOutcome::Done(_)), "{read:?}");
+
+    let task = CodeToolRequest::Subagent(
+        SubagentRequest::new("general", "Nested task", "Do more.").expect("valid"),
+    );
+    let nested = child.call("c3", task.clone()).await;
+    assert!(
+        matches!(
+            nested,
+            CodeToolOutcome::Refused(_) | CodeToolOutcome::Failed(_)
+        ),
+        "{nested:?}"
+    );
+    // A parent whose model isn't set up yet says so.
+    let unset = parent.call("c4", task).await;
+    assert!(
+        matches!(&unset, CodeToolOutcome::Failed(message) if message.contains("No AI model")),
+        "{unset:?}"
     );
 }

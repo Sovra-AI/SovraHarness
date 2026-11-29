@@ -87,6 +87,9 @@ pub enum CodeToolRequest {
     Question {
         questions: Vec<super::question::QuestionPrompt>,
     },
+    /// Hands a task to a helper agent and waits for its report (`OpenCode`'s
+    /// `subagent`).
+    Subagent(super::subagent::SubagentRequest),
 }
 
 impl CodeToolRequest {
@@ -132,6 +135,12 @@ impl CodeToolRequest {
                 tool: tool.clone(),
                 read_only: false,
             }),
+            // The child's own calls are checked against its agent's rules.
+            Self::Subagent(task) => Some(ToolAction::Tool {
+                action: "subagent".to_owned(),
+                resource: task.agent.id().to_owned(),
+                read_only: true,
+            }),
         }
     }
 
@@ -173,6 +182,7 @@ impl CodeToolRequest {
             Self::Connected {
                 service_name, tool, ..
             } => format!("Use {service_name}: {tool}"),
+            Self::Subagent(task) => format!("{}: {}", task.agent.name(), task.description),
         }
     }
 }
@@ -262,6 +272,11 @@ impl CodeToolOutcome {
 pub trait ProjectAccess: Send + Sync + fmt::Debug {
     /// The project folder as an absolute path.
     fn root(&self) -> &str;
+    /// Whether the helper may hand tasks to subagents. Subagents themselves can't,
+    /// which keeps delegation one level deep.
+    fn offers_subagents(&self) -> bool {
+        false
+    }
     /// Checks the request, asks the developer when needed, runs it and reports.
     /// Dropping the future abandons the approval wait or stops the command.
     async fn call(&self, call_id: &str, request: CodeToolRequest) -> CodeToolOutcome;

@@ -390,3 +390,30 @@ fn question_arguments_parse_like_opencode() {
     );
     assert!(parse(Kind::Question, &json!({})).is_err());
 }
+
+#[test]
+fn subagent_arguments_parse_and_only_the_top_helper_gets_the_tool() {
+    let task = parse(
+        Kind::Subagent,
+        &json!({ "agent": "explore", "description": "Find the router", "prompt": "Find where routes are defined." }),
+    )
+    .expect("task");
+    assert!(
+        matches!(task, CodeToolRequest::Subagent(request) if request.agent == sovra_core::code::CodeAgent::Explore)
+    );
+    assert!(
+        parse(
+            Kind::Subagent,
+            &json!({ "agent": "build", "description": "x", "prompt": "y" })
+        )
+        .is_err()
+    );
+
+    // FakeAccess keeps the default: no subagents, so the tool isn't offered.
+    let access: Arc<dyn ProjectAccess> = Arc::new(FakeAccess::default());
+    assert!(
+        !super::tools(&access)
+            .iter()
+            .any(|tool| tool.name() == "subagent")
+    );
+}

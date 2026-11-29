@@ -356,3 +356,20 @@ fn background_commands_say_so_in_their_summary() {
         Some(ToolAction::Command { .. })
     ));
 }
+
+#[test]
+fn subagent_tasks_are_checked_by_agent() {
+    let task = CodeToolRequest::Subagent(
+        crate::code::subagent::SubagentRequest::new("explore", "Find the router", "Find routes.")
+            .expect("valid"),
+    );
+    assert_eq!(
+        task.action(ROOT),
+        Some(ToolAction::Tool {
+            action: "subagent".to_owned(),
+            resource: "explore".to_owned(),
+            read_only: true,
+        })
+    );
+    assert_eq!(task.summary(), "Explore: Find the router");
+}
