@@ -10,6 +10,23 @@ what the helper can draw on and how to steer it.
 
 Developer words (diff, commit, subagent) are used on the Code tab only.
 
+## Four steps
+
+1. **Connect.** On the Code page choose **Open a folder on this computer**, or **Connect a
+   board or another computer**: pick it from the list, type its address the way you would
+   after `ssh` (for example `pi@raspberrypi.local`), and press **Create project and
+   connect**. Sovra uses your SSH keys and never asks the board for a password.
+2. **Work.** Say what you want in the box at the bottom. The helper reads your files, makes
+   the changes, runs the checks and shows every change; **Undo changes** puts them back.
+3. **Draw and code.** Ask for a wiring drawing or a schematic and for the code that goes
+   with it.
+4. **Deploy.** Press **Deploy** at the top right. Where the project runs shows next to its
+   name; click it to change the board or address.
+
+Everything else (permission mode, model, instructions, the project's name, git) sits
+behind **More** at the top right. **Projects** on the left lists your recent and archived
+projects.
+
 ## Give the helper skills
 
 A skill is a set of instructions for one kind of task, kept as a Markdown file. The

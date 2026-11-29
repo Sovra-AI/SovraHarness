@@ -189,6 +189,8 @@ pub enum CodeCommand {
     /// opened as a session with the board already chosen.
     NewBoardProject {
         model: String,
+        /// The board's address when the person typed one; otherwise the model's usual.
+        address: Option<String>,
     },
     /// Re-reads the git status of the session's folder.
     GitRefresh {

@@ -546,6 +546,7 @@ async fn one_click_board_projects_open_with_the_board_chosen() {
         &client,
         CodeCommand::NewBoardProject {
             model: "raspberry-pi".into(),
+            address: None,
         },
     );
     let CodeEvent::Opened(first) = next(&client).await else {
@@ -567,6 +568,7 @@ async fn one_click_board_projects_open_with_the_board_chosen() {
         &client,
         CodeCommand::NewBoardProject {
             model: "raspberry-pi".into(),
+            address: None,
         },
     );
     let CodeEvent::Opened(second) = next(&client).await else {

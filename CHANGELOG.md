@@ -111,6 +111,14 @@ package version.
   also take **Not now, do this instead** with a sentence the helper continues from
   rather than retrying. Plan mode still refuses edits whatever the rules say.
 
+- **Code: a simpler page.** The start screen asks one thing: open a folder on this
+  computer, or connect a board or another computer (pick it, type its address as you
+  would after `ssh`, press **Create project and connect**). With a project open there is
+  one bar: your project, where it runs, **Open folder**, **More** and **Deploy**. Permission
+  mode, model, instructions, the project's name and git now live behind **More**; the
+  connect panel changes where a project runs; **Deploy** is one button at the top. The
+  board buttons, the big header and the copy-draft clutter are gone.
+
 - **Code: commands can run in the background.** The helper can start a command in the
   background (a dev server, a long build) and keep working; the row keeps showing the
   output, and when the command ends its result is given to the helper at the start of

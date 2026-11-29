@@ -352,7 +352,9 @@ impl Actor {
                 .await;
             }
             CodeCommand::Open { folder } => self.open(folder, None).await?,
-            CodeCommand::NewBoardProject { model } => self.new_board_project(&model).await?,
+            CodeCommand::NewBoardProject { model, address } => {
+                self.new_board_project(&model, address).await?;
+            }
             CodeCommand::Resume { session_id } => self.resume(&session_id).await?,
             CodeCommand::Rename { session_id, title } => {
                 let title = normalize_session_title(&title)
@@ -1099,7 +1101,11 @@ impl Actor {
         Ok(())
     }
 
-    async fn new_board_project(&mut self, model: &str) -> Result<(), String> {
+    async fn new_board_project(
+        &mut self,
+        model: &str,
+        address: Option<String>,
+    ) -> Result<(), String> {
         let board = sovra_core::code::device_model(model).ok_or("Choose a board from the list.")?;
         let parent = self
             .config
@@ -1134,14 +1140,20 @@ impl Actor {
             .to_str()
             .ok_or("The project folder name must be valid UTF-8.")?
             .to_owned();
+        let typed = address
+            .map(|a| a.trim().to_owned())
+            .filter(|a| !a.is_empty());
         let device = sovra_core::code::DeviceTarget {
             model: board.id.to_owned(),
-            address: if board.kind == sovra_core::code::DeviceKind::Linux {
-                board.address_hint.to_owned()
-            } else {
-                String::new()
-            },
+            address: typed.unwrap_or_else(|| {
+                if board.kind == sovra_core::code::DeviceKind::Linux {
+                    board.address_hint.to_owned()
+                } else {
+                    String::new()
+                }
+            }),
         };
+        device.validate()?;
         self.open(folder, Some(device)).await
     }
 

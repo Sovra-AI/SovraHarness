@@ -24,6 +24,14 @@ pub(super) fn take(commands: &async_channel::Receiver<Command>) -> CodeCommand {
         .expect("Code command")
 }
 
+/// Opens the More strip (permissions, model, name, git) when it isn't open yet.
+pub(super) fn open_more(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+    if window.try_find("code-more-panel").is_none() {
+        window.click("code-more", cx);
+        window.render_frame(cx);
+    }
+}
+
 pub(super) fn deliver(
     events: &async_channel::Sender<Event>,
     event: CodeEvent,
@@ -76,14 +84,27 @@ pub(super) fn reveal(
             {
                 return;
             }
+            // Scroll by exactly what is missing: fixed steps never settle when the
+            // control is almost as tall as the pane (large text in a short window).
             if target.top() < bounds.top() {
-                window.scroll(pane, ScrollDelta::Pixels(point(px(0.), px(32.))), cx);
+                let up = (bounds.top() - target.top()).max(px(1.));
+                window.scroll(pane, ScrollDelta::Pixels(point(px(0.), up)), cx);
                 continue;
             }
+            let down = (target.bottom() - bounds.bottom()).max(px(1.));
+            window.scroll(pane, ScrollDelta::Pixels(point(px(0.), -down)), cx);
+            continue;
         }
         window.scroll(pane, ScrollDelta::Pixels(point(px(0.), px(-32.))), cx);
     }
-    panic!("{id} could not be reached in {pane}");
+    let seen = window
+        .try_find(id.to_owned())
+        .map(|element| (element.bounds(), element.visible()));
+    panic!(
+        "{id} could not be reached in {pane}: target={seen:?} pane={:?} window={:?}",
+        window.find(pane).bounds(),
+        window.viewport_size()
+    );
 }
 
 #[gpui_kit::test]
@@ -144,12 +165,15 @@ fn code_folder_picker_rename_and_sessions_work_at_every_size(cx: &mut TestAppCon
             let mut saved = session("one");
             deliver(&events, CodeEvent::Opened(saved.clone()), cx);
             cx.update_window(window.into(), |_, window, cx| {
-                reveal(window, "code-workspace-scroll", "code-project-path", cx);
+                window.render_frame(cx);
                 window.click("code-project-path", cx);
                 assert_eq!(
                     cx.read_from_clipboard().unwrap().text().unwrap(),
                     saved.folder
                 );
+                // Everything a beginner never needs sits behind More.
+                assert!(window.try_find("code-rename").is_none());
+                open_more(window, cx);
                 reveal(window, "code-workspace-scroll", "code-rename", cx);
                 window.click("code-rename", cx);
                 reveal(window, "code-workspace-scroll", "code-session-name", cx);
@@ -194,6 +218,7 @@ fn code_folder_picker_rename_and_sessions_work_at_every_size(cx: &mut TestAppCon
                 cx,
             );
             cx.update_window(window.into(), |_, window, cx| {
+                open_more(window, cx);
                 reveal(window, "code-workspace-scroll", "code-archive", cx);
                 window.click("code-archive", cx);
             })
@@ -230,6 +255,7 @@ fn code_folder_picker_rename_and_sessions_work_at_every_size(cx: &mut TestAppCon
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
                 assert!(window.try_find("code-session-list").is_none());
+                open_more(window, cx);
                 reveal(window, "code-workspace-scroll", "code-model", cx);
                 reveal(window, "code-workspace-scroll", "code-mode", cx);
                 reveal(window, "code-composer", "code-copy-draft", cx);
@@ -636,5 +662,94 @@ fn the_helpers_question_card_answers_and_skips_at_every_size(cx: &mut TestAppCon
                 reply: QuestionReply::Dismissed { note: None },
             }
         );
+    }
+}
+
+#[gpui_kit::test]
+fn connect_and_deploy_are_one_step_each_at_every_size(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let (client, commands, events) = Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+                Theme::change(mode, None, cx);
+            });
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let shell = cx.new(|cx| {
+                    let mut shell = Shell::new(0, window, cx);
+                    shell.select_tab(NavTab::Code, cx);
+                    shell
+                });
+                Root::new(shell, window, cx)
+            });
+            assert_eq!(take(&commands), CodeCommand::Load);
+            deliver(
+                &events,
+                CodeEvent::Loaded {
+                    sessions: Vec::new(),
+                    sandboxed: false,
+                },
+                cx,
+            );
+            // The start screen offers two choices and nothing else to configure.
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                reveal(window, "code-workspace-scroll", "code-start-project", cx);
+                assert!(window.find("code-start-project").visible());
+                reveal(window, "code-workspace-scroll", "code-start-connect", cx);
+                assert!(window.try_find("code-connect-panel").is_none());
+                window.click("code-start-connect", cx);
+                window.render_frame(cx);
+                reveal(window, "code-workspace-scroll", "code-device-address", cx);
+                window.click("code-device-address", cx);
+                window.input("pi@test.local", cx);
+                reveal(window, "code-workspace-scroll", "code-start-create", cx);
+                window.click("code-start-create", cx);
+                window.render_frame(cx);
+                // No board picked yet: a plain sentence says what to do, nothing is sent.
+                assert!(window.find("code-error").visible());
+            })
+            .unwrap();
+            assert!(commands.try_recv().is_err());
+            // A project on this computer: the top bar offers to connect a board.
+            let plain = session("plain");
+            deliver(&events, CodeEvent::Opened(plain.clone()), cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.find("code-connect").visible());
+                assert!(window.try_find("code-deploy").is_none());
+                assert!(
+                    window.try_find("code-rename").is_none(),
+                    "settings stay behind More"
+                );
+                window.click("code-connect", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("code-connect-panel").is_some());
+                reveal(window, "code-workspace-scroll", "code-device-address", cx);
+            })
+            .unwrap();
+            // A project with a board: one Deploy button, which sends the deploy request.
+            let mut board = session("board");
+            board.device = Some(sovra_core::code::DeviceTarget {
+                model: "raspberry-pi".into(),
+                address: "pi@raspberrypi.local".into(),
+            });
+            deliver(&events, CodeEvent::Opened(board.clone()), cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.find("code-deploy").visible());
+                assert!(window.try_find("code-connect").is_none());
+                window.click("code-deploy", cx);
+            })
+            .unwrap();
+            settle(cx);
+            assert_eq!(
+                take(&commands),
+                CodeCommand::Deploy {
+                    session_id: "board".into()
+                }
+            );
+        }
     }
 }

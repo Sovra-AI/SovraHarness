@@ -1,0 +1,60 @@
+# Code tab: the simple flow
+
+> **For agentic workers:** this reshapes Phase 2 of the
+> [OpenCode conversion plan](2026-11-29-opencode-conversion-plan.md). The engine work
+> (Phase 1) stays as it is; this plan decides what a person sees. Steps use `- [ ]`.
+
+**Goal (user, 2026-11-30):** "The UI/UX is far too complex. It should just be: add your
+SSH or whatever the correct way to connect; it then takes you to a Cursor-style coding
+interface where you can code; you can make it draw schematics and then write the code;
+then a single button to deploy. Super simple. The multiple save-work steps are not
+wanted. Really focus on simplicity."
+
+## The four steps a beginner sees
+
+1. **Connect.** One screen with two big choices: **Open a folder on this computer**, or
+   **Connect to another computer or board** (address such as `pi@raspberrypi.local`,
+   user and key handled the way SSH expects, board picked from a short list or detected).
+   Choosing one creates the project and opens the workspace. Recent projects are a short
+   list under the two choices. Nothing else.
+2. **Work.** A Cursor-style workspace: files on the left, the editor in the middle with the
+   helper's changes shown inline and accepted or rejected per hunk, the helper's chat on
+   the right, output at the bottom. One top bar: project name, where it runs ("This
+   computer" or the address), a quiet `⋯` menu (permission mode, model, instructions,
+   git, sessions) and **Deploy**.
+3. **Draw and code.** Asking for a schematic draws it in the workspace (wiring/GPIO
+   drawings from the pin maps; Mermaid/SVG the helper writes render in a Drawing tab).
+   Asking for code edits files with inline diffs.
+4. **Deploy.** One primary button. It runs the deploy request for the connected target
+   and shows the result in the output pane. On this computer it runs the project.
+
+## What goes
+
+- The project header block (title, rename, archive, path, mode picker, model picker,
+  instructions disclosure, copy draft, draft status): all behind the `⋯` menu or gone.
+- The sessions rail as a default pane: it becomes "Projects" in the menu.
+- Artifact/save steps on this tab. Code lives in files; the editor shows them.
+- Board buttons on the welcome screen: the connect choice covers them.
+
+## Slices (each lands green on `feat/code-git`)
+
+- [x] **S1 Connect + top bar.** (landed; the Projects rail keeps "New") New start screen with the two choices and recent
+  projects; the connect form (address, board) creates a project folder and the target.
+  The top bar replaces the header; the `⋯` menu holds mode, model, instructions, git and
+  sessions; **Deploy** sits at the right. Transcript and composer keep working.
+  Tests at 640×420, 2560×1440 and 200 %; control ids kept where a control moved.
+- [ ] **S2 Files and editor.** File tree (git status colours) and read-only file tabs
+  on `component::input` with syntax colours; ⌘P to open a file; ⌘B toggles the tree.
+- [ ] **S3 Inline diffs.** The helper's edits appear in the open file with per-hunk
+  Accept / Reject (Manual mode) and a "Changes" list; Undo stays one click.
+- [ ] **S4 Output pane and Deploy results.** Bottom pane with command output, deploy
+  progress and the finished notice; ⌘J toggles it.
+- [ ] **S5 Drawings.** A Drawing tab for GPIO/wiring pin maps and Mermaid/SVG the helper
+  produces, rendered in the workspace.
+- [ ] **S6 Live check** through Development MCP: connect, ask, draw, code, deploy.
+
+## Rules that still hold
+
+Developer words only on this tab; plain sentences on every card; the responsive yield
+order from `docs/styling.md`; every new control gets an id, a label and `.test_support()`;
+`cargo xtask ci` before any slice is called done.

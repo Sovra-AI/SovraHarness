@@ -84,6 +84,8 @@ fn git_strip_commits_and_starts_worktrees_at_every_size(cx: &mut TestAppContext)
             );
             let pane = "code-workspace-scroll";
             cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                super::code_workspace::open_more(window, cx);
                 reveal(window, pane, "code-git-branch", cx);
                 assert!(
                     window.try_find("code-git-remove").is_none(),
@@ -190,6 +192,8 @@ fn removing_a_worktree_asks_first(cx: &mut TestAppContext) {
     );
     let pane = "code-workspace-scroll";
     cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        super::code_workspace::open_more(window, cx);
         reveal(window, pane, "code-git-remove", cx);
         window.click("code-git-remove", cx);
         reveal(window, pane, "code-git-remove-cancel", cx);

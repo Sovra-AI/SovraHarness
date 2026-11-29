@@ -104,6 +104,26 @@ struct OpenPanels {
     sessions: bool,
     instructions: bool,
     rename: bool,
+    /// The strip above the conversation, if one is open.
+    strip: Strip,
+}
+
+/// What the top bar's buttons can open above the conversation.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Strip {
+    #[default]
+    None,
+    /// Permissions, model, instructions, name and git: behind one button.
+    More,
+    /// Where the project runs: a board or computer over SSH, or this computer.
+    Connect,
+}
+
+impl Strip {
+    /// Opens `strip`, or closes it when it is already open.
+    fn toggle(self, strip: Self) -> Self {
+        if self == strip { Self::None } else { strip }
+    }
 }
 
 struct ControlRefresh {
@@ -378,6 +398,7 @@ impl CodeView {
         self.send(
             CodeCommand::NewBoardProject {
                 model: model.to_owned(),
+                address: None,
             },
             cx,
         );
@@ -603,6 +624,8 @@ impl CodeView {
             self.selected = selected;
             self.refresh.selection = true;
             self.panels.rename = false;
+            // A fresh session starts with the conversation, not a strip.
+            self.panels.strip = Strip::None;
         }
         if !self.refresh.selection {
             return;
@@ -795,7 +818,22 @@ impl CodeView {
                             .flex_1()
                             .min_w_0()
                             .sovra_text(TextRole::SectionTitle, cx)
-                            .child("Sessions"),
+                            .child("Projects"),
+                    )
+                    .child(
+                        design::button("code-new", "New", cx)
+                            .ghost()
+                            .icon(IconName::Plus)
+                            .accessibility_label("Start something new")
+                            .tooltip("Open another folder or connect a board")
+                            .selected(self.page == Page::Start)
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.page = match view.page {
+                                    Page::Session => Page::Start,
+                                    Page::Start => Page::Session,
+                                };
+                                cx.notify();
+                            })),
                     )
                     .child(
                         design::button("code-close-sessions", "Close", cx)
@@ -957,14 +995,18 @@ impl CodeView {
             self.follow = (entries, tail);
             self.scroll.scroll_to_bottom();
         }
-        let column = v_flex()
+        let mut column = v_flex()
             .w_full()
             .max_w(t.chat.column_width)
             .min_w_0()
             .gap(t.space.large)
-            .p(t.space.large)
-            .child(self.project_header(&session, snapshot, cx))
-            .child(self.transcript(&session.id, session.mode, transcript.as_ref(), cx));
+            .p(t.space.large);
+        match self.panels.strip {
+            Strip::Connect => column = column.child(self.connect_panel(Some(&session), cx)),
+            Strip::More => column = column.child(self.more_strip(&session, snapshot, cx)),
+            Strip::None => {}
+        }
+        column = column.child(self.transcript(&session.id, session.mode, transcript.as_ref(), cx));
         v_flex()
             .size_full()
             .min_w_0()
@@ -984,7 +1026,120 @@ impl CodeView {
             .into_any_element()
     }
 
-    fn project_header(
+    /// Where the project runs. With a session it changes that session's target; on
+    /// the start screen it creates a project for the board.
+    fn connect_panel(
+        &mut self,
+        session: Option<&CodeSessionSummary>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let board = session.and_then(|s| s.device.as_ref());
+        let mut panel = v_flex()
+            .id("code-connect-panel")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .p(t.space.small)
+            .sovra_surface(Surface::Subtle, cx)
+            .child(
+                div()
+                    .sovra_text(TextRole::SectionTitle, cx)
+                    .child(if session.is_some() {
+                        "Where this project runs"
+                    } else {
+                        "Connect to another computer or board"
+                    }),
+            )
+            .child(
+                div()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child("Pick the board or computer, then its address as you would type it after `ssh` (for example pi@raspberrypi.local). Sovra uses your SSH keys; it never asks the board for a password. USB boards need no address."),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex_basis(t.diff.picker_width)
+                            .min_w_0()
+                            .h(t.layout.control_height)
+                            .child(
+                                Select::new(&self.device)
+                                    .cursor_pointer()
+                                    .id("code-device")
+                                    .accessibility_label("Board or computer")
+                                    .disabled(self.pending.is_some())
+                                    .size_full(),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex_basis(t.diff.picker_width)
+                            .min_w_0()
+                            .child(
+                                Input::new(&self.address)
+                                    .id("code-device-address")
+                                    .aria_label("Address, such as pi@raspberrypi.local")
+                                    .w_full(),
+                            ),
+                    ),
+            );
+        if session.is_none() {
+            panel = panel.child(
+                h_flex().flex_wrap().gap(t.space.small).child(
+                    design::primary_button("code-start-create", "Create project and connect", cx)
+                        .icon(IconName::Cpu)
+                        .disabled(self.pending.is_some())
+                        .on_click(cx.listener(|view, _, _, cx| view.create_board_project(cx))),
+                ),
+            );
+        } else if board.is_none() {
+            panel = panel.child(
+                div()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child("This project runs on this computer. Choose a board above to deploy it somewhere else."),
+            );
+        }
+        panel.into_any_element()
+    }
+
+    /// Creates a project for the board chosen on the start screen, with its address.
+    fn create_board_project(&mut self, cx: &mut Context<Self>) {
+        let model = self
+            .device
+            .read(cx)
+            .selected_value()
+            .cloned()
+            .filter(|value| value != "none");
+        let Some(model) = model else {
+            self.notice = Some("Choose a board or computer from the list first.".into());
+            cx.notify();
+            return;
+        };
+        let address = self.address.read(cx).value().trim().to_owned();
+        self.send(
+            CodeCommand::NewBoardProject {
+                model,
+                address: (!address.is_empty()).then_some(address),
+            },
+            cx,
+        );
+    }
+
+    /// Everything a beginner never needs to see: permissions, model, instructions,
+    /// the session's name and git. One button opens it.
+    fn more_strip(
         &mut self,
         session: &CodeSessionSummary,
         snapshot: &Snapshot,
@@ -993,71 +1148,69 @@ impl CodeView {
         let t = design::tokens(cx);
         let id = session.id.clone();
         let path = session.folder.clone();
-        let mut header = v_flex().w_full().min_w_0().gap(t.space.small).child(
-            h_flex()
-                .min_w_0()
-                .flex_wrap()
-                .items_center()
-                .gap(t.space.small)
-                .child(
-                    div()
-                        .id("code-session-title")
-                        .test_support()
-                        // A zero basis lets the buttons squeeze a long title to a
-                        // sliver; a real basis wraps them onto their own line instead.
-                        .flex_1()
-                        .flex_basis(t.layout.card_min_width)
-                        .min_w_0()
-                        .whitespace_normal()
-                        .sovra_text(TextRole::SectionTitle, cx)
-                        .child(session.title.clone()),
-                )
-                .child(
-                    design::button("code-rename", "Rename", cx)
-                        .ghost()
-                        .disabled(self.pending.is_some())
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            if let Some(session) = view.active(cx) {
-                                view.title.update(cx, |input, cx| {
-                                    input.set_value(session.title, window, cx);
-                                });
-                                view.panels.rename = true;
-                                cx.notify();
-                            }
-                        })),
-                )
-                .child(
-                    design::button("code-archive", "Archive", cx)
-                        .ghost()
-                        .disabled(self.pending.is_some())
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.send(
-                                CodeCommand::Archive {
-                                    session_id: id.clone(),
-                                },
-                                cx,
-                            );
-                        })),
-                ),
-        );
+        let mut header = v_flex()
+            .id("code-more-panel")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .p(t.space.small)
+            .sovra_surface(Surface::Subtle, cx)
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(t.space.small)
+                    .child(
+                        div()
+                            .id("code-session-title")
+                            .test_support()
+                            // A zero basis lets the buttons squeeze a long title to a
+                            // sliver; a real basis wraps them onto their own line instead.
+                            .flex_1()
+                            .flex_basis(t.layout.card_min_width)
+                            .min_w_0()
+                            .whitespace_normal()
+                            .sovra_text(TextRole::SectionTitle, cx)
+                            .child(session.title.clone()),
+                    )
+                    .child(
+                        design::button("code-rename", "Rename", cx)
+                            .ghost()
+                            .disabled(self.pending.is_some())
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                if let Some(session) = view.active(cx) {
+                                    view.title.update(cx, |input, cx| {
+                                        input.set_value(session.title, window, cx);
+                                    });
+                                    view.panels.rename = true;
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                    .child(
+                        design::button("code-archive", "Archive", cx)
+                            .ghost()
+                            .disabled(self.pending.is_some())
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.send(
+                                    CodeCommand::Archive {
+                                        session_id: id.clone(),
+                                    },
+                                    cx,
+                                );
+                            })),
+                    ),
+            );
         header = header.child(
-            design::button("code-project-path", "", cx)
-                .ghost()
+            div()
                 .w_full()
-                .icon(IconName::FolderOpen)
-                .accessibility_label("Copy project folder path")
-                .tooltip(path.clone())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .sovra_text(TextRole::Caption, cx)
-                        .child(path.clone()),
-                )
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
-                }),
+                .min_w_0()
+                .truncate()
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(t.text_secondary)
+                .child(path),
         );
         self.git.update(cx, |panel, _| panel.show(&session.id));
         header = header.child(self.git.clone());
@@ -1130,42 +1283,6 @@ impl CodeView {
                         ),
                 ),
         );
-        // The board: pick it once, then Deploy sends the project there.
-        let mut board = h_flex()
-            .w_full()
-            .min_w_0()
-            .flex_wrap()
-            .gap(t.space.small)
-            .child(
-                div()
-                    .flex_1()
-                    .flex_basis(t.diff.picker_width)
-                    .min_w_0()
-                    .h(t.layout.control_height)
-                    .child(
-                        Select::new(&self.device)
-                            .cursor_pointer()
-                            .id("code-device")
-                            .accessibility_label("Board to deploy to")
-                            .disabled(self.pending.is_some())
-                            .size_full(),
-                    ),
-            );
-        if session.device.is_some() {
-            board = board.child(
-                div()
-                    .flex_1()
-                    .flex_basis(t.diff.picker_width)
-                    .min_w_0()
-                    .child(
-                        Input::new(&self.address)
-                            .id("code-device-address")
-                            .aria_label("Board address")
-                            .w_full(),
-                    ),
-            );
-        }
-        header = header.child(board);
         let mut notes = h_flex()
             .w_full()
             .min_w_0()
@@ -1319,22 +1436,6 @@ impl CodeView {
                     })),
             );
         }
-        if let Some(device) = session.device.as_ref().filter(|_| !running) {
-            let id = session.id.clone();
-            actions = actions.child(
-                design::button("code-deploy", format!("Deploy to {}", device.name()), cx)
-                    .icon(IconName::Rocket)
-                    .tooltip("Copy this project to the board, start it and show what it does. Each command asks first in Manual mode.")
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.dispatch(
-                            CodeCommand::Deploy {
-                                session_id: id.clone(),
-                            },
-                            cx,
-                        );
-                    })),
-            );
-        }
         let id = session.id.clone();
         actions = if running {
             actions.child(
@@ -1408,8 +1509,8 @@ impl CodeView {
             .p(t.space.large)
             .py(t.space.section)
             .child(Icon::new(IconName::Code).size(t.layout.logo_medium))
-            .child(div().sovra_text(TextRole::Display, cx).child("Code with Sovra"))
-            .child(div().whitespace_normal().text_center().sovra_text(TextRole::Body, cx).text_color(t.text_secondary).child("Pick a project folder and say what you want. The helper reads your code, makes the changes, runs your tests and shows you every change."))
+            .child(div().sovra_text(TextRole::Display, cx).child("What do you want to build?"))
+            .child(div().whitespace_normal().text_center().sovra_text(TextRole::Body, cx).text_color(t.text_secondary).child("Open a folder, or connect a board or another computer. Then say what you want: Sovra draws, writes the code and deploys it with one button."))
             .children(self.carried.as_ref().map(|prompt| {
                 div()
                     .id("code-carried")
@@ -1420,38 +1521,38 @@ impl CodeView {
                     .text_center()
                     .sovra_text(TextRole::Caption, cx)
                     .child(format!(
-                        "Open a project folder to continue: “{}”",
+                        "Open a project to continue: “{}”",
                         prompt.chars().take(200).collect::<String>()
                     ))
             }))
-            .child(design::primary_button("code-start-project", "Open project", cx).icon(IconName::FolderOpen).disabled(self.pending.is_some() || self.picking).on_click(cx.listener(Self::open_clicked)));
-        let mut boards = h_flex()
-            .w_full()
-            .min_w_0()
-            .flex_wrap()
-            .justify_center()
-            .gap(t.space.small);
-        for (index, board) in sovra_core::code::DEVICE_MODELS.iter().enumerate() {
-            boards = boards.child(
-                design::button(format!("code-board-{index}"), board.name, cx)
-                    .outline()
-                    .icon(IconName::Cpu)
-                    .accessibility_label(format!("Start a {} project", board.name))
-                    .disabled(self.pending.is_some())
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.send(
-                            CodeCommand::NewBoardProject {
-                                model: board.id.to_owned(),
-                            },
-                            cx,
-                        );
-                    })),
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .justify_center()
+                    .gap(t.space.small)
+                    .child(
+                        design::primary_button("code-start-project", "Open a folder on this computer", cx)
+                            .icon(IconName::FolderOpen)
+                            .disabled(self.pending.is_some() || self.picking)
+                            .on_click(cx.listener(Self::open_clicked)),
+                    )
+                    .child(
+                        design::button("code-start-connect", "Connect a board or another computer", cx)
+                            .outline()
+                            .icon(IconName::Cpu)
+                            .selected(self.panels.strip == Strip::Connect)
+                            .disabled(self.pending.is_some())
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.panels.strip = view.panels.strip.toggle(Strip::Connect);
+                                cx.notify();
+                            })),
+                    ),
             );
+        if self.panels.strip == Strip::Connect {
+            body = body.child(self.connect_panel(None, cx));
         }
-        body = body
-            .child(div().sovra_text(TextRole::SectionTitle, cx).child("Or pick your board"))
-            .child(div().whitespace_normal().text_center().sovra_text(TextRole::Caption, cx).text_color(t.text_secondary).child("One click makes a project for it. Say what you want it to do, then press Deploy to run it on the board."))
-            .child(boards);
         let recent: Vec<_> = snapshot
             .rows
             .iter()
@@ -1480,6 +1581,173 @@ impl CodeView {
             .overflow_y_scroll()
             .child(h_flex().w_full().min_w_0().justify_center().child(body))
             .into_any_element()
+    }
+
+    /// One row: projects, where this one runs, then Open folder, More and Deploy.
+    fn top_bar(
+        &mut self,
+        snapshot: &Snapshot,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let session = snapshot
+            .active
+            .clone()
+            .filter(|_| self.page == Page::Session);
+        let running = session.as_ref().is_some_and(|session| {
+            self.shell.upgrade().is_some_and(|shell| {
+                shell
+                    .read(cx)
+                    .state
+                    .code
+                    .transcripts
+                    .get(&session.id)
+                    .is_some_and(|transcript| transcript.running)
+            })
+        });
+        // In a narrow pane the chips are icons only, so the bar stays one row and the
+        // conversation keeps its height; the Projects rail still shows the names.
+        let chip_width = t.layout.detail_width;
+        let mut bar = h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .flex_shrink_0()
+            .items_center()
+            .gap(t.space.small)
+            .p(t.space.small)
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                design::button(
+                    "code-toggle-sessions",
+                    if compact { "" } else { "Projects" },
+                    cx,
+                )
+                .ghost()
+                .icon(IconName::PanelLeftOpen)
+                .accessibility_label("Projects")
+                .tooltip("Your projects")
+                .selected(self.panels.sessions)
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.panels.sessions = !view.panels.sessions;
+                    cx.notify();
+                })),
+            );
+        if let Some(session) = &session {
+            let path = session.folder.clone();
+            bar = bar.child(
+                design::button("code-project-path", "", cx)
+                    .ghost()
+                    .icon(IconName::FolderOpen)
+                    .accessibility_label("Copy project folder path")
+                    .tooltip(path.clone())
+                    .children((!compact).then(|| {
+                        div()
+                            .min_w_0()
+                            .max_w(chip_width)
+                            .truncate()
+                            .sovra_text(TextRole::Body, cx)
+                            .child(session.title.clone())
+                    }))
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
+                    }),
+            );
+            let target = session.device.as_ref().map_or_else(
+                || "This computer".to_owned(),
+                |device| {
+                    if device.address.trim().is_empty() {
+                        device.name().to_owned()
+                    } else {
+                        format!("{} · {}", device.name(), device.address.trim())
+                    }
+                },
+            );
+            bar = bar.child(
+                design::button("code-target", "", cx)
+                    .ghost()
+                    .icon(IconName::Cpu)
+                    .accessibility_label(format!("Runs on {target}. Change where it runs"))
+                    .tooltip(format!("Runs on {target}. Click to change where it runs."))
+                    .selected(self.panels.strip == Strip::Connect)
+                    .children((!compact).then(|| {
+                        div()
+                            .min_w_0()
+                            .max_w(chip_width)
+                            .truncate()
+                            .sovra_text(TextRole::Caption, cx)
+                            .child(target.clone())
+                    }))
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.panels.strip = view.panels.strip.toggle(Strip::Connect);
+                        cx.notify();
+                    })),
+            );
+        }
+        bar = bar.child(div().flex_1().min_w_0()).child(
+            design::button(
+                "code-open-project",
+                if compact { "" } else { "Open folder" },
+                cx,
+            )
+            .ghost()
+            .icon(IconName::FolderOpen)
+            .accessibility_label("Open a folder on this computer")
+            .tooltip("Open a folder on this computer")
+            .disabled(self.pending.is_some() || self.picking)
+            .on_click(cx.listener(Self::open_clicked)),
+        );
+        if let Some(session) = &session {
+            bar = bar.child(
+                design::button("code-more", if compact { "" } else { "More" }, cx)
+                    .ghost()
+                    .icon(IconName::Settings)
+                    .accessibility_label("More: permissions, model, instructions, name and git")
+                    .tooltip("Permissions, model, instructions, name and git")
+                    .selected(self.panels.strip == Strip::More)
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.panels.strip = view.panels.strip.toggle(Strip::More);
+                        cx.notify();
+                    })),
+            );
+            let id = session.id.clone();
+            if let Some(device) = session.device.as_ref() {
+                bar = bar.child(
+                    design::primary_button("code-deploy", "Deploy", cx)
+                        .icon(IconName::Rocket)
+                        .accessibility_label(format!("Deploy to {}", device.name()))
+                        .tooltip("Copy this project to the board, start it and show what it does. Each command asks first in Manual mode.")
+                        .disabled(running || self.pending.is_some())
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.dispatch(
+                                CodeCommand::Deploy {
+                                    session_id: id.clone(),
+                                },
+                                cx,
+                            );
+                        })),
+                );
+            } else {
+                bar = bar.child(
+                    design::button(
+                        "code-connect",
+                        if compact { "" } else { "Connect a board" },
+                        cx,
+                    )
+                    .icon(IconName::Cpu)
+                    .accessibility_label("Connect a board or another computer")
+                    .tooltip("Run and deploy this project on a board or another computer")
+                    .selected(self.panels.strip == Strip::Connect)
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.panels.strip = view.panels.strip.toggle(Strip::Connect);
+                        cx.notify();
+                    })),
+                );
+            }
+        }
+        bar.into_any_element()
     }
 
     fn open_clicked(
@@ -1519,66 +1787,13 @@ impl Render for CodeView {
             .on_action(cx.listener(|view, _: &ClosePanel, _, cx| {
                 view.panels.sessions = false;
                 view.panels.rename = false;
+                view.panels.strip = Strip::None;
                 cx.notify();
             }))
             .child(design::width_probe(cx, |view: &mut Self| {
                 &mut view.width_class
             }))
-            .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .flex_wrap()
-                    .flex_shrink_0()
-                    .gap(t.space.small)
-                    .p(t.space.small)
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        design::button(
-                            "code-toggle-sessions",
-                            if compact { "" } else { "Sessions" },
-                            cx,
-                        )
-                        .ghost()
-                        .icon(IconName::PanelLeftOpen)
-                        .accessibility_label("Sessions")
-                        .tooltip("Sessions")
-                        .selected(self.panels.sessions)
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.panels.sessions = !view.panels.sessions;
-                            cx.notify();
-                        })),
-                    )
-                    .child(div().flex_1().min_w_0())
-                    .children(snapshot.active.is_some().then(|| {
-                        design::button("code-new", if compact { "" } else { "New" }, cx)
-                            .ghost()
-                            .icon(IconName::Plus)
-                            .accessibility_label("Start something new")
-                            .tooltip("Open another folder or start a project for a board")
-                            .selected(self.page == Page::Start)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.page = match view.page {
-                                    Page::Session => Page::Start,
-                                    Page::Start => Page::Session,
-                                };
-                                cx.notify();
-                            }))
-                    }))
-                    .child(
-                        design::button(
-                            "code-open-project",
-                            if compact { "" } else { "Open project" },
-                            cx,
-                        )
-                        .icon(IconName::FolderOpen)
-                        .accessibility_label("Open project")
-                        .tooltip("Open project")
-                        .disabled(self.pending.is_some() || self.picking)
-                        .on_click(cx.listener(Self::open_clicked)),
-                    ),
-            );
+            .child(self.top_bar(&snapshot, compact, cx));
         if self.pending.is_some() || self.picking {
             root = root.child(
                 div()
