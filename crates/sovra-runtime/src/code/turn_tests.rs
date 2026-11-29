@@ -903,3 +903,46 @@ async fn connected_service_calls_follow_the_rules_and_reach_the_service() {
     let outcome = access.call("svc-2", request()).await;
     assert!(matches!(outcome, CodeToolOutcome::Done(_)), "{outcome:?}");
 }
+
+#[tokio::test]
+async fn nested_instruction_files_join_the_first_read_of_their_folder_once() {
+    let (access, memory, _events) = setup(PermissionMode::AcceptEdits);
+    memory
+        .write("", "src/AGENTS.md", b"Keep modules small.\n")
+        .expect("seed");
+    memory
+        .write("", "src/CLAUDE.md", b"Ignored while AGENTS.md exists.\n")
+        .expect("seed");
+    memory
+        .write("", "src/deep/CLAUDE.md", b"Deep notes.\n")
+        .expect("seed");
+    memory
+        .write("", "src/deep/mod.rs", b"pub mod x;\n")
+        .expect("seed");
+    let read = |path: &str| CodeToolRequest::Read {
+        path: path.into(),
+        offset: 1,
+        limit: 10,
+    };
+    let CodeToolOutcome::Done(first) = access.call("n-1", read("src/deep/mod.rs")).await else {
+        panic!("read");
+    };
+    assert!(first.starts_with("1\tpub mod x;\n"), "{first}");
+    assert!(
+        first.contains("New instructions apply from src/deep/CLAUDE.md:\nDeep notes."),
+        "{first}"
+    );
+    assert!(
+        first.contains("New instructions apply from src/AGENTS.md:\nKeep modules small."),
+        "{first}"
+    );
+    assert!(
+        !first.contains("Ignored while"),
+        "CLAUDE.md is only a fallback: {first}"
+    );
+    // Shown once per session; a root-level file was loaded when the session opened.
+    let CodeToolOutcome::Done(second) = access.call("n-2", read("src/lib.rs")).await else {
+        panic!("read");
+    };
+    assert!(!second.contains("New instructions"), "{second}");
+}

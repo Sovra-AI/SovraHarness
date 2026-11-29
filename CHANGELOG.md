@@ -98,6 +98,12 @@ package version.
   also take **Not now, do this instead** with a sentence the helper continues from
   rather than retrying. Plan mode still refuses edits whatever the rules say.
 
+- **Code: instruction files in subfolders reach the helper when it works there.** The
+  first time the helper reads a file or lists a folder under a subfolder, any `AGENTS.md`
+  (or `CLAUDE.md` where there is no `AGENTS.md`) between that folder and the project
+  root is added to what it reads, once per session, as OpenCode does. Files a rule hides
+  from reads stay hidden.
+
 - **Code: the helper can use your connected services.** Services you have linked under
   Connections (MCP servers) appear to the Code helper as `<service>_<tool>` tools, the
   way OpenCode names them. Each call goes through the session's rules: it asks first

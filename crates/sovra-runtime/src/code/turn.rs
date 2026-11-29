@@ -3,6 +3,7 @@
 //! `sovra-adk`; this is the [`ProjectAccess`] it calls.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -72,6 +73,9 @@ pub(super) struct Shared {
     pub(super) turn: Mutex<u32>,
     /// Shadow snapshot trees taken before each turn, by turn number.
     pub(super) trees: Mutex<Vec<(u32, String)>>,
+    /// Nested instruction files already shown to the helper this session, by
+    /// project-relative path, so each is injected once.
+    pub(super) shown_instructions: Mutex<std::collections::BTreeSet<String>>,
 }
 
 impl Shared {
@@ -91,6 +95,7 @@ impl Shared {
             checkpoints: Mutex::new(CheckpointLog::default()),
             turn: Mutex::new(0),
             trees: Mutex::new(Vec::new()),
+            shown_instructions: Mutex::new(std::collections::BTreeSet::new()),
         }
     }
 
@@ -344,6 +349,24 @@ async fn blocking_typed<T: Send + 'static>(
         .map_err(|_| "The file operation stopped unexpectedly.".to_owned())
 }
 
+/// Most of a nested instruction file the helper is shown in one read.
+const MAX_NESTED_INSTRUCTION_BYTES: usize = 64 * 1024;
+
+fn clamp_instruction(text: &str) -> String {
+    if text.len() <= MAX_NESTED_INSTRUCTION_BYTES {
+        return text.trim_end().to_owned();
+    }
+    let mut end = MAX_NESTED_INSTRUCTION_BYTES;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}\n(cut at 64 KiB)", &text[..end])
+}
+
+fn folder_of(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
 /// `OpenCode`'s answer to a read of a missing file: a sibling that differs only in
 /// look-alike characters is read instead; otherwise the error lists up to three
 /// names the helper probably meant.
@@ -522,11 +545,21 @@ impl Access {
                     blocking_typed(move || files.read_text(&root, &path)).await?
                 };
                 match read {
-                    Ok(text) => Ok(number_lines(&text, offset, limit)),
+                    Ok(text) => {
+                        let mut out = number_lines(&text, offset, limit);
+                        out.push_str(&self.nested_instructions(folder_of(&path)).await);
+                        Ok(out)
+                    }
                     // Reading a folder lists it, paged like a file.
                     Err(ProjectFileError::IsFolder(_)) => {
-                        let found = blocking(move || files.list(&root, &path)).await?;
-                        Ok(format_listing(&found, offset, limit))
+                        let listed = {
+                            let (files, root, path) =
+                                (Arc::clone(&files), root.clone(), path.clone());
+                            blocking(move || files.list(&root, &path)).await?
+                        };
+                        let mut out = format_listing(&listed, offset, limit);
+                        out.push_str(&self.nested_instructions(&path).await);
+                        Ok(out)
                     }
                     Err(ProjectFileError::NotFound(_)) => {
                         read_missing(files, root, path, offset, limit).await
@@ -535,8 +568,13 @@ impl Access {
                 }
             }
             CodeToolRequest::List { path } => {
-                let found = blocking(move || files.list(&root, &path)).await?;
-                Ok(format_listing(&found, 1, DEFAULT_READ_LINES))
+                let listed = {
+                    let (files, root, path) = (Arc::clone(&files), root.clone(), path.clone());
+                    blocking(move || files.list(&root, &path)).await?
+                };
+                let mut out = format_listing(&listed, 1, DEFAULT_READ_LINES);
+                out.push_str(&self.nested_instructions(&path).await);
+                Ok(out)
             }
             CodeToolRequest::Glob { pattern, limit } => {
                 let patterns = glob_patterns(&pattern).map_err(|error| error.to_string())?;
@@ -617,6 +655,53 @@ impl Access {
                 ..
             } => self.connected(service_id, tool, arguments).await,
         }
+    }
+
+    /// `AGENTS.md` (or, failing that, `CLAUDE.md`) files between `folder` and the
+    /// project root, exclusive, that the helper hasn't seen this session, rendered the
+    /// way `OpenCode` injects them after a read. Files a rule hides from reads stay
+    /// hidden. Empty when there is nothing new.
+    async fn nested_instructions(&self, folder: &str) -> String {
+        let folder = folder.trim_matches('/');
+        if folder.is_empty() {
+            return String::new();
+        }
+        let rules = lock(&self.shared.rules).clone();
+        let context = self.context();
+        let mut out = String::new();
+        let mut dir = Some(folder);
+        while let Some(current) = dir {
+            for name in ["AGENTS.md", "CLAUDE.md"] {
+                let relative = format!("{current}/{name}");
+                if !readable(&rules, context, &relative) {
+                    continue;
+                }
+                if lock(&self.shared.shown_instructions).contains(&relative) {
+                    break;
+                }
+                let read = {
+                    let (files, root, relative) = (
+                        Arc::clone(&self.files),
+                        self.shared.root.clone(),
+                        relative.clone(),
+                    );
+                    blocking_typed(move || files.read_text(&root, &relative)).await
+                };
+                let Ok(Ok(text)) = read else {
+                    continue;
+                };
+                lock(&self.shared.shown_instructions).insert(relative.clone());
+                let _ = write!(
+                    out,
+                    "\n\nNew instructions apply from {relative}:\n{}",
+                    clamp_instruction(&text)
+                );
+                // Per folder, CLAUDE.md is only a fallback for a missing AGENTS.md.
+                break;
+            }
+            dir = current.rsplit_once('/').map(|(parent, _)| parent);
+        }
+        out
     }
 
     /// Calls one tool of a connected service on this session's behalf. The reply is

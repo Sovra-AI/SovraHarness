@@ -74,7 +74,8 @@ the runtime services it calls).
 3. **Instructions, agents, commands, skills as files**
    - [x] Instructions: global `~/.config/opencode/AGENTS.md` / `~/.claude/CLAUDE.md`,
      project `AGENTS.md` walking up, `CLAUDE.md` fallback (done); `instructions:[globs|~/|absolute]` from `opencode.json` (done; URLs
-     skipped). Still open: lazy nested files after a read, live "Instructions updated".
+     skipped); nested `AGENTS.md`/`CLAUDE.md` join the first read or listing under their
+     folder (done). Still open: live "Instructions updated".
    - [ ] Agent files `.opencode/agents/**/*.md` (+ `~/.config/opencode/agents`) with
      OpenCode frontmatter; built-in build/plan/general/explore; `default_agent`.
    - [x] Command files `.opencode/commands/**/*.md`: `$ARGUMENTS`, `$1..$N`,
