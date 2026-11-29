@@ -55,6 +55,10 @@ pub use schedules::ScheduleTools;
 pub use storage::StorageTools;
 pub use team::TeamTurn;
 pub use web_search::SearchClient;
+pub use web_search::{
+    FetchedPage, HttpWebFetch, WebFetchReply, WebFetchTransport, html_to_markdown, html_to_text,
+    web_fetch,
+};
 
 use std::collections::HashMap;
 use std::sync::Arc;

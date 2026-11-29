@@ -28,6 +28,9 @@ package version.
   http(s) only, no user name or password in the address, the `#fragment` dropped,
   redirects resolved and re-checked, "Always allow" saves the whole site, only text
   replies read, 5 MiB and 30 s (up to 120 s) limits, as in OpenCode.
+  Pages come back as markdown (headings, links made absolute, code, lists, quotes,
+  tables), plain text or the HTML source. Like reading a web page in chat, addresses on
+  this computer or the local network are refused on every redirect.
 
 - **Pick your board, code it, press Deploy.** The Code start page lists Raspberry Pi,
   Pico, BeagleBone Black and other BeagleBoards, Jetson, Orange Pi/Radxa, ESP32/ESP8266,

@@ -6,8 +6,14 @@
 //! together, up to [`SEARCH_REQUEST_CONCURRENCY`], and a failure in one does not
 //! discard the others.
 
+mod fetch;
 mod page;
 mod sources;
+
+pub use fetch::{
+    FetchedPage, HttpWebFetch, WebFetchReply, WebFetchTransport, html_to_markdown, html_to_text,
+    web_fetch,
+};
 
 use std::pin::Pin;
 use std::sync::Arc;
