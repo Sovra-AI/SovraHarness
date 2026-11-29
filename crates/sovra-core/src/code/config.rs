@@ -148,6 +148,46 @@ pub fn parse_config(text: &str) -> Result<ProjectConfig, String> {
     Ok(config)
 }
 
+/// Where one `instructions` entry points. `OpenCode` fetches URLs; Sovra reads only
+/// files on this computer, so a URL is reported and skipped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstructionSource {
+    Url(String),
+    /// A pattern under the home folder (`~/notes/*.md`), without the `~/`.
+    Home(String),
+    /// An absolute path or pattern.
+    Absolute(String),
+    /// A pattern matched in the session folder and every folder up to the project root.
+    Relative(String),
+}
+
+/// Most files one `instructions` list may add.
+pub const MAX_INSTRUCTION_SOURCE_FILES: usize = 64;
+
+pub fn classify_instruction_source(source: &str) -> Option<InstructionSource> {
+    let source = source.trim();
+    if source.is_empty() {
+        return None;
+    }
+    let lower = source.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return Some(InstructionSource::Url(source.to_owned()));
+    }
+    if let Some(rest) = source.strip_prefix("~/") {
+        return Some(InstructionSource::Home(rest.to_owned()));
+    }
+    let absolute = source.starts_with('/')
+        || source
+            .as_bytes()
+            .get(1)
+            .is_some_and(|b| *b == b':' && source.as_bytes()[0].is_ascii_alphabetic());
+    Some(if absolute {
+        InstructionSource::Absolute(source.to_owned())
+    } else {
+        InstructionSource::Relative(source.trim_start_matches("./").to_owned())
+    })
+}
+
 /// `formatter: true|false` or `formatter: { name: { disabled, command, extensions,
 /// environment } }`; a table of overrides turns formatting on. Entries that don't
 /// parse are skipped, as `OpenCode` skips an invalid entry.
@@ -428,6 +468,33 @@ mod tests {
                 .enabled
         );
         assert_eq!(config.worktree_directory.as_deref(), Some(".worktrees"));
+    }
+
+    #[test]
+    fn instruction_sources_are_classified_like_opencode() {
+        assert_eq!(
+            classify_instruction_source("https://example.com/rules.md"),
+            Some(InstructionSource::Url(
+                "https://example.com/rules.md".into()
+            ))
+        );
+        assert_eq!(
+            classify_instruction_source("~/notes/*.md"),
+            Some(InstructionSource::Home("notes/*.md".into()))
+        );
+        assert_eq!(
+            classify_instruction_source("/etc/team/AGENTS.md"),
+            Some(InstructionSource::Absolute("/etc/team/AGENTS.md".into()))
+        );
+        assert_eq!(
+            classify_instruction_source("C:\\team\\rules.md"),
+            Some(InstructionSource::Absolute("C:\\team\\rules.md".into()))
+        );
+        assert_eq!(
+            classify_instruction_source(" ./docs/*.md "),
+            Some(InstructionSource::Relative("docs/*.md".into()))
+        );
+        assert_eq!(classify_instruction_source("  "), None);
     }
 
     #[test]

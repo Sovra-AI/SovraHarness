@@ -6,7 +6,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sovra_core::code::ProjectInstruction;
+use sovra_core::code::{
+    InstructionSource, MAX_INSTRUCTION_SOURCE_FILES, PathPattern, ProjectInstruction,
+    classify_instruction_source,
+};
 
 const MAX_FILE_BYTES: u64 = 64 * 1024;
 const MAX_TOTAL_BYTES: usize = 256 * 1024;
@@ -86,6 +89,154 @@ fn read_project(folder: &str, globals: &[PathBuf]) -> Result<Project, String> {
         .ok_or("The project folder name must be valid UTF-8.")?
         .to_owned();
     Ok(Project { folder, files })
+}
+
+/// Files named by a project's `instructions` list, read the way `OpenCode` matches
+/// them: a relative pattern is tried in the session folder and every folder up to the
+/// project root, `~/` means the home folder, an absolute pattern is scanned from its
+/// literal parent, and URLs are skipped. At most [`MAX_INSTRUCTION_SOURCE_FILES`]
+/// files, each bounded like an `AGENTS.md`; unreadable entries are skipped, never
+/// fatal, so a typo in the config can't keep a project from opening.
+pub(super) async fn configured(
+    folder: PathBuf,
+    root: PathBuf,
+    sources: Vec<String>,
+) -> Vec<ProjectInstruction> {
+    if sources.is_empty() {
+        return Vec::new();
+    }
+    tokio::task::spawn_blocking(move || {
+        read_configured(&folder, &root, &sources, home_dir().as_deref())
+    })
+    .await
+    .unwrap_or_default()
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+fn read_configured(
+    folder: &Path,
+    root: &Path,
+    sources: &[String],
+    home: Option<&Path>,
+) -> Vec<ProjectInstruction> {
+    let mut found: Vec<PathBuf> = Vec::new();
+    for source in sources {
+        let Some(source) = classify_instruction_source(source) else {
+            continue;
+        };
+        match source {
+            InstructionSource::Url(url) => {
+                tracing::info!(%url, "instructions from a web address are not read");
+            }
+            InstructionSource::Home(pattern) => {
+                if let Some(home) = home {
+                    found.extend(matches_under(home, &pattern));
+                }
+            }
+            InstructionSource::Absolute(pattern) => {
+                let path = Path::new(&pattern);
+                if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+                    found.extend(matches_under(parent, &name.to_string_lossy()));
+                }
+            }
+            InstructionSource::Relative(pattern) => {
+                for ancestor in folder.ancestors().take(MAX_DEPTH) {
+                    found.extend(matches_under(ancestor, &pattern));
+                    if ancestor == root {
+                        break;
+                    }
+                }
+            }
+        }
+        if found.len() > MAX_INSTRUCTION_SOURCE_FILES * 4 {
+            break;
+        }
+    }
+    found.sort();
+    found.dedup();
+    found.truncate(MAX_INSTRUCTION_SOURCE_FILES);
+    let mut files = Vec::new();
+    let mut total = 0;
+    for path in found {
+        match read_instruction(&path) {
+            Ok(Some(text)) => {
+                total += text.len();
+                if total > MAX_TOTAL_BYTES {
+                    tracing::warn!("configured instructions exceed 256 KiB; the rest are skipped");
+                    break;
+                }
+                let shown = path
+                    .strip_prefix(root)
+                    .map_or_else(|_| path.clone(), Path::to_path_buf);
+                files.push(ProjectInstruction {
+                    path: shown.to_string_lossy().replace('\\', "/"),
+                    text,
+                });
+            }
+            Ok(None) => {}
+            Err(problem) => tracing::warn!(%problem, "configured instruction file skipped"),
+        }
+    }
+    files
+}
+
+/// Regular files under `base` whose `/`-relative path matches `pattern`. A pattern
+/// without wildcards is one path; one with them is walked to the depth it names
+/// (`**` walks everything, within the depth bound), skipping dot folders unless the
+/// pattern names them.
+fn matches_under(base: &Path, pattern: &str) -> Vec<PathBuf> {
+    let pattern = pattern.replace('\\', "/");
+    if !pattern.contains(['*', '?', '[']) {
+        let path = base.join(&pattern);
+        return std::fs::symlink_metadata(&path)
+            .is_ok_and(|m| m.is_file())
+            .then_some(path)
+            .into_iter()
+            .collect();
+    }
+    let Some(matcher) = PathPattern::new(&pattern) else {
+        return Vec::new();
+    };
+    let max_depth = if pattern.contains("**") {
+        MAX_DEPTH.min(16)
+    } else {
+        pattern.split('/').count()
+    };
+    let mut out = Vec::new();
+    let mut stack = vec![(base.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        if out.len() >= MAX_INSTRUCTION_SOURCE_FILES || depth >= max_depth {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            let Ok(relative) = path.strip_prefix(base) else {
+                continue;
+            };
+            let relative = relative.to_string_lossy().replace('\\', "/");
+            if meta.is_dir() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') && !pattern.contains("/.") && !pattern.starts_with('.') {
+                    continue;
+                }
+                stack.push((path, depth + 1));
+            } else if meta.is_file() && matcher.matches(&relative) {
+                out.push(path);
+            }
+        }
+    }
+    out
 }
 
 /// The git root above `folder`, or `folder` itself outside any repository.
@@ -256,5 +407,54 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
         assert!(read_project(temp.path().to_str().unwrap(), &[]).is_err());
+    }
+
+    #[test]
+    fn configured_sources_follow_opencodes_matching_rules() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("repo");
+        let folder = root.join("apps/web");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(folder.join("docs")).unwrap();
+        std::fs::create_dir_all(root.join("docs/.hidden")).unwrap();
+        std::fs::write(root.join("docs/style.md"), "root style").unwrap();
+        std::fs::write(root.join("docs/.hidden/secret.md"), "hidden").unwrap();
+        std::fs::write(folder.join("docs/api.md"), "web api").unwrap();
+        std::fs::write(folder.join("notes.txt"), "not matched").unwrap();
+        let home = temp.path().join("home");
+        std::fs::create_dir_all(home.join("notes")).unwrap();
+        std::fs::write(home.join("notes/team.md"), "team rules").unwrap();
+        let absolute = temp.path().join("shared/RULES.md");
+        std::fs::create_dir_all(absolute.parent().unwrap()).unwrap();
+        std::fs::write(&absolute, "shared rules").unwrap();
+
+        let files = read_configured(
+            &folder,
+            &root,
+            &[
+                "docs/*.md".to_owned(),
+                "~/notes/*.md".to_owned(),
+                absolute.to_string_lossy().into_owned(),
+                "https://example.com/rules.md".to_owned(),
+                "missing/*.md".to_owned(),
+            ],
+            Some(&home),
+        );
+        let paths: Vec<_> = files.iter().map(|f| f.path.as_str()).collect();
+        // Relative patterns match in the session folder and up to the root; dot folders
+        // are skipped; home and absolute entries are read; the URL is not.
+        assert!(paths.contains(&"apps/web/docs/api.md"), "{paths:?}");
+        assert!(paths.contains(&"docs/style.md"), "{paths:?}");
+        assert!(!paths.iter().any(|p| p.contains("secret")), "{paths:?}");
+        assert!(
+            paths.iter().any(|p| p.ends_with("notes/team.md")),
+            "{paths:?}"
+        );
+        assert!(
+            paths.iter().any(|p| p.ends_with("shared/RULES.md")),
+            "{paths:?}"
+        );
+        assert_eq!(files.len(), 4, "{paths:?}");
+        assert!(files.iter().any(|f| f.text == "team rules"));
     }
 }

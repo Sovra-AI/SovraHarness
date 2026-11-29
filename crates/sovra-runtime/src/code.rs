@@ -1117,8 +1117,10 @@ impl Actor {
         if self.book.sessions.len() >= store::MAX_SESSIONS {
             return Err("The saved session limit has been reached. Your existing sessions are still available.".into());
         }
-        let project = instructions::load(folder, self.globals()).await?;
+        let mut project = instructions::load(folder, self.globals()).await?;
         let folder_path = PathBuf::from(&project.folder);
+        let extra = self.configured_instructions(&folder_path).await;
+        project.files.extend(extra);
         let title = default_session_title(
             folder_path
                 .file_name()
@@ -1154,10 +1156,29 @@ impl Actor {
         Ok(())
     }
 
+    /// Instruction files the project's `opencode.json` lists, in `OpenCode`'s order.
+    async fn configured_instructions(
+        &self,
+        folder: &Path,
+    ) -> Vec<sovra_core::code::ProjectInstruction> {
+        let root = instructions::project_root(folder);
+        let loaded = project_config::load(
+            folder.to_path_buf(),
+            root.clone(),
+            self.config.as_ref().and_then(|c| c.global_config.clone()),
+        )
+        .await;
+        instructions::configured(folder.to_path_buf(), root, loaded.config.instructions).await
+    }
+
     async fn resume(&mut self, id: &str) -> Result<(), String> {
         let index = self.index(id)?;
         let mut session = self.book.sessions[index].clone();
-        let project = instructions::load(session.folder.clone(), self.globals()).await?;
+        let mut project = instructions::load(session.folder.clone(), self.globals()).await?;
+        let extra = self
+            .configured_instructions(&PathBuf::from(&project.folder))
+            .await;
+        project.files.extend(extra);
         if project.folder != session.folder {
             return Err(
                 "The project folder now points somewhere else. Open that folder as a new session."

@@ -31,7 +31,8 @@ pub use commands::{
     SlashCommandSource, command_name, expand, parse_command, shell_blocks,
 };
 pub use config::{
-    MAX_CONFIG_BYTES, MAX_RULES, Placeholder, ProjectConfig, fill, parse_config, placeholders,
+    InstructionSource, MAX_CONFIG_BYTES, MAX_INSTRUCTION_SOURCE_FILES, MAX_RULES, Placeholder,
+    ProjectConfig, classify_instruction_source, fill, parse_config, placeholders,
 };
 pub use devices::{
     DEVICE_MODELS, DeviceKind, DeviceModel, DeviceTarget, MAX_ADDRESS_CHARS, device_model,

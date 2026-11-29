@@ -91,6 +91,12 @@ package version.
   also take **Not now, do this instead** with a sentence the helper continues from
   rather than retrying. Plan mode still refuses edits whatever the rules say.
 
+- **Code: `instructions` from `opencode.json` are read.** Each entry can be a pattern
+  tried in the project folder and every folder up to the root (`docs/*.md`), a home
+  path (`~/notes/*.md`) or an absolute path; matching files (up to 64, 64 KiB each)
+  join the session's instructions when it opens or resumes. Web addresses are listed
+  in the log and skipped; Sovra reads instructions only from this computer.
+
 - **Code: a formatter can tidy each file the helper changes.** Off unless the project's
   `opencode.json` says `"formatter": true` (or lists formatters to adjust or switch
   off). OpenCode's table decides which tool runs for a file: gofmt, mix, oxfmt,
