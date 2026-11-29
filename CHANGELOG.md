@@ -14,8 +14,14 @@ package version.
 
 ## [Unreleased]
 
-- **Code helper retry schedule (in progress).** OpenCode's rules for retrying a failed
-  model call: waits of 2 s doubling to at most 10 s for up to ten retries, a provider's
+- **Code sessions name themselves.** After the first request, a session still called after
+  its folder gets a short title from the model (OpenCode's naming instruction, at most 100
+  characters); a name you chose is never replaced.
+
+- **Code helper retries failed model calls.** A model call that fails before replying is
+  retried on OpenCode's schedule, and the conversation shows "Attempt 2 – retrying in
+  4s" while it waits; a reply that fails halfway is reported, never repeated. The
+  rules: waits of 2 s doubling to at most 10 s for up to ten retries, a provider's
   retry-after honoured up to 15 minutes, at most three retries of timed-out attempts,
   and a separate one-hour budget (waits up to 30 s) while the network is unreachable.
 

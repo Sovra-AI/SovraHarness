@@ -186,6 +186,15 @@ impl CodeTranscript {
         }
     }
 
+    /// A one-line note from the helper's machinery (a retry, a summary of older
+    /// messages), shown in the conversation.
+    pub(super) fn notice(&mut self, text: &str) {
+        self.push(CodeEntry::Notice {
+            text: text.to_owned(),
+            error: false,
+        });
+    }
+
     pub(super) fn undone(&mut self, files: usize) {
         self.undoable = false;
         self.push(CodeEntry::Notice {

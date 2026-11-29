@@ -116,6 +116,8 @@ pub struct CodeHelper {
     access: Arc<dyn ProjectAccess>,
     sessions: Arc<InMemorySessionService>,
     session_id: String,
+    /// Retries failed model calls on `OpenCode`'s schedule when set.
+    retries: Option<crate::code_retry::RetryHooks>,
 }
 
 impl std::fmt::Debug for CodeHelper {
@@ -135,11 +137,67 @@ impl AdkHarness {
             access,
             sessions: Arc::new(InMemorySessionService::new()),
             session_id: session_id.to_owned(),
+            retries: None,
         }
     }
 }
 
 impl CodeHelper {
+    /// Names the session from its first request, as `OpenCode` does, in a separate
+    /// one-off conversation with no tools. `None` when the model gives nothing usable.
+    pub async fn name_session(&self, first_request: &str) -> Option<String> {
+        use sovra_core::code::title::{TITLE_INSTRUCTION, clean_title, title_prompt};
+
+        let harness = &self.harness;
+        let agent = LlmAgentBuilder::new("Title")
+            .description("Names Code sessions.")
+            .instruction(TITLE_INSTRUCTION)
+            .model(Arc::clone(&harness.llm))
+            .build()
+            .ok()?;
+        let sessions = Arc::new(InMemorySessionService::new());
+        let id = format!("{}-title", self.session_id);
+        sessions
+            .create(CreateRequest {
+                app_name: harness.app_name.clone(),
+                user_id: DEFAULT_USER_ID.to_owned(),
+                session_id: Some(id.clone()),
+                state: HashMap::new(),
+            })
+            .await
+            .ok()?;
+        let runner = Runner::builder()
+            .app_name(&harness.app_name)
+            .agent(Arc::new(agent))
+            .session_service(sessions as Arc<dyn SessionService>)
+            .run_config(crate::run_config())
+            .build()
+            .ok()?;
+        let mut stream = runner
+            .run_str(
+                DEFAULT_USER_ID,
+                &id,
+                Content::new("user").with_text(title_prompt(first_request)),
+            )
+            .await
+            .ok()?;
+        let mut accumulator = EventTextDeltas::default();
+        let mut reply = String::new();
+        while let Some(Ok(event)) = stream.next().await {
+            if let (_, Some(chunk)) = extract_output(&accumulator.push(&event)) {
+                reply.push_str(&chunk);
+            }
+        }
+        clean_title(&reply)
+    }
+
+    /// Retries model calls that fail before replying, on `OpenCode`'s schedule.
+    #[must_use]
+    pub fn with_retries(mut self, hooks: crate::code_retry::RetryHooks) -> Self {
+        self.retries = Some(hooks);
+        self
+    }
+
     /// Runs one turn to completion, streaming output to `deltas`, and returns the
     /// reply text. Errors are safe to show (no keys or raw provider bodies).
     pub async fn run_turn(
@@ -182,7 +240,13 @@ impl CodeHelper {
             LlmAgentBuilder::new("Code")
                 .description("Reads, edits and verifies code in the developer's project folder.")
                 .instruction(instruction(self.access.root(), turn))
-                .model(Arc::clone(&harness.llm)),
+                .model(match &self.retries {
+                    Some(hooks) => Arc::new(crate::code_retry::RetryingLlm::new(
+                        Arc::clone(&harness.llm),
+                        hooks.clone(),
+                    )) as Arc<dyn adk_core::Llm>,
+                    None => Arc::clone(&harness.llm),
+                }),
             CODE_MAX_STEPS,
         )
         // An edit or command can wait on the developer's approval card.

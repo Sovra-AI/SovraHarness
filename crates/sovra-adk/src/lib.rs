@@ -8,6 +8,7 @@ mod admission;
 mod artifacts;
 mod capabilities;
 mod code_activity;
+mod code_retry;
 mod code_session;
 mod communications;
 mod connected_tools;
@@ -44,6 +45,7 @@ mod work_log;
 mod working_context;
 
 pub use artifacts::ArtifactSaver;
+pub use code_retry::{RetryHooks, RetryNotice, RetrySleep};
 pub use code_session::{CODE_MAX_STEPS, CodeDelta, CodeHelper, CodeTurn};
 pub use deep_research::{DeepResearchTurn, new_research_run_id};
 pub use github::GitHubTools;
