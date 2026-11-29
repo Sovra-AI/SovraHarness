@@ -984,6 +984,7 @@ async fn background_results_are_queued_for_the_next_turn_once() {
                 description: "Wait".into(),
                 timeout_secs: 1,
                 background: true,
+                workdir: String::new(),
             },
         )
         .await;

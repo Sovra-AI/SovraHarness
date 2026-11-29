@@ -67,6 +67,9 @@ pub enum CodeToolRequest {
         /// Return at once and report the result when it finishes (dev servers, long
         /// builds), as `OpenCode`'s `background` does.
         background: bool,
+        /// The folder to run in, relative to the project (`OpenCode`'s `workdir`);
+        /// empty means the project folder. Checked like a `cd` into it.
+        workdir: String,
     },
     /// Replaces the session's todo list.
     Todo { items: Vec<TodoItem> },
@@ -105,10 +108,18 @@ impl CodeToolRequest {
             Self::Edit { path, .. } | Self::Write { path, .. } => {
                 Some(ToolAction::Edit(resolve(root, path)))
             }
-            Self::Command { command, .. } => Some(ToolAction::Command {
-                command: command.clone(),
-                directories: changed_directories(root, command),
-            }),
+            Self::Command {
+                command, workdir, ..
+            } => {
+                let mut directories = changed_directories(root, command);
+                if !workdir.trim().is_empty() {
+                    directories.insert(0, resolve(root, workdir.trim()));
+                }
+                Some(ToolAction::Command {
+                    command: command.clone(),
+                    directories,
+                })
+            }
             Self::Todo { .. } => None,
             Self::WebFetch(fetch) => Some(ToolAction::Tool {
                 action: "webfetch".to_owned(),

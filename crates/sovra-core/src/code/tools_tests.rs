@@ -267,6 +267,7 @@ fn commands_report_the_folders_they_change_into() {
             description: String::new(),
             timeout_secs: 1,
             background: false,
+            workdir: String::new(),
         }
         .action("/work/app")
         .expect("commands are checked")
@@ -349,6 +350,7 @@ fn background_commands_say_so_in_their_summary() {
         description: String::new(),
         timeout_secs: 120,
         background: true,
+        workdir: String::new(),
     };
     assert_eq!(background.summary(), "Run in the background npm run dev");
     assert!(matches!(
@@ -372,4 +374,30 @@ fn subagent_tasks_are_checked_by_agent() {
         })
     );
     assert_eq!(task.summary(), "Explore: Find the router");
+}
+
+#[test]
+fn a_workdir_is_checked_like_a_change_of_folder() {
+    let run = |workdir: &str| CodeToolRequest::Command {
+        command: "npm test".into(),
+        description: String::new(),
+        timeout_secs: 120,
+        background: false,
+        workdir: workdir.into(),
+    };
+    let Some(ToolAction::Command { directories, .. }) = run("apps/web").action("/work/app") else {
+        panic!("command action");
+    };
+    assert_eq!(directories, [ProjectPath::Inside("apps/web".into())]);
+    let Some(ToolAction::Command { directories, .. }) = run("../other").action("/work/app") else {
+        panic!("command action");
+    };
+    assert!(
+        matches!(directories.as_slice(), [ProjectPath::Outside(_)]),
+        "{directories:?}"
+    );
+    let Some(ToolAction::Command { directories, .. }) = run(" ").action("/work/app") else {
+        panic!("command action");
+    };
+    assert!(directories.is_empty(), "{directories:?}");
 }

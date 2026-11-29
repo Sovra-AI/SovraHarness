@@ -533,7 +533,8 @@ impl Tool for CodeTool {
                     "command": path("The exact command line."),
                     "description": path("A few words on what it does and why, shown to the developer (e.g. \"Run the unit tests\")."),
                     "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": MAX_TIMEOUT_SECS, "description": format!("Seconds to wait (default {DEFAULT_TIMEOUT_SECS}). When it passes, a foreground command moves to the background and a background command is stopped.") },
-                    "background": { "type": "boolean", "description": "Run in the background and return immediately (dev servers, long builds). You do not need '&'. You will be told when it finishes; do not poll for completion." }
+                    "background": { "type": "boolean", "description": "Run in the background and return immediately (dev servers, long builds). You do not need '&'. You will be told when it finishes; do not poll for completion." },
+                    "workdir": path("Folder to run in, relative to the project (default: the project folder). Prefer this over `cd` in the command.")
                 },
                 "required": ["command", "description"]
             }),
@@ -704,6 +705,7 @@ fn parse(kind: Kind, args: &Value) -> Result<CodeToolRequest, String> {
                 .get("background")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            workdir: text("workdir").unwrap_or_default().trim().to_owned(),
         },
         Kind::Todos => {
             let items = args

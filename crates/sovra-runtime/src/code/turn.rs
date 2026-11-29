@@ -763,8 +763,12 @@ impl Access {
                 command,
                 timeout_secs,
                 background,
+                workdir,
                 ..
-            } => self.command(&command, timeout_secs, background, call).await,
+            } => {
+                self.command(&command, timeout_secs, background, &workdir, call)
+                    .await
+            }
             CodeToolRequest::Todo { .. } => Ok(String::new()),
             // `call` answers questions on their card before anything runs.
             CodeToolRequest::Question { .. } => {
@@ -951,13 +955,18 @@ impl Access {
         command: &str,
         timeout_secs: u64,
         background: bool,
+        workdir: &str,
         call: &mut CodeCall,
     ) -> Result<String, String> {
         let host = self
             .commands
             .clone()
             .ok_or("Commands aren't available on this computer.")?;
-        let dir = PathBuf::from(&self.shared.root);
+        // The folder was checked as a change of folder when the call was decided.
+        let mut dir = PathBuf::from(&self.shared.root);
+        if !workdir.trim().is_empty() {
+            dir.push(workdir.trim());
+        }
         let (done_tx, done_rx) = oneshot::channel::<(CallStatus, String)>();
         let job = Job {
             host,

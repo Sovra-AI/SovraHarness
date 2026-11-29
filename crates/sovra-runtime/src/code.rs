@@ -288,6 +288,7 @@ impl Actor {
                 description: String::new(),
                 timeout_secs: 0,
                 background: false,
+                workdir: String::new(),
             })
             .action(&session.folder) else {
                 continue;

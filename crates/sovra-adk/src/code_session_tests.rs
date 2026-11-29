@@ -276,6 +276,15 @@ fn arguments_parse_with_defaults_and_bounds() {
             ..
         }
     ));
+    let in_folder = parse(
+        Kind::Run,
+        &json!({ "command": "npm test", "description": "Tests", "workdir": " apps/web " }),
+    )
+    .expect("run");
+    assert!(matches!(
+        in_folder,
+        CodeToolRequest::Command { ref workdir, .. } if workdir == "apps/web"
+    ));
     let grep = parse(Kind::Search, &json!({ "pattern": "fn", "include": " " })).expect("grep");
     assert!(matches!(grep, CodeToolRequest::Grep { include: None, .. }));
     let todos = parse(

@@ -111,7 +111,8 @@ package version.
   output, and when the command ends its result is given to the helper at the start of
   its next turn, as OpenCode does. A command that is still running when its time limit
   passes moves to the background instead of being killed. Background commands stop
-  after an hour, or when Sovra closes.
+  after an hour, or when Sovra closes. A command can also name the project subfolder to
+  run in, which is checked like changing into that folder.
 
 - **Code: instruction files in subfolders reach the helper when it works there.** The
   first time the helper reads a file or lists a folder under a subfolder, any `AGENTS.md`
