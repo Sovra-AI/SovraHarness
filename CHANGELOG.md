@@ -14,6 +14,14 @@ package version.
 
 ## [Unreleased]
 
+- **Code tab agent files (in progress).** Rules for OpenCode agent files
+  (`agent(s)/**/*.md`, primary `mode(s)/*.md`) in `~/.config/opencode` and project
+  `.opencode` folders: the body is the system prompt; description, mode, model and
+  variant, steps, colour, hidden and disabled come from the frontmatter; older v1 files
+  (`tools`, `permission` maps, `maxSteps`, `prompt`) are migrated with rule order kept;
+  later files override earlier ones; `default_agent` falls back to build, then the first
+  agent that can be picked.
+
 - **Code tab skill files (in progress).** Rules for OpenCode-style skills: `SKILL.md`
   folders (and top-level `*.md` files) under `.claude/skills`, `.agents/skills`,
   `.opencode/skill(s)` in the home folder and the project, later folders winning by id;
