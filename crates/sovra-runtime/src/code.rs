@@ -287,6 +287,7 @@ impl Actor {
                 command: block.clone(),
                 description: String::new(),
                 timeout_secs: 0,
+                background: false,
             })
             .action(&session.folder) else {
                 continue;
@@ -764,6 +765,8 @@ impl Actor {
                     .remote
                     .as_ref()
                     .map(crate::mcp::RemoteTools::caller),
+                spawner: self.spawner.clone(),
+                in_background: std::sync::Mutex::new(std::collections::HashSet::new()),
             });
             self.live.insert(
                 session.id.clone(),
@@ -898,8 +901,13 @@ impl Actor {
             });
         }
         let skill_guidance = live.access.set_skills(found.skills);
+        // Results of background commands that finished since the last turn come first,
+        // as OpenCode's `<background-result>` notices do.
         let turn = sovra_adk::CodeTurn {
-            prompt: skill_files::with_mentioned(&prompt, &found.mentioned),
+            prompt: turn::with_notices(
+                &live.shared.take_notices(),
+                skill_files::with_mentioned(&prompt, &found.mentioned),
+            ),
             mode: session.mode,
             instructions,
             skills: skill_guidance,
@@ -1003,6 +1011,7 @@ impl Actor {
         }
         for live in self.live.values_mut() {
             live.shared.decline_all();
+            live.shared.stop_jobs();
             if let Some(run) = live.run.take() {
                 run.task.abort();
             }

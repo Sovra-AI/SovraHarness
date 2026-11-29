@@ -264,6 +264,18 @@ fn arguments_parse_with_defaults_and_bounds() {
     assert!(
         matches!(run, CodeToolRequest::Command { timeout_secs, .. } if timeout_secs == sovra_core::terminal::MAX_TIMEOUT_SECS)
     );
+    let background = parse(
+        Kind::Run,
+        &json!({ "command": "npm run dev", "description": "Dev server", "background": true }),
+    )
+    .expect("run");
+    assert!(matches!(
+        background,
+        CodeToolRequest::Command {
+            background: true,
+            ..
+        }
+    ));
     let grep = parse(Kind::Search, &json!({ "pattern": "fn", "include": " " })).expect("grep");
     assert!(matches!(grep, CodeToolRequest::Grep { include: None, .. }));
     let todos = parse(

@@ -58,11 +58,15 @@ pub enum CodeToolRequest {
     },
     /// Creates or overwrites a whole file.
     Write { path: String, content: String },
-    /// Runs one command in the project folder.
+    /// Runs one command in the project folder. A foreground command that outlives
+    /// `timeout_secs` moves to the background; a background one is stopped then.
     Command {
         command: String,
         description: String,
         timeout_secs: u64,
+        /// Return at once and report the result when it finishes (dev servers, long
+        /// builds), as `OpenCode`'s `background` does.
+        background: bool,
     },
     /// Replaces the session's todo list.
     Todo { items: Vec<TodoItem> },
@@ -145,10 +149,16 @@ impl CodeToolRequest {
             Self::Command {
                 command,
                 description,
+                background,
                 ..
             } => {
+                let verb = if *background {
+                    "Run in the background"
+                } else {
+                    "Run"
+                };
                 if description.is_empty() {
-                    format!("Run {command}")
+                    format!("{verb} {command}")
                 } else {
                     format!("{description}: {command}")
                 }

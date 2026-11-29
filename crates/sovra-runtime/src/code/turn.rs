@@ -76,6 +76,11 @@ pub(super) struct Shared {
     /// Nested instruction files already shown to the helper this session, by
     /// project-relative path, so each is injected once.
     pub(super) shown_instructions: Mutex<std::collections::BTreeSet<String>>,
+    /// Background commands still running, by call id. Owned tasks: aborting one
+    /// stops its process tree.
+    jobs: Mutex<Vec<(String, tokio::task::JoinHandle<()>)>>,
+    /// Results of finished background commands the helper hasn't been told yet.
+    notices: Mutex<Vec<String>>,
 }
 
 impl Shared {
@@ -96,6 +101,8 @@ impl Shared {
             turn: Mutex::new(0),
             trees: Mutex::new(Vec::new()),
             shown_instructions: Mutex::new(std::collections::BTreeSet::new()),
+            jobs: Mutex::new(Vec::new()),
+            notices: Mutex::new(Vec::new()),
         }
     }
 
@@ -212,6 +219,39 @@ impl Shared {
             .map_err(|_| "That question is no longer waiting for an answer.".to_owned())
     }
 
+    /// Remembers a background job so it can be stopped with the session.
+    fn add_job(&self, call_id: String, task: tokio::task::JoinHandle<()>) {
+        let mut jobs = lock(&self.jobs);
+        jobs.retain(|(_, task)| !task.is_finished());
+        jobs.push((call_id, task));
+    }
+
+    /// Stops every background command (archive, shutdown). A plain Stop leaves them:
+    /// a dev server outlives the turn that started it, as in `OpenCode`.
+    pub(super) fn stop_jobs(&self) {
+        for (_, task) in lock(&self.jobs).drain(..) {
+            task.abort();
+        }
+    }
+
+    /// How many background commands are still running.
+    #[cfg(test)]
+    pub(super) fn running_jobs(&self) -> usize {
+        lock(&self.jobs)
+            .iter()
+            .filter(|(_, task)| !task.is_finished())
+            .count()
+    }
+
+    fn push_notice(&self, notice: String) {
+        lock(&self.notices).push(notice);
+    }
+
+    /// The finished-job notices queued since the last turn, oldest first.
+    pub(super) fn take_notices(&self) -> Vec<String> {
+        std::mem::take(&mut *lock(&self.notices))
+    }
+
     /// Declines every waiting card (Stop, archive, shutdown).
     pub(super) fn decline_all(&self) {
         for (_, (sender, _)) in lock(&self.questions).drain() {
@@ -253,6 +293,10 @@ pub(super) struct Access {
     pub(super) output: Option<Arc<super::tool_output::ToolOutput>>,
     /// Reaches connected services (MCP); `None` when none can be called.
     pub(super) remote: Option<Arc<dyn sovra_core::mcp::RemoteToolCaller>>,
+    /// Runs background commands as owned tasks.
+    pub(super) spawner: tokio::runtime::Handle,
+    /// Call ids whose command moved to the background, so the row stays running.
+    pub(super) in_background: Mutex<std::collections::HashSet<String>>,
 }
 
 impl std::fmt::Debug for Access {
@@ -639,8 +683,9 @@ impl Access {
             CodeToolRequest::Command {
                 command,
                 timeout_secs,
+                background,
                 ..
-            } => self.command(&command, timeout_secs, call).await,
+            } => self.command(&command, timeout_secs, background, call).await,
             CodeToolRequest::Todo { .. } => Ok(String::new()),
             // `call` answers questions on their card before anything runs.
             CodeToolRequest::Question { .. } => {
@@ -825,20 +870,127 @@ impl Access {
         &self,
         command: &str,
         timeout_secs: u64,
+        background: bool,
         call: &mut CodeCall,
     ) -> Result<String, String> {
         let host = self
             .commands
             .clone()
             .ok_or("Commands aren't available on this computer.")?;
-        // Output streams through a private channel and is shown on this call's row.
+        let dir = PathBuf::from(&self.shared.root);
+        let (done_tx, done_rx) = oneshot::channel::<(CallStatus, String)>();
+        let job = Job {
+            host,
+            command: command.to_owned(),
+            dir,
+            // A background command is stopped at its timeout; a foreground one that
+            // moved to the background keeps the long bound, as OpenCode keeps it running.
+            limit: if background {
+                Duration::from_secs(timeout_secs)
+            } else {
+                BACKGROUND_LIMIT
+            },
+            row: call.clone(),
+            events: self.events.clone(),
+            shared: Arc::clone(&self.shared),
+        };
+        let task = self.spawner.spawn(job.run(done_tx));
+        self.shared.add_job(call.call_id.clone(), task);
+        let waited = if background {
+            None
+        } else {
+            tokio::time::timeout(Duration::from_secs(timeout_secs), done_rx)
+                .await
+                .ok()
+        };
+        match waited {
+            Some(Ok((status, output))) => {
+                call.output = output_tail(&output);
+                finished_report(status, &output, call)
+            }
+            Some(Err(_)) => Err("The command stopped before it reported.".to_owned()),
+            None => {
+                lock(&self.in_background).insert(call.call_id.clone());
+                call.note = Some(if background {
+                    "Running in the background.".to_owned()
+                } else {
+                    format!("Still running after {timeout_secs} seconds; moved to the background.")
+                });
+                Ok(background_notice(&call.call_id, background, timeout_secs))
+            }
+        }
+    }
+}
+
+/// How long a background command may run before it is stopped.
+const BACKGROUND_LIMIT: Duration = Duration::from_hours(1);
+
+/// What the helper reads when a command keeps running without it, in `OpenCode`'s
+/// words so it doesn't poll.
+fn background_notice(call_id: &str, asked: bool, timeout_secs: u64) -> String {
+    let first = if asked {
+        format!("Command moved to the background (job {call_id}).")
+    } else {
+        format!(
+            "The command did not finish within its timeout of {timeout_secs} seconds and was moved to the background (job {call_id}). Do not start another copy while it is running."
+        )
+    };
+    format!(
+        "{first} You will be notified automatically when the command finishes, with its output.          Do not poll for completion: keep working on anything that does not depend on the          result, and if nothing else is left, end your response; you will be resumed when it          finishes."
+    )
+}
+
+/// The tool result for a command that ran to its end.
+fn finished_report(
+    status: CallStatus,
+    output: &str,
+    call: &mut CodeCall,
+) -> Result<String, String> {
+    match status {
+        CallStatus::Finished {
+            exit_code: Some(0), ..
+        } => Ok(format!("Exit code 0.\n{output}")),
+        CallStatus::Finished { exit_code, .. } => {
+            call.note = Some(match exit_code {
+                Some(code) => format!("Exited with code {code}."),
+                None => "Ended by a signal.".to_owned(),
+            });
+            Ok(format!(
+                "Exit code {}.\n{output}",
+                exit_code.map_or_else(|| "none (signal)".to_owned(), |c| c.to_string())
+            ))
+        }
+        CallStatus::TimedOut { .. } => {
+            call.note = Some("Stopped at its time limit.".to_owned());
+            Ok(format!("Stopped at its time limit.\n{output}"))
+        }
+        CallStatus::FailedToStart { message } => Err(message),
+        other => Err(format!("The command didn't finish ({other:?}).")),
+    }
+}
+
+/// One command run as an owned task: streams output to its transcript row, settles
+/// the row when it ends, hands the result to a waiting foreground call, and queues a
+/// notice for the helper's next turn when nobody was waiting.
+struct Job {
+    host: CommandHost,
+    command: String,
+    dir: PathBuf,
+    limit: Duration,
+    row: CodeCall,
+    events: Sender<Event>,
+    shared: Arc<Shared>,
+}
+
+impl Job {
+    async fn run(mut self, done: oneshot::Sender<(CallStatus, String)>) {
         let (output_tx, output_rx) = async_channel::unbounded::<Event>();
         let (_stop, stop) = oneshot::channel();
-        let dir = PathBuf::from(&self.shared.root);
+        let session_id = self.shared.session_id.clone();
         let live = {
-            let mut row = call.clone();
+            let mut row = self.row.clone();
             let events = self.events.clone();
-            let session_id = self.shared.session_id.clone();
+            let session_id = session_id.clone();
             async move {
                 let mut text = String::new();
                 while let Ok(event) = output_rx.recv().await {
@@ -859,12 +1011,13 @@ impl Access {
             }
         };
         let run = async {
-            let result = host
+            let result = self
+                .host
                 .run(
-                    command,
-                    &dir,
-                    Duration::from_secs(timeout_secs),
-                    &call.call_id,
+                    &self.command,
+                    &self.dir,
+                    self.limit,
+                    &self.row.call_id,
                     &output_tx,
                     stop,
                 )
@@ -873,29 +1026,43 @@ impl Access {
             result
         };
         let ((status, output), ()) = tokio::join!(run, live);
-        call.output = output_tail(&output);
-        match status {
-            CallStatus::Finished {
-                exit_code: Some(0), ..
-            } => Ok(format!("Exit code 0.\n{output}")),
-            CallStatus::Finished { exit_code, .. } => {
-                call.note = Some(match exit_code {
-                    Some(code) => format!("Exited with code {code}."),
-                    None => "Ended by a signal.".to_owned(),
-                });
-                Ok(format!(
-                    "Exit code {}.\n{output}",
-                    exit_code.map_or_else(|| "none (signal)".to_owned(), |c| c.to_string())
-                ))
-            }
-            CallStatus::TimedOut { .. } => {
-                call.note = Some(format!("Stopped after {timeout_secs} seconds."));
-                Ok(format!("Timed out after {timeout_secs}s.\n{output}"))
-            }
-            CallStatus::FailedToStart { message } => Err(message),
-            other => Err(format!("The command didn't finish ({other:?}).")),
+        // Nobody waiting means the command ran in the background: settle its row and
+        // tell the helper next time it works.
+        if let Err((status, output)) = done.send((status, output)) {
+            self.row.output = output_tail(&output);
+            let report = finished_report(status, &output, &mut self.row);
+            self.row.state = match &report {
+                Ok(_) if self.row.note.is_none() => CallState::Done,
+                Ok(_) => CallState::Failed,
+                Err(message) => {
+                    self.row.note = Some(message.clone());
+                    CallState::Failed
+                }
+            };
+            let _ = self.events.try_send(Event::Code(CodeEvent::Call {
+                session_id,
+                call: self.row.clone(),
+            }));
+            let body = report.unwrap_or_else(|message| message);
+            self.shared.push_notice(format!(
+                "<background-result job=\"{}\" command=\"{}\">\n{}\n</background-result>",
+                self.row.call_id,
+                self.command.replace('"', "'"),
+                output_tail(&body)
+            ));
         }
     }
+}
+
+/// The prompt the model gets: finished background results first, then the request.
+pub(super) fn with_notices(notices: &[String], prompt: String) -> String {
+    if notices.is_empty() {
+        return prompt;
+    }
+    let mut text = notices.join("\n\n");
+    text.push_str("\n\n");
+    text.push_str(&prompt);
+    text
 }
 
 #[async_trait::async_trait]
@@ -991,7 +1158,11 @@ impl ProjectAccess for Access {
         self.show(&call);
         let outcome = match self.run(request, &mut call, prepared).await {
             Ok(report) => {
-                call.state = CallState::Done;
+                call.state = if lock(&self.in_background).remove(&call.call_id) {
+                    CallState::Running
+                } else {
+                    CallState::Done
+                };
                 if call.kind == CallKind::Look {
                     call.output = output_tail(&report);
                 }

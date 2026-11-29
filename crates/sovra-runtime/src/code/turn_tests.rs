@@ -155,6 +155,8 @@ fn setup(mode: PermissionMode) -> (Arc<Access>, Arc<Memory>, async_channel::Rece
         )),
         output: None,
         remote: None,
+        spawner: tokio::runtime::Handle::current(),
+        in_background: Mutex::new(std::collections::HashSet::new()),
     });
     (access, memory, received)
 }
@@ -526,6 +528,8 @@ fn with_tools(redirect: &str, skills: Vec<sovra_core::code::skills::CodeSkill>) 
         )),
         output: None,
         remote: None,
+        spawner: tokio::runtime::Handle::current(),
+        in_background: Mutex::new(std::collections::HashSet::new()),
     });
     access.set_skills(skills);
     access
@@ -867,6 +871,8 @@ async fn connected_service_calls_follow_the_rules_and_reach_the_service() {
         )),
         output: None,
         remote: Some(Arc::new(FakeRemote)),
+        spawner: tokio::runtime::Handle::current(),
+        in_background: Mutex::new(std::collections::HashSet::new()),
     });
     let request = || CodeToolRequest::Connected {
         service_id: "figma".into(),
@@ -945,4 +951,38 @@ async fn nested_instruction_files_join_the_first_read_of_their_folder_once() {
         panic!("read");
     };
     assert!(!second.contains("New instructions"), "{second}");
+}
+
+#[tokio::test]
+async fn background_results_are_queued_for_the_next_turn_once() {
+    let (access, _, _) = setup(PermissionMode::AcceptEdits);
+    assert_eq!(access.shared.take_notices(), Vec::<String>::new());
+    access
+        .shared
+        .push_notice("<background-result job=\"j1\">done</background-result>".into());
+    assert_eq!(
+        super::with_notices(&access.shared.take_notices(), "Next step".into()),
+        "<background-result job=\"j1\">done</background-result>\n\nNext step"
+    );
+    assert_eq!(
+        super::with_notices(&access.shared.take_notices(), "Next step".into()),
+        "Next step"
+    );
+    assert_eq!(access.shared.running_jobs(), 0);
+    // Without a command host, background commands fail plainly instead of hanging.
+    let outcome = access
+        .call(
+            "bg-1",
+            CodeToolRequest::Command {
+                command: "sleep 30".into(),
+                description: "Wait".into(),
+                timeout_secs: 1,
+                background: true,
+            },
+        )
+        .await;
+    assert_eq!(
+        outcome,
+        CodeToolOutcome::Failed("Commands aren't available on this computer.".into())
+    );
 }

@@ -266,6 +266,7 @@ fn commands_report_the_folders_they_change_into() {
             command: text.into(),
             description: String::new(),
             timeout_secs: 1,
+            background: false,
         }
         .action("/work/app")
         .expect("commands are checked")
@@ -339,4 +340,19 @@ fn connected_service_tools_check_the_service_rules_and_read_as_a_sentence() {
         })
     );
     assert_eq!(request.summary(), "Use Figma: get_file");
+}
+
+#[test]
+fn background_commands_say_so_in_their_summary() {
+    let background = CodeToolRequest::Command {
+        command: "npm run dev".into(),
+        description: String::new(),
+        timeout_secs: 120,
+        background: true,
+    };
+    assert_eq!(background.summary(), "Run in the background npm run dev");
+    assert!(matches!(
+        background.action("/work/app"),
+        Some(ToolAction::Command { .. })
+    ));
 }

@@ -98,6 +98,13 @@ package version.
   also take **Not now, do this instead** with a sentence the helper continues from
   rather than retrying. Plan mode still refuses edits whatever the rules say.
 
+- **Code: commands can run in the background.** The helper can start a command in the
+  background (a dev server, a long build) and keep working; the row keeps showing the
+  output, and when the command ends its result is given to the helper at the start of
+  its next turn, as OpenCode does. A command that is still running when its time limit
+  passes moves to the background instead of being killed. Background commands stop
+  after an hour, or when Sovra closes.
+
 - **Code: instruction files in subfolders reach the helper when it works there.** The
   first time the helper reads a file or lists a folder under a subfolder, any `AGENTS.md`
   (or `CLAUDE.md` where there is no `AGENTS.md`) between that folder and the project
