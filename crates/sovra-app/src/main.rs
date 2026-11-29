@@ -196,6 +196,7 @@ fn main() -> anyhow::Result<ExitCode> {
                 projects: directories::UserDirs::new()
                     .map(|dirs| dirs.home_dir().join("Sovra Projects")),
                 skill_files: Some(Arc::new(sovra_skills::LocalSkillFiles)),
+                agent_files: Some(Arc::new(sovra_skills::LocalAgentFiles)),
                 home: directories::UserDirs::new().map(|dirs| dirs.home_dir().to_path_buf()),
             }),
             training: Some(sovra_runtime::TrainingConfig {

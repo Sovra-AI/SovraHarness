@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use async_channel::Sender;
 use sovra_core::Event;
+use sovra_core::code::agent_files::{self, AgentOverride};
 use sovra_core::code::skills::{self, CodeSkill, SkillFiles};
 use sovra_core::code::webfetch::WebFetchRequest;
 use sovra_core::code::{
@@ -55,6 +56,8 @@ pub(super) struct Shared {
     /// The project's configured rules and `default_agent`, kept so the preset can be
     /// rebuilt when the mode changes (Plan runs as `OpenCode`'s plan agent).
     configured: Mutex<(Vec<PermissionRule>, Option<String>)>,
+    /// What the project's agent files say about each agent id, re-read every turn.
+    agent_files: Mutex<Vec<AgentOverride>>,
     /// Approval cards waiting for an answer, by call id, with the rule "Always allow
     /// this" would save.
     pub(super) waiting: Mutex<HashMap<String, Waiting>>,
@@ -76,6 +79,7 @@ impl Shared {
                 approvals: Vec::new(),
             }),
             configured: Mutex::new((Vec::new(), None)),
+            agent_files: Mutex::new(Vec::new()),
             waiting: Mutex::new(HashMap::new()),
             checkpoints: Mutex::new(CheckpointLog::default()),
             turn: Mutex::new(0),
@@ -119,7 +123,31 @@ impl Shared {
     fn rebuild_rules(&self) {
         let agent = self.agent();
         let configured = lock(&self.configured);
-        lock(&self.rules).rules = session_rules(agent, &configured.0);
+        let mut rules = session_rules(agent, &configured.0);
+        // An agent file's rules come after the project's, as `OpenCode` orders them.
+        if let Some(file) = lock(&self.agent_files)
+            .iter()
+            .find(|file| file.id == agent.id())
+        {
+            rules.extend(agent_files::file_rules(file));
+        }
+        lock(&self.rules).rules = rules;
+    }
+
+    /// Takes the layered agent files and re-applies the session's rules.
+    pub(super) fn set_agent_files(&self, files: Vec<AgentOverride>) {
+        *lock(&self.agent_files) = files;
+        self.rebuild_rules();
+    }
+
+    /// The system prompt an agent file gives the session's agent, with its id.
+    pub(super) fn agent_prompt(&self) -> Option<(&'static str, String)> {
+        let agent = self.agent();
+        lock(&self.agent_files)
+            .iter()
+            .find(|file| file.id == agent.id())
+            .and_then(|file| file.system.clone())
+            .map(|system| (agent.id(), system))
     }
 
     /// Delivers `answer` to its card. Returns `None` when no card waits under that id.

@@ -275,3 +275,43 @@ fn the_default_agent_is_configured_then_build_then_the_first_selectable() {
     assert_eq!(normalize_action("apply_patch"), "edit");
     assert_eq!(normalize_action("task"), "subagent");
 }
+
+#[test]
+fn file_rules_become_session_rules_and_unknown_ones_are_dropped() {
+    use crate::code::{PermissionRule, RuleTarget};
+    let agent = AgentOverride {
+        id: "build".to_owned(),
+        permissions: vec![
+            rule("webfetch", "https://docs.rs/*", RuleEffect::Allow),
+            rule("shell", "*", RuleEffect::Ask),
+            rule("teleport", "*", RuleEffect::Deny),
+        ],
+        ..AgentOverride::default()
+    };
+    assert_eq!(
+        super::file_rules(&agent),
+        [
+            PermissionRule {
+                effect: RuleEffect::Allow,
+                target: RuleTarget::Tool {
+                    action: "webfetch".to_owned(),
+                    pattern: "https://docs.rs/*".to_owned(),
+                },
+            },
+            PermissionRule {
+                effect: RuleEffect::Ask,
+                target: RuleTarget::AnyCommand,
+            },
+        ]
+    );
+    let layered = super::layered([
+        agent.clone(),
+        AgentOverride {
+            steps: Some(3),
+            ..agent
+        },
+    ]);
+    assert_eq!(layered.len(), 1);
+    assert_eq!(layered[0].permissions.len(), 6);
+    assert_eq!(layered[0].steps, Some(3));
+}

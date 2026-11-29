@@ -42,6 +42,7 @@ fn client_full(
                 projects: Some(root.join("projects")),
                 skill_files: None,
                 home: None,
+                agent_files: None,
             }),
             ..crate::RuntimeServices::default()
         },

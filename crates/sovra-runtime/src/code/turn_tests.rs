@@ -540,15 +540,16 @@ async fn web_pages_come_back_as_markdown_and_denied_redirects_stop() {
         .await;
     assert_eq!(outcome, CodeToolOutcome::Done("# Docs\n\nHello".to_owned()));
 
-    access
-        .shared
-        .set_rules(vec![sovra_core::code::PermissionRule {
-            effect: sovra_core::code::RuleEffect::Deny,
+    access.shared.set_rules(
+        vec![PermissionRule {
+            effect: RuleEffect::Deny,
             target: RuleTarget::Tool {
                 action: "webfetch".to_owned(),
                 pattern: "https://blocked.example.org*".to_owned(),
             },
-        }]);
+        }],
+        None,
+    );
     let outcome = access
         .call("f2", fetch("https://docs.example.com/start"))
         .await;
@@ -600,15 +601,16 @@ async fn skills_load_by_id_and_rules_hide_them_from_the_list() {
         matches!(missing, CodeToolOutcome::Failed(message) if message.contains("no skill has that id"))
     );
 
-    access
-        .shared
-        .set_rules(vec![sovra_core::code::PermissionRule {
-            effect: sovra_core::code::RuleEffect::Deny,
+    access.shared.set_rules(
+        vec![PermissionRule {
+            effect: RuleEffect::Deny,
             target: RuleTarget::Tool {
                 action: "skill".to_owned(),
                 pattern: "secret".to_owned(),
             },
-        }]);
+        }],
+        None,
+    );
     let guidance = access
         .set_skills(vec![skill("release"), skill("secret")])
         .expect("one skill listed");
@@ -663,5 +665,58 @@ async fn a_missing_file_suggests_what_was_meant() {
     assert_eq!(
         outcome,
         CodeToolOutcome::Failed("File not found: docs/none.md".into())
+    );
+}
+
+#[test]
+fn agent_file_rules_and_prompts_follow_the_sessions_agent() {
+    use sovra_core::code::agent_files::{AgentOverride, FileRule};
+    use sovra_core::code::{CheckContext, Decision, RuleEffect, ToolAction};
+
+    let shared = Shared::new("s1", "/work/app", PermissionMode::Manual);
+    shared.set_agent_files(vec![
+        AgentOverride {
+            id: "build".to_owned(),
+            system: Some("Build carefully.".to_owned()),
+            permissions: vec![FileRule {
+                action: "webfetch".to_owned(),
+                resource: "*".to_owned(),
+                effect: RuleEffect::Deny,
+            }],
+            ..AgentOverride::default()
+        },
+        AgentOverride {
+            id: "plan".to_owned(),
+            system: Some("Plan first.".to_owned()),
+            ..AgentOverride::default()
+        },
+    ]);
+    let fetch = ToolAction::Tool {
+        action: "webfetch".to_owned(),
+        resource: "https://docs.rs/".to_owned(),
+        read_only: true,
+    };
+    let context = |mode| CheckContext {
+        mode,
+        sandboxed: false,
+        os: sovra_core::terminal::HostOs::Linux,
+    };
+    assert!(matches!(
+        shared.decision(&fetch, context(PermissionMode::Manual)),
+        Decision::Deny(_)
+    ));
+    assert_eq!(
+        shared.agent_prompt(),
+        Some(("build", "Build carefully.".to_owned()))
+    );
+
+    shared.set_mode(PermissionMode::Plan);
+    assert_eq!(
+        shared.decision(&fetch, context(PermissionMode::Plan)),
+        Decision::Allow
+    );
+    assert_eq!(
+        shared.agent_prompt(),
+        Some(("plan", "Plan first.".to_owned()))
     );
 }

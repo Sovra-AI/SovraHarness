@@ -8,7 +8,7 @@
 //! The `sovra-skills` adapter finds the files and parses the YAML into [`Front`]
 //! (keeping key order); everything here is pure.
 
-use super::RuleEffect;
+use super::{PermissionRule, RuleEffect};
 
 /// Frontmatter as parsed YAML, with mapping order kept.
 #[derive(Debug, Clone, PartialEq)]
@@ -465,6 +465,29 @@ pub fn apply(agents: &mut Vec<AgentOverride>, files: impl IntoIterator<Item = Ag
         agent.system = system.or(agent.system.take());
         agent.permissions.extend(permissions);
     }
+}
+
+/// Every file applied in load order, from nothing: what the files say about each
+/// agent id (built-in ids included).
+pub fn layered(files: impl IntoIterator<Item = AgentOverride>) -> Vec<AgentOverride> {
+    let mut agents = Vec::new();
+    apply(&mut agents, files);
+    agents
+}
+
+/// An agent file's rules as session rules, in order. A rule naming something Sovra
+/// can't check (an unknown action, an invalid path pattern) is left out.
+pub fn file_rules(agent: &AgentOverride) -> Vec<PermissionRule> {
+    agent
+        .permissions
+        .iter()
+        .filter_map(|rule| {
+            super::config::target(&rule.action, &rule.resource).map(|target| PermissionRule {
+                effect: rule.effect,
+                target,
+            })
+        })
+        .collect()
 }
 
 /// Whether the developer can pick the agent for a session.

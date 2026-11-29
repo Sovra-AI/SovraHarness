@@ -1,5 +1,6 @@
 //! Ordered, durable Code sessions. Project IO never runs on the UI or command loop.
 
+mod agent_defs;
 mod approvals;
 mod git;
 mod headless;
@@ -49,6 +50,8 @@ pub struct CodeConfig {
     pub skill_files: Option<Arc<dyn sovra_core::code::skills::SkillFiles>>,
     /// The home folder, for `~/.claude/skills` and `~/.agents/skills`.
     pub home: Option<PathBuf>,
+    /// Reads `OpenCode` agent files; without it built-in agents run unchanged.
+    pub agent_files: Option<Arc<dyn sovra_core::code::agent_files::AgentFiles>>,
 }
 
 /// Runtime services a Code turn needs from elsewhere in the runtime.
@@ -766,11 +769,18 @@ impl Actor {
         {
             return Err("The helper is still working. Stop it or wait for it to finish.".into());
         }
-        let instructions = instructions::load(session.folder.clone(), self.globals())
+        let mut instructions = instructions::load(session.folder.clone(), self.globals())
             .await
             .map(|project| project.files)
             .unwrap_or_default();
         let folder = PathBuf::from(&session.folder);
+        let agents = agent_defs::read(
+            self.config.as_ref().and_then(|c| c.agent_files.clone()),
+            self.config.as_ref().and_then(|c| c.global_config.clone()),
+            instructions::project_root(&folder),
+            folder.clone(),
+        )
+        .await;
         let found = skill_files::discover(
             self.config.as_ref().and_then(|c| c.skill_files.clone()),
             self.config.as_ref().and_then(|c| c.home.clone()),
@@ -842,6 +852,14 @@ impl Actor {
         let live = self.live(&session).await?;
         live.shared.begin_turn();
         let shared = Arc::clone(&live.shared);
+        live.shared.set_agent_files(agents);
+        if let Some((id, prompt)) = live.shared.agent_prompt() {
+            // Project content, like AGENTS.md: it can't grant permissions.
+            instructions.push(sovra_core::code::ProjectInstruction {
+                path: format!("Agent file for {id}"),
+                text: prompt,
+            });
+        }
         let skill_guidance = live.access.set_skills(found.skills);
         let turn = sovra_adk::CodeTurn {
             prompt: skill_files::with_mentioned(&prompt, &found.mentioned),

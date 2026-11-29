@@ -30,6 +30,9 @@ package version.
   Agent files are found on disk with links followed and `node_modules` skipped, the
   author's key order is kept (it decides which rule wins), and frontmatter with an
   unquoted colon is retried quoted, as OpenCode does; unreadable files are reported.
+  A file for a built-in agent (`.opencode/agents/build.md`, `plan.md`) applies to the
+  session: its rules come after the project's, and its prompt joins the project
+  instructions. Files are read again before every request.
 
 - **Code tab skill files (in progress).** Rules for OpenCode-style skills: `SKILL.md`
   folders (and top-level `*.md` files) under `.claude/skills`, `.agents/skills`,

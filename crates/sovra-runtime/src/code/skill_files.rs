@@ -52,7 +52,7 @@ pub(super) async fn discover(
 
 /// `root` and each folder below it down to `folder`, outermost first. A folder
 /// outside `root` stands alone.
-fn project_dirs(root: &Path, folder: &Path) -> Vec<String> {
+pub(super) fn project_dirs(root: &Path, folder: &Path) -> Vec<String> {
     let Ok(below) = folder.strip_prefix(root) else {
         return folder.to_str().map(str::to_owned).into_iter().collect();
     };

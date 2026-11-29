@@ -147,7 +147,7 @@ pub fn parse_config(text: &str) -> Result<ProjectConfig, String> {
 }
 
 /// `OpenCode`'s `(action, resource)` pair as a Sovra rule target.
-fn target(action: &str, resource: &str) -> Option<RuleTarget> {
+pub(super) fn target(action: &str, resource: &str) -> Option<RuleTarget> {
     let resource = resource.trim();
     match action {
         "*" => (resource == "*").then_some(RuleTarget::Any),
