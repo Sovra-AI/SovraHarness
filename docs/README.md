@@ -28,6 +28,7 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 | Train your own small AI, alone or with your group | [Training](training.md) |
 | Connect WhatsApp or Telegram | [Messaging](communications.md) |
 | Use Gmail drafts, Calendar, Drive, Contacts, or Tasks | [Google](google.md) |
+| Let a helper change code in a project folder | [Code tab](code-tab.md) |
 | Work with repositories and issues | [GitHub](github.md) |
 | Link S3 buckets, Azure containers or WebDAV file servers | [Online storage](online-storage.md) |
 | Download plugins or publish a catalog | [Plugin contract and GitHub Pages](plugins.md) |

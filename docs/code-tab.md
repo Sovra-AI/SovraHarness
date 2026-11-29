@@ -1,0 +1,100 @@
+# Code tab
+
+The **Code** tab is a coding workspace for a real project folder on your computer.
+You say what you want; Sovra's helper reads the project, changes files, runs your
+build and tests, and shows every step. It follows the rules and file formats of
+[OpenCode](https://opencode.ai), so a project already set up for OpenCode or Claude
+Code works as it is. Opening a project, permission modes, approval cards, undo and
+git are described in the [project README](../README.md#what-you-can-do); this guide covers
+what the helper can draw on and how to steer it.
+
+Developer words (diff, commit, subagent) are used on the Code tab only.
+
+## Give the helper skills
+
+A skill is a set of instructions for one kind of task, kept as a Markdown file. The
+helper is told each available skill's name and description, and reads the full text
+only when a task matches.
+
+1. Make a folder for the skill with a `SKILL.md` inside, in one of these places:
+   - in the project: `.opencode/skills/<name>/`, `.claude/skills/<name>/` or
+     `.agents/skills/<name>/`;
+   - for every project: the same folders under your home folder, or
+     `~/.config/opencode/skills/<name>/`.
+
+   A Markdown file directly inside a `skills` folder (`skills/release.md`) is a skill
+   too.
+2. Start `SKILL.md` with a short header:
+
+   ```markdown
+   ---
+   name: Release
+   description: Bump the version, tag it and write the release notes.
+   ---
+   Steps the helper should follow…
+   ```
+
+3. Send your request. Skills are found again before every request, so a new or
+   edited skill applies straight away.
+
+To use a skill directly, write `@` and its folder name in your request
+(`@release ship 1.2`). A skill without a `description`, or with
+`disable-model-invocation: true`, is only used when you name it. When two folders
+hold a skill with the same name, the project's `.opencode` copy wins. Files over
+256 KB are ignored, and a rule that denies `skill` for a name hides that skill.
+
+## Change how the built-in helper works
+
+The helper runs as OpenCode's `build` agent, or `plan` while the session is in
+**Plan** mode. A file named after one of them in `.opencode/agents/` (for example
+`.opencode/agents/build.md`) changes that agent for the project: its text joins the
+project instructions, and permission rules in its header apply after the project's
+own. Files under `~/.config/opencode/agents/` apply to every project. OpenCode's older
+format (`tools:` and `permission:` maps, `prompt:`) is read too, and the order in
+which you write rules is kept, because the last matching rule wins.
+
+Agent files are read again before every request. A file Sovra can't read is skipped
+and noted in the log.
+
+## Let the helper look things up
+
+The helper can fetch a web page you name, such as a library's documentation or an
+issue, and read it as Markdown, plain text or the page source. Pages on your own
+computer or local network are never fetched, and every redirect is checked against
+your rules before it is followed. A page over 5 MB isn't read, and a fetch stops
+after 30 seconds unless the helper asks for longer (two minutes at most).
+
+To stop or limit fetching, add a `webfetch` rule to the project's `opencode.json`;
+"Always allow this" on a card saves the whole site.
+
+## Answer the helper's questions
+
+When a choice is yours to make, the helper can stop and ask. The question appears
+in the conversation with its options: pick one to answer, or choose **Skip** to let
+the helper decide. Stop also dismisses a waiting question. Typing your own answer and
+picking several options at once aren't available on the card yet.
+
+In a headless run (`--code-headless`) no one is there to answer, so questions are
+skipped with a note telling the helper to use its judgement. With `--auto`, each
+question takes its first option, which the helper is asked to make its recommended
+one.
+
+## Hand work to a helper agent
+
+For a large search or a self-contained piece of work, the helper can start a second
+helper with a fresh conversation:
+
+- **explore** searches and reads quickly and never changes files;
+- **general** can do multi-step work, following your permission mode.
+
+Its steps appear in the conversation labelled **Explore** or **General**, its edits
+ask (or not) as your mode says, and **Undo** covers them. Only its final report goes
+back to the main helper. A helper agent can't start another one, and it doesn't use
+connected services. The main helper waits for the report before it carries on.
+
+## Long results
+
+When a command or search prints more than 2,000 lines or 50 KiB, the helper sees the
+start and a note saying where the full text was saved, so it can read or search the
+rest. Saved output is private to your user account, kept in Sovra's data folder
+under `code/tool-output`, and removed after seven days.

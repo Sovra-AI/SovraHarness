@@ -14,6 +14,9 @@ package version.
 
 ## [Unreleased]
 
+- **Code tab guide.** `docs/code-tab.md` explains skills, agent files, fetching web
+  pages, answering the helper's questions, helper agents and long results.
+
 - **Code helper hands tasks to helper agents.** OpenCode's `subagent` tool: the helper can
   give a self-contained task to `explore` (fast, read-only searching) or `general`
   (multi-step work), which runs with a fresh conversation and that agent's rules and
