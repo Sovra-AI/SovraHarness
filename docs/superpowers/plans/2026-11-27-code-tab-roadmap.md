@@ -61,6 +61,10 @@ terminal's process runner. The Code view renders the transcript, tool rows, appr
 cards, todos and the composer. Sub-plan 5 is partly in: line diffs on change cards
 and Undo for the last request. Web search and board guidance (Raspberry Pi,
 BeagleBone, ESP32, …) reach the helper. Chat's coding panel offers **Continue in Code**.
+Sub-plan 8 is partly in ([git and worktrees](2026-11-27-code-tab-08-git-worktrees.md)):
+per-session git status, commit, branch switch and new worktree sessions, with a git
+strip in the session header. Worktree removal, a running-session badge and split
+view remain.
 
 ## Sub-plans
 
@@ -73,7 +77,7 @@ BeagleBone, ESP32, …) reach the helper. Chat's coding panel offers **Continue 
 | 5 | Diff review | 4 | Changes card (`+N −M`), `component::diff` pane (split/unified), per-line comments sent back as a revision turn, per-file accept/reject in Manual mode, rewind UI |
 | 6 | OS sandbox | 4 | **Spike first** (one day per OS, results written into the sub-plan): new `sovra-sandbox` crate owning Linux Landlock + seccomp, macOS Seatbelt profile, Windows restricted token / AppContainer; network off by default with per-host allow rules; a `LAYERS` row with reason; Bypass and Auto unlocked only when the sandbox reports active |
 | 7 | Terminal pane | 6 | **Spike first:** interactive PTY (Unix `openpty`, Windows ConPTY) in the runtime, a terminal grid emulator rendered in `sovra-ui`; opens in the session folder with the sandboxed environment |
-| 8 | Git, worktrees and parallel sessions | 2, 4 | `git` CLI through the bounded process runner (no `git2`: its HTTPS transport pulls in banned OpenSSL); status, branch, commit; worktrees under `<project>/.sovra/worktrees/`; parallel runs; split view |
+| 8 | [Git, worktrees and parallel sessions](2026-11-27-code-tab-08-git-worktrees.md) | 2, 4 | `git` CLI through the bounded process runner (no `git2`: its HTTPS transport pulls in banned OpenSSL); status, branch, commit; worktrees under `<project>/.sovra/worktrees/`; parallel runs; split view |
 | 9 | Editor and LSP | 3, 4 | File pane on `input::EditorState`; LSP client over stdio (`lsp-types`) in the runtime; diagnostics after each edit fed back to the helper; completion/hover/definition providers bridged through `Command`/`Event` |
 | 10 | Subagents, MCP and background tasks | 4 | `spawn_subagent` tool with restricted tool sets; connected MCP services offered through `McpRuntime::offers_for` and gated by `decide`; a Tasks pane listing subagents and background commands with Stop |
 | 11 | Dev server, resume and context | 4, 7 | Dev-server status pane (detected URL, logs, **Open in browser**); session resume with persisted helper history; context-usage card and compaction |
