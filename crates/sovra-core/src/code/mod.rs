@@ -3,6 +3,7 @@
 //! and the UI renders. Unlike the rest of Sovra, the Code tab is for developers, so its
 //! copy may use developer terms (diff, commit, worktree, sandbox).
 
+mod agents;
 mod checkpoints;
 mod commands;
 mod config;
@@ -18,6 +19,7 @@ mod permissions;
 mod tools;
 mod turns;
 
+pub use agents::{CodeAgent, default_rules, session_rules};
 pub use checkpoints::{Before, Checkpoint, CheckpointLog};
 pub use commands::{
     MAX_COMMAND_FILE_BYTES, MAX_COMMAND_NAME_CHARS, MAX_SHELL_BLOCKS, SlashCommand,

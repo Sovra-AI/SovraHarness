@@ -7,9 +7,10 @@ use std::time::Duration;
 
 use sovra_core::Event;
 use sovra_core::code::{
-    Before, CallState, CodeAnswer, CodeCall, CodeEvent, CodeToolOutcome, CodeToolRequest,
-    FolderEntry, Found, GrepMatch, PathPattern, PermissionMode, ProjectAccess, ProjectFileError,
-    ProjectFiles, RuleTarget,
+    AskReason, Before, CallState, CheckContext, CodeAgent, CodeAnswer, CodeCall, CodeEvent,
+    CodeToolOutcome, CodeToolRequest, Decision, DenyReason, FolderEntry, Found, GrepMatch,
+    PathPattern, PermissionMode, PermissionRule, ProjectAccess, ProjectFileError, ProjectFiles,
+    ProjectPath, RuleEffect, RuleTarget, ToolAction,
 };
 
 use super::{Access, Shared};
@@ -398,5 +399,60 @@ async fn declining_with_instructions_tells_the_model_what_to_do() {
     assert_eq!(
         declined.note.as_deref(),
         Some("Change the test instead of the code.")
+    );
+}
+
+#[test]
+fn the_rule_preset_follows_the_mode_and_the_project_default_agent() {
+    use sovra_core::terminal::HostOs;
+
+    let shared = Shared::new("s1", "/work/app", PermissionMode::Manual);
+    let context = |mode| CheckContext {
+        mode,
+        sandboxed: false,
+        os: HostOs::Linux,
+    };
+    let env = ToolAction::Read(ProjectPath::Inside(".env".into()));
+    let question = ToolAction::Tool {
+        action: "question".into(),
+        resource: "q".into(),
+        read_only: false,
+    };
+    // OpenCode's defaults apply before any project file is read.
+    assert_eq!(
+        shared.decision(&env, context(PermissionMode::Manual)),
+        Decision::Ask(AskReason::Rule)
+    );
+    assert_eq!(
+        shared.decision(&question, context(PermissionMode::Manual)),
+        Decision::Allow
+    );
+    // The project's rules come after the preset and win; `default_agent: general`
+    // can't drive a session, so build stays.
+    shared.set_rules(
+        vec![PermissionRule {
+            effect: RuleEffect::Allow,
+            target: RuleTarget::Read(PathPattern::new("**/*.env").expect("pattern")),
+        }],
+        Some("general".into()),
+    );
+    assert_eq!(
+        shared.decision(&env, context(PermissionMode::Manual)),
+        Decision::Allow
+    );
+    assert_eq!(shared.agent(), CodeAgent::Build);
+    // Switching to Plan rebuilds the preset as the plan agent, keeping the project rules.
+    shared.set_mode(PermissionMode::Plan);
+    assert_eq!(shared.agent(), CodeAgent::Plan);
+    assert_eq!(
+        shared.decision(
+            &ToolAction::Edit(ProjectPath::Inside("src/lib.rs".into())),
+            context(PermissionMode::Plan)
+        ),
+        Decision::Deny(DenyReason::PlanMode)
+    );
+    assert_eq!(
+        shared.decision(&env, context(PermissionMode::Plan)),
+        Decision::Allow
     );
 }

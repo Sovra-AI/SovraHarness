@@ -707,7 +707,7 @@ impl Actor {
             for problem in &loaded.problems {
                 tracing::warn!(%problem, "project config skipped");
             }
-            shared.set_rules(loaded.config.permissions);
+            shared.set_rules(loaded.config.permissions, loaded.config.default_agent);
             if let Some(approvals) = &self.approvals {
                 for rule in approvals.for_project(&session.folder) {
                     shared.approve(rule.target);

@@ -43,10 +43,12 @@ the runtime services it calls).
      combine deny > ask > allow; macOS path actions case-insensitive.
    - [x] Actions: read, edit, glob, grep, shell, subagent, skill, question, webfetch,
      websearch, external_directory, `<server>_<tool>`.
-   - [ ] Default rules (`*:* allow`, `.env` ask) + per-agent rules (build, plan,
-     general, explore). Sovra's modes become presets that *append* rules: Manual =
-     `edit ask`, `shell ask` (non-read-only); Accept edits = `edit allow`; Plan = plan
-     agent; Auto/Bypass as today.
+   - [x] Default rules (`*:* allow`, `.env` ask) + per-agent rules (build, plan,
+     general, explore) in `code/agents.rs` (`CodeAgent`, `session_rules`). Sovra's
+     modes stand in for `*:* allow`: a blanket allow (`RuleTarget::Any`/`AnyCommand`)
+     defers to the mode, a blanket deny/ask is literal. Plan mode = plan agent;
+     `default_agent` picks build/plan. Still open: wiring general/explore to the
+     `subagent` tool (§4).
    - [x] Shell scanner: sub-commands via the terminal analyser; "always" prefixes from
      `suggested_rule`; `cd`/`pushd` targets resolved and checked against the outside-
      folder rules; unclear commands ask with no "always". (ARITY table: Sovra's

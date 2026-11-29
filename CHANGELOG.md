@@ -53,6 +53,16 @@ package version.
   also take **Not now, do this instead** with a sentence the helper continues from
   rather than retrying. Plan mode still refuses edits whatever the rules say.
 
+- **Code: OpenCode's default rules and helper presets.** Every session starts from
+  OpenCode's base policy: `.env` files ask before they are read (`.env.example` doesn't),
+  and everything else follows the permission mode. Plan mode runs as OpenCode's plan
+  agent; a project's `default_agent` picks build or plan; the general and explore helper
+  presets (no questions or sub-helpers for general; read, search and fetch only for
+  explore) are ready for the helper tool. `opencode.json` rules `"*": "*"` and
+  `"shell": "*"` are now understood: a blanket allow hands the decision back to the mode,
+  a blanket deny or ask is literal, and a pattern without a folder (`*.env`) applies at
+  every depth, as in OpenCode.
+
 - **Code: slash commands from files, standing instructions and smarter edits.**
   `.opencode/commands/<name>.md` files (and `~/.config/opencode/commands`) appear as
   `/name` in a session, with OpenCode's template rules: `$ARGUMENTS`, `$1`…`$N` (the

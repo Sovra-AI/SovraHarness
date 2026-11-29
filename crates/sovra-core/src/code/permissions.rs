@@ -4,6 +4,11 @@
 //! **the last matching rule wins**. Saved approvals ("Always allow this") are kept
 //! apart from configured rules: they can settle an *ask*, never a *deny*. When no
 //! rule matches, the session's permission mode decides.
+//!
+//! `OpenCode` starts from `*:* allow`; Sovra's modes are that floor made explicit, so a
+//! blanket allow (`Any`, `AnyCommand`) hands the decision to the mode instead of
+//! allowing outright, while a blanket deny or ask is literal. `agents.rs` builds the
+//! presets from these rules.
 
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +52,10 @@ pub enum RuleTarget {
         action: String,
         pattern: String,
     },
+    /// Every action (`OpenCode`'s `*:*`). With `Allow`, the mode decides.
+    Any,
+    /// Every command (`OpenCode`'s `shell *`). With `Allow`, the mode decides.
+    AnyCommand,
 }
 
 /// A permission rule. In a list, order matters: the last matching rule wins.
@@ -164,17 +173,18 @@ pub fn decide(set: &PermissionSet, action: &ToolAction, context: CheckContext) -
             }
         }
     }
+    // Plan mode refuses edits whatever the rules say; the plan is approved by
+    // switching mode, not by a rule. Judged first so the card explains the mode,
+    // not a rule the person never wrote.
+    if matches!(action, ToolAction::Edit(_)) && context.mode == PermissionMode::Plan {
+        return Decision::Deny(DenyReason::PlanMode);
+    }
     let decision = match configured(&set.rules, action, context.os) {
         Some(RuleEffect::Deny) => return Decision::Deny(DenyReason::Rule),
         Some(RuleEffect::Ask) => Decision::Ask(AskReason::Rule),
         Some(RuleEffect::Allow) => Decision::Allow,
         None => baseline(action, context),
     };
-    // Plan mode refuses edits whatever the rules say; the plan is approved by
-    // switching mode, not by a rule.
-    if matches!(action, ToolAction::Edit(_)) && context.mode == PermissionMode::Plan {
-        return Decision::Deny(DenyReason::PlanMode);
-    }
     match decision {
         Decision::Ask(_)
             if configured(&set.approvals, action, context.os) == Some(RuleEffect::Allow) =>
@@ -262,9 +272,17 @@ fn configured(rules: &[PermissionRule], action: &ToolAction, os: HostOs) -> Opti
         ToolAction::Command { command, .. } => command_effect(rules, command, os),
         _ => rules
             .iter()
-            .filter(|rule| targets(&rule.target, action, os))
-            .map(|rule| rule.effect)
-            .next_back(),
+            .rfind(|rule| targets(&rule.target, action, os))
+            .and_then(literal_effect),
+    }
+}
+
+/// A blanket allow is `OpenCode`'s `*:* allow` floor, which Sovra's mode stands for:
+/// it decides nothing itself. Every other matching rule means what it says.
+fn literal_effect(rule: &PermissionRule) -> Option<RuleEffect> {
+    match (&rule.target, rule.effect) {
+        (RuleTarget::Any | RuleTarget::AnyCommand, RuleEffect::Allow) => None,
+        _ => Some(rule.effect),
     }
 }
 
@@ -300,6 +318,7 @@ fn targets(target: &RuleTarget, action: &ToolAction, os: HostOs) -> bool {
                 action, resource, ..
             },
         ) => rule_action == action && wildcard(pattern, resource),
+        (RuleTarget::Any, _) => true,
         _ => false,
     }
 }
@@ -316,7 +335,10 @@ fn under(folder: &str, path: &str, os: HostOs) -> bool {
         }
     };
     let (folder, path) = (fold(folder), fold(path));
-    path == folder || (path.starts_with(&folder) && path[folder.len()..].starts_with('/'))
+    // `/` (every folder) folds to nothing and covers `C:/…` as well as `/…`.
+    folder.is_empty()
+        || path == folder
+        || (path.starts_with(&folder) && path[folder.len()..].starts_with('/'))
 }
 
 /// `OpenCode`'s wildcard: `*` matches anything (across `/`), `?` one character.
@@ -334,14 +356,17 @@ fn wildcard(pattern: &str, text: &str) -> bool {
     go(&pattern, &text)
 }
 
-/// Each sub-command takes the effect of the last command rule naming it. Across the
-/// chain, deny beats ask; allow needs every part covered and the terminal policy's
-/// agreement (it refuses to auto-run commands that must always ask).
+/// Each sub-command takes the effect of the last command rule naming it; a blanket
+/// rule (`Any`, `AnyCommand`) names every part. Across the chain, deny beats ask;
+/// allow needs every part named by a concrete allow rule and the terminal policy's
+/// agreement (it refuses to auto-run commands that must always ask). A part whose last
+/// rule is a blanket allow is left to the mode.
 fn command_effect(rules: &[PermissionRule], command: &str, os: HostOs) -> Option<RuleEffect> {
-    let command_rules: Vec<(&AllowRule, RuleEffect)> = rules
+    let command_rules: Vec<(Option<&AllowRule>, RuleEffect)> = rules
         .iter()
         .filter_map(|rule| match &rule.target {
-            RuleTarget::Command(words) => Some((words, rule.effect)),
+            RuleTarget::Command(words) => Some((Some(words), rule.effect)),
+            RuleTarget::Any | RuleTarget::AnyCommand => Some((None, rule.effect)),
             _ => None,
         })
         .collect();
@@ -361,14 +386,12 @@ fn command_effect(rules: &[PermissionRule], command: &str, os: HostOs) -> Option
     for part in &analysis.commands {
         let last = command_rules
             .iter()
-            .filter(|(words, _)| mentions(words, part, os))
-            .map(|(_, effect)| *effect)
-            .next_back();
+            .rfind(|(words, _)| words.is_none_or(|words| mentions(words, part, os)));
         match last {
-            Some(RuleEffect::Deny) => return Some(RuleEffect::Deny),
-            Some(RuleEffect::Ask) => asked = true,
-            Some(RuleEffect::Allow) => {}
-            None => all_allowed = false,
+            Some((_, RuleEffect::Deny)) => return Some(RuleEffect::Deny),
+            Some((_, RuleEffect::Ask)) => asked = true,
+            Some((Some(_), RuleEffect::Allow)) => {}
+            Some((None, RuleEffect::Allow)) | None => all_allowed = false,
         }
     }
     if asked {
@@ -381,8 +404,9 @@ fn command_effect(rules: &[PermissionRule], command: &str, os: HostOs) -> Option
         enabled: true,
         rules: command_rules
             .iter()
-            .filter(|(_, effect)| *effect == RuleEffect::Allow)
-            .map(|(words, _)| (*words).clone())
+            .filter_map(|(words, effect)| (*effect == RuleEffect::Allow).then_some(*words))
+            .flatten()
+            .cloned()
             .collect(),
     };
     matches!(
@@ -1129,6 +1153,172 @@ mod tests {
                 pattern: "*".into()
             })
         );
+    }
+
+    fn any_rule(effect: RuleEffect) -> PermissionRule {
+        PermissionRule {
+            effect,
+            target: RuleTarget::Any,
+        }
+    }
+
+    #[test]
+    fn a_blanket_allow_leaves_the_decision_to_the_mode() {
+        let set = rules(&[any_rule(RuleEffect::Allow)]);
+        let edit = ToolAction::Edit(inside("src/lib.rs"));
+        let command = ToolAction::Command {
+            command: "cargo build".into(),
+            directories: Vec::new(),
+        };
+        assert_eq!(
+            decide(&set, &edit, context(PermissionMode::Manual)),
+            Decision::Ask(AskReason::Mode)
+        );
+        assert_eq!(
+            decide(&set, &edit, context(PermissionMode::AcceptEdits)),
+            Decision::Allow
+        );
+        assert_eq!(
+            decide(&set, &command, context(PermissionMode::Manual)),
+            Decision::Ask(AskReason::Mode)
+        );
+        assert_eq!(
+            decide(&set, &command, context(PermissionMode::Auto)),
+            Decision::Allow
+        );
+        let every_command = rules(&[PermissionRule {
+            effect: RuleEffect::Allow,
+            target: RuleTarget::AnyCommand,
+        }]);
+        assert_eq!(
+            decide(&every_command, &command, context(PermissionMode::Manual)),
+            Decision::Ask(AskReason::Mode)
+        );
+    }
+
+    #[test]
+    fn a_blanket_deny_is_literal_and_later_rules_reopen_what_they_name() {
+        let set = rules(&[
+            any_rule(RuleEffect::Deny),
+            PermissionRule {
+                effect: RuleEffect::Allow,
+                target: RuleTarget::Read(PathPattern::new("**").expect("pattern")),
+            },
+            PermissionRule {
+                effect: RuleEffect::Allow,
+                target: RuleTarget::Tool {
+                    action: "grep".into(),
+                    pattern: "*".into(),
+                },
+            },
+            PermissionRule {
+                effect: RuleEffect::Allow,
+                target: RuleTarget::AnyCommand,
+            },
+        ]);
+        let mode = context(PermissionMode::Bypass);
+        assert_eq!(
+            decide(&set, &ToolAction::Edit(inside("src/lib.rs")), mode),
+            Decision::Deny(DenyReason::Rule)
+        );
+        assert_eq!(
+            decide(
+                &set,
+                &ToolAction::Tool {
+                    action: "webfetch".into(),
+                    resource: "https://docs.rs/x".into(),
+                    read_only: true,
+                },
+                mode
+            ),
+            Decision::Deny(DenyReason::Rule)
+        );
+        assert_eq!(
+            decide(
+                &set,
+                &ToolAction::Connected {
+                    service_id: "figma".into(),
+                    tool: "get_file".into(),
+                    read_only: true,
+                },
+                mode
+            ),
+            Decision::Deny(DenyReason::Rule)
+        );
+        assert_eq!(
+            decide(&set, &ToolAction::Read(inside("src/lib.rs")), mode),
+            Decision::Allow
+        );
+        assert_eq!(
+            decide(
+                &set,
+                &ToolAction::Tool {
+                    action: "grep".into(),
+                    resource: "fn main".into(),
+                    read_only: true,
+                },
+                mode
+            ),
+            Decision::Allow
+        );
+        // The command rule reopens commands for the mode: Manual asks, Auto runs.
+        let command = ToolAction::Command {
+            command: "cargo test".into(),
+            directories: Vec::new(),
+        };
+        assert_eq!(
+            decide(&set, &command, context(PermissionMode::Manual)),
+            Decision::Ask(AskReason::Mode)
+        );
+        assert_eq!(
+            decide(&set, &command, context(PermissionMode::Auto)),
+            Decision::Allow
+        );
+        // Without that rule, the blanket deny covers every command, even unclear ones.
+        let closed = rules(&[any_rule(RuleEffect::Deny)]);
+        assert_eq!(
+            decide(&closed, &command, context(PermissionMode::Auto)),
+            Decision::Deny(DenyReason::Rule)
+        );
+        assert_eq!(
+            decide(
+                &closed,
+                &ToolAction::Command {
+                    command: "eval \"$X\"".into(),
+                    directories: Vec::new(),
+                },
+                context(PermissionMode::Auto)
+            ),
+            Decision::Deny(DenyReason::Rule)
+        );
+    }
+
+    #[test]
+    fn the_root_folder_rule_covers_every_outside_path_on_every_os() {
+        let set = rules(&[PermissionRule {
+            effect: RuleEffect::Allow,
+            target: RuleTarget::Outside { folder: "/".into() },
+        }]);
+        for (os, path) in [
+            (HostOs::Linux, "/etc/hosts"),
+            (HostOs::MacOs, "/Users/me/notes.md"),
+            (HostOs::Windows, "C:\\Users\\me\\notes.md"),
+        ] {
+            let context = CheckContext {
+                mode: PermissionMode::Manual,
+                sandboxed: true,
+                os,
+            };
+            assert_eq!(
+                decide(
+                    &set,
+                    &ToolAction::Read(ProjectPath::Outside(path.into())),
+                    context
+                ),
+                Decision::Allow,
+                "{os:?}"
+            );
+        }
     }
 
     #[test]

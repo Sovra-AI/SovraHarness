@@ -12,10 +12,11 @@ use std::time::Duration;
 use async_channel::Sender;
 use sovra_core::Event;
 use sovra_core::code::{
-    AskReason, CallKind, CallState, CheckContext, CheckpointLog, CodeAnswer, CodeCall, CodeEvent,
-    CodeToolOutcome, CodeToolRequest, Decision, DenyReason, FileChange, PermissionMode,
-    PermissionSet, ProjectAccess, ProjectFileError, ProjectFiles, RuleTarget, ToolAction,
-    apply_edit, glob_patterns, number_lines, output_tail, readable, validate_todos,
+    AskReason, CallKind, CallState, CheckContext, CheckpointLog, CodeAgent, CodeAnswer, CodeCall,
+    CodeEvent, CodeToolOutcome, CodeToolRequest, Decision, DenyReason, FileChange, PermissionMode,
+    PermissionRule, PermissionSet, ProjectAccess, ProjectFileError, ProjectFiles, RuleTarget,
+    ToolAction, apply_edit, glob_patterns, number_lines, output_tail, readable, session_rules,
+    validate_todos,
 };
 use sovra_core::terminal::{CallStatus, HostOs, TerminalEvent};
 use tokio::sync::oneshot;
@@ -47,7 +48,11 @@ pub(super) struct Shared {
     pub(super) session_id: String,
     pub(super) root: String,
     pub(super) mode: Mutex<PermissionMode>,
+    /// The agent's preset followed by the project's rules, plus saved approvals.
     pub(super) rules: Mutex<PermissionSet>,
+    /// The project's configured rules and `default_agent`, kept so the preset can be
+    /// rebuilt when the mode changes (Plan runs as `OpenCode`'s plan agent).
+    configured: Mutex<(Vec<PermissionRule>, Option<String>)>,
     /// Approval cards waiting for an answer, by call id, with the rule "Always allow
     /// this" would save.
     pub(super) waiting: Mutex<HashMap<String, Waiting>>,
@@ -64,7 +69,11 @@ impl Shared {
             session_id: session_id.to_owned(),
             root: root.to_owned(),
             mode: Mutex::new(mode),
-            rules: Mutex::new(PermissionSet::default()),
+            rules: Mutex::new(PermissionSet {
+                rules: session_rules(CodeAgent::for_session(mode, None), &[]),
+                approvals: Vec::new(),
+            }),
+            configured: Mutex::new((Vec::new(), None)),
             waiting: Mutex::new(HashMap::new()),
             checkpoints: Mutex::new(CheckpointLog::default()),
             turn: Mutex::new(0),
@@ -96,6 +105,19 @@ impl Shared {
 
     pub(super) fn set_mode(&self, mode: PermissionMode) {
         *lock(&self.mode) = mode;
+        self.rebuild_rules();
+    }
+
+    /// The agent this session runs as, given its mode and the project's `default_agent`.
+    pub(super) fn agent(&self) -> CodeAgent {
+        let configured = lock(&self.configured);
+        CodeAgent::for_session(*lock(&self.mode), configured.1.as_deref())
+    }
+
+    fn rebuild_rules(&self) {
+        let agent = self.agent();
+        let configured = lock(&self.configured);
+        lock(&self.rules).rules = session_rules(agent, &configured.0);
     }
 
     /// Delivers `answer` to its card. Returns `None` when no card waits under that id.
@@ -117,9 +139,11 @@ impl Shared {
         lock(&self.rules).approvals.clear();
     }
 
-    /// Replaces the configured rules (from `opencode.json`), keeping approvals.
-    pub(super) fn set_rules(&self, rules: Vec<sovra_core::code::PermissionRule>) {
-        lock(&self.rules).rules = rules;
+    /// Replaces the configured rules and default agent (from `opencode.json`), keeping
+    /// approvals. The agent's preset is put in front of them.
+    pub(super) fn set_rules(&self, rules: Vec<PermissionRule>, default_agent: Option<String>) {
+        *lock(&self.configured) = (rules, default_agent);
+        self.rebuild_rules();
     }
 
     /// What this session's rules say about `action`.

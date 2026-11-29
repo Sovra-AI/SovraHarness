@@ -150,17 +150,21 @@ pub fn parse_config(text: &str) -> Result<ProjectConfig, String> {
 fn target(action: &str, resource: &str) -> Option<RuleTarget> {
     let resource = resource.trim();
     match action {
+        "*" => (resource == "*").then_some(RuleTarget::Any),
         "read" | "edit" => {
             if is_outside(resource) {
                 return Some(RuleTarget::Outside {
                     folder: folder_of(resource),
                 });
             }
-            // OpenCode's `*` crosses folders; Sovra's `**` says so explicitly.
+            // OpenCode's `*` crosses folders; Sovra's `**` says so explicitly, so a
+            // pattern without a folder (`*.env`) applies at every depth.
             let pattern = if resource == "*" {
                 "**".to_owned()
-            } else {
+            } else if resource.contains('/') {
                 resource.to_owned()
+            } else {
+                format!("**/{resource}")
             };
             let pattern = PathPattern::new(&pattern)?;
             Some(match action {
@@ -173,9 +177,7 @@ fn target(action: &str, resource: &str) -> Option<RuleTarget> {
         }),
         "shell" => {
             if resource == "*" {
-                // "Every command": Sovra's modes already express that; a blanket
-                // command rule would hide what the mode is for.
-                return None;
+                return Some(RuleTarget::AnyCommand);
             }
             let words: Vec<String> = resource
                 .trim_end_matches('*')
@@ -326,43 +328,49 @@ mod tests {
             .iter()
             .map(|r| (r.effect, &r.target))
             .collect();
-        assert_eq!(targets.len(), 7);
-        assert!(matches!(targets[0], (RuleEffect::Ask, RuleTarget::Read(_))));
-        assert!(matches!(
-            targets[1],
-            (RuleEffect::Allow, RuleTarget::Edit(_))
-        ));
+        assert_eq!(targets.len(), 9);
+        assert_eq!(targets[0], (RuleEffect::Allow, &RuleTarget::Any));
+        assert_eq!(
+            *targets[1].1,
+            RuleTarget::Read(PathPattern::new("**/*.env").unwrap())
+        );
+        assert_eq!(targets[1].0, RuleEffect::Ask);
         assert_eq!(
             *targets[2].1,
-            RuleTarget::Command(AllowRule::new(vec!["git".into(), "push".into()]).unwrap())
+            RuleTarget::Edit(PathPattern::new("src/**").unwrap())
         );
         assert_eq!(
             *targets[3].1,
+            RuleTarget::Command(AllowRule::new(vec!["git".into(), "push".into()]).unwrap())
+        );
+        assert_eq!(targets[4], (RuleEffect::Allow, &RuleTarget::AnyCommand));
+        assert_eq!(
+            *targets[5].1,
             RuleTarget::Tool {
                 action: "webfetch".into(),
                 pattern: "https://docs.rs/*".into()
             }
         );
         assert_eq!(
-            *targets[4].1,
+            *targets[6].1,
             RuleTarget::Outside {
                 folder: "/Users/me/docs".into()
             }
         );
         assert_eq!(
-            *targets[5].1,
+            *targets[7].1,
             RuleTarget::Outside {
                 folder: "~/notes".into()
             }
         );
         assert_eq!(
-            *targets[6].1,
+            *targets[8].1,
             RuleTarget::Tool {
                 action: "figma_get_file".into(),
                 pattern: "*".into()
             }
         );
-        assert_eq!(config.unsupported, ["allow * *", "allow shell *"]);
+        assert!(config.unsupported.is_empty(), "{:?}", config.unsupported);
         assert_eq!(config.instructions, ["docs/*.md"]);
         assert_eq!(
             config.model.as_deref(),
