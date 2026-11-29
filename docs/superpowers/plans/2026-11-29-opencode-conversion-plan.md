@@ -122,7 +122,9 @@ the runtime services it calls).
    providers and keys; the Code tab only picks.)
 7. **MCP**: map `mcp.servers` config to Sovra's `McpRuntime`; `<server>_<tool>`
    names as permission actions; status Connected/Failed/Sign in required.
-8. **Formatter**: off by default; built-in table; runs after edit/write.
+8. **Formatter** (done): off by default; OpenCode's built-in table with its detection
+    rules and `formatter` config overrides in `code/formatter.rs`; runs after edit/write
+    and the reported change is the formatted file.
 9. **Git** (done on `feat/code-git`): status, commit, branch, worktree sessions,
    remove worktree. Add: review panel scopes (Session / Git / Branch / Last turn
    changes) via `vcs diff` equivalents.

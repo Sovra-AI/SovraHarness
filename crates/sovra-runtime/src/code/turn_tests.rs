@@ -150,6 +150,9 @@ fn setup(mode: PermissionMode) -> (Arc<Access>, Arc<Memory>, async_channel::Rece
         skills: Mutex::new(Vec::new()),
         skill_files: None,
         web: None,
+        formatters: Arc::new(super::super::formatter::Formatters::new(
+            sovra_core::code::FormatterConfig::default(),
+        )),
     });
     (access, memory, received)
 }
@@ -516,6 +519,9 @@ fn with_tools(redirect: &str, skills: Vec<sovra_core::code::skills::CodeSkill>) 
         web: Some(Arc::new(FakeWeb {
             redirect: redirect.to_owned(),
         })),
+        formatters: Arc::new(super::super::formatter::Formatters::new(
+            sovra_core::code::FormatterConfig::default(),
+        )),
     });
     access.set_skills(skills);
     access

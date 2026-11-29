@@ -3,7 +3,7 @@
 //! `sovra-adk`; this is the [`ProjectAccess`] it calls.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -213,6 +213,8 @@ pub(super) struct Access {
     pub(super) skill_files: Option<Arc<dyn SkillFiles>>,
     /// How `webfetch` reaches the web; `None` where no HTTP client could be built.
     pub(super) web: Option<Arc<dyn sovra_adk::WebFetchTransport>>,
+    /// The project's formatter setting; runs after each edit or write when on.
+    pub(super) formatters: Arc<super::formatter::Formatters>,
 }
 
 impl std::fmt::Debug for Access {
@@ -226,6 +228,8 @@ impl std::fmt::Debug for Access {
 /// A file change worked out before it is approved, so the card shows the diff.
 struct Prepared {
     path: String,
+    /// The file before the change, for the diff after a formatter reshapes it.
+    before: Option<String>,
     content: String,
     change: FileChange,
 }
@@ -428,6 +432,7 @@ impl Access {
         let change = FileChange::between(&path, before.as_deref(), &content);
         Ok(Some(Prepared {
             path,
+            before,
             content,
             change,
         }))
@@ -515,8 +520,27 @@ impl Access {
                     blocking(move || snapshot_files.snapshot(&snapshot_root, &relative)).await?;
                 lock(&self.shared.checkpoints).record(turn, &prepared.path, before);
                 let (relative, content) = (prepared.path.clone(), prepared.content);
-                blocking(move || files.write(&root, &relative, content.as_bytes())).await?;
-                let change = prepared.change;
+                {
+                    let (files, root) = (Arc::clone(&files), root.clone());
+                    blocking(move || files.write(&root, &relative, content.as_bytes())).await?;
+                }
+                let mut change = prepared.change;
+                // OpenCode formats the file right after writing it; the change the
+                // developer reviews is the formatted result.
+                if self.formatters.enabled()
+                    && self
+                        .formatters
+                        .format(Path::new(&root), &prepared.path)
+                        .await
+                {
+                    let relative = prepared.path.clone();
+                    if let Ok(Ok(after)) =
+                        blocking_typed(move || files.read_text(&root, &relative)).await
+                    {
+                        change =
+                            FileChange::between(&prepared.path, prepared.before.as_deref(), &after);
+                    }
+                }
                 let summary = format!(
                     "{} {}: +{} −{}",
                     if change.created { "Created" } else { "Updated" },

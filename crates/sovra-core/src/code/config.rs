@@ -2,10 +2,14 @@
 //! Sovra's own types. Pure: the runtime finds and reads the files and fills in
 //! `{env:NAME}` / `{file:path}` values; everything else is decided here.
 
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{PathPattern, PermissionRule, RuleEffect, RuleTarget};
+use super::{
+    FormatterConfig, FormatterOverride, PathPattern, PermissionRule, RuleEffect, RuleTarget,
+};
 use crate::terminal::AllowRule;
 
 /// A project config is settings, not data.
@@ -25,8 +29,9 @@ pub struct ProjectConfig {
     pub default_agent: Option<String>,
     /// `None` keeps the default (snapshots on).
     pub snapshots: Option<bool>,
-    /// `true`, or a list of formatter names the file disables.
-    pub formatter: Option<bool>,
+    /// `OpenCode`'s `formatter`: `true`/`false`, or per-name overrides (which also
+    /// turn formatting on). `None` when the file doesn't mention it.
+    pub formatter: Option<FormatterConfig>,
     /// Where new worktrees go, relative to the project root.
     pub worktree_directory: Option<String>,
     /// Rules that named actions Sovra doesn't know, kept so the person can see them.
@@ -122,10 +127,7 @@ pub fn parse_config(text: &str) -> Result<ProjectConfig, String> {
         model: raw.model.filter(|m| !m.trim().is_empty()),
         default_agent: raw.default_agent.filter(|a| !a.trim().is_empty()),
         snapshots: raw.snapshots,
-        formatter: raw.formatter.map(|value| match value {
-            Value::Bool(enabled) => enabled,
-            _ => true,
-        }),
+        formatter: raw.formatter.map(parse_formatter),
         worktree_directory: raw.worktree.and_then(|w| w.directory),
         ..ProjectConfig::default()
     };
@@ -144,6 +146,33 @@ pub fn parse_config(text: &str) -> Result<ProjectConfig, String> {
         }
     }
     Ok(config)
+}
+
+/// `formatter: true|false` or `formatter: { name: { disabled, command, extensions,
+/// environment } }`; a table of overrides turns formatting on. Entries that don't
+/// parse are skipped, as `OpenCode` skips an invalid entry.
+fn parse_formatter(value: Value) -> FormatterConfig {
+    match value {
+        Value::Bool(enabled) => FormatterConfig {
+            enabled,
+            overrides: BTreeMap::default(),
+        },
+        Value::Object(entries) => FormatterConfig {
+            enabled: true,
+            overrides: entries
+                .into_iter()
+                .filter_map(|(name, entry)| {
+                    serde_json::from_value::<FormatterOverride>(entry)
+                        .ok()
+                        .map(|over| (name, over))
+                })
+                .collect(),
+        },
+        _ => FormatterConfig {
+            enabled: true,
+            overrides: BTreeMap::default(),
+        },
+    }
 }
 
 /// `OpenCode`'s `(action, resource)` pair as a Sovra rule target.
@@ -377,7 +406,27 @@ mod tests {
             Some("anthropic/claude-sonnet#high")
         );
         assert_eq!(config.snapshots, Some(false));
-        assert_eq!(config.formatter, Some(true));
+        assert_eq!(config.formatter.as_ref().map(|f| f.enabled), Some(true));
+        let overrides = parse_config(
+            r#"{"formatter": {"prettier": {"disabled": true}, "mine": {"command": ["mine", "$FILE"], "extensions": [".x"]}, "bad": 3}}"#,
+        )
+        .unwrap()
+        .formatter
+        .unwrap();
+        assert!(overrides.enabled);
+        assert!(overrides.overrides["prettier"].disabled);
+        assert_eq!(
+            overrides.overrides["mine"].command.as_deref(),
+            Some(&["mine".to_owned(), "$FILE".to_owned()][..])
+        );
+        assert!(!overrides.overrides.contains_key("bad"));
+        assert!(
+            !parse_config(r#"{"formatter": false}"#)
+                .unwrap()
+                .formatter
+                .unwrap()
+                .enabled
+        );
         assert_eq!(config.worktree_directory.as_deref(), Some(".worktrees"));
     }
 

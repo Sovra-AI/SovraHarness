@@ -91,6 +91,15 @@ package version.
   also take **Not now, do this instead** with a sentence the helper continues from
   rather than retrying. Plan mode still refuses edits whatever the rules say.
 
+- **Code: a formatter can tidy each file the helper changes.** Off unless the project's
+  `opencode.json` says `"formatter": true` (or lists formatters to adjust or switch
+  off). OpenCode's table decides which tool runs for a file: gofmt, mix, oxfmt,
+  prettier, biome, zig, clang-format, ktlint, ruff, air, uv, rubocop, standardrb,
+  htmlbeautifier, dart, ocamlformat, terraform, latexindent, gleam, shfmt, nixfmt,
+  rustfmt, pint, ormolu, cljfmt and dfmt, each only when it is installed, declared as a
+  dependency or configured by its marker file. The change you review is the formatted
+  result; a formatter that fails or takes over 30 seconds leaves the file as written.
+
 - **Code: reading and searching answer the way OpenCode does.** A read page stops at
   2,000 lines or 50 KiB and says which line to continue from; long lines are cut with
   `... (line truncated to 2000 chars)`; asking for a line past the end shows the last

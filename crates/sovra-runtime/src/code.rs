@@ -2,6 +2,7 @@
 
 mod agent_defs;
 mod approvals;
+mod formatter;
 mod git;
 mod headless;
 mod instructions;
@@ -715,6 +716,9 @@ impl Actor {
             for problem in &loaded.problems {
                 tracing::warn!(%problem, "project config skipped");
             }
+            let formatters = Arc::new(formatter::Formatters::new(
+                loaded.config.formatter.clone().unwrap_or_default(),
+            ));
             shared.set_rules(loaded.config.permissions, loaded.config.default_agent);
             if let Some(approvals) = &self.approvals {
                 for rule in approvals.for_project(&session.folder) {
@@ -729,6 +733,7 @@ impl Actor {
                 serial: Arc::clone(&self.serial),
                 skills: std::sync::Mutex::new(Vec::new()),
                 skill_files: self.config.as_ref().and_then(|c| c.skill_files.clone()),
+                formatters,
                 web: sovra_adk::HttpWebFetch::new()
                     .map_err(|error| tracing::warn!(%error, "web fetch unavailable"))
                     .ok()

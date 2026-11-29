@@ -10,6 +10,7 @@ mod commands;
 mod config;
 mod devices;
 mod diff;
+mod formatter;
 mod git;
 mod glob;
 mod headless;
@@ -36,6 +37,10 @@ pub use devices::{
     DEVICE_MODELS, DeviceKind, DeviceModel, DeviceTarget, MAX_ADDRESS_CHARS, device_model,
 };
 pub use diff::{DiffLine, DiffLineKind, FileChange, MAX_DIFF_LINES};
+pub use formatter::{
+    BUILTIN_FORMATTERS, BuiltinFormatter, Detection, Formatter, FormatterConfig, FormatterOverride,
+    command_line, formatters_for,
+};
 pub use git::{
     FileState, GitFile, GitStatus, GitWorktree, MAX_BRANCH_CHARS, MAX_COMMIT_MESSAGE_BYTES,
     MAX_STATUS_FILES, WORKTREES_DIR, sovra_worktree, valid_branch_name, valid_commit_message,
