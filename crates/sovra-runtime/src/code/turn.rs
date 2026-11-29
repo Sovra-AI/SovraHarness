@@ -13,6 +13,7 @@ use sovra_core::Event;
 use sovra_core::code::agent_files::{self, AgentOverride};
 use sovra_core::code::question::{self, QuestionPrompt, QuestionReply};
 use sovra_core::code::skills::{self, CodeSkill, SkillFiles};
+use sovra_core::code::subagent::{self, SubagentRequest};
 use sovra_core::code::webfetch::WebFetchRequest;
 use sovra_core::code::{
     AskReason, CallKind, CallState, CheckContext, CheckpointLog, CodeAgent, CodeAnswer, CodeCall,
@@ -128,17 +129,30 @@ impl Shared {
     }
 
     fn rebuild_rules(&self) {
-        let agent = self.agent();
-        let configured = lock(&self.configured);
-        let mut rules = session_rules(agent, &configured.0);
-        // An agent file's rules come after the project's, as `OpenCode` orders them.
+        let rules = self.preset(self.agent());
+        lock(&self.rules).rules = rules;
+    }
+
+    /// `agent`'s preset, the project's rules, then the agent file's rules, as
+    /// `OpenCode` orders them.
+    fn preset(&self, agent: CodeAgent) -> Vec<PermissionRule> {
+        let mut rules = session_rules(agent, &lock(&self.configured).0);
         if let Some(file) = lock(&self.agent_files)
             .iter()
             .find(|file| file.id == agent.id())
         {
             rules.extend(agent_files::file_rules(file));
         }
-        lock(&self.rules).rules = rules;
+        rules
+    }
+
+    /// What a subagent running as `agent` checks against: that agent's preset with
+    /// this session's saved approvals.
+    pub(super) fn rules_for(&self, agent: CodeAgent) -> PermissionSet {
+        PermissionSet {
+            rules: self.preset(agent),
+            approvals: lock(&self.rules).approvals.clone(),
+        }
     }
 
     /// Takes the layered agent files and re-applies the session's rules.
@@ -248,6 +262,10 @@ pub(super) struct Access {
     pub(super) output: Option<Arc<super::tool_output::ToolOutput>>,
     /// Reaches connected services (MCP); `None` when none can be called.
     pub(super) remote: Option<Arc<dyn sovra_core::mcp::RemoteToolCaller>>,
+    /// The agent a subagent runs as; `None` for the session's own helper.
+    pub(super) agent: Option<CodeAgent>,
+    /// Runs subagents for this session's helper; never set on a subagent.
+    pub(super) harness: Mutex<Option<sovra_adk::AdkHarness>>,
 }
 
 impl std::fmt::Debug for Access {
@@ -299,7 +317,8 @@ fn kind(request: &CodeToolRequest) -> CallKind {
         | CodeToolRequest::Grep { .. }
         | CodeToolRequest::WebFetch(_)
         | CodeToolRequest::Skill { .. }
-        | CodeToolRequest::Question { .. } => CallKind::Look,
+        | CodeToolRequest::Question { .. }
+        | CodeToolRequest::Subagent(_) => CallKind::Look,
         CodeToolRequest::Edit { .. } | CodeToolRequest::Write { .. } => CallKind::Change,
         CodeToolRequest::Command { .. } => CallKind::Command,
         CodeToolRequest::Todo { .. } => CallKind::Todos,
@@ -398,10 +417,68 @@ async fn read_missing(
 }
 
 impl Access {
+    /// The rules this helper's calls are checked against.
+    fn rules(&self) -> PermissionSet {
+        match self.agent {
+            Some(agent) => self.shared.rules_for(agent),
+            None => lock(&self.shared.rules).clone(),
+        }
+    }
+
+    /// Lets this session's helper start subagents on `harness`'s model.
+    pub(super) fn set_harness(&self, harness: sovra_adk::AdkHarness) {
+        *lock(&self.harness) = Some(harness);
+    }
+
+    /// Runs a subagent to completion through a copy of this access pinned to its
+    /// agent. It shares the session's approval cards, checkpoints and transcript,
+    /// so its edits ask (or not) by the parent's mode and Undo covers them.
+    async fn subagent(&self, task: &SubagentRequest) -> Result<String, String> {
+        if self.agent.is_some() {
+            return Err("A subagent can't start another subagent.".to_owned());
+        }
+        let harness = lock(&self.harness)
+            .clone()
+            .ok_or("No AI model is ready to run a subagent yet.")?;
+        let child = Arc::new(Self {
+            shared: Arc::clone(&self.shared),
+            files: Arc::clone(&self.files),
+            commands: self.commands.clone(),
+            events: self.events.clone(),
+            serial: Arc::clone(&self.serial),
+            skills: Mutex::new(Vec::new()),
+            skill_files: None,
+            web: self.web.clone(),
+            formatters: Arc::clone(&self.formatters),
+            output: self.output.clone(),
+            // Subagents work on the project only; connected services stay with the
+            // session's own helper.
+            remote: None,
+            agent: Some(task.agent),
+            harness: Mutex::new(None),
+        });
+        let number = self.serial.fetch_add(1, Ordering::Relaxed);
+        let child_session = format!("{}-{}-{number}", self.shared.session_id, task.agent.id());
+        let helper = harness.code_helper(&child_session, child as Arc<dyn ProjectAccess>);
+        // The child's own words aren't streamed; the parent reads its final report.
+        let (sink, _unread) = async_channel::unbounded();
+        let turn = sovra_adk::CodeTurn {
+            prompt: task.prompt.clone(),
+            mode: *lock(&self.shared.mode),
+            instructions: Vec::new(),
+            search: None,
+            device: None,
+            skills: None,
+            remote_tools: Vec::new(),
+        };
+        let report = helper.run_turn(&turn, &sink).await?;
+        Ok(subagent::result_text(task, &report))
+    }
+
     /// Keeps this turn's skills and returns the guidance listing those the model may
     /// load (`None` when there are none, so the prompt doesn't mention skills).
     pub(super) fn set_skills(&self, found: Vec<CodeSkill>) -> Option<String> {
-        let rules = lock(&self.shared.rules).clone();
+        let rules = self.rules();
         let context = self.context();
         let denied = |id: &str| {
             let action = ToolAction::Tool {
@@ -508,7 +585,7 @@ impl Access {
     ) -> Result<String, String> {
         let root = self.shared.root.clone();
         let files = Arc::clone(&self.files);
-        let rules = lock(&self.shared.rules).clone();
+        let rules = self.rules();
         let context = self.context();
         let visible = move |path: &str| readable(&rules, context, path);
         match request {
@@ -608,6 +685,7 @@ impl Access {
             CodeToolRequest::Question { .. } => {
                 Err("Questions are answered on their card.".to_owned())
             }
+            CodeToolRequest::Subagent(task) => self.subagent(&task).await,
             CodeToolRequest::WebFetch(fetch) => self.fetch(&fetch).await,
             CodeToolRequest::Skill { id } => self.skill(&id).await,
             CodeToolRequest::Connected {
@@ -698,7 +776,7 @@ impl Access {
             .web
             .clone()
             .ok_or("Web pages can't be fetched on this computer.")?;
-        let rules = lock(&self.shared.rules).clone();
+        let rules = self.rules();
         let context = self.context();
         let allowed = move |next: &str| {
             let action = ToolAction::Tool {
@@ -819,6 +897,10 @@ impl ProjectAccess for Access {
         &self.shared.root
     }
 
+    fn offers_subagents(&self) -> bool {
+        self.agent.is_none()
+    }
+
     async fn call(&self, call_id: &str, request: CodeToolRequest) -> CodeToolOutcome {
         // Model call ids repeat across turns ("call_0"), so make them unique.
         let serial = self.serial.fetch_add(1, Ordering::Relaxed);
@@ -828,7 +910,10 @@ impl ProjectAccess for Access {
                 if call_id.is_empty() { "call" } else { call_id }
             ),
             kind: kind(&request),
-            summary: request.summary(),
+            summary: match self.agent {
+                Some(agent) => format!("{} · {}", agent.name(), request.summary()),
+                None => request.summary(),
+            },
             state: CallState::Running,
             note: None,
             output: String::new(),
@@ -848,7 +933,7 @@ impl ProjectAccess for Access {
         }
         let action = request.action(&self.shared.root);
         let decision = action.as_ref().map_or(Decision::Allow, |action| {
-            sovra_core::code::decide(&lock(&self.shared.rules), action, self.context())
+            sovra_core::code::decide(&self.rules(), action, self.context())
         });
         if let Decision::Deny(reason) = decision {
             call.state = CallState::Refused;

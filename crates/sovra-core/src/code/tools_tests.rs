@@ -340,3 +340,20 @@ fn connected_service_tools_check_the_service_rules_and_read_as_a_sentence() {
     );
     assert_eq!(request.summary(), "Use Figma: get_file");
 }
+
+#[test]
+fn subagent_tasks_are_checked_by_agent() {
+    let task = CodeToolRequest::Subagent(
+        crate::code::subagent::SubagentRequest::new("explore", "Find the router", "Find routes.")
+            .expect("valid"),
+    );
+    assert_eq!(
+        task.action(ROOT),
+        Some(ToolAction::Tool {
+            action: "subagent".to_owned(),
+            resource: "explore".to_owned(),
+            read_only: true,
+        })
+    );
+    assert_eq!(task.summary(), "Explore: Find the router");
+}

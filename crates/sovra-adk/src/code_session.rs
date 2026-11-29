@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use adk_agent::LlmAgentBuilder;
 use adk_core::{Content, EventTextDeltas, Tool, ToolContext};
@@ -17,6 +17,7 @@ use async_channel::Sender;
 use futures::StreamExt as _;
 use serde_json::{Value, json};
 use sovra_core::code::question::{QuestionOption, QuestionPrompt};
+use sovra_core::code::subagent::SubagentRequest;
 use sovra_core::code::webfetch::{FetchFormat, MAX_FETCH_TIMEOUT_SECS, WebFetchRequest};
 use sovra_core::code::{
     CodeToolRequest, DEFAULT_READ_LINES, DEFAULT_SEARCH_LIMIT, MAX_RESULTS, PermissionMode,
@@ -31,6 +32,10 @@ use crate::{AdkHarness, DEFAULT_USER_ID, extract_output};
 pub const CODE_MAX_STEPS: u32 = 120;
 /// Project instruction text kept per turn; the rest is cut with a note.
 const MAX_INSTRUCTION_CHARS: usize = 64 * 1024;
+
+/// The `subagent` tool's description, listing the helper agents.
+static SUBAGENT_DESCRIPTION: LazyLock<String> =
+    LazyLock::new(sovra_core::code::subagent::tool_description);
 
 const GUIDE: &str = "\
 You are Sovra's coding helper. You work in a real project folder on a developer's computer, \
@@ -302,10 +307,11 @@ enum Kind {
     Fetch,
     Skill,
     Question,
+    Subagent,
 }
 
 impl Kind {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Read,
         Self::List,
         Self::Find,
@@ -317,6 +323,7 @@ impl Kind {
         Self::Fetch,
         Self::Skill,
         Self::Question,
+        Self::Subagent,
     ];
 }
 
@@ -396,6 +403,8 @@ impl Tool for ConnectedCodeTool {
 fn tools(access: &Arc<dyn ProjectAccess>) -> Vec<Arc<dyn Tool>> {
     Kind::ALL
         .into_iter()
+        // A subagent never gets the tool, so delegation stays one level deep.
+        .filter(|kind| *kind != Kind::Subagent || access.offers_subagents())
         .map(|kind| {
             Arc::new(CodeTool {
                 kind,
@@ -425,6 +434,7 @@ impl Tool for CodeTool {
             Kind::Fetch => "webfetch",
             Kind::Skill => "skill",
             Kind::Question => "question",
+            Kind::Subagent => "subagent",
         }
     }
 
@@ -461,6 +471,7 @@ impl Tool for CodeTool {
             Kind::Question => {
                 "Use this tool when you need to ask the user questions during execution. This allows you to: 1. Gather user preferences or requirements 2. Clarify ambiguous instructions 3. Get decisions on implementation choices as you work 4. Offer choices to the user about what direction to take. Usage notes: a \"Type your own answer\" option is added automatically; don't include a separate option for free form answers. Set `multiple: true` to allow selecting more than one option. If you recommend a specific option, make that the first option in the list and add \"(Recommended)\" at the end of the label."
             }
+            Kind::Subagent => SUBAGENT_DESCRIPTION.as_str(),
         }
     }
 
@@ -590,6 +601,15 @@ impl Tool for CodeTool {
                 },
                 "required": ["questions"]
             }),
+            Kind::Subagent => json!({
+                "type": "object",
+                "properties": {
+                    "agent": { "type": "string", "enum": ["explore", "general"], "description": "The type of specialized agent to use for this task." },
+                    "description": path("A short 3-5 word label for the task, displayed to the user"),
+                    "prompt": path("The task for the subagent to perform, with all the context it needs")
+                },
+                "required": ["agent", "description", "prompt"]
+            }),
         })
     }
 
@@ -703,6 +723,11 @@ fn parse(kind: Kind, args: &Value) -> Result<CodeToolRequest, String> {
         Kind::Skill => CodeToolRequest::Skill {
             id: required("id")?.trim().to_owned(),
         },
+        Kind::Subagent => CodeToolRequest::Subagent(SubagentRequest::new(
+            &required("agent")?,
+            &required("description")?,
+            &required("prompt")?,
+        )?),
         Kind::Question => CodeToolRequest::Question {
             questions: args
                 .get("questions")

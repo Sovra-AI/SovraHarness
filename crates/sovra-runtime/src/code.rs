@@ -764,6 +764,8 @@ impl Actor {
                     .remote
                     .as_ref()
                     .map(crate::mcp::RemoteTools::caller),
+                agent: None,
+                harness: std::sync::Mutex::new(None),
             });
             self.live.insert(
                 session.id.clone(),
@@ -863,6 +865,7 @@ impl Actor {
                 };
                 let live = self.live(&session).await?;
                 let access = Arc::clone(&live.access) as Arc<dyn sovra_core::code::ProjectAccess>;
+                live.access.set_harness(harness.clone());
                 let helper = harness.code_helper(&session_id, access);
                 live.helper = Some((session.model.clone(), helper.clone()));
                 helper
