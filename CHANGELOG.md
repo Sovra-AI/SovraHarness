@@ -14,6 +14,11 @@ package version.
 
 ## [Unreleased]
 
+- **Code tab web fetch (in progress).** Rules for the Code helper fetching a web page:
+  http(s) only, no user name or password in the address, the `#fragment` dropped,
+  redirects resolved and re-checked, "Always allow" saves the whole site, only text
+  replies read, 5 MiB and 30 s (up to 120 s) limits, as in OpenCode.
+
 - **Pick your board, code it, press Deploy.** The Code start page lists Raspberry Pi,
   Pico, BeagleBone Black and other BeagleBoards, Jetson, Orange Pi/Radxa, ESP32/ESP8266,
   Arduino and any Linux computer. One click creates a project folder in

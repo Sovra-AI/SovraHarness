@@ -19,6 +19,7 @@ mod path;
 mod permissions;
 mod tools;
 mod turns;
+pub mod webfetch;
 
 pub use agents::{CodeAgent, default_rules, session_rules};
 pub use checkpoints::{Before, Checkpoint, CheckpointLog};
