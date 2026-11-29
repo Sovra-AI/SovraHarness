@@ -21,6 +21,7 @@ mod path;
 mod permissions;
 pub mod question;
 pub mod skills;
+pub mod subagent;
 mod tools;
 pub mod truncate;
 mod turns;
