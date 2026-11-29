@@ -101,8 +101,9 @@ the runtime services it calls).
    - [ ] write: parents created, BOM kept. patch: only if a GPT model is chosen.
    - [x] shell: 120 s default, background on timeout, `background: true` jobs with the
      `<background-result>` notice at the next turn (done; jobs bounded to an hour, no
-     auto-resume yet). Still open: env vars, SIGTERM→SIGKILL 3 s, output tail with full
-     log file (truncation saves it), `!cmd` from the composer.
+     auto-resume yet); `workdir` (done); the runner already stops politely and kills the
+     tree after a 2 s grace; long output is saved whole by truncation. Still open: the
+     session id in the command's environment, `!cmd` from the composer, auto-resume.
    - [x] grep/glob: 100 results by default (`limit`), OpenCode output format and
      truncation note. Still open: the 30 s search deadline.
    - [ ] webfetch (5 MB, redirects checked, markdown/text/html), websearch (reuse
