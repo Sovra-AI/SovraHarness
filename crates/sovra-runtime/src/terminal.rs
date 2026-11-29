@@ -367,26 +367,35 @@ impl CommandHost {
     /// lines stream to `output` as terminal events for `call_id` while it runs.
     pub(crate) async fn run(
         &self,
-        command: &str,
-        dir: &Path,
-        timeout: Duration,
-        call_id: &str,
+        run: CommandRun<'_>,
         output: &Sender<Event>,
         stop: oneshot::Receiver<()>,
     ) -> (CallStatus, String) {
-        let env = self.shared.login_env().await;
+        let mut env = self.shared.login_env().await.to_vec();
+        env.extend(run.extra_env.iter().cloned());
         let job = process::Job {
             host: &self.shared.host,
-            env,
-            command,
-            dir,
-            timeout,
-            call_id,
+            env: &env,
+            command: run.command,
+            dir: run.dir,
+            timeout: run.timeout,
+            call_id: run.call_id,
             events: output,
         };
         let (status, capture) = process::run(job, stop).await;
         (status, capture.render())
     }
+}
+
+/// One command for [`CommandHost::run`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CommandRun<'a> {
+    pub(crate) command: &'a str,
+    pub(crate) dir: &'a Path,
+    pub(crate) timeout: Duration,
+    pub(crate) call_id: &'a str,
+    /// Added to the login environment (a session id, for instance).
+    pub(crate) extra_env: &'a [(OsString, OsString)],
 }
 
 /// The per-turn handle given to the assistant's tool.

@@ -1103,10 +1103,18 @@ impl Job {
             let result = self
                 .host
                 .run(
-                    &self.command,
-                    &self.dir,
-                    self.limit,
-                    &self.row.call_id,
+                    crate::terminal::CommandRun {
+                        command: &self.command,
+                        dir: &self.dir,
+                        timeout: self.limit,
+                        call_id: &self.row.call_id,
+                        // Scripts can tell which Code session runs them, as OpenCode's
+                        // OPENCODE_SESSION_ID lets them.
+                        extra_env: &[(
+                            std::ffi::OsString::from("SOVRA_CODE_SESSION_ID"),
+                            std::ffi::OsString::from(session_id.as_str()),
+                        )],
+                    },
                     &output_tx,
                     stop,
                 )

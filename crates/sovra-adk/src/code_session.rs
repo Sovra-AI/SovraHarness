@@ -457,7 +457,7 @@ impl Tool for CodeTool {
                 "Create a file, or replace a whole file, with content. Creates missing folders. Read an existing file before replacing it."
             }
             Kind::Run => {
-                "Run one command in the project folder and get its output and exit code: builds, tests, linters, formatters, git status/diff, package managers. No keyboard input: never use interactive programs. The developer may be asked to approve it. A command still running after its timeout moves to the background; background commands return immediately and you are told the result when they finish, so never poll for it."
+                "Run one command in the project folder and get its output and exit code: builds, tests, linters, formatters, git status/diff, package managers. No keyboard input: never use interactive programs. The developer may be asked to approve it. A command still running after its timeout moves to the background; background commands return immediately and you are told the result when they finish, so never poll for it. The current Code session id is in the SOVRA_CODE_SESSION_ID environment variable."
             }
             Kind::Todos => {
                 "Replace your todo list for this task. Send the whole list each time, with exactly one item in_progress."
