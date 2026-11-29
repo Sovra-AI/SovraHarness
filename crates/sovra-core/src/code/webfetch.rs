@@ -206,7 +206,10 @@ mod tests {
             site_patterns("https://opencode.ai@evil.com/"),
             ["https://opencode.ai@evil.com/"]
         );
-        assert_eq!(site_patterns("https://*.example.com/"), Vec::<String>::new());
+        assert_eq!(
+            site_patterns("https://*.example.com/"),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

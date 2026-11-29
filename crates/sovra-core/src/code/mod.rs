@@ -17,6 +17,7 @@ mod models;
 mod output;
 mod path;
 mod permissions;
+pub mod skills;
 mod tools;
 mod turns;
 pub mod webfetch;

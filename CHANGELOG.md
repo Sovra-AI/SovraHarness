@@ -14,6 +14,13 @@ package version.
 
 ## [Unreleased]
 
+- **Code tab skill files (in progress).** Rules for OpenCode-style skills: `SKILL.md`
+  folders (and top-level `*.md` files) under `.claude/skills`, `.agents/skills`,
+  `.opencode/skill(s)` in the home folder and the project, later folders winning by id;
+  `disable-model-invocation` and `opencode/autoinvoke` respected; the helper is shown each
+  described skill's id, name and description and loads the body on demand; `@skill-id`
+  in a request names a skill directly.
+
 - **Code tab web fetch (in progress).** Rules for the Code helper fetching a web page:
   http(s) only, no user name or password in the address, the `#fragment` dropped,
   redirects resolved and re-checked, "Always allow" saves the whole site, only text
