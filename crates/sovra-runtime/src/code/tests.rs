@@ -40,6 +40,8 @@ fn client_full(
                 global_commands: None,
                 global_config: None,
                 projects: Some(root.join("projects")),
+                skill_files: None,
+                home: None,
             }),
             ..crate::RuntimeServices::default()
         },

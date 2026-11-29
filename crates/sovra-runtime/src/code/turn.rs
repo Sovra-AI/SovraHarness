@@ -10,6 +10,8 @@ use std::time::Duration;
 
 use async_channel::Sender;
 use sovra_core::Event;
+use sovra_core::code::skills::{self, CodeSkill, SkillFiles};
+use sovra_core::code::webfetch::WebFetchRequest;
 use sovra_core::code::{
     AskReason, CallKind, CallState, CheckContext, CheckpointLog, CodeAgent, CodeAnswer, CodeCall,
     CodeEvent, CodeToolOutcome, CodeToolRequest, DEFAULT_READ_LINES, Decision, DenyReason,
@@ -178,6 +180,11 @@ pub(super) struct Access {
     pub(super) commands: Option<CommandHost>,
     pub(super) events: Sender<Event>,
     pub(super) serial: Arc<AtomicU64>,
+    /// The skills found for the current turn (see `skills::discover`).
+    pub(super) skills: Mutex<Vec<CodeSkill>>,
+    pub(super) skill_files: Option<Arc<dyn SkillFiles>>,
+    /// How `webfetch` reaches the web; `None` where no HTTP client could be built.
+    pub(super) web: Option<Arc<dyn sovra_adk::WebFetchTransport>>,
 }
 
 impl std::fmt::Debug for Access {
@@ -212,7 +219,9 @@ fn kind(request: &CodeToolRequest) -> CallKind {
         CodeToolRequest::Read { .. }
         | CodeToolRequest::List { .. }
         | CodeToolRequest::Glob { .. }
-        | CodeToolRequest::Grep { .. } => CallKind::Look,
+        | CodeToolRequest::Grep { .. }
+        | CodeToolRequest::WebFetch(_)
+        | CodeToolRequest::Skill { .. } => CallKind::Look,
         CodeToolRequest::Edit { .. } | CodeToolRequest::Write { .. } => CallKind::Change,
         CodeToolRequest::Command { .. } => CallKind::Command,
         CodeToolRequest::Todo { .. } => CallKind::Todos,
@@ -310,6 +319,30 @@ async fn read_missing(
 }
 
 impl Access {
+    /// Keeps this turn's skills and returns the guidance listing those the model may
+    /// load (`None` when there are none, so the prompt doesn't mention skills).
+    pub(super) fn set_skills(&self, found: Vec<CodeSkill>) -> Option<String> {
+        let rules = lock(&self.shared.rules).clone();
+        let context = self.context();
+        let denied = |id: &str| {
+            let action = ToolAction::Tool {
+                action: "skill".to_owned(),
+                resource: id.to_owned(),
+                read_only: true,
+            };
+            matches!(
+                sovra_core::code::decide(&rules, &action, context),
+                Decision::Deny(_)
+            )
+        };
+        let guidance = {
+            let listed = skills::listed(&found, denied);
+            (!listed.is_empty()).then(|| skills::guidance(&listed))
+        };
+        *lock(&self.skills) = found;
+        guidance
+    }
+
     fn emit(&self, event: CodeEvent) {
         // Unbounded: never blocks, safe from drop paths.
         let _ = self.events.try_send(Event::Code(event));
@@ -472,7 +505,54 @@ impl Access {
                 ..
             } => self.command(&command, timeout_secs, call).await,
             CodeToolRequest::Todo { .. } => Ok(String::new()),
+            CodeToolRequest::WebFetch(fetch) => self.fetch(&fetch).await,
+            CodeToolRequest::Skill { id } => self.skill(&id).await,
         }
+    }
+
+    /// Fetches a page. Each redirect target is checked against the rules first; a
+    /// rule that asks doesn't stop a redirect, only one that denies, as `OpenCode`.
+    async fn fetch(&self, fetch: &WebFetchRequest) -> Result<String, String> {
+        let web = self
+            .web
+            .clone()
+            .ok_or("Web pages can't be fetched on this computer.")?;
+        let rules = lock(&self.shared.rules).clone();
+        let context = self.context();
+        let allowed = move |next: &str| {
+            let action = ToolAction::Tool {
+                action: "webfetch".to_owned(),
+                resource: next.to_owned(),
+                read_only: true,
+            };
+            match sovra_core::code::decide(&rules, &action, context) {
+                Decision::Deny(_) => Err(format!("A rule blocks fetching {next}.")),
+                Decision::Allow | Decision::Ask(_) => Ok(()),
+            }
+        };
+        let page = sovra_adk::web_fetch(&*web, fetch, &allowed)
+            .await
+            .map_err(|error| format!("Unable to fetch {}: {error}", fetch.url))?;
+        Ok(page.output)
+    }
+
+    /// A skill's instructions, its folder and a sample of its files.
+    async fn skill(&self, id: &str) -> Result<String, String> {
+        let skill = lock(&self.skills)
+            .iter()
+            .find(|skill| skill.id == id)
+            .cloned()
+            .ok_or_else(|| format!("Unable to load skill {id}: no skill has that id."))?;
+        let files = match self.skill_files.clone() {
+            Some(finder) => {
+                let looked_up = skill.clone();
+                tokio::task::spawn_blocking(move || finder.sample_files(&looked_up))
+                    .await
+                    .unwrap_or_default()
+            }
+            None => Vec::new(),
+        };
+        Ok(skills::model_output(&skill, &files))
     }
 
     async fn command(

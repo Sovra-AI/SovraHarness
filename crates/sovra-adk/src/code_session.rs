@@ -16,6 +16,7 @@ use adk_session::{CreateRequest, GetRequest, InMemorySessionService, SessionServ
 use async_channel::Sender;
 use futures::StreamExt as _;
 use serde_json::{Value, json};
+use sovra_core::code::webfetch::{FetchFormat, MAX_FETCH_TIMEOUT_SECS, WebFetchRequest};
 use sovra_core::code::{
     CodeToolRequest, DEFAULT_READ_LINES, DEFAULT_SEARCH_LIMIT, MAX_RESULTS, PermissionMode,
     ProjectAccess, ProjectInstruction, TodoItem, TodoStatus,
@@ -87,6 +88,8 @@ pub struct CodeTurn {
     pub search: Option<crate::SearchClient>,
     /// Which board the project runs on, when the session has one.
     pub device: Option<String>,
+    /// The skills the helper may load (`sovra_core::code::skills::guidance`).
+    pub skills: Option<String>,
 }
 
 /// Streamed model output for the transcript.
@@ -229,6 +232,9 @@ fn instruction(root: &str, turn: &CodeTurn) -> String {
     if let Some(device) = &turn.device {
         let _ = write!(text, "\n\nTarget device: {device}");
     }
+    if let Some(skills) = &turn.skills {
+        let _ = write!(text, "\n\n{skills}");
+    }
     if turn.instructions.is_empty() {
         return text;
     }
@@ -286,10 +292,12 @@ enum Kind {
     Write,
     Run,
     Todos,
+    Fetch,
+    Skill,
 }
 
 impl Kind {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 10] = [
         Self::Read,
         Self::List,
         Self::Find,
@@ -298,6 +306,8 @@ impl Kind {
         Self::Write,
         Self::Run,
         Self::Todos,
+        Self::Fetch,
+        Self::Skill,
     ];
 }
 
@@ -330,6 +340,8 @@ impl Tool for CodeTool {
             Kind::Write => "write_file",
             Kind::Run => "run_command",
             Kind::Todos => "update_todos",
+            Kind::Fetch => "webfetch",
+            Kind::Skill => "skill",
         }
     }
 
@@ -356,6 +368,12 @@ impl Tool for CodeTool {
             }
             Kind::Todos => {
                 "Replace your todo list for this task. Send the whole list each time, with exactly one item in_progress."
+            }
+            Kind::Fetch => {
+                "Fetch content from an HTTP or HTTPS URL and return it as text, markdown, or HTML. Markdown is the default. Use a more targeted tool when one is available. This tool is read-only. Pages on this computer or the local network can't be fetched."
+            }
+            Kind::Skill => {
+                "Load a specialized skill's instructions and resources into the current conversation when the task at hand matches its description. The skill ID must match an available skill or a skill explicitly referenced by the user."
             }
         }
     }
@@ -438,13 +456,29 @@ impl Tool for CodeTool {
                 },
                 "required": ["todos"]
             }),
+            Kind::Fetch => json!({
+                "type": "object",
+                "properties": {
+                    "url": path("The HTTP or HTTPS URL to fetch content from."),
+                    "format": { "type": "string", "enum": ["text", "markdown", "html"], "description": "The format to return the content in. Defaults to markdown." },
+                    "timeout": { "type": "integer", "minimum": 1, "maximum": MAX_FETCH_TIMEOUT_SECS, "description": format!("Optional timeout in seconds (maximum: {MAX_FETCH_TIMEOUT_SECS}).") }
+                },
+                "required": ["url"]
+            }),
+            Kind::Skill => json!({
+                "type": "object",
+                "properties": {
+                    "id": path("The ID of an available skill or a skill explicitly referenced by the user.")
+                },
+                "required": ["id"]
+            }),
         })
     }
 
     fn is_read_only(&self) -> bool {
         matches!(
             self.kind,
-            Kind::Read | Kind::List | Kind::Find | Kind::Search
+            Kind::Read | Kind::List | Kind::Find | Kind::Search | Kind::Fetch | Kind::Skill
         )
     }
 
@@ -538,6 +572,19 @@ fn parse(kind: Kind, args: &Value) -> Result<CodeToolRequest, String> {
                 .collect::<Result<_, _>>()?;
             CodeToolRequest::Todo { items }
         }
+        Kind::Fetch => {
+            let format = match text("format") {
+                None => FetchFormat::default(),
+                Some(format) => {
+                    FetchFormat::parse(format).ok_or("format must be text, markdown or html")?
+                }
+            };
+            let timeout = args.get("timeout").and_then(Value::as_u64);
+            CodeToolRequest::WebFetch(WebFetchRequest::new(&required("url")?, format, timeout)?)
+        }
+        Kind::Skill => CodeToolRequest::Skill {
+            id: required("id")?.trim().to_owned(),
+        },
     })
 }
 

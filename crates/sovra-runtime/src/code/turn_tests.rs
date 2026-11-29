@@ -147,6 +147,9 @@ fn setup(mode: PermissionMode) -> (Arc<Access>, Arc<Memory>, async_channel::Rece
         commands: None,
         events,
         serial: Arc::new(AtomicU64::new(1)),
+        skills: Mutex::new(Vec::new()),
+        skill_files: None,
+        web: None,
     });
     (access, memory, received)
 }
@@ -470,6 +473,158 @@ fn the_rule_preset_follows_the_mode_and_the_project_default_agent() {
     assert_eq!(
         shared.decision(&env, context(PermissionMode::Plan)),
         Decision::Allow
+    );
+}
+
+/// Serves fixed pages: `/start` redirects to the URL in `redirect`.
+struct FakeWeb {
+    redirect: String,
+}
+
+#[async_trait::async_trait]
+impl sovra_adk::WebFetchTransport for FakeWeb {
+    async fn get(
+        &self,
+        url: &str,
+        _: &str,
+        _: Duration,
+    ) -> Result<sovra_adk::WebFetchReply, String> {
+        let page = |status, location: Option<&str>, body: &str| sovra_adk::WebFetchReply {
+            status,
+            location: location.map(str::to_owned),
+            content_type: "text/html".to_owned(),
+            body: body.as_bytes().to_vec(),
+        };
+        Ok(if url.ends_with("/start") {
+            page(302, Some(&self.redirect), "")
+        } else {
+            page(200, None, "<h1>Docs</h1><p>Hello</p>")
+        })
+    }
+}
+
+fn with_tools(redirect: &str, skills: Vec<sovra_core::code::skills::CodeSkill>) -> Arc<Access> {
+    let (access, _, _) = setup(PermissionMode::Manual);
+    let access = Arc::new(Access {
+        shared: Arc::clone(&access.shared),
+        files: Arc::clone(&access.files),
+        commands: None,
+        events: access.events.clone(),
+        serial: Arc::new(AtomicU64::new(1)),
+        skills: Mutex::new(Vec::new()),
+        skill_files: None,
+        web: Some(Arc::new(FakeWeb {
+            redirect: redirect.to_owned(),
+        })),
+    });
+    access.set_skills(skills);
+    access
+}
+
+fn fetch(url: &str) -> CodeToolRequest {
+    CodeToolRequest::WebFetch(
+        sovra_core::code::webfetch::WebFetchRequest::new(
+            url,
+            sovra_core::code::webfetch::FetchFormat::Markdown,
+            None,
+        )
+        .expect("valid url"),
+    )
+}
+
+#[tokio::test]
+async fn web_pages_come_back_as_markdown_and_denied_redirects_stop() {
+    let access = with_tools("https://blocked.example.org/", Vec::new());
+    let outcome = access
+        .call("f1", fetch("https://docs.example.com/guide"))
+        .await;
+    assert_eq!(outcome, CodeToolOutcome::Done("# Docs\n\nHello".to_owned()));
+
+    access
+        .shared
+        .set_rules(vec![sovra_core::code::PermissionRule {
+            effect: sovra_core::code::RuleEffect::Deny,
+            target: RuleTarget::Tool {
+                action: "webfetch".to_owned(),
+                pattern: "https://blocked.example.org*".to_owned(),
+            },
+        }]);
+    let outcome = access
+        .call("f2", fetch("https://docs.example.com/start"))
+        .await;
+    let CodeToolOutcome::Failed(message) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(
+        message.contains("A rule blocks fetching https://blocked.example.org/"),
+        "{message}"
+    );
+}
+
+#[tokio::test]
+async fn skills_load_by_id_and_rules_hide_them_from_the_list() {
+    let skill = |id: &str| sovra_core::code::skills::CodeSkill {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        description: Some(format!("{id} things")),
+        autoinvoke: None,
+        path: format!("/work/app/.opencode/skills/{id}/SKILL.md"),
+        content: format!("Do {id}."),
+    };
+    let access = with_tools("", vec![skill("release"), skill("secret")]);
+    let outcome = access
+        .call(
+            "s1",
+            CodeToolRequest::Skill {
+                id: "release".to_owned(),
+            },
+        )
+        .await;
+    let CodeToolOutcome::Done(output) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(
+        output.starts_with("<skill_content name=\"release\">"),
+        "{output}"
+    );
+    assert!(output.contains("Do release."));
+    let missing = access
+        .call(
+            "s2",
+            CodeToolRequest::Skill {
+                id: "nope".to_owned(),
+            },
+        )
+        .await;
+    assert!(
+        matches!(missing, CodeToolOutcome::Failed(message) if message.contains("no skill has that id"))
+    );
+
+    access
+        .shared
+        .set_rules(vec![sovra_core::code::PermissionRule {
+            effect: sovra_core::code::RuleEffect::Deny,
+            target: RuleTarget::Tool {
+                action: "skill".to_owned(),
+                pattern: "secret".to_owned(),
+            },
+        }]);
+    let guidance = access
+        .set_skills(vec![skill("release"), skill("secret")])
+        .expect("one skill listed");
+    assert!(guidance.contains("<id>release</id>"));
+    assert!(!guidance.contains("secret"));
+    let refused = access
+        .call(
+            "s3",
+            CodeToolRequest::Skill {
+                id: "secret".to_owned(),
+            },
+        )
+        .await;
+    assert!(
+        matches!(refused, CodeToolOutcome::Refused(_)),
+        "{refused:?}"
     );
 }
 

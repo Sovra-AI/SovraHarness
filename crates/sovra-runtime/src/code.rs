@@ -6,6 +6,7 @@ mod headless;
 mod instructions;
 mod project_config;
 mod shadow;
+mod skill_files;
 mod slash;
 mod store;
 mod turn;
@@ -44,6 +45,10 @@ pub struct CodeConfig {
     pub global_config: Option<PathBuf>,
     /// Where one-click board projects are created (e.g. `~/Sovra Projects`).
     pub projects: Option<PathBuf>,
+    /// Finds `OpenCode`-style skill files; without it the helper has no skills.
+    pub skill_files: Option<Arc<dyn sovra_core::code::skills::SkillFiles>>,
+    /// The home folder, for `~/.claude/skills` and `~/.agents/skills`.
+    pub home: Option<PathBuf>,
 }
 
 /// Runtime services a Code turn needs from elsewhere in the runtime.
@@ -719,6 +724,12 @@ impl Actor {
                 commands: self.services.commands.clone(),
                 events: self.events.clone(),
                 serial: Arc::clone(&self.serial),
+                skills: std::sync::Mutex::new(Vec::new()),
+                skill_files: self.config.as_ref().and_then(|c| c.skill_files.clone()),
+                web: sovra_adk::HttpWebFetch::new()
+                    .map_err(|error| tracing::warn!(%error, "web fetch unavailable"))
+                    .ok()
+                    .map(|web| Arc::new(web) as Arc<dyn sovra_adk::WebFetchTransport>),
             });
             self.live.insert(
                 session.id.clone(),
@@ -759,6 +770,16 @@ impl Actor {
             .await
             .map(|project| project.files)
             .unwrap_or_default();
+        let folder = PathBuf::from(&session.folder);
+        let found = skill_files::discover(
+            self.config.as_ref().and_then(|c| c.skill_files.clone()),
+            self.config.as_ref().and_then(|c| c.home.clone()),
+            self.config.as_ref().and_then(|c| c.global_config.clone()),
+            instructions::project_root(&folder),
+            folder,
+            prompt.clone(),
+        )
+        .await;
         let harnesses = self.services.harnesses.clone();
         // A whole-folder snapshot before the turn, so "Revert to here" can undo
         // whatever the turn changes, including through commands.
@@ -821,10 +842,12 @@ impl Actor {
         let live = self.live(&session).await?;
         live.shared.begin_turn();
         let shared = Arc::clone(&live.shared);
+        let skill_guidance = live.access.set_skills(found.skills);
         let turn = sovra_adk::CodeTurn {
-            prompt: prompt.clone(),
+            prompt: skill_files::with_mentioned(&prompt, &found.mentioned),
             mode: session.mode,
             instructions,
+            skills: skill_guidance,
             search,
             device: session
                 .device

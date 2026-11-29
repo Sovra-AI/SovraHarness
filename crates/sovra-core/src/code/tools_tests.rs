@@ -288,3 +288,36 @@ fn commands_report_the_folders_they_change_into() {
     );
     assert_eq!(dirs(action("ls && echo cd")), Vec::<ProjectPath>::new());
 }
+
+#[test]
+fn fetches_and_skills_are_checked_as_read_only_tools() {
+    let fetch = CodeToolRequest::WebFetch(
+        crate::code::webfetch::WebFetchRequest::new(
+            "https://docs.rs/tokio#spawn",
+            crate::code::webfetch::FetchFormat::Markdown,
+            None,
+        )
+        .expect("valid"),
+    );
+    assert_eq!(
+        fetch.action(ROOT),
+        Some(ToolAction::Tool {
+            action: "webfetch".to_owned(),
+            resource: "https://docs.rs/tokio".to_owned(),
+            read_only: true,
+        })
+    );
+    assert_eq!(fetch.summary(), "Fetch https://docs.rs/tokio");
+    let skill = CodeToolRequest::Skill {
+        id: "release".to_owned(),
+    };
+    assert_eq!(
+        skill.action(ROOT),
+        Some(ToolAction::Tool {
+            action: "skill".to_owned(),
+            resource: "release".to_owned(),
+            read_only: true,
+        })
+    );
+    assert_eq!(skill.summary(), "Load the release skill");
+}

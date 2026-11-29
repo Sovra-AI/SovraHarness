@@ -66,6 +66,10 @@ pub enum CodeToolRequest {
     },
     /// Replaces the session's todo list.
     Todo { items: Vec<TodoItem> },
+    /// Fetches one web page (`OpenCode`'s `webfetch`).
+    WebFetch(super::webfetch::WebFetchRequest),
+    /// Loads one skill's instructions by id (`OpenCode`'s `skill`).
+    Skill { id: String },
 }
 
 impl CodeToolRequest {
@@ -86,6 +90,16 @@ impl CodeToolRequest {
                 directories: changed_directories(root, command),
             }),
             Self::Todo { .. } => None,
+            Self::WebFetch(fetch) => Some(ToolAction::Tool {
+                action: "webfetch".to_owned(),
+                resource: fetch.url.clone(),
+                read_only: true,
+            }),
+            Self::Skill { id } => Some(ToolAction::Tool {
+                action: "skill".to_owned(),
+                resource: id.clone(),
+                read_only: true,
+            }),
         }
     }
 
@@ -112,6 +126,8 @@ impl CodeToolRequest {
                 }
             }
             Self::Todo { items } => format!("Update todos ({})", items.len()),
+            Self::WebFetch(fetch) => format!("Fetch {}", fetch.url),
+            Self::Skill { id } => format!("Load the {id} skill"),
         }
     }
 }

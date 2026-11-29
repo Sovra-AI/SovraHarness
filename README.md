@@ -186,7 +186,11 @@ build and tests, and streams every step: each change appears as a `+N −M` diff
 proposes. **Undo changes** puts back every file the last request changed, and **Stop**
 ends a request at once. Each session keeps its own model, mode and unsent draft, and
 follows `AGENTS.md` / `CLAUDE.md` from the project. With web search on, the helper
-looks up current documentation. It works with Raspberry Pi, BeagleBone Black and other
+looks up current documentation, and it can fetch a page you name (a library's docs, an
+issue) as markdown; your rules can block a site or make it ask, and pages on your own
+computer or network are never fetched. Skills in `.opencode/skills`, `.claude/skills` or
+`.agents/skills` (in the project or your home folder) are offered to the helper by name
+and description and loaded when a task matches; write `@skill-name` to use one directly. It works with Raspberry Pi, BeagleBone Black and other
 small boards. On the Code start page, **pick your board** (Raspberry Pi, Pico,
 BeagleBone, ESP32, Arduino and more): one click makes a project for it. Say what it
 should do, then press **Deploy** to copy it to the board and start it. Install the

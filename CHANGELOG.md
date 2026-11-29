@@ -14,6 +14,12 @@ package version.
 
 ## [Unreleased]
 
+- **Code helper fetches pages and uses your skills.** The Code helper has OpenCode's
+  `webfetch` and `skill` tools. Fetches go through your rules (a denied redirect stops the
+  fetch); skills are found again before every request, the helper is told the ones your
+  rules allow, and `@skill-name` in a request attaches that skill. The Skills page entry
+  for the Code tab says so.
+
 - **Code tab agent files (in progress).** Rules for OpenCode agent files
   (`agent(s)/**/*.md`, primary `mode(s)/*.md`) in `~/.config/opencode` and project
   `.opencode` folders: the body is the system prompt; description, mode, model and
