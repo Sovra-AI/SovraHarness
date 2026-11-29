@@ -85,6 +85,10 @@ fn git_strip_commits_and_starts_worktrees_at_every_size(cx: &mut TestAppContext)
             let pane = "code-workspace-scroll";
             cx.update_window(window.into(), |_, window, cx| {
                 reveal(window, pane, "code-git-branch", cx);
+                assert!(
+                    window.try_find("code-git-remove").is_none(),
+                    "only Sovra-made worktrees can be removed"
+                );
                 reveal(window, pane, "code-git-files", cx);
                 window.click("code-git-files", cx);
                 window.render_frame(cx);
@@ -149,4 +153,83 @@ fn git_strip_commits_and_starts_worktrees_at_every_size(cx: &mut TestAppContext)
             .unwrap();
         }
     }
+}
+
+#[gpui_kit::test]
+fn removing_a_worktree_asks_first(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(640.), px(420.)), |window, cx| {
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(0, window, cx);
+            shell.select_tab(NavTab::Code, cx);
+            shell
+        });
+        Root::new(shell, window, cx)
+    });
+    let mut side = session();
+    side.folder = "/projects/garden/.sovra/worktrees/feat-side".into();
+    assert_eq!(take(&commands), CodeCommand::Load);
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: vec![side.clone()],
+            sandboxed: false,
+        },
+        cx,
+    );
+    assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+    deliver(&events, CodeEvent::Opened(side), cx);
+    deliver(
+        &events,
+        CodeEvent::Git {
+            session_id: "g".into(),
+            status: Some(status()),
+        },
+        cx,
+    );
+    let pane = "code-workspace-scroll";
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal(window, pane, "code-git-remove", cx);
+        window.click("code-git-remove", cx);
+        reveal(window, pane, "code-git-remove-cancel", cx);
+        window.click("code-git-remove-cancel", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("code-git-remove-prompt").is_none());
+    })
+    .unwrap();
+    assert!(commands.try_recv().is_err(), "cancelling sends nothing");
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal(window, pane, "code-git-remove", cx);
+        window.click("code-git-remove", cx);
+        reveal(window, pane, "code-git-remove-confirm", cx);
+        window.click("code-git-remove-confirm", cx);
+    })
+    .unwrap();
+    assert_eq!(
+        take(&commands),
+        CodeCommand::RemoveWorktree {
+            session_id: "g".into()
+        }
+    );
+
+    // Parallel sessions: the list shows which one is working, and on which branch.
+    deliver(
+        &events,
+        CodeEvent::TurnStarted {
+            session_id: "g".into(),
+            prompt: "Fix the calendar".into(),
+        },
+        cx,
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("code-toggle-sessions", cx);
+        reveal(window, "code-session-list", "code-session-g", cx);
+        assert_eq!(
+            window.find("code-session-g").label(),
+            Some("Resume Fix the calendar, working")
+        );
+    })
+    .unwrap();
 }

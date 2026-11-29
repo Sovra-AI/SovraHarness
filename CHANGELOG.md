@@ -43,6 +43,58 @@ package version.
   guide covers Raspberry Pi, BeagleBone Black, Jetson, ESP32, Pico and other boards:
   identify the exact model first, then use `ssh`/`scp` or the board's own CLI.
 
+- **Code: permission rules the OpenCode way.** Rules are ordered and the last matching
+  rule wins; a later, more specific rule narrows an earlier one (deny `git`, then allow
+  `git status`). Rules can also cover folders outside the project and other tools (web
+  fetch by site, web search, skills, helpers) with `*`/`?` patterns. Approval cards gain
+  **Always allow this**, which saves the rule the call suggests (a command's first
+  words, an outside folder, a website) for this project, in a private file that
+  survives restarts; a saved approval settles an ask but never overrides a deny. Cards
+  also take **Not now, do this instead** with a sentence the helper continues from
+  rather than retrying. Plan mode still refuses edits whatever the rules say.
+
+- **Code: slash commands from files, standing instructions and smarter edits.**
+  `.opencode/commands/<name>.md` files (and `~/.config/opencode/commands`) appear as
+  `/name` in a session, with OpenCode's template rules: `$ARGUMENTS`, `$1`…`$N` (the
+  highest takes the rest, quotes group words), and `` !`command` `` blocks whose output
+  lands in the request; a block runs only when the session would run it without
+  asking, otherwise its text stays with a note. Standing instructions are read from
+  `~/.config/opencode/AGENTS.md` or, failing that, `~/.claude/CLAUDE.md`; in each
+  project folder `CLAUDE.md` is used only when there is no `AGENTS.md`. Edits also
+  match text typed with curly quotes or long dashes, and a missed edit shows the
+  closest lines so the helper can correct itself. Read pages are capped at 50 KiB.
+
+- **Code: `opencode.json` is honoured.** A session reads `~/.config/opencode/opencode.json(c)`,
+  then every `opencode.json(c)` and `.opencode/opencode.json(c)` from the project root
+  down to its folder (nearer files win). Its `permissions` rules become the session's
+  rules in order; `model`, `snapshots`, `formatter`, `worktree.directory` and
+  `instructions` are kept; `{file:path}` values are filled from small files next to
+  the config; JSONC comments and trailing commas are fine. Rules Sovra can't express
+  (a blanket `shell *`) are listed, not silently dropped. A command that `cd`s outside
+  the project follows the outside-folder rules.
+
+- **Code: whole-folder snapshots before every request.** Sovra keeps a shadow git
+  store under its own data folder (the project's `.git`, index and ignore rules are
+  untouched; `.gitignore` is respected; it works in folders that aren't repositories)
+  and records the project just before each request. **Revert to this request** puts
+  every changed file back, including files a command changed, and removes files the
+  request created.
+
+- **Code: headless runs for scripts and CI.** `sovra --code-headless --folder <dir>
+  --prompt <text> [--mode manual|accept-edits|plan|auto]` runs one Code request without
+  a window and prints one JSON object per line: the session, streamed text, every tool
+  call with its state and (once settled) output, file changes with `+N −M`, the todo
+  list, and `finished` with `ok`. Approval cards are declined, Bypass is not accepted,
+  and the run stops after an hour. Exit code 0 on success, 1 on failure, 2 on a usage
+  error. Logs never go to stdout.
+
+- **The tour shows the Code page.** The newcomer tour gets a stop on Code, in plain
+  words: open a folder, say what to change, see every change, press Undo to put it back.
+
+- **Chat history stays usable in short windows.** The sidebar's page list scrolls
+  instead of squeezing the chat history down to one row, so Search, the Chats/Scheduled
+  filters and the **Open Schedules** button stay reachable.
+
 - **Code: git and worktrees (in progress).** Each Code session reads its folder's git
   status (branch, upstream ahead/behind, staged, unstaged, untracked and conflicted
   files) when it opens and after every request. Sessions can commit all changes,
@@ -52,7 +104,10 @@ package version.
   prompts, a time limit and bounded output; `.sovra/` ignores itself, so the
   project's `.gitignore` is never edited. The session header shows a git strip:
   branch with ↑/↓ counts, a changed-files list, and **Commit…**, **Branch…**,
-  **New worktree…** and refresh.
+  **New worktree…** and refresh. A worktree session offers **Remove worktree…**, which
+  asks first, keeps the branch, and is refused while anything is uncommitted. A status
+  refresh never makes a commit or branch action wait. The session list marks sessions
+  that are working and shows each one's branch.
 
 - **Code tab (in progress).** Developer permission modes (Manual, Accept edits, Plan,
   Auto, Bypass permissions; Bypass only while sandboxed). Path rules use

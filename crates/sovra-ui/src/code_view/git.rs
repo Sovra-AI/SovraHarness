@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 use sovra_core::{
     Command,
-    code::{CodeCommand, FileState, GitFile, GitStatus, SessionGit},
+    code::{CodeCommand, FileState, GitFile, GitStatus, SessionGit, sovra_worktree},
 };
 
 use crate::{
@@ -40,6 +40,8 @@ pub(crate) struct GitPanel {
     session: Option<String>,
     files_open: bool,
     form: Option<Form>,
+    /// Removing a worktree asks once more before anything is sent.
+    confirm_remove: bool,
     message: Entity<InputState>,
     branch: Entity<InputState>,
     _subscriptions: Vec<Subscription>,
@@ -71,6 +73,7 @@ impl GitPanel {
             session: None,
             files_open: false,
             form: None,
+            confirm_remove: false,
             message,
             branch,
             _subscriptions: subscriptions,
@@ -83,7 +86,62 @@ impl GitPanel {
             self.session = Some(session_id.to_owned());
             self.form = None;
             self.files_open = false;
+            self.confirm_remove = false;
         }
+    }
+
+    /// Whether the session's folder is a worktree Sovra created, so it can be removed.
+    fn in_worktree(&self, cx: &Context<Self>) -> bool {
+        let (Some(shell), Some(id)) = (self.shell.upgrade(), self.session.as_ref()) else {
+            return false;
+        };
+        shell
+            .read(cx)
+            .state
+            .code
+            .sessions
+            .iter()
+            .find(|session| session.id == *id)
+            .is_some_and(|session| sovra_worktree(std::path::Path::new(&session.folder)).is_some())
+    }
+
+    fn remove_prompt(cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .child(
+                div()
+                    .id("code-git-remove-prompt")
+                    .test_support()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Body, cx)
+                    .child("Remove this worktree folder and archive the session? The branch and its commits stay. git refuses if anything is uncommitted."),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .child(
+                        design::button("code-git-remove-confirm", "Remove worktree", cx)
+                            .danger()
+                            .on_click(cx.listener(|panel, _, _, cx| {
+                                panel.confirm_remove = false;
+                                panel.send(|session_id| CodeCommand::RemoveWorktree { session_id }, cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        design::button("code-git-remove-cancel", "Keep it", cx)
+                            .ghost()
+                            .on_click(cx.listener(|panel, _, _, cx| {
+                                panel.confirm_remove = false;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .into_any_element()
     }
 
     fn git(&self, cx: &Context<Self>) -> SessionGit {
@@ -112,6 +170,7 @@ impl GitPanel {
 
     fn toggle(&mut self, form: Form, cx: &mut Context<Self>) {
         self.form = (self.form != Some(form)).then_some(form);
+        self.confirm_remove = false;
         cx.notify();
     }
 
@@ -217,6 +276,7 @@ impl GitPanel {
 
     fn actions(&self, status: &GitStatus, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
+        let removable = self.in_worktree(cx);
         h_flex()
             .w_full()
             .min_w_0()
@@ -255,6 +315,17 @@ impl GitPanel {
                         panel.branch.update(cx, |input, cx| input.focus(window, cx));
                     })),
             )
+            .children(removable.then(|| {
+                design::button("code-git-remove", "Remove worktree…", cx)
+                    .ghost()
+                    .icon(IconName::Trash)
+                    .selected(self.confirm_remove)
+                    .on_click(cx.listener(|panel, _, _, cx| {
+                        panel.confirm_remove = !panel.confirm_remove;
+                        panel.form = None;
+                        cx.notify();
+                    }))
+            }))
             .child(
                 design::button("code-git-refresh", "", cx)
                     .ghost()
@@ -435,6 +506,9 @@ impl Render for GitPanel {
                 }
                 if let Some(form) = self.form {
                     strip = strip.child(self.form(form, cx));
+                }
+                if self.confirm_remove {
+                    strip = strip.child(Self::remove_prompt(cx));
                 }
                 if status.conflicted() {
                     strip = strip.child(

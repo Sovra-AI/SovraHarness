@@ -9,7 +9,7 @@ mod artifacts;
 mod auth;
 mod chat_history;
 mod code;
-pub use code::CodeConfig;
+pub use code::{CodeConfig, run_code_headless};
 mod connections;
 mod decisions;
 mod development;

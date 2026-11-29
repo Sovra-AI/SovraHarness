@@ -14,8 +14,8 @@ use sovra_core::Event;
 use sovra_core::code::{
     AskReason, CallKind, CallState, CheckContext, CheckpointLog, CodeAnswer, CodeCall, CodeEvent,
     CodeToolOutcome, CodeToolRequest, Decision, DenyReason, FileChange, PermissionMode,
-    PermissionRule, ProjectAccess, ProjectFileError, ProjectFiles, apply_edit, glob_patterns,
-    number_lines, output_tail, readable, validate_todos,
+    PermissionSet, ProjectAccess, ProjectFileError, ProjectFiles, RuleTarget, ToolAction,
+    apply_edit, glob_patterns, number_lines, output_tail, readable, validate_todos,
 };
 use sovra_core::terminal::{CallStatus, HostOs, TerminalEvent};
 use tokio::sync::oneshot;
@@ -27,18 +27,35 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// An approval card waiting for its answer.
+#[derive(Debug)]
+pub(super) struct Waiting {
+    reply: oneshot::Sender<CodeAnswer>,
+    proposal: Option<RuleTarget>,
+}
+
+/// A delivered answer and the rule "Always allow this" would save, if the call
+/// proposed one.
+#[derive(Debug)]
+pub(super) struct Answered {
+    pub(super) proposal: Option<RuleTarget>,
+}
+
 /// State one session shares between the runtime actor and its running turn.
 #[derive(Debug)]
 pub(super) struct Shared {
     pub(super) session_id: String,
     pub(super) root: String,
     pub(super) mode: Mutex<PermissionMode>,
-    pub(super) rules: Vec<PermissionRule>,
-    /// Approval cards waiting for an answer, by call id.
-    pub(super) waiting: Mutex<HashMap<String, oneshot::Sender<CodeAnswer>>>,
+    pub(super) rules: Mutex<PermissionSet>,
+    /// Approval cards waiting for an answer, by call id, with the rule "Always allow
+    /// this" would save.
+    pub(super) waiting: Mutex<HashMap<String, Waiting>>,
     pub(super) checkpoints: Mutex<CheckpointLog>,
     /// The turn now running (or last run); checkpoints are recorded under it.
     pub(super) turn: Mutex<u32>,
+    /// Shadow snapshot trees taken before each turn, by turn number.
+    pub(super) trees: Mutex<Vec<(u32, String)>>,
 }
 
 impl Shared {
@@ -47,27 +64,73 @@ impl Shared {
             session_id: session_id.to_owned(),
             root: root.to_owned(),
             mode: Mutex::new(mode),
-            rules: Vec::new(),
+            rules: Mutex::new(PermissionSet::default()),
             waiting: Mutex::new(HashMap::new()),
             checkpoints: Mutex::new(CheckpointLog::default()),
             turn: Mutex::new(0),
+            trees: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Keeps the snapshot taken just before the next turn.
+    pub(super) fn record_tree(&self, tree: String) {
+        let next = *lock(&self.turn) + 1;
+        let mut trees = lock(&self.trees);
+        trees.retain(|(turn, _)| *turn != next);
+        trees.push((next, tree));
+    }
+
+    /// The snapshot taken before `turn`, if one was kept.
+    pub(super) fn tree_before(&self, turn: u32) -> Option<String> {
+        lock(&self.trees)
+            .iter()
+            .find(|(t, _)| *t == turn)
+            .map(|(_, tree)| tree.clone())
+    }
+
+    /// Drops snapshots for `turn` and later: after a revert they describe states
+    /// the folder no longer reached.
+    pub(super) fn forget_trees_from(&self, turn: u32) {
+        lock(&self.trees).retain(|(t, _)| *t < turn);
     }
 
     pub(super) fn set_mode(&self, mode: PermissionMode) {
         *lock(&self.mode) = mode;
     }
 
-    pub(super) fn answer(&self, call_id: &str, answer: CodeAnswer) -> bool {
-        lock(&self.waiting)
-            .remove(call_id)
-            .is_some_and(|waiting| waiting.send(answer).is_ok())
+    /// Delivers `answer` to its card. Returns `None` when no card waits under that id.
+    pub(super) fn answer(&self, call_id: &str, answer: CodeAnswer) -> Option<Answered> {
+        let waiting = lock(&self.waiting).remove(call_id)?;
+        waiting.reply.send(answer).ok()?;
+        Some(Answered {
+            proposal: waiting.proposal,
+        })
+    }
+
+    /// Adds a saved approval to this session's checks.
+    pub(super) fn approve(&self, target: RuleTarget) {
+        lock(&self.rules).approve(target);
+    }
+
+    /// Drops every saved approval from this session's checks.
+    pub(super) fn forget_approvals(&self) {
+        lock(&self.rules).approvals.clear();
+    }
+
+    /// Replaces the configured rules (from `opencode.json`), keeping approvals.
+    pub(super) fn set_rules(&self, rules: Vec<sovra_core::code::PermissionRule>) {
+        lock(&self.rules).rules = rules;
+    }
+
+    /// What this session's rules say about `action`.
+    pub(super) fn decision(&self, action: &ToolAction, context: CheckContext) -> Decision {
+        sovra_core::code::decide(&lock(&self.rules), action, context)
     }
 
     /// Declines every waiting card (Stop, archive, shutdown).
     pub(super) fn decline_all(&self) {
         for (_, waiting) in lock(&self.waiting).drain() {
-            let _ = waiting.send(CodeAnswer::Decline);
+            let _ = waiting.reply.send(CodeAnswer::Decline);
         }
     }
 
@@ -223,9 +286,13 @@ impl Access {
         }))
     }
 
-    async fn wait_for_answer(&self, call: &mut CodeCall) -> CodeAnswer {
-        let (answer, decision) = oneshot::channel();
-        lock(&self.shared.waiting).insert(call.call_id.clone(), answer);
+    async fn wait_for_answer(
+        &self,
+        call: &mut CodeCall,
+        proposal: Option<RuleTarget>,
+    ) -> CodeAnswer {
+        let (reply, decision) = oneshot::channel();
+        lock(&self.shared.waiting).insert(call.call_id.clone(), Waiting { reply, proposal });
         let _guard = WaitGuard {
             shared: &self.shared,
             call_id: call.call_id.clone(),
@@ -242,7 +309,7 @@ impl Access {
     ) -> Result<String, String> {
         let root = self.shared.root.clone();
         let files = Arc::clone(&self.files);
-        let rules = self.shared.rules.clone();
+        let rules = lock(&self.shared.rules).clone();
         let context = self.context();
         let visible = move |path: &str| readable(&rules, context, path);
         match request {
@@ -449,11 +516,10 @@ impl ProjectAccess for Access {
                 Err(message) => CodeToolOutcome::Failed(message),
             };
         }
-        let decision = request
-            .action(&self.shared.root)
-            .map_or(Decision::Allow, |action| {
-                sovra_core::code::decide(&self.shared.rules, &action, self.context())
-            });
+        let action = request.action(&self.shared.root);
+        let decision = action.as_ref().map_or(Decision::Allow, |action| {
+            sovra_core::code::decide(&lock(&self.shared.rules), action, self.context())
+        });
         if let Decision::Deny(reason) = decision {
             call.state = CallState::Refused;
             call.note = Some(deny_note(reason).to_owned());
@@ -484,14 +550,23 @@ impl ProjectAccess for Access {
         if let Decision::Ask(reason) = decision {
             call.state = CallState::Asking;
             call.note = Some(ask_note(reason).to_owned());
-            match self.wait_for_answer(&mut call).await {
+            let proposal = action.as_ref().and_then(sovra_core::code::proposal);
+            match self.wait_for_answer(&mut call, proposal).await {
                 CodeAnswer::Decline => {
                     call.state = CallState::Declined;
                     call.note = None;
                     self.show(&call);
                     return CodeToolOutcome::Declined;
                 }
-                CodeAnswer::Allow | CodeAnswer::AllowEdits => call.note = None,
+                CodeAnswer::Instead(message) => {
+                    call.state = CallState::Declined;
+                    call.note = Some(message.clone());
+                    self.show(&call);
+                    return CodeToolOutcome::Instead(message);
+                }
+                CodeAnswer::Allow | CodeAnswer::AllowEdits | CodeAnswer::AllowAlways => {
+                    call.note = None;
+                }
             }
         }
         call.state = CallState::Running;
@@ -517,4 +592,4 @@ impl ProjectAccess for Access {
 
 #[cfg(test)]
 #[path = "turn_tests.rs"]
-mod tests;
+pub(super) mod tests;

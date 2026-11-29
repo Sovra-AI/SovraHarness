@@ -9,11 +9,15 @@ use std::fmt::Write as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Before, CheckContext, Decision, PathPattern, PermissionRule, ToolAction, resolve};
+use super::{Before, CheckContext, Decision, PathPattern, PermissionSet, ToolAction, resolve};
 use crate::code::ProjectPath;
 
 /// Lines a read returns when the helper doesn't say.
 pub const DEFAULT_READ_LINES: usize = 2_000;
+/// One read page is also bounded in bytes, as `OpenCode` bounds it.
+pub const MAX_PAGE_BYTES: usize = 50 * 1024;
+/// Lines of context shown when an edit's text isn't found.
+const CLOSEST_LINES: usize = 12;
 /// Longer lines are cut so one minified file can't fill the context.
 pub const MAX_LINE_CHARS: usize = 2_000;
 /// Files larger than this aren't read or edited as text.
@@ -78,6 +82,7 @@ impl CodeToolRequest {
             }
             Self::Command { command, .. } => Some(ToolAction::Command {
                 command: command.clone(),
+                directories: changed_directories(root, command),
             }),
             Self::Todo { .. } => None,
         }
@@ -120,9 +125,32 @@ fn display_folder(path: &str) -> &str {
 
 /// Whether a search may show `relative`: rules that hide a file from reads hide it
 /// from searches too, and a search never stops to ask about each file.
-pub fn readable(rules: &[PermissionRule], context: CheckContext, relative: &str) -> bool {
+pub fn readable(set: &PermissionSet, context: CheckContext, relative: &str) -> bool {
     let action = ToolAction::Read(ProjectPath::Inside(relative.to_owned()));
-    super::decide(rules, &action, context) == Decision::Allow
+    super::decide(set, &action, context) == Decision::Allow
+}
+
+/// Where `cd`/`pushd` parts of `command` would take the shell, judged against the
+/// project root, so a command can't walk out of the project unnoticed.
+fn changed_directories(root: &str, command: &str) -> Vec<ProjectPath> {
+    crate::terminal::analyse(command)
+        .commands
+        .iter()
+        .filter(|part| matches!(part.program_name().as_str(), "cd" | "pushd"))
+        .filter_map(|part| {
+            part.args()
+                .iter()
+                .map(|word| word.text.as_str())
+                .find(|arg| !arg.starts_with('-'))
+        })
+        .map(|target| {
+            if target == "~" || target.starts_with("~/") || target.starts_with('$') {
+                ProjectPath::Outside(target.to_owned())
+            } else {
+                resolve(root, target)
+            }
+        })
+        .collect()
 }
 
 /// What a tool call came to.
@@ -132,6 +160,8 @@ pub enum CodeToolOutcome {
     Done(String),
     /// The person said no on the approval card.
     Declined,
+    /// The person said no and said what they want instead.
+    Instead(String),
     /// A rule or the permission mode refused it without asking.
     Refused(String),
     /// It was allowed but didn't work (missing file, ambiguous edit, …).
@@ -148,6 +178,13 @@ impl CodeToolOutcome {
                 "status": "declined",
                 "message": "The developer declined this. Don't retry it or a variant; \
                             ask what they would like instead."
+            }),
+            Self::Instead(message) => json!({
+                "status": "declined",
+                "message": format!(
+                    "The developer declined this and said: {message} Follow that instead; \
+                     don't retry the declined call."
+                )
             }),
             Self::Refused(reason) => json!({
                 "status": "refused",
@@ -251,8 +288,14 @@ pub enum EditError {
     EmptyOld,
     #[error("old_string and new_string are the same.")]
     NoChange,
-    #[error("old_string wasn't found. Read the file again and copy the text exactly.")]
-    NotFound,
+    #[error(
+        "old_string wasn't found. Read the file again and copy the text exactly.{}",
+        .closest.as_deref().map_or_else(String::new, |lines| format!(" The closest lines are:\n{lines}"))
+    )]
+    NotFound {
+        /// Numbered lines near the best partial match, when any line matched.
+        closest: Option<String>,
+    },
     #[error(
         "old_string matches {0} places. Include more surrounding lines so it matches once, \
          or set replace_all."
@@ -260,10 +303,11 @@ pub enum EditError {
     Ambiguous(usize),
 }
 
-/// Applies an edit the way `OpenCode` does: an exact match first, then a match that
-/// ignores each line's leading and trailing whitespace, so a re-indented copy of the
-/// text still lands. Either way it must be unique unless `replace_all`. Line endings
-/// follow the file.
+/// Applies an edit the way `OpenCode` does: an exact match first, then one that treats
+/// typographic quotes, dashes and spaces as their plain forms, then one that ignores
+/// each line's leading and trailing whitespace, so a re-indented copy of the text still
+/// lands. Either way it must be unique unless `replace_all`. Line endings follow the
+/// file.
 pub fn apply_edit(
     content: &str,
     old: &str,
@@ -289,13 +333,94 @@ pub fn apply_edit(
         n if n > 1 => return Err(EditError::Ambiguous(n)),
         _ => {}
     }
-    let spans = trimmed_line_matches(content, &old);
-    match spans.as_slice() {
-        [] => Err(EditError::NotFound),
-        [only] => Ok(splice(content, &[*only], &new)),
-        many if replace_all => Ok(splice(content, many, &new)),
-        many => Err(EditError::Ambiguous(many.len())),
+    for spans in [
+        normalised_matches(content, &old),
+        trimmed_line_matches(content, &old),
+    ] {
+        match spans.as_slice() {
+            [] => {}
+            [only] => return Ok(splice(content, &[*only], &new)),
+            many if replace_all => return Ok(splice(content, many, &new)),
+            many => return Err(EditError::Ambiguous(many.len())),
+        }
     }
+    Err(EditError::NotFound {
+        closest: closest_lines(content, &old),
+    })
+}
+
+/// Curly quotes, long dashes and odd spaces as the plain characters a model may type.
+fn plain(ch: char) -> char {
+    match ch {
+        '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' => '\'',
+        '\u{201C}' | '\u{201D}' | '\u{201E}' | '\u{201F}' => '"',
+        '\u{2010}'..='\u{2015}' | '\u{2212}' => '-',
+        '\u{00A0}' | '\u{2007}' | '\u{2009}' | '\u{200A}' | '\u{202F}' | '\u{3000}' => ' ',
+        other => other,
+    }
+}
+
+/// Byte spans of `old` in `content` when both are read through [`plain`].
+fn normalised_matches(content: &str, old: &str) -> Vec<(usize, usize)> {
+    let wanted: String = old.chars().map(plain).collect();
+    let mut text = String::with_capacity(content.len());
+    // The content byte each normalised byte came from, plus the end.
+    let mut origin = Vec::with_capacity(content.len() + 1);
+    for (offset, ch) in content.char_indices() {
+        let before = text.len();
+        text.push(plain(ch));
+        origin.extend(std::iter::repeat_n(offset, text.len() - before));
+    }
+    origin.push(content.len());
+    let mut spans = Vec::new();
+    let mut from = 0;
+    while let Some(found) = text[from..].find(&wanted) {
+        let start = from + found;
+        let end = start + wanted.len();
+        spans.push((origin[start], origin[end]));
+        from = end;
+    }
+    spans
+}
+
+/// The numbered window of lines sharing the most trimmed lines with `old`, so the
+/// helper can see what the file really says there.
+fn closest_lines(content: &str, old: &str) -> Option<String> {
+    let wanted: Vec<&str> = old
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if wanted.is_empty() {
+        return None;
+    }
+    let lines: Vec<&str> = content.lines().collect();
+    let window = wanted.len().clamp(1, CLOSEST_LINES);
+    let (score, start) = (0..lines.len())
+        .map(|start| {
+            let end = (start + window).min(lines.len());
+            let score = lines[start..end]
+                .iter()
+                .filter(|line| wanted.contains(&line.trim()))
+                .count();
+            (score, start)
+        })
+        .max_by_key(|(score, start)| (*score, std::cmp::Reverse(*start)))?;
+    if score == 0 {
+        return None;
+    }
+    let end = (start + window).min(lines.len());
+    Some(
+        lines[start..end]
+            .iter()
+            .enumerate()
+            .map(|(index, line)| {
+                let shown: String = line.chars().take(MAX_LINE_CHARS).collect();
+                format!("{}\t{shown}", start + index + 1)
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
 }
 
 fn to_crlf(text: &str) -> String {
@@ -403,12 +528,17 @@ pub fn number_lines(text: &str, offset: usize, limit: usize) -> String {
     }
     let width = total.to_string().len();
     let mut out = String::new();
+    let mut last = offset - 1;
     for (index, line) in text.lines().enumerate().skip(offset - 1).take(limit) {
+        // A page is bounded in bytes too, so long lines can't make one huge.
+        if out.len() >= MAX_PAGE_BYTES {
+            break;
+        }
         let shown: String = line.chars().take(MAX_LINE_CHARS).collect();
         let cut = if shown.len() < line.len() { "…" } else { "" };
         let _ = writeln!(out, "{:>width$}\t{shown}{cut}", index + 1);
+        last = index + 1;
     }
-    let last = (offset - 1 + limit).min(total);
     if last < total {
         let _ = write!(
             out,

@@ -46,8 +46,13 @@ and copies its mode, model and board.
   scrolling list of changed files, Commit/Branch/New worktree forms, refresh,
   failures as alerts. Headless test at 640×420, 2560×1440 and 200%, both themes.
 - [x] Skills page card mentions saving work with git and a second copy.
-- [ ] Remove a worktree when its session is archived, after asking (keep the
-  branch; refuse when it has uncommitted changes).
-- [ ] Sidebar badge for sessions whose turn is running, so parallel work is visible.
+- [x] **Remove worktree…** for Sovra-made worktrees: asks first, runs `git worktree
+  remove` (never `--force`) from the main repository, keeps the branch, archives
+  the session; refused while anything is uncommitted or untracked. Tests: runtime
+  refusal/removal/branch kept, `Client` archive, UI cancel and confirm.
+- [x] A running status refresh is cancelled, not waited for, when the developer
+  starts a git action.
+- [x] Session list shows a working indicator (and ", working" in its accessible
+  name) for sessions with a running turn, and each session's branch.
 - [ ] Split view: two sessions side by side at Large width and above.
 - [ ] Live check through Development-mode MCP once the app builds again.

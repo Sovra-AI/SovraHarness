@@ -284,3 +284,27 @@ fn git_status_commits_and_failures_are_kept_per_session_and_dropped_on_archive()
     assert!(!state.git.contains_key("a"));
     assert!(state.git.contains_key("b"));
 }
+
+#[test]
+fn saved_approvals_are_listed_once_per_session() {
+    let mut state = loaded(vec![session("a", PermissionMode::Manual)], false);
+    let rule = super::PermissionRule {
+        effect: super::RuleEffect::Allow,
+        target: super::RuleTarget::Tool {
+            action: "webfetch".into(),
+            pattern: "https://docs.rs/*".into(),
+        },
+    };
+    for _ in 0..2 {
+        state.apply(&CodeEvent::ApprovalSaved {
+            session_id: "a".into(),
+            rule: rule.clone(),
+        });
+    }
+    assert_eq!(state.approvals["a"], vec![rule]);
+    assert!(!state.approvals.contains_key("b"));
+    state.apply(&CodeEvent::ApprovalsCleared {
+        session_id: "a".into(),
+    });
+    assert!(!state.approvals.contains_key("a"));
+}

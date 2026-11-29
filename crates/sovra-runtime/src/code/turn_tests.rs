@@ -9,14 +9,14 @@ use sovra_core::Event;
 use sovra_core::code::{
     Before, CallState, CodeAnswer, CodeCall, CodeEvent, CodeToolOutcome, CodeToolRequest,
     FolderEntry, Found, GrepMatch, PathPattern, PermissionMode, ProjectAccess, ProjectFileError,
-    ProjectFiles,
+    ProjectFiles, RuleTarget,
 };
 
 use super::{Access, Shared};
 
 /// Files by project-relative path; snapshots by a counter.
 #[derive(Debug, Default)]
-struct Memory {
+pub(in crate::code) struct Memory {
     files: Mutex<BTreeMap<String, String>>,
     snapshots: Mutex<Vec<String>>,
 }
@@ -172,7 +172,12 @@ async fn manual_mode_shows_the_diff_and_waits_for_approval_before_writing() {
         Some("pub fn add() -> i32 {\n    1\n}\n"),
         "nothing is written before approval"
     );
-    assert!(access.shared.answer(&asking.call_id, CodeAnswer::Allow));
+    assert!(
+        access
+            .shared
+            .answer(&asking.call_id, CodeAnswer::Allow)
+            .is_some()
+    );
     let outcome = running.await.expect("tool call");
     assert!(matches!(outcome, CodeToolOutcome::Done(_)), "{outcome:?}");
     assert_eq!(
@@ -190,7 +195,12 @@ async fn declining_leaves_the_file_alone() {
         tokio::runtime::Handle::current().spawn(async move { access.call("call_0", edit()).await })
     };
     let asking = next_call(&events).await;
-    assert!(access.shared.answer(&asking.call_id, CodeAnswer::Decline));
+    assert!(
+        access
+            .shared
+            .answer(&asking.call_id, CodeAnswer::Decline)
+            .is_some()
+    );
     assert_eq!(running.await.expect("tool call"), CodeToolOutcome::Declined);
     assert!(memory.get("src/lib.rs").expect("file").contains("    1"));
     assert!(!access.shared.undoable());
@@ -298,4 +308,95 @@ async fn todos_are_published_to_the_transcript() {
         events.recv().await.expect("event"),
         Event::Code(CodeEvent::Todos { items, .. }) if items.len() == 1
     ));
+}
+
+#[tokio::test]
+async fn always_allow_returns_the_rule_to_save_and_a_saved_rule_stops_the_asking() {
+    let (access, _memory, events) = setup(PermissionMode::Manual);
+    let outside = || CodeToolRequest::Read {
+        path: "/etc/hosts".into(),
+        offset: 1,
+        limit: 1,
+    };
+    let running = {
+        let access = Arc::clone(&access);
+        tokio::runtime::Handle::current().spawn(async move { access.call("c1", outside()).await })
+    };
+    let asking = next_call(&events).await;
+    assert_eq!(asking.state, CallState::Asking, "{asking:?}");
+    let proposal = access
+        .shared
+        .answer(&asking.call_id, CodeAnswer::AllowAlways)
+        .expect("the card was waiting")
+        .proposal
+        .expect("an outside path proposes its folder");
+    let _ = running.await.expect("tool call");
+    assert_eq!(
+        proposal,
+        RuleTarget::Outside {
+            folder: "/etc".into()
+        }
+    );
+    access.shared.approve(proposal);
+    let outcome = access.call("c2", outside()).await;
+    assert!(
+        !matches!(
+            outcome,
+            CodeToolOutcome::Declined | CodeToolOutcome::Instead(_)
+        ),
+        "{outcome:?}"
+    );
+    let second = loop {
+        let call = next_call(&events).await;
+        if call.call_id.starts_with("c2") {
+            break call;
+        }
+    };
+    assert_ne!(
+        second.state,
+        CallState::Asking,
+        "the saved rule answers for the person"
+    );
+}
+
+#[tokio::test]
+async fn declining_with_instructions_tells_the_model_what_to_do() {
+    let (access, memory, events) = setup(PermissionMode::Manual);
+    let running = {
+        let access = Arc::clone(&access);
+        tokio::runtime::Handle::current().spawn(async move { access.call("c1", edit()).await })
+    };
+    let asking = next_call(&events).await;
+    assert!(
+        access
+            .shared
+            .answer(
+                &asking.call_id,
+                CodeAnswer::Instead("Change the test instead of the code.".into())
+            )
+            .is_some()
+    );
+    let outcome = running.await.expect("tool call");
+    let CodeToolOutcome::Instead(message) = &outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(message, "Change the test instead of the code.");
+    assert!(
+        outcome
+            .report_for_model()
+            .to_string()
+            .contains("Change the test"),
+        "the model reads the instruction"
+    );
+    assert_eq!(
+        memory.get("src/lib.rs").as_deref(),
+        Some("pub fn add() -> i32 {\n    1\n}\n"),
+        "nothing was written"
+    );
+    let declined = next_call(&events).await;
+    assert_eq!(declined.state, CallState::Declined);
+    assert_eq!(
+        declined.note.as_deref(),
+        Some("Change the test instead of the code.")
+    );
 }

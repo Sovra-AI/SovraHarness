@@ -8,6 +8,8 @@ mod logging;
 #[cfg(test)]
 mod google_client;
 
+use std::io::Write as _;
+use std::process::ExitCode;
 use std::sync::Arc;
 
 use anyhow::Context as _;
@@ -16,9 +18,27 @@ use sovra_store_surreal::{StoreConfig, SurrealStore};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<ExitCode> {
     // Must run first: handles Velopack install/update/uninstall hooks and may exit.
     velopack::VelopackApp::build().run();
+
+    // `sovra --code-headless …`: one Code request without a window, for scripts and
+    // CI. Arguments are checked before anything starts, so a typo costs nothing.
+    let headless = if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == sovra_core::code::HEADLESS_FLAG)
+    {
+        match sovra_core::code::HeadlessRequest::parse(std::env::args().skip(2)) {
+            Ok(request) => Some(request),
+            Err(message) => {
+                let mut stderr = std::io::stderr().lock();
+                writeln!(stderr, "{message}\n{}", sovra_core::code::HEADLESS_USAGE)?;
+                return Ok(ExitCode::from(2));
+            }
+        }
+    } else {
+        None
+    };
 
     let dirs = directories::ProjectDirs::from("com", "Sovra", "SovraHarness")
         .context("could not resolve the user's home directory")?;
@@ -37,21 +57,25 @@ fn main() -> anyhow::Result<()> {
             data_dir.join("remote-control-reference"),
             &remote_transport(secret),
         )
-        .context("remote reference client failed");
+        .context("remote reference client failed")
+        .map(|()| ExitCode::SUCCESS);
     }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "--development-mcp")
     {
         return sovra_runtime::run_development_mcp(development_directory)
-            .context("development MCP server failed");
+            .context("development MCP server failed")
+            .map(|()| ExitCode::SUCCESS);
     }
     // Sovra's built-in sample MCP server: no window, no database, just stdio.
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == sovra_runtime::SAMPLE_SERVER_FLAG)
     {
-        return sovra_runtime::run_sample_mcp_server().context("sample MCP server failed");
+        return sovra_runtime::run_sample_mcp_server()
+            .context("sample MCP server failed")
+            .map(|()| ExitCode::SUCCESS);
     }
     if std::env::args_os()
         .nth(1)
@@ -68,7 +92,8 @@ fn main() -> anyhow::Result<()> {
                     .map_or_else(|| "mpremote".into(), Into::into),
             },
         )
-        .context("Raspberry Pi plugin failed");
+        .context("Raspberry Pi plugin failed")
+        .map(|()| ExitCode::SUCCESS);
     }
     let development = sovra_runtime::DevelopmentConfig {
         // Watched development is observable by default; installed/release binaries
@@ -156,6 +181,15 @@ fn main() -> anyhow::Result<()> {
         sovra_runtime::RuntimeServices {
             code: Some(sovra_runtime::CodeConfig {
                 directory: data_dir.as_path().join("code"),
+                global_instructions: global_instruction_files(),
+                global_config: directories::UserDirs::new()
+                    .map(|dirs| dirs.home_dir().join(".config").join("opencode")),
+                global_commands: directories::UserDirs::new().map(|dirs| {
+                    dirs.home_dir()
+                        .join(".config")
+                        .join("opencode")
+                        .join("commands")
+                }),
                 files: Some(Arc::new(sovra_files::LocalProjectFiles::new(
                     data_dir.as_path().join("code").join("snapshots"),
                 ))),
@@ -221,13 +255,38 @@ fn main() -> anyhow::Result<()> {
         },
     )
     .context("failed to start the runtime")?;
-    sovra_ui::run(client.clone(), u128::from_be_bytes(session_namespace));
+    let outcome = if let Some(request) = headless {
+        // JSON lines on stdout only; logs stay in the log file (and stderr in debug).
+        let ok = sovra_runtime::run_code_headless(&client, &request, &mut std::io::stdout().lock())
+            .context("could not write the headless output")?;
+        if ok {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        }
+    } else {
+        sovra_ui::run(client.clone(), u128::from_be_bytes(session_namespace));
+        ExitCode::SUCCESS
+    };
     client
         .shutdown_blocking()
         .context("runtime did not finish shutting down")?;
 
     tracing::info!("exiting");
-    Ok(())
+    Ok(outcome)
+}
+
+/// Standing instructions a developer may already keep for other coding helpers,
+/// read in this order; the first that exists is used.
+fn global_instruction_files() -> Vec<std::path::PathBuf> {
+    let Some(dirs) = directories::UserDirs::new() else {
+        return Vec::new();
+    };
+    let home = dirs.home_dir();
+    vec![
+        home.join(".config").join("opencode").join("AGENTS.md"),
+        home.join(".claude").join("CLAUDE.md"),
+    ]
 }
 
 #[expect(

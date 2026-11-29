@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use sovra_core::code::{
-    GitStatus, GitWorktree, valid_branch_name, valid_commit_message, worktree_folder,
+    GitStatus, GitWorktree, sovra_worktree, valid_branch_name, valid_commit_message,
+    worktree_folder,
 };
 use tokio::io::AsyncReadExt as _;
 
@@ -25,13 +26,35 @@ struct Output {
     success: bool,
 }
 
+/// Runs `git -C dir args…` with extra environment and returns
+/// `(success, stdout, stderr)`; the shadow snapshot store uses this.
+pub(super) async fn git_env(
+    dir: &Path,
+    env: &[(&str, &str)],
+    args: &[&str],
+    timeout: Duration,
+) -> Result<(bool, String, String), String> {
+    let output = git_with(dir, env, args, timeout).await?;
+    Ok((output.success, output.stdout, output.stderr))
+}
+
 /// Runs `git -C dir args…` and collects bounded output.
 async fn git(dir: &Path, args: &[&str], timeout: Duration) -> Result<Output, String> {
+    git_with(dir, &[], args, timeout).await
+}
+
+async fn git_with(
+    dir: &Path,
+    env: &[(&str, &str)],
+    args: &[&str],
+    timeout: Duration,
+) -> Result<Output, String> {
     let mut command = tokio::process::Command::new("git");
     command
         .arg("-C")
         .arg(dir)
         .args(args)
+        .envs(env.iter().copied())
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -209,6 +232,21 @@ pub(super) async fn new_worktree(dir: &Path, branch: &str) -> Result<PathBuf, St
             folder
         },
     )
+}
+
+/// Removes the Sovra-made worktree holding `folder`. Never forced: git refuses while
+/// it has uncommitted or untracked files, so no work is lost. The branch stays.
+pub(super) async fn remove_worktree(folder: &Path) -> Result<(), String> {
+    let (main, tree) =
+        sovra_worktree(folder).ok_or("This session isn't in a worktree Sovra created.")?;
+    let target = tree.to_string_lossy().into_owned();
+    // Run from the main repository: a worktree cannot remove itself.
+    let output = git(&main, &["worktree", "remove", "--", &target], SLOW).await?;
+    if output.success {
+        Ok(())
+    } else {
+        Err(failure(&output))
+    }
 }
 
 /// Keeps `.sovra/` out of the project's status without editing the user's

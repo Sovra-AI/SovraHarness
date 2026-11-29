@@ -8,13 +8,37 @@ use sovra_core::{
 use super::CodeConfig;
 
 fn client(root: &Path) -> crate::Client {
+    client_with_globals(root, Vec::new())
+}
+
+fn client_with_globals(root: &Path, global_instructions: Vec<std::path::PathBuf>) -> crate::Client {
+    client_full(
+        root,
+        global_instructions,
+        Some(std::sync::Arc::new(super::turn::tests::Memory::default())),
+    )
+}
+
+/// Sessions open, but the helper can't work: the "no file access" error path.
+fn client_without_files(root: &Path) -> crate::Client {
+    client_full(root, Vec::new(), None)
+}
+
+fn client_full(
+    root: &Path,
+    global_instructions: Vec<std::path::PathBuf>,
+    files: Option<std::sync::Arc<dyn sovra_core::code::ProjectFiles>>,
+) -> crate::Client {
     crate::start_with_services(
         "test",
         AgentConfig::default(),
         crate::RuntimeServices {
             code: Some(CodeConfig {
                 directory: root.to_owned(),
-                files: None,
+                files,
+                global_instructions,
+                global_commands: None,
+                global_config: None,
                 projects: Some(root.join("projects")),
             }),
             ..crate::RuntimeServices::default()
@@ -23,20 +47,24 @@ fn client(root: &Path) -> crate::Client {
     .unwrap()
 }
 
-/// Git status reports arrive from background tasks at any point; tests of session
-/// behaviour skip them, and git tests read them with [`next_git`].
+/// Git status reports and command lists arrive beside the session events; tests of
+/// session behaviour skip them, and the git and slash tests read them with
+/// [`next_git`] and [`next_slash`].
 fn is_git(event: &CodeEvent) -> bool {
     matches!(
         event,
-        CodeEvent::Git { .. } | CodeEvent::Committed { .. } | CodeEvent::GitFailed { .. }
+        CodeEvent::Git { .. }
+            | CodeEvent::Committed { .. }
+            | CodeEvent::GitFailed { .. }
+            | CodeEvent::SlashCommandsLoaded { .. }
     )
 }
 
-async fn next_matching(client: &crate::Client, git: bool) -> CodeEvent {
+async fn next_matching(client: &crate::Client, want: fn(&CodeEvent) -> bool) -> CodeEvent {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             if let Event::Code(event) = client.events().recv().await.unwrap()
-                && is_git(&event) == git
+                && want(&event)
             {
                 return event;
             }
@@ -47,11 +75,28 @@ async fn next_matching(client: &crate::Client, git: bool) -> CodeEvent {
 }
 
 async fn next(client: &crate::Client) -> CodeEvent {
-    next_matching(client, false).await
+    next_matching(client, |event| !is_git(event)).await
 }
 
 async fn next_git(client: &crate::Client) -> CodeEvent {
-    next_matching(client, true).await
+    next_matching(client, |event| {
+        matches!(
+            event,
+            CodeEvent::Git { .. } | CodeEvent::Committed { .. } | CodeEvent::GitFailed { .. }
+        )
+    })
+    .await
+}
+
+async fn next_slash(client: &crate::Client) -> Vec<sovra_core::code::SlashCommand> {
+    match next_matching(client, |event| {
+        matches!(event, CodeEvent::SlashCommandsLoaded { .. })
+    })
+    .await
+    {
+        CodeEvent::SlashCommandsLoaded { commands, .. } => commands,
+        other => panic!("{other:?}"),
+    }
 }
 
 fn send(client: &crate::Client, command: CodeCommand) {
@@ -472,7 +517,7 @@ async fn persisted_sessions_are_owner_private() {
 #[tokio::test]
 async fn sending_without_file_access_explains_the_problem() {
     let temp = tempfile::tempdir().unwrap();
-    let client = client(&temp.path().join("code"));
+    let client = client_without_files(&temp.path().join("code"));
     let session = open(&client, temp.path()).await;
     send(
         &client,
@@ -611,5 +656,192 @@ async fn sessions_report_git_status_commit_and_open_new_worktrees() {
     };
     assert_eq!(session_id, side.id);
     assert_eq!(status.unwrap().branch.as_deref(), Some("feat/side"));
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn removing_a_worktree_session_archives_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = super::git::tests::repository();
+    let client = client(&temp.path().join("code"));
+    let session = open(&client, repo.path()).await;
+    send(
+        &client,
+        CodeCommand::NewWorktree {
+            session_id: session.id.clone(),
+            branch: "feat/temp".into(),
+        },
+    );
+    let CodeEvent::Opened(side) = next(&client).await else {
+        panic!("Expected the worktree session");
+    };
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::InstructionsLoaded { .. }
+    ));
+    send(
+        &client,
+        CodeCommand::RemoveWorktree {
+            session_id: session.id.clone(),
+        },
+    );
+    loop {
+        if let CodeEvent::GitFailed { session_id, .. } = next_git(&client).await
+            && session_id == session.id
+        {
+            break;
+        }
+    }
+    send(
+        &client,
+        CodeCommand::RemoveWorktree {
+            session_id: side.id.clone(),
+        },
+    );
+    assert!(
+        matches!(next(&client).await, CodeEvent::Archived { session_id } if session_id == side.id)
+    );
+    assert!(!Path::new(&side.folder).exists());
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn instructions_prefer_agents_md_per_folder_and_the_first_global_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    std::fs::create_dir_all(project.join("app")).unwrap();
+    // A project boundary, so the root file is inside the project.
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    std::fs::write(project.join("AGENTS.md"), "root agents").unwrap();
+    std::fs::write(project.join("CLAUDE.md"), "root claude (ignored)").unwrap();
+    std::fs::write(project.join("app/CLAUDE.md"), "app claude").unwrap();
+    let home = temp.path().join("home");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::write(home.join(".claude/CLAUDE.md"), "my standing rules").unwrap();
+    let client = client_with_globals(
+        &temp.path().join("code"),
+        vec![
+            home.join(".config/opencode/AGENTS.md"),
+            home.join(".claude/CLAUDE.md"),
+        ],
+    );
+    send(
+        &client,
+        CodeCommand::Open {
+            folder: project.join("app").to_str().unwrap().to_owned(),
+        },
+    );
+    assert!(matches!(next(&client).await, CodeEvent::Opened(_)));
+    let CodeEvent::InstructionsLoaded { files, .. } = next(&client).await else {
+        panic!("Expected instructions");
+    };
+    let texts: Vec<&str> = files.iter().map(|f| f.text.as_str()).collect();
+    assert_eq!(texts, ["my standing rules", "root agents", "app claude"]);
+    assert!(
+        files[0].path.ends_with(".claude/CLAUDE.md"),
+        "{}",
+        files[0].path
+    );
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn slash_commands_are_listed_expanded_and_sent_with_safe_blocks_run() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    std::fs::create_dir_all(project.join(".opencode/commands")).unwrap();
+    std::fs::write(
+        project.join(".opencode/commands/review.md"),
+        "---\ndescription: Review a file\n---\nReview $1. Listing: !`echo hi`. Change: !`touch made.txt`.",
+    )
+    .unwrap();
+    let client = client(&temp.path().join("code"));
+    let session = open(&client, &project).await;
+    let commands = next_slash(&client).await;
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].name, "review");
+    assert_eq!(commands[0].description, "Review a file");
+    send(
+        &client,
+        CodeCommand::RunSlash {
+            session_id: session.id.clone(),
+            name: "review".into(),
+            arguments: "src/lib.rs now".into(),
+        },
+    );
+    let CodeEvent::TurnStarted { prompt, .. } = next(&client).await else {
+        panic!("Expected the expanded request to start a turn");
+    };
+    assert_eq!(
+        prompt,
+        "Review src/lib.rs now. Listing: hi. Change: `touch made.txt` (not run: this session asks before such commands)."
+    );
+    assert!(
+        !project.join("made.txt").exists(),
+        "a changing block never runs unasked"
+    );
+    send(
+        &client,
+        CodeCommand::RunSlash {
+            session_id: session.id.clone(),
+            name: "missing".into(),
+            arguments: String::new(),
+        },
+    );
+    loop {
+        if let CodeEvent::Error(message) = next(&client).await {
+            assert!(message.contains("/missing"), "{message}");
+            break;
+        }
+    }
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn revert_to_a_request_restores_files_changed_by_anything() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("a.txt"), "before\n").unwrap();
+    let client = client(&temp.path().join("code"));
+    let session = open(&client, &project).await;
+    // No model is set up, so the turn starts and ends at once; the snapshot was
+    // taken just before it.
+    send(
+        &client,
+        CodeCommand::Send {
+            session_id: session.id.clone(),
+            prompt: "Change a.txt".into(),
+        },
+    );
+    assert!(matches!(next(&client).await, CodeEvent::TurnStarted { .. }));
+    assert!(matches!(next(&client).await, CodeEvent::TurnEnded { .. }));
+    // What a command or an editor might do while the helper works.
+    std::fs::write(project.join("a.txt"), "after\n").unwrap();
+    std::fs::write(project.join("b.txt"), "new\n").unwrap();
+    send(
+        &client,
+        CodeCommand::RevertTo {
+            session_id: session.id.clone(),
+            turn: 1,
+        },
+    );
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::Undone { files: 2, .. }
+    ));
+    assert_eq!(
+        std::fs::read_to_string(project.join("a.txt")).unwrap(),
+        "before\n"
+    );
+    assert!(!project.join("b.txt").exists());
+    send(
+        &client,
+        CodeCommand::RevertTo {
+            session_id: session.id.clone(),
+            turn: 7,
+        },
+    );
+    assert!(matches!(next(&client).await, CodeEvent::Error(_)));
     stop(client).await;
 }

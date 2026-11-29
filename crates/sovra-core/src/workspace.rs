@@ -168,6 +168,8 @@ pub enum TourStep {
     Connections,
     /// Team: specialist helpers that think a question through together.
     Team,
+    /// Code: a helper that works on software in a folder on this computer.
+    Code,
     /// Schedules: jobs that repeat on their own.
     Schedules,
     /// Artifacts: everything made and kept.
@@ -180,7 +182,7 @@ pub enum TourStep {
 }
 
 impl TourStep {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Welcome,
         Self::ConnectAi,
         Self::AskAnything,
@@ -189,6 +191,7 @@ impl TourStep {
         Self::Knowledge,
         Self::Connections,
         Self::Team,
+        Self::Code,
         Self::Schedules,
         Self::SavedWork,
         Self::Groups,
@@ -209,11 +212,12 @@ impl TourStep {
             Self::Knowledge => 5,
             Self::Connections => 6,
             Self::Team => 7,
-            Self::Schedules => 8,
-            Self::SavedWork => 9,
-            Self::Groups => 10,
-            Self::Training => 11,
-            Self::MakeItYours => 12,
+            Self::Code => 8,
+            Self::Schedules => 9,
+            Self::SavedWork => 10,
+            Self::Groups => 11,
+            Self::Training => 12,
+            Self::MakeItYours => 13,
         }
     }
 
@@ -231,6 +235,7 @@ impl TourStep {
             Self::Knowledge => NavTab::Knowledge,
             Self::Connections => NavTab::Connections,
             Self::Team => NavTab::Team,
+            Self::Code => NavTab::Code,
             Self::Schedules => NavTab::Schedules,
             Self::SavedWork => NavTab::Artifacts,
             Self::Groups => NavTab::Groups,
@@ -249,6 +254,7 @@ impl TourStep {
             Self::Knowledge => "Sovra remembers for you",
             Self::Connections => "Link your apps",
             Self::Team => "Meet your AI team",
+            Self::Code => "Build and fix software",
             Self::Schedules => "Put jobs on autopilot",
             Self::SavedWork => "Find your saved work",
             Self::Groups => "Share with family or a team",
@@ -283,6 +289,9 @@ impl TourStep {
             }
             Self::Team => {
                 "Sovra has a team of helpers, each good at something different: writing, research, numbers, code and more. Ask a big question and they talk it through together, then one of them sums up what to do."
+            }
+            Self::Code => {
+                "Open a folder with a program or website in it and say what you want changed. Sovra reads the files, makes the changes, runs the checks and shows you every change before or as it makes it. Press Undo changes to put things back."
             }
             Self::Schedules => {
                 "Ask Sovra to do something on its own at a set time, like a morning news summary every weekday. You can pause a job anytime. Keep Sovra open so jobs can run."
@@ -320,6 +329,9 @@ impl TourStep {
                 "Open any link to see what it needs. Each one is separate, and you can remove it anytime.",
             ),
             Self::Team => Some("Try: \"Plan a week-long family trip to Italy on a budget.\""),
+            Self::Code => {
+                Some("Press Open project and choose a folder. Nothing changes until you ask.")
+            }
             Self::Schedules => {
                 Some("Press Create schedule, then type what Sovra should do and when.")
             }

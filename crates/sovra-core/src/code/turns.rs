@@ -13,13 +13,18 @@ pub const MAX_OUTPUT_CHARS: usize = 12_000;
 pub const MAX_PROMPT_BYTES: usize = super::MAX_DRAFT_BYTES;
 
 /// The developer's answer on an approval card.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeAnswer {
     /// Run this one call.
     Allow,
     /// Run it and switch the session to Accept edits, so later edits don't ask.
     AllowEdits,
+    /// Run it and save the rule `proposal` suggests, so the same kind of call never
+    /// asks again in this project.
+    AllowAlways,
     Decline,
+    /// Decline, and tell the helper what to do instead; it continues from that.
+    Instead(String),
 }
 
 /// What kind of tool call a row shows; picks its icon and how it expands.

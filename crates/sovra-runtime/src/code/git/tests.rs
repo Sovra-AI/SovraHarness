@@ -113,3 +113,30 @@ async fn new_worktrees_nest_under_the_main_repository_and_stay_out_of_its_status
         .expect_err("branch in use");
     assert!(taken.contains("already checked out"), "{taken}");
 }
+
+#[tokio::test]
+async fn removing_a_worktree_keeps_its_branch_and_refuses_unsaved_work() {
+    let repo = repository();
+    let dir = repo.path();
+    let folder = new_worktree(dir, "feat/gone").await.expect("worktree");
+    assert!(
+        remove_worktree(dir).await.is_err(),
+        "the main repository is not a Sovra worktree"
+    );
+
+    std::fs::write(folder.join("draft.txt"), "unsaved\n").expect("write");
+    let refused = remove_worktree(&folder)
+        .await
+        .expect_err("untracked work blocks removal");
+    assert_ne!(refused, "");
+    assert!(folder.exists());
+
+    std::fs::remove_file(folder.join("draft.txt")).expect("remove");
+    remove_worktree(&folder)
+        .await
+        .expect("clean worktree removed");
+    assert!(!folder.exists());
+    switch(dir, "feat/gone", false)
+        .await
+        .expect("the branch outlives its worktree");
+}

@@ -75,6 +75,10 @@ struct SessionRow {
     title: String,
     folder: String,
     archived: bool,
+    /// A turn is running: sessions work in parallel, so the list shows which.
+    running: bool,
+    /// Tells sessions on the same project's worktrees apart.
+    branch: Option<String>,
 }
 
 struct Snapshot {
@@ -349,6 +353,12 @@ impl CodeView {
                     title: s.title.clone(),
                     folder: s.folder.clone(),
                     archived: s.archived,
+                    running: state.transcripts.get(&s.id).is_some_and(|t| t.running),
+                    branch: state
+                        .git
+                        .get(&s.id)
+                        .and_then(|git| git.status.as_ref())
+                        .and_then(|status| status.branch.clone()),
                 })
                 .collect(),
             sandboxed: state.sandboxed,
@@ -440,6 +450,9 @@ impl CodeView {
             | CodeEvent::Git { .. }
             | CodeEvent::Committed { .. }
             | CodeEvent::GitFailed { .. }
+            | CodeEvent::ApprovalSaved { .. }
+            | CodeEvent::ApprovalsCleared { .. }
+            | CodeEvent::SlashCommandsLoaded { .. }
             | CodeEvent::DraftSaved { .. }
             | CodeEvent::DraftFailed { .. }
             | CodeEvent::TurnStarted { .. }
@@ -854,9 +867,10 @@ impl CodeView {
                     .min_h(t.layout.control_height)
                     .py(t.space.compact)
                     .accessibility_label(format!(
-                        "{} {}",
+                        "{} {}{}",
                         if row.archived { "Restore" } else { "Resume" },
-                        row.title
+                        row.title,
+                        if row.running { ", working" } else { "" }
                     ))
                     .disabled(self.pending.is_some())
                     .child(
@@ -866,12 +880,22 @@ impl CodeView {
                             .items_start()
                             .gap(t.space.hair)
                             .child(
-                                div()
+                                h_flex()
                                     .w_full()
                                     .min_w_0()
-                                    .truncate()
-                                    .sovra_text(TextRole::Body, cx)
-                                    .child(row.title.clone()),
+                                    .gap(t.space.compact)
+                                    .children(row.running.then(|| {
+                                        Icon::new(IconName::LoaderCircle)
+                                            .text_color(t.text_secondary)
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .sovra_text(TextRole::Body, cx)
+                                            .child(row.title.clone()),
+                                    ),
                             )
                             .child(
                                 div()
@@ -880,7 +904,10 @@ impl CodeView {
                                     .truncate()
                                     .sovra_text(TextRole::Caption, cx)
                                     .text_color(t.text_secondary)
-                                    .child(row.folder.clone()),
+                                    .child(match &row.branch {
+                                        Some(branch) => format!("{branch} · {}", row.folder),
+                                        None => row.folder.clone(),
+                                    }),
                             ),
                     )
                     .on_click(cx.listener(move |view, _, _, cx| {

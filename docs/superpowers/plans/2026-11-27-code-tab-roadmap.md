@@ -64,7 +64,9 @@ BeagleBone, ESP32, …) reach the helper. Chat's coding panel offers **Continue 
 Sub-plan 8 is partly in ([git and worktrees](2026-11-27-code-tab-08-git-worktrees.md)):
 per-session git status, commit, branch switch and new worktree sessions, with a git
 strip in the session header. Worktree removal, a running-session badge and split
-view remain.
+view remain. Sub-plan 13 ([headless](2026-11-27-code-tab-13-headless.md)) is in:
+`sovra --code-headless` runs one request and prints JSON lines; a live run against a
+real model is still to do.
 
 ## Sub-plans
 
@@ -82,7 +84,7 @@ view remain.
 | 10 | Subagents, MCP and background tasks | 4 | `spawn_subagent` tool with restricted tool sets; connected MCP services offered through `McpRuntime::offers_for` and gated by `decide`; a Tasks pane listing subagents and background commands with Stop |
 | 11 | Dev server, resume and context | 4, 7 | Dev-server status pane (detected URL, logs, **Open in browser**); session resume with persisted helper history; context-usage card and compaction |
 | 12 | SSH environments | 4, 6, 8 | Remote `ProjectAccess` and command runner on the existing russh client and host-key trust prompt; remote files are view-only in the editor, as in Claude Code desktop |
-| 13 | Headless / CI | 4 | `sovra --code-headless --folder <dir> --mode <mode> --prompt <text>` early-return flag in `sovra-app/src/main.rs`; JSON event lines on stdout through the composition root; non-zero exit on failure |
+| 13 | [Headless / CI](2026-11-27-code-tab-13-headless.md) | 4 | `sovra --code-headless --folder <dir> --mode <mode> --prompt <text>` early-return flag in `sovra-app/src/main.rs`; JSON event lines on stdout through the composition root; non-zero exit on failure |
 | 14 | Release hardening | all | `docs/code-tab.md`, `CHANGELOG.md`, `README.md`, an `AGENTS.md` note on the Code tab wording exception, live checks through Development-mode MCP, `cargo xtask ci`, a version bump per the release rule |
 
 ## Risks carried into planning

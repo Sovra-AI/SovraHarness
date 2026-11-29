@@ -246,6 +246,20 @@ pub fn worktree_folder(repository_root: &Path, branch: &str) -> std::path::PathB
         .join(branch.replace('/', "-"))
 }
 
+/// The Sovra-made worktree containing `folder`, as `(main repository, worktree)`:
+/// the folder directly under [`WORKTREES_DIR`] and the repository that owns it.
+pub fn sovra_worktree(folder: &Path) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    let mut current = folder;
+    while let Some(parent) = current.parent() {
+        if parent.ends_with(WORKTREES_DIR) {
+            let main = parent.parent()?.parent()?;
+            return Some((main.to_path_buf(), current.to_path_buf()));
+        }
+        current = parent;
+    }
+    None
+}
+
 /// A commit message as typed: trimmed, non-empty, bounded and free of NUL bytes
 /// (which git cannot store).
 pub fn valid_commit_message(message: &str) -> Option<String> {
@@ -421,6 +435,17 @@ mod tests {
     fn worktrees_live_one_level_under_the_sovra_folder() {
         let folder = worktree_folder(Path::new("/repo"), "feat/login");
         assert_eq!(folder, Path::new("/repo/.sovra/worktrees/feat-login"));
+    }
+
+    #[test]
+    fn only_folders_inside_a_sovra_worktree_belong_to_one() {
+        let (main, tree) =
+            sovra_worktree(Path::new("/repo/.sovra/worktrees/feat-a/app/src")).expect("inside");
+        assert_eq!(main, Path::new("/repo"));
+        assert_eq!(tree, Path::new("/repo/.sovra/worktrees/feat-a"));
+        assert!(sovra_worktree(Path::new("/repo/.sovra/worktrees")).is_none());
+        assert!(sovra_worktree(Path::new("/repo/app")).is_none());
+        assert!(sovra_worktree(Path::new("/repo/worktrees/feat-a")).is_none());
     }
 
     #[test]

@@ -46,7 +46,7 @@ pub(crate) fn render_chat_history_section(
         .test_support()
         .w_full()
         .flex_1()
-        .min_h(t.layout.list_row_min_height)
+        .min_h(t.layout.history_rail_min_height)
         .gap(t.space.compact)
         .child(render_rail_search(history_search_input, cx))
         .child(render_filter_pills(state.history_filter, cx))

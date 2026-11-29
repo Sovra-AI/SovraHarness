@@ -141,6 +141,9 @@ pub struct LayoutTokens {
     pub dialog_width: Rems,
     pub side_panel_width: Rems,
     pub list_row_min_height: Rems,
+    /// The chat history keeps at least this much of the sidebar (search, filters and
+    /// two conversations); in a short window the page list above it scrolls instead.
+    pub history_rail_min_height: Rems,
     pub command_menu_height: Rems,
     pub index_preview_height: Rems,
     pub attachment_width: Rems,
@@ -412,6 +415,7 @@ pub fn tokens(cx: &App) -> SovraTokens {
             dialog_width: rem(432.),
             side_panel_width: rem(260.),
             list_row_min_height: rem(72.),
+            history_rail_min_height: rem(200.),
             command_menu_height: rem(128.),
             index_preview_height: rem(280.),
             attachment_width: rem(240.),

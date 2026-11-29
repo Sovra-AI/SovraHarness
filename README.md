@@ -194,6 +194,21 @@ board plugins from **Plugins → Made by Sovra** for set-up and health-check hel
 [Code workspace roadmap](docs/superpowers/plans/2026-11-27-code-tab-roadmap.md).
 The chat-based builder described above remains available.
 
+When Sovra asks before an edit or a command, the card offers **Allow**, **Always allow
+this** (saves a rule for this project: a command's first words, a website, an outside
+folder) and **Not now**, where you can say what to do instead. Rules follow OpenCode:
+the last matching rule wins, and a saved approval never overrides a block. Put
+standing instructions in `~/.config/opencode/AGENTS.md` (or `~/.claude/CLAUDE.md`) and
+per-project `AGENTS.md` files; reusable requests go in `.opencode/commands/<name>.md`
+and show up as `/name`, with `$ARGUMENTS`, `$1`…`$N` and `` !`command` `` blocks.
+
+For scripts and CI, `sovra --code-headless --folder <dir> --prompt <text> [--mode
+manual|accept-edits|plan|auto]` runs one request without a window and prints one JSON
+object per line (`session`, `started`, `text`, `call`, `todos`, `finished`, `error`).
+Nobody can answer an approval card, so cards are declined; pick a mode that allows what
+the request needs. Exit code 0 when the request finishes, 1 when it fails, 2 for a usage
+error.
+
 ## Quick start
 
 ### Install a release

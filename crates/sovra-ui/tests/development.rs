@@ -133,15 +133,33 @@ fn inspect_click_and_keyboard_drive_real_controls_and_reject_stale_requests(
                 .any(|message| message.text == "Development test 🌱")
         );
     });
-    let target = snapshot["elements"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|element| element["target"].as_str().unwrap().contains("nav-settings"))
-        .unwrap()["target"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    // The page list scrolls in a short window; a client scrolls a clipped control into
+    // view before acting, as the bridge's error text tells it to.
+    let find_target = |snapshot: &serde_json::Value, id: &str| {
+        snapshot["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|element| element["target"].as_str().unwrap().contains(id))
+            .unwrap()["target"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let pages = find_target(&snapshot, "sidebar-nav-scroll");
+    request(
+        cx,
+        &events,
+        &commands,
+        "session",
+        UiRequest::Scroll {
+            target: pages,
+            lines: -40,
+        },
+    )
+    .unwrap();
+    let snapshot = request(cx, &events, &commands, "session", UiRequest::Inspect {}).unwrap();
+    let target = find_target(&snapshot, "nav-settings");
     request(
         cx,
         &events,

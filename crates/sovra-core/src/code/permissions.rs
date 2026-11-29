@@ -1,11 +1,16 @@
 //! The permission check every Code tool call passes before it runs.
+//!
+//! Rules follow `OpenCode`: a rule has an effect and a target, rules are ordered and
+//! **the last matching rule wins**. Saved approvals ("Always allow this") are kept
+//! apart from configured rules: they can settle an *ask*, never a *deny*. When no
+//! rule matches, the session's permission mode decides.
 
 use serde::{Deserialize, Serialize};
 
 use super::{PathPattern, PermissionMode, ProjectPath};
 use crate::terminal::{
     AllowRule, AutoApproval, HostOs, Risk, SimpleCommand, TerminalPolicy, Verdict, analyse,
-    program_name,
+    program_name, suggested_rule,
 };
 
 /// What a rule does when it matches.
@@ -32,13 +37,46 @@ pub enum RuleTarget {
     Network {
         host: String,
     },
+    /// Reading or editing under one absolute folder outside the project.
+    Outside {
+        folder: String,
+    },
+    /// Any other tool, by `OpenCode`'s action name (`webfetch`, `websearch`, `skill`,
+    /// `subagent`, `question`, `glob`, `grep`, …) and a `*`/`?` pattern on its resource.
+    Tool {
+        action: String,
+        pattern: String,
+    },
 }
 
-/// A saved permission rule. Order doesn't change the outcome: deny beats ask beats allow.
+/// A permission rule. In a list, order matters: the last matching rule wins.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PermissionRule {
     pub effect: RuleEffect,
     pub target: RuleTarget,
+}
+
+/// Everything a check consults. `rules` are configured (project file, settings, mode
+/// presets); `approvals` are allow rules the person saved with "Always allow this".
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionSet {
+    pub rules: Vec<PermissionRule>,
+    pub approvals: Vec<PermissionRule>,
+}
+
+impl PermissionSet {
+    /// Saves an approval unless an equal one exists. Returns whether it was new.
+    pub fn approve(&mut self, target: RuleTarget) -> bool {
+        let rule = PermissionRule {
+            effect: RuleEffect::Allow,
+            target,
+        };
+        if self.approvals.contains(&rule) {
+            return false;
+        }
+        self.approvals.push(rule);
+        true
+    }
 }
 
 /// Something the helper wants to do.
@@ -48,6 +86,9 @@ pub enum ToolAction {
     Edit(ProjectPath),
     Command {
         command: String,
+        /// Folders a `cd`/`pushd` in the command moves to; an outside one is checked
+        /// like reading outside the project.
+        directories: Vec<ProjectPath>,
     },
     Connected {
         service_id: String,
@@ -57,6 +98,15 @@ pub enum ToolAction {
     },
     Network {
         host: String,
+    },
+    /// Any other tool: `OpenCode`'s action name and the resource it names (a URL, a
+    /// search query, a skill or helper id, a glob or grep pattern).
+    Tool {
+        action: String,
+        resource: String,
+        /// Reading only (search, fetch, a skill's text): allowed unless a rule says
+        /// otherwise. Changing tools ask in careful modes.
+        read_only: bool,
     },
 }
 
@@ -100,96 +150,246 @@ pub enum Decision {
 }
 
 /// Decides whether `action` runs now, asks first, or is refused.
-pub fn decide(rules: &[PermissionRule], action: &ToolAction, context: CheckContext) -> Decision {
-    let effects = matching_effects(rules, action, context.os);
-    if effects.contains(&RuleEffect::Deny) {
-        return Decision::Deny(DenyReason::Rule);
-    }
-    if matches!(action, ToolAction::Edit(_)) && context.mode == PermissionMode::Plan {
-        return Decision::Deny(DenyReason::PlanMode);
-    }
-    if effects.contains(&RuleEffect::Ask) {
-        return Decision::Ask(AskReason::Rule);
-    }
-    if effects.contains(&RuleEffect::Allow) {
-        return Decision::Allow;
-    }
-    baseline(action, context)
-}
-
-fn matching_effects(rules: &[PermissionRule], action: &ToolAction, os: HostOs) -> Vec<RuleEffect> {
-    match action {
-        ToolAction::Command { command } => command_effects(rules, command, os),
-        ToolAction::Read(path) | ToolAction::Edit(path) => {
-            let ProjectPath::Inside(relative) = path else {
-                // Patterns are project-relative, so nothing outside can match.
-                return Vec::new();
-            };
-            rules
-                .iter()
-                .filter(|rule| match (&rule.target, action) {
-                    (RuleTarget::Read(pattern), ToolAction::Read(_))
-                    | (RuleTarget::Edit(pattern), ToolAction::Edit(_)) => pattern.matches(relative),
-                    _ => false,
-                })
-                .map(|rule| rule.effect)
-                .collect()
-        }
-        ToolAction::Connected {
-            service_id, tool, ..
-        } => rules
-            .iter()
-            .filter(|rule| {
-                matches!(&rule.target, RuleTarget::Connected { service_id: id, tool: rule_tool }
-                    if id == service_id && rule_tool.as_ref().is_none_or(|name| name == tool))
-            })
-            .map(|rule| rule.effect)
-            .collect(),
-        ToolAction::Network { host } => rules
-            .iter()
-            .filter(|rule| matches!(&rule.target, RuleTarget::Network { host: rule_host } if rule_host == host))
-            .map(|rule| rule.effect)
-            .collect(),
-    }
-}
-
-fn command_effects(rules: &[PermissionRule], command: &str, os: HostOs) -> Vec<RuleEffect> {
-    let analysis = analyse(command);
-    let mut effects = Vec::new();
-    let mut allow = Vec::new();
-    for rule in rules {
-        let RuleTarget::Command(words) = &rule.target else {
-            continue;
-        };
-        match rule.effect {
-            RuleEffect::Allow => allow.push(words.clone()),
-            RuleEffect::Ask | RuleEffect::Deny if !analysis.is_clear() => {
-                effects.push(RuleEffect::Ask);
-            }
-            effect @ (RuleEffect::Ask | RuleEffect::Deny) => {
-                if analysis
-                    .commands
-                    .iter()
-                    .any(|part| mentions(words, part, os))
-                {
-                    effects.push(effect);
+pub fn decide(set: &PermissionSet, action: &ToolAction, context: CheckContext) -> Decision {
+    if let ToolAction::Command { directories, .. } = action {
+        // Leaving the project is judged first, with the outside-folder rules.
+        for path in directories {
+            if let ProjectPath::Outside(_) = path {
+                let outside = ToolAction::Read(path.clone());
+                match decide(set, &outside, context) {
+                    Decision::Allow => {}
+                    Decision::Deny(_) => return Decision::Deny(DenyReason::Rule),
+                    Decision::Ask(_) => return Decision::Ask(AskReason::OutsideProject),
                 }
             }
         }
     }
-    if !allow.is_empty() {
-        let policy = TerminalPolicy {
-            enabled: true,
-            rules: allow,
-        };
-        if matches!(
-            policy.evaluate(command, os),
-            Verdict::Run(AutoApproval::Rules(_))
-        ) {
-            effects.push(RuleEffect::Allow);
+    let decision = match configured(&set.rules, action, context.os) {
+        Some(RuleEffect::Deny) => return Decision::Deny(DenyReason::Rule),
+        Some(RuleEffect::Ask) => Decision::Ask(AskReason::Rule),
+        Some(RuleEffect::Allow) => Decision::Allow,
+        None => baseline(action, context),
+    };
+    // Plan mode refuses edits whatever the rules say; the plan is approved by
+    // switching mode, not by a rule.
+    if matches!(action, ToolAction::Edit(_)) && context.mode == PermissionMode::Plan {
+        return Decision::Deny(DenyReason::PlanMode);
+    }
+    match decision {
+        Decision::Ask(_)
+            if configured(&set.approvals, action, context.os) == Some(RuleEffect::Allow) =>
+        {
+            Decision::Allow
+        }
+        other => other,
+    }
+}
+
+/// The rule "Always allow this" would save for `action`, or `None` when the action
+/// must be asked every time: unclear commands, chains, and plain edits inside the
+/// project, which "Allow all edits" (a mode) covers instead.
+pub fn proposal(action: &ToolAction) -> Option<RuleTarget> {
+    match action {
+        ToolAction::Command {
+            command,
+            directories,
+        } => {
+            // A command that leaves the project asks for that folder first.
+            if let Some(ProjectPath::Outside(path)) = directories
+                .iter()
+                .find(|path| matches!(path, ProjectPath::Outside(_)))
+            {
+                return Some(RuleTarget::Outside {
+                    folder: path.trim_end_matches('/').to_owned(),
+                });
+            }
+            let analysis = analyse(command);
+            let [only] = analysis.commands.as_slice() else {
+                return None;
+            };
+            let words = suggested_rule(only)?;
+            AllowRule::new(words).map(RuleTarget::Command)
+        }
+        ToolAction::Read(ProjectPath::Outside(path))
+        | ToolAction::Edit(ProjectPath::Outside(path)) => Some(RuleTarget::Outside {
+            folder: parent_folder(path),
+        }),
+        ToolAction::Read(ProjectPath::Inside(_)) | ToolAction::Edit(ProjectPath::Inside(_)) => None,
+        ToolAction::Connected {
+            service_id, tool, ..
+        } => Some(RuleTarget::Connected {
+            service_id: service_id.clone(),
+            tool: Some(tool.clone()),
+        }),
+        ToolAction::Network { host } => Some(RuleTarget::Network { host: host.clone() }),
+        ToolAction::Tool {
+            action, resource, ..
+        } => {
+            let pattern = match action.as_str() {
+                // The site, as OpenCode saves it, not one page.
+                "webfetch" => site(resource)?,
+                "skill" | "subagent" => resource.clone(),
+                _ => "*".to_owned(),
+            };
+            Some(RuleTarget::Tool {
+                action: action.clone(),
+                pattern,
+            })
         }
     }
-    effects
+}
+
+/// `https://docs.rs/*` for `https://docs.rs/tokio/latest`.
+fn site(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let host = rest.split(['/', '?', '#']).next()?;
+    (!host.is_empty()).then(|| format!("{scheme}://{host}/*"))
+}
+
+/// The folder holding `path`, with `/` separators and no trailing separator.
+fn parent_folder(path: &str) -> String {
+    let normalised = path.replace('\\', "/");
+    match normalised.rfind('/') {
+        Some(0) | None => "/".to_owned(),
+        Some(index) => normalised[..index].to_owned(),
+    }
+}
+
+/// The effect of the last matching rule, or `None` when nothing matches. Commands
+/// are judged per sub-command and combined: deny beats ask beats allow.
+fn configured(rules: &[PermissionRule], action: &ToolAction, os: HostOs) -> Option<RuleEffect> {
+    match action {
+        ToolAction::Command { command, .. } => command_effect(rules, command, os),
+        _ => rules
+            .iter()
+            .filter(|rule| targets(&rule.target, action, os))
+            .map(|rule| rule.effect)
+            .next_back(),
+    }
+}
+
+fn targets(target: &RuleTarget, action: &ToolAction, os: HostOs) -> bool {
+    match (target, action) {
+        (RuleTarget::Read(pattern), ToolAction::Read(ProjectPath::Inside(path)))
+        | (RuleTarget::Edit(pattern), ToolAction::Edit(ProjectPath::Inside(path))) => {
+            pattern.matches(path)
+        }
+        (
+            RuleTarget::Outside { folder },
+            ToolAction::Read(ProjectPath::Outside(path))
+            | ToolAction::Edit(ProjectPath::Outside(path)),
+        ) => under(folder, path, os),
+        (
+            RuleTarget::Connected {
+                service_id: id,
+                tool: rule_tool,
+            },
+            ToolAction::Connected {
+                service_id, tool, ..
+            },
+        ) => id == service_id && rule_tool.as_ref().is_none_or(|name| name == tool),
+        (RuleTarget::Network { host: rule_host }, ToolAction::Network { host }) => {
+            rule_host == host
+        }
+        (
+            RuleTarget::Tool {
+                action: rule_action,
+                pattern,
+            },
+            ToolAction::Tool {
+                action, resource, ..
+            },
+        ) => rule_action == action && wildcard(pattern, resource),
+        _ => false,
+    }
+}
+
+/// Whether `path` is `folder` or inside it. Windows and macOS file systems ignore case.
+fn under(folder: &str, path: &str, os: HostOs) -> bool {
+    let fold = |text: &str| {
+        let text = text.replace('\\', "/");
+        let text = text.trim_end_matches('/').to_owned();
+        if os == HostOs::Linux {
+            text
+        } else {
+            text.to_lowercase()
+        }
+    };
+    let (folder, path) = (fold(folder), fold(path));
+    path == folder || (path.starts_with(&folder) && path[folder.len()..].starts_with('/'))
+}
+
+/// `OpenCode`'s wildcard: `*` matches anything (across `/`), `?` one character.
+fn wildcard(pattern: &str, text: &str) -> bool {
+    fn go(pattern: &[char], text: &[char]) -> bool {
+        match pattern.split_first() {
+            None => text.is_empty(),
+            Some(('*', rest)) => (0..=text.len()).any(|skip| go(rest, &text[skip..])),
+            Some(('?', rest)) => !text.is_empty() && go(rest, &text[1..]),
+            Some((expected, rest)) => text.first() == Some(expected) && go(rest, &text[1..]),
+        }
+    }
+    let pattern: Vec<char> = pattern.chars().collect();
+    let text: Vec<char> = text.chars().collect();
+    go(&pattern, &text)
+}
+
+/// Each sub-command takes the effect of the last command rule naming it. Across the
+/// chain, deny beats ask; allow needs every part covered and the terminal policy's
+/// agreement (it refuses to auto-run commands that must always ask).
+fn command_effect(rules: &[PermissionRule], command: &str, os: HostOs) -> Option<RuleEffect> {
+    let command_rules: Vec<(&AllowRule, RuleEffect)> = rules
+        .iter()
+        .filter_map(|rule| match &rule.target {
+            RuleTarget::Command(words) => Some((words, rule.effect)),
+            _ => None,
+        })
+        .collect();
+    if command_rules.is_empty() {
+        return None;
+    }
+    let analysis = analyse(command);
+    if !analysis.is_clear() {
+        // Something a deny or ask rule might cover can't be checked: ask.
+        return command_rules
+            .iter()
+            .any(|(_, effect)| *effect != RuleEffect::Allow)
+            .then_some(RuleEffect::Ask);
+    }
+    let mut asked = false;
+    let mut all_allowed = !analysis.commands.is_empty();
+    for part in &analysis.commands {
+        let last = command_rules
+            .iter()
+            .filter(|(words, _)| mentions(words, part, os))
+            .map(|(_, effect)| *effect)
+            .next_back();
+        match last {
+            Some(RuleEffect::Deny) => return Some(RuleEffect::Deny),
+            Some(RuleEffect::Ask) => asked = true,
+            Some(RuleEffect::Allow) => {}
+            None => all_allowed = false,
+        }
+    }
+    if asked {
+        return Some(RuleEffect::Ask);
+    }
+    if !all_allowed {
+        return None;
+    }
+    let policy = TerminalPolicy {
+        enabled: true,
+        rules: command_rules
+            .iter()
+            .filter(|(_, effect)| *effect == RuleEffect::Allow)
+            .map(|(words, _)| (*words).clone())
+            .collect(),
+    };
+    matches!(
+        policy.evaluate(command, os),
+        Verdict::Run(AutoApproval::Rules(_))
+    )
+    .then_some(RuleEffect::Allow)
 }
 
 /// Deny and ask rules match on words alone. Unlike "always allow" matching, they also
@@ -216,6 +416,9 @@ fn baseline(action: &ToolAction, context: CheckContext) -> Decision {
         ToolAction::Read(ProjectPath::Inside(_))
         | ToolAction::Connected {
             read_only: true, ..
+        }
+        | ToolAction::Tool {
+            read_only: true, ..
         } => Decision::Allow,
         ToolAction::Read(ProjectPath::Outside(_)) | ToolAction::Edit(ProjectPath::Outside(_)) => {
             Decision::Ask(AskReason::OutsideProject)
@@ -227,8 +430,11 @@ fn baseline(action: &ToolAction, context: CheckContext) -> Decision {
                 Decision::Allow
             }
         },
-        ToolAction::Command { command } => command_baseline(command, context),
+        ToolAction::Command { command, .. } => command_baseline(command, context),
         ToolAction::Connected {
+            read_only: false, ..
+        }
+        | ToolAction::Tool {
             read_only: false, ..
         }
         | ToolAction::Network { .. } => {
@@ -267,8 +473,8 @@ fn command_baseline(command: &str, context: CheckContext) -> Decision {
 #[cfg(test)]
 mod tests {
     use super::{
-        AskReason, CheckContext, Decision, DenyReason, PermissionRule, RuleEffect, RuleTarget,
-        ToolAction, decide,
+        AskReason, CheckContext, Decision, DenyReason, PermissionRule, PermissionSet, RuleEffect,
+        RuleTarget, ToolAction, decide, proposal, wildcard,
     };
     use crate::code::{PathPattern, PermissionMode, ProjectPath};
     use crate::terminal::{AllowRule, HostOs, MAX_ANALYSED_COMMAND_BYTES};
@@ -292,6 +498,13 @@ mod tests {
         ProjectPath::Inside(path.to_owned())
     }
 
+    fn rules(list: &[PermissionRule]) -> PermissionSet {
+        PermissionSet {
+            rules: list.to_vec(),
+            approvals: Vec::new(),
+        }
+    }
+
     fn edit_rule(effect: RuleEffect, pattern: &str) -> PermissionRule {
         PermissionRule {
             effect,
@@ -310,6 +523,14 @@ mod tests {
     fn command(text: &str) -> ToolAction {
         ToolAction::Command {
             command: text.to_owned(),
+            directories: Vec::new(),
+        }
+    }
+
+    fn command_into(text: &str, directories: &[ProjectPath]) -> ToolAction {
+        ToolAction::Command {
+            command: text.to_owned(),
+            directories: directories.to_vec(),
         }
     }
 
@@ -321,12 +542,20 @@ mod tests {
         }
     }
 
+    fn tool(action: &str, resource: &str, read_only: bool) -> ToolAction {
+        ToolAction::Tool {
+            action: action.to_owned(),
+            resource: resource.to_owned(),
+            read_only,
+        }
+    }
+
     #[test]
     fn reading_inside_the_project_never_asks() {
         for mode in PermissionMode::ALL {
             let action = ToolAction::Read(inside("src/lib.rs"));
             assert_eq!(
-                decide(&[], &action, context(mode)),
+                decide(&PermissionSet::default(), &action, context(mode)),
                 Decision::Allow,
                 "{mode:?}"
             );
@@ -338,7 +567,11 @@ mod tests {
         let outside = || ProjectPath::Outside("/etc/hosts".to_owned());
         for mode in PermissionMode::ALL {
             assert_eq!(
-                decide(&[], &ToolAction::Read(outside()), context(mode)),
+                decide(
+                    &PermissionSet::default(),
+                    &ToolAction::Read(outside()),
+                    context(mode)
+                ),
                 Decision::Ask(AskReason::OutsideProject),
                 "{mode:?}"
             );
@@ -350,7 +583,11 @@ mod tests {
             PermissionMode::Bypass,
         ] {
             assert_eq!(
-                decide(&[], &ToolAction::Edit(outside()), context(mode)),
+                decide(
+                    &PermissionSet::default(),
+                    &ToolAction::Edit(outside()),
+                    context(mode)
+                ),
                 Decision::Ask(AskReason::OutsideProject),
                 "{mode:?}"
             );
@@ -360,7 +597,7 @@ mod tests {
     #[test]
     fn edits_follow_the_mode() {
         let action = ToolAction::Edit(inside("src/lib.rs"));
-        let decision = |mode| decide(&[], &action, context(mode));
+        let decision = |mode| decide(&PermissionSet::default(), &action, context(mode));
         assert_eq!(
             decision(PermissionMode::Manual),
             Decision::Ask(AskReason::Mode)
@@ -375,30 +612,39 @@ mod tests {
     }
 
     #[test]
-    fn deny_rules_win_in_every_mode() {
-        let rules = [
+    fn the_last_matching_rule_wins() {
+        let allow_then_deny = rules(&[
             edit_rule(RuleEffect::Allow, "**"),
             edit_rule(RuleEffect::Deny, "**/.env"),
-        ];
-        for mode in PermissionMode::ALL {
-            let action = ToolAction::Edit(inside("config/.env"));
+        ]);
+        let deny_then_allow = rules(&[
+            edit_rule(RuleEffect::Deny, "**/.env"),
+            edit_rule(RuleEffect::Allow, "**"),
+        ]);
+        let action = ToolAction::Edit(inside("config/.env"));
+        for mode in [PermissionMode::Manual, PermissionMode::Bypass] {
             assert_eq!(
-                decide(&rules, &action, context(mode)),
+                decide(&allow_then_deny, &action, context(mode)),
                 Decision::Deny(DenyReason::Rule),
+                "{mode:?}"
+            );
+            assert_eq!(
+                decide(&deny_then_allow, &action, context(mode)),
+                Decision::Allow,
                 "{mode:?}"
             );
         }
     }
 
     #[test]
-    fn ask_rules_beat_allow_rules_and_allow_rules_beat_the_mode() {
-        let rules = [
+    fn rules_beat_the_mode_and_a_later_ask_rule_narrows_an_allow() {
+        let set = rules(&[
             edit_rule(RuleEffect::Allow, "**"),
             edit_rule(RuleEffect::Ask, "Cargo.toml"),
-        ];
+        ]);
         assert_eq!(
             decide(
-                &rules,
+                &set,
                 &ToolAction::Edit(inside("Cargo.toml")),
                 context(PermissionMode::Bypass)
             ),
@@ -406,9 +652,96 @@ mod tests {
         );
         assert_eq!(
             decide(
-                &rules,
+                &set,
                 &ToolAction::Edit(inside("src/lib.rs")),
                 context(PermissionMode::Manual)
+            ),
+            Decision::Allow
+        );
+    }
+
+    #[test]
+    fn saved_approvals_settle_asks_but_never_denies() {
+        let mut set = rules(&[edit_rule(RuleEffect::Deny, "**/.env")]);
+        let everything = || RuleTarget::Edit(PathPattern::new("**").expect("pattern"));
+        assert!(set.approve(everything()));
+        assert!(
+            !set.approve(everything()),
+            "an equal approval is not saved twice"
+        );
+        assert_eq!(
+            decide(
+                &set,
+                &ToolAction::Edit(inside("src/lib.rs")),
+                context(PermissionMode::Manual)
+            ),
+            Decision::Allow,
+            "the approval settles the mode's ask"
+        );
+        assert_eq!(
+            decide(
+                &set,
+                &ToolAction::Edit(inside("config/.env")),
+                context(PermissionMode::Manual)
+            ),
+            Decision::Deny(DenyReason::Rule),
+            "no approval overrides a deny rule"
+        );
+        assert_eq!(
+            decide(
+                &set,
+                &ToolAction::Edit(inside("src/lib.rs")),
+                context(PermissionMode::Plan)
+            ),
+            Decision::Deny(DenyReason::PlanMode),
+            "plan mode still refuses edits"
+        );
+    }
+
+    #[test]
+    fn outside_folders_can_be_allowed_or_denied_by_folder() {
+        let docs = ToolAction::Read(ProjectPath::Outside("/Users/me/docs/notes.md".to_owned()));
+        let other = ToolAction::Read(ProjectPath::Outside("/Users/me/docsx/notes.md".to_owned()));
+        let mut set = PermissionSet::default();
+        set.approve(proposal(&docs).expect("outside paths propose their folder"));
+        assert_eq!(
+            set.approvals[0].target,
+            RuleTarget::Outside {
+                folder: "/Users/me/docs".into()
+            }
+        );
+        assert_eq!(
+            decide(&set, &docs, context(PermissionMode::Manual)),
+            Decision::Allow
+        );
+        assert_eq!(
+            decide(&set, &other, context(PermissionMode::Manual)),
+            Decision::Ask(AskReason::OutsideProject),
+            "a sibling folder with the same prefix is not covered"
+        );
+        let denied = rules(&[PermissionRule {
+            effect: RuleEffect::Deny,
+            target: RuleTarget::Outside {
+                folder: "/Users/me".into(),
+            },
+        }]);
+        assert_eq!(
+            decide(&denied, &docs, context(PermissionMode::Bypass)),
+            Decision::Deny(DenyReason::Rule)
+        );
+        let windows = CheckContext {
+            os: HostOs::Windows,
+            ..context(PermissionMode::Manual)
+        };
+        let mut case = PermissionSet::default();
+        case.approve(RuleTarget::Outside {
+            folder: "C:\\Users\\Me\\Docs".into(),
+        });
+        assert_eq!(
+            decide(
+                &case,
+                &ToolAction::Edit(ProjectPath::Outside("c:/users/me/docs/a.txt".into())),
+                windows
             ),
             Decision::Allow
         );
@@ -418,7 +751,11 @@ mod tests {
     fn read_only_commands_run_without_asking() {
         for mode in PermissionMode::ALL {
             assert_eq!(
-                decide(&[], &command("ls -la"), unsandboxed(mode)),
+                decide(
+                    &PermissionSet::default(),
+                    &command("ls -la"),
+                    unsandboxed(mode)
+                ),
                 Decision::Allow
             );
         }
@@ -432,7 +769,11 @@ mod tests {
             PermissionMode::Plan,
         ] {
             assert_eq!(
-                decide(&[], &command("npm install"), context(mode)),
+                decide(
+                    &PermissionSet::default(),
+                    &command("npm install"),
+                    context(mode)
+                ),
                 Decision::Ask(AskReason::Mode),
                 "{mode:?}"
             );
@@ -441,25 +782,34 @@ mod tests {
 
     #[test]
     fn auto_runs_sandboxed_commands_but_asks_when_unsandboxed_or_risky() {
+        let none = PermissionSet::default();
         assert_eq!(
-            decide(&[], &command("npm install"), context(PermissionMode::Auto)),
+            decide(
+                &none,
+                &command("npm install"),
+                context(PermissionMode::Auto)
+            ),
             Decision::Allow
         );
         assert_eq!(
             decide(
-                &[],
+                &none,
                 &command("npm install"),
                 unsandboxed(PermissionMode::Auto)
             ),
             Decision::Ask(AskReason::Unsandboxed)
         );
         assert_eq!(
-            decide(&[], &command("rm -rf build"), context(PermissionMode::Auto)),
+            decide(
+                &none,
+                &command("rm -rf build"),
+                context(PermissionMode::Auto)
+            ),
             Decision::Ask(AskReason::Risky)
         );
         assert_eq!(
             decide(
-                &[],
+                &none,
                 &command("rm -rf build"),
                 context(PermissionMode::Bypass)
             ),
@@ -469,10 +819,10 @@ mod tests {
 
     #[test]
     fn command_allow_rules_cover_longer_commands_with_the_same_first_words() {
-        let rules = [command_rule(RuleEffect::Allow, &["npm", "test"])];
+        let set = rules(&[command_rule(RuleEffect::Allow, &["npm", "test"])]);
         assert_eq!(
             decide(
-                &rules,
+                &set,
                 &command("npm test --watch"),
                 context(PermissionMode::Manual)
             ),
@@ -480,7 +830,7 @@ mod tests {
         );
         assert_eq!(
             decide(
-                &rules,
+                &set,
                 &command("npm install"),
                 context(PermissionMode::Manual)
             ),
@@ -490,11 +840,32 @@ mod tests {
 
     #[test]
     fn a_denied_command_anywhere_in_a_chain_is_denied() {
-        let rules = [command_rule(RuleEffect::Deny, &["git", "push"])];
+        let set = rules(&[command_rule(RuleEffect::Deny, &["git", "push"])]);
         assert_eq!(
             decide(
-                &rules,
+                &set,
                 &command("git add . && git push origin main"),
+                context(PermissionMode::Bypass)
+            ),
+            Decision::Deny(DenyReason::Rule)
+        );
+        let narrowed = rules(&[
+            command_rule(RuleEffect::Deny, &["git"]),
+            command_rule(RuleEffect::Allow, &["git", "status"]),
+        ]);
+        assert_eq!(
+            decide(
+                &narrowed,
+                &command("git status"),
+                context(PermissionMode::Manual)
+            ),
+            Decision::Allow,
+            "a later, more specific allow wins over an earlier deny"
+        );
+        assert_eq!(
+            decide(
+                &narrowed,
+                &command("git push"),
                 context(PermissionMode::Bypass)
             ),
             Decision::Deny(DenyReason::Rule)
@@ -502,20 +873,101 @@ mod tests {
     }
 
     #[test]
+    fn a_chain_with_an_unmatched_part_falls_back_to_the_mode() {
+        let set = rules(&[command_rule(RuleEffect::Allow, &["npm", "test"])]);
+        assert_eq!(
+            decide(
+                &set,
+                &command("npm test && npm publish"),
+                context(PermissionMode::Manual)
+            ),
+            Decision::Ask(AskReason::Mode)
+        );
+    }
+
+    #[test]
+    fn a_command_that_changes_to_an_outside_folder_follows_the_outside_rules() {
+        let leaving = command_into(
+            "cd /Users/me/other && ls",
+            &[ProjectPath::Outside("/Users/me/other".into())],
+        );
+        assert_eq!(
+            decide(
+                &PermissionSet::default(),
+                &leaving,
+                context(PermissionMode::Bypass)
+            ),
+            Decision::Ask(AskReason::OutsideProject),
+            "even a read-only command asks when it leaves the project"
+        );
+        assert_eq!(
+            proposal(&leaving),
+            Some(RuleTarget::Outside {
+                folder: "/Users/me/other".into()
+            })
+        );
+        let mut set = PermissionSet::default();
+        set.approve(RuleTarget::Outside {
+            folder: "/Users/me/other".into(),
+        });
+        assert_eq!(
+            decide(&set, &leaving, context(PermissionMode::Manual)),
+            Decision::Allow
+        );
+        let denied = rules(&[PermissionRule {
+            effect: RuleEffect::Deny,
+            target: RuleTarget::Outside {
+                folder: "/Users/me".into(),
+            },
+        }]);
+        assert_eq!(
+            decide(&denied, &leaving, context(PermissionMode::Bypass)),
+            Decision::Deny(DenyReason::Rule)
+        );
+        let staying = command_into("cd src && ls", &[ProjectPath::Inside("src".into())]);
+        assert_eq!(
+            decide(
+                &PermissionSet::default(),
+                &staying,
+                context(PermissionMode::Manual)
+            ),
+            Decision::Allow
+        );
+    }
+
+    #[test]
     fn unreadable_commands_ask_when_deny_rules_exist() {
-        let rules = [command_rule(RuleEffect::Deny, &["git", "push"])];
+        let set = rules(&[command_rule(RuleEffect::Deny, &["git", "push"])]);
         let long = "x".repeat(MAX_ANALYSED_COMMAND_BYTES + 1);
         assert_eq!(
-            decide(&rules, &command(&long), context(PermissionMode::Bypass)),
+            decide(&set, &command(&long), context(PermissionMode::Bypass)),
             Decision::Ask(AskReason::Rule)
         );
     }
 
     #[test]
+    fn always_allow_proposes_the_command_prefix_or_nothing() {
+        assert_eq!(
+            proposal(&command("npm test --watch")),
+            Some(RuleTarget::Command(
+                AllowRule::new(vec!["npm".into(), "test".into()]).expect("rule")
+            ))
+        );
+        assert_eq!(proposal(&command("sudo rm -rf /")), None, "always asks");
+        assert_eq!(
+            proposal(&command("npm test && npm publish")),
+            None,
+            "a chain is approved once, not saved"
+        );
+        assert_eq!(proposal(&ToolAction::Edit(inside("src/lib.rs"))), None);
+    }
+
+    #[test]
     fn connected_tools_read_freely_and_ask_to_act() {
+        let none = PermissionSet::default();
         assert_eq!(
             decide(
-                &[],
+                &none,
                 &connected("read_pin", true),
                 context(PermissionMode::Manual)
             ),
@@ -523,7 +975,7 @@ mod tests {
         );
         assert_eq!(
             decide(
-                &[],
+                &none,
                 &connected("set_pin", false),
                 context(PermissionMode::Auto)
             ),
@@ -531,19 +983,19 @@ mod tests {
         );
         assert_eq!(
             decide(
-                &[],
+                &none,
                 &connected("set_pin", false),
                 context(PermissionMode::Bypass)
             ),
             Decision::Allow
         );
-        let allow_one = [PermissionRule {
+        let allow_one = rules(&[PermissionRule {
             effect: RuleEffect::Allow,
             target: RuleTarget::Connected {
                 service_id: "pi-kitchen".to_owned(),
                 tool: Some("set_pin".to_owned()),
             },
-        }];
+        }]);
         assert_eq!(
             decide(
                 &allow_one,
@@ -552,13 +1004,13 @@ mod tests {
             ),
             Decision::Allow
         );
-        let deny_service = [PermissionRule {
+        let deny_service = rules(&[PermissionRule {
             effect: RuleEffect::Deny,
             target: RuleTarget::Connected {
                 service_id: "pi-kitchen".to_owned(),
                 tool: None,
             },
-        }];
+        }]);
         assert_eq!(
             decide(
                 &deny_service,
@@ -567,6 +1019,13 @@ mod tests {
             ),
             Decision::Deny(DenyReason::Rule)
         );
+        assert_eq!(
+            proposal(&connected("set_pin", false)),
+            Some(RuleTarget::Connected {
+                service_id: "pi-kitchen".into(),
+                tool: Some("set_pin".into())
+            })
+        );
     }
 
     #[test]
@@ -574,23 +1033,115 @@ mod tests {
         let action = ToolAction::Network {
             host: "crates.io".to_owned(),
         };
+        let none = PermissionSet::default();
         assert_eq!(
-            decide(&[], &action, context(PermissionMode::Auto)),
+            decide(&none, &action, context(PermissionMode::Auto)),
             Decision::Ask(AskReason::Mode)
         );
         assert_eq!(
-            decide(&[], &action, context(PermissionMode::Bypass)),
+            decide(&none, &action, context(PermissionMode::Bypass)),
             Decision::Allow
         );
-        let rules = [PermissionRule {
+        let set = rules(&[PermissionRule {
             effect: RuleEffect::Allow,
             target: RuleTarget::Network {
                 host: "crates.io".to_owned(),
             },
-        }];
+        }]);
         assert_eq!(
-            decide(&rules, &action, context(PermissionMode::Manual)),
+            decide(&set, &action, context(PermissionMode::Manual)),
             Decision::Allow
         );
+    }
+
+    #[test]
+    fn other_tools_match_by_action_and_wildcard_and_propose_the_site_or_id() {
+        let fetch = tool("webfetch", "https://docs.rs/tokio/latest/tokio/", true);
+        let search = tool("websearch", "rust async", true);
+        let skill = tool("skill", "deploy", true);
+        let helper = tool("subagent", "explore", false);
+        let none = PermissionSet::default();
+        assert_eq!(
+            decide(&none, &fetch, context(PermissionMode::Manual)),
+            Decision::Allow
+        );
+        assert_eq!(
+            decide(&none, &helper, context(PermissionMode::Manual)),
+            Decision::Ask(AskReason::Mode)
+        );
+        let set = rules(&[
+            PermissionRule {
+                effect: RuleEffect::Deny,
+                target: RuleTarget::Tool {
+                    action: "webfetch".into(),
+                    pattern: "*".into(),
+                },
+            },
+            PermissionRule {
+                effect: RuleEffect::Allow,
+                target: RuleTarget::Tool {
+                    action: "webfetch".into(),
+                    pattern: "https://docs.rs/*".into(),
+                },
+            },
+            PermissionRule {
+                effect: RuleEffect::Ask,
+                target: RuleTarget::Tool {
+                    action: "websearch".into(),
+                    pattern: "*".into(),
+                },
+            },
+        ]);
+        assert_eq!(
+            decide(&set, &fetch, context(PermissionMode::Manual)),
+            Decision::Allow
+        );
+        assert_eq!(
+            decide(
+                &set,
+                &tool("webfetch", "https://example.com/", true),
+                context(PermissionMode::Bypass)
+            ),
+            Decision::Deny(DenyReason::Rule)
+        );
+        assert_eq!(
+            decide(&set, &search, context(PermissionMode::Bypass)),
+            Decision::Ask(AskReason::Rule)
+        );
+        assert_eq!(
+            proposal(&fetch),
+            Some(RuleTarget::Tool {
+                action: "webfetch".into(),
+                pattern: "https://docs.rs/*".into()
+            })
+        );
+        assert_eq!(
+            proposal(&skill),
+            Some(RuleTarget::Tool {
+                action: "skill".into(),
+                pattern: "deploy".into()
+            })
+        );
+        assert_eq!(
+            proposal(&search),
+            Some(RuleTarget::Tool {
+                action: "websearch".into(),
+                pattern: "*".into()
+            })
+        );
+    }
+
+    #[test]
+    fn wildcards_cross_separators_and_question_marks_match_one_character() {
+        assert!(wildcard(
+            "https://docs.rs/*",
+            "https://docs.rs/tokio/latest"
+        ));
+        assert!(wildcard("*", ""));
+        assert!(wildcard("a?c", "abc"));
+        assert!(!wildcard("a?c", "ac"));
+        assert!(!wildcard("https://docs.rs/*", "https://docs.rs"));
+        assert!(wildcard("*.env", "config/.env"));
+        assert!(!wildcard("*.env", "config/.env.example"));
     }
 }

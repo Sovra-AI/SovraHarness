@@ -17,13 +17,15 @@ pub(super) struct Project {
     pub(super) files: Vec<ProjectInstruction>,
 }
 
-pub(super) async fn load(folder: String) -> Result<Project, String> {
-    tokio::task::spawn_blocking(move || read_project(&folder))
+/// `globals` are instruction files outside any project (`~/.config/opencode/AGENTS.md`,
+/// `~/.claude/CLAUDE.md`, Sovra's own), read first when they exist.
+pub(super) async fn load(folder: String, globals: Vec<PathBuf>) -> Result<Project, String> {
+    tokio::task::spawn_blocking(move || read_project(&folder, &globals))
         .await
         .map_err(|_| "Project instruction loading stopped unexpectedly.".to_owned())?
 }
 
-fn read_project(folder: &str) -> Result<Project, String> {
+fn read_project(folder: &str, globals: &[PathBuf]) -> Result<Project, String> {
     let path = Path::new(folder);
     if !path.is_absolute() || folder.len() > 16_384 || folder.contains('\0') {
         return Err("Choose an absolute project folder on this computer.".into());
@@ -47,22 +49,35 @@ fn read_project(folder: &str) -> Result<Project, String> {
     }
     let mut files = Vec::new();
     let mut total = 0;
+    let mut push = |path: String, text: String| -> Result<(), String> {
+        total += text.len();
+        if total > MAX_TOTAL_BYTES {
+            return Err("Project instructions exceed 256 KiB in total. Shorten them before opening this project.".into());
+        }
+        files.push(ProjectInstruction { path, text });
+        Ok(())
+    };
+    // A global file is the person's own standing instructions. The first that exists
+    // wins, so `~/.claude/CLAUDE.md` stands in only when there is no OpenCode one.
+    for path in globals {
+        if let Some(text) = read_instruction(path)? {
+            push(path.to_string_lossy().replace('\\', "/"), text)?;
+            break;
+        }
+    }
     for ancestor in ancestors.into_iter().rev() {
+        // Per folder, `CLAUDE.md` is only a fallback for a missing `AGENTS.md`.
         for name in ["AGENTS.md", "CLAUDE.md"] {
             let path = ancestor.join(name);
             if let Some(text) = read_instruction(&path)? {
-                total += text.len();
-                if total > MAX_TOTAL_BYTES {
-                    return Err("Project instructions exceed 256 KiB in total. Shorten them before opening this project.".into());
-                }
-                files.push(ProjectInstruction {
-                    path: path
-                        .strip_prefix(&root)
+                push(
+                    path.strip_prefix(&root)
                         .map_err(|_| "Instructions escaped the project root.")?
                         .to_string_lossy()
                         .replace('\\', "/"),
                     text,
-                });
+                )?;
+                break;
             }
         }
     }
@@ -71,6 +86,11 @@ fn read_project(folder: &str) -> Result<Project, String> {
         .ok_or("The project folder name must be valid UTF-8.")?
         .to_owned();
     Ok(Project { folder, files })
+}
+
+/// The git root above `folder`, or `folder` itself outside any repository.
+pub(super) fn project_root(folder: &Path) -> PathBuf {
+    git_root(folder).unwrap_or_else(|_| folder.to_path_buf())
 }
 
 fn git_root(folder: &Path) -> Result<PathBuf, String> {
@@ -139,19 +159,19 @@ mod tests {
         std::fs::write(root.join("AGENTS.md"), "Root rules").unwrap();
         std::fs::write(root.join("CLAUDE.md"), "Root context").unwrap();
         std::fs::write(child.join("AGENTS.md"), "Local rules").unwrap();
-        let project = read_project(child.to_str().unwrap()).unwrap();
+        let project = read_project(child.to_str().unwrap(), &[]).unwrap();
         assert_eq!(
             project
                 .files
                 .iter()
                 .map(|file| file.path.as_str())
                 .collect::<Vec<_>>(),
-            ["AGENTS.md", "CLAUDE.md", "src/AGENTS.md"]
+            ["AGENTS.md", "src/AGENTS.md"]
         );
         assert_eq!(project.files[0].text, "Root rules");
-        assert_eq!(project.files[2].text, "Local rules");
+        assert_eq!(project.files[1].text, "Local rules");
         std::fs::create_dir(child.join(".git")).unwrap();
-        let nested = read_project(child.to_str().unwrap()).unwrap();
+        let nested = read_project(child.to_str().unwrap(), &[]).unwrap();
         assert_eq!(nested.files.len(), 1);
         assert_eq!(nested.files[0].text, "Local rules");
     }
@@ -165,11 +185,14 @@ mod tests {
         std::fs::write(root.join("AGENTS.md"), "Root instructions").unwrap();
         std::fs::write(child.join("CLAUDE.md"), "Local instructions").unwrap();
         assert_eq!(
-            read_project(child.to_str().unwrap()).unwrap().files.len(),
+            read_project(child.to_str().unwrap(), &[])
+                .unwrap()
+                .files
+                .len(),
             1
         );
         std::fs::write(root.join(".git"), "gitdir: ../main/.git/worktrees/feature").unwrap();
-        let project = read_project(child.to_str().unwrap()).unwrap();
+        let project = read_project(child.to_str().unwrap(), &[]).unwrap();
         assert_eq!(project.files.len(), 2);
         assert_eq!(project.files[0].path, "AGENTS.md");
     }
@@ -181,7 +204,7 @@ mod tests {
         for (bytes, message) in [(vec![0xff], "UTF-8"), (vec![b'x'; 65 * 1024], "64 KiB")] {
             std::fs::write(&path, bytes).unwrap();
             assert!(
-                read_project(temp.path().to_str().unwrap())
+                read_project(temp.path().to_str().unwrap(), &[])
                     .err()
                     .unwrap()
                     .contains(message)
@@ -200,7 +223,7 @@ mod tests {
             std::fs::create_dir(&dir).unwrap();
         }
         assert!(
-            read_project(dir.to_str().unwrap())
+            read_project(dir.to_str().unwrap(), &[])
                 .err()
                 .unwrap()
                 .contains("256 KiB")
@@ -213,7 +236,7 @@ mod tests {
         let path = temp.path().join("file");
         std::fs::write(&path, "content").unwrap();
         assert!(
-            read_project(path.to_str().unwrap())
+            read_project(path.to_str().unwrap(), &[])
                 .err()
                 .unwrap()
                 .contains("rather than a file")
@@ -229,9 +252,9 @@ mod tests {
         let path = temp.path().join("AGENTS.md");
         std::fs::write(&target, "External instructions").unwrap();
         symlink(target, &path).unwrap();
-        assert!(read_project(temp.path().to_str().unwrap()).is_err());
+        assert!(read_project(temp.path().to_str().unwrap(), &[]).is_err());
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
-        assert!(read_project(temp.path().to_str().unwrap()).is_err());
+        assert!(read_project(temp.path().to_str().unwrap(), &[]).is_err());
     }
 }

@@ -1,10 +1,11 @@
 use super::{
-    CodeToolOutcome, CodeToolRequest, EditError, TodoItem, TodoStatus, apply_edit, glob_patterns,
-    number_lines, readable, validate_todos,
+    CodeToolOutcome, CodeToolRequest, DEFAULT_READ_LINES, EditError, MAX_LINE_CHARS,
+    MAX_PAGE_BYTES, TodoItem, TodoStatus, apply_edit, glob_patterns, number_lines, readable,
+    validate_todos,
 };
 use crate::code::{
-    CheckContext, PathPattern, PermissionMode, PermissionRule, ProjectPath, RuleEffect, RuleTarget,
-    ToolAction,
+    CheckContext, PathPattern, PermissionMode, PermissionRule, PermissionSet, ProjectPath,
+    RuleEffect, RuleTarget, ToolAction,
 };
 use crate::terminal::HostOs;
 
@@ -65,13 +66,34 @@ fn searches_hide_files_a_rule_hides() {
         effect: RuleEffect::Deny,
         target: RuleTarget::Read(PathPattern::new(".env").expect("pattern")),
     }];
-    assert!(!readable(&rules, context(), ".env"));
-    assert!(readable(&rules, context(), "src/main.rs"));
+    assert!(!readable(
+        &PermissionSet {
+            rules: rules.to_vec(),
+            approvals: Vec::new()
+        },
+        context(),
+        ".env"
+    ));
+    assert!(readable(
+        &PermissionSet {
+            rules: rules.to_vec(),
+            approvals: Vec::new()
+        },
+        context(),
+        "src/main.rs"
+    ));
     let ask = [PermissionRule {
         effect: RuleEffect::Ask,
         target: RuleTarget::Read(PathPattern::new("private/**").expect("pattern")),
     }];
-    assert!(!readable(&ask, context(), "private/notes.md"));
+    assert!(!readable(
+        &PermissionSet {
+            rules: ask.to_vec(),
+            approvals: Vec::new()
+        },
+        context(),
+        "private/notes.md"
+    ));
 }
 
 #[test]
@@ -104,10 +126,10 @@ fn an_edit_must_match_exactly_once() {
         apply_edit(text, "fn", "pub fn", true),
         Ok("pub fn a() {}\npub fn b() {}\n".to_owned())
     );
-    assert_eq!(
+    assert!(matches!(
         apply_edit(text, "fn z", "x", false),
-        Err(EditError::NotFound)
-    );
+        Err(EditError::NotFound { .. })
+    ));
     assert_eq!(apply_edit(text, "", "x", false), Err(EditError::EmptyOld));
     assert_eq!(apply_edit(text, "a", "a", false), Err(EditError::NoChange));
 }
@@ -156,7 +178,7 @@ fn reads_number_lines_and_point_at_the_rest() {
     assert_eq!(number_lines(text, 1, 10), "1\ta\n2\tb\n3\tc\n4\td\n");
     assert!(number_lines(text, 9, 1).contains("past the end"));
     assert_eq!(number_lines("", 1, 1), "(empty file)");
-    let long = "x".repeat(super::MAX_LINE_CHARS + 5);
+    let long = "x".repeat(MAX_LINE_CHARS + 5);
     assert!(number_lines(&long, 1, 1).ends_with("…\n"));
 }
 
@@ -175,4 +197,90 @@ fn todo_lists_are_bounded_with_one_item_in_progress() {
     assert!(validate_todos(&[blank]).is_err());
     let many = vec![item(TodoStatus::Pending); super::MAX_TODOS + 1];
     assert!(validate_todos(&many).is_err());
+}
+
+#[test]
+fn curly_quotes_and_long_dashes_still_find_plain_text() {
+    let content = "let title = \"Hello\"; // note – dashed\n";
+    let out = apply_edit(
+        content,
+        "let title = \u{201C}Hello\u{201D}; // note \u{2014} dashed",
+        "let title = \"Hi\";",
+        false,
+    )
+    .expect("normalised match");
+    assert_eq!(out, "let title = \"Hi\";\n");
+}
+
+#[test]
+fn a_missing_edit_shows_the_closest_lines() {
+    let content = "fn a() {}\nfn b() {\n    let x = 1;\n    let y = 2;\n}\nfn c() {}\n";
+    let error = apply_edit(
+        content,
+        "fn b() {\n    let x = 10;\n    let y = 2;\n}",
+        "x",
+        false,
+    )
+    .expect_err("not found");
+    let EditError::NotFound { closest } = &error else {
+        panic!("{error:?}");
+    };
+    let closest = closest.as_deref().expect("some lines matched");
+    assert!(closest.starts_with("2\tfn b() {"), "{closest}");
+    assert!(closest.contains("4\t    let y = 2;"), "{closest}");
+    assert!(error.to_string().contains("closest lines"));
+    let none = apply_edit(content, "nothing like this", "x", false).expect_err("not found");
+    assert!(matches!(none, EditError::NotFound { closest: None }));
+}
+
+#[test]
+fn a_read_page_is_bounded_in_bytes_as_well_as_lines() {
+    let long = "x".repeat(MAX_LINE_CHARS);
+    let text = format!("{long}\n").repeat(100);
+    let page = number_lines(&text, 1, DEFAULT_READ_LINES);
+    assert!(
+        page.len() < MAX_PAGE_BYTES + MAX_LINE_CHARS + 64,
+        "{}",
+        page.len()
+    );
+    let shown = page.lines().filter(|line| line.ends_with(&long)).count();
+    assert!(
+        (MAX_PAGE_BYTES / (MAX_LINE_CHARS + 8)..100).contains(&shown),
+        "{shown}"
+    );
+    assert!(
+        page.contains(&format!("read again with offset {} for more", shown + 1)),
+        "{}",
+        &page[page.len() - 120..]
+    );
+}
+
+#[test]
+fn commands_report_the_folders_they_change_into() {
+    let action = |text: &str| {
+        CodeToolRequest::Command {
+            command: text.into(),
+            description: String::new(),
+            timeout_secs: 1,
+        }
+        .action("/work/app")
+        .expect("commands are checked")
+    };
+    let dirs = |a: ToolAction| match a {
+        ToolAction::Command { directories, .. } => directories,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        dirs(action("cd src && cargo test")),
+        vec![ProjectPath::Inside("src".into())]
+    );
+    assert_eq!(
+        dirs(action("cd /etc; pushd ~/x; cd -P ../..")),
+        vec![
+            ProjectPath::Outside("/etc".into()),
+            ProjectPath::Outside("~/x".into()),
+            ProjectPath::Outside("/".into()),
+        ]
+    );
+    assert_eq!(dirs(action("ls && echo cd")), Vec::<ProjectPath>::new());
 }

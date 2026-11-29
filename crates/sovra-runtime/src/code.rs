@@ -1,7 +1,12 @@
 //! Ordered, durable Code sessions. Project IO never runs on the UI or command loop.
 
+mod approvals;
 mod git;
+mod headless;
 mod instructions;
+mod project_config;
+mod shadow;
+mod slash;
 mod store;
 mod turn;
 
@@ -15,11 +20,12 @@ use sovra_core::{
     Event,
     code::{
         CodeAnswer, CodeCommand, CodeEvent, CodeSessionSummary, MAX_PROMPT_BYTES, PermissionMode,
-        ProjectFiles, default_session_title, normalize_session_title,
+        ProjectFiles, RuleTarget, default_session_title, normalize_session_title,
     },
     models::ModelKey,
 };
 
+pub use headless::run_code_headless;
 use store::{Book, Store};
 
 /// The composition root chooses where Code sessions are kept and how project files
@@ -29,6 +35,13 @@ pub struct CodeConfig {
     pub directory: PathBuf,
     /// Project-confined file IO; without it sessions open but the helper can't work.
     pub files: Option<Arc<dyn ProjectFiles>>,
+    /// Standing instruction files outside any project, first existing one wins
+    /// (`~/.config/opencode/AGENTS.md`, then `~/.claude/CLAUDE.md`).
+    pub global_instructions: Vec<PathBuf>,
+    /// Slash-command files for every project (`~/.config/opencode/commands`).
+    pub global_commands: Option<PathBuf>,
+    /// The folder holding the global `opencode.json(c)` (`~/.config/opencode`).
+    pub global_config: Option<PathBuf>,
     /// Where one-click board projects are created (e.g. `~/Sovra Projects`).
     pub projects: Option<PathBuf>,
 }
@@ -53,6 +66,13 @@ enum GitAction {
     Refresh,
     Commit(String),
     Switch { branch: String, create: bool },
+}
+
+/// A session's running git action.
+struct GitTask {
+    task: tokio::task::JoinHandle<()>,
+    /// Only reading status: safe to cancel for an action the user asked for.
+    refresh: bool,
 }
 
 /// Settings a new session copies from the one it was made from.
@@ -84,9 +104,11 @@ impl CodeRuntime {
                 config,
                 services,
                 store: None,
+                approvals: None,
                 book: Book::default(),
                 events,
                 live: HashMap::new(),
+                slash: HashMap::new(),
                 git: HashMap::new(),
                 finished,
                 generation: 0,
@@ -161,11 +183,14 @@ struct Actor {
     config: Option<CodeConfig>,
     services: CodeServices,
     store: Option<Store>,
+    approvals: Option<approvals::Approvals>,
     book: Book,
     events: Sender<Event>,
     live: HashMap<String, Live>,
+    /// Slash commands found for each open session's folder.
+    slash: HashMap<String, Vec<sovra_core::code::SlashCommand>>,
     /// At most one git action per session, so two never fight over the index lock.
-    git: HashMap<String, tokio::task::JoinHandle<()>>,
+    git: HashMap<String, GitTask>,
     finished: Sender<Finished>,
     generation: u64,
     serial: Arc<AtomicU64>,
@@ -186,6 +211,7 @@ impl Actor {
             .ok_or("Code session storage is unavailable. Restart Sovra to open a project.")?
             .directory
             .clone();
+        let approvals_directory = directory.clone();
         let (store, mut book) = tokio::task::spawn_blocking(move || Store::open(directory))
             .await
             .map_err(|_| "Could not start Code session storage.")??;
@@ -195,7 +221,90 @@ impl Actor {
         }
         self.book = book;
         self.store = Some(store);
+        // Saved approvals are a convenience: a broken file is logged, not fatal.
+        let approvals =
+            tokio::task::spawn_blocking(move || approvals::Approvals::load(&approvals_directory))
+                .await
+                .map_err(|_| "Could not read saved approvals.".to_owned())?;
+        match approvals {
+            Ok(approvals) => self.approvals = Some(approvals),
+            Err(message) => tracing::warn!(%message, "saved approvals unavailable"),
+        }
         Ok(())
+    }
+
+    /// Finds the session's slash commands and tells the tab about them.
+    async fn load_slash(&mut self, session: &CodeSessionSummary) {
+        let folder = PathBuf::from(&session.folder);
+        let root = instructions::project_root(&folder);
+        let global = self
+            .config
+            .as_ref()
+            .and_then(|config| config.global_commands.clone());
+        let commands = slash::discover(folder, root, global).await;
+        self.slash.insert(session.id.clone(), commands.clone());
+        self.emit(CodeEvent::SlashCommandsLoaded {
+            session_id: session.id.clone(),
+            commands,
+        })
+        .await;
+    }
+
+    /// Expands a slash command and sends it as the next request. Shell blocks run only
+    /// when the session's rules would run them without asking; otherwise their text
+    /// stays in the prompt with a note, so nothing runs behind the person's back.
+    async fn run_slash(
+        &mut self,
+        session_id: String,
+        name: &str,
+        arguments: &str,
+    ) -> Result<(), String> {
+        let session = self.book.sessions[self.index(&session_id)?].clone();
+        let command = self
+            .slash
+            .get(&session_id)
+            .and_then(|commands| commands.iter().find(|command| command.name == name))
+            .cloned()
+            .ok_or_else(|| format!("There is no /{name} command in this project."))?;
+        let folder = PathBuf::from(&session.folder);
+        // The session's live rules (with saved approvals) decide what may run.
+        self.live(&session).await?;
+        let mut outputs = Vec::new();
+        for block in sovra_core::code::shell_blocks(&command.template) {
+            let Some(action) = (sovra_core::code::CodeToolRequest::Command {
+                command: block.clone(),
+                description: String::new(),
+                timeout_secs: 0,
+            })
+            .action(&session.folder) else {
+                continue;
+            };
+            let context = sovra_core::code::CheckContext {
+                mode: session.mode,
+                sandboxed: false,
+                os: sovra_core::terminal::HostOs::current(),
+            };
+            let allowed = self.live.get(&session_id).is_some_and(|live| {
+                live.shared.decision(&action, context) == sovra_core::code::Decision::Allow
+            });
+            outputs.push(if allowed {
+                match slash::run_block(&folder, &block).await {
+                    Ok(output) => output,
+                    Err(message) => format!("({message})"),
+                }
+            } else {
+                format!("`{block}` (not run: this session asks before such commands)")
+            });
+        }
+        let prompt = sovra_core::code::expand(&command.template, arguments, &outputs);
+        self.send(session_id, prompt).await
+    }
+
+    fn globals(&self) -> Vec<PathBuf> {
+        self.config
+            .as_ref()
+            .map(|config| config.global_instructions.clone())
+            .unwrap_or_default()
     }
 
     async fn save(&mut self, next: Book) -> Result<(), String> {
@@ -253,15 +362,7 @@ impl Actor {
                 }
                 self.set_mode(session_id, mode).await?;
             }
-            CodeCommand::Archive { session_id } => {
-                self.stop_turn(&session_id, None).await;
-                self.live.remove(&session_id);
-                let index = self.index(&session_id)?;
-                let mut next = self.book.clone();
-                next.sessions[index].archived = true;
-                self.save(next).await?;
-                self.emit(CodeEvent::Archived { session_id }).await;
-            }
+            CodeCommand::Archive { session_id } => self.archive(session_id).await?,
             CodeCommand::SetModel { session_id, model } => {
                 if model
                     .as_ref()
@@ -305,12 +406,17 @@ impl Actor {
                             .await?;
                     }
                 }
-                let answered = self
+                let always = answer == CodeAnswer::AllowAlways;
+                let Some(proposal) = self
                     .live
                     .get(&session_id)
-                    .is_some_and(|live| live.shared.answer(&call_id, answer));
-                if !answered {
+                    .and_then(|live| live.shared.answer(&call_id, answer))
+                    .map(|answered| answered.proposal)
+                else {
                     return Err("That request is no longer waiting for an answer.".into());
+                };
+                if always && let Some(target) = proposal {
+                    self.save_approval(&session_id, target).await?;
                 }
             }
             CodeCommand::Undo { session_id } => self.undo(&session_id).await?,
@@ -356,6 +462,85 @@ impl Actor {
             CodeCommand::NewWorktree { session_id, branch } => {
                 self.new_worktree(session_id, branch).await?;
             }
+            CodeCommand::RemoveWorktree { session_id } => {
+                self.remove_worktree(session_id).await?;
+            }
+            CodeCommand::RunSlash {
+                session_id,
+                name,
+                arguments,
+            } => self.run_slash(session_id, &name, &arguments).await?,
+            CodeCommand::RevertTo { session_id, turn } => self.revert_to(&session_id, turn).await?,
+            CodeCommand::ForgetApprovals { session_id } => {
+                let folder = self.book.sessions[self.index(&session_id)?].folder.clone();
+                if let Some(approvals) = self.approvals.as_mut() {
+                    approvals.clear(&folder)?;
+                }
+                if let Some(live) = self.live.get(&session_id) {
+                    live.shared.forget_approvals();
+                }
+                self.emit(CodeEvent::ApprovalsCleared { session_id }).await;
+            }
+        }
+        Ok(())
+    }
+
+    async fn archive(&mut self, session_id: String) -> Result<(), String> {
+        self.stop_turn(&session_id, None).await;
+        self.live.remove(&session_id);
+        let index = self.index(&session_id)?;
+        let mut next = self.book.clone();
+        next.sessions[index].archived = true;
+        self.save(next).await?;
+        self.emit(CodeEvent::Archived { session_id }).await;
+        Ok(())
+    }
+
+    /// Removes a Sovra-made worktree and archives its session; on refusal (uncommitted
+    /// changes) the session stays open and the reason is shown.
+    async fn remove_worktree(&mut self, session_id: String) -> Result<(), String> {
+        let folder = PathBuf::from(&self.book.sessions[self.index(&session_id)?].folder);
+        if self.git_busy(&session_id) {
+            self.emit(CodeEvent::GitFailed {
+                session_id,
+                message: "Another git action is still running for this session.".into(),
+            })
+            .await;
+            return Ok(());
+        }
+        // Commands of a running turn may hold files in the folder.
+        self.stop_turn(&session_id, None).await;
+        match git::remove_worktree(&folder).await {
+            Ok(()) => self.archive(session_id).await,
+            Err(message) => {
+                self.emit(CodeEvent::GitFailed {
+                    session_id,
+                    message,
+                })
+                .await;
+                Ok(())
+            }
+        }
+    }
+
+    /// Remembers an "Always allow this" answer for the session's project, in memory
+    /// for the running session and on disk for the next run.
+    async fn save_approval(&mut self, session_id: &str, target: RuleTarget) -> Result<(), String> {
+        let folder = self.book.sessions[self.index(session_id)?].folder.clone();
+        if let Some(live) = self.live.get(session_id) {
+            live.shared.approve(target.clone());
+        }
+        let Some(approvals) = self.approvals.as_mut() else {
+            return Err(
+                "Saved approvals are unavailable, so this one applies to this run only.".into(),
+            );
+        };
+        if let Some(rule) = approvals.approve(&folder, target)? {
+            self.emit(CodeEvent::ApprovalSaved {
+                session_id: session_id.to_owned(),
+                rule,
+            })
+            .await;
         }
         Ok(())
     }
@@ -373,15 +558,35 @@ impl Actor {
         Ok(())
     }
 
+    /// Whether a user's git action must wait. A running status refresh is cancelled
+    /// instead, since every action ends with a fresh status anyway.
+    fn git_busy(&mut self, session_id: &str) -> bool {
+        let Some(running) = self.git.get(session_id) else {
+            return false;
+        };
+        if running.task.is_finished() {
+            return false;
+        }
+        if running.refresh {
+            running.task.abort();
+            return false;
+        }
+        true
+    }
+
     /// Runs `action` in the session's folder, then reports its fresh status. Returns
     /// false when another git action for the session is still running; a skipped
-    /// refresh is harmless because that action refreshes when it ends.
+    /// refresh is harmless because the running action refreshes when it ends.
     fn start_git(&mut self, session_id: &str, action: GitAction) -> bool {
-        if self
-            .git
-            .get(session_id)
-            .is_some_and(|task| !task.is_finished())
-        {
+        let refresh = matches!(action, GitAction::Refresh);
+        let busy = if refresh {
+            self.git
+                .get(session_id)
+                .is_some_and(|git| !git.task.is_finished())
+        } else {
+            self.git_busy(session_id)
+        };
+        if busy {
             return false;
         }
         let Some(session) = self.book.sessions.iter().find(|s| s.id == session_id) else {
@@ -425,7 +630,7 @@ impl Actor {
                 let _ = events.send(Event::Code(event)).await;
             }
         });
-        self.git.insert(session_id, task);
+        self.git.insert(session_id, GitTask { task, refresh });
         true
     }
 
@@ -433,11 +638,7 @@ impl Actor {
     /// this session's mode and model.
     async fn new_worktree(&mut self, session_id: String, branch: String) -> Result<(), String> {
         let source = self.book.sessions[self.index(&session_id)?].clone();
-        if self
-            .git
-            .get(&session_id)
-            .is_some_and(|task| !task.is_finished())
-        {
+        if self.git_busy(&session_id) {
             self.emit(CodeEvent::GitFailed {
                 session_id,
                 message: "Another git action is still running for this session.".into(),
@@ -483,7 +684,7 @@ impl Actor {
     }
 
     /// The session's live state, created on first use.
-    fn live(&mut self, session: &CodeSessionSummary) -> Result<&mut Live, String> {
+    async fn live(&mut self, session: &CodeSessionSummary) -> Result<&mut Live, String> {
         if !self.live.contains_key(&session.id) {
             let files = self
                 .config
@@ -495,6 +696,23 @@ impl Actor {
                 &session.folder,
                 session.mode,
             ));
+            // Configured rules come first; saved approvals sit beside them.
+            let folder = PathBuf::from(&session.folder);
+            let loaded = project_config::load(
+                folder.clone(),
+                instructions::project_root(&folder),
+                self.config.as_ref().and_then(|c| c.global_config.clone()),
+            )
+            .await;
+            for problem in &loaded.problems {
+                tracing::warn!(%problem, "project config skipped");
+            }
+            shared.set_rules(loaded.config.permissions);
+            if let Some(approvals) = &self.approvals {
+                for rule in approvals.for_project(&session.folder) {
+                    shared.approve(rule.target);
+                }
+            }
             let access = Arc::new(turn::Access {
                 shared: Arc::clone(&shared),
                 files,
@@ -537,13 +755,26 @@ impl Actor {
         {
             return Err("The helper is still working. Stop it or wait for it to finish.".into());
         }
-        let instructions = instructions::load(session.folder.clone())
+        let instructions = instructions::load(session.folder.clone(), self.globals())
             .await
             .map(|project| project.files)
             .unwrap_or_default();
         let harnesses = self.services.harnesses.clone();
-        let live = self.live(&session)?;
+        // A whole-folder snapshot before the turn, so "Revert to here" can undo
+        // whatever the turn changes, including through commands.
+        let snapshot = match self.config.as_ref().map(|config| config.directory.clone()) {
+            Some(data) => shadow::Shadow::new(&data, Path::new(&session.folder))
+                .snapshot()
+                .await
+                .map_err(|error| tracing::warn!(%error, "snapshot before turn failed"))
+                .ok(),
+            None => None,
+        };
+        let live = self.live(&session).await?;
         live.shared.set_mode(session.mode);
+        if let Some(tree) = snapshot {
+            live.shared.record_tree(tree);
+        }
         let helper = match &live.helper {
             Some((model, helper)) if *model == session.model => helper.clone(),
             _ => {
@@ -568,7 +799,7 @@ impl Actor {
                         return Ok(());
                     }
                 };
-                let live = self.live(&session)?;
+                let live = self.live(&session).await?;
                 let access = Arc::clone(&live.access) as Arc<dyn sovra_core::code::ProjectAccess>;
                 let helper = harness.code_helper(&session_id, access);
                 live.helper = Some((session.model.clone(), helper.clone()));
@@ -587,7 +818,7 @@ impl Actor {
             .is_some_and(|on| on.load(std::sync::atomic::Ordering::Relaxed))
             .then(|| self.services.search.clone())
             .flatten();
-        let live = self.live(&session)?;
+        let live = self.live(&session).await?;
         live.shared.begin_turn();
         let shared = Arc::clone(&live.shared);
         let turn = sovra_adk::CodeTurn {
@@ -688,8 +919,8 @@ impl Actor {
     }
 
     fn stop_all(&mut self) {
-        for (_, task) in self.git.drain() {
-            task.abort();
+        for (_, git) in self.git.drain() {
+            git.task.abort();
         }
         for live in self.live.values_mut() {
             live.shared.decline_all();
@@ -697,6 +928,38 @@ impl Actor {
                 run.task.abort();
             }
         }
+    }
+
+    /// Puts the project folder back as it was just before `turn` started, from the
+    /// shadow snapshot taken then. Later turns' snapshots are forgotten.
+    async fn revert_to(&mut self, session_id: &str, turn: u32) -> Result<(), String> {
+        let session = self.book.sessions[self.index(session_id)?].clone();
+        let live = self
+            .live
+            .get(session_id)
+            .ok_or("There's nothing to revert in this session yet.")?;
+        if live.run.is_some() {
+            return Err("Stop the helper before reverting.".into());
+        }
+        let tree = live
+            .shared
+            .tree_before(turn)
+            .ok_or("No snapshot was kept for that request.")?;
+        let data = self
+            .config
+            .as_ref()
+            .map(|config| config.directory.clone())
+            .ok_or("Snapshots are unavailable.")?;
+        let restored = shadow::Shadow::new(&data, Path::new(&session.folder))
+            .restore(&tree)
+            .await?;
+        live.shared.forget_trees_from(turn);
+        self.emit(CodeEvent::Undone {
+            session_id: session_id.to_owned(),
+            files: restored.len(),
+        })
+        .await;
+        Ok(())
     }
 
     async fn undo(&mut self, session_id: &str) -> Result<(), String> {
@@ -808,7 +1071,7 @@ impl Actor {
         if self.book.sessions.len() >= store::MAX_SESSIONS {
             return Err("The saved session limit has been reached. Your existing sessions are still available.".into());
         }
-        let project = instructions::load(folder).await?;
+        let project = instructions::load(folder, self.globals()).await?;
         let folder_path = PathBuf::from(&project.folder);
         let title = default_session_title(
             folder_path
@@ -841,13 +1104,14 @@ impl Actor {
         })
         .await;
         self.start_git(&session.id, GitAction::Refresh);
+        self.load_slash(&session).await;
         Ok(())
     }
 
     async fn resume(&mut self, id: &str) -> Result<(), String> {
         let index = self.index(id)?;
         let mut session = self.book.sessions[index].clone();
-        let project = instructions::load(session.folder.clone()).await?;
+        let project = instructions::load(session.folder.clone(), self.globals()).await?;
         if project.folder != session.folder {
             return Err(
                 "The project folder now points somewhere else. Open that folder as a new session."
@@ -867,6 +1131,8 @@ impl Actor {
         })
         .await;
         self.start_git(id, GitAction::Refresh);
+        let session = self.book.sessions[0].clone();
+        self.load_slash(&session).await;
         Ok(())
     }
 }

@@ -1,0 +1,408 @@
+//! The parts of `opencode.json` / `opencode.jsonc` a Code session honours, read into
+//! Sovra's own types. Pure: the runtime finds and reads the files and fills in
+//! `{env:NAME}` / `{file:path}` values; everything else is decided here.
+
+use serde::Deserialize;
+use serde_json::Value;
+
+use super::{PathPattern, PermissionRule, RuleEffect, RuleTarget};
+use crate::terminal::AllowRule;
+
+/// A project config is settings, not data.
+pub const MAX_CONFIG_BYTES: usize = 256 * 1024;
+/// Rules per file; more is a mistake, not a policy.
+pub const MAX_RULES: usize = 500;
+
+/// What a session takes from a config file. Unknown keys are ignored.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectConfig {
+    /// Ordered as written: the last matching rule wins.
+    pub permissions: Vec<PermissionRule>,
+    /// Extra instruction files or globs, relative to the config file's folder.
+    pub instructions: Vec<String>,
+    /// `provider/model#variant`.
+    pub model: Option<String>,
+    pub default_agent: Option<String>,
+    /// `None` keeps the default (snapshots on).
+    pub snapshots: Option<bool>,
+    /// `true`, or a list of formatter names the file disables.
+    pub formatter: Option<bool>,
+    /// Where new worktrees go, relative to the project root.
+    pub worktree_directory: Option<String>,
+    /// Rules that named actions Sovra doesn't know, kept so the person can see them.
+    pub unsupported: Vec<String>,
+}
+
+/// `{env:NAME}` and `{file:path}` placeholders the runtime must fill before parsing.
+pub fn placeholders(text: &str) -> Vec<Placeholder> {
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("{env:").or_else(|| rest.find("{file:")) {
+        let after = &rest[start..];
+        let Some(end) = after.find('}') else { break };
+        let inner = &after[1..end];
+        if let Some(name) = inner.strip_prefix("env:") {
+            found.push(Placeholder::Env(name.to_owned()));
+        } else if let Some(path) = inner.strip_prefix("file:") {
+            found.push(Placeholder::File(path.to_owned()));
+        }
+        rest = &after[end + 1..];
+    }
+    found
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Placeholder {
+    Env(String),
+    File(String),
+}
+
+/// Replaces one placeholder everywhere; a missing value becomes an empty string, as
+/// `OpenCode` does.
+pub fn fill(text: &str, placeholder: &Placeholder, value: Option<&str>) -> String {
+    let token = match placeholder {
+        Placeholder::Env(name) => format!("{{env:{name}}}"),
+        Placeholder::File(path) => format!("{{file:{path}}}"),
+    };
+    text.replace(&token, value.unwrap_or(""))
+}
+
+#[derive(Deserialize)]
+struct Raw {
+    #[serde(default)]
+    permissions: Vec<RawRule>,
+    #[serde(default)]
+    instructions: Vec<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    default_agent: Option<String>,
+    #[serde(default)]
+    snapshots: Option<bool>,
+    #[serde(default)]
+    formatter: Option<Value>,
+    #[serde(default)]
+    worktree: Option<RawWorktree>,
+}
+
+#[derive(Deserialize)]
+struct RawRule {
+    action: String,
+    #[serde(default = "star")]
+    resource: String,
+    effect: String,
+}
+
+fn star() -> String {
+    "*".to_owned()
+}
+
+#[derive(Deserialize)]
+struct RawWorktree {
+    #[serde(default)]
+    directory: Option<String>,
+}
+
+/// Parses a config file after its placeholders are filled. JSONC comments and
+/// trailing commas are accepted.
+pub fn parse_config(text: &str) -> Result<ProjectConfig, String> {
+    if text.len() > MAX_CONFIG_BYTES {
+        return Err("opencode.json is larger than 256 KiB.".into());
+    }
+    let json = strip_jsonc(text);
+    let raw: Raw = serde_json::from_str(&json)
+        .map_err(|error| format!("opencode.json could not be read: {error}."))?;
+    if raw.permissions.len() > MAX_RULES {
+        return Err(format!(
+            "opencode.json has more than {MAX_RULES} permission rules."
+        ));
+    }
+    let mut config = ProjectConfig {
+        instructions: raw.instructions,
+        model: raw.model.filter(|m| !m.trim().is_empty()),
+        default_agent: raw.default_agent.filter(|a| !a.trim().is_empty()),
+        snapshots: raw.snapshots,
+        formatter: raw.formatter.map(|value| match value {
+            Value::Bool(enabled) => enabled,
+            _ => true,
+        }),
+        worktree_directory: raw.worktree.and_then(|w| w.directory),
+        ..ProjectConfig::default()
+    };
+    for rule in raw.permissions {
+        let effect = match rule.effect.as_str() {
+            "allow" => RuleEffect::Allow,
+            "ask" => RuleEffect::Ask,
+            "deny" => RuleEffect::Deny,
+            other => return Err(format!("Unknown permission effect {other:?}.")),
+        };
+        match target(&rule.action, &rule.resource) {
+            Some(target) => config.permissions.push(PermissionRule { effect, target }),
+            None => config
+                .unsupported
+                .push(format!("{} {} {}", rule.effect, rule.action, rule.resource)),
+        }
+    }
+    Ok(config)
+}
+
+/// `OpenCode`'s `(action, resource)` pair as a Sovra rule target.
+fn target(action: &str, resource: &str) -> Option<RuleTarget> {
+    let resource = resource.trim();
+    match action {
+        "read" | "edit" => {
+            if is_outside(resource) {
+                return Some(RuleTarget::Outside {
+                    folder: folder_of(resource),
+                });
+            }
+            // OpenCode's `*` crosses folders; Sovra's `**` says so explicitly.
+            let pattern = if resource == "*" {
+                "**".to_owned()
+            } else {
+                resource.to_owned()
+            };
+            let pattern = PathPattern::new(&pattern)?;
+            Some(match action {
+                "read" => RuleTarget::Read(pattern),
+                _ => RuleTarget::Edit(pattern),
+            })
+        }
+        "external_directory" => Some(RuleTarget::Outside {
+            folder: folder_of(resource),
+        }),
+        "shell" => {
+            if resource == "*" {
+                // "Every command": Sovra's modes already express that; a blanket
+                // command rule would hide what the mode is for.
+                return None;
+            }
+            let words: Vec<String> = resource
+                .trim_end_matches('*')
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect();
+            AllowRule::new(words).map(RuleTarget::Command)
+        }
+        "webfetch" | "websearch" | "skill" | "subagent" | "question" | "glob" | "grep"
+        | "generate_image" => Some(RuleTarget::Tool {
+            action: action.to_owned(),
+            pattern: resource.to_owned(),
+        }),
+        other if other.contains('_') => Some(RuleTarget::Tool {
+            action: other.to_owned(),
+            pattern: resource.to_owned(),
+        }),
+        _ => None,
+    }
+}
+
+fn is_outside(resource: &str) -> bool {
+    resource.starts_with('/')
+        || resource.starts_with('~')
+        || resource.starts_with("$HOME")
+        || resource.as_bytes().get(1).is_some_and(|byte| *byte == b':')
+}
+
+/// `/Users/me/docs/*` and `/Users/me/docs` both mean that folder.
+fn folder_of(resource: &str) -> String {
+    let folder = resource.trim_end_matches('*').trim_end_matches(['/', '\\']);
+    if folder.is_empty() {
+        "/".to_owned()
+    } else {
+        folder.to_owned()
+    }
+}
+
+/// Drops `//` and `/* */` comments outside strings, then trailing commas, which
+/// JSONC allows and `serde_json` does not.
+fn strip_jsonc(text: &str) -> String {
+    strip_trailing_commas(&strip_comments(text))
+}
+
+/// Copies `text` while `step` decides what happens outside strings; strings are
+/// copied as they are.
+fn outside_strings(
+    text: &str,
+    mut step: impl FnMut(&[char], usize, &mut String) -> usize,
+) -> String {
+    let mut out = String::with_capacity(text.len());
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    let mut in_string = false;
+    while i < chars.len() {
+        let ch = chars[i];
+        if in_string {
+            out.push(ch);
+            if ch == '\\' && i + 1 < chars.len() {
+                out.push(chars[i + 1]);
+                i += 2;
+                continue;
+            }
+            if ch == '"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '"' {
+            in_string = true;
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        i = step(&chars, i, &mut out);
+    }
+    out
+}
+
+fn strip_comments(text: &str) -> String {
+    outside_strings(text, |chars, i, out| match chars[i] {
+        '/' if chars.get(i + 1) == Some(&'/') => {
+            let mut j = i;
+            while j < chars.len() && chars[j] != '\n' {
+                j += 1;
+            }
+            j
+        }
+        '/' if chars.get(i + 1) == Some(&'*') => {
+            let mut j = i + 2;
+            while j + 1 < chars.len() && !(chars[j] == '*' && chars[j + 1] == '/') {
+                j += 1;
+            }
+            j + 2
+        }
+        other => {
+            out.push(other);
+            i + 1
+        }
+    })
+}
+
+fn strip_trailing_commas(text: &str) -> String {
+    outside_strings(text, |chars, i, out| {
+        if chars[i] == ',' {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].is_whitespace() {
+                j += 1;
+            }
+            if matches!(chars.get(j), Some(']' | '}')) {
+                return i + 1;
+            }
+        }
+        out.push(chars[i]);
+        i + 1
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rules_map_to_sovra_targets_in_order() {
+        let text = r#"{
+          // project rules
+          "permissions": [
+            {"action": "*", "resource": "*", "effect": "allow"},
+            {"action": "read", "resource": "*.env", "effect": "ask"},
+            {"action": "edit", "resource": "src/**", "effect": "allow"},
+            {"action": "shell", "resource": "git push *", "effect": "deny"},
+            {"action": "shell", "resource": "*", "effect": "allow"},
+            {"action": "webfetch", "resource": "https://docs.rs/*", "effect": "allow"},
+            {"action": "external_directory", "resource": "/Users/me/docs/*", "effect": "allow"},
+            {"action": "read", "resource": "~/notes", "effect": "deny"},
+            {"action": "figma_get_file", "effect": "ask"},
+          ],
+          "instructions": ["docs/*.md"],
+          "model": "anthropic/claude-sonnet#high",
+          "snapshots": false,
+          "formatter": true,
+          "worktree": {"directory": ".worktrees"}, /* trailing */
+        }"#;
+        let config = parse_config(text).unwrap();
+        let targets: Vec<(RuleEffect, &RuleTarget)> = config
+            .permissions
+            .iter()
+            .map(|r| (r.effect, &r.target))
+            .collect();
+        assert_eq!(targets.len(), 7);
+        assert!(matches!(targets[0], (RuleEffect::Ask, RuleTarget::Read(_))));
+        assert!(matches!(
+            targets[1],
+            (RuleEffect::Allow, RuleTarget::Edit(_))
+        ));
+        assert_eq!(
+            *targets[2].1,
+            RuleTarget::Command(AllowRule::new(vec!["git".into(), "push".into()]).unwrap())
+        );
+        assert_eq!(
+            *targets[3].1,
+            RuleTarget::Tool {
+                action: "webfetch".into(),
+                pattern: "https://docs.rs/*".into()
+            }
+        );
+        assert_eq!(
+            *targets[4].1,
+            RuleTarget::Outside {
+                folder: "/Users/me/docs".into()
+            }
+        );
+        assert_eq!(
+            *targets[5].1,
+            RuleTarget::Outside {
+                folder: "~/notes".into()
+            }
+        );
+        assert_eq!(
+            *targets[6].1,
+            RuleTarget::Tool {
+                action: "figma_get_file".into(),
+                pattern: "*".into()
+            }
+        );
+        assert_eq!(config.unsupported, ["allow * *", "allow shell *"]);
+        assert_eq!(config.instructions, ["docs/*.md"]);
+        assert_eq!(
+            config.model.as_deref(),
+            Some("anthropic/claude-sonnet#high")
+        );
+        assert_eq!(config.snapshots, Some(false));
+        assert_eq!(config.formatter, Some(true));
+        assert_eq!(config.worktree_directory.as_deref(), Some(".worktrees"));
+    }
+
+    #[test]
+    fn bad_effects_and_big_files_are_refused() {
+        assert!(parse_config(r#"{"permissions":[{"action":"read","effect":"maybe"}]}"#).is_err());
+        assert!(parse_config(&"x".repeat(MAX_CONFIG_BYTES + 1)).is_err());
+        assert!(parse_config("not json").is_err());
+        assert_eq!(parse_config("{}").unwrap(), ProjectConfig::default());
+    }
+
+    #[test]
+    fn placeholders_are_found_and_filled_with_empty_when_missing() {
+        let text = r#"{"mcp": {"servers": {"x": {"headers": {"k": "{env:KEY}"}, "url": "{file:~/url.txt}"}}}}"#;
+        assert_eq!(
+            placeholders(text),
+            [
+                Placeholder::Env("KEY".into()),
+                Placeholder::File("~/url.txt".into())
+            ]
+        );
+        let filled = fill(text, &Placeholder::Env("KEY".into()), Some("secret"));
+        assert!(filled.contains("\"k\": \"secret\""));
+        let emptied = fill(&filled, &Placeholder::File("~/url.txt".into()), None);
+        assert!(emptied.contains("\"url\": \"\""));
+    }
+
+    #[test]
+    fn jsonc_comments_inside_strings_survive() {
+        let config = parse_config(r#"{"model": "a // not a comment /* nor this */", }"#).unwrap();
+        assert_eq!(
+            config.model.as_deref(),
+            Some("a // not a comment /* nor this */")
+        );
+    }
+}

@@ -67,6 +67,7 @@ fn step_icon(step: TourStep) -> IconName {
         TourStep::Knowledge | TourStep::Training => IconName::BookOpen,
         TourStep::Connections => IconName::Plug,
         TourStep::Team => IconName::Users,
+        TourStep::Code => IconName::SquareTerminal,
         TourStep::Schedules => IconName::Calendar,
         TourStep::SavedWork => IconName::Archive,
         TourStep::Groups => IconName::House,

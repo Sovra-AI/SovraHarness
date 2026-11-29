@@ -4,10 +4,13 @@
 //! copy may use developer terms (diff, commit, worktree, sandbox).
 
 mod checkpoints;
+mod commands;
+mod config;
 mod devices;
 mod diff;
 mod git;
 mod glob;
+mod headless;
 mod mode;
 mod models;
 mod path;
@@ -16,21 +19,33 @@ mod tools;
 mod turns;
 
 pub use checkpoints::{Before, Checkpoint, CheckpointLog};
+pub use commands::{
+    MAX_COMMAND_FILE_BYTES, MAX_COMMAND_NAME_CHARS, MAX_SHELL_BLOCKS, SlashCommand,
+    SlashCommandSource, command_name, expand, parse_command, shell_blocks,
+};
+pub use config::{
+    MAX_CONFIG_BYTES, MAX_RULES, Placeholder, ProjectConfig, fill, parse_config, placeholders,
+};
 pub use devices::{
     DEVICE_MODELS, DeviceKind, DeviceModel, DeviceTarget, MAX_ADDRESS_CHARS, device_model,
 };
 pub use diff::{DiffLine, DiffLineKind, FileChange, MAX_DIFF_LINES};
 pub use git::{
     FileState, GitFile, GitStatus, GitWorktree, MAX_BRANCH_CHARS, MAX_COMMIT_MESSAGE_BYTES,
-    MAX_STATUS_FILES, WORKTREES_DIR, valid_branch_name, valid_commit_message, worktree_folder,
+    MAX_STATUS_FILES, WORKTREES_DIR, sovra_worktree, valid_branch_name, valid_commit_message,
+    worktree_folder,
 };
 pub use glob::PathPattern;
+pub use headless::{
+    HEADLESS_FLAG, HEADLESS_USAGE, HeadlessRequest, HeadlessStep, event_session, headless_line,
+    headless_step,
+};
 pub use mode::PermissionMode;
 pub use models::{CodeModelChoice, code_model_choices, valid_model_key};
 pub use path::{ProjectPath, resolve};
 pub use permissions::{
-    AskReason, CheckContext, Decision, DenyReason, PermissionRule, RuleEffect, RuleTarget,
-    ToolAction, decide,
+    AskReason, CheckContext, Decision, DenyReason, PermissionRule, PermissionSet, RuleEffect,
+    RuleTarget, ToolAction, decide, proposal,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -52,9 +67,9 @@ pub struct ProjectInstruction {
 
 pub use tools::{
     CodeToolOutcome, CodeToolRequest, DEFAULT_READ_LINES, EditError, FolderEntry, Found, GrepMatch,
-    MAX_LINE_CHARS, MAX_RESULTS, MAX_TEXT_BYTES, MAX_TODOS, ProjectAccess, ProjectFileError,
-    ProjectFiles, TodoItem, TodoStatus, apply_edit, glob_patterns, number_lines, readable,
-    validate_todos,
+    MAX_LINE_CHARS, MAX_PAGE_BYTES, MAX_RESULTS, MAX_TEXT_BYTES, MAX_TODOS, ProjectAccess,
+    ProjectFileError, ProjectFiles, TodoItem, TodoStatus, apply_edit, glob_patterns, number_lines,
+    readable, validate_todos,
 };
 
 /// One Code session as the session sidebar lists it.
@@ -178,6 +193,28 @@ pub enum CodeCommand {
         session_id: String,
         branch: String,
     },
+    /// Removes the session's Sovra-made worktree folder, keeping its branch, and
+    /// archives the session. git refuses while the worktree has uncommitted changes.
+    RemoveWorktree {
+        session_id: String,
+    },
+    /// Runs a slash command from the session's command files: fills its template with
+    /// `arguments`, runs its shell blocks, and sends the result as the next request.
+    RunSlash {
+        session_id: String,
+        name: String,
+        arguments: String,
+    },
+    /// Puts the project folder back as it was just before request `turn` (1-based)
+    /// started, from the snapshot taken then. Answers with [`CodeEvent::Undone`].
+    RevertTo {
+        session_id: String,
+        turn: u32,
+    },
+    /// Forgets every "Always allow this" saved for the session's project.
+    ForgetApprovals {
+        session_id: String,
+    },
 }
 
 /// Runtime notifications for the Code tab. Mutations acknowledge durable saves.
@@ -265,6 +302,20 @@ pub enum CodeEvent {
         session_id: String,
         message: String,
     },
+    /// "Always allow this" saved a rule for the session's project.
+    ApprovalSaved {
+        session_id: String,
+        rule: PermissionRule,
+    },
+    /// The project's saved approvals were forgotten.
+    ApprovalsCleared {
+        session_id: String,
+    },
+    /// The slash commands defined by files for this session's project.
+    SlashCommandsLoaded {
+        session_id: String,
+        commands: Vec<SlashCommand>,
+    },
     Error(String),
 }
 
@@ -293,6 +344,10 @@ pub struct CodeState {
     pub draft_errors: BTreeMap<String, String>,
     pub transcripts: BTreeMap<String, CodeTranscript>,
     pub git: BTreeMap<String, SessionGit>,
+    /// Rules saved with "Always allow this" during this run, per session.
+    pub approvals: BTreeMap<String, Vec<PermissionRule>>,
+    /// Slash commands from files, per session.
+    pub slash_commands: BTreeMap<String, Vec<SlashCommand>>,
 }
 
 impl CodeState {
@@ -386,6 +441,7 @@ impl CodeState {
                 }
                 self.instructions.remove(session_id);
                 self.git.remove(session_id);
+                self.slash_commands.remove(session_id);
                 if self.active.as_deref() == Some(session_id.as_str()) {
                     self.active = self.first_open();
                 }
@@ -430,6 +486,22 @@ impl CodeState {
                 session_id,
                 message,
             } => self.git.entry(session_id.clone()).or_default().error = Some(message.clone()),
+            CodeEvent::ApprovalSaved { session_id, rule } => {
+                let saved = self.approvals.entry(session_id.clone()).or_default();
+                if !saved.contains(rule) {
+                    saved.push(rule.clone());
+                }
+            }
+            CodeEvent::ApprovalsCleared { session_id } => {
+                self.approvals.remove(session_id);
+            }
+            CodeEvent::SlashCommandsLoaded {
+                session_id,
+                commands,
+            } => {
+                self.slash_commands
+                    .insert(session_id.clone(), commands.clone());
+            }
             CodeEvent::Error(message) => self.error = Some(message.clone()),
         }
     }
