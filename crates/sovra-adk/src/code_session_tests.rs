@@ -96,6 +96,7 @@ fn turn(prompt: &str, mode: PermissionMode) -> CodeTurn {
         }],
         search: None,
         device: None,
+        skills: None,
     }
 }
 
@@ -298,5 +299,53 @@ fn the_target_device_reaches_every_turn() {
     assert!(
         instruction("/work/app", &with_board)
             .contains("Target device: This project runs on a BeagleBone Black.")
+    );
+}
+
+#[test]
+fn fetch_and_skill_arguments_parse_like_opencode() {
+    let fetch = parse(
+        Kind::Fetch,
+        &json!({ "url": "https://docs.rs/serde#derive", "format": "text", "timeout": 999 }),
+    )
+    .expect("fetch");
+    let CodeToolRequest::WebFetch(request) = fetch else {
+        panic!("{fetch:?}");
+    };
+    assert_eq!(request.url, "https://docs.rs/serde");
+    assert_eq!(
+        request.format,
+        sovra_core::code::webfetch::FetchFormat::Text
+    );
+    assert_eq!(
+        request.timeout_secs,
+        sovra_core::code::webfetch::MAX_FETCH_TIMEOUT_SECS
+    );
+    assert!(parse(Kind::Fetch, &json!({ "url": "file:///etc/passwd" })).is_err());
+    assert!(
+        parse(
+            Kind::Fetch,
+            &json!({ "url": "https://a.b", "format": "pdf" })
+        )
+        .is_err()
+    );
+    assert_eq!(
+        parse(Kind::Skill, &json!({ "id": " release " })),
+        Ok(CodeToolRequest::Skill {
+            id: "release".to_owned()
+        })
+    );
+    assert!(parse(Kind::Skill, &json!({})).is_err());
+}
+
+#[test]
+fn listed_skills_reach_the_instruction() {
+    let with_skills = CodeTurn {
+        skills: Some("Skills provide specialized instructions\n<available_skills>…".to_owned()),
+        ..turn("x", PermissionMode::Manual)
+    };
+    assert!(instruction("/work/app", &with_skills).contains("<available_skills>"));
+    assert!(
+        !instruction("/work/app", &turn("x", PermissionMode::Manual)).contains("available_skills")
     );
 }

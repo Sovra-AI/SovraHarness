@@ -10,6 +10,9 @@ use std::time::Duration;
 
 use async_channel::Sender;
 use sovra_core::Event;
+use sovra_core::code::agent_files::{self, AgentOverride};
+use sovra_core::code::skills::{self, CodeSkill, SkillFiles};
+use sovra_core::code::webfetch::WebFetchRequest;
 use sovra_core::code::{
     AskReason, CallKind, CallState, CheckContext, CheckpointLog, CodeAgent, CodeAnswer, CodeCall,
     CodeEvent, CodeToolOutcome, CodeToolRequest, DEFAULT_READ_LINES, Decision, DenyReason,
@@ -53,6 +56,8 @@ pub(super) struct Shared {
     /// The project's configured rules and `default_agent`, kept so the preset can be
     /// rebuilt when the mode changes (Plan runs as `OpenCode`'s plan agent).
     configured: Mutex<(Vec<PermissionRule>, Option<String>)>,
+    /// What the project's agent files say about each agent id, re-read every turn.
+    agent_files: Mutex<Vec<AgentOverride>>,
     /// Approval cards waiting for an answer, by call id, with the rule "Always allow
     /// this" would save.
     pub(super) waiting: Mutex<HashMap<String, Waiting>>,
@@ -74,6 +79,7 @@ impl Shared {
                 approvals: Vec::new(),
             }),
             configured: Mutex::new((Vec::new(), None)),
+            agent_files: Mutex::new(Vec::new()),
             waiting: Mutex::new(HashMap::new()),
             checkpoints: Mutex::new(CheckpointLog::default()),
             turn: Mutex::new(0),
@@ -117,7 +123,31 @@ impl Shared {
     fn rebuild_rules(&self) {
         let agent = self.agent();
         let configured = lock(&self.configured);
-        lock(&self.rules).rules = session_rules(agent, &configured.0);
+        let mut rules = session_rules(agent, &configured.0);
+        // An agent file's rules come after the project's, as `OpenCode` orders them.
+        if let Some(file) = lock(&self.agent_files)
+            .iter()
+            .find(|file| file.id == agent.id())
+        {
+            rules.extend(agent_files::file_rules(file));
+        }
+        lock(&self.rules).rules = rules;
+    }
+
+    /// Takes the layered agent files and re-applies the session's rules.
+    pub(super) fn set_agent_files(&self, files: Vec<AgentOverride>) {
+        *lock(&self.agent_files) = files;
+        self.rebuild_rules();
+    }
+
+    /// The system prompt an agent file gives the session's agent, with its id.
+    pub(super) fn agent_prompt(&self) -> Option<(&'static str, String)> {
+        let agent = self.agent();
+        lock(&self.agent_files)
+            .iter()
+            .find(|file| file.id == agent.id())
+            .and_then(|file| file.system.clone())
+            .map(|system| (agent.id(), system))
     }
 
     /// Delivers `answer` to its card. Returns `None` when no card waits under that id.
@@ -178,6 +208,11 @@ pub(super) struct Access {
     pub(super) commands: Option<CommandHost>,
     pub(super) events: Sender<Event>,
     pub(super) serial: Arc<AtomicU64>,
+    /// The skills found for the current turn (see `skills::discover`).
+    pub(super) skills: Mutex<Vec<CodeSkill>>,
+    pub(super) skill_files: Option<Arc<dyn SkillFiles>>,
+    /// How `webfetch` reaches the web; `None` where no HTTP client could be built.
+    pub(super) web: Option<Arc<dyn sovra_adk::WebFetchTransport>>,
 }
 
 impl std::fmt::Debug for Access {
@@ -212,7 +247,9 @@ fn kind(request: &CodeToolRequest) -> CallKind {
         CodeToolRequest::Read { .. }
         | CodeToolRequest::List { .. }
         | CodeToolRequest::Glob { .. }
-        | CodeToolRequest::Grep { .. } => CallKind::Look,
+        | CodeToolRequest::Grep { .. }
+        | CodeToolRequest::WebFetch(_)
+        | CodeToolRequest::Skill { .. } => CallKind::Look,
         CodeToolRequest::Edit { .. } | CodeToolRequest::Write { .. } => CallKind::Change,
         CodeToolRequest::Command { .. } => CallKind::Command,
         CodeToolRequest::Todo { .. } => CallKind::Todos,
@@ -310,6 +347,30 @@ async fn read_missing(
 }
 
 impl Access {
+    /// Keeps this turn's skills and returns the guidance listing those the model may
+    /// load (`None` when there are none, so the prompt doesn't mention skills).
+    pub(super) fn set_skills(&self, found: Vec<CodeSkill>) -> Option<String> {
+        let rules = lock(&self.shared.rules).clone();
+        let context = self.context();
+        let denied = |id: &str| {
+            let action = ToolAction::Tool {
+                action: "skill".to_owned(),
+                resource: id.to_owned(),
+                read_only: true,
+            };
+            matches!(
+                sovra_core::code::decide(&rules, &action, context),
+                Decision::Deny(_)
+            )
+        };
+        let guidance = {
+            let listed = skills::listed(&found, denied);
+            (!listed.is_empty()).then(|| skills::guidance(&listed))
+        };
+        *lock(&self.skills) = found;
+        guidance
+    }
+
     fn emit(&self, event: CodeEvent) {
         // Unbounded: never blocks, safe from drop paths.
         let _ = self.events.try_send(Event::Code(event));
@@ -472,7 +533,54 @@ impl Access {
                 ..
             } => self.command(&command, timeout_secs, call).await,
             CodeToolRequest::Todo { .. } => Ok(String::new()),
+            CodeToolRequest::WebFetch(fetch) => self.fetch(&fetch).await,
+            CodeToolRequest::Skill { id } => self.skill(&id).await,
         }
+    }
+
+    /// Fetches a page. Each redirect target is checked against the rules first; a
+    /// rule that asks doesn't stop a redirect, only one that denies, as `OpenCode`.
+    async fn fetch(&self, fetch: &WebFetchRequest) -> Result<String, String> {
+        let web = self
+            .web
+            .clone()
+            .ok_or("Web pages can't be fetched on this computer.")?;
+        let rules = lock(&self.shared.rules).clone();
+        let context = self.context();
+        let allowed = move |next: &str| {
+            let action = ToolAction::Tool {
+                action: "webfetch".to_owned(),
+                resource: next.to_owned(),
+                read_only: true,
+            };
+            match sovra_core::code::decide(&rules, &action, context) {
+                Decision::Deny(_) => Err(format!("A rule blocks fetching {next}.")),
+                Decision::Allow | Decision::Ask(_) => Ok(()),
+            }
+        };
+        let page = sovra_adk::web_fetch(&*web, fetch, &allowed)
+            .await
+            .map_err(|error| format!("Unable to fetch {}: {error}", fetch.url))?;
+        Ok(page.output)
+    }
+
+    /// A skill's instructions, its folder and a sample of its files.
+    async fn skill(&self, id: &str) -> Result<String, String> {
+        let skill = lock(&self.skills)
+            .iter()
+            .find(|skill| skill.id == id)
+            .cloned()
+            .ok_or_else(|| format!("Unable to load skill {id}: no skill has that id."))?;
+        let files = match self.skill_files.clone() {
+            Some(finder) => {
+                let looked_up = skill.clone();
+                tokio::task::spawn_blocking(move || finder.sample_files(&looked_up))
+                    .await
+                    .unwrap_or_default()
+            }
+            None => Vec::new(),
+        };
+        Ok(skills::model_output(&skill, &files))
     }
 
     async fn command(

@@ -1,0 +1,245 @@
+//! Skill files for the Code helper, as `OpenCode` finds and shows them: `SKILL.md`
+//! folders under `.opencode/skill(s)`, `.claude/skills` and `.agents/skills` (in the
+//! project and the home folder), listed to the model by id, name and description,
+//! with the body loaded on demand through the `skill` tool. The adapter
+//! (`sovra-skills`) scans and parses; this file holds the rules.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use serde_json::Value;
+
+/// How deep a skills folder is searched for `SKILL.md`, as `OpenCode`.
+pub const MAX_SKILL_DEPTH: usize = 6;
+/// Largest skill file read. `OpenCode` has no limit; this keeps one file from
+/// filling the context.
+pub const MAX_CODE_SKILL_BYTES: usize = 256 * 1024;
+/// Most skills kept from all roots together.
+pub const MAX_CODE_SKILLS: usize = 500;
+/// Files besides `SKILL.md` named in a loaded skill, as `OpenCode`'s sample.
+pub const MAX_SKILL_FILES_SHOWN: usize = 10;
+
+/// One skill found on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeSkill {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    /// `Some(false)` keeps it out of the model's list; it still loads when the
+    /// developer names it.
+    pub autoinvoke: Option<bool>,
+    /// The skill file's absolute path.
+    pub path: String,
+    /// The body after the frontmatter.
+    pub content: String,
+}
+
+/// A skill's id: a top-level `name.md` in a skills folder is `name`; anything else
+/// is named after the folder holding it.
+pub fn skill_id(skills_folder: &str, file: &str) -> String {
+    let file = file.replace('\\', "/");
+    let folder = skills_folder.replace('\\', "/");
+    let (parent, base) = file.rsplit_once('/').unwrap_or(("", file.as_str()));
+    if parent.trim_end_matches('/') == folder.trim_end_matches('/') && base != "SKILL.md" {
+        return base.strip_suffix(".md").unwrap_or(base).to_owned();
+    }
+    parent.rsplit('/').next().unwrap_or(parent).to_owned()
+}
+
+/// `OpenCode`'s lenient yes/no reading of frontmatter values.
+pub fn flag(value: &Value) -> Option<bool> {
+    match value {
+        Value::Bool(flag) => Some(*flag),
+        Value::Number(number) => match number.as_i64() {
+            Some(1) => Some(true),
+            Some(0) => Some(false),
+            _ => None,
+        },
+        Value::String(text) => match text.trim().to_ascii_lowercase().as_str() {
+            "true" | "yes" | "on" | "1" => Some(true),
+            "false" | "no" | "off" | "0" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `metadata["opencode/autoinvoke"]` wins; otherwise `disable-model-invocation:
+/// true` turns the listing off.
+pub fn autoinvoke(
+    metadata: Option<&Value>,
+    disable_model_invocation: Option<&Value>,
+) -> Option<bool> {
+    let explicit = metadata
+        .and_then(|metadata| metadata.get("opencode/autoinvoke"))
+        .and_then(flag);
+    explicit.or_else(|| {
+        disable_model_invocation
+            .and_then(flag)
+            .and_then(|disabled| disabled.then_some(false))
+    })
+}
+
+/// The folders searched for skills, in load order (a later skill replaces an
+/// earlier one with the same id).
+///
+/// `home` is the home folder, `config` the global `OpenCode` config folder
+/// (`~/.config/opencode`), and `project_dirs` the folders from the git root down to
+/// the session folder, outermost first.
+pub fn skill_roots(
+    home: Option<&str>,
+    config: Option<&str>,
+    project_dirs: &[String],
+) -> Vec<String> {
+    let mut roots = Vec::new();
+    let mut push = |root: String| {
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    };
+    // Claude Code and Agent Skills folders first, global before project.
+    for name in [".claude", ".agents"] {
+        if let Some(home) = home {
+            push(format!("{}/{name}/skills", trim(home)));
+        }
+        for dir in project_dirs {
+            push(format!("{}/{name}/skills", trim(dir)));
+        }
+    }
+    // OpenCode's own folders are the most specific, so they load last and win.
+    let opencode = config
+        .map(|config| trim(config).to_owned())
+        .into_iter()
+        .chain(
+            project_dirs
+                .iter()
+                .map(|dir| format!("{}/.opencode", trim(dir))),
+        );
+    for folder in opencode {
+        push(format!("{folder}/skill"));
+        push(format!("{folder}/skills"));
+    }
+    roots
+}
+
+fn trim(path: &str) -> &str {
+    if path == "/" {
+        path
+    } else {
+        path.trim_end_matches('/')
+    }
+}
+
+/// Keeps the last skill for each id, at most [`MAX_CODE_SKILLS`], sorted by id.
+pub fn merge(found: impl IntoIterator<Item = CodeSkill>) -> Vec<CodeSkill> {
+    let mut by_id = BTreeMap::new();
+    for skill in found {
+        if by_id.len() == MAX_CODE_SKILLS && !by_id.contains_key(&skill.id) {
+            continue;
+        }
+        by_id.insert(skill.id.clone(), skill);
+    }
+    by_id.into_values().collect()
+}
+
+/// The skills the model is told about: described, not opted out, and not denied.
+pub fn listed(skills: &[CodeSkill], denied: impl Fn(&str) -> bool) -> Vec<&CodeSkill> {
+    skills
+        .iter()
+        .filter(|skill| skill.description.is_some() && skill.autoinvoke != Some(false))
+        .filter(|skill| !denied(&skill.id))
+        .collect()
+}
+
+/// The system-prompt section listing skills, worded as `OpenCode`'s.
+pub fn guidance(skills: &[&CodeSkill]) -> String {
+    let mut lines = vec![
+        "Skills provide specialized instructions and workflows for specific tasks.".to_owned(),
+        "Use the skill tool to load a skill when a task matches its description.".to_owned(),
+        "The user may also invoke a skill directly. When that happens, its instructions appear \
+         in the conversation as a <skill_content> block, the same shape the skill tool returns. \
+         A skill that is already present this way does not need to be invoked again."
+            .to_owned(),
+    ];
+    if skills.is_empty() {
+        lines.push("No skills are currently available.".to_owned());
+    } else {
+        lines.push("<available_skills>".to_owned());
+        for skill in skills {
+            lines.extend([
+                "  <skill>".to_owned(),
+                format!("    <id>{}</id>", skill.id),
+                format!("    <name>{}</name>", skill.name),
+                format!(
+                    "    <description>{}</description>",
+                    skill.description.as_deref().unwrap_or_default()
+                ),
+                "  </skill>".to_owned(),
+            ]);
+        }
+        lines.push("</available_skills>".to_owned());
+    }
+    lines.join("\n")
+}
+
+/// What the `skill` tool returns: the body, its folder, and a sample of its files.
+pub fn model_output(skill: &CodeSkill, files: &[String]) -> String {
+    let directory = skill
+        .path
+        .replace('\\', "/")
+        .rsplit_once('/')
+        .map_or_else(String::new, |(folder, _)| folder.to_owned());
+    let mut lines = vec![
+        format!("<skill_content name=\"{}\">", skill.name),
+        format!("# Skill: {}", skill.name),
+        String::new(),
+        skill.content.trim().to_owned(),
+        String::new(),
+        format!("Base directory for this skill: {directory}"),
+        "Relative paths in this skill (e.g., scripts/, reference/) are relative to this base \
+         directory."
+            .to_owned(),
+        "Note: file list is sampled.".to_owned(),
+        String::new(),
+        "<skill_files>".to_owned(),
+    ];
+    lines.extend(
+        files
+            .iter()
+            .take(MAX_SKILL_FILES_SHOWN)
+            .map(|file| format!("<file>{file}</file>")),
+    );
+    lines.extend(["</skill_files>".to_owned(), "</skill_content>".to_owned()]);
+    lines.join("\n")
+}
+
+/// Skills the developer named with `@skill-id` in a prompt, in order, each once.
+pub fn mentioned<'a>(prompt: &str, skills: &'a [CodeSkill]) -> Vec<&'a CodeSkill> {
+    let mut found: Vec<&CodeSkill> = Vec::new();
+    for word in prompt.split_whitespace() {
+        let Some(id) = word.strip_prefix('@') else {
+            continue;
+        };
+        let id = id.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
+        if let Some(skill) = skills.iter().find(|skill| skill.id == id)
+            && !found.iter().any(|seen| seen.id == skill.id)
+        {
+            found.push(skill);
+        }
+    }
+    found
+}
+
+/// Finds and reads skill files. Implemented in `sovra-skills`; the runtime calls it
+/// on a blocking worker.
+pub trait SkillFiles: Send + Sync + fmt::Debug {
+    /// Every skill under `roots`, in root order; unreadable or malformed files are
+    /// skipped, as `OpenCode` does.
+    fn discover(&self, roots: &[String]) -> Vec<CodeSkill>;
+    /// Up to [`MAX_SKILL_FILES_SHOWN`] other files in the skill's folder, sorted.
+    fn sample_files(&self, skill: &CodeSkill) -> Vec<String>;
+}
+
+#[cfg(test)]
+#[path = "skills_tests.rs"]
+mod tests;

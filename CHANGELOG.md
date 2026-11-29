@@ -14,6 +14,44 @@ package version.
 
 ## [Unreleased]
 
+- **Code helper fetches pages and uses your skills.** The Code helper has OpenCode's
+  `webfetch` and `skill` tools. Fetches go through your rules (a denied redirect stops the
+  fetch); skills are found again before every request, the helper is told the ones your
+  rules allow, and `@skill-name` in a request attaches that skill. The Skills page entry
+  for the Code tab says so.
+
+- **Code tab agent files (in progress).** Rules for OpenCode agent files
+  (`agent(s)/**/*.md`, primary `mode(s)/*.md`) in `~/.config/opencode` and project
+  `.opencode` folders: the body is the system prompt; description, mode, model and
+  variant, steps, colour, hidden and disabled come from the frontmatter; older v1 files
+  (`tools`, `permission` maps, `maxSteps`, `prompt`) are migrated with rule order kept;
+  later files override earlier ones; `default_agent` falls back to build, then the first
+  agent that can be picked.
+  Agent files are found on disk with links followed and `node_modules` skipped, the
+  author's key order is kept (it decides which rule wins), and frontmatter with an
+  unquoted colon is retried quoted, as OpenCode does; unreadable files are reported.
+  A file for a built-in agent (`.opencode/agents/build.md`, `plan.md`) applies to the
+  session: its rules come after the project's, and its prompt joins the project
+  instructions. Files are read again before every request.
+
+- **Code tab skill files (in progress).** Rules for OpenCode-style skills: `SKILL.md`
+  folders (and top-level `*.md` files) under `.claude/skills`, `.agents/skills`,
+  `.opencode/skill(s)` in the home folder and the project, later folders winning by id;
+  `disable-model-invocation` and `opencode/autoinvoke` respected; the helper is shown each
+  described skill's id, name and description and loads the body on demand; `@skill-id`
+  in a request names a skill directly.
+  Skill folders are read in place, linked folders followed, dot folders and
+  `node_modules` skipped, files over 256 KB ignored, and frontmatter that isn't valid YAML
+  (an unquoted colon) still read line by line.
+
+- **Code tab web fetch (in progress).** Rules for the Code helper fetching a web page:
+  http(s) only, no user name or password in the address, the `#fragment` dropped,
+  redirects resolved and re-checked, "Always allow" saves the whole site, only text
+  replies read, 5 MiB and 30 s (up to 120 s) limits, as in OpenCode.
+  Pages come back as markdown (headings, links made absolute, code, lists, quotes,
+  tables), plain text or the HTML source. Like reading a web page in chat, addresses on
+  this computer or the local network are refused on every redirect.
+
 - **Pick your board, code it, press Deploy.** The Code start page lists Raspberry Pi,
   Pico, BeagleBone Black and other BeagleBoards, Jetson, Orange Pi/Radxa, ESP32/ESP8266,
   Arduino and any Linux computer. One click creates a project folder in

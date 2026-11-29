@@ -416,7 +416,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "code",
             "Work on a software project",
-            "Open a project folder and say what you want. The helper reads the code, makes the changes, runs the tests and shows every change. Save finished work with git, or open a separate copy of the project for a second task. It also works with a Raspberry Pi, BeagleBone and other small boards.",
+            "Open a project folder and say what you want. The helper reads the code, makes the changes, runs the tests and shows every change. It can look up a web page, such as a library's instructions, and follow the coding skills you keep in your project or home folder. Save finished work with git, or open a separate copy of the project for a second task. It also works with a Raspberry Pi, BeagleBone and other small boards.",
             SkillAction::Code,
             &[],
         ),
