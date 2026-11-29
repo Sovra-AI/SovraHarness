@@ -586,6 +586,14 @@ async fn serve(
             memory_control.clone(),
         )
     });
+    let mut mcp = mcp::McpRuntime::start(
+        mcp_repository,
+        mcp_catalogue,
+        mcp_sample_program,
+        terminal.environment(),
+        events.clone(),
+        &handle,
+    );
     let mut code = code::CodeRuntime::start(
         code,
         code::CodeServices {
@@ -595,15 +603,8 @@ async fn serve(
             web_search_enabled: models
                 .as_ref()
                 .map(|models| models.web_search_enabled.clone()),
+            remote: Some(mcp.remote_tools()),
         },
-        events.clone(),
-        &handle,
-    );
-    let mut mcp = mcp::McpRuntime::start(
-        mcp_repository,
-        mcp_catalogue,
-        mcp_sample_program,
-        terminal.environment(),
         events.clone(),
         &handle,
     );

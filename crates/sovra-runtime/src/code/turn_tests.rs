@@ -154,6 +154,7 @@ fn setup(mode: PermissionMode) -> (Arc<Access>, Arc<Memory>, async_channel::Rece
             sovra_core::code::FormatterConfig::default(),
         )),
         output: None,
+        remote: None,
     });
     (access, memory, received)
 }
@@ -524,6 +525,7 @@ fn with_tools(redirect: &str, skills: Vec<sovra_core::code::skills::CodeSkill>) 
             sovra_core::code::FormatterConfig::default(),
         )),
         output: None,
+        remote: None,
     });
     access.set_skills(skills);
     access
@@ -826,4 +828,78 @@ async fn dismissing_or_stopping_ends_the_question() {
     open_question(&events).await;
     access.shared.decline_all();
     assert_eq!(running.await.expect("tool call"), CodeToolOutcome::Declined);
+}
+
+#[derive(Debug)]
+struct FakeRemote;
+
+#[async_trait::async_trait]
+impl sovra_core::mcp::RemoteToolCaller for FakeRemote {
+    async fn call(
+        &self,
+        request: sovra_core::mcp::RemoteCall,
+    ) -> Result<sovra_core::mcp::RemoteOutput, String> {
+        Ok(sovra_core::mcp::RemoteOutput {
+            service_name: "Figma".into(),
+            text: format!(
+                "{}:{} for {} with {}",
+                request.service_id, request.tool, request.session_id, request.arguments
+            ),
+            widget: None,
+        })
+    }
+}
+
+#[tokio::test]
+async fn connected_service_calls_follow_the_rules_and_reach_the_service() {
+    let (base, _, events) = setup(PermissionMode::AcceptEdits);
+    let access = Arc::new(Access {
+        shared: Arc::clone(&base.shared),
+        files: Arc::clone(&base.files),
+        commands: None,
+        events: base.events.clone(),
+        serial: Arc::new(AtomicU64::new(1)),
+        skills: Mutex::new(Vec::new()),
+        skill_files: None,
+        web: None,
+        formatters: Arc::new(super::super::formatter::Formatters::new(
+            sovra_core::code::FormatterConfig::default(),
+        )),
+        output: None,
+        remote: Some(Arc::new(FakeRemote)),
+    });
+    let request = || CodeToolRequest::Connected {
+        service_id: "figma".into(),
+        service_name: "Figma".into(),
+        tool: "get_file".into(),
+        arguments: serde_json::json!({"id": 7}),
+    };
+    // Unannotated service tools count as changing: Accept edits asks first.
+    let running = {
+        let access = Arc::clone(&access);
+        tokio::runtime::Handle::current()
+            .spawn(async move { access.call("svc-1", request()).await })
+    };
+    let asking = next_call(&events).await;
+    assert_eq!(asking.state, CallState::Asking);
+    assert_eq!(asking.kind, sovra_core::code::CallKind::Service);
+    assert_eq!(asking.summary, "Use Figma: get_file");
+    assert!(
+        access
+            .shared
+            .answer(&asking.call_id, CodeAnswer::Allow)
+            .is_some()
+    );
+    let outcome = running.await.expect("call");
+    assert_eq!(
+        outcome,
+        CodeToolOutcome::Done("figma:get_file for s1 with {\"id\":7}".into())
+    );
+    // A saved rule for that tool settles the ask next time.
+    access.shared.approve(RuleTarget::Connected {
+        service_id: "figma".into(),
+        tool: Some("get_file".into()),
+    });
+    let outcome = access.call("svc-2", request()).await;
+    assert!(matches!(outcome, CodeToolOutcome::Done(_)), "{outcome:?}");
 }

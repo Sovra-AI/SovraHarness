@@ -91,6 +91,9 @@ pub struct CodeTurn {
     pub device: Option<String>,
     /// The skills the helper may load (`sovra_core::code::skills::guidance`).
     pub skills: Option<String>,
+    /// Tools of connected services offered to this turn, each gated by the session's
+    /// rules when called.
+    pub remote_tools: Vec<sovra_core::mcp::ToolOffer>,
 }
 
 /// Streamed model output for the transcript.
@@ -180,6 +183,9 @@ impl CodeHelper {
         // An edit or command can wait on the developer's approval card.
         .tool_timeout(crate::terminal::TERMINAL_TOOL_TIMEOUT);
         for tool in tools(&self.access) {
+            builder = builder.tool(tool);
+        }
+        for tool in connected_tools(&turn.remote_tools, &self.access) {
             builder = builder.tool(tool);
         }
         // Read-only lookups; queries leave this computer only while web search is on.
@@ -312,6 +318,79 @@ impl Kind {
         Self::Skill,
         Self::Question,
     ];
+}
+
+/// One tool per connected-service offer, named `<service>_<tool>`. Each call goes
+/// through the session's permission check like any other Code tool.
+fn connected_tools(
+    offers: &[sovra_core::mcp::ToolOffer],
+    access: &Arc<dyn ProjectAccess>,
+) -> Vec<Arc<dyn Tool>> {
+    offers
+        .iter()
+        .map(|offer| {
+            let description = if offer.tool.description.trim().is_empty() {
+                format!("Do this with {}.", offer.service_name)
+            } else {
+                offer.tool.description.clone()
+            };
+            let schema = if offer.tool.input_schema.is_null() {
+                json!({"type": "object", "properties": {}})
+            } else {
+                offer.tool.input_schema.clone()
+            };
+            Arc::new(ConnectedCodeTool {
+                alias: sovra_core::mcp::tool_alias(&offer.service_id, &offer.tool.name),
+                description,
+                schema,
+                service_id: offer.service_id.clone(),
+                service_name: offer.service_name.clone(),
+                tool: offer.tool.name.clone(),
+                access: Arc::clone(access),
+            }) as Arc<dyn Tool>
+        })
+        .collect()
+}
+
+struct ConnectedCodeTool {
+    alias: String,
+    description: String,
+    schema: Value,
+    service_id: String,
+    service_name: String,
+    tool: String,
+    access: Arc<dyn ProjectAccess>,
+}
+
+#[async_trait::async_trait]
+impl Tool for ConnectedCodeTool {
+    fn name(&self) -> &str {
+        &self.alias
+    }
+
+    fn description(&self) -> &str {
+        &self.description
+    }
+
+    fn parameters_schema(&self) -> Option<Value> {
+        Some(self.schema.clone())
+    }
+
+    async fn execute(&self, ctx: Arc<dyn ToolContext>, args: Value) -> adk_core::Result<Value> {
+        let outcome = self
+            .access
+            .call(
+                ctx.function_call_id(),
+                CodeToolRequest::Connected {
+                    service_id: self.service_id.clone(),
+                    service_name: self.service_name.clone(),
+                    tool: self.tool.clone(),
+                    arguments: args,
+                },
+            )
+            .await;
+        Ok(outcome.report_for_model())
+    }
 }
 
 fn tools(access: &Arc<dyn ProjectAccess>) -> Vec<Arc<dyn Tool>> {

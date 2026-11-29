@@ -88,6 +88,7 @@ impl ProjectAccess for FakeAccess {
 
 fn turn(prompt: &str, mode: PermissionMode) -> CodeTurn {
     CodeTurn {
+        remote_tools: Vec::new(),
         prompt: prompt.to_owned(),
         mode,
         instructions: vec![ProjectInstruction {

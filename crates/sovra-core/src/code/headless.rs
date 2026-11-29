@@ -329,6 +329,7 @@ fn kind_name(kind: CallKind) -> &'static str {
         CallKind::Change => "change",
         CallKind::Command => "command",
         CallKind::Todos => "todos",
+        CallKind::Service => "service",
     }
 }
 

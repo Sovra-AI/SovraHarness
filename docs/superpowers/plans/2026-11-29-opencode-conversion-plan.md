@@ -121,8 +121,10 @@ the runtime services it calls).
 6. **Models**: variants (effort/thinking) per session, favorites/recent, "connect a
    model" empty state; cost from the catalogue. (Sovra's Models tab already owns
    providers and keys; the Code tab only picks.)
-7. **MCP**: map `mcp.servers` config to Sovra's `McpRuntime`; `<server>_<tool>`
-   names as permission actions; status Connected/Failed/Sign in required.
+7. **MCP** (partly done): connected services are offered to the Code helper as
+   `<server>_<tool>` tools gated by `ToolAction::Connected` rules. Still open: map
+   `mcp.servers` from `opencode.json` to suggested connections (needs the approval
+   UI); status Connected/Failed/Sign in required on the Code page.
 8. **Formatter** (done): off by default; OpenCode's built-in table with its detection
     rules and `formatter` config overrides in `code/formatter.rs`; runs after edit/write
     and the reported change is the formatted file.

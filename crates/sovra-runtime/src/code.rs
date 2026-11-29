@@ -64,6 +64,8 @@ pub(crate) struct CodeServices {
     /// Keyless web search, offered while the app-wide web search switch is on.
     pub(crate) search: Option<sovra_adk::SearchClient>,
     pub(crate) web_search_enabled: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Connected services (MCP) the helper may use, each call gated by the rules.
+    pub(crate) remote: Option<crate::mcp::RemoteTools>,
 }
 
 pub(crate) struct CodeRuntime {
@@ -757,6 +759,11 @@ impl Actor {
                     .ok()
                     .map(|web| Arc::new(web) as Arc<dyn sovra_adk::WebFetchTransport>),
                 output: output.clone(),
+                remote: self
+                    .services
+                    .remote
+                    .as_ref()
+                    .map(crate::mcp::RemoteTools::caller),
             });
             self.live.insert(
                 session.id.clone(),
@@ -873,6 +880,12 @@ impl Actor {
             .is_some_and(|on| on.load(std::sync::atomic::Ordering::Relaxed))
             .then(|| self.services.search.clone())
             .flatten();
+        let remote_tools = self
+            .services
+            .remote
+            .as_ref()
+            .map(|remote| remote.offers_for(&session_id))
+            .unwrap_or_default();
         let live = self.live(&session).await?;
         live.shared.begin_turn();
         let shared = Arc::clone(&live.shared);
@@ -891,6 +904,7 @@ impl Actor {
             instructions,
             skills: skill_guidance,
             search,
+            remote_tools,
             device: session
                 .device
                 .as_ref()

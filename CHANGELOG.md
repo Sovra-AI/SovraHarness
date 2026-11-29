@@ -98,6 +98,12 @@ package version.
   also take **Not now, do this instead** with a sentence the helper continues from
   rather than retrying. Plan mode still refuses edits whatever the rules say.
 
+- **Code: the helper can use your connected services.** Services you have linked under
+  Connections (MCP servers) appear to the Code helper as `<service>_<tool>` tools, the
+  way OpenCode names them. Each call goes through the session's rules: it asks first
+  unless a rule or a saved **Always allow this** covers that service or tool, and a
+  deny rule blocks it. The transcript shows these calls with a plug icon.
+
 - **Code: `instructions` from `opencode.json` are read.** Each entry can be a pattern
   tried in the project folder and every folder up to the root (`docs/*.md`), a home
   path (`~/notes/*.md`) or an absolute path; matching files (up to 64, 64 KiB each)

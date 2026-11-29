@@ -51,6 +51,7 @@ fn call_icon(call: &CodeCall) -> IconName {
             CallKind::Change => IconName::Pencil,
             CallKind::Command => IconName::SquareTerminal,
             CallKind::Todos => IconName::ListChecks,
+            CallKind::Service => IconName::Plug,
         },
     }
 }

@@ -321,3 +321,22 @@ fn fetches_and_skills_are_checked_as_read_only_tools() {
     );
     assert_eq!(skill.summary(), "Load the release skill");
 }
+
+#[test]
+fn connected_service_tools_check_the_service_rules_and_read_as_a_sentence() {
+    let request = CodeToolRequest::Connected {
+        service_id: "figma".into(),
+        service_name: "Figma".into(),
+        tool: "get_file".into(),
+        arguments: serde_json::json!({"id": "x"}),
+    };
+    assert_eq!(
+        request.action(ROOT),
+        Some(ToolAction::Connected {
+            service_id: "figma".into(),
+            tool: "get_file".into(),
+            read_only: false,
+        })
+    );
+    assert_eq!(request.summary(), "Use Figma: get_file");
+}

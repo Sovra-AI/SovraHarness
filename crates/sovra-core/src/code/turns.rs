@@ -36,6 +36,8 @@ pub enum CallKind {
     Change,
     Command,
     Todos,
+    /// A tool of a connected service.
+    Service,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

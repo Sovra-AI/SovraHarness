@@ -246,6 +246,8 @@ pub(super) struct Access {
     pub(super) formatters: Arc<super::formatter::Formatters>,
     /// Saves long results whole and gives the helper the start; `None` in tests.
     pub(super) output: Option<Arc<super::tool_output::ToolOutput>>,
+    /// Reaches connected services (MCP); `None` when none can be called.
+    pub(super) remote: Option<Arc<dyn sovra_core::mcp::RemoteToolCaller>>,
 }
 
 impl std::fmt::Debug for Access {
@@ -301,6 +303,7 @@ fn kind(request: &CodeToolRequest) -> CallKind {
         CodeToolRequest::Edit { .. } | CodeToolRequest::Write { .. } => CallKind::Change,
         CodeToolRequest::Command { .. } => CallKind::Command,
         CodeToolRequest::Todo { .. } => CallKind::Todos,
+        CodeToolRequest::Connected { .. } => CallKind::Service,
     }
 }
 
@@ -607,7 +610,36 @@ impl Access {
             }
             CodeToolRequest::WebFetch(fetch) => self.fetch(&fetch).await,
             CodeToolRequest::Skill { id } => self.skill(&id).await,
+            CodeToolRequest::Connected {
+                service_id,
+                tool,
+                arguments,
+                ..
+            } => self.connected(service_id, tool, arguments).await,
         }
+    }
+
+    /// Calls one tool of a connected service on this session's behalf. The reply is
+    /// the service's own text; cards and rules were checked before this runs.
+    async fn connected(
+        &self,
+        service_id: String,
+        tool: String,
+        arguments: serde_json::Value,
+    ) -> Result<String, String> {
+        let remote = self
+            .remote
+            .clone()
+            .ok_or("Connected services aren't available in this session.")?;
+        let output = remote
+            .call(sovra_core::mcp::RemoteCall {
+                service_id,
+                tool,
+                arguments,
+                session_id: self.shared.session_id.clone(),
+            })
+            .await?;
+        Ok(output.text)
     }
 
     /// Shows the question card and waits for the developer.

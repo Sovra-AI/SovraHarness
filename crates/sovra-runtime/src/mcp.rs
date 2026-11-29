@@ -100,6 +100,24 @@ struct ToolBoard {
 }
 
 impl ToolBoard {
+    /// Offers one session may use: every service's tools, except that a Raspberry Pi
+    /// service answers only the chat that paired it, and its deploy tool is not an
+    /// ordinary offer.
+    fn offers_for(&self, session: &str) -> Vec<ToolOffer> {
+        self.snapshot()
+            .into_iter()
+            .filter(|offer| {
+                self.pi_allowed(session, &offer.service_id)
+                    && (offer.tool.name != "deploy_project"
+                        || !self
+                            .pi_services
+                            .read()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .contains_key(&offer.service_id))
+            })
+            .collect()
+    }
+
     fn pi_allowed(&self, session: &str, service: &str) -> bool {
         let pis = self
             .pi_services
@@ -151,6 +169,30 @@ impl RemoteToolCaller for ServiceCaller {
             .await
             .map_err(|_| TOOL_FAILED_TEXT.to_owned())?;
         rx.await.map_err(|_| TOOL_FAILED_TEXT.to_owned())?
+    }
+}
+
+/// Connected services as seen from outside the MCP runtime: current offers per
+/// session and the caller that reaches them.
+#[derive(Clone)]
+pub(crate) struct RemoteTools {
+    board: Arc<ToolBoard>,
+    caller: Arc<ServiceCaller>,
+}
+
+impl RemoteTools {
+    pub(crate) fn offers_for(&self, session: &str) -> Vec<ToolOffer> {
+        self.board.offers_for(session)
+    }
+
+    pub(crate) fn caller(&self) -> Arc<dyn RemoteToolCaller> {
+        Arc::clone(&self.caller) as Arc<dyn RemoteToolCaller>
+    }
+}
+
+impl std::fmt::Debug for RemoteTools {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("RemoteTools")
     }
 }
 
@@ -217,24 +259,22 @@ impl McpRuntime {
         let _ = self.inbox.try_send(Input::Command(command));
     }
 
+    pub(crate) fn offers_for(&self, session: &str) -> Vec<ToolOffer> {
+        self.board.offers_for(session)
+    }
+
+    /// Every current offer, for tests that check the board.
+    #[cfg(test)]
     pub(crate) fn offers(&self) -> Vec<ToolOffer> {
         self.board.snapshot()
     }
 
-    pub(crate) fn offers_for(&self, session: &str) -> Vec<ToolOffer> {
-        self.offers()
-            .into_iter()
-            .filter(|offer| {
-                self.board.pi_allowed(session, &offer.service_id)
-                    && (offer.tool.name != "deploy_project"
-                        || !self
-                            .board
-                            .pi_services
-                            .read()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .contains_key(&offer.service_id))
-            })
-            .collect()
+    /// A handle another runtime (the Code tab's) keeps to see offers and call tools.
+    pub(crate) fn remote_tools(&self) -> RemoteTools {
+        RemoteTools {
+            board: Arc::clone(&self.board),
+            caller: Arc::clone(&self.caller),
+        }
     }
 
     pub(crate) fn caller(&self) -> Arc<ServiceCaller> {

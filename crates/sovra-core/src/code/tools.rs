@@ -66,6 +66,14 @@ pub enum CodeToolRequest {
     },
     /// Replaces the session's todo list.
     Todo { items: Vec<TodoItem> },
+    /// One tool of a connected service (an MCP server Sovra is signed in to), named
+    /// `<service>_<tool>` to the model as `OpenCode` names them.
+    Connected {
+        service_id: String,
+        service_name: String,
+        tool: String,
+        arguments: Value,
+    },
     /// Fetches one web page (`OpenCode`'s `webfetch`).
     WebFetch(super::webfetch::WebFetchRequest),
     /// Loads one skill's instructions by id (`OpenCode`'s `skill`).
@@ -112,6 +120,14 @@ impl CodeToolRequest {
                 resource: "*".to_owned(),
                 read_only: true,
             }),
+            // Services don't say whether a tool only reads, so it counts as changing.
+            Self::Connected {
+                service_id, tool, ..
+            } => Some(ToolAction::Connected {
+                service_id: service_id.clone(),
+                tool: tool.clone(),
+                read_only: false,
+            }),
         }
     }
 
@@ -144,6 +160,9 @@ impl CodeToolRequest {
                 [only] => format!("Ask: {}", only.header),
                 many => format!("Ask {} questions", many.len()),
             },
+            Self::Connected {
+                service_name, tool, ..
+            } => format!("Use {service_name}: {tool}"),
         }
     }
 }
