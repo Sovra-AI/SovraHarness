@@ -453,6 +453,7 @@ impl CodeView {
             | CodeEvent::ApprovalSaved { .. }
             | CodeEvent::ApprovalsCleared { .. }
             | CodeEvent::SlashCommandsLoaded { .. }
+            | CodeEvent::Question { .. }
             | CodeEvent::DraftSaved { .. }
             | CodeEvent::DraftFailed { .. }
             | CodeEvent::TurnStarted { .. }

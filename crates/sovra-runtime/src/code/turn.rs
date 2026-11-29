@@ -11,6 +11,7 @@ use std::time::Duration;
 use async_channel::Sender;
 use sovra_core::Event;
 use sovra_core::code::agent_files::{self, AgentOverride};
+use sovra_core::code::question::{self, QuestionPrompt, QuestionReply};
 use sovra_core::code::skills::{self, CodeSkill, SkillFiles};
 use sovra_core::code::webfetch::WebFetchRequest;
 use sovra_core::code::{
@@ -45,6 +46,9 @@ pub(super) struct Answered {
     pub(super) proposal: Option<RuleTarget>,
 }
 
+/// A question card waiting for its reply, with the questions it asked.
+type WaitingQuestion = (oneshot::Sender<QuestionReply>, Vec<QuestionPrompt>);
+
 /// State one session shares between the runtime actor and its running turn.
 #[derive(Debug)]
 pub(super) struct Shared {
@@ -58,6 +62,8 @@ pub(super) struct Shared {
     configured: Mutex<(Vec<PermissionRule>, Option<String>)>,
     /// What the project's agent files say about each agent id, re-read every turn.
     agent_files: Mutex<Vec<AgentOverride>>,
+    /// Question cards waiting for an answer, by call id, with their questions.
+    questions: Mutex<HashMap<String, WaitingQuestion>>,
     /// Approval cards waiting for an answer, by call id, with the rule "Always allow
     /// this" would save.
     pub(super) waiting: Mutex<HashMap<String, Waiting>>,
@@ -80,6 +86,7 @@ impl Shared {
             }),
             configured: Mutex::new((Vec::new(), None)),
             agent_files: Mutex::new(Vec::new()),
+            questions: Mutex::new(HashMap::new()),
             waiting: Mutex::new(HashMap::new()),
             checkpoints: Mutex::new(CheckpointLog::default()),
             turn: Mutex::new(0),
@@ -181,8 +188,30 @@ impl Shared {
         sovra_core::code::decide(&lock(&self.rules), action, context)
     }
 
+    /// Delivers a reply to a question card after checking it fits the card.
+    pub(super) fn answer_question(
+        &self,
+        call_id: &str,
+        reply: QuestionReply,
+    ) -> Result<(), String> {
+        let mut questions = lock(&self.questions);
+        let (_, asked) = questions
+            .get(call_id)
+            .ok_or("That question is no longer waiting for an answer.")?;
+        question::check_reply(asked, &reply)?;
+        let (sender, _) = questions
+            .remove(call_id)
+            .ok_or("That question is no longer waiting for an answer.")?;
+        sender
+            .send(reply)
+            .map_err(|_| "That question is no longer waiting for an answer.".to_owned())
+    }
+
     /// Declines every waiting card (Stop, archive, shutdown).
     pub(super) fn decline_all(&self) {
+        for (_, (sender, _)) in lock(&self.questions).drain() {
+            let _ = sender.send(QuestionReply::Dismissed { note: None });
+        }
         for (_, waiting) in lock(&self.waiting).drain() {
             let _ = waiting.reply.send(CodeAnswer::Decline);
         }
@@ -215,6 +244,8 @@ pub(super) struct Access {
     pub(super) web: Option<Arc<dyn sovra_adk::WebFetchTransport>>,
     /// The project's formatter setting; runs after each edit or write when on.
     pub(super) formatters: Arc<super::formatter::Formatters>,
+    /// Saves long results whole and gives the helper the start; `None` in tests.
+    pub(super) output: Option<Arc<super::tool_output::ToolOutput>>,
 }
 
 impl std::fmt::Debug for Access {
@@ -246,6 +277,18 @@ impl Drop for WaitGuard<'_> {
     }
 }
 
+/// Removes a waiting question card if the turn is dropped while it waits.
+struct QuestionGuard<'a> {
+    shared: &'a Shared,
+    call_id: String,
+}
+
+impl Drop for QuestionGuard<'_> {
+    fn drop(&mut self) {
+        lock(&self.shared.questions).remove(&self.call_id);
+    }
+}
+
 fn kind(request: &CodeToolRequest) -> CallKind {
     match request {
         CodeToolRequest::Read { .. }
@@ -253,7 +296,8 @@ fn kind(request: &CodeToolRequest) -> CallKind {
         | CodeToolRequest::Glob { .. }
         | CodeToolRequest::Grep { .. }
         | CodeToolRequest::WebFetch(_)
-        | CodeToolRequest::Skill { .. } => CallKind::Look,
+        | CodeToolRequest::Skill { .. }
+        | CodeToolRequest::Question { .. } => CallKind::Look,
         CodeToolRequest::Edit { .. } | CodeToolRequest::Write { .. } => CallKind::Change,
         CodeToolRequest::Command { .. } => CallKind::Command,
         CodeToolRequest::Todo { .. } => CallKind::Todos,
@@ -557,9 +601,62 @@ impl Access {
                 ..
             } => self.command(&command, timeout_secs, call).await,
             CodeToolRequest::Todo { .. } => Ok(String::new()),
+            // `call` answers questions on their card before anything runs.
+            CodeToolRequest::Question { .. } => {
+                Err("Questions are answered on their card.".to_owned())
+            }
             CodeToolRequest::WebFetch(fetch) => self.fetch(&fetch).await,
             CodeToolRequest::Skill { id } => self.skill(&id).await,
         }
+    }
+
+    /// Shows the question card and waits for the developer.
+    async fn ask(&self, call: &mut CodeCall, questions: Vec<QuestionPrompt>) -> CodeToolOutcome {
+        if let Err(message) = question::validate(&questions) {
+            call.state = CallState::Failed;
+            call.note = Some(message.clone());
+            self.show(call);
+            return CodeToolOutcome::Failed(message);
+        }
+        let (sender, reply) = oneshot::channel();
+        lock(&self.shared.questions).insert(call.call_id.clone(), (sender, questions.clone()));
+        let _guard = QuestionGuard {
+            shared: &self.shared,
+            call_id: call.call_id.clone(),
+        };
+        // The row stays Running: the card, not an approval, is what waits. Headless
+        // runs and the UI answer `CodeEvent::Question`, never this row.
+        call.state = CallState::Running;
+        self.show(call);
+        let event = |questions| CodeEvent::Question {
+            session_id: self.shared.session_id.clone(),
+            call_id: call.call_id.clone(),
+            questions,
+        };
+        self.emit(event(Some(questions.clone())));
+        let reply = reply
+            .await
+            .unwrap_or(QuestionReply::Dismissed { note: None });
+        self.emit(event(None));
+        let outcome = match reply {
+            QuestionReply::Answered(answers) => {
+                let content = question::model_content(&questions, &answers);
+                call.state = CallState::Done;
+                call.output.clone_from(&content);
+                CodeToolOutcome::Done(content)
+            }
+            QuestionReply::Dismissed { note: Some(note) } => {
+                call.state = CallState::Declined;
+                call.note = Some(note.clone());
+                CodeToolOutcome::Instead(note)
+            }
+            QuestionReply::Dismissed { note: None } => {
+                call.state = CallState::Declined;
+                CodeToolOutcome::Declined
+            }
+        };
+        self.show(call);
+        outcome
     }
 
     /// Fetches a page. Each redirect target is checked against the rules first; a
@@ -727,6 +824,9 @@ impl ProjectAccess for Access {
             self.show(&call);
             return CodeToolOutcome::Refused(deny_note(reason).to_owned());
         }
+        if let CodeToolRequest::Question { questions } = request {
+            return self.ask(&mut call, questions).await;
+        }
         let prepared = match self.prepare(&request).await {
             Ok(prepared) => prepared,
             Err(message) => {
@@ -778,7 +878,10 @@ impl ProjectAccess for Access {
                 if call.kind == CallKind::Look {
                     call.output = output_tail(&report);
                 }
-                CodeToolOutcome::Done(report)
+                match &self.output {
+                    Some(output) => CodeToolOutcome::Done(output.bound(report).await),
+                    None => CodeToolOutcome::Done(report),
+                }
             }
             Err(message) => {
                 call.state = CallState::Failed;

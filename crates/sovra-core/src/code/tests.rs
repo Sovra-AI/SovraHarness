@@ -308,3 +308,47 @@ fn saved_approvals_are_listed_once_per_session() {
     });
     assert!(!state.approvals.contains_key("a"));
 }
+
+#[test]
+fn a_question_card_opens_closes_and_never_outlives_its_turn() {
+    use crate::code::question::{QuestionOption, QuestionPrompt};
+
+    let prompt = QuestionPrompt {
+        question: "Which database?".to_owned(),
+        header: "Database".to_owned(),
+        options: vec![QuestionOption {
+            label: "SQLite".to_owned(),
+            description: "No server".to_owned(),
+        }],
+        multiple: false,
+    };
+    let open = |call: &str| CodeEvent::Question {
+        session_id: "s1".to_owned(),
+        call_id: call.to_owned(),
+        questions: Some(vec![prompt.clone()]),
+    };
+    let close = |call: &str| CodeEvent::Question {
+        session_id: "s1".to_owned(),
+        call_id: call.to_owned(),
+        questions: None,
+    };
+    let mut state = CodeState::default();
+    state.apply(&open("q1"));
+    assert_eq!(
+        state.questions.get("s1").map(|(id, _)| id.as_str()),
+        Some("q1")
+    );
+    // Closing a different card leaves the open one alone.
+    state.apply(&close("q0"));
+    assert!(state.questions.contains_key("s1"));
+    state.apply(&close("q1"));
+    assert!(!state.questions.contains_key("s1"));
+
+    state.apply(&open("q2"));
+    state.apply(&CodeEvent::TurnEnded {
+        session_id: "s1".to_owned(),
+        error: None,
+        undoable: false,
+    });
+    assert!(!state.questions.contains_key("s1"));
+}

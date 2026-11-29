@@ -11,6 +11,7 @@ mod shadow;
 mod skill_files;
 mod slash;
 mod store;
+mod tool_output;
 mod turn;
 
 use std::collections::HashMap;
@@ -490,6 +491,16 @@ impl Actor {
                 }
                 self.emit(CodeEvent::ApprovalsCleared { session_id }).await;
             }
+            CodeCommand::AnswerQuestion {
+                session_id,
+                call_id,
+                reply,
+            } => self
+                .live
+                .get(&session_id)
+                .ok_or("That question is no longer waiting for an answer.")?
+                .shared
+                .answer_question(&call_id, reply)?,
         }
         Ok(())
     }
@@ -725,6 +736,13 @@ impl Actor {
                     shared.approve(rule.target);
                 }
             }
+            let output = self
+                .config
+                .as_ref()
+                .map(|config| Arc::new(tool_output::ToolOutput::new(&config.directory)));
+            if let Some(output) = &output {
+                output.clean_up().await;
+            }
             let access = Arc::new(turn::Access {
                 shared: Arc::clone(&shared),
                 files,
@@ -738,6 +756,7 @@ impl Actor {
                     .map_err(|error| tracing::warn!(%error, "web fetch unavailable"))
                     .ok()
                     .map(|web| Arc::new(web) as Arc<dyn sovra_adk::WebFetchTransport>),
+                output: output.clone(),
             });
             self.live.insert(
                 session.id.clone(),

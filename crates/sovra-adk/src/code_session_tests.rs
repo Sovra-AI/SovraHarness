@@ -349,3 +349,31 @@ fn listed_skills_reach_the_instruction() {
         !instruction("/work/app", &turn("x", PermissionMode::Manual)).contains("available_skills")
     );
 }
+
+#[test]
+fn question_arguments_parse_like_opencode() {
+    let parsed = parse(
+        Kind::Question,
+        &json!({ "questions": [{
+            "question": "Which database?",
+            "header": "Database",
+            "options": [{ "label": "SQLite (Recommended)", "description": "No server" }],
+            "multiple": true
+        }] }),
+    )
+    .expect("question");
+    let CodeToolRequest::Question { questions } = parsed else {
+        panic!("{parsed:?}");
+    };
+    assert_eq!(questions[0].header, "Database");
+    assert!(questions[0].multiple);
+    assert_eq!(questions[0].options[0].label, "SQLite (Recommended)");
+    assert!(
+        parse(
+            Kind::Question,
+            &json!({ "questions": [{ "question": "x" }] })
+        )
+        .is_err()
+    );
+    assert!(parse(Kind::Question, &json!({})).is_err());
+}

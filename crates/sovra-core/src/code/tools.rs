@@ -70,6 +70,11 @@ pub enum CodeToolRequest {
     WebFetch(super::webfetch::WebFetchRequest),
     /// Loads one skill's instructions by id (`OpenCode`'s `skill`).
     Skill { id: String },
+    /// Asks the developer questions and waits for the answers (`OpenCode`'s
+    /// `question`).
+    Question {
+        questions: Vec<super::question::QuestionPrompt>,
+    },
 }
 
 impl CodeToolRequest {
@@ -100,6 +105,13 @@ impl CodeToolRequest {
                 resource: id.clone(),
                 read_only: true,
             }),
+            // Asking is itself the developer's chance to answer, so it never needs an
+            // approval card first; agent rules (general denies it) still apply.
+            Self::Question { .. } => Some(ToolAction::Tool {
+                action: "question".to_owned(),
+                resource: "*".to_owned(),
+                read_only: true,
+            }),
         }
     }
 
@@ -128,6 +140,10 @@ impl CodeToolRequest {
             Self::Todo { items } => format!("Update todos ({})", items.len()),
             Self::WebFetch(fetch) => format!("Fetch {}", fetch.url),
             Self::Skill { id } => format!("Load the {id} skill"),
+            Self::Question { questions } => match questions.as_slice() {
+                [only] => format!("Ask: {}", only.header),
+                many => format!("Ask {} questions", many.len()),
+            },
         }
     }
 }

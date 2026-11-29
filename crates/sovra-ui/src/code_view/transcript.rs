@@ -10,6 +10,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
     prelude::FluentBuilder as _,
 };
+use sovra_core::code::question::{QuestionPrompt, QuestionReply};
 use sovra_core::code::{
     CallKind, CallState, CodeAnswer, CodeCall, CodeCommand, CodeEntry, CodeTranscript,
     DiffLineKind, FileChange, PermissionMode, TodoStatus,
@@ -81,6 +82,10 @@ impl CodeView {
             .min_w_0()
             .gap(t.space.medium);
         let entries = transcript.map(|t| t.entries.as_slice()).unwrap_or_default();
+        let question = self
+            .shell
+            .upgrade()
+            .and_then(|shell| shell.read(cx).state.code.questions.get(session_id).cloned());
         if entries.is_empty() {
             return column
                 .child(Self::examples(session_id, cx))
@@ -131,7 +136,13 @@ impl CodeView {
                     }
                     reply.into_any_element()
                 }
-                CodeEntry::Call(call) => self.call_row(session_id, mode, call, cx),
+                CodeEntry::Call(call) => {
+                    let card = question
+                        .as_ref()
+                        .filter(|(open, _)| *open == call.call_id)
+                        .map(|(_, questions)| questions.as_slice());
+                    self.call_row(session_id, mode, call, card, cx)
+                }
                 CodeEntry::Notice { text, error } => div()
                     .id(("code-notice", index))
                     .w_full()
@@ -235,10 +246,11 @@ impl CodeView {
         session_id: &str,
         mode: PermissionMode,
         call: &CodeCall,
+        question: Option<&[QuestionPrompt]>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        let asking = call.state == CallState::Asking;
+        let asking = call.state == CallState::Asking || question.is_some();
         let open = asking || self.expanded.contains(&call.call_id);
         let has_detail = call.change.is_some() || !call.output.is_empty();
         let toggle_id = call.call_id.clone();
@@ -347,9 +359,96 @@ impl CodeView {
             }
         }
         if asking {
-            row = row.child(Self::approval(session_id, mode, call, cx));
+            row = row.child(match question {
+                Some(questions) => Self::question_card(session_id, &call.call_id, questions, cx),
+                None => Self::approval(session_id, mode, call, cx),
+            });
         }
         row.into_any_element()
+    }
+
+    /// The helper's questions. Each option answers its question at once; Skip
+    /// dismisses the card. Typed and multi-select answers come with the full card.
+    fn question_card(
+        session_id: &str,
+        call_id: &str,
+        questions: &[QuestionPrompt],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let reply =
+            |view: &mut Self, session_id: &str, call_id: &str, reply, cx: &mut Context<Self>| {
+                view.dispatch(
+                    CodeCommand::AnswerQuestion {
+                        session_id: session_id.to_owned(),
+                        call_id: call_id.to_owned(),
+                        reply,
+                    },
+                    cx,
+                );
+            };
+        let mut card = v_flex()
+            .id("code-question")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small);
+        for (index, question) in questions.iter().enumerate() {
+            let mut options = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
+            for (choice, option) in question.options.iter().enumerate() {
+                let (sid, cid, label) = (
+                    session_id.to_owned(),
+                    call_id.to_owned(),
+                    option.label.clone(),
+                );
+                let count = questions.len();
+                options = options.child(
+                    design::button(
+                        format!("code-question-{index}-{choice}"),
+                        option.label.clone(),
+                        cx,
+                    )
+                    .tooltip(option.description.clone())
+                    .accessibility_label(format!("{}: {}", question.header, option.label))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        let mut answers = vec![Vec::new(); count];
+                        answers[index] = vec![label.clone()];
+                        reply(view, &sid, &cid, QuestionReply::Answered(answers), cx);
+                    })),
+                );
+            }
+            card = card
+                .child(
+                    div()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(question.header.clone()),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Body, cx)
+                        .child(question.question.clone()),
+                )
+                .child(options);
+        }
+        let (sid, cid) = (session_id.to_owned(), call_id.to_owned());
+        card.child(
+            design::button("code-question-skip", "Skip", cx)
+                .ghost()
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    reply(
+                        view,
+                        &sid,
+                        &cid,
+                        QuestionReply::Dismissed { note: None },
+                        cx,
+                    );
+                })),
+        )
+        .into_any_element()
     }
 
     fn approval(

@@ -153,6 +153,7 @@ fn setup(mode: PermissionMode) -> (Arc<Access>, Arc<Memory>, async_channel::Rece
         formatters: Arc::new(super::super::formatter::Formatters::new(
             sovra_core::code::FormatterConfig::default(),
         )),
+        output: None,
     });
     (access, memory, received)
 }
@@ -522,6 +523,7 @@ fn with_tools(redirect: &str, skills: Vec<sovra_core::code::skills::CodeSkill>) 
         formatters: Arc::new(super::super::formatter::Formatters::new(
             sovra_core::code::FormatterConfig::default(),
         )),
+        output: None,
     });
     access.set_skills(skills);
     access
@@ -725,4 +727,103 @@ fn agent_file_rules_and_prompts_follow_the_sessions_agent() {
         shared.agent_prompt(),
         Some(("plan", "Plan first.".to_owned()))
     );
+}
+
+fn database_question() -> CodeToolRequest {
+    use sovra_core::code::question::{QuestionOption, QuestionPrompt};
+    CodeToolRequest::Question {
+        questions: vec![QuestionPrompt {
+            question: "Which database?".to_owned(),
+            header: "Database".to_owned(),
+            options: vec![QuestionOption {
+                label: "SQLite".to_owned(),
+                description: "No server".to_owned(),
+            }],
+            multiple: false,
+        }],
+    }
+}
+
+async fn open_question(events: &async_channel::Receiver<Event>) -> String {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Event::Code(CodeEvent::Question {
+                call_id,
+                questions: Some(_),
+                ..
+            }) = events.recv().await.expect("events")
+            {
+                return call_id;
+            }
+        }
+    })
+    .await
+    .expect("a question card")
+}
+
+#[tokio::test]
+async fn questions_wait_for_a_reply_that_fits_the_card() {
+    use sovra_core::code::question::QuestionReply;
+
+    let (access, _, events) = setup(PermissionMode::Manual);
+    let running = {
+        let access = Arc::clone(&access);
+        tokio::runtime::Handle::current()
+            .spawn(async move { access.call("q1", database_question()).await })
+    };
+    let call_id = open_question(&events).await;
+    let too_many = QuestionReply::Answered(vec![vec!["SQLite".into(), "Postgres".into()]]);
+    assert!(access.shared.answer_question(&call_id, too_many).is_err());
+    access
+        .shared
+        .answer_question(
+            &call_id,
+            QuestionReply::Answered(vec![vec!["SQLite".into()]]),
+        )
+        .expect("answer fits");
+    assert_eq!(
+        running.await.expect("tool call"),
+        CodeToolOutcome::Done(
+            "User has answered your questions: \"Which database?\"=\"SQLite\". You can now continue with the user's answers in mind."
+                .into()
+        )
+    );
+    assert!(
+        access
+            .shared
+            .answer_question(&call_id, QuestionReply::Dismissed { note: None })
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn dismissing_or_stopping_ends_the_question() {
+    use sovra_core::code::question::QuestionReply;
+
+    let (access, _, events) = setup(PermissionMode::Manual);
+    let ask = |id: &'static str| {
+        let access = Arc::clone(&access);
+        tokio::runtime::Handle::current()
+            .spawn(async move { access.call(id, database_question()).await })
+    };
+    let running = ask("q1");
+    let call_id = open_question(&events).await;
+    access
+        .shared
+        .answer_question(
+            &call_id,
+            QuestionReply::Dismissed {
+                note: Some("Use the existing schema.".into()),
+            },
+        )
+        .expect("dismiss");
+    assert_eq!(
+        running.await.expect("tool call"),
+        CodeToolOutcome::Instead("Use the existing schema.".into())
+    );
+
+    let running = ask("q2");
+    open_question(&events).await;
+    access.shared.decline_all();
+    assert_eq!(running.await.expect("tool call"), CodeToolOutcome::Declined);
 }
