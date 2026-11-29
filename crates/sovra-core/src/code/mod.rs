@@ -19,8 +19,10 @@ mod models;
 mod output;
 mod path;
 mod permissions;
+pub mod question;
 pub mod skills;
 mod tools;
+pub mod truncate;
 mod turns;
 pub mod webfetch;
 
@@ -231,6 +233,12 @@ pub enum CodeCommand {
     ForgetApprovals {
         session_id: String,
     },
+    /// Answers (or dismisses) the helper's question card.
+    AnswerQuestion {
+        session_id: String,
+        call_id: String,
+        reply: question::QuestionReply,
+    },
 }
 
 /// Runtime notifications for the Code tab. Mutations acknowledge durable saves.
@@ -332,6 +340,12 @@ pub enum CodeEvent {
         session_id: String,
         commands: Vec<SlashCommand>,
     },
+    /// The helper's question card opened (`Some`) or closed (`None`).
+    Question {
+        session_id: String,
+        call_id: String,
+        questions: Option<Vec<question::QuestionPrompt>>,
+    },
     Error(String),
 }
 
@@ -364,6 +378,8 @@ pub struct CodeState {
     pub approvals: BTreeMap<String, Vec<PermissionRule>>,
     /// Slash commands from files, per session.
     pub slash_commands: BTreeMap<String, Vec<SlashCommand>>,
+    /// The question card waiting for an answer, per session: its call id and questions.
+    pub questions: BTreeMap<String, (String, Vec<question::QuestionPrompt>)>,
 }
 
 impl CodeState {
@@ -458,6 +474,7 @@ impl CodeState {
                 self.instructions.remove(session_id);
                 self.git.remove(session_id);
                 self.slash_commands.remove(session_id);
+                self.questions.remove(session_id);
                 if self.active.as_deref() == Some(session_id.as_str()) {
                     self.active = self.first_open();
                 }
@@ -479,7 +496,11 @@ impl CodeState {
                 session_id,
                 error,
                 undoable,
-            } => self.transcript(session_id).end(error.as_deref(), *undoable),
+            } => {
+                // A card can't outlive its turn.
+                self.questions.remove(session_id);
+                self.transcript(session_id).end(error.as_deref(), *undoable);
+            }
             CodeEvent::Undone { session_id, files } => self.transcript(session_id).undone(*files),
             CodeEvent::DeviceChanged { session_id, device } => {
                 if let Some(session) = self.sessions.iter_mut().find(|s| s.id == *session_id) {
@@ -511,6 +532,25 @@ impl CodeState {
             CodeEvent::ApprovalsCleared { session_id } => {
                 self.approvals.remove(session_id);
             }
+            CodeEvent::Question {
+                session_id,
+                call_id,
+                questions,
+            } => match questions {
+                Some(questions) => {
+                    self.questions
+                        .insert(session_id.clone(), (call_id.clone(), questions.clone()));
+                }
+                None => {
+                    if self
+                        .questions
+                        .get(session_id)
+                        .is_some_and(|(open, _)| open == call_id)
+                    {
+                        self.questions.remove(session_id);
+                    }
+                }
+            },
             CodeEvent::SlashCommandsLoaded {
                 session_id,
                 commands,

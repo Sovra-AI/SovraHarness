@@ -140,9 +140,18 @@ pub enum HeadlessStep {
         call_id: String,
         answer: CodeAnswer,
     },
+    /// Answer this question card.
+    AnswerQuestion {
+        call_id: String,
+        reply: super::question::QuestionReply,
+    },
     /// The run is over; `true` when the request finished normally.
     Finish(bool),
 }
+
+/// What a headless run says when the helper asks a question and no one is there.
+const NO_ONE_TO_ASK: &str = "No one is available to answer questions in this run. \
+    Continue with your best judgement, or stop and say what you need decided.";
 
 /// The next step after `event`, which belongs to the headless session. With `auto`,
 /// cards are allowed (rules that refuse never produce a card); otherwise declined.
@@ -154,6 +163,33 @@ pub fn headless_step(event: &CodeEvent, auto: bool) -> HeadlessStep {
                 CodeAnswer::Allow
             } else {
                 CodeAnswer::Decline
+            },
+        },
+        // With `auto`, each question takes its first option, which `OpenCode` asks
+        // the helper to make the recommended one.
+        CodeEvent::Question {
+            call_id,
+            questions: Some(questions),
+            ..
+        } => HeadlessStep::AnswerQuestion {
+            call_id: call_id.clone(),
+            reply: if auto {
+                super::question::QuestionReply::Answered(
+                    questions
+                        .iter()
+                        .map(|question| {
+                            question
+                                .options
+                                .first()
+                                .map(|option| vec![option.label.clone()])
+                                .unwrap_or_default()
+                        })
+                        .collect(),
+                )
+            } else {
+                super::question::QuestionReply::Dismissed {
+                    note: Some(NO_ONE_TO_ASK.to_owned()),
+                }
             },
         },
         CodeEvent::TurnEnded { error, .. } => HeadlessStep::Finish(error.is_none()),
@@ -281,7 +317,8 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::GitFailed { session_id, .. }
         | CodeEvent::ApprovalSaved { session_id, .. }
         | CodeEvent::ApprovalsCleared { session_id }
-        | CodeEvent::SlashCommandsLoaded { session_id, .. } => Some(session_id),
+        | CodeEvent::SlashCommandsLoaded { session_id, .. }
+        | CodeEvent::Question { session_id, .. } => Some(session_id),
         CodeEvent::Loaded { .. } | CodeEvent::Error(_) => None,
     }
 }
@@ -532,5 +569,58 @@ mod tests {
     fn events_name_their_session() {
         assert_eq!(event_session(&call(CallState::Done, "")), Some("s"));
         assert_eq!(event_session(&CodeEvent::Error("x".into())), None);
+    }
+
+    #[test]
+    fn questions_are_dismissed_unless_auto_picks_each_first_option() {
+        use crate::code::question::{QuestionOption, QuestionPrompt, QuestionReply};
+
+        let option = |label: &str| QuestionOption {
+            label: label.to_owned(),
+            description: String::new(),
+        };
+        let event = CodeEvent::Question {
+            session_id: "s1".into(),
+            call_id: "q1".into(),
+            questions: Some(vec![
+                QuestionPrompt {
+                    question: "Which database?".into(),
+                    header: "Database".into(),
+                    options: vec![option("SQLite (Recommended)"), option("Postgres")],
+                    multiple: false,
+                },
+                QuestionPrompt {
+                    question: "Project name?".into(),
+                    header: "Name".into(),
+                    options: Vec::new(),
+                    multiple: false,
+                },
+            ]),
+        };
+        assert_eq!(
+            headless_step(&event, true),
+            HeadlessStep::AnswerQuestion {
+                call_id: "q1".into(),
+                reply: QuestionReply::Answered(vec![
+                    vec!["SQLite (Recommended)".into()],
+                    Vec::new()
+                ]),
+            }
+        );
+        assert_eq!(
+            headless_step(&event, false),
+            HeadlessStep::AnswerQuestion {
+                call_id: "q1".into(),
+                reply: QuestionReply::Dismissed {
+                    note: Some(NO_ONE_TO_ASK.into())
+                },
+            }
+        );
+        let closed = CodeEvent::Question {
+            session_id: "s1".into(),
+            call_id: "q1".into(),
+            questions: None,
+        };
+        assert_eq!(headless_step(&closed, true), HeadlessStep::Continue);
     }
 }

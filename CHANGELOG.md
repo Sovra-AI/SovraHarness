@@ -14,6 +14,13 @@ package version.
 
 ## [Unreleased]
 
+- **Code helper asks questions and keeps long output whole.** OpenCode's `question` tool:
+  the helper can stop and ask one or more multiple-choice questions; the card shows the
+  options (pick one, or Skip), a reply that doesn't fit the card is refused, Stop
+  dismisses it, and the helper reads OpenCode's answer text. Long tool results are cut
+  at 2,000 lines or 50 KiB with OpenCode's marker; the full text is saved privately for
+  seven days so the helper can read the rest.
+
 - **Code helper fetches pages and uses your skills.** The Code helper has OpenCode's
   `webfetch` and `skill` tools. Fetches go through your rules (a denied redirect stops the
   fetch); skills are found again before every request, the helper is told the ones your

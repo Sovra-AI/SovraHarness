@@ -179,6 +179,15 @@ async fn drive(
                         return fail(out, &message);
                     }
                 }
+                HeadlessStep::AnswerQuestion { call_id, reply } => {
+                    if let Err(message) = code(CodeCommand::AnswerQuestion {
+                        session_id: id.clone(),
+                        call_id,
+                        reply,
+                    }) {
+                        return fail(out, &message);
+                    }
+                }
                 HeadlessStep::Finish(ok) => return Ok(ok),
             }
         }

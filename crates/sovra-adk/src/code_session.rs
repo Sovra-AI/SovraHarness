@@ -16,6 +16,7 @@ use adk_session::{CreateRequest, GetRequest, InMemorySessionService, SessionServ
 use async_channel::Sender;
 use futures::StreamExt as _;
 use serde_json::{Value, json};
+use sovra_core::code::question::{QuestionOption, QuestionPrompt};
 use sovra_core::code::webfetch::{FetchFormat, MAX_FETCH_TIMEOUT_SECS, WebFetchRequest};
 use sovra_core::code::{
     CodeToolRequest, DEFAULT_READ_LINES, DEFAULT_SEARCH_LIMIT, MAX_RESULTS, PermissionMode,
@@ -294,10 +295,11 @@ enum Kind {
     Todos,
     Fetch,
     Skill,
+    Question,
 }
 
 impl Kind {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Read,
         Self::List,
         Self::Find,
@@ -308,6 +310,7 @@ impl Kind {
         Self::Todos,
         Self::Fetch,
         Self::Skill,
+        Self::Question,
     ];
 }
 
@@ -342,6 +345,7 @@ impl Tool for CodeTool {
             Kind::Todos => "update_todos",
             Kind::Fetch => "webfetch",
             Kind::Skill => "skill",
+            Kind::Question => "question",
         }
     }
 
@@ -374,6 +378,9 @@ impl Tool for CodeTool {
             }
             Kind::Skill => {
                 "Load a specialized skill's instructions and resources into the current conversation when the task at hand matches its description. The skill ID must match an available skill or a skill explicitly referenced by the user."
+            }
+            Kind::Question => {
+                "Use this tool when you need to ask the user questions during execution. This allows you to: 1. Gather user preferences or requirements 2. Clarify ambiguous instructions 3. Get decisions on implementation choices as you work 4. Offer choices to the user about what direction to take. Usage notes: a \"Type your own answer\" option is added automatically; don't include a separate option for free form answers. Set `multiple: true` to allow selecting more than one option. If you recommend a specific option, make that the first option in the list and add \"(Recommended)\" at the end of the label."
             }
         }
     }
@@ -471,6 +478,38 @@ impl Tool for CodeTool {
                     "id": path("The ID of an available skill or a skill explicitly referenced by the user.")
                 },
                 "required": ["id"]
+            }),
+            Kind::Question => json!({
+                "type": "object",
+                "properties": {
+                    "questions": {
+                        "type": "array",
+                        "minItems": 1,
+                        "description": "Questions to ask",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "question": path("Complete question"),
+                                "header": path("Very short label (max 30 chars)"),
+                                "options": {
+                                    "type": "array",
+                                    "description": "Available choices",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "label": path("Display text (1-5 words, concise)"),
+                                            "description": path("Explanation of choice")
+                                        },
+                                        "required": ["label", "description"]
+                                    }
+                                },
+                                "multiple": { "type": "boolean", "description": "Allow selecting multiple choices" }
+                            },
+                            "required": ["question", "header", "options"]
+                        }
+                    }
+                },
+                "required": ["questions"]
             }),
         })
     }
@@ -585,6 +624,53 @@ fn parse(kind: Kind, args: &Value) -> Result<CodeToolRequest, String> {
         Kind::Skill => CodeToolRequest::Skill {
             id: required("id")?.trim().to_owned(),
         },
+        Kind::Question => CodeToolRequest::Question {
+            questions: args
+                .get("questions")
+                .and_then(Value::as_array)
+                .ok_or("questions is required")?
+                .iter()
+                .map(question)
+                .collect::<Result<_, _>>()?,
+        },
+    })
+}
+
+fn question(value: &Value) -> Result<QuestionPrompt, String> {
+    let text = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| format!("each question needs {key}"))
+    };
+    let options = value
+        .get("options")
+        .and_then(Value::as_array)
+        .ok_or("each question needs options")?
+        .iter()
+        .map(|option| {
+            let field = |key: &str| {
+                option
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("each option needs {key}"))
+            };
+            Ok(QuestionOption {
+                label: field("label")?,
+                description: field("description")?,
+            })
+        })
+        .collect::<Result<_, String>>()?;
+    Ok(QuestionPrompt {
+        question: text("question")?,
+        header: text("header")?,
+        options,
+        multiple: value
+            .get("multiple")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     })
 }
 

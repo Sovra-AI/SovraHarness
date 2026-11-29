@@ -517,3 +517,124 @@ fn a_turn_streams_asks_for_approval_and_can_be_stopped_at_every_size(cx: &mut Te
         );
     }
 }
+
+#[gpui_kit::test]
+fn the_helpers_question_card_answers_and_skips_at_every_size(cx: &mut TestAppContext) {
+    use sovra_core::code::question::{QuestionOption, QuestionPrompt, QuestionReply};
+
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        let s = session("q");
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: vec![s.clone()],
+                sandboxed: false,
+            },
+            cx,
+        );
+        assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+        deliver(&events, CodeEvent::Opened(s.clone()), cx);
+        deliver(
+            &events,
+            CodeEvent::TurnStarted {
+                session_id: s.id.clone(),
+                prompt: "Set up a database".into(),
+            },
+            cx,
+        );
+        let ask = |call_id: &str| CodeEvent::Call {
+            session_id: s.id.clone(),
+            call: CodeCall {
+                call_id: call_id.into(),
+                kind: CallKind::Look,
+                summary: "Ask: Database".into(),
+                state: CallState::Running,
+                note: None,
+                output: String::new(),
+                change: None,
+            },
+        };
+        let card = |call_id: &str| CodeEvent::Question {
+            session_id: s.id.clone(),
+            call_id: call_id.into(),
+            questions: Some(vec![QuestionPrompt {
+                question: format!(
+                    "Which database should the garden site use? {}",
+                    "It keeps the plot sign-ups. ".repeat(8)
+                ),
+                header: "Database".into(),
+                options: vec![
+                    QuestionOption {
+                        label: "SQLite (Recommended)".into(),
+                        description: "One file, no server".into(),
+                    },
+                    QuestionOption {
+                        label: "Postgres".into(),
+                        description: "Matches production".into(),
+                    },
+                ],
+                multiple: false,
+            }]),
+        };
+        deliver(&events, ask("q-1"), cx);
+        deliver(&events, card("q-1"), cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-workspace-scroll", "code-question-0-1", cx);
+            window.click("code-question-0-1", cx);
+        })
+        .unwrap();
+        assert_eq!(
+            take(&commands),
+            CodeCommand::AnswerQuestion {
+                session_id: s.id.clone(),
+                call_id: "q-1".into(),
+                reply: QuestionReply::Answered(vec![vec!["Postgres".into()]]),
+            }
+        );
+        // A closed card leaves no buttons behind.
+        deliver(
+            &events,
+            CodeEvent::Question {
+                session_id: s.id.clone(),
+                call_id: "q-1".into(),
+                questions: None,
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-question-skip".to_owned()).is_none());
+        })
+        .unwrap();
+
+        deliver(&events, ask("q-2"), cx);
+        deliver(&events, card("q-2"), cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-workspace-scroll", "code-question-skip", cx);
+            window.click("code-question-skip", cx);
+        })
+        .unwrap();
+        assert_eq!(
+            take(&commands),
+            CodeCommand::AnswerQuestion {
+                session_id: s.id.clone(),
+                call_id: "q-2".into(),
+                reply: QuestionReply::Dismissed { note: None },
+            }
+        );
+    }
+}
