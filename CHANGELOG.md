@@ -24,6 +24,8 @@ package version.
   agent; its edits ask by the session's mode and Undo covers them. One level deep: a
   subagent can't start another. Unlike OpenCode 2.4 the call waits for the report rather
   than running in the background.
+  A subagent's commands always run in front and stop at their timeout, so nothing it
+  starts is left running in the background after it reports.
 
 - **Code helper asks questions and keeps long output whole.** OpenCode's `question` tool:
   the helper can stop and ask one or more multiple-choice questions; the card shows the

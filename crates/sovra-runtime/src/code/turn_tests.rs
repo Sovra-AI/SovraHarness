@@ -1070,3 +1070,24 @@ async fn a_subagent_runs_by_its_own_agents_rules_and_cannot_delegate() {
         "{unset:?}"
     );
 }
+
+#[test]
+fn subagent_commands_never_outlive_the_subagent() {
+    use super::{BACKGROUND_LIMIT, CommandPlan, Wait};
+
+    let secs = Duration::from_secs(30);
+    let child = CommandPlan::new(true, true, 30);
+    assert!(!child.background);
+    assert_eq!((child.limit, child.wait), (secs, Wait::ToTheEnd));
+    assert_eq!(CommandPlan::new(false, true, 30), child);
+
+    let background = CommandPlan::new(true, false, 30);
+    assert!(background.background);
+    assert_eq!((background.limit, background.wait), (secs, Wait::Not));
+    let front = CommandPlan::new(false, false, 30);
+    assert!(!front.background);
+    assert_eq!(
+        (front.limit, front.wait),
+        (BACKGROUND_LIMIT, Wait::Until(secs))
+    );
+}
