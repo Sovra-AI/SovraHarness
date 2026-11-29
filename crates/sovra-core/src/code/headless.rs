@@ -1,20 +1,33 @@
 //! Headless Code runs for scripts and CI: `sovra --code-headless --folder <dir>
-//! --prompt <text> [--mode <mode>]`. Pure rules only: argument parsing, the JSON line
-//! each event becomes, and what the driver does next. Nobody can answer an approval
-//! card in a headless run, so every card is declined; pick a mode that doesn't ask.
+//! --prompt <text> [--mode <mode>] [--auto] [--continue] [--file <path>]…`. Pure rules
+//! only: argument parsing, the JSON line each event becomes (the shape `opencode run
+//! --format json` prints: `type`, `timestamp`, `sessionID` and a `part`), and what the
+//! driver does next. Nobody can answer an approval card in a headless run, so every card
+//! is declined unless `--auto` says to allow whatever the rules don't refuse.
+
+use std::fmt::Write as _;
 
 use serde_json::{Value, json};
 
-use super::{CallKind, CallState, CodeAnswer, CodeEvent, MAX_PROMPT_BYTES, PermissionMode};
+use super::{
+    CallKind, CallState, CodeAnswer, CodeEvent, CodeSessionSummary, MAX_PROMPT_BYTES,
+    PermissionMode,
+};
 
 /// The first argument that selects a headless run.
 pub const HEADLESS_FLAG: &str = "--code-headless";
 
+/// Most bytes one `--file` attachment may have, as `opencode run --file` bounds it.
+pub const MAX_ATTACHED_FILE_BYTES: u64 = 10 * 1024 * 1024;
+
 /// Printed for `--help` and after a usage error.
 pub const HEADLESS_USAGE: &str = "Usage: sovra --code-headless --folder <dir> --prompt <text> \
-[--mode manual|accept-edits|plan|auto]\n\
-Runs one Code request without a window and prints one JSON object per line. \
-Approval requests are declined, so choose a mode that allows what the request needs. \
+[--mode manual|accept-edits|plan|auto] [--auto] [--continue] [--file <path>]...\n\
+Runs one Code request without a window and prints one JSON object per line \
+(text, reasoning, tool_use, step_start, step_finish, todos, committed, error), each with \
+a timestamp and sessionID, the way `opencode run --format json` does. \
+Approval requests are declined unless --auto allows what no rule refuses. \
+--continue resumes the folder's latest session; --file attaches a text file to the request. \
 Exits 0 when the request finishes, 1 when it fails, 2 on a usage error.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +35,12 @@ pub struct HeadlessRequest {
     pub folder: String,
     pub prompt: String,
     pub mode: PermissionMode,
+    /// Allow every approval card instead of declining it (`opencode run --auto`).
+    pub auto: bool,
+    /// Resume the folder's most recent session instead of opening a new one.
+    pub continue_last: bool,
+    /// Text files whose contents join the request, in order.
+    pub files: Vec<String>,
 }
 
 impl HeadlessRequest {
@@ -30,6 +49,9 @@ impl HeadlessRequest {
         let mut folder = None;
         let mut prompt = None;
         let mut mode = PermissionMode::Manual;
+        let mut auto = false;
+        let mut continue_last = false;
+        let mut files = Vec::new();
         let mut args = args.into_iter();
         while let Some(flag) = args.next() {
             let mut value = || args.next().ok_or_else(|| format!("{flag} needs a value."));
@@ -37,6 +59,15 @@ impl HeadlessRequest {
                 "--folder" => folder = Some(value()?),
                 "--prompt" => prompt = Some(value()?),
                 "--mode" => mode = parse_mode(&value()?)?,
+                "--auto" => auto = true,
+                "--continue" => continue_last = true,
+                "--file" => {
+                    let file = value()?;
+                    if file.trim().is_empty() {
+                        return Err("--file needs a path.".into());
+                    }
+                    files.push(file);
+                }
                 other => return Err(format!("Unknown option {other}.")),
             }
         }
@@ -54,6 +85,9 @@ impl HeadlessRequest {
             folder,
             prompt,
             mode,
+            auto,
+            continue_last,
+            files,
         })
     }
 }
@@ -72,6 +106,31 @@ fn parse_mode(value: &str) -> Result<PermissionMode, String> {
     }
 }
 
+/// The request text with each `--file` appended the way `opencode run` appends it:
+/// `<file name="…">` blocks after the prompt, separated by blank lines. The whole
+/// message is still bounded by [`MAX_PROMPT_BYTES`].
+pub fn attach_files(prompt: &str, files: &[(String, String)]) -> Result<String, String> {
+    let mut message = prompt.to_owned();
+    for (name, text) in files {
+        let _ = write!(message, "\n\n<file name=\"{name}\">\n{text}\n</file>");
+    }
+    if message.len() > MAX_PROMPT_BYTES {
+        return Err(format!(
+            "The request with its files is longer than {MAX_PROMPT_BYTES} bytes."
+        ));
+    }
+    Ok(message)
+}
+
+/// The session `--continue` resumes: the most recent one (archived or not) whose
+/// project folder is `folder`. Sessions are listed newest first.
+pub fn continue_session<'a>(
+    sessions: &'a [CodeSessionSummary],
+    folder: &str,
+) -> Option<&'a CodeSessionSummary> {
+    sessions.iter().find(|session| session.folder == folder)
+}
+
 /// What the headless driver does after an event for its session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HeadlessStep {
@@ -85,12 +144,17 @@ pub enum HeadlessStep {
     Finish(bool),
 }
 
-/// The next step after `event`, which belongs to the headless session.
-pub fn headless_step(event: &CodeEvent) -> HeadlessStep {
+/// The next step after `event`, which belongs to the headless session. With `auto`,
+/// cards are allowed (rules that refuse never produce a card); otherwise declined.
+pub fn headless_step(event: &CodeEvent, auto: bool) -> HeadlessStep {
     match event {
         CodeEvent::Call { call, .. } if call.state == CallState::Asking => HeadlessStep::Answer {
             call_id: call.call_id.clone(),
-            answer: CodeAnswer::Decline,
+            answer: if auto {
+                CodeAnswer::Allow
+            } else {
+                CodeAnswer::Decline
+            },
         },
         CodeEvent::TurnEnded { error, .. } => HeadlessStep::Finish(error.is_none()),
         CodeEvent::Error(_) => HeadlessStep::Finish(false),
@@ -98,60 +162,100 @@ pub fn headless_step(event: &CodeEvent) -> HeadlessStep {
     }
 }
 
-/// The JSON line printed for `event`, or `None` for events a script has no use for.
-/// Call output is printed once, when the call settles.
-pub fn headless_line(event: &CodeEvent) -> Option<String> {
-    let value: Value = match event {
-        CodeEvent::Opened(session) => json!({
-            "type": "session",
-            "id": session.id,
-            "folder": session.folder,
-        }),
-        CodeEvent::TurnStarted { prompt, .. } => json!({"type": "started", "prompt": prompt}),
-        CodeEvent::Delta { thinking, text, .. } => json!({
-            "type": if *thinking { "thinking" } else { "text" },
-            "text": text,
-        }),
+/// The JSON line printed for `event` at `timestamp` (milliseconds since the Unix
+/// epoch), or `None` for events a script has no use for. Shapes follow `opencode run
+/// --format json`: every line has `type`, `timestamp` and `sessionID`; text, reasoning,
+/// tool and step lines carry a `part`. A tool call is printed once, when it settles.
+pub fn headless_line(event: &CodeEvent, timestamp: u64) -> Option<String> {
+    let session_id = event_session(event);
+    let (kind, body): (&str, Value) = match event {
+        CodeEvent::Opened(session) => (
+            "session",
+            json!({ "folder": session.folder, "title": session.title }),
+        ),
+        CodeEvent::TurnStarted { prompt, .. } => (
+            "step_start",
+            json!({ "part": { "type": "step-start", "prompt": prompt } }),
+        ),
+        CodeEvent::Delta { thinking, text, .. } => {
+            let kind = if *thinking { "reasoning" } else { "text" };
+            (kind, json!({ "part": { "type": kind, "text": text } }))
+        }
         CodeEvent::Call { call, .. } => {
-            let mut line = json!({
-                "type": "call",
-                "id": call.call_id,
-                "kind": kind_name(call.kind),
-                "state": state_name(call.state),
-                "summary": call.summary,
-            });
-            if let Some(note) = &call.note {
-                line["note"] = json!(note);
+            if !call.state.settled() {
+                return None;
             }
-            if call.state.settled() && !call.output.is_empty() {
-                line["output"] = json!(call.output);
+            let mut state = json!({
+                "status": if call.state == CallState::Done { "completed" } else { "error" },
+                "input": { "summary": call.summary },
+                "metadata": { "kind": kind_name(call.kind), "state": state_name(call.state) },
+            });
+            if call.state == CallState::Done {
+                state["output"] = json!(call.output);
+            } else {
+                let error = call
+                    .note
+                    .clone()
+                    .unwrap_or_else(|| format!("The call was {}.", state_name(call.state)));
+                state["error"] = json!(error);
+                if !call.output.is_empty() {
+                    state["output"] = json!(call.output);
+                }
+            }
+            if let Some(note) = &call.note {
+                state["metadata"]["note"] = json!(note);
             }
             if let Some(change) = &call.change {
-                line["change"] = json!({
+                state["metadata"]["change"] = json!({
                     "path": change.path,
                     "created": change.created,
                     "added": change.added,
                     "removed": change.removed,
                 });
             }
-            line
+            (
+                "tool_use",
+                json!({ "part": {
+                    "type": "tool",
+                    "id": call.call_id,
+                    "tool": kind_name(call.kind),
+                    "state": state,
+                } }),
+            )
         }
-        CodeEvent::Todos { items, .. } => json!({"type": "todos", "items": items}),
+        CodeEvent::Todos { items, .. } => ("todos", json!({ "items": items })),
         CodeEvent::TurnEnded {
             error, undoable, ..
-        } => json!({
-            "type": "finished",
-            "ok": error.is_none(),
-            "error": error,
-            "undoable": undoable,
-        }),
-        CodeEvent::Committed { commit, .. } => json!({"type": "committed", "commit": commit}),
-        CodeEvent::GitFailed { message, .. } | CodeEvent::Error(message) => {
-            json!({"type": "error", "message": message})
-        }
+        } => (
+            "step_finish",
+            json!({ "part": {
+                "type": "step-finish",
+                "reason": if error.is_some() { "error" } else { "stop" },
+                "ok": error.is_none(),
+                "error": error,
+                "undoable": undoable,
+            } }),
+        ),
+        CodeEvent::Committed { commit, .. } => ("committed", json!({ "commit": commit })),
+        CodeEvent::GitFailed { message, .. } => (
+            "error",
+            json!({ "error": { "type": "git", "message": message } }),
+        ),
+        CodeEvent::Error(message) => (
+            "error",
+            json!({ "error": { "type": "unknown", "message": message } }),
+        ),
         _ => return None,
     };
-    Some(value.to_string())
+    let mut line = json!({
+        "type": kind,
+        "timestamp": timestamp,
+        "sessionID": session_id,
+    });
+    if let (Value::Object(line), Value::Object(body)) = (&mut line, body) {
+        line.extend(body);
+    }
+    Some(line.to_string())
 }
 
 /// The session an event belongs to, when it names one.
@@ -225,6 +329,7 @@ mod tests {
         assert_eq!(request.folder, "/p");
         assert_eq!(request.prompt, "Run the tests");
         assert_eq!(request.mode, PermissionMode::AcceptEdits);
+        assert!(!request.auto && !request.continue_last && request.files.is_empty());
         let default = HeadlessRequest::parse(args(&["--folder", "/p", "--prompt", "x"]));
         assert_eq!(default.map(|r| r.mode), Ok(PermissionMode::Manual));
 
@@ -234,12 +339,63 @@ mod tests {
             &["--folder", "/p", "--prompt", "   "],
             &["--folder", "/p", "--prompt", "x", "--mode", "bypass"],
             &["--folder", "/p", "--prompt", "x", "--verbose"],
+            &["--folder", "/p", "--prompt", "x", "--file", " "],
+            &["--folder", "/p", "--prompt", "x", "--file"],
             &["--folder"],
         ] {
             assert!(HeadlessRequest::parse(args(bad)).is_err(), "{bad:?}");
         }
         let long = "x".repeat(MAX_PROMPT_BYTES + 1);
         assert!(HeadlessRequest::parse(args(&["--folder", "/p", "--prompt", &long])).is_err());
+    }
+
+    #[test]
+    fn auto_continue_and_files_are_parsed_like_opencode_run() {
+        let request = HeadlessRequest::parse(args(&[
+            "--folder",
+            "/p",
+            "--auto",
+            "--file",
+            "notes.md",
+            "--continue",
+            "--prompt",
+            "Do it",
+            "--file",
+            "spec/api.md",
+        ]))
+        .expect("valid");
+        assert!(request.auto && request.continue_last);
+        assert_eq!(request.files, ["notes.md", "spec/api.md"]);
+        assert_eq!(
+            attach_files("Do it", &[("notes.md".into(), "a\nb".into())]).unwrap(),
+            "Do it\n\n<file name=\"notes.md\">\na\nb\n</file>"
+        );
+        let big = "x".repeat(MAX_PROMPT_BYTES);
+        assert!(attach_files("Do it", &[("big.txt".into(), big)]).is_err());
+    }
+
+    #[test]
+    fn continue_picks_the_folders_latest_session() {
+        let session = |id: &str, folder: &str, archived: bool| CodeSessionSummary {
+            id: id.into(),
+            title: id.into(),
+            folder: folder.into(),
+            mode: PermissionMode::Manual,
+            model: None,
+            draft: String::new(),
+            archived,
+            device: None,
+        };
+        let sessions = [
+            session("newest-other", "/other", false),
+            session("latest", "/p", true),
+            session("older", "/p", false),
+        ];
+        assert_eq!(
+            continue_session(&sessions, "/p").map(|s| &*s.id),
+            Some("latest")
+        );
+        assert_eq!(continue_session(&sessions, "/none"), None);
     }
 
     fn call(state: CallState, output: &str) -> CodeEvent {
@@ -258,16 +414,23 @@ mod tests {
     }
 
     #[test]
-    fn approvals_are_declined_and_the_turn_end_decides_the_exit() {
+    fn approvals_are_declined_unless_auto_and_the_turn_end_decides_the_exit() {
         assert_eq!(
-            headless_step(&call(CallState::Asking, "")),
+            headless_step(&call(CallState::Asking, ""), false),
             HeadlessStep::Answer {
                 call_id: "c1".into(),
                 answer: CodeAnswer::Decline
             }
         );
         assert_eq!(
-            headless_step(&call(CallState::Done, "")),
+            headless_step(&call(CallState::Asking, ""), true),
+            HeadlessStep::Answer {
+                call_id: "c1".into(),
+                answer: CodeAnswer::Allow
+            }
+        );
+        assert_eq!(
+            headless_step(&call(CallState::Done, ""), false),
             HeadlessStep::Continue
         );
         let ended = |error: Option<&str>| CodeEvent::TurnEnded {
@@ -275,56 +438,89 @@ mod tests {
             error: error.map(str::to_owned),
             undoable: false,
         };
-        assert_eq!(headless_step(&ended(None)), HeadlessStep::Finish(true));
         assert_eq!(
-            headless_step(&ended(Some("Model failed"))),
+            headless_step(&ended(None), false),
+            HeadlessStep::Finish(true)
+        );
+        assert_eq!(
+            headless_step(&ended(Some("Model failed")), true),
             HeadlessStep::Finish(false)
         );
         assert_eq!(
-            headless_step(&CodeEvent::Error("No storage".into())),
+            headless_step(&CodeEvent::Error("No storage".into()), false),
             HeadlessStep::Finish(false)
         );
     }
 
+    fn line(event: &CodeEvent) -> Option<Value> {
+        headless_line(event, 1_700_000_000_000)
+            .map(|line| serde_json::from_str(&line).expect("json"))
+    }
+
     #[test]
-    fn lines_are_json_with_output_only_once_settled() {
-        let running: Value =
-            serde_json::from_str(&headless_line(&call(CallState::Running, "partial")).unwrap())
-                .unwrap();
-        assert_eq!(running["type"], "call");
-        assert_eq!(running["state"], "running");
-        assert!(running.get("output").is_none());
-        assert_eq!(running["change"]["added"], 1);
+    fn lines_follow_opencodes_json_shapes() {
+        // A tool call is printed once it settles, as OpenCode prints tool_use.
+        assert!(line(&call(CallState::Running, "partial")).is_none());
+        assert!(line(&call(CallState::Asking, "")).is_none());
+        let done = line(&call(CallState::Done, "ok")).expect("line");
+        assert_eq!(done["type"], "tool_use");
+        assert_eq!(done["timestamp"], 1_700_000_000_000_u64);
+        assert_eq!(done["sessionID"], "s");
+        assert_eq!(done["part"]["type"], "tool");
+        assert_eq!(done["part"]["tool"], "change");
+        assert_eq!(done["part"]["state"]["status"], "completed");
+        assert_eq!(done["part"]["state"]["output"], "ok");
+        assert_eq!(done["part"]["state"]["metadata"]["change"]["added"], 1);
+        let declined = line(&call(CallState::Declined, "")).expect("line");
+        assert_eq!(declined["part"]["state"]["status"], "error");
+        assert_eq!(declined["part"]["state"]["error"], "The call was declined.");
 
-        let done: Value =
-            serde_json::from_str(&headless_line(&call(CallState::Done, "ok")).unwrap()).unwrap();
-        assert_eq!(done["output"], "ok");
+        let text = line(&CodeEvent::Delta {
+            session_id: "s".into(),
+            thinking: false,
+            text: "line\nwith \"quotes\"".into(),
+        })
+        .expect("line");
+        assert_eq!(text["type"], "text");
+        assert_eq!(text["part"]["text"], "line\nwith \"quotes\"");
+        let reasoning = line(&CodeEvent::Delta {
+            session_id: "s".into(),
+            thinking: true,
+            text: "hmm".into(),
+        })
+        .expect("line");
+        assert_eq!(reasoning["type"], "reasoning");
+        assert_eq!(reasoning["part"]["type"], "reasoning");
 
-        let text: Value = serde_json::from_str(
-            &headless_line(&CodeEvent::Delta {
-                session_id: "s".into(),
-                thinking: false,
-                text: "line\nwith \"quotes\"".into(),
-            })
-            .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(text["text"], "line\nwith \"quotes\"");
-        let finished: Value = serde_json::from_str(
-            &headless_line(&CodeEvent::TurnEnded {
-                session_id: "s".into(),
-                error: None,
-                undoable: true,
-            })
-            .unwrap(),
-        )
-        .unwrap();
+        let started = line(&CodeEvent::TurnStarted {
+            session_id: "s".into(),
+            prompt: "Do it".into(),
+        })
+        .expect("line");
+        assert_eq!(started["type"], "step_start");
+        assert_eq!(started["part"]["type"], "step-start");
+        let finished = line(&CodeEvent::TurnEnded {
+            session_id: "s".into(),
+            error: None,
+            undoable: true,
+        })
+        .expect("line");
+        assert_eq!(finished["type"], "step_finish");
+        assert_eq!(finished["part"]["reason"], "stop");
         assert_eq!(
-            (finished["ok"].clone(), finished["undoable"].clone()),
+            (
+                finished["part"]["ok"].clone(),
+                finished["part"]["undoable"].clone()
+            ),
             (json!(true), json!(true))
         );
+        let error = line(&CodeEvent::Error("No storage".into())).expect("line");
+        assert_eq!(error["type"], "error");
+        assert_eq!(error["sessionID"], Value::Null);
+        assert_eq!(error["error"]["type"], "unknown");
+        assert_eq!(error["error"]["message"], "No storage");
         assert!(
-            headless_line(&CodeEvent::DraftSaved {
+            line(&CodeEvent::DraftSaved {
                 session_id: "s".into(),
                 draft: String::new()
             })

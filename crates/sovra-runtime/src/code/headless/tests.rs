@@ -66,6 +66,9 @@ fn a_request_runs_to_the_end_declining_approvals() {
         folder: "/work/project".into(),
         prompt: "Run the tests".into(),
         mode: PermissionMode::AcceptEdits,
+        auto: false,
+        continue_last: false,
+        files: Vec::new(),
     });
     assert!(matches!(
         next(&commands),
@@ -167,11 +170,118 @@ fn a_request_runs_to_the_end_declining_approvals() {
         .iter()
         .map(|line| line["type"].as_str().unwrap().to_owned())
         .collect();
+    // Asking is not printed; the call appears once it settles, as OpenCode prints it.
     assert_eq!(
         types,
-        ["session", "started", "text", "call", "call", "finished"]
+        ["session", "step_start", "text", "tool_use", "step_finish"]
     );
+    let all = lines(&output);
+    assert!(
+        all.iter()
+            .all(|line| line["sessionID"] == "h1" && line["timestamp"].is_u64())
+    );
+    assert_eq!(all[3]["part"]["state"]["status"], "error");
     assert!(!output.contains("not ours"));
+}
+
+#[test]
+fn continue_resumes_the_folders_session_and_auto_allows_cards() {
+    let folder = std::env::temp_dir().join(format!("sovra-headless-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("notes.md"), "remember the footer").unwrap();
+    let canonical = std::fs::canonicalize(&folder)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let (commands, events, finished) = start(HeadlessRequest {
+        folder: folder.to_string_lossy().into_owned(),
+        prompt: "Finish it".into(),
+        mode: PermissionMode::Manual,
+        auto: true,
+        continue_last: true,
+        files: vec!["notes.md".into()],
+    });
+    next(&commands);
+    events
+        .send_blocking(Event::Models(ModelEvent::ActiveModelStatus {
+            problem: None,
+        }))
+        .unwrap();
+    next(&commands);
+    let mut earlier = session();
+    earlier.folder = canonical;
+    events
+        .send_blocking(Event::Code(CodeEvent::Loaded {
+            sessions: vec![earlier.clone()],
+            sandboxed: false,
+        }))
+        .unwrap();
+    assert_eq!(
+        next(&commands),
+        Command::Code(CodeCommand::Resume {
+            session_id: "h1".into()
+        })
+    );
+    events
+        .send_blocking(Event::Code(CodeEvent::Opened(earlier)))
+        .unwrap();
+    let Command::Code(CodeCommand::Send { prompt, .. }) = next(&commands) else {
+        panic!("expected Send");
+    };
+    assert_eq!(
+        prompt,
+        "Finish it\n\n<file name=\"notes.md\">\nremember the footer\n</file>"
+    );
+    let send = |event: CodeEvent| events.send_blocking(Event::Code(event)).unwrap();
+    send(CodeEvent::Call {
+        session_id: "h1".into(),
+        call: CodeCall {
+            call_id: "c1".into(),
+            kind: CallKind::Command,
+            summary: "Run the tests: cargo test".into(),
+            state: CallState::Asking,
+            note: None,
+            output: String::new(),
+            change: None,
+        },
+    });
+    assert_eq!(
+        next(&commands),
+        Command::Code(CodeCommand::Answer {
+            session_id: "h1".into(),
+            call_id: "c1".into(),
+            answer: CodeAnswer::Allow
+        })
+    );
+    send(CodeEvent::TurnEnded {
+        session_id: "h1".into(),
+        error: None,
+        undoable: true,
+    });
+    let (ok, _) = finished.recv().unwrap();
+    assert!(ok);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_missing_attachment_fails_before_anything_opens() {
+    let (commands, events, finished) = start(HeadlessRequest {
+        folder: "/nowhere".into(),
+        prompt: "Hi".into(),
+        mode: PermissionMode::Manual,
+        auto: false,
+        continue_last: false,
+        files: vec!["missing.md".into()],
+    });
+    next(&commands);
+    events
+        .send_blocking(Event::Models(ModelEvent::ActiveModelStatus {
+            problem: None,
+        }))
+        .unwrap();
+    let (ok, output) = finished.recv().unwrap();
+    assert!(!ok);
+    assert!(output.contains("Cannot attach missing.md"), "{output}");
 }
 
 #[test]
@@ -180,6 +290,9 @@ fn a_model_problem_or_a_failed_turn_fails_the_run() {
         folder: "/work/project".into(),
         prompt: "Hi".into(),
         mode: PermissionMode::Manual,
+        auto: false,
+        continue_last: false,
+        files: Vec::new(),
     };
     let (commands, events, finished) = start(request.clone());
     next(&commands);
@@ -226,9 +339,9 @@ fn a_model_problem_or_a_failed_turn_fails_the_run() {
     let (ok, output) = finished.recv().unwrap();
     assert!(!ok);
     let last = lines(&output).pop().unwrap();
-    assert_eq!(last["type"], "finished");
-    assert_eq!(last["ok"], false);
-    assert_eq!(last["error"], "The model stopped answering.");
+    assert_eq!(last["type"], "step_finish");
+    assert_eq!(last["part"]["ok"], false);
+    assert_eq!(last["part"]["error"], "The model stopped answering.");
 }
 
 #[test]
@@ -237,6 +350,9 @@ fn a_folder_that_cannot_open_fails_the_run() {
         folder: "/nowhere".into(),
         prompt: "Hi".into(),
         mode: PermissionMode::Manual,
+        auto: false,
+        continue_last: false,
+        files: Vec::new(),
     });
     next(&commands);
     events

@@ -203,11 +203,14 @@ per-project `AGENTS.md` files; reusable requests go in `.opencode/commands/<name
 and show up as `/name`, with `$ARGUMENTS`, `$1`…`$N` and `` !`command` `` blocks.
 
 For scripts and CI, `sovra --code-headless --folder <dir> --prompt <text> [--mode
-manual|accept-edits|plan|auto]` runs one request without a window and prints one JSON
-object per line (`session`, `started`, `text`, `call`, `todos`, `finished`, `error`).
-Nobody can answer an approval card, so cards are declined; pick a mode that allows what
-the request needs. Exit code 0 when the request finishes, 1 when it fails, 2 for a usage
-error.
+manual|accept-edits|plan|auto] [--auto] [--continue] [--file <path>]` runs one request
+without a window and prints one JSON object per line in the shape `opencode run --format
+json` uses: `text`, `reasoning`, `tool_use`, `step_start`, `step_finish`, `todos`,
+`committed` and `error`, each with a `timestamp` and `sessionID` (plus a first `session`
+line). Nobody can answer an approval card, so cards are declined unless `--auto` allows
+whatever no rule refuses. `--continue` picks up the folder's latest session and `--file`
+attaches a text file (up to 10 MiB) to the request. Exit code 0 when the request finishes,
+1 when it fails, 2 for a usage error.
 
 ## Quick start
 

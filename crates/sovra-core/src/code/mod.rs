@@ -40,8 +40,8 @@ pub use git::{
 };
 pub use glob::PathPattern;
 pub use headless::{
-    HEADLESS_FLAG, HEADLESS_USAGE, HeadlessRequest, HeadlessStep, event_session, headless_line,
-    headless_step,
+    HEADLESS_FLAG, HEADLESS_USAGE, HeadlessRequest, HeadlessStep, MAX_ATTACHED_FILE_BYTES,
+    attach_files, continue_session, event_session, headless_line, headless_step,
 };
 pub use mode::PermissionMode;
 pub use models::{CodeModelChoice, code_model_choices, valid_model_key};

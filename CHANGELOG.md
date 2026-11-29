@@ -101,12 +101,16 @@ package version.
   request created.
 
 - **Code: headless runs for scripts and CI.** `sovra --code-headless --folder <dir>
-  --prompt <text> [--mode manual|accept-edits|plan|auto]` runs one Code request without
-  a window and prints one JSON object per line: the session, streamed text, every tool
-  call with its state and (once settled) output, file changes with `+N −M`, the todo
-  list, and `finished` with `ok`. Approval cards are declined, Bypass is not accepted,
-  and the run stops after an hour. Exit code 0 on success, 1 on failure, 2 on a usage
-  error. Logs never go to stdout.
+  --prompt <text> [--mode manual|accept-edits|plan|auto] [--auto] [--continue]
+  [--file <path>]` runs one Code request without a window and prints one JSON object per
+  line in the shape `opencode run --format json` uses: `text`, `reasoning`, `tool_use`
+  (once a call settles, with its output or error and any file change), `step_start`,
+  `step_finish` (with `ok`, `error` and whether undo is possible), `todos`, `committed`
+  and `error`, each stamped with `timestamp` and `sessionID`, after a first `session`
+  line. Approval cards are declined unless `--auto` allows whatever no rule refuses;
+  `--continue` resumes the folder's latest session; `--file` attaches a text file of up
+  to 10 MiB to the request. Bypass is not accepted, and the run stops after an hour.
+  Exit code 0 on success, 1 on failure, 2 on a usage error. Logs never go to stdout.
 
 - **The tour shows the Code page.** The newcomer tour gets a stop on Code, in plain
   words: open a folder, say what to change, see every change, press Undo to put it back.

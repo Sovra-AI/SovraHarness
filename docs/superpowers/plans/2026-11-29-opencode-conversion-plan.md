@@ -126,9 +126,10 @@ the runtime services it calls).
 9. **Git** (done on `feat/code-git`): status, commit, branch, worktree sessions,
    remove worktree. Add: review panel scopes (Session / Git / Branch / Last turn
    changes) via `vcs diff` equivalents.
-10. **Headless** (done): keep `--code-headless`; align JSON line types with
-    `opencode run --format json` (`text`, `reasoning`, `tool_use`, `step_start`,
-    `step_finish`, `error`, `retry`); add `--auto`, `--continue`, `--file`.
+10. **Headless** (done): `--code-headless` prints `opencode run --format json` shapes
+    (`text`, `reasoning`, `tool_use`, `step_start`, `step_finish`, `error`, each with
+    `timestamp`/`sessionID` and a `part`); `--auto`, `--continue`, `--file` added.
+    `retry` follows the session engine's retries (§5).
 
 ## Phase 2 — The Code tab, laid out like Cursor (peer: `sovra-ui/src/code_view*`)
 **User (2026-11-29): "I want a really nice UI like the Cursor UI when you're in the code

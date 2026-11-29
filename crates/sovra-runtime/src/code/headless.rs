@@ -2,13 +2,15 @@
 //! commands and events the Code tab uses, printed as JSON lines.
 
 use std::io::Write;
-use std::time::Duration;
+use std::path::Path;
+use std::time::{Duration, SystemTime};
 
 use sovra_core::{
     Command, Event,
     code::{
-        CodeCommand, CodeEvent, HeadlessRequest, HeadlessStep, PermissionMode, event_session,
-        headless_line, headless_step,
+        CodeCommand, CodeEvent, HeadlessRequest, HeadlessStep, MAX_ATTACHED_FILE_BYTES,
+        PermissionMode, attach_files, continue_session, event_session, headless_line,
+        headless_step,
     },
     models::{ModelCommand, ModelEvent},
 };
@@ -42,7 +44,8 @@ async fn drive(
 ) -> std::io::Result<bool> {
     let events = client.events();
     let fail = |out: &mut dyn Write, message: &str| -> std::io::Result<bool> {
-        let line = headless_line(&CodeEvent::Error(message.to_owned())).unwrap_or_default();
+        let line =
+            headless_line(&CodeEvent::Error(message.to_owned()), now_ms()).unwrap_or_default();
         writeln!(out, "{line}")?;
         out.flush()?;
         Ok(false)
@@ -72,21 +75,40 @@ async fn drive(
         Event::Code(event) if want(event) => Some(Ok(event.clone())),
         _ => None,
     };
+    // The files travel with the request, so a missing one fails before anything opens.
+    let prompt = match attached_prompt(request) {
+        Ok(prompt) => prompt,
+        Err(message) => return fail(out, &message),
+    };
     if let Err(message) = code(CodeCommand::Load) {
         return fail(out, &message);
     }
-    match wait(&events, SETUP_DEADLINE, |event| {
+    let sessions = match wait(&events, SETUP_DEADLINE, |event| {
         setup(event, |event| matches!(event, CodeEvent::Loaded { .. }))
     })
     .await
     {
-        Some(Ok(_)) => {}
+        Some(Ok(CodeEvent::Loaded { sessions, .. })) => sessions,
+        Some(Ok(_)) => Vec::new(),
         Some(Err(message)) => return fail(out, &message),
         None => return fail(out, "Code sessions did not load in time."),
-    }
-    if let Err(message) = code(CodeCommand::Open {
-        folder: request.folder.clone(),
-    }) {
+    };
+    // `--continue` resumes the folder's latest session; sessions store the folder's
+    // canonical path, so the request's spelling is canonicalized to match.
+    let resume = request.continue_last.then(|| {
+        let canonical = std::fs::canonicalize(&request.folder).map_or_else(
+            |_| request.folder.clone(),
+            |p| p.to_string_lossy().into_owned(),
+        );
+        continue_session(&sessions, &canonical).map(|session| session.id.clone())
+    });
+    let open = match resume.flatten() {
+        Some(session_id) => CodeCommand::Resume { session_id },
+        None => CodeCommand::Open {
+            folder: request.folder.clone(),
+        },
+    };
+    if let Err(message) = code(open) {
         return fail(out, &message);
     }
     let session = match wait(&events, SETUP_DEADLINE, |event| {
@@ -98,7 +120,7 @@ async fn drive(
         Some(Err(message)) => return fail(out, &message),
         _ => return fail(out, "The project folder did not open in time."),
     };
-    if let Some(line) = headless_line(&CodeEvent::Opened(session.clone())) {
+    if let Some(line) = headless_line(&CodeEvent::Opened(session.clone()), now_ms()) {
         writeln!(out, "{line}")?;
     }
     let id = session.id;
@@ -126,7 +148,7 @@ async fn drive(
 
     if let Err(message) = code(CodeCommand::Send {
         session_id: id.clone(),
-        prompt: request.prompt.clone(),
+        prompt,
     }) {
         return fail(out, &message);
     }
@@ -142,11 +164,11 @@ async fn drive(
             if !ours {
                 continue;
             }
-            if let Some(line) = headless_line(&event) {
+            if let Some(line) = headless_line(&event, now_ms()) {
                 writeln!(out, "{line}")?;
                 out.flush()?;
             }
-            match headless_step(&event) {
+            match headless_step(&event, request.auto) {
                 HeadlessStep::Continue => {}
                 HeadlessStep::Answer { call_id, answer } => {
                     if let Err(message) = code(CodeCommand::Answer {
@@ -167,6 +189,38 @@ async fn drive(
         let _ = code(CodeCommand::Stop { session_id: id });
         fail(out, "The request took longer than an hour and was stopped.")
     }
+}
+
+/// Milliseconds since the Unix epoch, as `opencode run --format json` stamps lines.
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+/// The request with its `--file` texts attached. Paths are taken relative to the
+/// project folder; a folder, special file, file over the limit or non-UTF-8 file fails.
+fn attached_prompt(request: &HeadlessRequest) -> Result<String, String> {
+    let mut files = Vec::with_capacity(request.files.len());
+    for file in &request.files {
+        let path = Path::new(&request.folder).join(file);
+        let metadata = std::fs::metadata(&path)
+            .map_err(|_| format!("Cannot attach {file}: it doesn't exist."))?;
+        if !metadata.is_file() || metadata.len() > MAX_ATTACHED_FILE_BYTES {
+            return Err(format!(
+                "Cannot attach a directory, special file, or file larger than 10 MiB: {file}"
+            ));
+        }
+        let text = std::fs::read_to_string(&path)
+            .map_err(|_| format!("Cannot attach {file}: it isn't UTF-8 text."))?;
+        let name = path
+            .file_name()
+            .map_or_else(|| file.clone(), |name| name.to_string_lossy().into_owned());
+        files.push((name, text));
+    }
+    attach_files(&request.prompt, &files)
 }
 
 /// The first answer `pick` gives within `deadline`, or `None` on timeout or shutdown.
