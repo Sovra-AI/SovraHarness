@@ -273,6 +273,15 @@ pub fn headless_line(event: &CodeEvent, timestamp: u64) -> Option<String> {
             } }),
         ),
         CodeEvent::Committed { commit, .. } => ("committed", json!({ "commit": commit })),
+        // Retries print as `opencode run`'s `retry` lines; other notes as `notice`.
+        CodeEvent::Notice { text, .. } => (
+            if text.starts_with("Attempt ") {
+                "retry"
+            } else {
+                "notice"
+            },
+            json!({ "message": text }),
+        ),
         CodeEvent::GitFailed { message, .. } => (
             "error",
             json!({ "error": { "type": "git", "message": message } }),
@@ -318,7 +327,8 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::ApprovalSaved { session_id, .. }
         | CodeEvent::ApprovalsCleared { session_id }
         | CodeEvent::SlashCommandsLoaded { session_id, .. }
-        | CodeEvent::Question { session_id, .. } => Some(session_id),
+        | CodeEvent::Question { session_id, .. }
+        | CodeEvent::Notice { session_id, .. } => Some(session_id),
         CodeEvent::Loaded { .. } | CodeEvent::Error(_) => None,
     }
 }

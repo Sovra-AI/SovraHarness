@@ -426,3 +426,33 @@ fn subagent_arguments_parse_and_only_the_top_helper_gets_the_tool() {
             .any(|tool| tool.name() == "subagent")
     );
 }
+
+#[tokio::test]
+async fn a_session_is_named_from_its_first_request() {
+    let llm = Arc::new(ScriptLlm {
+        steps: vec![Step::Say("  Title: \"Garden site opening hours.\"")],
+        requests: Mutex::new(Vec::new()),
+    });
+    let harness = AdkHarness::with_llm_and_tools(
+        &AgentConfig::default(),
+        Arc::clone(&llm) as Arc<dyn Llm>,
+        vec![],
+    )
+    .expect("harness");
+    let helper = harness.code_helper(
+        "code-9",
+        Arc::new(FakeAccess::default()) as Arc<dyn ProjectAccess>,
+    );
+    assert_eq!(
+        helper
+            .name_session("make the opening hours easier to read")
+            .await,
+        Some("Garden site opening hours".to_owned())
+    );
+    let requests = llm.requests.lock().unwrap_or_else(PoisonError::into_inner);
+    assert!(
+        requests[0].contains("<message>\\nmake the opening hours easier to read\\n</message>"),
+        "{}",
+        requests[0]
+    );
+}

@@ -94,6 +94,14 @@ struct Template {
     model: Option<ModelKey>,
 }
 
+/// A name for a session, worked out from its first request while it ran.
+struct Titled {
+    session_id: String,
+    /// The title it had when naming started; a rename since then wins.
+    from: String,
+    title: String,
+}
+
 /// A turn finished on its own (its task sends this as its last act).
 struct Finished {
     session_id: String,
@@ -109,6 +117,7 @@ impl CodeRuntime {
     ) -> Self {
         let (commands, incoming) = async_channel::unbounded();
         let (finished, done) = async_channel::unbounded();
+        let (titled, named) = async_channel::unbounded();
         let spawner = handle.clone();
         let task = handle.spawn(async move {
             let mut actor = Actor {
@@ -123,6 +132,8 @@ impl CodeRuntime {
                 slash: HashMap::new(),
                 git: HashMap::new(),
                 finished,
+                titled,
+                named: std::collections::HashSet::new(),
                 generation: 0,
                 serial: Arc::new(AtomicU64::new(1)),
             };
@@ -134,6 +145,10 @@ impl CodeRuntime {
                     },
                     Ok(done) = done.recv() => {
                         actor.finished(&done);
+                        continue;
+                    }
+                    Ok(named) = named.recv() => {
+                        actor.titled(named).await;
                         continue;
                     }
                 };
@@ -204,6 +219,10 @@ struct Actor {
     /// At most one git action per session, so two never fight over the index lock.
     git: HashMap<String, GitTask>,
     finished: Sender<Finished>,
+    titled: Sender<Titled>,
+    /// Sessions already named from a request this run, so a failed attempt isn't
+    /// repeated every turn.
+    named: std::collections::HashSet<String>,
     generation: u64,
     serial: Arc<AtomicU64>,
 }
@@ -869,15 +888,18 @@ impl Actor {
                         return Ok(());
                     }
                 };
+                let hooks = retry_hooks(&self.events, &session_id);
                 let live = self.live(&session).await?;
                 let access = Arc::clone(&live.access) as Arc<dyn sovra_core::code::ProjectAccess>;
                 live.access.set_harness(harness.clone());
-                let helper = harness.code_helper(&session_id, access);
+                let helper = harness.code_helper(&session_id, access).with_retries(hooks);
                 live.helper = Some((session.model.clone(), helper.clone()));
                 helper
             }
         };
         self.generation += 1;
+        let (naming, title_prompt, title_session) =
+            (helper.clone(), prompt.clone(), session_id.clone());
         let generation = self.generation;
         let events = self.events.clone();
         let finished = self.finished.clone();
@@ -973,7 +995,47 @@ impl Actor {
                 .await;
         });
         live.run = Some(Running { generation, task });
+        // A session still called after its folder is named from this request, as
+        // OpenCode names sessions, while the helper works.
+        if sovra_core::code::title::is_untitled(&session.title, &session.folder)
+            && self.named.insert(session_id.clone())
+        {
+            let titled = self.titled.clone();
+            let from = session.title.clone();
+            self.spawner.spawn(async move {
+                if let Some(title) = naming.name_session(&title_prompt).await {
+                    let _ = titled
+                        .send(Titled {
+                            session_id: title_session,
+                            from,
+                            title,
+                        })
+                        .await;
+                }
+            });
+        }
         Ok(())
+    }
+
+    /// Renames a session from its first request, unless it was renamed meanwhile.
+    async fn titled(&mut self, named: Titled) {
+        let Ok(index) = self.index(&named.session_id) else {
+            return;
+        };
+        if self.book.sessions[index].title != named.from {
+            return;
+        }
+        let mut next = self.book.clone();
+        next.sessions[index].title.clone_from(&named.title);
+        if let Err(error) = self.save(next).await {
+            tracing::warn!(%error, "automatic session title not saved");
+            return;
+        }
+        self.emit(CodeEvent::Renamed {
+            session_id: named.session_id,
+            title: named.title,
+        })
+        .await;
     }
 
     fn finished(&mut self, done: &Finished) {
@@ -1259,6 +1321,26 @@ impl Actor {
         let session = self.book.sessions[0].clone();
         self.load_slash(&session).await;
         Ok(())
+    }
+}
+
+/// Waits on the runtime's timer between attempts and shows each retry in the
+/// conversation ("Attempt 2 – retrying in 4s").
+fn retry_hooks(events: &Sender<Event>, session_id: &str) -> sovra_adk::RetryHooks {
+    let events = events.clone();
+    let session_id = session_id.to_owned();
+    sovra_adk::RetryHooks {
+        sleep: Arc::new(|delay| -> futures::future::BoxFuture<'static, ()> {
+            Box::pin(tokio::time::sleep(delay))
+        }),
+        on_retry: Arc::new(move |retry, reason: &str| {
+            tracing::info!(attempt = retry.attempt, delay_ms = retry.delay_ms, %reason, "Code model call retried");
+            // Unbounded channel: never blocks the model call.
+            let _ = events.try_send(Event::Code(CodeEvent::Notice {
+                session_id: session_id.clone(),
+                text: sovra_core::code::retry::status_line(retry),
+            }));
+        }),
     }
 }
 

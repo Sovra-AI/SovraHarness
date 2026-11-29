@@ -20,8 +20,10 @@ mod output;
 mod path;
 mod permissions;
 pub mod question;
+pub mod retry;
 pub mod skills;
 pub mod subagent;
+pub mod title;
 mod tools;
 pub mod truncate;
 mod turns;
@@ -343,6 +345,12 @@ pub enum CodeEvent {
         session_id: String,
         commands: Vec<SlashCommand>,
     },
+    /// A one-line note for the conversation: a retry ("Attempt 2 – retrying in 4s"),
+    /// older messages summarised, the session renamed from its first request.
+    Notice {
+        session_id: String,
+        text: String,
+    },
     /// The helper's question card opened (`Some`) or closed (`None`).
     Question {
         session_id: String,
@@ -505,6 +513,7 @@ impl CodeState {
                 self.transcript(session_id).end(error.as_deref(), *undoable);
             }
             CodeEvent::Undone { session_id, files } => self.transcript(session_id).undone(*files),
+            CodeEvent::Notice { session_id, text } => self.transcript(session_id).notice(text),
             CodeEvent::DeviceChanged { session_id, device } => {
                 if let Some(session) = self.sessions.iter_mut().find(|s| s.id == *session_id) {
                     session.device.clone_from(device);

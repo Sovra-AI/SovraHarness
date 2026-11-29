@@ -352,3 +352,26 @@ fn a_question_card_opens_closes_and_never_outlives_its_turn() {
     });
     assert!(!state.questions.contains_key("s1"));
 }
+
+#[test]
+fn notices_join_the_conversation_and_print_as_retry_or_notice_lines() {
+    use crate::code::headless::headless_line;
+    use crate::code::turns::CodeEntry;
+
+    let notice = |text: &str| CodeEvent::Notice {
+        session_id: "s1".to_owned(),
+        text: text.to_owned(),
+    };
+    let mut state = CodeState::default();
+    state.apply(&notice("Attempt 2 – retrying in 4s"));
+    let entries = &state.transcripts["s1"].entries;
+    assert!(matches!(
+        entries.last(),
+        Some(CodeEntry::Notice { text, error: false }) if text == "Attempt 2 – retrying in 4s"
+    ));
+
+    let retry = headless_line(&notice("Attempt 2 – retrying in 4s"), 7).expect("line");
+    assert!(retry.contains("\"type\":\"retry\""), "{retry}");
+    let other = headless_line(&notice("Older messages were summarised."), 7).expect("line");
+    assert!(other.contains("\"type\":\"notice\""), "{other}");
+}

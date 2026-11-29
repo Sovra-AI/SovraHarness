@@ -475,6 +475,7 @@ impl CodeView {
             | CodeEvent::ApprovalsCleared { .. }
             | CodeEvent::SlashCommandsLoaded { .. }
             | CodeEvent::Question { .. }
+            | CodeEvent::Notice { .. }
             | CodeEvent::DraftSaved { .. }
             | CodeEvent::DraftFailed { .. }
             | CodeEvent::TurnStarted { .. }
