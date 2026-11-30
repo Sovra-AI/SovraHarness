@@ -53,6 +53,7 @@ pub struct Shell {
     pub(crate) knowledge_map: crate::knowledge_map::MapView,
     pub(crate) explorer: crate::knowledge_explorer::ExplorerView,
     pub(crate) file_index: crate::file_index_view::FileIndexView,
+    pub(crate) file_explorer: crate::file_explorer::FileExplorer,
     pub(crate) memory_view: Entity<crate::memory_view::MemoryView>,
     search_input: Entity<InputState>,
     history_search_input: Entity<InputState>,
@@ -467,6 +468,7 @@ impl Shell {
                                 );
                             }
                         }
+                        shell.apply_file_explorer(&event);
                         if let sovra_core::Event::FileIndex(event) = &event {
                             let discoveries_changed = match event {
                                 sovra_core::file_index::IndexEvent::Discoveries(Ok(summary)) => {
@@ -1015,6 +1017,7 @@ impl Shell {
             knowledge_map: crate::knowledge_map::MapView::new(window, cx),
             explorer,
             file_index,
+            file_explorer: crate::file_explorer::FileExplorer::default(),
             memory_view,
             search_input,
             history_search_input,
@@ -1248,6 +1251,7 @@ impl Shell {
     }
 
     pub fn select_tab(&mut self, tab: NavTab, cx: &mut Context<Self>) {
+        self.file_explorer.close();
         self.knowledge_map.close();
         self.explorer.reading_personal_source = false;
         self.state.select_tab(tab);
@@ -2386,74 +2390,77 @@ impl Shell {
             )
             .into_any_element(),
             ScreenRoute::MainWorkspace => {
-                let center = match self.state.active_tab {
-                    NavTab::Models | NavTab::Settings | NavTab::Connections | NavTab::Groups => {
-                        div()
+                let center = if self.file_explorer.is_open() {
+                    crate::file_explorer::render(self, cx).into_any_element()
+                } else {
+                    match self.state.active_tab {
+                        NavTab::Models
+                        | NavTab::Settings
+                        | NavTab::Connections
+                        | NavTab::Groups => div()
                             .flex_1()
                             .min_w_0()
                             .h_full()
                             .child(self.models.clone())
-                            .into_any_element()
-                    }
-                    NavTab::Code => self.code_view.clone().into_any_element(),
-                    NavTab::Training => self.training_view.clone().into_any_element(),
-                    NavTab::MyAis => {
-                        render_my_ais_view(&self.models, &self.ai_tiers, cx).into_any_element()
-                    }
-                    NavTab::Schedules => render_schedules_view(
-                        &self.state,
-                        &crate::schedules_view::ScheduleForm {
-                            name: &self.schedule_name_input,
-                            cadence: &self.schedule_cadence_input,
-                            prompt: &self.schedule_prompt_input,
-                            open: self.schedule_form_open,
-                            status: if self.schedule_pending.is_some() {
-                                crate::schedules_view::ScheduleFormStatus::Saving
-                            } else if !self.schedule_reset_on_open
-                                && [
-                                    &self.schedule_name_input,
-                                    &self.schedule_cadence_input,
-                                    &self.schedule_prompt_input,
-                                ]
-                                .iter()
-                                .any(|input| !input.read(cx).value().is_empty())
-                            {
-                                crate::schedules_view::ScheduleFormStatus::Draft
-                            } else {
-                                crate::schedules_view::ScheduleFormStatus::Empty
+                            .into_any_element(),
+                        NavTab::Code => self.code_view.clone().into_any_element(),
+                        NavTab::Training => self.training_view.clone().into_any_element(),
+                        NavTab::MyAis => {
+                            render_my_ais_view(&self.models, &self.ai_tiers, cx).into_any_element()
+                        }
+                        NavTab::Schedules => render_schedules_view(
+                            &self.state,
+                            &crate::schedules_view::ScheduleForm {
+                                name: &self.schedule_name_input,
+                                cadence: &self.schedule_cadence_input,
+                                prompt: &self.schedule_prompt_input,
+                                open: self.schedule_form_open,
+                                status: if self.schedule_pending.is_some() {
+                                    crate::schedules_view::ScheduleFormStatus::Saving
+                                } else if !self.schedule_reset_on_open
+                                    && [
+                                        &self.schedule_name_input,
+                                        &self.schedule_cadence_input,
+                                        &self.schedule_prompt_input,
+                                    ]
+                                    .iter()
+                                    .any(|input| !input.read(cx).value().is_empty())
+                                {
+                                    crate::schedules_view::ScheduleFormStatus::Draft
+                                } else {
+                                    crate::schedules_view::ScheduleFormStatus::Empty
+                                },
+                                scroll: &self.schedule_scroll,
+                                error: self.schedule_error.as_deref(),
+                                compact: self.history_compact,
+                                range: self.schedule_timeline_range,
+                                can_share: self
+                                    .groups(cx)
+                                    .my_role()
+                                    .is_some_and(sovra_core::group::Role::writes),
                             },
-                            scroll: &self.schedule_scroll,
-                            error: self.schedule_error.as_deref(),
-                            compact: self.history_compact,
-                            range: self.schedule_timeline_range,
-                            can_share: self
-                                .groups(cx)
-                                .my_role()
-                                .is_some_and(sovra_core::group::Role::writes),
-                        },
-                        cx,
-                    )
-                    .into_any_element(),
-                    NavTab::Chat => h_flex()
-                        .relative()
-                        .flex_1()
-                        .min_w_0()
-                        .min_h_0()
-                        .h_full()
-                        .overflow_hidden()
-                        .child(render_chat_column(self, cx))
+                            cx,
+                        )
                         .into_any_element(),
-                    NavTab::Knowledge => render_knowledge_view(self, cx).into_any_element(),
-                    NavTab::Skills => crate::skill_library::render(self, cx).into_any_element(),
-                    NavTab::Plugins => crate::plugin_browser::page(self, cx).into_any_element(),
-                    NavTab::Team => div()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .child(self.team_view.clone())
-                        .into_any_element(),
-                    NavTab::Artifacts => {
-                        v_flex()
+                        NavTab::Chat => h_flex()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .h_full()
+                            .overflow_hidden()
+                            .child(render_chat_column(self, cx))
+                            .into_any_element(),
+                        NavTab::Knowledge => render_knowledge_view(self, cx).into_any_element(),
+                        NavTab::Skills => crate::skill_library::render(self, cx).into_any_element(),
+                        NavTab::Plugins => crate::plugin_browser::page(self, cx).into_any_element(),
+                        NavTab::Team => div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(self.team_view.clone())
+                            .into_any_element(),
+                        NavTab::Artifacts => v_flex()
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
@@ -2486,7 +2493,7 @@ impl Shell {
                                     self.artifacts_view.clone().into_any_element()
                                 },
                             ))
-                            .into_any_element()
+                            .into_any_element(),
                     }
                 };
 

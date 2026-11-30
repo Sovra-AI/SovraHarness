@@ -19,6 +19,7 @@ mod remote_reference;
 pub use development::{DevelopmentConfig, run_development_mcp};
 pub use remote_control::{RemoteConfig, RemoteEndpointFactory, RemoteEndpointFuture};
 pub use remote_reference::{RemoteReferenceClient, run_remote_reference};
+mod file_explorer;
 mod file_index;
 mod files;
 mod github;
@@ -509,6 +510,8 @@ async fn serve(
         groups: group_services,
         schedule_search: schedule_search_override,
     } = services;
+    // The File explorer reads through the same project-file port as Code, without a session.
+    let project_files = code.as_ref().and_then(|config| config.files.clone());
     let channels = connections::Channels {
         whatsapp: messaging.whatsapp,
         telegram: messaging.telegram,
@@ -834,6 +837,9 @@ async fn serve(
                 }
             }
             Command::FileIndex(command) => file_index.send(command),
+            Command::FileExplorer(command) => {
+                file_explorer::browse(project_files.clone(), command, events.clone()).await;
+            }
             Command::Teams(sovra_core::teams::TeamCommand::Run {
                 session_id,
                 prompt,
