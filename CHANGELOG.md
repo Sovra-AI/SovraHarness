@@ -15,8 +15,9 @@ package version.
 ## [Unreleased]
 
 - **Long Code sessions keep going.** When the helper's last call comes within OpenCode's
-  reserve of the model's context (15 % of it, at least 16k tokens), or the model refuses a
-  request as too long, the conversation is summarised in OpenCode's sections (objective,
+  reserve of the model's context (15 % of it, at least 16k tokens; the window comes from
+  the model catalogue, or 200k when it isn't listed), or the model refuses a request as
+  too long, the conversation is summarised in OpenCode's sections (objective,
   requirements, decisions, work state, next move, files, context) and the helper carries
   on from the summary; the conversation says "Older messages were summarised to save
   space." A summary that doesn't come back in that form changes nothing.

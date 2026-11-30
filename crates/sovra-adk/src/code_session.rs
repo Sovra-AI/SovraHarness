@@ -160,7 +160,7 @@ impl AdkHarness {
             sessions: Arc::new(InMemorySessionService::new()),
             session_id: session_id.to_owned(),
             retries: None,
-            context_window: None,
+            context_window: self.context_window,
             compaction: Arc::new(std::sync::Mutex::new(Compaction::default())),
         }
     }
