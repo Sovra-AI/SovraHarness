@@ -855,3 +855,117 @@ fn an_official_plugin_installs_with_one_click_then_offers_to_try_it(cx: &mut Tes
         }
     }
 }
+
+/// An official board plugin as it is once installed and on.
+fn installed_board_plugin(index: usize) -> InstalledPlugin {
+    let official = &sovra_core::plugins::OFFICIAL_PLUGINS[index];
+    let snapshot = sovra_core::plugins::RepositorySnapshot {
+        repository: official.github(),
+        commit: "0123456789abcdef0123456789abcdef01234567".into(),
+        description: Some(official.summary.into()),
+        skills: vec![
+            sovra_core::plugins::repository_skill(
+                official.starter().skill.into(),
+                official.starter().skill,
+                "Set up the board.",
+                "Help me set up my board.".into(),
+            )
+            .expect("valid skill"),
+        ],
+        manifests: Vec::new(),
+        module: None,
+        left_out: Vec::new(),
+    };
+    let (entry, _, pin) = snapshot.package().expect("package");
+    InstalledPlugin {
+        entry,
+        catalog_url: snapshot.repository.web_url(),
+        enabled: true,
+        github: Some(pin),
+    }
+}
+
+#[gpui_kit::test]
+fn a_board_is_set_up_with_its_key_before_start_developing_opens_code(cx: &mut TestAppContext) {
+    use sovra_core::code::{CodeCommand, CodeEvent, board_access::BoardAccess};
+
+    let index = sovra_core::plugins::OFFICIAL_PLUGINS
+        .iter()
+        .position(|plugin| plugin.boards.contains(&"raspberry-pi"))
+        .expect("the Raspberry Pi plugin");
+    let address = "pi@raspberrypi.local";
+    for sizing in SIZES {
+        let (window, commands, events) = plugins_window(cx, sizing, ThemeMode::Dark);
+        events
+            .send_blocking(Event::Plugins(PluginEvent::Loaded(PluginLibrary {
+                catalog_url: None,
+                installed: vec![installed_board_plugin(index)],
+            })))
+            .unwrap();
+        cx.run_until_parked();
+        while commands.try_recv().is_ok() {}
+        cx.update_window(window.into(), |_, window, cx| {
+            let set_up = format!("plugin-official-code-{index}-0");
+            reveal(window, set_up.clone(), cx);
+            window.click(set_up, cx);
+            reveal(window, "plugin-board-guide", cx);
+            reveal(window, "plugin-board-address", cx);
+            // Start developing waits for the key: a click sends nothing.
+            reveal(window, "plugin-board-start", cx);
+            window.click("plugin-board-start", cx);
+            assert!(window.try_find("plugin-board-password").is_none());
+            reveal(window, "plugin-board-check", cx);
+            window.click("plugin-board-check", cx);
+        })
+        .unwrap();
+        let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert!(
+            matches!(sent.as_slice(), [Command::Code(CodeCommand::CheckBoardAccess { address: sent })] if sent == address),
+            "only the connection check is sent: {sent:?}"
+        );
+
+        events
+            .send_blocking(Event::Code(CodeEvent::BoardAccess {
+                address: address.into(),
+                access: BoardAccess::NeedsKey {
+                    public_key: "ssh-ed25519 AAAA me@laptop".into(),
+                },
+            }))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "plugin-board-password", cx);
+            window.click("plugin-board-password", cx);
+            window.input("temppwd", cx);
+            reveal(window, "plugin-board-add-key", cx);
+            window.click("plugin-board-add-key", cx);
+        })
+        .unwrap();
+        let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert!(
+            matches!(sent.as_slice(), [Command::Code(CodeCommand::AddBoardKey { address: sent, password })] if sent == address && password.0 == "temppwd"),
+            "the password goes once, in the command"
+        );
+
+        events
+            .send_blocking(Event::Code(CodeEvent::BoardAccess {
+                address: address.into(),
+                access: BoardAccess::Ready,
+            }))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "plugin-board-start", cx);
+            window.click("plugin-board-start", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert!(
+            sent.iter().any(|command| matches!(command, Command::Code(CodeCommand::NewBoardProject { model, address: Some(sent) }) if model == "raspberry-pi" && sent == address)),
+            "Start developing opens a project for that board: {sent:?}"
+        );
+        cx.update_window(window.into(), |_, window, _| window.remove_window())
+            .unwrap();
+    }
+}

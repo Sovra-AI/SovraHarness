@@ -530,3 +530,23 @@ fn a_save_acknowledgement_updates_only_its_tab_without_switching_the_active_file
         "a late save never reopens a closed tab"
     );
 }
+
+#[test]
+fn board_access_is_kept_by_address() {
+    use crate::code::board_access::BoardAccess;
+
+    let mut state = CodeState::default();
+    state.apply(&CodeEvent::BoardAccess {
+        address: " pi@raspberrypi.local ".into(),
+        access: BoardAccess::Checking,
+    });
+    state.apply(&CodeEvent::BoardAccess {
+        address: "pi@raspberrypi.local".into(),
+        access: BoardAccess::Ready,
+    });
+    assert_eq!(state.board_access.len(), 1);
+    assert_eq!(
+        state.board_access["pi@raspberrypi.local"],
+        BoardAccess::Ready
+    );
+}

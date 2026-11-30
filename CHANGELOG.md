@@ -21,6 +21,18 @@ package version.
   folder. Refresh lists and opens those files, and leaves every other file
   unchanged.
 
+- **Set up a Raspberry Pi or BeagleBone Black, then start developing.** On Plugins, the
+  Raspberry Pi and BeagleBone plugins now offer **Set up my …** for each board. The panel
+  follows the official guide (Raspberry Pi Imager with SSH on; BeagleBone Black as
+  `debian@beaglebone.local` or `debian@192.168.7.2` over USB, password `temppwd`),
+  checks the board exactly as Deploy connects (key only, batch mode), and adds this
+  computer's SSH key with the board's password once, like `ssh-copy-id` (it creates a key
+  with `ssh-keygen` only when there is none). The password is used once and never stored
+  or shown again, and the board's identity is recorded the first time and refused if it
+  changes. **Start developing** then opens the Cursor-style Code workspace with a project
+  for that board, driven by the OpenCode conversation. USB boards (Pico, ESP32, Arduino)
+  go straight to **Start developing**.
+
 - **Code opens in three steps: choose a folder, choose a model, enter the coding environment.**
   Setup no longer mixes in permissions, board setup, session management or a chat composer.
   The existing native OpenCode engine runs beside an editable file explorer and tabs,

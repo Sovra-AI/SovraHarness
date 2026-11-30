@@ -5,6 +5,7 @@
 
 pub mod agent_files;
 mod agents;
+pub mod board_access;
 mod checkpoints;
 mod commands;
 pub mod compaction;
@@ -283,6 +284,17 @@ pub enum CodeCommand {
     ForgetApprovals {
         session_id: String,
     },
+    /// Checks whether this computer's SSH key reaches a board (`user@address`), as
+    /// Deploy will. Answers with [`CodeEvent::BoardAccess`].
+    CheckBoardAccess {
+        address: String,
+    },
+    /// Adds this computer's SSH key to a board with its password, once, as
+    /// `ssh-copy-id` does. The password is never stored or sent back.
+    AddBoardKey {
+        address: String,
+        password: crate::models::ModelSecret,
+    },
     /// Summarises the session's conversation now, as compaction does on its own near
     /// the model's limit. Answers with a [`CodeEvent::Notice`].
     Compact {
@@ -443,6 +455,11 @@ pub enum CodeEvent {
         questions: Option<Vec<question::QuestionPrompt>>,
     },
     Error(String),
+    /// Where a board's sign-in stands, by its `user@address`.
+    BoardAccess {
+        address: String,
+        access: board_access::BoardAccess,
+    },
     /// One project folder's entries, for the Files pane.
     Folder {
         session_id: String,
@@ -514,6 +531,8 @@ pub struct CodeState {
     pub questions: BTreeMap<String, (String, Vec<question::QuestionPrompt>)>,
     /// What the Files pane and the file tabs show, per session.
     pub files: BTreeMap<String, SessionFiles>,
+    /// Boards being set up for Deploy, by `user@address`.
+    pub board_access: BTreeMap<String, board_access::BoardAccess>,
 }
 
 /// At most this many file tabs stay open; the oldest closes first.
@@ -832,6 +851,10 @@ impl CodeState {
             } => {
                 self.slash_commands
                     .insert(session_id.clone(), commands.clone());
+            }
+            CodeEvent::BoardAccess { address, access } => {
+                self.board_access
+                    .insert(address.trim().to_owned(), access.clone());
             }
             CodeEvent::Error(message) => self.error = Some(message.clone()),
         }

@@ -2,6 +2,7 @@
 
 mod agent_defs;
 mod approvals;
+mod board_key;
 mod formatter;
 mod git;
 mod headless;
@@ -598,6 +599,10 @@ impl Actor {
                     live.shared.forget_approvals();
                 }
                 self.emit(CodeEvent::ApprovalsCleared { session_id }).await;
+            }
+            CodeCommand::CheckBoardAccess { address } => self.board_access(address, None).await,
+            CodeCommand::AddBoardKey { address, password } => {
+                self.board_access(address, Some(password)).await;
             }
             CodeCommand::Compact { session_id } => {
                 let live = self
@@ -1261,6 +1266,48 @@ impl Actor {
     }
 
     /// Renames a session from its first request, unless it was renamed meanwhile.
+    /// Checks a board's SSH sign-in, or adds this computer's key to it with its
+    /// password, off the actor; the answer arrives as [`CodeEvent::BoardAccess`].
+    async fn board_access(
+        &mut self,
+        address: String,
+        password: Option<sovra_core::models::ModelSecret>,
+    ) {
+        use sovra_core::code::board_access::BoardAccess;
+
+        let address = address.trim().to_owned();
+        let Some(home) = self.config.as_ref().and_then(|config| config.home.clone()) else {
+            self.emit(CodeEvent::BoardAccess {
+                address,
+                access: BoardAccess::Failed(
+                    "Sovra couldn't find your home folder for SSH keys.".into(),
+                ),
+            })
+            .await;
+            return;
+        };
+        let pending = if password.is_some() {
+            BoardAccess::Adding
+        } else {
+            BoardAccess::Checking
+        };
+        self.emit(CodeEvent::BoardAccess {
+            address: address.clone(),
+            access: pending,
+        })
+        .await;
+        let events = self.events.clone();
+        self.spawner.spawn(async move {
+            let access = match password {
+                Some(password) => board_key::add_key(&home, &address, &password).await,
+                None => board_key::check(&home, &address).await,
+            };
+            let _ = events
+                .send(Event::Code(CodeEvent::BoardAccess { address, access }))
+                .await;
+        });
+    }
+
     async fn titled(&mut self, named: Titled) {
         let Ok(index) = self.index(&named.session_id) else {
             return;

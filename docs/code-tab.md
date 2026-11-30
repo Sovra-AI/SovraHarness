@@ -37,6 +37,27 @@ Everything else (permission mode, model, instructions, the project's name, git) 
 behind **More** at the top right. **Projects** on the left lists your recent and archived
 projects.
 
+### Starting from a board
+
+On **Plugins**, an installed Raspberry Pi or BeagleBone plugin offers **Set up my …**
+for each board. The panel follows the board's official guide:
+[Raspberry Pi getting started](https://www.raspberrypi.com/documentation/computers/getting-started.html)
+(Imager with a username, password and SSH turned on; `pi@raspberrypi.local`) or
+[BeagleBone Black](https://docs.beagleboard.org/boards/beaglebone/black/)
+(`debian@beaglebone.local`, or `debian@192.168.7.2` over the USB cable; password
+`temppwd`). **Check the connection** runs `ssh -o BatchMode=yes` exactly as Deploy
+will, recording a new board's host key on first contact (`accept-new`) and refusing a
+changed one. When the board refuses the key, the panel asks for its password once and
+adds this computer's public key to `~/.ssh/authorized_keys` on the board the way
+`ssh-copy-id` does: a private `~/.ssh`, mode 600, no duplicate line. Sovra uses the
+existing `~/.ssh/id_ed25519`, `id_ecdsa` or `id_rsa` key and runs
+`ssh-keygen -t ed25519` only when there is none. The password travels in the command
+as a secret, is never stored, logged or sent back in an event, and the field is cleared
+on use. **Start developing** is enabled once the key works; it opens the workspace with
+a new project for that board at that address. USB boards (Pico, ESP32, Arduino) skip
+the key step. The rules are in `sovra-core/src/code/board_access.rs`; the SSH work is in
+`sovra-runtime/src/code/board_key.rs`.
+
 ## Give the helper skills
 
 A skill is a set of instructions for one kind of task, kept as a Markdown file. The

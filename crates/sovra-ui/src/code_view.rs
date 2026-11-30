@@ -492,12 +492,18 @@ impl CodeView {
         }
     }
 
-    /// Starts a project for a board in one click (from the board picker elsewhere).
-    pub(crate) fn start_board_project(&mut self, model: &str, cx: &mut Context<Self>) {
+    /// Starts a project for a board in one click, at `address` when the board's
+    /// setup on Plugins checked it.
+    pub(crate) fn start_board_project(
+        &mut self,
+        model: &str,
+        address: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.send(
             CodeCommand::NewBoardProject {
                 model: model.to_owned(),
-                address: None,
+                address,
             },
             cx,
         );
@@ -586,6 +592,7 @@ impl CodeView {
             | CodeEvent::SlashCommandsLoaded { .. }
             | CodeEvent::Question { .. }
             | CodeEvent::Notice { .. }
+            | CodeEvent::BoardAccess { .. }
             | CodeEvent::DraftSaved { .. }
             | CodeEvent::DraftFailed { .. }
             | CodeEvent::TurnStarted { .. }

@@ -35,6 +35,7 @@ use crate::{
 const INSTALLED_PAGE_SIZE: usize = 20;
 /// Room for each official plugin's action buttons in one ID range.
 const OFFICIAL_ACTION_SLOTS: usize = 8;
+mod board_setup;
 mod cleanup;
 
 pub(crate) struct PluginBrowser {
@@ -54,6 +55,12 @@ pub(crate) struct PluginBrowser {
     /// The page column's width, so the two ways of adding sit side by side only
     /// when both fit.
     width_class: design::WidthClass,
+    /// The board whose setup panel is open (a `code::DEVICE_MODELS` id).
+    board: Option<&'static str>,
+    board_address: Entity<InputState>,
+    /// Used once to add this computer's SSH key, then cleared; never stored.
+    board_password: Entity<InputState>,
+    board_notice: Option<String>,
     _search: Subscription,
 }
 
@@ -83,6 +90,15 @@ impl PluginBrowser {
             confirm_code: None,
             installing: None,
             width_class: design::WidthClass::Compact,
+            board: None,
+            board_address: cx
+                .new(|cx| InputState::new(window, cx).placeholder("pi@raspberrypi.local")),
+            board_password: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("The board's password")
+                    .masked(true)
+            }),
+            board_notice: None,
             _search: subscription,
         }
     }
@@ -314,7 +330,7 @@ fn official_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement 
             cx,
         ));
     for (index, plugin) in OFFICIAL_PLUGINS.iter().enumerate() {
-        section = section.child(official_card(index, plugin, &shell.plugins, cx));
+        section = section.child(official_card(index, plugin, shell, cx));
     }
     section
 }
@@ -322,10 +338,11 @@ fn official_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement 
 fn official_card(
     index: usize,
     plugin: &'static OfficialPlugin,
-    browser: &PluginBrowser,
+    shell: &Shell,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
+    let browser = &shell.plugins;
     let state = &browser.state;
     let busy = state.busy;
     let id = plugin.id();
@@ -385,28 +402,35 @@ fn official_card(
         .flex_wrap()
         .items_center()
         .gap(t.space.small);
+    let mut setup = None;
     if enabled {
-        // A board plugin's first step is building for the board: one click opens Code
-        // with a project for it, where Deploy puts it on the board.
+        // A board plugin starts by picking the board: its setup follows the official
+        // guide, lets this computer in with an SSH key, then opens Code for it.
         for (slot, board) in plugin.boards.iter().enumerate() {
             let Some(model) = sovra_core::code::device_model(board) else {
                 continue;
             };
             let name = model.name.split(" (").next().unwrap_or(model.name);
+            let open = browser.board == Some(model.id);
+            if open {
+                setup = Some(board_setup::panel(model, shell, cx));
+            }
+            let button = design::button(
+                format!("plugin-official-code-{index}-{slot}"),
+                format!("Set up my {name}"),
+                cx,
+            );
+            let button = if open { button.primary() } else { button };
             actions = actions.child(
-                design::primary_button(
-                    format!("plugin-official-code-{index}-{slot}"),
-                    format!("Code for my {name}"),
-                    cx,
-                )
-                .icon(IconName::Code)
-                .accessibility_label(format!(
-                    "Code for my {name}: open the Code workspace with a new project"
-                ))
-                .disabled(busy)
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.code_for_board(board, cx);
-                })),
+                button
+                    .icon(IconName::Cpu)
+                    .accessibility_label(format!(
+                        "Set up my {name}: connect it, then start developing for it"
+                    ))
+                    .disabled(busy)
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.toggle_board_setup(model, window, cx);
+                    })),
             );
         }
         // Each button starts one of its skills in chat with a ready request, so the
@@ -468,7 +492,8 @@ fn official_card(
                 .text_color(t.text_secondary)
                 .child("What you can do next")
         }))
-        .child(actions.child(learn));
+        .child(actions.child(learn))
+        .children(setup);
 
     card(cx)
         .id(("plugin-official-card", index))
