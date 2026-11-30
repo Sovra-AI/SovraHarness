@@ -10,6 +10,7 @@ fn session(id: &str, mode: PermissionMode) -> CodeSessionSummary {
         draft: String::new(),
         archived: false,
         device: None,
+        language: None,
     }
 }
 
@@ -471,4 +472,20 @@ fn file_tabs_open_close_and_stay_bounded() {
         session_id: "a".into(),
     });
     assert!(!state.files.contains_key("a"));
+}
+
+#[test]
+fn language_choices_are_one_short_line_and_follow_the_session() {
+    use super::{LANGUAGES, normalize_language};
+    assert!(LANGUAGES.contains(&"Python") && LANGUAGES.contains(&"Rust"));
+    assert_eq!(normalize_language("  "), Ok(None));
+    assert_eq!(normalize_language(" Go "), Ok(Some("Go".into())));
+    assert!(normalize_language(&"x".repeat(41)).is_err());
+    assert!(normalize_language("a\nb").is_err());
+    let mut state = loaded(vec![session("a", PermissionMode::Manual)], false);
+    state.apply(&CodeEvent::LanguageChanged {
+        session_id: "a".into(),
+        language: Some("Python".into()),
+    });
+    assert_eq!(state.sessions[0].language.as_deref(), Some("Python"));
 }

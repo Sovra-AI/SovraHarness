@@ -1,5 +1,5 @@
 //! The Code conversation: prompts, streamed replies, one row per tool call with its
-//! change or output, approval cards, the todo list and examples for a new session.
+//! change or output, approval cards and the todo list.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -19,26 +19,6 @@ use sovra_core::code::{
 use super::CodeView;
 use crate::agui_widgets::agent_markdown;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
-
-/// One click starts each of these; they cover the first things people ask.
-pub(super) const EXAMPLES: [(&str, &str); 4] = [
-    (
-        "Explain this project",
-        "Explain how this project is organized: what it does, the main parts, and how to build, run and test it.",
-    ),
-    (
-        "Run the tests",
-        "Run this project's tests. If any fail, find out why and fix them.",
-    ),
-    (
-        "Find something to improve",
-        "Look through this project and suggest the three most valuable small improvements. Don't change anything yet.",
-    ),
-    (
-        "Start a new project here",
-        "Set up a new project in this folder. Ask me what I'd like to build first.",
-    ),
-];
 
 fn call_icon(call: &CodeCall) -> IconName {
     match call.state {
@@ -88,9 +68,7 @@ impl CodeView {
             .upgrade()
             .and_then(|shell| shell.read(cx).state.code.questions.get(session_id).cloned());
         if entries.is_empty() {
-            return column
-                .child(Self::examples(session_id, cx))
-                .into_any_element();
+            return column.into_any_element();
         }
         for (index, entry) in entries.iter().enumerate() {
             column = column.child(match entry {
@@ -199,47 +177,6 @@ impl CodeView {
             }
         }
         column.into_any_element()
-    }
-
-    fn examples(session_id: &str, cx: &mut Context<Self>) -> AnyElement {
-        let t = design::tokens(cx);
-        let mut chips = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
-        for (index, (label, prompt)) in EXAMPLES.into_iter().enumerate() {
-            let session_id = session_id.to_owned();
-            chips = chips.child(
-                design::button(format!("code-example-{index}"), label, cx)
-                    .outline()
-                    .tooltip(prompt)
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.submit(&session_id, prompt.to_owned(), window, cx);
-                    })),
-            );
-        }
-        v_flex()
-            .id("code-welcome")
-            .test_support()
-            .w_full()
-            .min_w_0()
-            .gap(t.space.medium)
-            .py(t.space.large)
-            .child(
-                div()
-                    .sovra_text(TextRole::SectionTitle, cx)
-                    .child("What would you like to build or fix?"),
-            )
-            .child(
-                div()
-                    .whitespace_normal()
-                    .sovra_text(TextRole::Body, cx)
-                    .text_color(t.text_secondary)
-                    .child(
-                        "Describe it below in your own words. The helper reads your project, \
-                         makes the changes, runs your tests and shows every change before or \
-                         as it makes it.",
-                    ),
-            )
-            .child(chips)
-            .into_any_element()
     }
 
     fn call_row(
@@ -508,7 +445,7 @@ fn hash(text: &str) -> usize {
         .fold(5381usize, |h, b| h.wrapping_mul(33) ^ usize::from(b))
 }
 
-fn diff_view(change: &FileChange, cx: &mut Context<CodeView>) -> AnyElement {
+pub(super) fn diff_view(change: &FileChange, cx: &mut Context<CodeView>) -> AnyElement {
     let t = design::tokens(cx);
     let mut lines = v_flex().w_full().min_w_0();
     for line in &change.lines {

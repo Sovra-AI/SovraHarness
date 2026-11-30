@@ -584,6 +584,7 @@ impl Access {
             instructions: Vec::new(),
             search: None,
             device: None,
+            language: None,
             skills: None,
             remote_tools: Vec::new(),
         };

@@ -455,6 +455,24 @@ impl Actor {
                 }
                 self.set_mode(session_id, mode).await?;
             }
+            CodeCommand::SetLanguage {
+                session_id,
+                language,
+            } => {
+                let language = match language {
+                    Some(text) => sovra_core::code::normalize_language(&text)?,
+                    None => None,
+                };
+                let index = self.index(&session_id)?;
+                let mut next = self.book.clone();
+                next.sessions[index].language.clone_from(&language);
+                self.save(next).await?;
+                self.emit(CodeEvent::LanguageChanged {
+                    session_id,
+                    language,
+                })
+                .await;
+            }
             CodeCommand::Archive { session_id } => self.archive(session_id).await?,
             CodeCommand::SetModel { session_id, model } => {
                 if model
@@ -1104,6 +1122,7 @@ impl Actor {
                 .device
                 .as_ref()
                 .map(sovra_core::code::DeviceTarget::prompt_context),
+            language: session.language.clone(),
         };
         let _ = events
             .send(Event::Code(CodeEvent::TurnStarted {
@@ -1435,6 +1454,7 @@ impl Actor {
             draft: String::new(),
             archived: false,
             device,
+            language: None,
         };
         if let Some(like) = like {
             session.title = like.title;

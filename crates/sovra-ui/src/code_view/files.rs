@@ -20,10 +20,11 @@ use gpui_kit::{
     Styled as _, TestSupportExt as _, Window, div, img, relative,
 };
 use sovra_core::code::{
-    CodeCommand, CodeSessionSummary, FileState, FolderEntry, Found, FoundFiles,
+    CodeCommand, CodeEntry, CodeSessionSummary, FileChange, FileState, FolderEntry, Found,
+    FoundFiles,
 };
 
-use super::{CodeView, Drawing, Front};
+use super::{CodeView, Drawing, Front, TabBody, transcript::diff_view};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 
 /// What the Files pane shows for one session, copied out of the shell's state without
@@ -36,6 +37,8 @@ pub(super) struct FilesView {
     active: Option<String>,
     /// git's state per changed path, for the tree's colours.
     states: BTreeMap<String, FileState>,
+    /// The helper's latest change per file in this session, newest last.
+    changes: Vec<FileChange>,
 }
 
 /// The key under which a session's folder is remembered as expanded or requested.
@@ -100,6 +103,20 @@ impl CodeView {
                     .collect()
             })
             .unwrap_or_default();
+        let mut changes: Vec<FileChange> = Vec::new();
+        for entry in state
+            .transcripts
+            .get(session_id)
+            .map(|transcript| transcript.entries.as_slice())
+            .unwrap_or_default()
+        {
+            if let CodeEntry::Call(call) = entry
+                && let Some(change) = &call.change
+            {
+                changes.retain(|earlier| earlier.path != change.path);
+                changes.push(change.clone());
+            }
+        }
         match state.files.get(session_id) {
             Some(files) => FilesView {
                 folders: files.folders.clone(),
@@ -107,9 +124,11 @@ impl CodeView {
                 error: files.error.clone(),
                 active: files.active.clone(),
                 states,
+                changes,
             },
             None => FilesView {
                 states,
+                changes,
                 ..FilesView::default()
             },
         }
@@ -118,18 +137,7 @@ impl CodeView {
     /// Asks for a folder's listing once; a later answer or failure shows in the pane.
     /// `listed` is whether the state already has it (the caller knows where the state
     /// is readable: the shell may be mid-update when an event arrives).
-    pub(super) fn request_folder(
-        &mut self,
-        session_id: &str,
-        path: &str,
-        listed: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let key = folder_key(session_id, path);
-        if listed || self.requested_folders.contains(&key) {
-            return;
-        }
-        self.requested_folders.insert(key);
+    pub(super) fn request_folder(&mut self, session_id: &str, path: &str, cx: &mut Context<Self>) {
         self.dispatch(
             CodeCommand::ListFolder {
                 session_id: session_id.to_owned(),
@@ -137,6 +145,30 @@ impl CodeView {
             },
             cx,
         );
+    }
+
+    /// Lists the project folder and every folder already shown again: after a turn the
+    /// helper may have added or removed files. `state` is passed in because the shell may
+    /// be mid-update when the event arrives.
+    pub(super) fn refresh_folders(
+        &mut self,
+        session_id: &str,
+        state: &sovra_core::code::CodeState,
+        cx: &mut Context<Self>,
+    ) {
+        let mut paths: Vec<String> = vec![String::new()];
+        if let Some(files) = state.files.get(session_id) {
+            paths.extend(
+                files
+                    .folders
+                    .keys()
+                    .filter(|path| !path.is_empty())
+                    .cloned(),
+            );
+        }
+        for path in paths {
+            self.request_folder(session_id, &path, cx);
+        }
     }
 
     fn file_clicked(
@@ -159,9 +191,12 @@ impl CodeView {
                         .get(session_id)
                         .is_some_and(|files| files.folders.contains_key(path))
                 });
-                self.request_folder(session_id, path, listed, cx);
+                if !listed {
+                    self.request_folder(session_id, path, cx);
+                }
             }
         } else {
+            self.tab_body = TabBody::File;
             self.open_file(session_id, path, cx);
         }
         cx.notify();
@@ -262,6 +297,13 @@ impl CodeView {
                             cx.notify();
                         })),
                 );
+            }
+            if !view.changes.is_empty() {
+                body = body.child(caption("Changed by the helper", cx));
+                for change in view.changes.iter().rev() {
+                    body = body.child(Self::change_row(&session.id, change, &view, cx));
+                }
+                body = body.child(caption("Project", cx));
             }
             body = body.child(self.tree(&view, &session.id, "", cx));
             if view
@@ -414,6 +456,51 @@ impl CodeView {
         column
     }
 
+    /// One file the helper changed this session; opening it shows the change first.
+    fn change_row(
+        session_id: &str,
+        change: &FileChange,
+        view: &FilesView,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let id: SharedString = format!("code-change-{}", change.path).into();
+        let sid = session_id.to_owned();
+        let target = change.path.clone();
+        let summary = if change.created {
+            format!("new · +{}", change.added)
+        } else {
+            format!("+{} −{}", change.added, change.removed)
+        };
+        design::button(id, "", cx)
+            .ghost()
+            .w_full()
+            .icon(IconName::Pencil)
+            .accessibility_label(format!("See the change to {}", file_name(&change.path)))
+            .selected(view.active.as_deref() == Some(change.path.as_str()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .sovra_text(TextRole::Body, cx)
+                    .child(change.path.clone()),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child(summary),
+            )
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.tab_body = TabBody::Changes;
+                view.open_file(&sid, &target, cx);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
     fn found_row(
         session_id: &str,
         path: &str,
@@ -486,6 +573,12 @@ impl CodeView {
         }
         let editor = self.editor.as_ref().map(|(_, state)| state.clone())?;
         let is_drawing = language_for(&active) == "xml" && active.to_lowercase().ends_with(".svg");
+        let change = self
+            .files_view(&session.id, cx)
+            .changes
+            .into_iter()
+            .find(|change| change.path == active);
+        let shows_changes = change.is_some() && self.tab_body == TabBody::Changes;
         let mut row = h_flex()
             .id("code-file-tabs")
             .test_support()
@@ -535,6 +628,29 @@ impl CodeView {
                 );
             }
         }
+        if change.is_some() {
+            row = row.child(
+                design::button(
+                    "code-show-changes",
+                    if shows_changes { "File" } else { "Changes" },
+                    cx,
+                )
+                .ghost()
+                .icon(if shows_changes {
+                    IconName::File
+                } else {
+                    IconName::Pencil
+                })
+                .tooltip("Switch between the file and what the helper changed in it")
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.tab_body = match view.tab_body {
+                        TabBody::File => TabBody::Changes,
+                        TabBody::Changes => TabBody::File,
+                    };
+                    cx.notify();
+                })),
+            );
+        }
         if is_drawing {
             let shows_source = self.drawing == Drawing::Source;
             row = row.child(
@@ -580,7 +696,17 @@ impl CodeView {
                 .min_w_0()
                 .min_h_0()
                 .child(row)
-                .child(if is_drawing && self.drawing == Drawing::Picture {
+                .child(if let Some(change) = change.filter(|_| shows_changes) {
+                    div()
+                        .id("code-changes")
+                        .test_support()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .p(t.space.medium)
+                        .child(diff_view(&change, cx))
+                } else if is_drawing && self.drawing == Drawing::Picture {
                     let bytes = shell
                         .read(cx)
                         .state

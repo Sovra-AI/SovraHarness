@@ -129,6 +129,20 @@ package version.
   also take **Not now, do this instead** with a sentence the helper continues from
   rather than retrying. Plan mode still refuses edits whatever the rules say.
 
+- **Code: a quiet workspace and a language choice.** With a project open the bar is
+  just Projects, Files, the project's name and More; a project started from a board
+  plugin adds where it runs and **Deploy**. The suggestion chips and Copy draft left the
+  conversation (Copy draft is under More). The start page gained a third step,
+  **Language**: pick any language for new code, or let the helper decide; it can be
+  changed later under More and the helper is told about it.
+- **Code: two steps to start.** The Code page opens on a model picker and a **Choose a
+  folder** button, with one quiet line for boards ("Have a Raspberry Pi or another board?
+  Connect it"). The model you pick applies to the project you open; without a connected
+  model the page offers **Add an AI model**.
+- **Code: see what the helper changed.** Files you changed through the helper are listed
+  under **Changed by the helper** at the top of Files, with how many lines came and went.
+  Open one and the tab shows the change first; **File** shows the whole file, **Changes**
+  brings the change back. **Undo changes** still puts everything back in one click.
 - **Code: Deploy reads as one line.** Pressing **Deploy** shows "Deploy to Raspberry Pi"
   in the conversation instead of the long built-in request, and a deploy never renames the
   project. The helper's steps and the board's first output follow underneath as before.

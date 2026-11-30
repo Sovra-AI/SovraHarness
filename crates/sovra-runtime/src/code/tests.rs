@@ -988,3 +988,34 @@ async fn deploy_shows_as_one_line_in_the_conversation() {
     ));
     stop(client).await;
 }
+
+#[tokio::test]
+async fn the_language_choice_is_saved_with_the_session() {
+    let temp = tempfile::tempdir().unwrap();
+    let client = client(&temp.path().join("code"));
+    let project = temp.path().join("garden");
+    std::fs::create_dir_all(&project).unwrap();
+    let session = open(&client, &project).await;
+    send(
+        &client,
+        CodeCommand::SetLanguage {
+            session_id: session.id.clone(),
+            language: Some(" Python ".into()),
+        },
+    );
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::LanguageChanged { language: Some(language), .. } if language == "Python"
+    ));
+    send(
+        &client,
+        CodeCommand::SetLanguage {
+            session_id: session.id.clone(),
+            language: Some("x".repeat(41)),
+        },
+    );
+    assert!(matches!(next(&client).await, CodeEvent::Error(_)));
+    let saved = load(&client).await;
+    assert_eq!(saved[0].language.as_deref(), Some("Python"));
+    stop(client).await;
+}

@@ -12,14 +12,18 @@ Developer words (diff, commit, subagent) are used on the Code tab only.
 
 ## Four steps
 
-1. **Connect.** On the Code page choose **Open a folder on this computer**, or **Connect a
-   board or another computer**: pick it from the list, type its address the way you would
-   after `ssh` (for example `pi@raspberrypi.local`), and press **Create project and
-   connect**. Sovra uses your SSH keys and never asks the board for a password.
+1. **Start.** On the Code page pick the model, press **Choose a folder** (an empty folder is
+   fine) and, if you like, pick the language for new code. You are in the workspace. For
+   a board, install its plugin (Raspberry Pi, BeagleBone, …) and press **Code for my …**
+   on the Plugins page: the project opens with the board set, its address is shown next
+   to the project's name (click it to change, as you would type it after `ssh`), and
+   **Deploy** appears. Sovra uses your SSH keys and never asks the board for a password.
 2. **Work.** Say what you want in the box at the bottom. The helper reads your files, makes
    the changes, runs the checks and shows every change; **Undo changes** puts them back.
    **Files** (⌘B) shows the project's folders; click a file to read it in a tab, or type
-   in **Find a file…** (⌘P) to jump to one by name. On a wide window the file sits
+   in **Find a file…** (⌘P) to jump to one by name. Files the helper changed are listed
+   at the top under **Changed by the helper**; open one to see the change, and **File** for
+   the whole file. On a wide window the file sits
    beside the conversation; on a narrow one **Chat** brings the conversation back.
 3. **Draw and code.** Ask for a wiring drawing or a schematic and for the code that goes
    with it. The helper saves the drawing as an SVG file; click it in **Files** to see the

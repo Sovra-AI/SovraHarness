@@ -97,6 +97,7 @@ fn turn(prompt: &str, mode: PermissionMode) -> CodeTurn {
         }],
         search: None,
         device: None,
+        language: None,
         skills: None,
     }
 }
@@ -224,6 +225,7 @@ fn oversized_project_instructions_are_cut() {
         ],
         search: None,
         device: None,
+        language: None,
         ..turn("x", PermissionMode::Manual)
     };
     let text = instruction("/work/app", &huge);

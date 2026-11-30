@@ -111,6 +111,45 @@ pub struct CodeSessionSummary {
     /// The board this project is built for and deployed to, if any.
     #[serde(default)]
     pub device: Option<DeviceTarget>,
+    /// The programming language the person wants new code in; `None` lets the helper
+    /// follow the project or choose.
+    #[serde(default)]
+    pub language: Option<String>,
+}
+
+/// Languages the start page offers; any other is typed into the request.
+pub const LANGUAGES: &[&str] = &[
+    "Python",
+    "JavaScript",
+    "TypeScript",
+    "Rust",
+    "Go",
+    "Java",
+    "C#",
+    "C",
+    "C++",
+    "Swift",
+    "Kotlin",
+    "Ruby",
+    "PHP",
+    "Dart",
+    "Shell",
+    "HTML & CSS",
+    "SQL",
+    "MicroPython",
+    "Arduino C++",
+];
+
+/// A language choice is one short line; blank means no preference.
+pub fn normalize_language(text: &str) -> Result<Option<String>, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    if text.chars().count() > 40 || text.chars().any(char::is_control) {
+        return Err("Use a language name of up to 40 characters.".to_owned());
+    }
+    Ok(Some(text.to_owned()))
 }
 
 /// A session name is one readable line, bounded independently of UTF-8 byte size.
@@ -148,6 +187,11 @@ pub enum CodeCommand {
     SetMode {
         session_id: String,
         mode: PermissionMode,
+    },
+    /// The language new code is written in; `None` lets the helper follow the project.
+    SetLanguage {
+        session_id: String,
+        language: Option<String>,
     },
     SetModel {
         session_id: String,
@@ -296,6 +340,10 @@ pub enum CodeEvent {
     ModeChanged {
         session_id: String,
         mode: PermissionMode,
+    },
+    LanguageChanged {
+        session_id: String,
+        language: Option<String>,
     },
     ModelChanged {
         session_id: String,
@@ -572,6 +620,15 @@ impl CodeState {
             CodeEvent::InstructionsLoaded { session_id, files } => {
                 if self.open_session(session_id).is_some() {
                     self.instructions.insert(session_id.clone(), files.clone());
+                }
+            }
+            CodeEvent::LanguageChanged {
+                session_id,
+                language,
+            } => {
+                if let Some(session) = self.sessions.iter_mut().find(|s| s.id == *session_id) {
+                    session.language.clone_from(language);
+                    self.error = None;
                 }
             }
             CodeEvent::ModeChanged { session_id, mode } => {

@@ -310,6 +310,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         CodeEvent::Renamed { session_id, .. }
         | CodeEvent::InstructionsLoaded { session_id, .. }
         | CodeEvent::ModeChanged { session_id, .. }
+        | CodeEvent::LanguageChanged { session_id, .. }
         | CodeEvent::ModelChanged { session_id, .. }
         | CodeEvent::DraftSaved { session_id, .. }
         | CodeEvent::DraftFailed { session_id, .. }
@@ -438,6 +439,7 @@ mod tests {
             draft: String::new(),
             archived,
             device: None,
+            language: None,
         };
         let sessions = [
             session("newest-other", "/other", false),

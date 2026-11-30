@@ -25,6 +25,7 @@ fn session() -> CodeSessionSummary {
         draft: String::new(),
         archived: false,
         device: None,
+        language: None,
     }
 }
 

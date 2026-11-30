@@ -99,6 +99,8 @@ pub struct CodeTurn {
     pub search: Option<crate::SearchClient>,
     /// Which board the project runs on, when the session has one.
     pub device: Option<String>,
+    /// The language the person wants new code in, when they chose one.
+    pub language: Option<String>,
     /// The skills the helper may load (`sovra_core::code::skills::guidance`).
     pub skills: Option<String>,
     /// Tools of connected services offered to this turn, each gated by the session's
@@ -473,6 +475,13 @@ fn instruction(root: &str, turn: &CodeTurn) -> String {
     );
     if let Some(device) = &turn.device {
         let _ = write!(text, "\n\nTarget device: {device}");
+    }
+    if let Some(language) = &turn.language {
+        let _ = write!(
+            text,
+            "\n\nPreferred language: {language}. Write new code and new projects in it with its \
+             usual tooling; keep the language a project already uses."
+        );
     }
     if let Some(skills) = &turn.skills {
         let _ = write!(text, "\n\n{skills}");

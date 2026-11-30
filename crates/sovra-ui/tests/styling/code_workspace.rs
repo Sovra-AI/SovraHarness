@@ -77,6 +77,7 @@ fn session(id: &str) -> CodeSessionSummary {
         draft: String::new(),
         archived: false,
         device: None,
+        language: None,
     }
 }
 
@@ -154,7 +155,8 @@ fn code_folder_picker_rename_and_sessions_work_at_every_size(cx: &mut TestAppCon
             );
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
-                window.click("code-open-project", cx);
+                reveal(window, "code-workspace-scroll", "code-start-project", cx);
+                window.click("code-start-project", cx);
             })
             .unwrap();
             assert!(cx.did_prompt_for_paths());
@@ -169,7 +171,8 @@ fn code_folder_picker_rename_and_sessions_work_at_every_size(cx: &mut TestAppCon
             );
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
-                window.click("code-open-project", cx);
+                reveal(window, "code-workspace-scroll", "code-start-project", cx);
+                window.click("code-start-project", cx);
             })
             .unwrap();
             cx.simulate_path_prompt_response(|_| Some(vec!["/test/project".into()]));
@@ -276,7 +279,7 @@ fn code_folder_picker_rename_and_sessions_work_at_every_size(cx: &mut TestAppCon
                 open_more(window, cx);
                 reveal(window, "code-workspace-scroll", "code-model", cx);
                 reveal(window, "code-workspace-scroll", "code-mode", cx);
-                reveal(window, "code-composer", "code-copy-draft", cx);
+                reveal(window, "code-workspace-scroll", "code-copy-draft", cx);
             })
             .unwrap();
         }
@@ -356,7 +359,8 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
             window.find("code-draft-status").label(),
             Some("Saving draft")
         );
-        reveal(window, "code-composer", "code-copy-draft", cx);
+        open_more(window, cx);
+        reveal(window, "code-workspace-scroll", "code-copy-draft", cx);
         window.click("code-copy-draft", cx);
         assert_eq!(
             cx.read_from_clipboard().unwrap().text().unwrap(),
@@ -391,7 +395,8 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
     );
     deliver(&events, CodeEvent::Opened(b), cx);
     cx.update_window(window.into(), |_, window, cx| {
-        reveal(window, "code-composer", "code-copy-draft", cx);
+        open_more(window, cx);
+        reveal(window, "code-workspace-scroll", "code-copy-draft", cx);
         window.click("code-copy-draft", cx);
         assert_eq!(
             cx.read_from_clipboard().unwrap().text().unwrap(),
@@ -411,7 +416,8 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
     a.draft = "First".into();
     deliver(&events, CodeEvent::Opened(a), cx);
     cx.update_window(window.into(), |_, window, cx| {
-        reveal(window, "code-composer", "code-copy-draft", cx);
+        open_more(window, cx);
+        reveal(window, "code-workspace-scroll", "code-copy-draft", cx);
         window.click("code-copy-draft", cx);
         assert_eq!(
             cx.read_from_clipboard().unwrap().text().unwrap(),
@@ -450,12 +456,16 @@ fn a_turn_streams_asks_for_approval_and_can_be_stopped_at_every_size(cx: &mut Te
         );
         assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
         deliver(&events, CodeEvent::Opened(s.clone()), cx);
-        // A new session offers one-click examples that send straight away.
+        // The request is typed into the box and sent with the one button.
         cx.update_window(window.into(), |_, window, cx| {
-            reveal(window, "code-workspace-scroll", "code-example-0", cx);
-            window.click("code-example-0", cx);
+            reveal(window, "code-composer", "code-draft", cx);
+            window.click("code-draft", cx);
+            window.input("Explain how this project is organized.", cx);
+            reveal(window, "code-composer", "code-send", cx);
+            window.click("code-send", cx);
         })
         .unwrap();
+        settle(cx);
         assert!(matches!(
             take(&commands),
             CodeCommand::Send { session_id, prompt } if session_id == s.id && prompt.starts_with("Explain")
@@ -684,7 +694,7 @@ fn the_helpers_question_card_answers_and_skips_at_every_size(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-fn connect_and_deploy_are_one_step_each_at_every_size(cx: &mut TestAppContext) {
+fn deploy_and_the_board_show_only_for_a_board_project_at_every_size(cx: &mut TestAppContext) {
     for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             let (client, commands, events) = Client::loopback();
@@ -710,44 +720,27 @@ fn connect_and_deploy_are_one_step_each_at_every_size(cx: &mut TestAppContext) {
                 },
                 cx,
             );
-            // The start screen offers two choices and nothing else to configure.
-            cx.update_window(window.into(), |_, window, cx| {
-                window.render_frame(cx);
-                reveal(window, "code-workspace-scroll", "code-start-project", cx);
-                assert!(window.find("code-start-project").visible());
-                reveal(window, "code-workspace-scroll", "code-start-connect", cx);
-                assert!(window.try_find("code-connect-panel").is_none());
-                window.click("code-start-connect", cx);
-                window.render_frame(cx);
-                reveal(window, "code-workspace-scroll", "code-device-address", cx);
-                window.click("code-device-address", cx);
-                window.input("pi@test.local", cx);
-                reveal(window, "code-workspace-scroll", "code-start-create", cx);
-                window.click("code-start-create", cx);
-                window.render_frame(cx);
-                // No board picked yet: a plain sentence says what to do, nothing is sent.
-                assert!(window.find("code-error").visible());
-            })
-            .unwrap();
-            assert!(commands.try_recv().is_err());
-            // A project on this computer: the top bar offers to connect a board.
+            // A project on this computer: the bar is Projects, Files, the name and More.
             let plain = session("plain");
             deliver(&events, CodeEvent::Opened(plain.clone()), cx);
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
-                assert!(window.find("code-connect").visible());
+                assert!(window.find("code-more").visible());
                 assert!(window.try_find("code-deploy").is_none());
+                assert!(window.try_find("code-target").is_none());
+                assert!(window.try_find("code-connect").is_none());
+                assert!(window.try_find("code-open-project").is_none());
                 assert!(
-                    window.try_find("code-rename").is_none(),
-                    "settings stay behind More"
+                    window.try_find("code-example-0").is_none(),
+                    "no suggestion chips"
                 );
-                window.click("code-connect", cx);
-                window.render_frame(cx);
-                assert!(window.try_find("code-connect-panel").is_some());
-                reveal(window, "code-workspace-scroll", "code-device-address", cx);
+                assert!(
+                    window.try_find("code-copy-draft").is_none(),
+                    "no Copy draft in the box"
+                );
             })
             .unwrap();
-            // A project with a board: one Deploy button, which sends the deploy request.
+            // A project from a board plugin: where it runs, and one Deploy button.
             let mut board = session("board");
             board.device = Some(sovra_core::code::DeviceTarget {
                 model: "raspberry-pi".into(),
@@ -757,7 +750,10 @@ fn connect_and_deploy_are_one_step_each_at_every_size(cx: &mut TestAppContext) {
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
                 assert!(window.find("code-deploy").visible());
-                assert!(window.try_find("code-connect").is_none());
+                window.click("code-target", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("code-connect-panel").is_some());
+                reveal(window, "code-workspace-scroll", "code-device-address", cx);
                 window.click("code-deploy", cx);
             })
             .unwrap();
@@ -1056,5 +1052,175 @@ fn drawings_show_as_pictures_and_board_projects_have_pins_at_every_size(cx: &mut
             assert!(window.find("code-drawing").visible());
         })
         .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn the_helpers_changes_are_listed_in_files_and_shown_in_the_tab(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: Vec::new(),
+                sandboxed: false,
+            },
+            cx,
+        );
+        let s = session("c");
+        deliver(&events, CodeEvent::Opened(s.clone()), cx);
+        let _ = take_files(&commands);
+        deliver(
+            &events,
+            CodeEvent::Folder {
+                session_id: "c".into(),
+                path: String::new(),
+                entries: vec![sovra_core::code::FolderEntry {
+                    path: "src".into(),
+                    is_folder: true,
+                }],
+                truncated: false,
+            },
+            cx,
+        );
+        deliver(
+            &events,
+            CodeEvent::TurnStarted {
+                session_id: "c".into(),
+                prompt: "Say hi".into(),
+            },
+            cx,
+        );
+        deliver(
+            &events,
+            CodeEvent::Call {
+                session_id: "c".into(),
+                call: CodeCall {
+                    call_id: "e-1".into(),
+                    kind: CallKind::Change,
+                    summary: "Edit src/lib.rs".into(),
+                    state: CallState::Done,
+                    note: None,
+                    output: String::new(),
+                    change: Some(FileChange::between("src/lib.rs", Some("hello\n"), "hi\n")),
+                },
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            if window.try_find("code-files").is_none() {
+                window.click("code-toggle-files", cx);
+                window.render_frame(cx);
+            }
+            reveal(window, "code-files-scroll", "code-change-src/lib.rs", cx);
+            window.click("code-change-src/lib.rs", cx);
+        })
+        .unwrap();
+        assert_eq!(
+            take_files(&commands),
+            [CodeCommand::OpenFile {
+                session_id: "c".into(),
+                path: "src/lib.rs".into(),
+            }]
+        );
+        deliver(
+            &events,
+            CodeEvent::FileOpened {
+                session_id: "c".into(),
+                path: "src/lib.rs".into(),
+                text: "hi\n".into(),
+            },
+            cx,
+        );
+        // When the turn ends, every folder on screen is listed again.
+        deliver(
+            &events,
+            CodeEvent::TurnEnded {
+                session_id: "c".into(),
+                error: None,
+                undoable: true,
+            },
+            cx,
+        );
+        assert_eq!(
+            take_files(&commands),
+            [CodeCommand::ListFolder {
+                session_id: "c".into(),
+                path: String::new(),
+            }]
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            // Opened from the change list, the tab shows the change first.
+            assert!(window.find("code-changes").visible());
+            assert!(window.try_find("code-editor").is_none());
+            window.click("code-show-changes", cx);
+            window.render_frame(cx);
+            assert!(window.find("code-editor").visible());
+            assert!(window.try_find("code-changes").is_none());
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn the_start_page_is_a_model_and_a_folder_at_every_size(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: Vec::new(),
+                sandboxed: false,
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            // The card is taller than a short pane; its controls are what people reach.
+            assert!(window.try_find("code-start-card").is_some());
+            // Without a connected model the first step points to where one is added.
+            reveal(window, "code-workspace-scroll", "code-start-models", cx);
+            reveal(window, "code-workspace-scroll", "code-start-project", cx);
+            reveal(window, "code-workspace-scroll", "code-start-language", cx);
+            assert!(
+                window.try_find("code-start-connect").is_none(),
+                "boards come from plugins"
+            );
+        })
+        .unwrap();
+        // A project opened from the start page with the chat model sends no model change.
+        deliver(&events, CodeEvent::Opened(session("m")), cx);
+        assert!(
+            take_files(&commands).len() == 1 && commands.try_recv().is_err(),
+            "only the folder listing follows"
+        );
     }
 }

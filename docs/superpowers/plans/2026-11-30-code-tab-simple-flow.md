@@ -45,14 +45,22 @@ wanted. Really focus on simplicity."
   Tests at 640×420, 2560×1440 and 200 %; control ids kept where a control moved.
 - [x] **S2 Files and editor.** (landed) File tree (git status colours) and read-only file tabs
   on `component::input` with syntax colours; ⌘P to open a file; ⌘B toggles the tree.
-- [ ] **S3 Inline diffs.** The helper's edits appear in the open file with per-hunk
-  Accept / Reject (Manual mode) and a "Changes" list; Undo stays one click.
+- [x] **S3 Changes.** (landed in the simpler form: a "Changed by the helper" list in
+  Files and a Changes view in the file's tab; Undo stays one click. Per-hunk Accept /
+  Reject was left out: Manual mode already asks before each edit, and a second place to
+  accept or reject would be one more thing to learn.)
 - [x] **S4 Deploy results.** (landed as the simpler form: Deploy shows as one line in the
   conversation with the helper's steps and the board's output underneath; a bottom
   output pane was left out on purpose, as one more pane for a beginner to manage.)
 - [x] **S5 Drawings.** (landed: SVG files draw in their tab with a Source toggle; Pi and
   Pico projects get Board pins in Files; the helper is asked to draw schematics as SVG
   files and gets the pin reference. Mermaid still opens in the browser from Saved work.)
+- [x] **S8 Quiet bar, language.** (landed) No board or folder controls in the bar unless
+  the project has a board; no suggestion chips; Copy draft under More; a language per
+  project chosen on the start page or under More and passed to the helper.
+- [x] **S7 Two-step start.** (landed) The start page is a model picker and Choose a
+  folder; the board connect is one quiet line; the picked model applies to the opened
+  project.
 - [ ] **S6 Live check** through Development MCP: connect, ask, draw, code, deploy.
 
 ## Rules that still hold
