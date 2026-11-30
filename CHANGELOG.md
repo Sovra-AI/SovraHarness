@@ -33,6 +33,10 @@ package version.
   for that board, driven by the OpenCode conversation. USB boards (Pico, ESP32, Arduino)
   go straight to **Start developing**.
 
+- **Test fix:** the shared test model server now holds a paused reply for up to 60 seconds,
+  matching the tests' own event deadline, so the memory pause-and-resume test no longer
+  fails under a loaded full run because the stream was cut short.
+
 - **Code opens in three steps: choose a folder, choose a model, enter the coding environment.**
   Setup no longer mixes in permissions, board setup, session management or a chat composer.
   The existing native OpenCode engine runs beside an editable file explorer and tabs,

@@ -150,12 +150,15 @@ fn serve(mut socket: TcpStream, handler: &Handler, observed: &Mutex<Vec<Request>
     let _ = socket.write_all(response.as_bytes());
     if let Some((gate, tail)) = reply.tail {
         // Each `TAIL_PART`-separated piece waits for its own release, so a test
-        // can stream a reply slowly.
+        // can stream a reply slowly. The wait only guards against a test that never
+        // releases; it matches the drivers' 60-second event deadline, because a test
+        // holding a reply across slower steps (settings saved to disk under a loaded
+        // full run) must not see the stream cut short before its own deadline.
         for part in tail.split(TAIL_PART) {
             if gate
                 .lock()
                 .unwrap()
-                .recv_timeout(Duration::from_secs(10))
+                .recv_timeout(Duration::from_secs(60))
                 .is_err()
             {
                 break;
