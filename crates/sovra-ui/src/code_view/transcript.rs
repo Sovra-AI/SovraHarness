@@ -17,7 +17,6 @@ use sovra_core::code::{
 };
 
 use super::CodeView;
-use crate::agui_widgets::agent_markdown;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 
 fn call_icon(call: &CodeCall) -> IconName {
@@ -110,7 +109,39 @@ impl CodeView {
                                 .w_full()
                                 .min_w_0()
                                 .sovra_text(TextRole::Reading, cx)
-                                .child(agent_markdown(("code-reply", index), text)),
+                                .child(
+                                    gpui_kit::component::text::TextView::markdown(
+                                        ("code-reply", index),
+                                        text.clone(),
+                                    )
+                                    .selectable(true)
+                                    .scrollable(false),
+                                ),
+                        );
+                        let saved_text = text.clone();
+                        reply = reply.child(
+                            design::button(("code-save-reply", index), "Save", cx)
+                                .ghost()
+                                .icon(IconName::Bookmark)
+                                .accessibility_label("Save this answer to Saved work")
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    let draft = sovra_core::artifacts::draft_from_reply(
+                                        &saved_text,
+                                        sovra_core::artifacts::ArtifactSource {
+                                            author: "Sovra".into(),
+                                            ..Default::default()
+                                        },
+                                        "Coding answer",
+                                    );
+                                    if let Err(error) = cx.global::<crate::RuntimeClient>().0.send(
+                                        sovra_core::Command::Artifacts(
+                                            sovra_core::artifacts::ArtifactCommand::Save(draft),
+                                        ),
+                                    ) {
+                                        view.notice = Some(error.to_string());
+                                        cx.notify();
+                                    }
+                                })),
                         );
                     }
                     reply.into_any_element()

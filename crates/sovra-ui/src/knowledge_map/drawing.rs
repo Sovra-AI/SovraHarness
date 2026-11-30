@@ -296,19 +296,17 @@ pub(super) fn canvas_view(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEl
             MouseButton::Left,
             cx.listener(|shell, _, _, _| shell.knowledge_map.drag = None),
         )
-        .on_scroll_wheel(
-            cx.listener(|shell, e: &gpui_kit::ScrollWheelEvent, window, cx| {
-                let lines = match e.delta {
-                    ScrollDelta::Pixels(d) => d.y / window.line_height(),
-                    ScrollDelta::Lines(d) => d.y,
-                };
-                // A three-line wheel notch matches one zoom-button step. Pixel
-                // deltas retain their fraction of that step on high-resolution pads.
-                let factor = design::tokens(cx).graph.zoom_step.powf(lines / 3.);
-                zoom(shell, factor, Some(e.position), cx);
-                cx.stop_propagation();
-            }),
-        )
+        .on_scroll(cx.listener(|shell, e: &gpui_kit::ScrollEvent, window, cx| {
+            let lines = match e.delta {
+                ScrollDelta::Pixels(d) => d.y / window.line_height(),
+                ScrollDelta::Lines(d) => d.y,
+            };
+            // A three-line wheel notch matches one zoom-button step. Pixel
+            // deltas retain their fraction of that step on high-resolution pads.
+            let factor = design::tokens(cx).graph.zoom_step.powf(lines / 3.);
+            zoom(shell, factor, Some(e.position), cx);
+            cx.stop_propagation();
+        }))
         .on_pinch(cx.listener(|shell, e: &gpui_kit::PinchEvent, _, cx| {
             zoom(shell, 1. + e.delta, Some(e.position), cx);
             cx.stop_propagation();

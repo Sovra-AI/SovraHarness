@@ -9,7 +9,7 @@ use gpui_kit::component::{ActiveTheme as _, checkbox::Checkbox};
 use gpui_kit::test::{ElementSnapshot, TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     App, Context, InputEvent as _, IntoElement, Keystroke, MouseButton, ParentElement as _,
-    ScrollDelta, ScrollWheelEvent, Styled as _, Window, point,
+    ScrollDelta, ScrollEvent, Styled as _, Window, point,
 };
 use serde_json::{Value, json};
 use sovra_core::{
@@ -146,7 +146,7 @@ pub(crate) fn execute(
                 .chars()
                 .map(|character| {
                     let value = character.to_string();
-                    let mut key = Keystroke::parse(&value)
+                    let mut key = Keystroke::parse_with_os(&value, cx.platform_info().os)
                         .map_err(|_| "Text contains an unsupported keystroke")?;
                     key.key_char = Some(value);
                     Ok::<_, &str>(key)
@@ -161,7 +161,8 @@ pub(crate) fn execute(
             Ok(json!({"input_delivered": true, "next": "Inspect to verify the result."}))
         }
         UiRequest::Key { key } => {
-            Keystroke::parse(&key).map_err(|_| "Invalid GPUI keystroke")?;
+            Keystroke::parse_with_os(&key, cx.platform_info().os)
+                .map_err(|_| "Invalid GPUI keystroke")?;
             window.press(&key, cx);
             Ok(json!({"input_delivered": true, "next": "Inspect to verify the result."}))
         }
@@ -169,11 +170,11 @@ pub(crate) fn execute(
             let element = target(window, &id, generation)?;
             let position = element.bounds().intersect(&viewport).center();
             window.dispatch_event(
-                ScrollWheelEvent {
+                ScrollEvent {
                     position,
                     delta: ScrollDelta::Lines(point(0., f32::from(lines))),
                     modifiers: window.modifiers(),
-                    ..ScrollWheelEvent::default()
+                    ..ScrollEvent::default()
                 }
                 .to_platform_input(),
                 cx,

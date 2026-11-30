@@ -1,6 +1,6 @@
 //! Application-level actions, key bindings and the native menu bar.
 
-use gpui_kit::{App, KeyBinding, Menu, MenuItem, actions};
+use gpui_kit::{Action, App, KeyBinding, Menu, MenuItem, actions};
 use sovra_core::Command;
 use sovra_core::models::{InterfaceScale, ModelCommand};
 
@@ -13,14 +13,19 @@ pub(crate) fn init(product_name: &'static str, cx: &mut App) {
     cx.on_action(|_: &ZoomIn, cx| zoom(design::interface_scale(cx).larger(), cx));
     cx.on_action(|_: &ZoomOut, cx| zoom(design::interface_scale(cx).smaller(), cx));
     cx.on_action(|_: &ResetZoom, cx| zoom(InterfaceScale::default(), cx));
-    cx.bind_keys([
-        KeyBinding::new("secondary-q", Quit, None),
+    let shortcuts: [(&str, Box<dyn Action>); 5] = [
+        ("secondary-q", Box::new(Quit)),
         // Browser/Zed conventions; `=` is the unshifted `+` key on most layouts.
-        KeyBinding::new("secondary-=", ZoomIn, None),
-        KeyBinding::new("secondary-+", ZoomIn, None),
-        KeyBinding::new("secondary--", ZoomOut, None),
-        KeyBinding::new("secondary-0", ResetZoom, None),
-    ]);
+        ("secondary-=", Box::new(ZoomIn)),
+        ("secondary-+", Box::new(ZoomIn)),
+        ("secondary--", Box::new(ZoomOut)),
+        ("secondary-0", Box::new(ResetZoom)),
+    ];
+    let bindings = shortcuts.map(|(key, action)| {
+        KeyBinding::load(key, action, None, false, None, cx)
+            .expect("built-in app shortcuts are valid on every platform")
+    });
+    cx.bind_keys(bindings);
     // A single-window app: closing the last window quits, as users expect.
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {

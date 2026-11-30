@@ -9,6 +9,7 @@
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use cap_std::fs::Dir;
 use regex::RegexBuilder;
@@ -29,12 +30,16 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[derive(Debug, Clone)]
 pub struct LocalProjectFiles {
     snapshots: PathBuf,
+    writes: Arc<Mutex<()>>,
 }
 
 impl LocalProjectFiles {
     /// `snapshots` is a private app folder (e.g. `data_dir/code/snapshots`).
     pub fn new(snapshots: PathBuf) -> Self {
-        Self { snapshots }
+        Self {
+            snapshots,
+            writes: Arc::new(Mutex::new(())),
+        }
     }
 
     fn snapshot_path(&self, hash: &str) -> Result<PathBuf, ProjectFileError> {
@@ -162,40 +167,29 @@ impl ProjectFiles for LocalProjectFiles {
     }
 
     fn write(&self, root: &str, relative: &str, content: &[u8]) -> Result<(), ProjectFileError> {
-        let dir = open_root(root)?;
-        let path = inside(root, relative)?;
-        if relative.is_empty() {
-            return Err(ProjectFileError::IsFolder(relative.to_owned()));
+        let _write = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
+        write_project(root, relative, content)
+    }
+
+    fn save_text(
+        &self,
+        root: &str,
+        relative: &str,
+        expected: &str,
+        text: &str,
+    ) -> Result<(), ProjectFileError> {
+        let _write = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
+        if u64::try_from(text.len()).unwrap_or(u64::MAX) > MAX_TEXT_BYTES {
+            return Err(ProjectFileError::TooLarge(relative.to_owned()));
         }
-        let existing = dir.metadata(&path).ok();
-        if existing.as_ref().is_some_and(cap_std::fs::Metadata::is_dir) {
-            return Err(ProjectFileError::IsFolder(relative.to_owned()));
+        if self.read_text(root, relative)? != expected {
+            return Err(ProjectFileError::Io {
+                path: relative.to_owned(),
+                message: "Changed on disk. Your edits are kept; reload or compare before saving."
+                    .into(),
+            });
         }
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            // Checking first names a linked parent that leaves the project as an
-            // escape, instead of the "file exists" `create_dir_all` would report.
-            match dir.metadata(parent) {
-                Ok(metadata) if metadata.is_dir() => {}
-                Ok(_) => return Err(ProjectFileError::NotFolder(relative.to_owned())),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => dir
-                    .create_dir_all(parent)
-                    .map_err(|e| io_error(relative, &e))?,
-                Err(error) => return Err(io_error(relative, &error)),
-            }
-        }
-        let temp = temp_sibling(&path);
-        let written = dir.write(&temp, content).and_then(|()| {
-            // Keep an edited script executable.
-            if let Some(metadata) = &existing {
-                dir.set_permissions(&temp, metadata.permissions())?;
-            }
-            dir.rename(&temp, &dir, &path)
-        });
-        if let Err(error) = written {
-            let _ = dir.remove_file(&temp);
-            return Err(io_error(relative, &error));
-        }
-        Ok(())
+        write_project(root, relative, text.as_bytes())
     }
 
     fn snapshot(&self, root: &str, relative: &str) -> Result<Before, ProjectFileError> {
@@ -385,3 +379,40 @@ fn io_error(path: &str, error: &io::Error) -> ProjectFileError {
 #[cfg(test)]
 #[path = "project_tests.rs"]
 mod tests;
+
+fn write_project(root: &str, relative: &str, content: &[u8]) -> Result<(), ProjectFileError> {
+    let dir = open_root(root)?;
+    let path = inside(root, relative)?;
+    if relative.is_empty() {
+        return Err(ProjectFileError::IsFolder(relative.to_owned()));
+    }
+    let existing = dir.metadata(&path).ok();
+    if existing.as_ref().is_some_and(cap_std::fs::Metadata::is_dir) {
+        return Err(ProjectFileError::IsFolder(relative.to_owned()));
+    }
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        // Checking first names a linked parent that leaves the project as an
+        // escape, instead of the "file exists" `create_dir_all` would report.
+        match dir.metadata(parent) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => return Err(ProjectFileError::NotFolder(relative.to_owned())),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => dir
+                .create_dir_all(parent)
+                .map_err(|e| io_error(relative, &e))?,
+            Err(error) => return Err(io_error(relative, &error)),
+        }
+    }
+    let temp = temp_sibling(&path);
+    let written = dir.write(&temp, content).and_then(|()| {
+        // Keep an edited script executable.
+        if let Some(metadata) = &existing {
+            dir.set_permissions(&temp, metadata.permissions())?;
+        }
+        dir.rename(&temp, &dir, &path)
+    });
+    if let Err(error) = written {
+        let _ = dir.remove_file(&temp);
+        return Err(io_error(relative, &error));
+    }
+    Ok(())
+}

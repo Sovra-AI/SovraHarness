@@ -228,6 +228,9 @@ pub struct AdkHarness {
     skill_guide: Option<String>,
     /// Connected tool name → its own title, so the work log shows the title.
     tool_titles: Arc<HashMap<String, String>>,
+    /// The model's context window from the catalogue, when known; Code sessions
+    /// compact against it.
+    context_window: Option<u64>,
 }
 
 impl std::fmt::Debug for AdkHarness {
@@ -540,6 +543,7 @@ impl AdkHarness {
         if !secret.0.is_empty() {
             harness.secrets.push(secret.clone());
         }
+        harness.context_window = model.context_length;
         Ok(harness)
     }
 
@@ -826,6 +830,7 @@ impl AdkHarness {
             own_records: parent.and_then(|parent| parent.own_records.clone()),
             artifact_saver: None,
             skill_guide: None,
+            context_window: parent.and_then(|parent| parent.context_window),
             root,
             search,
             web_search_enabled,

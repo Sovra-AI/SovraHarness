@@ -489,3 +489,44 @@ fn language_choices_are_one_short_line_and_follow_the_session() {
     });
     assert_eq!(state.sessions[0].language.as_deref(), Some("Python"));
 }
+
+#[test]
+fn a_save_acknowledgement_updates_only_its_tab_without_switching_the_active_file() {
+    let mut state = loaded(vec![session("a", PermissionMode::Manual)], false);
+    for path in ["first.txt", "second.txt"] {
+        state.apply(&CodeEvent::FileOpened {
+            session_id: "a".into(),
+            path: path.into(),
+            text: "original".into(),
+        });
+    }
+    state.apply(&CodeEvent::FileSaved {
+        session_id: "a".into(),
+        path: "first.txt".into(),
+        text: "saved edit".into(),
+    });
+    assert_eq!(state.files["a"].active.as_deref(), Some("second.txt"));
+    assert_eq!(
+        state.files["a"]
+            .open
+            .iter()
+            .find(|f| f.path == "first.txt")
+            .unwrap()
+            .text,
+        "saved edit"
+    );
+    state.apply(&CodeEvent::FileClosed {
+        session_id: "a".into(),
+        path: "first.txt".into(),
+    });
+    state.apply(&CodeEvent::FileSaved {
+        session_id: "a".into(),
+        path: "first.txt".into(),
+        text: "late save".into(),
+    });
+    assert_eq!(
+        state.files["a"].open.len(),
+        1,
+        "a late save never reopens a closed tab"
+    );
+}

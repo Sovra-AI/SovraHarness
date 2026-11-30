@@ -142,7 +142,7 @@ roxmltree = "0.21.2"
 reqwest = { version = "0.12.28", default-features = false, features = ["json", "stream", "rustls-tls"] }
 # exact: GPUI has no semver promise; bump deliberately. `syntect` highlights chat code
 # blocks with pure-Rust regexes (no C deps); results are cached per unchanged block.
-gpui-kit = { version = "=0.8.0", features = ["syntect"] }
+gpui-kit = { version = "=0.8.1", features = ["syntect"] }
 # The same syntax collection GPUI's code highlighter uses. Its highlight function is
 # crate-private, so saved-work code installs this pair and resolves colours from the
 # theme GPUI already built for light and dark.

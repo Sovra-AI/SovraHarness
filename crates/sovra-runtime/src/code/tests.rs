@@ -907,6 +907,40 @@ async fn the_files_pane_lists_folders_opens_files_and_finds_paths() {
         CodeEvent::FileFailed { path, message, .. }
             if path == "missing.rs" && message == "missing.rs doesn't exist."
     ));
+    send(
+        &client,
+        CodeCommand::SaveFile {
+            session_id: id.clone(),
+            path: "src/main.rs".into(),
+            expected: "fn main() {}\n".into(),
+            text: "fn main() { /* saved */ }\n".into(),
+        },
+    );
+    assert!(
+        matches!(next(&client).await, CodeEvent::FileSaved { text, .. } if text.contains("saved"))
+    );
+    send(
+        &client,
+        CodeCommand::SaveFile {
+            session_id: id.clone(),
+            path: "src/main.rs".into(),
+            expected: "fn main() {}\n".into(),
+            text: "stale editor overwrite".into(),
+        },
+    );
+    assert!(
+        matches!(next(&client).await, CodeEvent::FileFailed { message, .. } if message.contains("Changed on disk"))
+    );
+    send(
+        &client,
+        CodeCommand::OpenFile {
+            session_id: id.clone(),
+            path: "src/main.rs".into(),
+        },
+    );
+    assert!(
+        matches!(next(&client).await, CodeEvent::FileOpened { text, .. } if text == "fn main() { /* saved */ }\n")
+    );
     // Finding ignores case and matches anywhere in the path; a blank query finds nothing.
     send(
         &client,

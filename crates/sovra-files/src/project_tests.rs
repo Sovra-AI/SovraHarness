@@ -42,6 +42,35 @@ fn all(_: &str) -> bool {
 }
 
 #[test]
+fn editor_saves_preserve_newer_disk_changes_and_enforce_the_project_boundary() {
+    let p = project();
+    p.files
+        .save_text(&p.root, "README.md", "# App\n", "# Edited\n")
+        .expect("save");
+    assert_eq!(
+        p.files.read_text(&p.root, "README.md").unwrap(),
+        "# Edited\n"
+    );
+    p.files
+        .write(&p.root, "README.md", b"# Changed by helper\n")
+        .unwrap();
+    assert!(
+        p.files
+            .save_text(&p.root, "README.md", "# Edited\n", "# Stale editor\n")
+            .is_err()
+    );
+    assert_eq!(
+        p.files.read_text(&p.root, "README.md").unwrap(),
+        "# Changed by helper\n"
+    );
+    assert!(
+        p.files
+            .save_text(&p.root, "../outside.txt", "", "escape")
+            .is_err()
+    );
+}
+
+#[test]
 fn reads_text_and_refuses_folders_and_missing_files() {
     let p = project();
     assert!(

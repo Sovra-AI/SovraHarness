@@ -643,6 +643,7 @@ impl CodeView {
             CodeEvent::InstructionsLoaded { .. }
             | CodeEvent::Folder { .. }
             | CodeEvent::FileClosed { .. }
+            | CodeEvent::FileSaved { .. }
             | CodeEvent::FilesFound { .. }
             | CodeEvent::FileFailed { .. }
             | CodeEvent::Git { .. }
