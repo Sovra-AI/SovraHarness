@@ -7,6 +7,7 @@ pub mod agent_files;
 mod agents;
 mod checkpoints;
 mod commands;
+pub mod compaction;
 mod config;
 mod devices;
 mod diff;
