@@ -18,10 +18,28 @@ use sovra_ui::{Shell, design};
 pub(super) fn take(commands: &async_channel::Receiver<Command>) -> CodeCommand {
     std::iter::from_fn(|| commands.try_recv().ok())
         .find_map(|command| match command {
+            // The Files pane asks for the project folder on its own when a session
+            // opens; tests about other controls look past that.
+            Command::Code(CodeCommand::ListFolder { .. }) => None,
             Command::Code(command) => Some(command),
             _ => None,
         })
         .expect("Code command")
+}
+
+/// Every Files-pane command sent so far, in order.
+fn take_files(commands: &async_channel::Receiver<Command>) -> Vec<CodeCommand> {
+    std::iter::from_fn(|| commands.try_recv().ok())
+        .filter_map(|command| match command {
+            Command::Code(
+                command @ (CodeCommand::ListFolder { .. }
+                | CodeCommand::OpenFile { .. }
+                | CodeCommand::CloseFile { .. }
+                | CodeCommand::FindFiles { .. }),
+            ) => Some(command),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Opens the More strip (permissions, model, name, git) when it isn't open yet.
@@ -751,5 +769,188 @@ fn connect_and_deploy_are_one_step_each_at_every_size(cx: &mut TestAppContext) {
                 }
             );
         }
+    }
+}
+
+#[gpui_kit::test]
+fn the_files_pane_opens_files_in_tabs_at_every_size(cx: &mut TestAppContext) {
+    use sovra_core::code::FolderEntry;
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: Vec::new(),
+                sandboxed: false,
+            },
+            cx,
+        );
+        let s = session("f");
+        deliver(&events, CodeEvent::Opened(s.clone()), cx);
+        // The pane asks for the project folder as soon as the session opens.
+        assert_eq!(
+            take_files(&commands),
+            [CodeCommand::ListFolder {
+                session_id: "f".into(),
+                path: String::new(),
+            }]
+        );
+        let entry = |path: &str, is_folder: bool| FolderEntry {
+            path: path.into(),
+            is_folder,
+        };
+        deliver(
+            &events,
+            CodeEvent::Folder {
+                session_id: "f".into(),
+                path: String::new(),
+                entries: vec![entry("src", true), entry("README.md", false)],
+                truncated: false,
+            },
+            cx,
+        );
+        // A wide window shows the files beside the conversation; a narrow one offers
+        // the Files button and opens them as an overlay.
+        let wide = width >= 1600.;
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.try_find("code-files").is_some(), wide);
+            if !wide {
+                window.click("code-toggle-files", cx);
+                window.render_frame(cx);
+            }
+            assert!(window.find("code-files-scroll").visible());
+            reveal(window, "code-files-scroll", "code-file-src", cx);
+            window.click("code-file-src", cx);
+        })
+        .unwrap();
+        assert_eq!(
+            take_files(&commands),
+            [CodeCommand::ListFolder {
+                session_id: "f".into(),
+                path: "src".into(),
+            }]
+        );
+        deliver(
+            &events,
+            CodeEvent::Folder {
+                session_id: "f".into(),
+                path: "src".into(),
+                entries: vec![entry("src/main.rs", false)],
+                truncated: false,
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-files-scroll", "code-file-src/main.rs", cx);
+            window.click("code-file-src/main.rs", cx);
+        })
+        .unwrap();
+        assert_eq!(
+            take_files(&commands),
+            [CodeCommand::OpenFile {
+                session_id: "f".into(),
+                path: "src/main.rs".into(),
+            }]
+        );
+        deliver(
+            &events,
+            CodeEvent::FileOpened {
+                session_id: "f".into(),
+                path: "src/main.rs".into(),
+                text: "fn main() {}\n".into(),
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("code-editor").visible());
+            assert!(window.find("code-file-tab-src/main.rs").visible());
+            if wide {
+                assert!(
+                    window.find("code-workspace-scroll").visible(),
+                    "the conversation stays beside the file"
+                );
+            } else {
+                assert!(
+                    window.try_find("code-files").is_none(),
+                    "the overlay gives way to the file"
+                );
+                assert!(window.find("code-show-chat").visible());
+            }
+            window.click("code-file-tab-close-src/main.rs", cx);
+        })
+        .unwrap();
+        assert_eq!(
+            take_files(&commands),
+            [CodeCommand::CloseFile {
+                session_id: "f".into(),
+                path: "src/main.rs".into(),
+            }]
+        );
+        deliver(
+            &events,
+            CodeEvent::FileClosed {
+                session_id: "f".into(),
+                path: "src/main.rs".into(),
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-editor").is_none());
+            assert!(window.find("code-workspace-scroll").visible());
+            // Finding a file by name.
+            if window.try_find("code-files").is_none() {
+                window.click("code-toggle-files", cx);
+                window.render_frame(cx);
+            }
+            window.click("code-find-file", cx);
+            window.input("main", cx);
+        })
+        .unwrap();
+        settle(cx);
+        assert_eq!(
+            take_files(&commands).last(),
+            Some(&CodeCommand::FindFiles {
+                session_id: "f".into(),
+                query: "main".into(),
+            })
+        );
+        deliver(
+            &events,
+            CodeEvent::FilesFound {
+                session_id: "f".into(),
+                query: "main".into(),
+                paths: vec!["src/main.rs".into()],
+                truncated: false,
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-files-scroll", "code-found-src/main.rs", cx);
+            window.click("code-found-src/main.rs", cx);
+        })
+        .unwrap();
+        assert_eq!(
+            take_files(&commands),
+            [CodeCommand::OpenFile {
+                session_id: "f".into(),
+                path: "src/main.rs".into(),
+            }]
+        );
     }
 }

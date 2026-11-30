@@ -23,6 +23,13 @@ pub(in crate::code) struct Memory {
 }
 
 impl Memory {
+    pub(in crate::code) fn seed(&self, path: &str, text: &str) {
+        self.files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(path.to_owned(), text.to_owned());
+    }
+
     fn get(&self, path: &str) -> Option<String> {
         self.files
             .lock()
@@ -64,12 +71,25 @@ impl ProjectFiles for Memory {
     fn glob(
         &self,
         _: &str,
-        _: &str,
-        _: &[PathPattern],
-        _: &(dyn Fn(&str) -> bool + Sync),
+        relative: &str,
+        patterns: &[PathPattern],
+        visible: &(dyn Fn(&str) -> bool + Sync),
     ) -> Result<Found<String>, ProjectFileError> {
+        let prefix = if relative.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", relative.trim_end_matches('/'))
+        };
+        let files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
+        let items = files
+            .keys()
+            .filter(|key| key.starts_with(&prefix))
+            .filter(|key| patterns.is_empty() || patterns.iter().any(|p| p.matches(key)))
+            .filter(|key| visible(key))
+            .cloned()
+            .collect();
         Ok(Found {
-            items: Vec::new(),
+            items,
             truncated: false,
         })
     }

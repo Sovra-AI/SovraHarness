@@ -162,6 +162,8 @@ pub struct LayoutTokens {
     pub logo_hero: Rems,
     pub status_height: Rems,
     pub sidebar_width: Rems,
+    /// The conversation beside the code editor where both fit.
+    pub companion_width: Rems,
     pub history_compact_width: Rems,
     pub inspector_width: Rems,
     /// Preferred first-launch size; clamped to the display's visible area.
@@ -435,6 +437,7 @@ pub fn tokens(cx: &App) -> SovraTokens {
             logo_hero: rem(56.),
             status_height: rem(26.),
             sidebar_width: rem(256.),
+            companion_width: rem(416.),
             history_compact_width: rem(56.),
             inspector_width: rem(320.),
             window_width: px(1280.),

@@ -244,6 +244,30 @@ pub enum CodeCommand {
         call_id: String,
         reply: question::QuestionReply,
     },
+    /// Lists one project folder for the Files pane; `path` is project-relative and
+    /// `/`-separated, empty for the project folder itself. Answers with
+    /// [`CodeEvent::Folder`] or [`CodeEvent::FileFailed`].
+    ListFolder {
+        session_id: String,
+        path: String,
+    },
+    /// Reads a project file into a read-only tab. Answers with [`CodeEvent::FileOpened`]
+    /// or [`CodeEvent::FileFailed`].
+    OpenFile {
+        session_id: String,
+        path: String,
+    },
+    /// Closes a file tab. Answers with [`CodeEvent::FileClosed`].
+    CloseFile {
+        session_id: String,
+        path: String,
+    },
+    /// Finds project files whose path contains `query` (case-insensitive), skipping
+    /// what git ignores. Answers with [`CodeEvent::FilesFound`].
+    FindFiles {
+        session_id: String,
+        query: String,
+    },
 }
 
 /// Runtime notifications for the Code tab. Mutations acknowledge durable saves.
@@ -358,6 +382,37 @@ pub enum CodeEvent {
         questions: Option<Vec<question::QuestionPrompt>>,
     },
     Error(String),
+    /// One project folder's entries, for the Files pane.
+    Folder {
+        session_id: String,
+        path: String,
+        entries: Vec<FolderEntry>,
+        /// More entries than [`MAX_RESULTS`] exist; only the first are listed.
+        truncated: bool,
+    },
+    /// A project file's text, for a read-only tab.
+    FileOpened {
+        session_id: String,
+        path: String,
+        text: String,
+    },
+    FileClosed {
+        session_id: String,
+        path: String,
+    },
+    /// Files whose path contains the query.
+    FilesFound {
+        session_id: String,
+        query: String,
+        paths: Vec<String>,
+        truncated: bool,
+    },
+    /// A folder couldn't be listed or a file couldn't be read.
+    FileFailed {
+        session_id: String,
+        path: String,
+        message: String,
+    },
 }
 
 /// What the Code tab knows about one session's repository.
@@ -391,6 +446,76 @@ pub struct CodeState {
     pub slash_commands: BTreeMap<String, Vec<SlashCommand>>,
     /// The question card waiting for an answer, per session: its call id and questions.
     pub questions: BTreeMap<String, (String, Vec<question::QuestionPrompt>)>,
+    /// What the Files pane and the file tabs show, per session.
+    pub files: BTreeMap<String, SessionFiles>,
+}
+
+/// At most this many file tabs stay open; the oldest closes first.
+pub const MAX_OPEN_FILES: usize = 8;
+
+/// A read-only file tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenFile {
+    /// Project-relative, `/`-separated.
+    pub path: String,
+    pub text: String,
+}
+
+/// The last find-a-file answer.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FoundFiles {
+    pub query: String,
+    pub paths: Vec<String>,
+    pub truncated: bool,
+}
+
+/// The Files pane and the file tabs of one session.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionFiles {
+    /// Listed folders by project-relative path; the project folder is `""`.
+    pub folders: BTreeMap<String, Found<FolderEntry>>,
+    /// Open tabs, oldest first; the last one opened is the active tab.
+    pub open: Vec<OpenFile>,
+    /// The tab in front, when any is open.
+    pub active: Option<String>,
+    pub found: Option<FoundFiles>,
+    /// The last folder or file that couldn't be read, and why.
+    pub error: Option<(String, String)>,
+}
+
+impl SessionFiles {
+    pub fn active_file(&self) -> Option<&OpenFile> {
+        let active = self.active.as_deref()?;
+        self.open.iter().find(|file| file.path == active)
+    }
+
+    fn opened(&mut self, path: &str, text: &str) {
+        self.open.retain(|file| file.path != path);
+        self.open.push(OpenFile {
+            path: path.to_owned(),
+            text: text.to_owned(),
+        });
+        if self.open.len() > MAX_OPEN_FILES {
+            self.open.remove(0);
+        }
+        self.active = Some(path.to_owned());
+        self.error = None;
+    }
+
+    fn closed(&mut self, path: &str) {
+        let Some(at) = self.open.iter().position(|file| file.path == path) else {
+            return;
+        };
+        self.open.remove(at);
+        if self.active.as_deref() == Some(path) {
+            // The neighbour on the left, as editors do; else the first remaining tab.
+            self.active = self
+                .open
+                .get(at.saturating_sub(1))
+                .or_else(|| self.open.first())
+                .map(|file| file.path.clone());
+        }
+    }
 }
 
 impl CodeState {
@@ -486,6 +611,7 @@ impl CodeState {
                 self.git.remove(session_id);
                 self.slash_commands.remove(session_id);
                 self.questions.remove(session_id);
+                self.files.remove(session_id);
                 if self.active.as_deref() == Some(session_id.as_str()) {
                     self.active = self.first_open();
                 }
@@ -543,6 +669,56 @@ impl CodeState {
             }
             CodeEvent::ApprovalsCleared { session_id } => {
                 self.approvals.remove(session_id);
+            }
+            CodeEvent::Folder {
+                session_id,
+                path,
+                entries,
+                truncated,
+            } => {
+                let files = self.files.entry(session_id.clone()).or_default();
+                files.folders.insert(
+                    path.clone(),
+                    Found {
+                        items: entries.clone(),
+                        truncated: *truncated,
+                    },
+                );
+                files.error = None;
+            }
+            CodeEvent::FileOpened {
+                session_id,
+                path,
+                text,
+            } => self
+                .files
+                .entry(session_id.clone())
+                .or_default()
+                .opened(path, text),
+            CodeEvent::FileClosed { session_id, path } => {
+                if let Some(files) = self.files.get_mut(session_id) {
+                    files.closed(path);
+                }
+            }
+            CodeEvent::FilesFound {
+                session_id,
+                query,
+                paths,
+                truncated,
+            } => {
+                self.files.entry(session_id.clone()).or_default().found = Some(FoundFiles {
+                    query: query.clone(),
+                    paths: paths.clone(),
+                    truncated: *truncated,
+                });
+            }
+            CodeEvent::FileFailed {
+                session_id,
+                path,
+                message,
+            } => {
+                self.files.entry(session_id.clone()).or_default().error =
+                    Some((path.clone(), message.clone()));
             }
             CodeEvent::Question {
                 session_id,

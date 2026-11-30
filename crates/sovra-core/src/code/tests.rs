@@ -375,3 +375,100 @@ fn notices_join_the_conversation_and_print_as_retry_or_notice_lines() {
     let other = headless_line(&notice("Older messages were summarised."), 7).expect("line");
     assert!(other.contains("\"type\":\"notice\""), "{other}");
 }
+
+#[test]
+fn file_tabs_open_close_and_stay_bounded() {
+    use super::{FolderEntry, MAX_OPEN_FILES};
+    let mut state = loaded(vec![session("a", PermissionMode::Manual)], false);
+    state.apply(&CodeEvent::Folder {
+        session_id: "a".into(),
+        path: String::new(),
+        entries: vec![
+            FolderEntry {
+                path: "src".into(),
+                is_folder: true,
+            },
+            FolderEntry {
+                path: "README.md".into(),
+                is_folder: false,
+            },
+        ],
+        truncated: false,
+    });
+    for n in 0..=MAX_OPEN_FILES {
+        state.apply(&CodeEvent::FileOpened {
+            session_id: "a".into(),
+            path: format!("src/{n}.rs"),
+            text: format!("// {n}"),
+        });
+    }
+    let files = &state.files["a"];
+    assert_eq!(files.folders[""].items.len(), 2);
+    assert_eq!(
+        files.open.len(),
+        MAX_OPEN_FILES,
+        "the oldest tab closes first"
+    );
+    assert_eq!(files.open[0].path, "src/1.rs");
+    assert_eq!(files.active_file().map(|f| f.text.as_str()), Some("// 8"));
+
+    // Reopening a tab moves it to the front without a duplicate.
+    state.apply(&CodeEvent::FileOpened {
+        session_id: "a".into(),
+        path: "src/3.rs".into(),
+        text: "// 3 again".into(),
+    });
+    let files = &state.files["a"];
+    assert_eq!(files.open.len(), MAX_OPEN_FILES);
+    assert_eq!(files.active.as_deref(), Some("src/3.rs"));
+
+    // Closing the active tab shows its left neighbour; closing the rest empties the pane.
+    state.apply(&CodeEvent::FileClosed {
+        session_id: "a".into(),
+        path: "src/3.rs".into(),
+    });
+    assert_eq!(state.files["a"].active.as_deref(), Some("src/8.rs"));
+    state.apply(&CodeEvent::FileClosed {
+        session_id: "a".into(),
+        path: "src/1.rs".into(),
+    });
+    assert_eq!(state.files["a"].active.as_deref(), Some("src/8.rs"));
+    for path in state.files["a"]
+        .open
+        .iter()
+        .map(|f| f.path.clone())
+        .collect::<Vec<_>>()
+    {
+        state.apply(&CodeEvent::FileClosed {
+            session_id: "a".into(),
+            path,
+        });
+    }
+    assert_eq!(state.files["a"].active, None);
+    assert_eq!(state.files["a"].open.len(), 0);
+
+    // A failure is kept beside the listing until the next success; archiving forgets all.
+    state.apply(&CodeEvent::FileFailed {
+        session_id: "a".into(),
+        path: "secret.bin".into(),
+        message: "secret.bin isn't UTF-8 text.".into(),
+    });
+    assert_eq!(
+        state.files["a"].error.as_ref().map(|(p, _)| p.as_str()),
+        Some("secret.bin")
+    );
+    state.apply(&CodeEvent::FilesFound {
+        session_id: "a".into(),
+        query: "read".into(),
+        paths: vec!["README.md".into()],
+        truncated: false,
+    });
+    assert_eq!(
+        state.files["a"].found.as_ref().unwrap().paths,
+        ["README.md"]
+    );
+    state.apply(&CodeEvent::Archived {
+        session_id: "a".into(),
+    });
+    assert!(!state.files.contains_key("a"));
+}

@@ -328,6 +328,11 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::ApprovalsCleared { session_id }
         | CodeEvent::SlashCommandsLoaded { session_id, .. }
         | CodeEvent::Question { session_id, .. }
+        | CodeEvent::Folder { session_id, .. }
+        | CodeEvent::FileOpened { session_id, .. }
+        | CodeEvent::FileClosed { session_id, .. }
+        | CodeEvent::FilesFound { session_id, .. }
+        | CodeEvent::FileFailed { session_id, .. }
         | CodeEvent::Notice { session_id, .. } => Some(session_id),
         CodeEvent::Loaded { .. } | CodeEvent::Error(_) => None,
     }

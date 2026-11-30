@@ -202,7 +202,14 @@ fn removing_a_worktree_asks_first(cx: &mut TestAppContext) {
         assert!(window.try_find("code-git-remove-prompt").is_none());
     })
     .unwrap();
-    assert!(commands.try_recv().is_err(), "cancelling sends nothing");
+    // Only the Files pane's own listing request may be waiting.
+    assert!(
+        std::iter::from_fn(|| commands.try_recv().ok()).all(|command| matches!(
+            command,
+            sovra_core::Command::Code(CodeCommand::ListFolder { .. })
+        )),
+        "cancelling sends nothing"
+    );
     cx.update_window(window.into(), |_, window, cx| {
         reveal(window, pane, "code-git-remove", cx);
         window.click("code-git-remove", cx);

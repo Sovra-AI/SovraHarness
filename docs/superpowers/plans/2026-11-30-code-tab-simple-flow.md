@@ -43,7 +43,7 @@ wanted. Really focus on simplicity."
   The top bar replaces the header; the `⋯` menu holds mode, model, instructions, git and
   sessions; **Deploy** sits at the right. Transcript and composer keep working.
   Tests at 640×420, 2560×1440 and 200 %; control ids kept where a control moved.
-- [ ] **S2 Files and editor.** File tree (git status colours) and read-only file tabs
+- [x] **S2 Files and editor.** (landed) File tree (git status colours) and read-only file tabs
   on `component::input` with syntax colours; ⌘P to open a file; ⌘B toggles the tree.
 - [ ] **S3 Inline diffs.** The helper's edits appear in the open file with per-hunk
   Accept / Reject (Manual mode) and a "Changes" list; Undo stays one click.

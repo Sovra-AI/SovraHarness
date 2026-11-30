@@ -2,6 +2,7 @@
 //! call and change, approval cards, and a composer with durable drafts. Domain state
 //! belongs to the shell; this view only renders it and sends commands.
 
+mod files;
 mod git;
 mod transcript;
 
@@ -12,16 +13,16 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _,
     button::ButtonVariants as _,
     h_flex,
-    input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    input::{EditorState, Input, InputEvent, InputState, Textarea, TextareaState},
     searchable_list::SearchableVec,
     select::{Select, SelectEvent},
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _,
-    IntoElement, KeyBinding, ListAlignment, ListState, ParentElement as _, Render, Role,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _,
-    WeakEntity, Window, div, list,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, Focusable as _,
+    InteractiveElement as _, IntoElement, KeyBinding, ListAlignment, ListState, ParentElement as _,
+    Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    TestSupportExt as _, WeakEntity, Window, div, list,
 };
 use sovra_core::{
     Command, NavTab,
@@ -38,7 +39,16 @@ use crate::{
     widgets::select::{Choice, Selector, selector},
 };
 
-gpui_kit::actions!(code_workspace, [OpenProject, ToggleSessions, ClosePanel]);
+gpui_kit::actions!(
+    code_workspace,
+    [
+        OpenProject,
+        ToggleSessions,
+        ClosePanel,
+        ToggleFiles,
+        FindFile
+    ]
+);
 
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([
@@ -58,6 +68,24 @@ pub(crate) fn init(cx: &mut App) {
                 "ctrl-shift-j"
             },
             ToggleSessions,
+            Some("CodeWorkspace"),
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-b"
+            } else {
+                "ctrl-b"
+            },
+            ToggleFiles,
+            Some("CodeWorkspace"),
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-p"
+            } else {
+                "ctrl-p"
+            },
+            FindFile,
             Some("CodeWorkspace"),
         ),
         KeyBinding::new("escape", ClosePanel, Some("CodeWorkspace")),
@@ -89,6 +117,13 @@ struct Snapshot {
     loaded: bool,
     error: Option<String>,
     draft_error: Option<String>,
+}
+
+/// What a narrow pane shows while a file is open: the file or the conversation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Front {
+    Chat,
+    File,
 }
 
 /// What the main pane shows when a session is open.
@@ -164,6 +199,19 @@ pub(crate) struct CodeView {
     /// A request carried over from chat, placed in the next open session's composer.
     carried: Option<String>,
     git: Entity<git::GitPanel>,
+    /// The Files pane: `None` follows the pane width (shown where a side pane fits),
+    /// `Some` is the person's own choice.
+    files_open: Option<bool>,
+    /// Which of the two the pane shows where the editor and the conversation can't
+    /// both fit.
+    front: Front,
+    /// Folders unfolded in the tree, and folders already asked for, by
+    /// [`files::folder_key`].
+    expanded_folders: BTreeSet<String>,
+    requested_folders: BTreeSet<String>,
+    find: Entity<InputState>,
+    /// The editor for the file in front, keyed by session and path.
+    editor: Option<((String, String), Entity<EditorState>)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -180,8 +228,15 @@ impl CodeView {
         let device = selector(Vec::new(), window, cx);
         let address = cx.new(|cx| InputState::new(window, cx).placeholder("Board address"));
         let git = cx.new(|cx| git::GitPanel::new(shell.clone(), window, cx));
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder("Find a file…"));
         let subscriptions = vec![
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.subscribe(&find, |view, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    view.find_files(cx);
+                }
+                cx.notify();
+            }),
             cx.subscribe_in(&title, window, |view, _, event, _, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
                     view.rename(cx);
@@ -333,6 +388,12 @@ impl CodeView {
             follow: (0, 0),
             carried: None,
             git,
+            files_open: None,
+            front: Front::Chat,
+            expanded_folders: BTreeSet::new(),
+            requested_folders: BTreeSet::new(),
+            find,
+            editor: None,
             _subscriptions: subscriptions,
         }
     }
@@ -446,11 +507,20 @@ impl CodeView {
                     );
                 }
             }
-            CodeEvent::Opened(_) => {
+            CodeEvent::Opened(session) => {
                 self.panels.sessions = false;
                 self.page = Page::Session;
                 self.panels.rename = false;
                 self.refresh.selection = true;
+                let listed = state
+                    .files
+                    .get(&session.id)
+                    .is_some_and(|files| files.folders.contains_key(""));
+                self.request_folder(&session.id, "", listed, cx);
+            }
+            CodeEvent::FileOpened { .. } => {
+                // The editor is rebuilt with the fresh text on the next frame.
+                self.editor = None;
             }
             CodeEvent::Archived { .. } => {
                 if let Some(id) = &state.active {
@@ -468,6 +538,10 @@ impl CodeView {
             | CodeEvent::DeviceChanged { .. }
             | CodeEvent::Error(_) => self.refresh.selection = true,
             CodeEvent::InstructionsLoaded { .. }
+            | CodeEvent::Folder { .. }
+            | CodeEvent::FileClosed { .. }
+            | CodeEvent::FilesFound { .. }
+            | CodeEvent::FileFailed { .. }
             | CodeEvent::Git { .. }
             | CodeEvent::Committed { .. }
             | CodeEvent::GitFailed { .. }
@@ -1636,6 +1710,21 @@ impl CodeView {
                     cx.notify();
                 })),
             );
+        if session.is_some() {
+            let shown = self.files_open.unwrap_or(self.width_class.fits_side_pane());
+            bar = bar.child(
+                design::button("code-toggle-files", if compact { "" } else { "Files" }, cx)
+                    .ghost()
+                    .icon(IconName::Folder)
+                    .accessibility_label("Files")
+                    .tooltip("The project's files (⌘B). Click one to read it.")
+                    .selected(shown)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.files_open = Some(!shown);
+                        cx.notify();
+                    })),
+            );
+        }
         if let Some(session) = &session {
             let path = session.folder.clone();
             bar = bar.child(
@@ -1687,19 +1776,23 @@ impl CodeView {
                     })),
             );
         }
-        bar = bar.child(div().flex_1().min_w_0()).child(
-            design::button(
-                "code-open-project",
-                if compact { "" } else { "Open folder" },
-                cx,
-            )
-            .ghost()
-            .icon(IconName::FolderOpen)
-            .accessibility_label("Open a folder on this computer")
-            .tooltip("Open a folder on this computer")
-            .disabled(self.pending.is_some() || self.picking)
-            .on_click(cx.listener(Self::open_clicked)),
-        );
+        bar = bar.child(div().flex_1().min_w_0());
+        if !(compact && session.is_some()) {
+            // In a narrow pane with a project open, the start page keeps this.
+            bar = bar.child(
+                design::button(
+                    "code-open-project",
+                    if compact { "" } else { "Open folder" },
+                    cx,
+                )
+                .ghost()
+                .icon(IconName::FolderOpen)
+                .accessibility_label("Open a folder on this computer")
+                .tooltip("Open a folder on this computer")
+                .disabled(self.pending.is_some() || self.picking)
+                .on_click(cx.listener(Self::open_clicked)),
+            );
+        }
         if let Some(session) = &session {
             bar = bar.child(
                 design::button("code-more", if compact { "" } else { "More" }, cx)
@@ -1716,7 +1809,7 @@ impl CodeView {
             let id = session.id.clone();
             if let Some(device) = session.device.as_ref() {
                 bar = bar.child(
-                    design::primary_button("code-deploy", "Deploy", cx)
+                    design::primary_button("code-deploy", if compact { "" } else { "Deploy" }, cx)
                         .icon(IconName::Rocket)
                         .accessibility_label(format!("Deploy to {}", device.name()))
                         .tooltip("Copy this project to the board, start it and show what it does. Each command asks first in Manual mode.")
@@ -1789,6 +1882,21 @@ impl Render for CodeView {
                 view.panels.sessions = false;
                 view.panels.rename = false;
                 view.panels.strip = Strip::None;
+                if !view.width_class.fits_side_pane() {
+                    // Overlays close; the conversation comes back.
+                    view.files_open = Some(false);
+                    view.front = Front::Chat;
+                }
+                cx.notify();
+            }))
+            .on_action(cx.listener(|view, _: &ToggleFiles, _, cx| {
+                let shown = view.files_open.unwrap_or(view.width_class.fits_side_pane());
+                view.files_open = Some(!shown);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|view, _: &FindFile, window, cx| {
+                view.files_open = Some(true);
+                view.find.read(cx).focus_handle(cx).focus(window, cx);
                 cx.notify();
             }))
             .child(design::width_probe(cx, |view: &mut Self| {
@@ -1844,34 +1952,78 @@ impl Render for CodeView {
                     ),
             );
         }
+        let side = self.width_class.fits_side_pane();
+        let session = snapshot
+            .active
+            .clone()
+            .filter(|_| self.page == Page::Session);
+        let files_open = session.is_some() && self.files_open.unwrap_or(side);
         let mut panes = h_flex().flex_1().min_w_0().min_h_0();
-        if self.panels.sessions && docked {
-            panes = panes
-                .child(
-                    div()
-                        .w(t.layout.sidebar_width)
-                        .h_full()
-                        .min_h_0()
-                        .flex_shrink_0()
-                        .border_r_1()
-                        .border_color(cx.theme().border)
-                        .child(self.sessions(&snapshot, cx)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .min_h_0()
-                        .h_full()
-                        .child(self.project(&snapshot, window, cx)),
-                );
+        let rail = |pane: AnyElement, cx: &mut Context<Self>| {
+            div()
+                .w(t.layout.sidebar_width)
+                .h_full()
+                .min_h_0()
+                .flex_shrink_0()
+                .border_r_1()
+                .border_color(cx.theme().border)
+                .child(pane)
+        };
+        let main = |pane: AnyElement| div().flex_1().min_w_0().min_h_0().h_full().child(pane);
+        if side {
+            if self.panels.sessions && docked {
+                let sessions = self.sessions(&snapshot, cx);
+                panes = panes.child(rail(sessions, cx));
+            }
+            if let Some(session) = session.as_ref().filter(|_| files_open) {
+                let files = self.files_pane(session, false, cx);
+                panes = panes.child(rail(files, cx));
+            }
+            let editor = session
+                .as_ref()
+                .filter(|_| self.front == Front::File || docked)
+                .and_then(|session| self.editor_pane(session, docked, window, cx));
+            match editor {
+                // Cursor's shape: the file in the middle, the conversation at the right.
+                Some(editor) if docked => {
+                    let chat = self.project(&snapshot, window, cx);
+                    panes = panes.child(main(editor)).child(
+                        div()
+                            .w(t.layout.companion_width)
+                            .h_full()
+                            .min_h_0()
+                            .flex_shrink_0()
+                            .border_l_1()
+                            .border_color(cx.theme().border)
+                            .child(chat),
+                    );
+                }
+                Some(editor) => panes = panes.child(main(editor)),
+                None => {
+                    let chat = self.project(&snapshot, window, cx);
+                    panes = panes.child(main(chat));
+                }
+            }
+            if self.panels.sessions && !docked {
+                // Not enough room beside the files: the list takes the whole pane.
+                let sessions = self.sessions(&snapshot, cx);
+                panes = h_flex().flex_1().min_w_0().min_h_0().child(main(sessions));
+            }
         } else {
-            let main = if self.panels.sessions {
+            let pane = if self.panels.sessions {
                 self.sessions(&snapshot, cx)
+            } else if let Some(session) = session.as_ref().filter(|_| files_open) {
+                self.files_pane(session, true, cx)
+            } else if let Some(editor) = session
+                .as_ref()
+                .filter(|_| self.front == Front::File)
+                .and_then(|session| self.editor_pane(session, false, window, cx))
+            {
+                editor
             } else {
                 self.project(&snapshot, window, cx)
             };
-            panes = panes.child(div().flex_1().min_w_0().min_h_0().h_full().child(main));
+            panes = panes.child(main(pane));
         }
         root.child(panes)
     }

@@ -850,3 +850,104 @@ async fn revert_to_a_request_restores_files_changed_by_anything() {
     assert!(matches!(next(&client).await, CodeEvent::Error(_)));
     stop(client).await;
 }
+
+#[tokio::test]
+async fn the_files_pane_lists_folders_opens_files_and_finds_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    let memory = std::sync::Arc::new(super::turn::tests::Memory::default());
+    memory.seed("README.md", "# Garden\n");
+    memory.seed("src/main.rs", "fn main() {}\n");
+    let client = client_full(&temp.path().join("code"), Vec::new(), Some(memory));
+    let project = temp.path().join("garden");
+    std::fs::create_dir_all(&project).unwrap();
+    let session = open(&client, &project).await;
+    let id = session.id.clone();
+
+    send(
+        &client,
+        CodeCommand::ListFolder {
+            session_id: id.clone(),
+            path: String::new(),
+        },
+    );
+    match next(&client).await {
+        CodeEvent::Folder {
+            path,
+            entries,
+            truncated,
+            ..
+        } => {
+            assert_eq!(path, "");
+            let names: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
+            assert_eq!(names, ["README.md"]);
+            assert!(!truncated);
+        }
+        other => panic!("{other:?}"),
+    }
+    send(
+        &client,
+        CodeCommand::OpenFile {
+            session_id: id.clone(),
+            path: "src/main.rs".into(),
+        },
+    );
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::FileOpened { path, text, .. } if path == "src/main.rs" && text == "fn main() {}\n"
+    ));
+    send(
+        &client,
+        CodeCommand::OpenFile {
+            session_id: id.clone(),
+            path: "missing.rs".into(),
+        },
+    );
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::FileFailed { path, message, .. }
+            if path == "missing.rs" && message == "missing.rs doesn't exist."
+    ));
+    // Finding ignores case and matches anywhere in the path; a blank query finds nothing.
+    send(
+        &client,
+        CodeCommand::FindFiles {
+            session_id: id.clone(),
+            query: "MAIN".into(),
+        },
+    );
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::FilesFound { paths, .. } if paths == ["src/main.rs"]
+    ));
+    send(
+        &client,
+        CodeCommand::FindFiles {
+            session_id: id.clone(),
+            query: "  ".into(),
+        },
+    );
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::FilesFound { paths, .. } if paths.is_empty()
+    ));
+    send(
+        &client,
+        CodeCommand::CloseFile {
+            session_id: id.clone(),
+            path: "src/main.rs".into(),
+        },
+    );
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::FileClosed { path, .. } if path == "src/main.rs"
+    ));
+    send(
+        &client,
+        CodeCommand::ListFolder {
+            session_id: "nope".into(),
+            path: String::new(),
+        },
+    );
+    assert!(matches!(next(&client).await, CodeEvent::Error(_)));
+    stop(client).await;
+}

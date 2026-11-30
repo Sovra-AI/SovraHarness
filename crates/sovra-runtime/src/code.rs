@@ -73,6 +73,61 @@ pub(crate) struct CodeRuntime {
     task: tokio::task::JoinHandle<()>,
 }
 
+/// What the Files pane asked for.
+enum Browse {
+    Folder(String),
+    File(String),
+    Find(String),
+}
+
+/// Lists, reads or searches on a blocking thread; the error text is what the pane shows.
+fn browse_blocking(
+    files: &dyn ProjectFiles,
+    root: &str,
+    session_id: String,
+    what: Browse,
+) -> Result<CodeEvent, String> {
+    match what {
+        Browse::Folder(path) => {
+            let found = files.list(root, &path).map_err(|error| error.to_string())?;
+            Ok(CodeEvent::Folder {
+                session_id,
+                path,
+                entries: found.items,
+                truncated: found.truncated,
+            })
+        }
+        Browse::File(path) => {
+            let text = files
+                .read_text(root, &path)
+                .map_err(|error| error.to_string())?;
+            Ok(CodeEvent::FileOpened {
+                session_id,
+                path,
+                text,
+            })
+        }
+        Browse::Find(query) => {
+            let needle = query.trim().to_lowercase();
+            let found = if needle.is_empty() {
+                sovra_core::code::Found::default()
+            } else {
+                files
+                    .glob(root, "", &[], &|path: &str| {
+                        path.to_lowercase().contains(&needle)
+                    })
+                    .map_err(|error| error.to_string())?
+            };
+            Ok(CodeEvent::FilesFound {
+                session_id,
+                query,
+                paths: found.items,
+                truncated: found.truncated,
+            })
+        }
+    }
+}
+
 /// A git action a session asked for; each ends with a fresh status.
 enum GitAction {
     Refresh,
@@ -131,6 +186,7 @@ impl CodeRuntime {
                 live: HashMap::new(),
                 slash: HashMap::new(),
                 git: HashMap::new(),
+                browse: HashMap::new(),
                 finished,
                 titled,
                 named: std::collections::HashSet::new(),
@@ -218,6 +274,8 @@ struct Actor {
     slash: HashMap<String, Vec<sovra_core::code::SlashCommand>>,
     /// At most one git action per session, so two never fight over the index lock.
     git: HashMap<String, GitTask>,
+    /// The Files pane's request per session; a newer one replaces an older still running.
+    browse: HashMap<String, tokio::task::JoinHandle<()>>,
     finished: Sender<Finished>,
     titled: Sender<Titled>,
     /// Sessions already named from a request this run, so a failed attempt isn't
@@ -526,13 +584,71 @@ impl Actor {
                 .ok_or("That question is no longer waiting for an answer.")?
                 .shared
                 .answer_question(&call_id, reply)?,
+            CodeCommand::ListFolder { session_id, path } => {
+                self.browse(&session_id, Browse::Folder(path))?;
+            }
+            CodeCommand::OpenFile { session_id, path } => {
+                self.browse(&session_id, Browse::File(path))?;
+            }
+            CodeCommand::FindFiles { session_id, query } => {
+                self.browse(&session_id, Browse::Find(query))?;
+            }
+            CodeCommand::CloseFile { session_id, path } => {
+                self.index(&session_id)?;
+                self.emit(CodeEvent::FileClosed { session_id, path }).await;
+            }
         }
+        Ok(())
+    }
+
+    /// Answers the Files pane off the runtime thread; only the newest request per
+    /// session runs, so quick clicks never queue stale listings.
+    fn browse(&mut self, session_id: &str, what: Browse) -> Result<(), String> {
+        let root = self.book.sessions[self.index(session_id)?].folder.clone();
+        let files = self
+            .config
+            .as_ref()
+            .and_then(|config| config.files.clone())
+            .ok_or("Project file access is unavailable. Restart Sovra.")?;
+        if let Some(previous) = self.browse.remove(session_id) {
+            previous.abort();
+        }
+        let events = self.events.clone();
+        let id = session_id.to_owned();
+        let task = self.spawner.spawn(async move {
+            let path = match &what {
+                Browse::Folder(path) | Browse::File(path) => path.clone(),
+                Browse::Find(query) => query.clone(),
+            };
+            let session_id = id.clone();
+            let work = tokio::task::spawn_blocking(move || {
+                browse_blocking(files.as_ref(), &root, id, what)
+            });
+            let event = match work.await {
+                Ok(Ok(event)) => event,
+                Ok(Err(message)) => CodeEvent::FileFailed {
+                    session_id,
+                    path,
+                    message,
+                },
+                Err(_) => CodeEvent::FileFailed {
+                    session_id,
+                    path,
+                    message: "The file operation stopped unexpectedly.".to_owned(),
+                },
+            };
+            let _ = events.send(Event::Code(event)).await;
+        });
+        self.browse.insert(session_id.to_owned(), task);
         Ok(())
     }
 
     async fn archive(&mut self, session_id: String) -> Result<(), String> {
         self.stop_turn(&session_id, None).await;
         self.live.remove(&session_id);
+        if let Some(browse) = self.browse.remove(&session_id) {
+            browse.abort();
+        }
         let index = self.index(&session_id)?;
         let mut next = self.book.clone();
         next.sessions[index].archived = true;
@@ -1076,6 +1192,9 @@ impl Actor {
     fn stop_all(&mut self) {
         for (_, git) in self.git.drain() {
             git.task.abort();
+        }
+        for (_, browse) in self.browse.drain() {
+            browse.abort();
         }
         for live in self.live.values_mut() {
             live.shared.decline_all();

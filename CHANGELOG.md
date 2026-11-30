@@ -122,6 +122,13 @@ package version.
   also take **Not now, do this instead** with a sentence the helper continues from
   rather than retrying. Plan mode still refuses edits whatever the rules say.
 
+- **Code: your files, beside the conversation.** A **Files** button (⌘B) shows the
+  project's folders as a tree, coloured the way git sees them; click a file to read it
+  in a tab with line numbers and syntax colours, and type in **Find a file…** (⌘P) to
+  jump to one by name. On a wide window the file sits in the middle with the
+  conversation at the right; in a narrow one the file and the conversation take turns,
+  with a **Chat** button to go back. Tabs are read-only for now; the helper still makes
+  the changes.
 - **Code: a simpler page.** The start screen asks one thing: open a folder on this
   computer, or connect a board or another computer (pick it, type its address as you
   would after `ssh`, press **Create project and connect**). With a project open there is

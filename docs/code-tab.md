@@ -18,6 +18,9 @@ Developer words (diff, commit, subagent) are used on the Code tab only.
    connect**. Sovra uses your SSH keys and never asks the board for a password.
 2. **Work.** Say what you want in the box at the bottom. The helper reads your files, makes
    the changes, runs the checks and shows every change; **Undo changes** puts them back.
+   **Files** (⌘B) shows the project's folders; click a file to read it in a tab, or type
+   in **Find a file…** (⌘P) to jump to one by name. On a wide window the file sits
+   beside the conversation; on a narrow one **Chat** brings the conversation back.
 3. **Draw and code.** Ask for a wiring drawing or a schematic and for the code that goes
    with it.
 4. **Deploy.** Press **Deploy** at the top right. Where the project runs shows next to its
