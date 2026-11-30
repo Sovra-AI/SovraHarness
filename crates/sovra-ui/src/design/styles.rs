@@ -113,6 +113,12 @@ impl<T: Styled> FitsPane for T {}
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
     let t = tokens(cx);
     let label = label.into();
+    // Native icon buttons have a square width; text-button padding would consume it.
+    let horizontal_padding = if label.is_empty() {
+        t.space.compact
+    } else {
+        t.space.medium
+    };
     let mut button = Button::new(id);
     if !label.is_empty() {
         button = button.label(label);
@@ -123,7 +129,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App
         .min_h(t.layout.control_height)
         .max_w_full()
         .min_w_0()
-        .px(t.space.medium)
+        .px(horizontal_padding)
         .font_weight(FontWeight::MEDIUM)
 }
 

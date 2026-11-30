@@ -161,6 +161,8 @@ struct Titled {
 struct Finished {
     session_id: String,
     generation: u64,
+    error: Option<String>,
+    undoable: bool,
 }
 
 impl CodeRuntime {
@@ -200,7 +202,7 @@ impl CodeRuntime {
                         Err(_) => break,
                     },
                     Ok(done) = done.recv() => {
-                        actor.finished(&done);
+                        actor.finished(&done).await;
                         continue;
                     }
                     Ok(named) = named.recv() => {
@@ -624,11 +626,62 @@ impl Actor {
             CodeCommand::FindFiles { session_id, query } => {
                 self.browse(&session_id, Browse::Find(query))?;
             }
+            CodeCommand::SaveFile {
+                session_id,
+                path,
+                expected,
+                text,
+            } => {
+                self.save_file(session_id, path, expected, text).await?;
+            }
             CodeCommand::CloseFile { session_id, path } => {
                 self.index(&session_id)?;
                 self.emit(CodeEvent::FileClosed { session_id, path }).await;
             }
         }
+        Ok(())
+    }
+
+    async fn save_file(
+        &self,
+        session_id: String,
+        path: String,
+        expected: String,
+        text: String,
+    ) -> Result<(), String> {
+        let session = &self.book.sessions[self.index(&session_id)?];
+        if session.archived {
+            return Err("Resume the project before saving a file.".into());
+        }
+        let root = session.folder.clone();
+        let files = self
+            .config
+            .as_ref()
+            .and_then(|config| config.files.clone())
+            .ok_or("Project files are unavailable.")?;
+        let target = path.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            files
+                .save_text(&root, &target, &expected, &text)
+                .map_err(|error| error.to_string())?;
+            Ok::<String, String>(text)
+        })
+        .await
+        .map_err(|_| "The save stopped unexpectedly.".to_owned())
+        .and_then(|result| result);
+        self.emit(match result {
+            Ok(text) => CodeEvent::FileSaved {
+                session_id,
+                path,
+                text,
+            },
+            Err(message) => CodeEvent::FileFailed {
+                session_id,
+                path,
+                message,
+            },
+        })
+        .await;
         Ok(())
     }
 
@@ -1155,17 +1208,12 @@ impl Actor {
                     }))
                     .await;
             }
-            let _ = events
-                .send(Event::Code(CodeEvent::TurnEnded {
-                    session_id: task_session.clone(),
-                    error: result.err(),
-                    undoable: shared.undoable(),
-                }))
-                .await;
             let _ = finished
                 .send(Finished {
                     session_id: task_session,
                     generation,
+                    error: result.err(),
+                    undoable: shared.undoable(),
                 })
                 .await;
         });
@@ -1214,7 +1262,7 @@ impl Actor {
         .await;
     }
 
-    fn finished(&mut self, done: &Finished) {
+    async fn finished(&mut self, done: &Finished) {
         if let Some(live) = self.live.get_mut(&done.session_id)
             && live
                 .run
@@ -1224,6 +1272,14 @@ impl Actor {
             live.run = None;
             // The turn may have edited files or run git itself.
             self.start_git(&done.session_id, GitAction::Refresh);
+            // The UI may immediately send Undo or another prompt after this event.
+            // Publish completion only after this actor has released the running turn.
+            self.emit(CodeEvent::TurnEnded {
+                session_id: done.session_id.clone(),
+                error: done.error.clone(),
+                undoable: done.undoable,
+            })
+            .await;
         }
     }
 

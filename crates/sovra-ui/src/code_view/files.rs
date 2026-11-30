@@ -1,30 +1,38 @@
 //! The Files side of the Code workspace: the project's folders as a tree with git's
-//! colours, a find-a-file box, read-only file tabs and the editor that shows them.
+//! colours, a find-a-file box, editable file tabs and the editor that shows them.
 //! The listings and texts live in the shell's state; this only renders and asks.
 
 use std::collections::BTreeMap;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Selectable as _,
+    ActiveTheme as _, Disableable as _, Selectable as _,
     button::ButtonVariants as _,
     h_flex,
-    input::{Editor, EditorState, Input},
+    input::{Editor, EditorState, Input, InputEvent},
     v_flex,
 };
-use std::sync::Arc;
-
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, Image, ImageFormat, InteractiveElement as _,
-    IntoElement, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window, div, img, relative,
+    AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, TestSupportExt as _, Window, div, relative,
 };
 use sovra_core::code::{
     CodeCommand, CodeSessionSummary, FileState, FolderEntry, Found, FoundFiles,
 };
 
-use super::{CodeView, Drawing, Front};
+use super::{CodeView, Front};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
+
+pub(super) struct EditorBuffer {
+    pub(super) input: Entity<EditorState>,
+    pub(super) saved: String,
+    pub(super) dirty: bool,
+    pub(super) saving: bool,
+    pub(super) incoming: Option<String>,
+    pub(super) error: Option<String>,
+    _events: Subscription,
+}
 
 /// What the Files pane shows for one session, copied out of the shell's state without
 /// the open files' text.
@@ -150,16 +158,8 @@ impl CodeView {
             let key = folder_key(session_id, path);
             if !self.expanded_folders.remove(&key) {
                 self.expanded_folders.insert(key);
-                let listed = self.shell.upgrade().is_some_and(|shell| {
-                    shell
-                        .read(cx)
-                        .state
-                        .code
-                        .files
-                        .get(session_id)
-                        .is_some_and(|files| files.folders.contains_key(path))
-                });
-                self.request_folder(session_id, path, listed, cx);
+                self.requested_folders.remove(&folder_key(session_id, path));
+                self.request_folder(session_id, path, false, cx);
             }
         } else {
             self.open_file(session_id, path, cx);
@@ -167,9 +167,75 @@ impl CodeView {
         cx.notify();
     }
 
+    pub(super) fn save_editor(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.active(cx) else {
+            return;
+        };
+        let Some(path) = self.shell.upgrade().and_then(|shell| {
+            shell
+                .read(cx)
+                .state
+                .code
+                .files
+                .get(&session.id)
+                .and_then(|files| files.active.clone())
+        }) else {
+            return;
+        };
+        let Some(buffer) = self.editors.get_mut(&(session.id.clone(), path.clone())) else {
+            return;
+        };
+        if !buffer.dirty || buffer.saving {
+            return;
+        }
+        let command = CodeCommand::SaveFile {
+            session_id: session.id,
+            path,
+            expected: buffer.saved.clone(),
+            text: buffer.input.read(cx).value().to_string(),
+        };
+        match cx
+            .global::<crate::RuntimeClient>()
+            .0
+            .send(sovra_core::Command::Code(command))
+        {
+            Ok(()) => {
+                buffer.saving = true;
+                buffer.error = None;
+            }
+            Err(error) => buffer.error = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    fn reload_editor(&mut self, key: &(String, String), cx: &mut Context<Self>) {
+        self.confirm_reload = None;
+        self.editors.remove(key);
+        self.open_file(&key.0, &key.1, cx);
+        cx.notify();
+    }
+
     /// Opens (or brings to the front) a file tab; in a narrow pane the Files overlay
     /// gives way to the editor.
     fn open_file(&mut self, session_id: &str, path: &str, cx: &mut Context<Self>) {
+        let full = self.shell.upgrade().is_some_and(|shell| {
+            shell
+                .read(cx)
+                .state
+                .code
+                .files
+                .get(session_id)
+                .is_some_and(|files| {
+                    files.open.len() >= sovra_core::code::MAX_OPEN_FILES
+                        && !files.open.iter().any(|file| file.path == path)
+                })
+        });
+        if full {
+            self.notice =
+                Some("Close a file tab before opening another one. Your edits are kept.".into());
+            cx.notify();
+            return;
+        }
         self.front = Front::File;
         if !self.width_class.fits_side_pane() {
             self.files_open = Some(false);
@@ -190,6 +256,18 @@ impl CodeView {
         };
         let query = self.find.read(cx).value().trim().to_owned();
         self.dispatch(CodeCommand::FindFiles { session_id, query }, cx);
+    }
+
+    fn refresh_files(&mut self, cx: &mut Context<Self>) {
+        if let Some(session) = self.active(cx) {
+            let prefix = format!("{}\n", session.id);
+            self.expanded_folders
+                .retain(|key| !key.starts_with(&prefix));
+            self.requested_folders
+                .retain(|key| !key.starts_with(&prefix));
+            self.request_folder(&session.id, "", false, cx);
+            cx.notify();
+        }
     }
 
     pub(super) fn files_pane(
@@ -215,6 +293,14 @@ impl CodeView {
                     .sovra_text(TextRole::SectionTitle, cx)
                     .child("Files"),
             );
+        header = header.child(
+            design::button("code-refresh-files", "", cx)
+                .ghost()
+                .icon(IconName::RefreshCw)
+                .accessibility_label("Refresh files")
+                .tooltip("Refresh files")
+                .on_click(cx.listener(|view, _, _, cx| view.refresh_files(cx))),
+        );
         if overlay {
             header = header.child(
                 design::button("code-close-files", "Close", cx)
@@ -233,36 +319,6 @@ impl CodeView {
         );
         let mut body = v_flex().w_full().min_w_0().gap(t.space.compact).child(find);
         if query.is_empty() {
-            if let Some(board) = session
-                .device
-                .as_ref()
-                .and_then(sovra_core::code::DeviceTarget::board)
-            {
-                body = body.child(
-                    design::button("code-board-pins", "", cx)
-                        .ghost()
-                        .w_full()
-                        .icon(IconName::Cpu)
-                        .accessibility_label(format!("Pins of the {}", board.name))
-                        .tooltip("A reference drawing of the board's pins")
-                        .selected(self.front == Front::Pins)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .sovra_text(TextRole::Body, cx)
-                                .child("Board pins"),
-                        )
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.front = Front::Pins;
-                            if !view.width_class.fits_side_pane() {
-                                view.files_open = Some(false);
-                            }
-                            cx.notify();
-                        })),
-                );
-            }
             body = body.child(self.tree(&view, &session.id, "", cx));
             if view
                 .folders
@@ -462,9 +518,7 @@ impl CodeView {
             (tabs, active)
         };
         let key = (session.id.clone(), active.clone());
-        if self.editor.as_ref().is_none_or(|(shown, _)| *shown != key) {
-            // Built once per shown file: a new state takes the file's language, and the
-            // text is set outside the undo history so it reads as the file, not an edit.
+        if !self.editors.contains_key(&key) {
             let text = shell
                 .read(cx)
                 .state
@@ -475,17 +529,48 @@ impl CodeView {
                 .map(|file| file.text.clone())
                 .unwrap_or_default();
             let language = language_for(&active);
-            let state = cx.new(|cx| {
+            let input = cx.new(|cx| {
                 EditorState::new(window, cx)
                     .language(language)
                     .line_number(true)
                     .soft_wrap(false)
             });
-            state.update(cx, |state, cx| state.set_value(text, window, cx));
-            self.editor = Some((key, state));
+            input.update(cx, |state, cx| state.set_value(text.clone(), window, cx));
+            let changed = key.clone();
+            let events = cx.subscribe(&input, move |view, input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    if let Some(buffer) = view.editors.get_mut(&changed) {
+                        buffer.dirty = input.read(cx).value().as_str() != buffer.saved;
+                    }
+                    cx.notify();
+                }
+            });
+            self.editors.insert(
+                key.clone(),
+                EditorBuffer {
+                    input,
+                    saved: text,
+                    dirty: false,
+                    saving: false,
+                    incoming: None,
+                    error: None,
+                    _events: events,
+                },
+            );
         }
-        let editor = self.editor.as_ref().map(|(_, state)| state.clone())?;
-        let is_drawing = language_for(&active) == "xml" && active.to_lowercase().ends_with(".svg");
+        let buffer = self.editors.get_mut(&key)?;
+        if let Some(text) = buffer.incoming.take()
+            && !buffer.dirty
+        {
+            buffer.saved.clone_from(&text);
+            buffer
+                .input
+                .update(cx, |state, cx| state.set_value(text, window, cx));
+        }
+        let editor = buffer.input.clone();
+        let dirty = buffer.dirty;
+        let saving = buffer.saving;
+        let error = buffer.error.clone();
         let mut row = h_flex()
             .id("code-file-tabs")
             .test_support()
@@ -499,7 +584,11 @@ impl CodeView {
             .border_b_1()
             .border_color(cx.theme().border);
         for path in &tabs {
-            let name = file_name(path).to_owned();
+            let changed = self
+                .editors
+                .get(&(session.id.clone(), path.clone()))
+                .is_some_and(|buffer| buffer.dirty);
+            let name = format!("{}{}", file_name(path), if changed { " •" } else { "" });
             let selected = *path == active;
             let tab_id: SharedString = format!("code-file-tab-{path}").into();
             let sid = session.id.clone();
@@ -523,6 +612,12 @@ impl CodeView {
                         .ghost()
                         .icon(IconName::Close)
                         .accessibility_label(format!("Close {name}"))
+                        .disabled(dirty || saving)
+                        .tooltip(if dirty {
+                            "Save or reload your edits before closing"
+                        } else {
+                            "Close file"
+                        })
                         .on_click(cx.listener(move |view, _, _, cx| {
                             view.dispatch(
                                 CodeCommand::CloseFile {
@@ -535,33 +630,9 @@ impl CodeView {
                 );
             }
         }
-        if is_drawing {
-            let shows_source = self.drawing == Drawing::Source;
-            row = row.child(
-                design::button(
-                    "code-drawing-source",
-                    if shows_source { "Picture" } else { "Source" },
-                    cx,
-                )
-                .ghost()
-                .icon(if shows_source {
-                    IconName::Eye
-                } else {
-                    IconName::Code
-                })
-                .tooltip("Switch between the drawing and the SVG text behind it")
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.drawing = match view.drawing {
-                        Drawing::Picture => Drawing::Source,
-                        Drawing::Source => Drawing::Picture,
-                    };
-                    cx.notify();
-                })),
-            );
-        }
         if !beside_chat {
             row = row.child(div().flex_1().min_w_0()).child(
-                design::button("code-show-chat", "Chat", cx)
+                design::button("code-file-back-to-chat", "OpenCode", cx)
                     .ghost()
                     .icon(IconName::PanelRightOpen)
                     .accessibility_label("Back to the conversation")
@@ -572,144 +643,121 @@ impl CodeView {
                     })),
             );
         }
-        Some(
-            v_flex()
-                .id("code-editor-pane")
-                .test_support()
-                .size_full()
-                .min_w_0()
-                .min_h_0()
-                .child(row)
-                .child(if is_drawing && self.drawing == Drawing::Picture {
-                    let bytes = shell
-                        .read(cx)
-                        .state
-                        .code
-                        .files
-                        .get(&session.id)
-                        .and_then(|files| files.active_file())
-                        .map(|file| file.text.clone().into_bytes())
-                        .unwrap_or_default();
-                    // GPUI rasterises the SVG itself; a broken file shows nothing rather
-                    // than failing, and Source still has the text.
-                    div()
-                        .id("code-drawing")
-                        .test_support()
-                        .flex_1()
-                        .min_w_0()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .p(t.space.medium)
-                        .bg(t.code_background)
-                        .child(
-                            img(Arc::new(Image::from_bytes(ImageFormat::Svg, bytes)))
-                                .w_full()
-                                .max_h(t.diff.drawing_max_height),
-                        )
-                } else {
-                    div()
-                        .id("code-editor")
-                        .test_support()
-                        .flex_1()
-                        .min_w_0()
-                        .min_h_0()
-                        .overflow_hidden()
-                        .child(
-                            Editor::new(&editor)
-                                .readonly(true)
-                                .appearance(false)
-                                .bordered(false)
-                                .aria_label(format!("{}, read-only", file_name(&active)))
-                                .h(relative(1.)),
-                        )
-                })
-                .into_any_element(),
-        )
-    }
-
-    /// The board's pin maps where the editor would be; `None` without a board.
-    pub(super) fn pins_pane(
-        &mut self,
-        session: &CodeSessionSummary,
-        beside_chat: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let t = design::tokens(cx);
-        let board = session
-            .device
-            .as_ref()
-            .and_then(sovra_core::code::DeviceTarget::board)?;
-        let mut row = h_flex()
+        let mut controls = h_flex()
             .w_full()
             .min_w_0()
             .flex_wrap()
             .items_center()
-            .gap(t.space.compact)
+            .gap(t.space.small)
             .px(t.space.small)
             .py(t.space.compact)
-            .border_b_1()
-            .border_color(cx.theme().border)
             .child(
                 div()
+                    .id("code-editor-status")
+                    .test_support()
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .sovra_text(TextRole::Body, cx)
-                    .child(format!("Pins · {}", board.name)),
+                    .child(if saving {
+                        "Saving…"
+                    } else if dirty {
+                        "Unsaved changes"
+                    } else {
+                        "Saved"
+                    }),
             )
             .child(
-                design::button("code-close-pins", "", cx)
-                    .ghost()
-                    .icon(IconName::Close)
-                    .accessibility_label("Close the pins")
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.front = Front::Chat;
-                        cx.notify();
-                    })),
+                design::button("code-save-file", "Save", cx)
+                    .disabled(!dirty || saving)
+                    .on_click(cx.listener(|view, _, _, cx| view.save_editor(cx))),
             );
-        if !beside_chat {
-            row = row.child(
-                design::button("code-show-chat", "Chat", cx)
-                    .ghost()
-                    .icon(IconName::PanelRightOpen)
-                    .accessibility_label("Back to the conversation")
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.front = Front::Chat;
+        let reload_key = key.clone();
+        controls = controls.child(
+            design::button("code-reload-file", "Reload", cx)
+                .ghost()
+                .disabled(saving)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if view
+                        .editors
+                        .get(&reload_key)
+                        .is_some_and(|buffer| buffer.dirty)
+                    {
+                        view.confirm_reload = Some(reload_key.clone());
                         cx.notify();
-                    })),
+                    } else {
+                        view.reload_editor(&reload_key, cx);
+                    }
+                })),
+        );
+        let mut pane = v_flex()
+            .id("code-editor-pane")
+            .test_support()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(row.flex_shrink_0())
+            .child(controls.flex_shrink_0())
+            .child(
+                div()
+                    .id("code-editor")
+                    .test_support()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h(t.layout.control_height)
+                    .overflow_hidden()
+                    .child(
+                        Editor::new(&editor)
+                            .appearance(false)
+                            .bordered(false)
+                            .aria_label(format!("Edit {}", file_name(&active)))
+                            .h(relative(1.)),
+                    ),
+            );
+        if let Some(error) = error {
+            pane = pane.child(
+                div()
+                    .id("code-editor-error")
+                    .test_support()
+                    .whitespace_normal()
+                    .p(t.space.small)
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(cx.theme().danger)
+                    .child(error),
             );
         }
-        let maps = crate::raspberry_pi_gpio_view::render_pin_maps(
-            board,
-            "code",
-            self.pin_selection.as_ref(),
-            |view: &mut Self, service, map, pin, cx| {
-                view.pin_selection = Some((service, map, pin));
-                cx.notify();
-            },
-            cx,
-        );
-        Some(
-            v_flex()
-                .id("code-pins-pane")
-                .test_support()
-                .size_full()
-                .min_w_0()
-                .min_h_0()
-                .child(row)
-                .child(
-                    div()
-                        .id("code-pins-scroll")
-                        .flex_1()
-                        .min_w_0()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .test_support()
-                        .p(t.space.medium)
-                        .child(div().w_full().max_w(t.layout.reading_width).child(maps)),
-                )
-                .into_any_element(),
-        )
+        if self.confirm_reload.as_ref() == Some(&key) {
+            let discard_key = key.clone();
+            pane = pane.child(
+                v_flex()
+                    .id("code-discard-confirmation")
+                    .test_support()
+                    .w_full()
+                    .gap(t.space.small)
+                    .p(t.space.small)
+                    .child("Discard your unsaved edits and reload this file?")
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap(t.space.small)
+                            .child(
+                                design::button("code-cancel-reload", "Keep editing", cx).on_click(
+                                    cx.listener(|view, _, _, cx| {
+                                        view.confirm_reload = None;
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                            .child(
+                                design::button("code-discard-reload", "Discard and reload", cx)
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.reload_editor(&discard_key, cx);
+                                    })),
+                            ),
+                    ),
+            );
+        }
+        Some(pane.into_any_element())
     }
 }
 

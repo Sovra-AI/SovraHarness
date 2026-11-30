@@ -18,7 +18,10 @@ fn session() -> CodeSessionSummary {
         title: "Fix the calendar".into(),
         folder: "/projects/garden".into(),
         mode: PermissionMode::Manual,
-        model: None,
+        model: Some(sovra_core::models::ModelKey {
+            connection_id: "test-provider".into(),
+            model_id: "test-model".into(),
+        }),
         draft: String::new(),
         archived: false,
         device: None,
@@ -84,6 +87,7 @@ fn git_strip_commits_and_starts_worktrees_at_every_size(cx: &mut TestAppContext)
             );
             let pane = "code-workspace-scroll";
             cx.update_window(window.into(), |_, window, cx| {
+                super::code_workspace::enter_chat(window, cx);
                 window.render_frame(cx);
                 super::code_workspace::open_more(window, cx);
                 reveal(window, pane, "code-git-branch", cx);
@@ -123,6 +127,7 @@ fn git_strip_commits_and_starts_worktrees_at_every_size(cx: &mut TestAppContext)
                 cx,
             );
             cx.update_window(window.into(), |_, window, cx| {
+                super::code_workspace::enter_chat(window, cx);
                 reveal(window, pane, "code-git-error", cx);
                 reveal(window, pane, "code-git-worktree", cx);
                 window.click("code-git-worktree", cx);
@@ -149,6 +154,7 @@ fn git_strip_commits_and_starts_worktrees_at_every_size(cx: &mut TestAppContext)
                 cx,
             );
             cx.update_window(window.into(), |_, window, cx| {
+                super::code_workspace::enter_chat(window, cx);
                 reveal(window, pane, "code-git-none", cx);
                 assert!(window.try_find("code-git-error").is_none());
             })
@@ -192,6 +198,7 @@ fn removing_a_worktree_asks_first(cx: &mut TestAppContext) {
     );
     let pane = "code-workspace-scroll";
     cx.update_window(window.into(), |_, window, cx| {
+        super::code_workspace::enter_chat(window, cx);
         window.render_frame(cx);
         super::code_workspace::open_more(window, cx);
         reveal(window, pane, "code-git-remove", cx);
@@ -211,6 +218,7 @@ fn removing_a_worktree_asks_first(cx: &mut TestAppContext) {
         "cancelling sends nothing"
     );
     cx.update_window(window.into(), |_, window, cx| {
+        super::code_workspace::enter_chat(window, cx);
         reveal(window, pane, "code-git-remove", cx);
         window.click("code-git-remove", cx);
         reveal(window, pane, "code-git-remove-confirm", cx);
@@ -234,6 +242,7 @@ fn removing_a_worktree_asks_first(cx: &mut TestAppContext) {
         cx,
     );
     cx.update_window(window.into(), |_, window, cx| {
+        super::code_workspace::enter_chat(window, cx);
         window.render_frame(cx);
         window.click("code-toggle-sessions", cx);
         reveal(window, "code-session-list", "code-session-g", cx);

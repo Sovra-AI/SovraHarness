@@ -10,27 +10,25 @@ what the helper can draw on and how to steer it.
 
 Developer words (diff, commit, subagent) are used on the Code tab only.
 
-## Four steps
+## Open your workspace
 
-1. **Connect.** On the Code page choose **Open a folder on this computer**, or **Connect a
-   board or another computer**: pick it from the list, type its address the way you would
-   after `ssh` (for example `pi@raspberrypi.local`), and press **Create project and
-   connect**. Sovra uses your SSH keys and never asks the board for a password.
-2. **Work.** Say what you want in the box at the bottom. The helper reads your files, makes
-   the changes, runs the checks and shows every change; **Undo changes** puts them back.
-   **Files** (⌘B) shows the project's folders; click a file to read it in a tab, or type
-   in **Find a file…** (⌘P) to jump to one by name. On a wide window the file sits
-   beside the conversation; on a narrow one **Chat** brings the conversation back.
-3. **Draw and code.** Ask for a wiring drawing or a schematic and for the code that goes
-   with it. The helper saves the drawing as an SVG file; click it in **Files** to see the
-   picture (**Source** shows the text behind it). A Raspberry Pi or Pico project also has
-   **Board pins** at the top of Files: a map of the pins with a word on what each one does.
-4. **Deploy.** Press **Deploy** at the top right. Where the project runs shows next to its
-   name; click it to change the board or address.
+1. **Choose your folder.** Use the native folder picker, or enter a path if the picker is unavailable.
+2. **Choose your model.** Pick the connected coding model for this project.
+3. **Enter coding environment.** The file explorer, editor tabs and OpenCode assistant open together.
 
-Everything else (permission mode, model, instructions, the project's name, git) sits
-behind **More** at the top right. **Projects** on the left lists your recent and archived
-projects.
+Click a file to edit it. **Save** (Cmd/Ctrl+S) writes your changes; switching tabs
+keeps unsaved text. If the file changes on disk, saving reports the conflict and
+keeps your edits. **Reload** asks before discarding unsaved text.
+
+Ask OpenCode for a change, explanation or test in the right-hand panel. The existing
+OpenCode engine reads project rules, uses its tools and streams its work. Approval
+cards, **Stop** and **Undo changes** remain available. **Command output** (Cmd/Ctrl+J)
+shows build and test output below the editor. On narrow windows, **Files**, **Editor**
+and **OpenCode** switch between the same panes.
+
+**Git and project settings** holds permissions, instructions, naming and git actions.
+**Projects** lists recent and archived sessions. Board setup is available through the
+board plugins; it is not part of opening an ordinary coding project.
 
 ## Give the helper skills
 

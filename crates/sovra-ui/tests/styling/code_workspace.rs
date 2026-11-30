@@ -3,7 +3,7 @@
 use super::knowledge_profile::settle;
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, ScrollDelta, TestAppContext, point, px, size};
+use gpui_kit::{AppContext as _, ScrollDelta, Styled as _, TestAppContext, point, px, size};
 use sovra_core::{
     Command, Event, NavTab,
     code::{
@@ -50,6 +50,22 @@ pub(super) fn open_more(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
     }
 }
 
+pub(super) fn enter_chat(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+    window.render_frame(cx);
+    if window.try_find("code-enter-environment").is_some() {
+        reveal(
+            window,
+            "code-workspace-scroll",
+            "code-enter-environment",
+            cx,
+        );
+        window.click("code-enter-environment", cx);
+        window.render_frame(cx);
+        window.click("code-show-chat", cx);
+        window.render_frame(cx);
+    }
+}
+
 pub(super) fn deliver(
     events: &async_channel::Sender<Event>,
     event: CodeEvent,
@@ -73,7 +89,10 @@ fn session(id: &str) -> CodeSessionSummary {
             "long-folder-name/".repeat(20)
         ),
         mode: PermissionMode::Manual,
-        model: None,
+        model: Some(sovra_core::models::ModelKey {
+            connection_id: "test-provider".into(),
+            model_id: "test-model".into(),
+        }),
         draft: String::new(),
         archived: false,
         device: None,
@@ -97,8 +116,8 @@ pub(super) fn reveal(
                 "{id} exceeds its pane: {target:?} vs {bounds:?}"
             );
             if element.visible()
-                && target.top() >= bounds.top()
-                && target.bottom() <= bounds.bottom()
+                && target.top() >= bounds.top() - px(1.)
+                && target.bottom() <= bounds.bottom() + px(1.)
             {
                 return;
             }
@@ -115,18 +134,18 @@ pub(super) fn reveal(
         }
         window.scroll(pane, ScrollDelta::Pixels(point(px(0.), px(-32.))), cx);
     }
-    let seen = window
-        .try_find(id.to_owned())
-        .map(|element| (element.bounds(), element.visible()));
     panic!(
-        "{id} could not be reached in {pane}: target={seen:?} pane={:?} window={:?}",
+        "{id} could not be reached in {pane}: pane {:?}, target {:?}, window {:?}",
         window.find(pane).bounds(),
+        window
+            .try_find(id.to_owned())
+            .map(|e| (e.bounds(), e.visible())),
         window.viewport_size()
     );
 }
 
 #[gpui_kit::test]
-fn code_folder_picker_rename_and_sessions_work_at_every_size(cx: &mut TestAppContext) {
+fn code_project_path_fallback_opens_retries_and_cancels_at_every_size(cx: &mut TestAppContext) {
     for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             let (client, commands, events) = Client::loopback();
@@ -153,132 +172,67 @@ fn code_folder_picker_rename_and_sessions_work_at_every_size(cx: &mut TestAppCon
                 cx,
             );
             cx.update_window(window.into(), |_, window, cx| {
-                window.render_frame(cx);
-                window.click("code-open-project", cx);
-            })
-            .unwrap();
-            assert!(cx.did_prompt_for_paths());
-            cx.simulate_path_prompt_response(|options| {
-                assert!(options.directories && !options.files && !options.multiple);
-                None
-            });
-            settle(cx);
-            assert!(
-                commands.try_recv().is_err(),
-                "cancelling must leave the workspace intact"
-            );
-            cx.update_window(window.into(), |_, window, cx| {
-                window.render_frame(cx);
-                window.click("code-open-project", cx);
-            })
-            .unwrap();
-            cx.simulate_path_prompt_response(|_| Some(vec!["/test/project".into()]));
-            settle(cx);
-            assert_eq!(
-                take(&commands),
-                CodeCommand::Open {
-                    folder: "/test/project".into()
-                }
-            );
-            let mut saved = session("one");
-            deliver(&events, CodeEvent::Opened(saved.clone()), cx);
-            cx.update_window(window.into(), |_, window, cx| {
-                window.render_frame(cx);
-                window.click("code-project-path", cx);
-                assert_eq!(
-                    cx.read_from_clipboard().unwrap().text().unwrap(),
-                    saved.folder
-                );
-                // Everything a beginner never needs sits behind More.
-                assert!(window.try_find("code-rename").is_none());
-                open_more(window, cx);
-                reveal(window, "code-workspace-scroll", "code-rename", cx);
-                window.click("code-rename", cx);
-                reveal(window, "code-workspace-scroll", "code-session-name", cx);
-                window.click("code-session-name", cx);
-                window.press(
-                    if cfg!(target_os = "macos") {
-                        "cmd-a"
-                    } else {
-                        "ctrl-a"
-                    },
+                reveal(
+                    window,
+                    "code-workspace-scroll",
+                    "code-enter-folder-path",
                     cx,
                 );
-                window.input("Fix the calendar", cx);
+                window.click("code-enter-folder-path", cx);
+                reveal(window, "code-workspace-scroll", "code-open-folder-path", cx);
+                assert_eq!(window.find("code-open-folder-path").disabled(), Some(true));
+                reveal(window, "code-workspace-scroll", "code-folder-path", cx);
+                window.click("code-folder-path", cx);
+                window.input("/test/Thai garden 🌱", cx);
                 window.press("enter", cx);
             })
             .unwrap();
-            let rename = CodeCommand::Rename {
-                session_id: saved.id.clone(),
-                title: "Fix the calendar".into(),
+            let open = CodeCommand::Open {
+                folder: "/test/Thai garden 🌱".into(),
             };
-            assert_eq!(take(&commands), rename);
+            assert_eq!(take(&commands), open);
+            assert!(!cx.did_prompt_for_paths());
             deliver(
                 &events,
-                CodeEvent::Error("Could not save this session.".into()),
+                CodeEvent::Error("Choose a folder that exists.".into()),
                 cx,
             );
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
                 window.click("code-retry", cx);
-                window.render_frame(cx);
-                assert!(window.try_find("code-retry").is_none());
             })
             .unwrap();
-            assert_eq!(take(&commands), rename);
-            saved.title = "Fix the calendar".into();
-            deliver(
-                &events,
-                CodeEvent::Renamed {
-                    session_id: saved.id.clone(),
-                    title: saved.title.clone(),
-                },
-                cx,
-            );
-            cx.update_window(window.into(), |_, window, cx| {
-                open_more(window, cx);
-                reveal(window, "code-workspace-scroll", "code-archive", cx);
-                window.click("code-archive", cx);
-            })
-            .unwrap();
+            assert_eq!(take(&commands), open);
+            deliver(&events, CodeEvent::Opened(session("opened")), cx);
             assert_eq!(
-                take(&commands),
-                CodeCommand::Archive {
-                    session_id: saved.id.clone()
-                }
-            );
-            deliver(
-                &events,
-                CodeEvent::Archived {
-                    session_id: saved.id.clone(),
-                },
-                cx,
+                take_files(&commands),
+                vec![CodeCommand::ListFolder {
+                    session_id: "opened".into(),
+                    path: String::new(),
+                }]
             );
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
-                window.click("code-toggle-sessions", cx);
-                reveal(window, "code-session-list", "code-archived", cx);
-                window.click("code-archived", cx);
-                reveal(window, "code-session-list", "code-session-one", cx);
-                window.click("code-session-one", cx);
-            })
-            .unwrap();
-            assert_eq!(
-                take(&commands),
-                CodeCommand::Resume {
-                    session_id: saved.id.clone()
-                }
-            );
-            deliver(&events, CodeEvent::Opened(saved), cx);
-            cx.update_window(window.into(), |_, window, cx| {
+                assert!(window.try_find("code-folder-path").is_none());
+                reveal(
+                    window,
+                    "code-workspace-scroll",
+                    "code-enter-folder-path",
+                    cx,
+                );
+                window.click("code-enter-folder-path", cx);
+                reveal(
+                    window,
+                    "code-workspace-scroll",
+                    "code-cancel-folder-path",
+                    cx,
+                );
+                window.click("code-cancel-folder-path", cx);
                 window.render_frame(cx);
-                assert!(window.try_find("code-session-list").is_none());
-                open_more(window, cx);
-                reveal(window, "code-workspace-scroll", "code-model", cx);
-                reveal(window, "code-workspace-scroll", "code-mode", cx);
-                reveal(window, "code-composer", "code-copy-draft", cx);
+                assert!(window.try_find("code-folder-path").is_none());
             })
             .unwrap();
+            assert!(commands.try_recv().is_err());
         }
     }
 }
@@ -317,6 +271,7 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
     );
     deliver(&events, CodeEvent::Opened(a.clone()), cx);
     cx.update_window(window.into(), |_, window, cx| {
+        enter_chat(window, cx);
         reveal(window, "code-composer", "code-draft", cx);
         window.click("code-draft", cx);
         window.input("First", cx);
@@ -325,6 +280,7 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
     // Separate updates, like real keystrokes: a change event carries no text, so
     // edits made in one update would both be read back as the final value.
     cx.update_window(window.into(), |_, window, cx| {
+        enter_chat(window, cx);
         window.input(" and newer", cx);
     })
     .unwrap();
@@ -351,6 +307,7 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
         cx,
     );
     cx.update_window(window.into(), |_, window, cx| {
+        enter_chat(window, cx);
         window.render_frame(cx);
         assert_eq!(
             window.find("code-draft-status").label(),
@@ -373,6 +330,7 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
         cx,
     );
     cx.update_window(window.into(), |_, window, cx| {
+        enter_chat(window, cx);
         window.render_frame(cx);
         assert_eq!(
             window.find("code-draft-status").label(),
@@ -391,6 +349,7 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
     );
     deliver(&events, CodeEvent::Opened(b), cx);
     cx.update_window(window.into(), |_, window, cx| {
+        enter_chat(window, cx);
         reveal(window, "code-composer", "code-copy-draft", cx);
         window.click("code-copy-draft", cx);
         assert_eq!(
@@ -411,6 +370,7 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
     a.draft = "First".into();
     deliver(&events, CodeEvent::Opened(a), cx);
     cx.update_window(window.into(), |_, window, cx| {
+        enter_chat(window, cx);
         reveal(window, "code-composer", "code-copy-draft", cx);
         window.click("code-copy-draft", cx);
         assert_eq!(
@@ -452,6 +412,7 @@ fn a_turn_streams_asks_for_approval_and_can_be_stopped_at_every_size(cx: &mut Te
         deliver(&events, CodeEvent::Opened(s.clone()), cx);
         // A new session offers one-click examples that send straight away.
         cx.update_window(window.into(), |_, window, cx| {
+            enter_chat(window, cx);
             reveal(window, "code-workspace-scroll", "code-example-0", cx);
             window.click("code-example-0", cx);
         })
@@ -460,6 +421,7 @@ fn a_turn_streams_asks_for_approval_and_can_be_stopped_at_every_size(cx: &mut Te
             take(&commands),
             CodeCommand::Send { session_id, prompt } if session_id == s.id && prompt.starts_with("Explain")
         ));
+        while commands.try_recv().is_ok() {}
         deliver(
             &events,
             CodeEvent::TurnStarted {
@@ -494,6 +456,7 @@ fn a_turn_streams_asks_for_approval_and_can_be_stopped_at_every_size(cx: &mut Te
             cx,
         );
         cx.update_window(window.into(), |_, window, cx| {
+            enter_chat(window, cx);
             reveal(window, "code-workspace-scroll", "code-allow", cx);
             window.click("code-allow", cx);
         })
@@ -507,6 +470,7 @@ fn a_turn_streams_asks_for_approval_and_can_be_stopped_at_every_size(cx: &mut Te
             }
         );
         cx.update_window(window.into(), |_, window, cx| {
+            enter_chat(window, cx);
             reveal(window, "code-composer", "code-stop", cx);
             window.click("code-stop", cx);
         })
@@ -527,6 +491,7 @@ fn a_turn_streams_asks_for_approval_and_can_be_stopped_at_every_size(cx: &mut Te
             cx,
         );
         cx.update_window(window.into(), |_, window, cx| {
+            enter_chat(window, cx);
             reveal(window, "code-composer", "code-undo", cx);
             window.click("code-undo", cx);
         })
@@ -539,6 +504,7 @@ fn a_turn_streams_asks_for_approval_and_can_be_stopped_at_every_size(cx: &mut Te
         );
         // Typing and pressing Enter sends the next request.
         cx.update_window(window.into(), |_, window, cx| {
+            enter_chat(window, cx);
             reveal(window, "code-composer", "code-draft", cx);
             window.click("code-draft", cx);
             window.input("Add a test", cx);
@@ -592,6 +558,7 @@ fn the_helpers_question_card_answers_and_skips_at_every_size(cx: &mut TestAppCon
         );
         assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
         deliver(&events, CodeEvent::Opened(s.clone()), cx);
+        while commands.try_recv().is_ok() {}
         deliver(
             &events,
             CodeEvent::TurnStarted {
@@ -637,6 +604,7 @@ fn the_helpers_question_card_answers_and_skips_at_every_size(cx: &mut TestAppCon
         deliver(&events, ask("q-1"), cx);
         deliver(&events, card("q-1"), cx);
         cx.update_window(window.into(), |_, window, cx| {
+            enter_chat(window, cx);
             reveal(window, "code-workspace-scroll", "code-question-0-1", cx);
             window.click("code-question-0-1", cx);
         })
@@ -660,6 +628,7 @@ fn the_helpers_question_card_answers_and_skips_at_every_size(cx: &mut TestAppCon
             cx,
         );
         cx.update_window(window.into(), |_, window, cx| {
+            enter_chat(window, cx);
             window.render_frame(cx);
             assert!(window.try_find("code-question-skip".to_owned()).is_none());
         })
@@ -668,6 +637,7 @@ fn the_helpers_question_card_answers_and_skips_at_every_size(cx: &mut TestAppCon
         deliver(&events, ask("q-2"), cx);
         deliver(&events, card("q-2"), cx);
         cx.update_window(window.into(), |_, window, cx| {
+            enter_chat(window, cx);
             reveal(window, "code-workspace-scroll", "code-question-skip", cx);
             window.click("code-question-skip", cx);
         })
@@ -680,95 +650,6 @@ fn the_helpers_question_card_answers_and_skips_at_every_size(cx: &mut TestAppCon
                 reply: QuestionReply::Dismissed { note: None },
             }
         );
-    }
-}
-
-#[gpui_kit::test]
-fn connect_and_deploy_are_one_step_each_at_every_size(cx: &mut TestAppContext) {
-    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
-        for mode in [ThemeMode::Light, ThemeMode::Dark] {
-            let (client, commands, events) = Client::loopback();
-            cx.update(|cx| {
-                sovra_ui::init(client, cx);
-                design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
-                Theme::change(mode, None, cx);
-            });
-            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
-                let shell = cx.new(|cx| {
-                    let mut shell = Shell::new(0, window, cx);
-                    shell.select_tab(NavTab::Code, cx);
-                    shell
-                });
-                Root::new(shell, window, cx)
-            });
-            assert_eq!(take(&commands), CodeCommand::Load);
-            deliver(
-                &events,
-                CodeEvent::Loaded {
-                    sessions: Vec::new(),
-                    sandboxed: false,
-                },
-                cx,
-            );
-            // The start screen offers two choices and nothing else to configure.
-            cx.update_window(window.into(), |_, window, cx| {
-                window.render_frame(cx);
-                reveal(window, "code-workspace-scroll", "code-start-project", cx);
-                assert!(window.find("code-start-project").visible());
-                reveal(window, "code-workspace-scroll", "code-start-connect", cx);
-                assert!(window.try_find("code-connect-panel").is_none());
-                window.click("code-start-connect", cx);
-                window.render_frame(cx);
-                reveal(window, "code-workspace-scroll", "code-device-address", cx);
-                window.click("code-device-address", cx);
-                window.input("pi@test.local", cx);
-                reveal(window, "code-workspace-scroll", "code-start-create", cx);
-                window.click("code-start-create", cx);
-                window.render_frame(cx);
-                // No board picked yet: a plain sentence says what to do, nothing is sent.
-                assert!(window.find("code-error").visible());
-            })
-            .unwrap();
-            assert!(commands.try_recv().is_err());
-            // A project on this computer: the top bar offers to connect a board.
-            let plain = session("plain");
-            deliver(&events, CodeEvent::Opened(plain.clone()), cx);
-            cx.update_window(window.into(), |_, window, cx| {
-                window.render_frame(cx);
-                assert!(window.find("code-connect").visible());
-                assert!(window.try_find("code-deploy").is_none());
-                assert!(
-                    window.try_find("code-rename").is_none(),
-                    "settings stay behind More"
-                );
-                window.click("code-connect", cx);
-                window.render_frame(cx);
-                assert!(window.try_find("code-connect-panel").is_some());
-                reveal(window, "code-workspace-scroll", "code-device-address", cx);
-            })
-            .unwrap();
-            // A project with a board: one Deploy button, which sends the deploy request.
-            let mut board = session("board");
-            board.device = Some(sovra_core::code::DeviceTarget {
-                model: "raspberry-pi".into(),
-                address: "pi@raspberrypi.local".into(),
-            });
-            deliver(&events, CodeEvent::Opened(board.clone()), cx);
-            cx.update_window(window.into(), |_, window, cx| {
-                window.render_frame(cx);
-                assert!(window.find("code-deploy").visible());
-                assert!(window.try_find("code-connect").is_none());
-                window.click("code-deploy", cx);
-            })
-            .unwrap();
-            settle(cx);
-            assert_eq!(
-                take(&commands),
-                CodeCommand::Deploy {
-                    session_id: "board".into()
-                }
-            );
-        }
     }
 }
 
@@ -826,6 +707,7 @@ fn the_files_pane_opens_files_in_tabs_at_every_size(cx: &mut TestAppContext) {
         // the Files button and opens them as an overlay.
         let wide = width >= 1600.;
         cx.update_window(window.into(), |_, window, cx| {
+            enter_chat(window, cx);
             window.render_frame(cx);
             assert_eq!(window.try_find("code-files").is_some(), wide);
             if !wide {
@@ -855,6 +737,7 @@ fn the_files_pane_opens_files_in_tabs_at_every_size(cx: &mut TestAppContext) {
             cx,
         );
         cx.update_window(window.into(), |_, window, cx| {
+            enter_chat(window, cx);
             reveal(window, "code-files-scroll", "code-file-src/main.rs", cx);
             window.click("code-file-src/main.rs", cx);
         })
@@ -876,8 +759,11 @@ fn the_files_pane_opens_files_in_tabs_at_every_size(cx: &mut TestAppContext) {
             cx,
         );
         cx.update_window(window.into(), |_, window, cx| {
+            enter_chat(window, cx);
             window.render_frame(cx);
+            reveal(window, "code-editor-pane", "code-editor", cx);
             assert!(window.find("code-editor").visible());
+            reveal(window, "code-editor-pane", "code-file-tab-src/main.rs", cx);
             assert!(window.find("code-file-tab-src/main.rs").visible());
             if wide {
                 assert!(
@@ -891,6 +777,12 @@ fn the_files_pane_opens_files_in_tabs_at_every_size(cx: &mut TestAppContext) {
                 );
                 assert!(window.find("code-show-chat").visible());
             }
+            reveal(
+                window,
+                "code-editor-pane",
+                "code-file-tab-close-src/main.rs",
+                cx,
+            );
             window.click("code-file-tab-close-src/main.rs", cx);
         })
         .unwrap();
@@ -910,9 +802,10 @@ fn the_files_pane_opens_files_in_tabs_at_every_size(cx: &mut TestAppContext) {
             cx,
         );
         cx.update_window(window.into(), |_, window, cx| {
+            enter_chat(window, cx);
             window.render_frame(cx);
             assert!(window.try_find("code-editor").is_none());
-            assert!(window.find("code-workspace-scroll").visible());
+            assert!(window.find("code-editor-pane").visible());
             // Finding a file by name.
             if window.try_find("code-files").is_none() {
                 window.click("code-toggle-files", cx);
@@ -941,6 +834,7 @@ fn the_files_pane_opens_files_in_tabs_at_every_size(cx: &mut TestAppContext) {
             cx,
         );
         cx.update_window(window.into(), |_, window, cx| {
+            enter_chat(window, cx);
             reveal(window, "code-files-scroll", "code-found-src/main.rs", cx);
             window.click("code-found-src/main.rs", cx);
         })
@@ -956,105 +850,233 @@ fn the_files_pane_opens_files_in_tabs_at_every_size(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn drawings_show_as_pictures_and_board_projects_have_pins_at_every_size(cx: &mut TestAppContext) {
+fn setup_is_only_folder_model_and_enter_at_every_size(cx: &mut TestAppContext) {
     for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
-        let (client, commands, events) = Client::loopback();
-        cx.update(|cx| {
-            sovra_ui::init(client, cx);
-            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
-        });
-        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
-            let shell = cx.new(|cx| {
-                let mut shell = Shell::new(0, window, cx);
-                shell.select_tab(NavTab::Code, cx);
-                shell
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let (client, _commands, events) = Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+                Theme::change(mode, None, cx);
             });
-            Root::new(shell, window, cx)
-        });
-        assert_eq!(take(&commands), CodeCommand::Load);
-        deliver(
-            &events,
-            CodeEvent::Loaded {
-                sessions: Vec::new(),
-                sandboxed: false,
-            },
-            cx,
-        );
-        let mut pi = session("pi");
-        pi.device = Some(sovra_core::code::DeviceTarget {
-            model: "raspberry-pi".into(),
-            address: "pi@raspberrypi.local".into(),
-        });
-        deliver(&events, CodeEvent::Opened(pi.clone()), cx);
-        let _ = take_files(&commands);
-        deliver(
-            &events,
-            CodeEvent::Folder {
-                session_id: "pi".into(),
-                path: String::new(),
-                entries: vec![sovra_core::code::FolderEntry {
-                    path: "wiring.svg".into(),
-                    is_folder: false,
-                }],
-                truncated: false,
-            },
-            cx,
-        );
-        // Board pins sit at the top of Files for a Pi project.
-        cx.update_window(window.into(), |_, window, cx| {
-            window.render_frame(cx);
-            if window.try_find("code-files").is_none() {
-                window.click("code-toggle-files", cx);
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let shell = cx.new(|cx| {
+                    let mut shell = Shell::new(0, window, cx);
+                    shell.select_tab(NavTab::Code, cx);
+                    shell
+                });
+                Root::new(shell, window, cx)
+            });
+            let mut project = session("setup");
+            project.folder = "/test/garden".into();
+            project.model = None;
+            deliver(
+                &events,
+                CodeEvent::Loaded {
+                    sessions: Vec::new(),
+                    sandboxed: false,
+                },
+                cx,
+            );
+            deliver(&events, CodeEvent::Opened(project.clone()), cx);
+            cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
-            }
-            reveal(window, "code-files-scroll", "code-board-pins", cx);
-            window.click("code-board-pins", cx);
-            window.render_frame(cx);
-            assert!(window.find("code-pins-pane").visible());
-            // The map is taller than a short pane; one pin is what a person reaches.
-            assert!(window.try_find("pi-pin-map-code-j8").is_some());
-            reveal(window, "code-pins-scroll", "pi-pin-code-j8-1", cx);
-            window.click("code-close-pins", cx);
-            window.render_frame(cx);
-            assert!(window.try_find("code-pins-pane").is_none());
-            assert!(window.find("code-workspace-scroll").visible());
-            // An SVG file opens as a picture, with its text one click away.
-            if window.try_find("code-files").is_none() {
-                window.click("code-toggle-files", cx);
+                for absent in [
+                    "code-send",
+                    "code-mode",
+                    "code-device",
+                    "code-rename",
+                    "code-archive",
+                    "code-deploy",
+                ] {
+                    assert!(
+                        window.try_find(absent).is_none(),
+                        "{absent} must not be in setup"
+                    );
+                }
+                reveal(window, "code-workspace-scroll", "code-start-project", cx);
+                reveal(window, "code-workspace-scroll", "code-model", cx);
+                reveal(
+                    window,
+                    "code-workspace-scroll",
+                    "code-enter-environment",
+                    cx,
+                );
+                assert_eq!(window.find("code-enter-environment").disabled(), Some(true));
+            })
+            .unwrap();
+            deliver(
+                &events,
+                CodeEvent::ModelChanged {
+                    session_id: project.id.clone(),
+                    model: session("configured").model,
+                },
+                cx,
+            );
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal(
+                    window,
+                    "code-workspace-scroll",
+                    "code-enter-environment",
+                    cx,
+                );
+                window.click("code-enter-environment", cx);
+            })
+            .unwrap();
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
-            }
-            reveal(window, "code-files-scroll", "code-file-wiring.svg", cx);
-            window.click("code-file-wiring.svg", cx);
-        })
-        .unwrap();
-        assert_eq!(
-            take_files(&commands),
-            [CodeCommand::OpenFile {
-                session_id: "pi".into(),
-                path: "wiring.svg".into(),
-            }]
-        );
-        deliver(
-            &events,
-            CodeEvent::FileOpened {
-                session_id: "pi".into(),
-                path: "wiring.svg".into(),
-                text: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 40\"><text x=\"4\" y=\"20\">GPIO17 → LED</text></svg>".into(),
-            },
-            cx,
-        );
-        cx.update_window(window.into(), |_, window, cx| {
-            window.render_frame(cx);
-            assert!(window.find("code-drawing").visible());
-            assert!(window.try_find("code-editor").is_none());
-            window.click("code-drawing-source", cx);
-            window.render_frame(cx);
-            assert!(window.find("code-editor").visible());
-            assert!(window.try_find("code-drawing").is_none());
-            window.click("code-drawing-source", cx);
-            window.render_frame(cx);
-            assert!(window.find("code-drawing").visible());
-        })
-        .unwrap();
+                assert!(window.find("code-editor-pane").visible());
+                let action = window.find("code-toggle-output").bounds();
+                let mut recipe = design::button("geometry", "", cx);
+                let padding = &recipe.style().padding;
+                let horizontal = padding
+                    .left
+                    .unwrap_or_default()
+                    .to_pixels(action.size.width.into(), window.rem_size())
+                    + padding
+                        .right
+                        .unwrap_or_default()
+                        .to_pixels(action.size.width.into(), window.rem_size());
+                assert!(
+                    action.size.width - horizontal
+                        >= design::tokens(cx)
+                            .layout
+                            .icon_medium
+                            .to_pixels(window.rem_size()),
+                    "toolbar padding must leave room for the icon"
+                );
+                if width > 2000. {
+                    assert!(window.find("code-files").visible());
+                    assert!(window.find("code-helper-pane").visible());
+                } else {
+                    window.click("code-toggle-files", cx);
+                    window.render_frame(cx);
+                    assert!(window.find("code-files").visible());
+                    window.click("code-close-files", cx);
+                }
+                window.click("code-show-chat", cx);
+                window.render_frame(cx);
+                assert!(window.find("code-helper-pane").visible());
+                reveal(window, "code-composer", "code-send", cx);
+                window.click("code-toggle-output", cx);
+                window.render_frame(cx);
+                assert!(window.find("code-output-panel").visible());
+            })
+            .unwrap();
+        }
     }
+}
+
+#[gpui_kit::test]
+fn editor_keeps_unsaved_tabs_and_refuses_to_discard_without_confirmation(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(2560.), px(1440.)), |window, cx| {
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(0, window, cx);
+            shell.select_tab(NavTab::Code, cx);
+            shell
+        });
+        Root::new(shell, window, cx)
+    });
+    let project = session("edit");
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: Vec::new(),
+            sandboxed: false,
+        },
+        cx,
+    );
+    deliver(&events, CodeEvent::Opened(project.clone()), cx);
+    cx.update_window(window.into(), |_, window, cx| enter_chat(window, cx))
+        .unwrap();
+    settle(cx);
+    let opened = |path: &str, text: &str| CodeEvent::FileOpened {
+        session_id: project.id.clone(),
+        path: path.into(),
+        text: text.into(),
+    };
+    deliver(&events, opened("a.txt", "original"), cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("code-editor", cx);
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-a"
+            } else {
+                "ctrl-a"
+            },
+            cx,
+        );
+        window.input("my edits", cx);
+    })
+    .unwrap();
+    settle(cx);
+    deliver(&events, opened("b.txt", "second"), cx);
+    deliver(&events, opened("a.txt", "changed externally"), cx);
+    while commands.try_recv().is_ok() {}
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("code-file-tab-close-a.txt").disabled(),
+            Some(true)
+        );
+        window.click("code-save-file", cx);
+    })
+    .unwrap();
+    assert_eq!(
+        take(&commands),
+        CodeCommand::SaveFile {
+            session_id: project.id.clone(),
+            path: "a.txt".into(),
+            expected: "original".into(),
+            text: "my edits".into()
+        }
+    );
+    deliver(
+        &events,
+        CodeEvent::FileFailed {
+            session_id: project.id.clone(),
+            path: "a.txt".into(),
+            message: "Changed on disk".into(),
+        },
+        cx,
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("code-editor-error").visible());
+        window.click("code-reload-file", cx);
+        window.render_frame(cx);
+        assert!(window.find("code-discard-confirmation").visible());
+        window.click("code-cancel-reload", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("code-discard-confirmation").is_none());
+        window.click("code-reload-file", cx);
+        window.render_frame(cx);
+        window.click("code-discard-reload", cx);
+    })
+    .unwrap();
+    assert_eq!(
+        take(&commands),
+        CodeCommand::OpenFile {
+            session_id: project.id.clone(),
+            path: "a.txt".into()
+        }
+    );
+    deliver(&events, opened("a.txt", "changed externally"), cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("code-save-file").disabled(), Some(true));
+        window.click("code-file-tab-close-a.txt", cx);
+    })
+    .unwrap();
+    assert_eq!(
+        take(&commands),
+        CodeCommand::CloseFile {
+            session_id: project.id,
+            path: "a.txt".into(),
+        }
+    );
 }

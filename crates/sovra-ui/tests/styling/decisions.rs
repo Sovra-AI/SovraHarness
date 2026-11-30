@@ -18,13 +18,23 @@ fn reveal(
     cx: &mut gpui_kit::App,
 ) {
     let id = id.into();
+    reveal_target(window, |window| window.find(id.clone()), cx);
+}
+
+fn reveal_target(
+    window: &mut gpui_kit::Window,
+    find: impl Fn(&gpui_kit::Window) -> gpui_kit::test::ElementSnapshot,
+    cx: &mut gpui_kit::App,
+) {
     for _ in 0..60 {
         window.render_frame(cx);
         let pane = window.find("sovra-decisions-view").bounds();
-        let item = window.find(id.clone()).bounds();
+        let target = find(window);
+        let item = target.bounds();
         assert!(
             item.left() >= pane.left() && item.right() <= pane.right(),
-            "{id:?}: {item:?} outside {pane:?}"
+            "{:?}: {item:?} outside {pane:?}",
+            target.path()
         );
         if item.top() >= pane.top() && item.bottom() <= pane.bottom() {
             return;
@@ -40,7 +50,7 @@ fn reveal(
             cx,
         );
     }
-    panic!("{id:?} must be reachable");
+    panic!("{:?} must be reachable", find(window).path());
 }
 
 #[gpui_kit::test]
@@ -107,15 +117,12 @@ fn a_chat_reply_keeps_its_source_and_changed_stops_need_a_fresh_check(cx: &mut T
             ),
             ("Cited passage 1", "The lease can be renewed for one year."),
         ] {
-            window.render_frame(cx);
-            let id = window
-                .find_by_label(label)
-                .path()
-                .last()
-                .expect("input has a native ID")
-                .clone();
-            reveal(window, id.clone(), cx);
-            window.click(id, cx);
+            reveal_target(window, |window| window.find_by_label(label), cx);
+            let target = window.find_by_label(label);
+            let (id, parents) = target.path().split_last().expect("input has a native ID");
+            // Native inputs share their leaf ID; their owning view is unique.
+            let owner = parents.last().expect("input has an owning view");
+            window.within(owner.clone()).click(id.clone(), cx);
             window.input(value, cx);
         }
         reveal(window, ("decision-source", 0usize), cx);

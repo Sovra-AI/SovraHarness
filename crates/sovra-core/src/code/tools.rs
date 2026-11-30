@@ -363,6 +363,27 @@ pub trait ProjectFiles: Send + Sync + fmt::Debug {
     ) -> Result<Found<GrepMatch>, ProjectFileError>;
     /// Writes atomically, creating parent folders.
     fn write(&self, root: &str, relative: &str, content: &[u8]) -> Result<(), ProjectFileError>;
+    /// Saves an editor buffer only if the file still matches what the editor read.
+    /// Adapters serialize this check with their other writes.
+    fn save_text(
+        &self,
+        root: &str,
+        relative: &str,
+        expected: &str,
+        text: &str,
+    ) -> Result<(), ProjectFileError> {
+        if u64::try_from(text.len()).unwrap_or(u64::MAX) > MAX_TEXT_BYTES {
+            return Err(ProjectFileError::TooLarge(relative.to_owned()));
+        }
+        if self.read_text(root, relative)? != expected {
+            return Err(ProjectFileError::Io {
+                path: relative.to_owned(),
+                message: "Changed on disk. Your edits are kept; reload or compare before saving."
+                    .into(),
+            });
+        }
+        self.write(root, relative, text.as_bytes())
+    }
     /// Stores the file's current state for rewind.
     fn snapshot(&self, root: &str, relative: &str) -> Result<Before, ProjectFileError>;
     /// Returns the file to a stored state (deleting it for [`Before::Missing`]).

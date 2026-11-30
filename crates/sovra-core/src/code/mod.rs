@@ -257,7 +257,7 @@ pub enum CodeCommand {
         session_id: String,
         path: String,
     },
-    /// Reads a project file into a read-only tab. Answers with [`CodeEvent::FileOpened`]
+    /// Reads a project file into an editor tab. Answers with [`CodeEvent::FileOpened`]
     /// or [`CodeEvent::FileFailed`].
     OpenFile {
         session_id: String,
@@ -267,6 +267,13 @@ pub enum CodeCommand {
     CloseFile {
         session_id: String,
         path: String,
+    },
+    /// Saves an explicit editor edit without overwriting a newer file on disk.
+    SaveFile {
+        session_id: String,
+        path: String,
+        expected: String,
+        text: String,
     },
     /// Finds project files whose path contains `query` (case-insensitive), skipping
     /// what git ignores. Answers with [`CodeEvent::FilesFound`].
@@ -405,6 +412,11 @@ pub enum CodeEvent {
     FileClosed {
         session_id: String,
         path: String,
+    },
+    FileSaved {
+        session_id: String,
+        path: String,
+        text: String,
     },
     /// Files whose path contains the query.
     FilesFound {
@@ -704,6 +716,18 @@ impl CodeState {
             CodeEvent::FileClosed { session_id, path } => {
                 if let Some(files) = self.files.get_mut(session_id) {
                     files.closed(path);
+                }
+            }
+            CodeEvent::FileSaved {
+                session_id,
+                path,
+                text,
+            } => {
+                if let Some(files) = self.files.get_mut(session_id) {
+                    if let Some(file) = files.open.iter_mut().find(|file| file.path == *path) {
+                        file.text.clone_from(text);
+                    }
+                    files.error = None;
                 }
             }
             CodeEvent::FilesFound {

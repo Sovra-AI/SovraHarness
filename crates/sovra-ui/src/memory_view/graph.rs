@@ -695,8 +695,8 @@ impl MemoryView {
                 MouseButton::Left,
                 cx.listener(|view, _, _, cx| view.end_drag(cx)),
             )
-            .on_scroll_wheel(
-                cx.listener(|view, event: &gpui_kit::ScrollWheelEvent, window, cx| {
+            .on_scroll(
+                cx.listener(|view, event: &gpui_kit::ScrollEvent, window, cx| {
                     if !(event.modifiers.control || event.modifiers.platform) {
                         return;
                     }

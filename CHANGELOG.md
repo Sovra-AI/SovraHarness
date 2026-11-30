@@ -14,6 +14,17 @@ package version.
 
 ## [Unreleased]
 
+- **Code opens in three steps: choose a folder, choose a model, enter the coding environment.**
+  Setup no longer mixes in permissions, board setup, session management or a chat composer.
+  The existing native OpenCode engine runs beside an editable file explorer and tabs,
+  with command output below the editor. Narrow windows keep each pane reachable.
+  Save checks for newer disk content; switching tabs preserves unsaved edits, and
+  reloading a dirty file asks before discarding it. Sending a request also clears its
+  saved draft, requests carried from chat are saved before sending, and completion
+  is acknowledged only when Undo and the next request are ready. GPUI 0.8.1 and path-entry recovery preserve the macOS folder-picker fix;
+  native keyboard shortcuts use the platform-aware loader, and toolbar buttons keep
+  enough room for their icons at every text size.
+
 - **Long Code sessions keep going.** When the helper's last call comes within OpenCode's
   reserve of the model's context (15 % of it, at least 16k tokens; the window comes from
   the model catalogue, or 200k when it isn't listed), or the model refuses a request as

@@ -4,7 +4,10 @@
 
 mod files;
 mod git;
+#[cfg(test)]
+mod tests;
 mod transcript;
+mod workspace;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,7 +16,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _,
     button::ButtonVariants as _,
     h_flex,
-    input::{EditorState, Input, InputEvent, InputState, Textarea, TextareaState},
+    input::{Input, InputEvent, InputState, Textarea, TextareaState},
     searchable_list::SearchableVec,
     select::{Select, SelectEvent},
     v_flex,
@@ -46,7 +49,10 @@ gpui_kit::actions!(
         ToggleSessions,
         ClosePanel,
         ToggleFiles,
-        FindFile
+        FindFile,
+        SaveFile,
+        ToggleOutput,
+        FocusHelper
     ]
 );
 
@@ -88,12 +94,40 @@ pub(crate) fn init(cx: &mut App) {
             FindFile,
             Some("CodeWorkspace"),
         ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-s"
+            } else {
+                "ctrl-s"
+            },
+            SaveFile,
+            Some("CodeWorkspace"),
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-j"
+            } else {
+                "ctrl-j"
+            },
+            ToggleOutput,
+            Some("CodeWorkspace"),
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-l"
+            } else {
+                "ctrl-l"
+            },
+            FocusHelper,
+            Some("CodeWorkspace"),
+        ),
         KeyBinding::new("escape", ClosePanel, Some("CodeWorkspace")),
     ]);
 }
 
 struct Draft {
     input: Entity<TextareaState>,
+    sent: String,
     _events: Subscription,
 }
 
@@ -119,20 +153,17 @@ struct Snapshot {
     draft_error: Option<String>,
 }
 
-/// What a narrow pane shows while a file is open: the file, the board's pins or the
-/// conversation. Wide panes show the file or the pins beside the conversation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProjectForm {
+    Rename,
+    FolderPath,
+}
+
+/// What a narrow pane shows while a file is open: the file or the conversation.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Front {
     Chat,
     File,
-    Pins,
-}
-
-/// How an SVG file tab shows: drawn, or as its source.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Drawing {
-    Picture,
-    Source,
 }
 
 /// What the main pane shows when a session is open.
@@ -147,7 +178,8 @@ enum Page {
 struct OpenPanels {
     sessions: bool,
     instructions: bool,
-    rename: bool,
+    output: bool,
+    form: Option<ProjectForm>,
     /// The strip above the conversation, if one is open.
     strip: Strip,
 }
@@ -180,6 +212,7 @@ pub(crate) struct CodeView {
     width_class: design::WidthClass,
     panels: OpenPanels,
     page: Page,
+    workspace_session: Option<String>,
     archived: bool,
     pending: Option<CodeCommand>,
     retry: Option<CodeCommand>,
@@ -188,6 +221,7 @@ pub(crate) struct CodeView {
     picking: bool,
     search: Entity<InputState>,
     title: Entity<InputState>,
+    folder_path: Entity<InputState>,
     mode: Entity<Selector>,
     model: Entity<Selector>,
     /// The board this session deploys to, and its address.
@@ -220,10 +254,8 @@ pub(crate) struct CodeView {
     requested_folders: BTreeSet<String>,
     find: Entity<InputState>,
     /// The editor for the file in front, keyed by session and path.
-    editor: Option<((String, String), Entity<EditorState>)>,
-    drawing: Drawing,
-    /// The pin picked in the Pins view: service id, pin map id, physical pin.
-    pin_selection: Option<(String, &'static str, u8)>,
+    editors: BTreeMap<(String, String), files::EditorBuffer>,
+    confirm_reload: Option<(String, String)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -235,6 +267,8 @@ impl CodeView {
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a session…"));
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("Session name"));
+        let folder_path =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Full project folder path"));
         let mode = selector(Vec::new(), window, cx);
         let model = selector(Vec::new(), window, cx);
         let device = selector(Vec::new(), window, cx);
@@ -242,6 +276,12 @@ impl CodeView {
         let git = cx.new(|cx| git::GitPanel::new(shell.clone(), window, cx));
         let find = cx.new(|cx| InputState::new(window, cx).placeholder("Find a file…"));
         let subscriptions = vec![
+            cx.subscribe_in(&folder_path, window, |view, _, event, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    view.open_folder_path(cx);
+                }
+                cx.notify();
+            }),
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&find, |view, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -362,7 +402,8 @@ impl CodeView {
             shell,
             width_class: design::WidthClass::Compact,
             panels: OpenPanels::default(),
-            page: Page::Session,
+            page: Page::Start,
+            workspace_session: None,
             archived: false,
             pending: None,
             retry: None,
@@ -371,6 +412,7 @@ impl CodeView {
             picking: false,
             search,
             title,
+            folder_path,
             mode,
             model,
             device,
@@ -405,9 +447,8 @@ impl CodeView {
             expanded_folders: BTreeSet::new(),
             requested_folders: BTreeSet::new(),
             find,
-            editor: None,
-            drawing: Drawing::Picture,
-            pin_selection: None,
+            editors: BTreeMap::new(),
+            confirm_reload: None,
             _subscriptions: subscriptions,
         }
     }
@@ -468,7 +509,6 @@ impl CodeView {
         }
     }
 
-    /// Starts a project for a board in one click (from the board picker elsewhere).
     pub(crate) fn start_board_project(&mut self, model: &str, cx: &mut Context<Self>) {
         self.send(
             CodeCommand::NewBoardProject {
@@ -523,8 +563,12 @@ impl CodeView {
             }
             CodeEvent::Opened(session) => {
                 self.panels.sessions = false;
-                self.page = Page::Session;
-                self.panels.rename = false;
+                self.page = if self.workspace_session.as_deref() == Some(&session.id) {
+                    Page::Session
+                } else {
+                    Page::Start
+                };
+                self.panels.form = None;
                 self.refresh.selection = true;
                 let listed = state
                     .files
@@ -532,9 +576,74 @@ impl CodeView {
                     .is_some_and(|files| files.folders.contains_key(""));
                 self.request_folder(&session.id, "", listed, cx);
             }
-            CodeEvent::FileOpened { .. } => {
-                // The editor is rebuilt with the fresh text on the next frame.
-                self.editor = None;
+            CodeEvent::FileOpened {
+                session_id,
+                path,
+                text,
+            } => {
+                if let Some(buffer) = self.editors.get_mut(&(session_id.clone(), path.clone()))
+                    && !buffer.dirty
+                {
+                    buffer.incoming = Some(text.clone());
+                }
+            }
+            CodeEvent::FileSaved {
+                session_id,
+                path,
+                text,
+            } => {
+                if let Some(buffer) = self.editors.get_mut(&(session_id.clone(), path.clone())) {
+                    buffer.saved.clone_from(text);
+                    buffer.saving = false;
+                    buffer.dirty = buffer.input.read(cx).value().as_str() != text;
+                    buffer.error = None;
+                }
+            }
+            CodeEvent::FileFailed {
+                session_id,
+                path,
+                message,
+            } => {
+                if let Some(buffer) = self.editors.get_mut(&(session_id.clone(), path.clone())) {
+                    buffer.saving = false;
+                    buffer.error = Some(message.clone());
+                }
+            }
+            CodeEvent::FileClosed { session_id, path } => {
+                self.editors.remove(&(session_id.clone(), path.clone()));
+            }
+            CodeEvent::Call { session_id, call } => {
+                if call.state == sovra_core::code::CallState::Done
+                    && let Some(change) = &call.change
+                    && state
+                        .files
+                        .get(session_id)
+                        .and_then(|files| files.active.as_deref())
+                        == Some(change.path.as_str())
+                {
+                    self.dispatch(
+                        CodeCommand::OpenFile {
+                            session_id: session_id.clone(),
+                            path: change.path.clone(),
+                        },
+                        cx,
+                    );
+                }
+            }
+            CodeEvent::Undone { session_id, .. } => {
+                if let Some(path) = state
+                    .files
+                    .get(session_id)
+                    .and_then(|files| files.active.clone())
+                {
+                    self.dispatch(
+                        CodeCommand::OpenFile {
+                            session_id: session_id.clone(),
+                            path,
+                        },
+                        cx,
+                    );
+                }
             }
             CodeEvent::Archived { .. } => {
                 if let Some(id) = &state.active {
@@ -546,16 +655,14 @@ impl CodeView {
                     );
                 }
             }
-            CodeEvent::Renamed { .. } => self.panels.rename = false,
+            CodeEvent::Renamed { .. } => self.panels.form = None,
             CodeEvent::ModeChanged { .. }
             | CodeEvent::ModelChanged { .. }
             | CodeEvent::DeviceChanged { .. }
             | CodeEvent::Error(_) => self.refresh.selection = true,
             CodeEvent::InstructionsLoaded { .. }
             | CodeEvent::Folder { .. }
-            | CodeEvent::FileClosed { .. }
             | CodeEvent::FilesFound { .. }
-            | CodeEvent::FileFailed { .. }
             | CodeEvent::Git { .. }
             | CodeEvent::Committed { .. }
             | CodeEvent::GitFailed { .. }
@@ -568,10 +675,8 @@ impl CodeView {
             | CodeEvent::DraftFailed { .. }
             | CodeEvent::TurnStarted { .. }
             | CodeEvent::Delta { .. }
-            | CodeEvent::Call { .. }
             | CodeEvent::Todos { .. }
-            | CodeEvent::TurnEnded { .. }
-            | CodeEvent::Undone { .. } => {}
+            | CodeEvent::TurnEnded { .. } => {}
         }
         cx.notify();
     }
@@ -628,18 +733,32 @@ impl CodeView {
             cx.notify();
             return;
         }
-        self.dispatch(
-            CodeCommand::Send {
+        if let Err(error) = cx
+            .global::<RuntimeClient>()
+            .0
+            .send(Command::Code(CodeCommand::Send {
                 session_id: session_id.to_owned(),
                 prompt,
-            },
-            cx,
-        );
-        if let Some(draft) = self.drafts.get(session_id) {
+            }))
+        {
+            self.notice = Some(error.to_string());
+            cx.notify();
+            return;
+        }
+        if let Some(draft) = self.drafts.get_mut(session_id) {
             draft
                 .input
                 .update(cx, |input, cx| input.set_value("", window, cx));
+            draft.sent.clear();
         }
+        // Programmatic input changes do not emit Change. Persist the clear explicitly.
+        self.dispatch(
+            CodeCommand::SaveDraft {
+                session_id: session_id.to_owned(),
+                draft: String::new(),
+            },
+            cx,
+        );
     }
 
     fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -654,36 +773,112 @@ impl CodeView {
         });
         self.picking = true;
         self.picker = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = selection.await;
+            let result = selection
+                .await
+                .map_err(|_| ())
+                .and_then(|selection| selection.map_err(|_| ()));
             let _ = this.update_in(cx, |view, _, cx| {
-                view.picking = false;
-                match result {
-                    Ok(Ok(Some(paths))) => {
-                        if let Some(path) = paths.first() {
-                            if let Some(folder) = path.to_str() {
-                                view.send(
-                                    CodeCommand::Open {
-                                        folder: folder.to_owned(),
-                                    },
-                                    cx,
-                                );
-                            } else {
-                                view.notice =
-                                    Some("The project folder name must be valid UTF-8.".into());
-                            }
-                        }
-                    }
-                    Ok(Ok(None)) => {}
-                    _ => {
-                        view.notice = Some(
-                            "The folder picker could not open. Try Open project again.".into(),
-                        );
-                    }
-                }
-                cx.notify();
+                view.folder_chosen(result, cx);
             });
         }));
         cx.notify();
+    }
+
+    fn folder_chosen(
+        &mut self,
+        result: Result<Option<Vec<std::path::PathBuf>>, ()>,
+        cx: &mut Context<Self>,
+    ) {
+        self.picking = false;
+        match result {
+            Ok(Some(paths)) => {
+                if let Some(path) = paths.first() {
+                    if let Some(folder) = path.to_str() {
+                        self.send(
+                            CodeCommand::Open {
+                                folder: folder.to_owned(),
+                            },
+                            cx,
+                        );
+                    } else {
+                        self.notice = Some("The project folder name must be valid UTF-8.".into());
+                    }
+                }
+            }
+            Ok(None) => {}
+            Err(()) => {
+                self.retry = None;
+                self.panels.sessions = false;
+                self.panels.form = Some(ProjectForm::FolderPath);
+                self.notice = Some(
+                    "The folder picker could not open. Enter the full folder path below, or retry the picker.".into(),
+                );
+            }
+        }
+        cx.notify();
+    }
+
+    fn open_folder_path(&mut self, cx: &mut Context<Self>) {
+        if self.picking || self.panels.form != Some(ProjectForm::FolderPath) {
+            return;
+        }
+        let folder = self.folder_path.read(cx).value().to_string();
+        if !folder.trim().is_empty() {
+            self.send(CodeCommand::Open { folder }, cx);
+        }
+    }
+
+    fn folder_path_form(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.panels.form != Some(ProjectForm::FolderPath) {
+            return design::button("code-enter-folder-path", "Enter folder path", cx)
+                .ghost()
+                .disabled(self.pending.is_some() || self.picking)
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.panels.form = Some(ProjectForm::FolderPath);
+                    cx.notify();
+                }))
+                .into_any_element();
+        }
+        let t = design::tokens(cx);
+        let busy = self.pending.is_some() || self.picking;
+        v_flex()
+            .id("code-folder-path-form")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .child(
+                div()
+                    .sovra_text(TextRole::Body, cx)
+                    .child("Project folder path"),
+            )
+            .child(
+                Input::new(&self.folder_path)
+                    .id("code-folder-path")
+                    .aria_label("Full project folder path")
+                    .w_full()
+                    .disabled(busy),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .child(
+                        design::primary_button("code-open-folder-path", "Open folder", cx)
+                            .disabled(busy || self.folder_path.read(cx).value().trim().is_empty())
+                            .on_click(cx.listener(|view, _, _, cx| view.open_folder_path(cx))),
+                    )
+                    .child(
+                        design::button("code-cancel-folder-path", "Cancel", cx)
+                            .disabled(busy)
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.panels.form = None;
+                                view.notice = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .into_any_element()
     }
 
     fn rename(&mut self, cx: &mut Context<Self>) {
@@ -712,7 +907,7 @@ impl CodeView {
         if selected != self.selected {
             self.selected = selected;
             self.refresh.selection = true;
-            self.panels.rename = false;
+            self.panels.form = None;
             // A fresh session starts with the conversation, not a strip.
             self.panels.strip = Strip::None;
         }
@@ -731,7 +926,7 @@ impl CodeView {
                 select.set_selected_value(&session.mode.label().to_owned(), window, cx);
             }
         });
-        let mut choices = vec![Choice::new("default", "Use the chat model")];
+        let mut choices = vec![Choice::new("default", "Choose a coding model")];
         choices.extend(self.choices.iter().map(|choice| {
             Choice::new(
                 &model_value(&choice.key),
@@ -797,12 +992,11 @@ impl CodeView {
             let mut state = TextareaState::new(window, cx)
                 .placeholder("Ask for a change, a fix or an explanation…")
                 .submit_on_enter(true)
-                .auto_grow(2, 8);
+                .auto_grow(1, 8);
             state.set_value(session.draft.clone(), window, cx);
             state
         });
         let session_id = session.id.clone();
-        let mut sent = session.draft.clone();
         let send_id = session.id.clone();
         let events =
             cx.subscribe_in(
@@ -817,10 +1011,13 @@ impl CodeView {
                     if matches!(event, InputEvent::Change) {
                         let draft = input.read(cx).value().to_string();
                         // One edit can raise several change events; save each text once.
-                        if draft == sent {
+                        let Some(saved) = view.drafts.get_mut(&session_id) else {
+                            return;
+                        };
+                        if draft == saved.sent {
                             return;
                         }
-                        sent.clone_from(&draft);
+                        saved.sent.clone_from(&draft);
                         if let Err(error) = cx.global::<RuntimeClient>().0.send(Command::Code(
                             CodeCommand::SaveDraft {
                                 session_id: session_id.clone(),
@@ -837,6 +1034,7 @@ impl CodeView {
             session.id.clone(),
             Draft {
                 input: input.clone(),
+                sent: session.draft.clone(),
                 _events: events,
             },
         );
@@ -1089,7 +1287,7 @@ impl CodeView {
             .max_w(t.chat.column_width)
             .min_w_0()
             .gap(t.space.large)
-            .p(t.space.large);
+            .p(t.space.medium);
         match self.panels.strip {
             Strip::Connect => column = column.child(self.connect_panel(Some(&session), cx)),
             Strip::More => column = column.child(self.more_strip(&session, snapshot, cx)),
@@ -1273,7 +1471,7 @@ impl CodeView {
                                     view.title.update(cx, |input, cx| {
                                         input.set_value(session.title, window, cx);
                                     });
-                                    view.panels.rename = true;
+                                    view.panels.form = Some(ProjectForm::Rename);
                                     cx.notify();
                                 }
                             })),
@@ -1303,7 +1501,7 @@ impl CodeView {
         );
         self.git.update(cx, |panel, _| panel.show(&session.id));
         header = header.child(self.git.clone());
-        if self.panels.rename {
+        if self.panels.form == Some(ProjectForm::Rename) {
             header = header.child(
                 v_flex()
                     .min_w_0()
@@ -1327,7 +1525,7 @@ impl CodeView {
                                 design::button("code-cancel-name", "Cancel", cx)
                                     .ghost()
                                     .on_click(cx.listener(|view, _, _, cx| {
-                                        view.panels.rename = false;
+                                        view.panels.form = None;
                                         cx.notify();
                                     })),
                             ),
@@ -1462,7 +1660,17 @@ impl CodeView {
         let t = design::tokens(cx);
         let draft = self.draft(session, window, cx);
         if let Some(prompt) = self.carried.take() {
-            draft.update(cx, |input, cx| input.set_value(prompt, window, cx));
+            draft.update(cx, |input, cx| input.set_value(prompt.clone(), window, cx));
+            if let Some(saved) = self.drafts.get_mut(&session.id) {
+                saved.sent.clone_from(&prompt);
+            }
+            self.dispatch(
+                CodeCommand::SaveDraft {
+                    session_id: session.id.clone(),
+                    draft: prompt,
+                },
+                cx,
+            );
         }
         let text = draft.read(cx).value().to_string();
         let saved = text == session.draft;
@@ -1597,6 +1805,7 @@ impl CodeView {
             .gap(t.space.large)
             .p(t.space.large)
             .py(t.space.section)
+            .child(self.folder_path_form(cx))
             .child(Icon::new(IconName::Code).size(t.layout.logo_medium))
             .child(div().sovra_text(TextRole::Display, cx).child("What do you want to build?"))
             .child(div().whitespace_normal().text_center().sovra_text(TextRole::Body, cx).text_color(t.text_secondary).child("Open a folder, or connect a board or another computer. Then say what you want: Sovra draws, writes the code and deploys it with one button."))
@@ -1672,192 +1881,6 @@ impl CodeView {
             .into_any_element()
     }
 
-    /// One row: projects, where this one runs, then Open folder, More and Deploy.
-    fn top_bar(
-        &mut self,
-        snapshot: &Snapshot,
-        compact: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = design::tokens(cx);
-        let session = snapshot
-            .active
-            .clone()
-            .filter(|_| self.page == Page::Session);
-        let running = session.as_ref().is_some_and(|session| {
-            self.shell.upgrade().is_some_and(|shell| {
-                shell
-                    .read(cx)
-                    .state
-                    .code
-                    .transcripts
-                    .get(&session.id)
-                    .is_some_and(|transcript| transcript.running)
-            })
-        });
-        // In a narrow pane the chips are icons only, so the bar stays one row and the
-        // conversation keeps its height; the Projects rail still shows the names.
-        let chip_width = t.layout.detail_width;
-        let mut bar = h_flex()
-            .w_full()
-            .min_w_0()
-            .flex_wrap()
-            .flex_shrink_0()
-            .items_center()
-            .gap(t.space.small)
-            .p(t.space.small)
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                design::button(
-                    "code-toggle-sessions",
-                    if compact { "" } else { "Projects" },
-                    cx,
-                )
-                .ghost()
-                .icon(IconName::PanelLeftOpen)
-                .accessibility_label("Projects")
-                .tooltip("Your projects")
-                .selected(self.panels.sessions)
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.panels.sessions = !view.panels.sessions;
-                    cx.notify();
-                })),
-            );
-        if session.is_some() {
-            let shown = self.files_open.unwrap_or(self.width_class.fits_side_pane());
-            bar = bar.child(
-                design::button("code-toggle-files", if compact { "" } else { "Files" }, cx)
-                    .ghost()
-                    .icon(IconName::Folder)
-                    .accessibility_label("Files")
-                    .tooltip("The project's files (⌘B). Click one to read it.")
-                    .selected(shown)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.files_open = Some(!shown);
-                        cx.notify();
-                    })),
-            );
-        }
-        if let Some(session) = &session {
-            let path = session.folder.clone();
-            bar = bar.child(
-                design::button("code-project-path", "", cx)
-                    .ghost()
-                    .icon(IconName::FolderOpen)
-                    .accessibility_label("Copy project folder path")
-                    .tooltip(path.clone())
-                    .children((!compact).then(|| {
-                        div()
-                            .min_w_0()
-                            .max_w(chip_width)
-                            .truncate()
-                            .sovra_text(TextRole::Body, cx)
-                            .child(session.title.clone())
-                    }))
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
-                    }),
-            );
-            let target = session.device.as_ref().map_or_else(
-                || "This computer".to_owned(),
-                |device| {
-                    if device.address.trim().is_empty() {
-                        device.name().to_owned()
-                    } else {
-                        format!("{} · {}", device.name(), device.address.trim())
-                    }
-                },
-            );
-            bar = bar.child(
-                design::button("code-target", "", cx)
-                    .ghost()
-                    .icon(IconName::Cpu)
-                    .accessibility_label(format!("Runs on {target}. Change where it runs"))
-                    .tooltip(format!("Runs on {target}. Click to change where it runs."))
-                    .selected(self.panels.strip == Strip::Connect)
-                    .children((!compact).then(|| {
-                        div()
-                            .min_w_0()
-                            .max_w(chip_width)
-                            .truncate()
-                            .sovra_text(TextRole::Caption, cx)
-                            .child(target.clone())
-                    }))
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.panels.strip = view.panels.strip.toggle(Strip::Connect);
-                        cx.notify();
-                    })),
-            );
-        }
-        bar = bar.child(div().flex_1().min_w_0());
-        if !(compact && session.is_some()) {
-            // In a narrow pane with a project open, the start page keeps this.
-            bar = bar.child(
-                design::button(
-                    "code-open-project",
-                    if compact { "" } else { "Open folder" },
-                    cx,
-                )
-                .ghost()
-                .icon(IconName::FolderOpen)
-                .accessibility_label("Open a folder on this computer")
-                .tooltip("Open a folder on this computer")
-                .disabled(self.pending.is_some() || self.picking)
-                .on_click(cx.listener(Self::open_clicked)),
-            );
-        }
-        if let Some(session) = &session {
-            bar = bar.child(
-                design::button("code-more", if compact { "" } else { "More" }, cx)
-                    .ghost()
-                    .icon(IconName::Settings)
-                    .accessibility_label("More: permissions, model, instructions, name and git")
-                    .tooltip("Permissions, model, instructions, name and git")
-                    .selected(self.panels.strip == Strip::More)
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.panels.strip = view.panels.strip.toggle(Strip::More);
-                        cx.notify();
-                    })),
-            );
-            let id = session.id.clone();
-            if let Some(device) = session.device.as_ref() {
-                bar = bar.child(
-                    design::primary_button("code-deploy", if compact { "" } else { "Deploy" }, cx)
-                        .icon(IconName::Rocket)
-                        .accessibility_label(format!("Deploy to {}", device.name()))
-                        .tooltip("Copy this project to the board, start it and show what it does. Each command asks first in Manual mode.")
-                        .disabled(running || self.pending.is_some())
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.dispatch(
-                                CodeCommand::Deploy {
-                                    session_id: id.clone(),
-                                },
-                                cx,
-                            );
-                        })),
-                );
-            } else {
-                bar = bar.child(
-                    design::button(
-                        "code-connect",
-                        if compact { "" } else { "Connect a board" },
-                        cx,
-                    )
-                    .icon(IconName::Cpu)
-                    .accessibility_label("Connect a board or another computer")
-                    .tooltip("Run and deploy this project on a board or another computer")
-                    .selected(self.panels.strip == Strip::Connect)
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.panels.strip = view.panels.strip.toggle(Strip::Connect);
-                        cx.notify();
-                    })),
-                );
-            }
-        }
-        bar.into_any_element()
-    }
-
     fn open_clicked(
         &mut self,
         _: &gpui_kit::ClickEvent,
@@ -1873,17 +1896,16 @@ impl Render for CodeView {
         let t = design::tokens(cx);
         let snapshot = self.snapshot(cx);
         self.sync_controls(&snapshot, window, cx);
-        let docked = self.width_class.fits_detail_pane();
-        // A one-line toolbar leaves short windows room for the sessions list.
-        let compact = self.width_class == design::WidthClass::Compact;
         let mut root = v_flex()
             .id("code-workspace")
             .test_support()
             .key_context("CodeWorkspace")
             .relative()
+            .flex_1()
             .size_full()
             .min_w_0()
             .min_h_0()
+            .overflow_hidden()
             .sovra_surface(Surface::Canvas, cx)
             .on_action(
                 cx.listener(|view, _: &OpenProject, window, cx| view.choose_folder(window, cx)),
@@ -1894,7 +1916,7 @@ impl Render for CodeView {
             }))
             .on_action(cx.listener(|view, _: &ClosePanel, _, cx| {
                 view.panels.sessions = false;
-                view.panels.rename = false;
+                view.panels.form = None;
                 view.panels.strip = Strip::None;
                 if !view.width_class.fits_side_pane() {
                     // Overlays close; the conversation comes back.
@@ -1908,6 +1930,19 @@ impl Render for CodeView {
                 view.files_open = Some(!shown);
                 cx.notify();
             }))
+            .on_action(cx.listener(|view, _: &SaveFile, _, cx| view.save_editor(cx)))
+            .on_action(cx.listener(|view, _: &ToggleOutput, _, cx| {
+                view.toggle_output(cx);
+            }))
+            .on_action(cx.listener(|view, _: &FocusHelper, window, cx| {
+                if let Some(session) = view.active(cx) {
+                    view.front = Front::Chat;
+                    view.files_open = Some(false);
+                    let input = view.draft(&session, window, cx);
+                    input.read(cx).focus_handle(cx).focus(window, cx);
+                    cx.notify();
+                }
+            }))
             .on_action(cx.listener(|view, _: &FindFile, window, cx| {
                 view.files_open = Some(true);
                 view.find.read(cx).focus_handle(cx).focus(window, cx);
@@ -1916,7 +1951,7 @@ impl Render for CodeView {
             .child(design::width_probe(cx, |view: &mut Self| {
                 &mut view.width_class
             }))
-            .child(self.top_bar(&snapshot, compact, cx));
+            .child(self.workspace_bar(&snapshot, cx));
         if self.pending.is_some() || self.picking {
             root = root.child(
                 div()
@@ -1955,9 +1990,11 @@ impl Render for CodeView {
                     )
                     .child(
                         design::button("code-retry", "Retry", cx).on_click(cx.listener(
-                            |view, _, _, cx| {
+                            |view, _, window, cx| {
                                 if let Some(command) = view.retry.clone() {
                                     view.send(command, cx);
+                                } else if view.panels.form == Some(ProjectForm::FolderPath) {
+                                    view.choose_folder(window, cx);
                                 } else {
                                     view.load(cx);
                                 }
@@ -1966,82 +2003,14 @@ impl Render for CodeView {
                     ),
             );
         }
-        let side = self.width_class.fits_side_pane();
-        let session = snapshot
-            .active
-            .clone()
-            .filter(|_| self.page == Page::Session);
-        let files_open = session.is_some() && self.files_open.unwrap_or(side);
-        let mut panes = h_flex().flex_1().min_w_0().min_h_0();
-        let rail = |pane: AnyElement, cx: &mut Context<Self>| {
-            div()
-                .w(t.layout.sidebar_width)
-                .h_full()
-                .min_h_0()
-                .flex_shrink_0()
-                .border_r_1()
-                .border_color(cx.theme().border)
-                .child(pane)
-        };
-        let main = |pane: AnyElement| div().flex_1().min_w_0().min_h_0().h_full().child(pane);
-        if side {
-            if self.panels.sessions && docked {
-                let sessions = self.sessions(&snapshot, cx);
-                panes = panes.child(rail(sessions, cx));
-            }
-            if let Some(session) = session.as_ref().filter(|_| files_open) {
-                let files = self.files_pane(session, false, cx);
-                panes = panes.child(rail(files, cx));
-            }
-            let editor = session.as_ref().and_then(|session| match self.front {
-                Front::Pins => self.pins_pane(session, docked, cx),
-                Front::File => self.editor_pane(session, docked, window, cx),
-                Front::Chat if docked => self.editor_pane(session, docked, window, cx),
-                Front::Chat => None,
-            });
-            match editor {
-                // Cursor's shape: the file in the middle, the conversation at the right.
-                Some(editor) if docked => {
-                    let chat = self.project(&snapshot, window, cx);
-                    panes = panes.child(main(editor)).child(
-                        div()
-                            .w(t.layout.companion_width)
-                            .h_full()
-                            .min_h_0()
-                            .flex_shrink_0()
-                            .border_l_1()
-                            .border_color(cx.theme().border)
-                            .child(chat),
-                    );
-                }
-                Some(editor) => panes = panes.child(main(editor)),
-                None => {
-                    let chat = self.project(&snapshot, window, cx);
-                    panes = panes.child(main(chat));
-                }
-            }
-            if self.panels.sessions && !docked {
-                // Not enough room beside the files: the list takes the whole pane.
-                let sessions = self.sessions(&snapshot, cx);
-                panes = h_flex().flex_1().min_w_0().min_h_0().child(main(sessions));
-            }
+        let content = if self.panels.sessions {
+            self.sessions(&snapshot, cx)
+        } else if self.page == Page::Start {
+            self.setup_page(&snapshot, cx)
         } else {
-            let pane = if self.panels.sessions {
-                self.sessions(&snapshot, cx)
-            } else if let Some(session) = session.as_ref().filter(|_| files_open) {
-                self.files_pane(session, true, cx)
-            } else if let Some(editor) = session.as_ref().and_then(|session| match self.front {
-                Front::Pins => self.pins_pane(session, false, cx),
-                Front::File => self.editor_pane(session, false, window, cx),
-                Front::Chat => None,
-            }) {
-                editor
-            } else {
-                self.project(&snapshot, window, cx)
-            };
-            panes = panes.child(main(pane));
-        }
-        root.child(panes)
+            self.coding_environment(&snapshot, window, cx)
+        };
+        root.child(content)
     }
 }
 

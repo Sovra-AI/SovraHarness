@@ -178,8 +178,12 @@ layout, and adjustable text size. See the [getting started guide](docs/getting-s
 for a tour of the features.
 
 **Code** is a native coding workspace, Sovra's own take on OpenCode and the Claude
-Code desktop app, with no extra program to install. Choose **Open project**, type what
-you want and press Enter. The helper reads the project, edits files, runs your
+Code desktop app, with no extra program to install. Choose your **project folder**,
+choose your **coding model**, then press **Enter coding environment**. The workspace
+opens with a file explorer, editable file tabs, the OpenCode assistant and command
+output. **Save** (Cmd/Ctrl+S) writes a file; switching tabs preserves unsaved edits,
+and an externally changed file is never silently overwritten. Type what you want
+in the OpenCode panel and press Enter. The helper reads the project, edits files, runs your
 build and tests, and streams every step: each change appears as a `+N −M` diff. In
 **Manual** mode every edit and command waits for **Allow** or **Decline** on its card.
 **Allow all edits** switches the session to **Accept edits**; **Plan** only explores and
@@ -190,11 +194,7 @@ looks up current documentation, and it can fetch a page you name (a library's do
 issue) as markdown; your rules can block a site or make it ask, and pages on your own
 computer or network are never fetched. Skills in `.opencode/skills`, `.claude/skills` or
 `.agents/skills` (in the project or your home folder) are offered to the helper by name
-and description and loaded when a task matches; write `@skill-name` to use one directly. It works with Raspberry Pi, BeagleBone Black and other
-small boards. On the Code start page, **pick your board** (Raspberry Pi, Pico,
-BeagleBone, ESP32, Arduino and more): one click makes a project for it. Say what it
-should do, then press **Deploy** to copy it to the board and start it. Install the
-board plugins from **Plugins → Made by Sovra** for set-up and health-check help. Roadmap:
+and description and loaded when a task matches; write `@skill-name` to use one directly. Board setup remains available through **Plugins → Made by Sovra**. Roadmap:
 [Code workspace roadmap](docs/superpowers/plans/2026-11-27-code-tab-roadmap.md).
 The chat-based builder described above remains available.
 

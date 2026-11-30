@@ -330,6 +330,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::Question { session_id, .. }
         | CodeEvent::Folder { session_id, .. }
         | CodeEvent::FileOpened { session_id, .. }
+        | CodeEvent::FileSaved { session_id, .. }
         | CodeEvent::FileClosed { session_id, .. }
         | CodeEvent::FilesFound { session_id, .. }
         | CodeEvent::FileFailed { session_id, .. }
