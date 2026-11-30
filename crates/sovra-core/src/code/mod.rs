@@ -7,6 +7,7 @@ pub mod agent_files;
 mod agents;
 mod checkpoints;
 mod commands;
+pub mod compaction;
 mod config;
 mod devices;
 mod diff;
@@ -236,6 +237,11 @@ pub enum CodeCommand {
     },
     /// Forgets every "Always allow this" saved for the session's project.
     ForgetApprovals {
+        session_id: String,
+    },
+    /// Summarises the session's conversation now, as compaction does on its own near
+    /// the model's limit. Answers with a [`CodeEvent::Notice`].
+    Compact {
         session_id: String,
     },
     /// Answers (or dismisses) the helper's question card.

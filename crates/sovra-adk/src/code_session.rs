@@ -10,12 +10,13 @@ use std::fmt::Write as _;
 use std::sync::{Arc, LazyLock};
 
 use adk_agent::LlmAgentBuilder;
-use adk_core::{Content, EventTextDeltas, Tool, ToolContext};
+use adk_core::{Content, EventTextDeltas, Part, Tool, ToolContext};
 use adk_runner::Runner;
 use adk_session::{CreateRequest, GetRequest, InMemorySessionService, SessionService};
 use async_channel::Sender;
 use futures::StreamExt as _;
 use serde_json::{Value, json};
+use sovra_core::code::compaction;
 use sovra_core::code::question::{QuestionOption, QuestionPrompt};
 use sovra_core::code::subagent::SubagentRequest;
 use sovra_core::code::webfetch::{FetchFormat, MAX_FETCH_TIMEOUT_SECS, WebFetchRequest};
@@ -122,6 +123,23 @@ pub struct CodeHelper {
     session_id: String,
     /// Retries failed model calls on `OpenCode`'s schedule when set.
     retries: Option<crate::code_retry::RetryHooks>,
+    /// The model's context window, when known (`OpenCode` assumes 200k otherwise).
+    context_window: Option<u64>,
+    /// Shared by every copy of this helper, so a compaction is seen by all.
+    compaction: Arc<std::sync::Mutex<Compaction>>,
+}
+
+/// Where the conversation stands after any compactions.
+#[derive(Debug, Default)]
+struct Compaction {
+    /// Bumped by each compaction; the conversation id carries it.
+    generation: u32,
+    /// What the next conversation starts from.
+    summary: Option<String>,
+    /// Tokens the last model call used (prompt and reply).
+    used: u64,
+    /// A compaction happened that the transcript hasn't been told about.
+    notice: bool,
 }
 
 impl std::fmt::Debug for CodeHelper {
@@ -142,11 +160,138 @@ impl AdkHarness {
             sessions: Arc::new(InMemorySessionService::new()),
             session_id: session_id.to_owned(),
             retries: None,
+            context_window: None,
+            compaction: Arc::new(std::sync::Mutex::new(Compaction::default())),
         }
     }
 }
 
 impl CodeHelper {
+    /// The model's context window, when the catalogue knows it.
+    #[must_use]
+    pub fn with_context_window(mut self, window: Option<u64>) -> Self {
+        self.context_window = window;
+        self
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, Compaction> {
+        // Each critical section is a single field update.
+        self.compaction
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The adk conversation in use: a fresh one after each compaction.
+    fn conversation_id(&self) -> String {
+        match self.state().generation {
+            0 => self.session_id.clone(),
+            generation => format!("{}-{generation}", self.session_id),
+        }
+    }
+
+    /// The model, wrapped to retry when retries are on.
+    fn model(&self) -> Arc<dyn adk_core::Llm> {
+        match &self.retries {
+            Some(hooks) => Arc::new(crate::code_retry::RetryingLlm::new(
+                Arc::clone(&self.harness.llm),
+                hooks.clone(),
+            )),
+            None => Arc::clone(&self.harness.llm),
+        }
+    }
+
+    fn instruction_with_summary(&self, turn: &CodeTurn) -> String {
+        let mut text = instruction(self.access.root(), turn);
+        if let Some(summary) = &self.state().summary {
+            text.push_str("\n\n");
+            text.push_str(&compaction::resume_section(summary));
+        }
+        text
+    }
+
+    /// Whether the last call came close enough to the context window that the
+    /// conversation should be summarised before the next request.
+    pub fn needs_compaction(&self) -> bool {
+        compaction::needs_compaction(self.state().used, self.context_window)
+    }
+
+    /// Whether a compaction happened since the last ask, so the transcript can say so.
+    pub fn take_compacted_notice(&self) -> bool {
+        std::mem::take(&mut self.state().notice)
+    }
+
+    /// Summarises the conversation in `OpenCode`'s sections and continues from the
+    /// summary in a fresh conversation. Nothing changes when the summary fails.
+    pub async fn compact(&self) -> Result<(), String> {
+        let harness = &self.harness;
+        let current = self.conversation_id();
+        let session = self
+            .sessions
+            .get(GetRequest {
+                app_name: harness.app_name.clone(),
+                user_id: DEFAULT_USER_ID.to_owned(),
+                session_id: current.clone(),
+                num_recent_events: None,
+                after: None,
+            })
+            .await
+            .map_err(|_| "There is nothing to summarise yet.".to_owned())?;
+        let turns = transcript_turns(&session.events().all());
+        if turns.is_empty() {
+            return Err("There is nothing to summarise yet.".to_owned());
+        }
+        let previous = self.state().summary.clone();
+        let text = compaction::transcript(previous.as_deref(), &turns);
+        let agent = LlmAgentBuilder::new("Summary")
+            .description("Summarises a Code session so it can continue.")
+            .instruction(compaction::summary_instruction(previous.is_some()))
+            .model(self.model())
+            .build()
+            .map_err(|error| harness.safe_error(&error))?;
+        let summaries = Arc::new(InMemorySessionService::new());
+        let id = format!("{current}-summary");
+        summaries
+            .create(CreateRequest {
+                app_name: harness.app_name.clone(),
+                user_id: DEFAULT_USER_ID.to_owned(),
+                session_id: Some(id.clone()),
+                state: HashMap::new(),
+            })
+            .await
+            .map_err(|error| harness.safe_error(&error))?;
+        let runner = Runner::builder()
+            .app_name(&harness.app_name)
+            .agent(Arc::new(agent))
+            .session_service(summaries as Arc<dyn SessionService>)
+            .run_config(crate::run_config())
+            .build()
+            .map_err(|error| harness.safe_error(&error))?;
+        let mut stream = runner
+            .run_str(DEFAULT_USER_ID, &id, Content::new("user").with_text(text))
+            .await
+            .map_err(|error| harness.safe_error(&error))?;
+        let mut accumulator = EventTextDeltas::default();
+        let mut reply = String::new();
+        while let Some(item) = stream.next().await {
+            let event = item.map_err(|error| harness.safe_error(&error))?;
+            if let (_, Some(chunk)) = extract_output(&accumulator.push(&event)) {
+                reply.push_str(&chunk);
+            }
+        }
+        if !compaction::looks_like_summary(&reply) {
+            return Err(
+                "The summary didn't come back in the expected form, so nothing was changed."
+                    .to_owned(),
+            );
+        }
+        let mut state = self.state();
+        state.summary = Some(reply.trim().to_owned());
+        state.generation += 1;
+        state.used = 0;
+        state.notice = true;
+        Ok(())
+    }
+
     /// Names the session from its first request, as `OpenCode` does, in a separate
     /// one-off conversation with no tools. `None` when the model gives nothing usable.
     pub async fn name_session(&self, first_request: &str) -> Option<String> {
@@ -209,23 +354,46 @@ impl CodeHelper {
         turn: &CodeTurn,
         deltas: &Sender<CodeDelta>,
     ) -> Result<String, String> {
+        match self.attempt(turn, deltas).await {
+            Ok(reply) => Ok(reply),
+            // A request too long for the model: summarise the conversation and try
+            // once more from the summary, as `OpenCode` recovers an overflow.
+            Err((raw, safe)) if compaction::is_context_overflow(&raw) => {
+                if self.compact().await.is_err() {
+                    return Err(safe);
+                }
+                self.attempt(turn, deltas).await.map_err(|(_, safe)| safe)
+            }
+            Err((_, safe)) => Err(safe),
+        }
+    }
+
+    /// One try at a turn; errors carry the raw text (to recognise an overflow) and
+    /// the text safe to show.
+    async fn attempt(
+        &self,
+        turn: &CodeTurn,
+        deltas: &Sender<CodeDelta>,
+    ) -> Result<String, (String, String)> {
         let harness = &self.harness;
-        let runner = self
-            .runner(turn)
-            .await
-            .map_err(|error| harness.safe_error(&error))?;
+        let fail = |error: &dyn std::fmt::Display| (error.to_string(), harness.safe_error(&error));
+        let runner = self.runner(turn).await.map_err(|error| fail(&error))?;
         let mut stream = runner
             .run_str(
                 DEFAULT_USER_ID,
-                &self.session_id,
+                &self.conversation_id(),
                 Content::new("user").with_text(turn.prompt.clone()),
             )
             .await
-            .map_err(|error| harness.safe_error(&error))?;
+            .map_err(|error| fail(&error))?;
         let mut accumulator = EventTextDeltas::default();
         let mut reply = String::new();
         while let Some(item) = stream.next().await {
-            let event = item.map_err(|error| harness.safe_error(&error))?;
+            let event = item.map_err(|error| fail(&error))?;
+            if let Some(usage) = &event.llm_response.usage_metadata {
+                let used = u64::try_from(usage.total_token_count).unwrap_or(0);
+                self.state().used = used;
+            }
             let (thinking, text) = extract_output(&accumulator.push(&event));
             if let Some(chunk) = thinking {
                 let _ = deltas.send(CodeDelta::Thinking(chunk)).await;
@@ -243,14 +411,8 @@ impl CodeHelper {
         let mut builder = crate::work_log::harden(
             LlmAgentBuilder::new("Code")
                 .description("Reads, edits and verifies code in the developer's project folder.")
-                .instruction(instruction(self.access.root(), turn))
-                .model(match &self.retries {
-                    Some(hooks) => Arc::new(crate::code_retry::RetryingLlm::new(
-                        Arc::clone(&harness.llm),
-                        hooks.clone(),
-                    )) as Arc<dyn adk_core::Llm>,
-                    None => Arc::clone(&harness.llm),
-                }),
+                .instruction(self.instruction_with_summary(turn))
+                .model(self.model()),
             CODE_MAX_STEPS,
         )
         // An edit or command can wait on the developer's approval card.
@@ -276,7 +438,7 @@ impl CodeHelper {
             .get(GetRequest {
                 app_name: harness.app_name.clone(),
                 user_id: DEFAULT_USER_ID.to_owned(),
-                session_id: self.session_id.clone(),
+                session_id: self.conversation_id(),
                 num_recent_events: None,
                 after: None,
             })
@@ -286,7 +448,7 @@ impl CodeHelper {
                 .create(CreateRequest {
                     app_name: harness.app_name.clone(),
                     user_id: DEFAULT_USER_ID.to_owned(),
-                    session_id: Some(self.session_id.clone()),
+                    session_id: Some(self.conversation_id()),
                     state: HashMap::new(),
                 })
                 .await
@@ -360,6 +522,40 @@ fn mode_note(mode: PermissionMode) -> &'static str {
              ask and deny rules stop a call, so take care with anything destructive."
         }
     }
+}
+
+/// The conversation's steps, in order, as the summary reads them.
+fn transcript_turns(events: &[adk_core::Event]) -> Vec<compaction::Turn> {
+    let mut turns = Vec::new();
+    for event in events {
+        let Some(content) = event.llm_response.content.as_ref() else {
+            continue;
+        };
+        let user = content.role == "user";
+        for part in &content.parts {
+            match part {
+                Part::Text { text } if !text.trim().is_empty() => turns.push(if user {
+                    compaction::Turn::User(text.clone())
+                } else {
+                    compaction::Turn::Assistant(text.clone())
+                }),
+                Part::FunctionCall { name, args, .. } => turns.push(compaction::Turn::ToolCall {
+                    name: name.clone(),
+                    arguments: args.to_string(),
+                }),
+                Part::FunctionResponse {
+                    function_response, ..
+                } => {
+                    turns.push(compaction::Turn::ToolResult {
+                        name: function_response.name.clone(),
+                        output: function_response.response.to_string(),
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+    turns
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
