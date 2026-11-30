@@ -14,6 +14,11 @@ package version.
 
 ## [Unreleased]
 
+- **File explorer is on the main window.** A button labeled File explorer sits
+  beside New chat. It opens a folder tree without starting a coding session.
+  Choosing a folder lists that folder's own files and folders, and opening a
+  text file shows the text that is in the file now.
+
 - **Folders you already added can be refreshed after a restart.** macOS can give
   the same disk a new device number when it is mounted again. Sovra treated that
   as the folder being replaced, so Knowledge stopped reading the files that were
