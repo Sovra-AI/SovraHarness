@@ -265,6 +265,8 @@ pub struct DiffTokens {
     pub removed_text: Hsla,
     /// Tallest a change card or command output gets before it scrolls.
     pub max_height: Rems,
+    /// Tallest a drawing (an SVG file) is shown; wider ones scale down.
+    pub drawing_max_height: Rems,
     /// Width of the compact mode and model pickers in the composer.
     pub picker_width: Rems,
 }
@@ -341,6 +343,7 @@ pub fn tokens(cx: &App) -> SovraTokens {
             added_text: colour(if dark { 0x86_ef_ac } else { 0x15_80_3d }),
             removed_text: colour(if dark { 0xfc_a5_a5 } else { 0xb9_1c_1c }),
             max_height: rem(360.),
+            drawing_max_height: rem(640.),
             picker_width: rem(208.),
         },
         accent: AccentTokens {

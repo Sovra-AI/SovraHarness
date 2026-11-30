@@ -122,6 +122,14 @@ package version.
   also take **Not now, do this instead** with a sentence the helper continues from
   rather than retrying. Plan mode still refuses edits whatever the rules say.
 
+- **Code: Deploy reads as one line.** Pressing **Deploy** shows "Deploy to Raspberry Pi"
+  in the conversation instead of the long built-in request, and a deploy never renames the
+  project. The helper's steps and the board's first output follow underneath as before.
+- **Code: drawings and pins.** Ask for a schematic or wiring diagram and the helper draws
+  it as an SVG file in the project; open it from **Files** and it shows as a picture, with
+  **Source** behind it. Projects on a Raspberry Pi or Pico get **Board pins** at the top of
+  Files: the pin map, with a word on what each pin does. The helper also gets the pin
+  reference for the board family in its instructions.
 - **Code: your files, beside the conversation.** A **Files** button (⌘B) shows the
   project's folders as a tree, coloured the way git sees them; click a file to read it
   in a tab with line numbers and syntax colours, and type in **Find a file…** (⌘P) to

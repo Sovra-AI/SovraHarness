@@ -23,6 +23,9 @@ pub struct DeviceModel {
     pub kind: DeviceKind,
     /// What to type as the address, shown as the field's placeholder.
     pub address_hint: &'static str,
+    /// The [`crate::raspberry_pi::Board`] whose pin map stands for this model, when the
+    /// family shares one (every 40-pin Pi, every Pico).
+    pub board_id: Option<&'static str>,
 }
 
 /// Every board the picker lists, most common first.
@@ -32,54 +35,63 @@ pub const DEVICE_MODELS: &[DeviceModel] = &[
         name: "Raspberry Pi",
         kind: DeviceKind::Linux,
         address_hint: "pi@raspberrypi.local",
+        board_id: Some("pi-5"),
     },
     DeviceModel {
         id: "raspberry-pi-pico",
         name: "Raspberry Pi Pico",
         kind: DeviceKind::MicroPython,
         address_hint: "USB (found automatically)",
+        board_id: Some("pico-2"),
     },
     DeviceModel {
         id: "beaglebone-black",
         name: "BeagleBone Black",
         kind: DeviceKind::Linux,
         address_hint: "debian@beaglebone.local",
+        board_id: None,
     },
     DeviceModel {
         id: "beagleboard",
         name: "Other BeagleBoard (AI-64, BeaglePlay, BeagleY-AI)",
         kind: DeviceKind::Linux,
         address_hint: "debian@beagleplay.local",
+        board_id: None,
     },
     DeviceModel {
         id: "jetson",
         name: "NVIDIA Jetson",
         kind: DeviceKind::Linux,
         address_hint: "user@jetson.local",
+        board_id: None,
     },
     DeviceModel {
         id: "orange-pi",
         name: "Orange Pi, Radxa or Rock Pi",
         kind: DeviceKind::Linux,
         address_hint: "user@orangepi.local",
+        board_id: None,
     },
     DeviceModel {
         id: "esp32",
         name: "ESP32 or ESP8266 (MicroPython)",
         kind: DeviceKind::MicroPython,
         address_hint: "USB (found automatically)",
+        board_id: None,
     },
     DeviceModel {
         id: "arduino",
         name: "Arduino",
         kind: DeviceKind::Arduino,
         address_hint: "USB (found automatically)",
+        board_id: None,
     },
     DeviceModel {
         id: "linux",
         name: "Another Linux computer",
         kind: DeviceKind::Linux,
         address_hint: "user@hostname.local",
+        board_id: None,
     },
 ];
 
@@ -129,6 +141,26 @@ impl DeviceTarget {
     }
 
     /// Tells the helper which board this project runs on, for every turn.
+    /// The board whose pin map this target can show, when its family has one.
+    pub fn board(&self) -> Option<&'static crate::raspberry_pi::Board> {
+        self.model()
+            .and_then(|model| model.board_id)
+            .and_then(crate::raspberry_pi::board)
+            .filter(|board| !board.pin_maps().is_empty())
+    }
+
+    /// [`Self::context`] plus the board's pin reference, for the helper's instructions.
+    pub fn prompt_context(&self) -> String {
+        let mut text = self.context();
+        if let Some(board) = self.board() {
+            text.push_str(
+                "\n\nPin reference for this board family (check the exact model on the board):\n",
+            );
+            text.push_str(&board.gpio_guide());
+        }
+        text
+    }
+
     pub fn context(&self) -> String {
         let address = self.address.trim();
         let reach = match self.model().map(|model| model.kind) {
@@ -299,5 +331,18 @@ mod tests {
         assert!(context.contains("BeagleBone Black"));
         assert!(context.contains("ssh debian@beaglebone.local"));
         assert!(context.contains("on the web"));
+    }
+
+    #[test]
+    fn pi_and_pico_targets_show_a_pin_map_and_tell_the_helper_about_it() {
+        let pi = target("raspberry-pi", "pi@raspberrypi.local");
+        assert_eq!(pi.board().map(|board| board.id), Some("pi-5"));
+        assert!(pi.prompt_context().contains("40-pin GPIO connector"));
+        let pico = target("raspberry-pi-pico", "");
+        assert_eq!(pico.board().map(|board| board.id), Some("pico-2"));
+        assert!(pico.prompt_context().contains("Pico edge pins"));
+        let uno = target("arduino", "/dev/ttyACM0");
+        assert!(uno.board().is_none());
+        assert_eq!(uno.prompt_context(), uno.context());
     }
 }

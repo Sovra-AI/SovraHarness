@@ -530,8 +530,13 @@ impl Actor {
                     .device
                     .ok_or("Choose the board to deploy to first.")?;
                 device.validate()?;
-                self.send(session_id, device.deploy_request(&session.title))
-                    .await?;
+                let shown = format!("Deploy to {}", device.name());
+                self.send_shown(
+                    session_id,
+                    device.deploy_request(&session.title),
+                    Some(shown),
+                )
+                .await?;
             }
             CodeCommand::GitRefresh { session_id } => {
                 self.index(&session_id)?;
@@ -924,6 +929,18 @@ impl Actor {
     }
 
     async fn send(&mut self, session_id: String, prompt: String) -> Result<(), String> {
+        self.send_shown(session_id, prompt, None).await
+    }
+
+    /// Starts a turn. `shown` is what the conversation displays instead of the full
+    /// request (a Deploy is a long built-in request shown as one line); it also means
+    /// the request is not the person's words, so it never names the session.
+    async fn send_shown(
+        &mut self,
+        session_id: String,
+        prompt: String,
+        shown: Option<String>,
+    ) -> Result<(), String> {
         let prompt = prompt.trim().to_owned();
         if prompt.is_empty() {
             return Err("Describe what you'd like the helper to do.".into());
@@ -992,7 +1009,7 @@ impl Actor {
                     Err(message) => {
                         self.emit(CodeEvent::TurnStarted {
                             session_id: session_id.clone(),
-                            prompt,
+                            prompt: shown.unwrap_or(prompt),
                         })
                         .await;
                         self.emit(CodeEvent::TurnEnded {
@@ -1060,12 +1077,12 @@ impl Actor {
             device: session
                 .device
                 .as_ref()
-                .map(sovra_core::code::DeviceTarget::context),
+                .map(sovra_core::code::DeviceTarget::prompt_context),
         };
         let _ = events
             .send(Event::Code(CodeEvent::TurnStarted {
                 session_id: session_id.clone(),
-                prompt,
+                prompt: shown.clone().unwrap_or(prompt),
             }))
             .await;
         let task_session = session_id.clone();
@@ -1113,7 +1130,8 @@ impl Actor {
         live.run = Some(Running { generation, task });
         // A session still called after its folder is named from this request, as
         // OpenCode names sessions, while the helper works.
-        if sovra_core::code::title::is_untitled(&session.title, &session.folder)
+        if shown.is_none()
+            && sovra_core::code::title::is_untitled(&session.title, &session.folder)
             && self.named.insert(session_id.clone())
         {
             let titled = self.titled.clone();

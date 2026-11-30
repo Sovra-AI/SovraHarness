@@ -47,10 +47,12 @@ wanted. Really focus on simplicity."
   on `component::input` with syntax colours; ⌘P to open a file; ⌘B toggles the tree.
 - [ ] **S3 Inline diffs.** The helper's edits appear in the open file with per-hunk
   Accept / Reject (Manual mode) and a "Changes" list; Undo stays one click.
-- [ ] **S4 Output pane and Deploy results.** Bottom pane with command output, deploy
-  progress and the finished notice; ⌘J toggles it.
-- [ ] **S5 Drawings.** A Drawing tab for GPIO/wiring pin maps and Mermaid/SVG the helper
-  produces, rendered in the workspace.
+- [x] **S4 Deploy results.** (landed as the simpler form: Deploy shows as one line in the
+  conversation with the helper's steps and the board's output underneath; a bottom
+  output pane was left out on purpose, as one more pane for a beginner to manage.)
+- [x] **S5 Drawings.** (landed: SVG files draw in their tab with a Source toggle; Pi and
+  Pico projects get Board pins in Files; the helper is asked to draw schematics as SVG
+  files and gets the pin reference. Mermaid still opens in the browser from Saved work.)
 - [ ] **S6 Live check** through Development MCP: connect, ask, draw, code, deploy.
 
 ## Rules that still hold

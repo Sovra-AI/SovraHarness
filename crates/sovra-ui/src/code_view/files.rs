@@ -12,16 +12,18 @@ use gpui_kit::component::{
     input::{Editor, EditorState, Input},
     v_flex,
 };
+use std::sync::Arc;
+
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window, div, relative,
+    AnyElement, App, AppContext as _, Context, Div, Image, ImageFormat, InteractiveElement as _,
+    IntoElement, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Window, div, img, relative,
 };
 use sovra_core::code::{
     CodeCommand, CodeSessionSummary, FileState, FolderEntry, Found, FoundFiles,
 };
 
-use super::{CodeView, Front};
+use super::{CodeView, Drawing, Front};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 
 /// What the Files pane shows for one session, copied out of the shell's state without
@@ -231,6 +233,36 @@ impl CodeView {
         );
         let mut body = v_flex().w_full().min_w_0().gap(t.space.compact).child(find);
         if query.is_empty() {
+            if let Some(board) = session
+                .device
+                .as_ref()
+                .and_then(sovra_core::code::DeviceTarget::board)
+            {
+                body = body.child(
+                    design::button("code-board-pins", "", cx)
+                        .ghost()
+                        .w_full()
+                        .icon(IconName::Cpu)
+                        .accessibility_label(format!("Pins of the {}", board.name))
+                        .tooltip("A reference drawing of the board's pins")
+                        .selected(self.front == Front::Pins)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .sovra_text(TextRole::Body, cx)
+                                .child("Board pins"),
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.front = Front::Pins;
+                            if !view.width_class.fits_side_pane() {
+                                view.files_open = Some(false);
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
             body = body.child(self.tree(&view, &session.id, "", cx));
             if view
                 .folders
@@ -453,6 +485,7 @@ impl CodeView {
             self.editor = Some((key, state));
         }
         let editor = self.editor.as_ref().map(|(_, state)| state.clone())?;
+        let is_drawing = language_for(&active) == "xml" && active.to_lowercase().ends_with(".svg");
         let mut row = h_flex()
             .id("code-file-tabs")
             .test_support()
@@ -502,6 +535,30 @@ impl CodeView {
                 );
             }
         }
+        if is_drawing {
+            let shows_source = self.drawing == Drawing::Source;
+            row = row.child(
+                design::button(
+                    "code-drawing-source",
+                    if shows_source { "Picture" } else { "Source" },
+                    cx,
+                )
+                .ghost()
+                .icon(if shows_source {
+                    IconName::Eye
+                } else {
+                    IconName::Code
+                })
+                .tooltip("Switch between the drawing and the SVG text behind it")
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.drawing = match view.drawing {
+                        Drawing::Picture => Drawing::Source,
+                        Drawing::Source => Drawing::Picture,
+                    };
+                    cx.notify();
+                })),
+            );
+        }
         if !beside_chat {
             row = row.child(div().flex_1().min_w_0()).child(
                 design::button("code-show-chat", "Chat", cx)
@@ -523,7 +580,33 @@ impl CodeView {
                 .min_w_0()
                 .min_h_0()
                 .child(row)
-                .child(
+                .child(if is_drawing && self.drawing == Drawing::Picture {
+                    let bytes = shell
+                        .read(cx)
+                        .state
+                        .code
+                        .files
+                        .get(&session.id)
+                        .and_then(|files| files.active_file())
+                        .map(|file| file.text.clone().into_bytes())
+                        .unwrap_or_default();
+                    // GPUI rasterises the SVG itself; a broken file shows nothing rather
+                    // than failing, and Source still has the text.
+                    div()
+                        .id("code-drawing")
+                        .test_support()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .p(t.space.medium)
+                        .bg(t.code_background)
+                        .child(
+                            img(Arc::new(Image::from_bytes(ImageFormat::Svg, bytes)))
+                                .w_full()
+                                .max_h(t.diff.drawing_max_height),
+                        )
+                } else {
                     div()
                         .id("code-editor")
                         .test_support()
@@ -538,7 +621,92 @@ impl CodeView {
                                 .bordered(false)
                                 .aria_label(format!("{}, read-only", file_name(&active)))
                                 .h(relative(1.)),
-                        ),
+                        )
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// The board's pin maps where the editor would be; `None` without a board.
+    pub(super) fn pins_pane(
+        &mut self,
+        session: &CodeSessionSummary,
+        beside_chat: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let t = design::tokens(cx);
+        let board = session
+            .device
+            .as_ref()
+            .and_then(sovra_core::code::DeviceTarget::board)?;
+        let mut row = h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .items_center()
+            .gap(t.space.compact)
+            .px(t.space.small)
+            .py(t.space.compact)
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .sovra_text(TextRole::Body, cx)
+                    .child(format!("Pins · {}", board.name)),
+            )
+            .child(
+                design::button("code-close-pins", "", cx)
+                    .ghost()
+                    .icon(IconName::Close)
+                    .accessibility_label("Close the pins")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.front = Front::Chat;
+                        cx.notify();
+                    })),
+            );
+        if !beside_chat {
+            row = row.child(
+                design::button("code-show-chat", "Chat", cx)
+                    .ghost()
+                    .icon(IconName::PanelRightOpen)
+                    .accessibility_label("Back to the conversation")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.front = Front::Chat;
+                        cx.notify();
+                    })),
+            );
+        }
+        let maps = crate::raspberry_pi_gpio_view::render_pin_maps(
+            board,
+            "code",
+            self.pin_selection.as_ref(),
+            |view: &mut Self, service, map, pin, cx| {
+                view.pin_selection = Some((service, map, pin));
+                cx.notify();
+            },
+            cx,
+        );
+        Some(
+            v_flex()
+                .id("code-pins-pane")
+                .test_support()
+                .size_full()
+                .min_w_0()
+                .min_h_0()
+                .child(row)
+                .child(
+                    div()
+                        .id("code-pins-scroll")
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .test_support()
+                        .p(t.space.medium)
+                        .child(div().w_full().max_w(t.layout.reading_width).child(maps)),
                 )
                 .into_any_element(),
         )

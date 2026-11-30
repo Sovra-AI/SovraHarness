@@ -951,3 +951,40 @@ async fn the_files_pane_lists_folders_opens_files_and_finds_paths() {
     assert!(matches!(next(&client).await, CodeEvent::Error(_)));
     stop(client).await;
 }
+
+#[tokio::test]
+async fn deploy_shows_as_one_line_in_the_conversation() {
+    let temp = tempfile::tempdir().unwrap();
+    let client = client(&temp.path().join("code"));
+    send(
+        &client,
+        CodeCommand::NewBoardProject {
+            model: "raspberry-pi".into(),
+            address: Some("pi@garden.local".into()),
+        },
+    );
+    let CodeEvent::Opened(session) = next(&client).await else {
+        panic!("Expected a new session");
+    };
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::InstructionsLoaded { .. }
+    ));
+    send(
+        &client,
+        CodeCommand::Deploy {
+            session_id: session.id.clone(),
+        },
+    );
+    // Without a model the turn ends at once, but what the conversation shows is the
+    // short line, not the built-in request.
+    match next(&client).await {
+        CodeEvent::TurnStarted { prompt, .. } => assert_eq!(prompt, "Deploy to Raspberry Pi"),
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::TurnEnded { error: Some(_), .. }
+    ));
+    stop(client).await;
+}

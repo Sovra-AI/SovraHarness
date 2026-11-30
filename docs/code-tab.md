@@ -22,7 +22,9 @@ Developer words (diff, commit, subagent) are used on the Code tab only.
    in **Find a file…** (⌘P) to jump to one by name. On a wide window the file sits
    beside the conversation; on a narrow one **Chat** brings the conversation back.
 3. **Draw and code.** Ask for a wiring drawing or a schematic and for the code that goes
-   with it.
+   with it. The helper saves the drawing as an SVG file; click it in **Files** to see the
+   picture (**Source** shows the text behind it). A Raspberry Pi or Pico project also has
+   **Board pins** at the top of Files: a map of the pins with a word on what each one does.
 4. **Deploy.** Press **Deploy** at the top right. Where the project runs shows next to its
    name; click it to change the board or address.
 

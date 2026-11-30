@@ -119,11 +119,20 @@ struct Snapshot {
     draft_error: Option<String>,
 }
 
-/// What a narrow pane shows while a file is open: the file or the conversation.
+/// What a narrow pane shows while a file is open: the file, the board's pins or the
+/// conversation. Wide panes show the file or the pins beside the conversation.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Front {
     Chat,
     File,
+    Pins,
+}
+
+/// How an SVG file tab shows: drawn, or as its source.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Drawing {
+    Picture,
+    Source,
 }
 
 /// What the main pane shows when a session is open.
@@ -212,6 +221,9 @@ pub(crate) struct CodeView {
     find: Entity<InputState>,
     /// The editor for the file in front, keyed by session and path.
     editor: Option<((String, String), Entity<EditorState>)>,
+    drawing: Drawing,
+    /// The pin picked in the Pins view: service id, pin map id, physical pin.
+    pin_selection: Option<(String, &'static str, u8)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -394,6 +406,8 @@ impl CodeView {
             requested_folders: BTreeSet::new(),
             find,
             editor: None,
+            drawing: Drawing::Picture,
+            pin_selection: None,
             _subscriptions: subscriptions,
         }
     }
@@ -1979,10 +1993,12 @@ impl Render for CodeView {
                 let files = self.files_pane(session, false, cx);
                 panes = panes.child(rail(files, cx));
             }
-            let editor = session
-                .as_ref()
-                .filter(|_| self.front == Front::File || docked)
-                .and_then(|session| self.editor_pane(session, docked, window, cx));
+            let editor = session.as_ref().and_then(|session| match self.front {
+                Front::Pins => self.pins_pane(session, docked, cx),
+                Front::File => self.editor_pane(session, docked, window, cx),
+                Front::Chat if docked => self.editor_pane(session, docked, window, cx),
+                Front::Chat => None,
+            });
             match editor {
                 // Cursor's shape: the file in the middle, the conversation at the right.
                 Some(editor) if docked => {
@@ -2014,11 +2030,11 @@ impl Render for CodeView {
                 self.sessions(&snapshot, cx)
             } else if let Some(session) = session.as_ref().filter(|_| files_open) {
                 self.files_pane(session, true, cx)
-            } else if let Some(editor) = session
-                .as_ref()
-                .filter(|_| self.front == Front::File)
-                .and_then(|session| self.editor_pane(session, false, window, cx))
-            {
+            } else if let Some(editor) = session.as_ref().and_then(|session| match self.front {
+                Front::Pins => self.pins_pane(session, false, cx),
+                Front::File => self.editor_pane(session, false, window, cx),
+                Front::Chat => None,
+            }) {
                 editor
             } else {
                 self.project(&snapshot, window, cx)

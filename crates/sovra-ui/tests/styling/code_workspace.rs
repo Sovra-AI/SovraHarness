@@ -954,3 +954,107 @@ fn the_files_pane_opens_files_in_tabs_at_every_size(cx: &mut TestAppContext) {
         );
     }
 }
+
+#[gpui_kit::test]
+fn drawings_show_as_pictures_and_board_projects_have_pins_at_every_size(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: Vec::new(),
+                sandboxed: false,
+            },
+            cx,
+        );
+        let mut pi = session("pi");
+        pi.device = Some(sovra_core::code::DeviceTarget {
+            model: "raspberry-pi".into(),
+            address: "pi@raspberrypi.local".into(),
+        });
+        deliver(&events, CodeEvent::Opened(pi.clone()), cx);
+        let _ = take_files(&commands);
+        deliver(
+            &events,
+            CodeEvent::Folder {
+                session_id: "pi".into(),
+                path: String::new(),
+                entries: vec![sovra_core::code::FolderEntry {
+                    path: "wiring.svg".into(),
+                    is_folder: false,
+                }],
+                truncated: false,
+            },
+            cx,
+        );
+        // Board pins sit at the top of Files for a Pi project.
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            if window.try_find("code-files").is_none() {
+                window.click("code-toggle-files", cx);
+                window.render_frame(cx);
+            }
+            reveal(window, "code-files-scroll", "code-board-pins", cx);
+            window.click("code-board-pins", cx);
+            window.render_frame(cx);
+            assert!(window.find("code-pins-pane").visible());
+            // The map is taller than a short pane; one pin is what a person reaches.
+            assert!(window.try_find("pi-pin-map-code-j8").is_some());
+            reveal(window, "code-pins-scroll", "pi-pin-code-j8-1", cx);
+            window.click("code-close-pins", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("code-pins-pane").is_none());
+            assert!(window.find("code-workspace-scroll").visible());
+            // An SVG file opens as a picture, with its text one click away.
+            if window.try_find("code-files").is_none() {
+                window.click("code-toggle-files", cx);
+                window.render_frame(cx);
+            }
+            reveal(window, "code-files-scroll", "code-file-wiring.svg", cx);
+            window.click("code-file-wiring.svg", cx);
+        })
+        .unwrap();
+        assert_eq!(
+            take_files(&commands),
+            [CodeCommand::OpenFile {
+                session_id: "pi".into(),
+                path: "wiring.svg".into(),
+            }]
+        );
+        deliver(
+            &events,
+            CodeEvent::FileOpened {
+                session_id: "pi".into(),
+                path: "wiring.svg".into(),
+                text: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 40\"><text x=\"4\" y=\"20\">GPIO17 → LED</text></svg>".into(),
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("code-drawing").visible());
+            assert!(window.try_find("code-editor").is_none());
+            window.click("code-drawing-source", cx);
+            window.render_frame(cx);
+            assert!(window.find("code-editor").visible());
+            assert!(window.try_find("code-drawing").is_none());
+            window.click("code-drawing-source", cx);
+            window.render_frame(cx);
+            assert!(window.find("code-drawing").visible());
+        })
+        .unwrap();
+    }
+}
