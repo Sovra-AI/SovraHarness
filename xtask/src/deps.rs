@@ -59,7 +59,17 @@ const LAYERS: &[(&str, &[&str])] = &[
     // a tokenizer and 640 MB of weights are a distinct dependency set behind the core
     // DifficultyJudge/LayaLoader ports; runtime receives the loader from the root.
     ("sovra-laya", &["sovra-core"]),
-    ("sovra-ui", &["sovra-core", "sovra-runtime"]),
+    (
+        "sovra-ui",
+        &[
+            "sovra-core",
+            "sovra-runtime",
+            // Dev-dependency only. The Knowledge Files headless test scans a real
+            // folder with LocalFileIndex and renders that catalogue. The UI library
+            // still receives files only as runtime events.
+            "sovra-files",
+        ],
+    ),
     (
         "sovra-app",
         &[

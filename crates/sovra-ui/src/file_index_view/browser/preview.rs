@@ -90,6 +90,7 @@ pub(super) fn render(
                 div()
                     .id("index-preview-text")
                     .test_support()
+                    .aria_label(passage.text.clone())
                     .w_full()
                     .min_w_0()
                     .max_h(t.layout.index_preview_height)

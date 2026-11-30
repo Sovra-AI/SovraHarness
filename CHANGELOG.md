@@ -14,6 +14,13 @@ package version.
 
 ## [Unreleased]
 
+- **Folders you already added can be refreshed after a restart.** macOS can give
+  the same disk a new device number when it is mounted again. Sovra treated that
+  as the folder being replaced, so Knowledge stopped reading the files that were
+  still there. A folder is reported moved only when it really is a different
+  folder. Refresh lists and opens those files, and leaves every other file
+  unchanged.
+
 - **Code opens in three steps: choose a folder, choose a model, enter the coding environment.**
   Setup no longer mixes in permissions, board setup, session management or a chat composer.
   The existing native OpenCode engine runs beside an editable file explorer and tabs,
