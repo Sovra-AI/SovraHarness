@@ -146,20 +146,26 @@ fn file_explorer_lists_and_opens_a_real_folder(cx: &mut TestAppContext) {
         .expect("notes listed");
     cx.run_until_parked();
 
+    let mut nested = Vec::new();
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         let mut hello = None;
         let mut index = 0usize;
         while let Some(row) = window.try_find(("file-explorer-entry", index)) {
-            if row.label() == Some("File hello.txt") {
+            let label = row.label().unwrap_or("").to_owned();
+            if label == "File hello.txt" {
                 hello = Some(index);
             }
-            assert_ne!(row.label(), Some("File secret.txt"));
+            assert_ne!(label, "File secret.txt");
+            nested.push(label);
             index += 1;
         }
         window.click(("file-explorer-entry", hello.expect("hello")), cx);
     })
     .expect("open hello");
+    nested.sort_unstable();
+    assert!(nested.iter().any(|label| label == "File hello.txt"));
+    assert!(nested.iter().all(|label| !label.contains("secret.txt")));
 
     let Command::FileExplorer(ExplorerCommand::Open {
         request_id,
@@ -260,15 +266,45 @@ fn file_explorer_lists_and_opens_a_real_folder(cx: &mut TestAppContext) {
         }))
         .expect("vacant listed");
     cx.run_until_parked();
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(
-            window.find("file-explorer-empty").label(),
-            Some("This folder is empty.")
-        );
-        assert!(window.try_find(("file-explorer-entry", 0usize)).is_none());
-    })
-    .expect("empty");
+    let empty = cx
+        .update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let empty = window
+                .find("file-explorer-empty")
+                .label()
+                .unwrap_or("")
+                .to_owned();
+            assert_eq!(empty, "This folder is empty.");
+            assert!(window.try_find(("file-explorer-entry", 0usize)).is_none());
+            empty
+        })
+        .expect("empty");
+    let outside_listed = labels
+        .iter()
+        .chain(nested.iter())
+        .any(|label| label.contains("secret.txt"));
+    record_explorer_evidence(&format!(
+        "PASS root={labels:?} nested={nested:?} opened={shown:?} outside_listed={outside_listed} empty={empty:?}"
+    ));
+}
+
+/// Appends one observed line when the runner asks for it. Normal runs stay quiet.
+fn record_explorer_evidence(line: &str) {
+    let Ok(path) = std::env::var("SOVRA_EXPLORER_EVIDENCE") else {
+        return;
+    };
+    if path.is_empty() {
+        return;
+    }
+    let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    else {
+        return;
+    };
+    use std::io::Write as _;
+    let _ = writeln!(file, "{line}");
 }
 
 #[gpui_kit::test]
