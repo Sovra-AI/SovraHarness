@@ -141,6 +141,9 @@ package version.
   also take **Not now, do this instead** with a sentence the helper continues from
   rather than retrying. Plan mode still refuses edits whatever the rules say.
 
+- **Code: one button to start.** The Code page is a title, one sentence and **Choose a
+  folder…**; nothing else. Projects wait behind **Projects**; the model, the language and
+  the permissions wait behind **More**.
 - **Code: a quiet workspace and a language choice.** With a project open the bar is
   just Projects, Files, the project's name and More; a project started from a board
   plugin adds where it runs and **Deploy**. The suggestion chips and Copy draft left the

@@ -6,7 +6,7 @@ mod files;
 mod git;
 mod transcript;
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -119,13 +119,6 @@ struct Snapshot {
     draft_error: Option<String>,
 }
 
-/// What the start page chose for the project it is opening.
-#[derive(Clone)]
-struct StartChoices {
-    model: Option<ModelKey>,
-    language: Option<String>,
-}
-
 /// What a narrow pane shows while a file is open: the file, the board's pins or the
 /// conversation. Wide panes show the file or the pins beside the conversation.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -231,18 +224,8 @@ pub(crate) struct CodeView {
     /// Folders unfolded in the tree, by [`files::folder_key`].
     expanded_folders: BTreeSet<String>,
     find: Entity<InputState>,
-    /// The start page's model choice, applied to the project it opens; `None` is the
-    /// chat model.
-    start_model: Entity<Selector>,
-    start_model_key: Option<ModelKey>,
-    /// The session's language and the start page's choice of it.
+    /// The session's language for new code.
     language: Entity<Selector>,
-    start_language: Entity<Selector>,
-    start_language_key: Option<String>,
-    /// The start page's choices, captured while it opens a project so they apply to it.
-    starting: Option<StartChoices>,
-    /// Settings to apply to a project the start page opened, one acknowledged at a time.
-    after_open: VecDeque<CodeCommand>,
     /// The editor for the file in front, keyed by session and path.
     editor: Option<((String, String), Entity<EditorState>)>,
     drawing: Drawing,
@@ -266,33 +249,13 @@ impl CodeView {
         let address = cx.new(|cx| InputState::new(window, cx).placeholder("Board address"));
         let git = cx.new(|cx| git::GitPanel::new(shell.clone(), window, cx));
         let find = cx.new(|cx| InputState::new(window, cx).placeholder("Find a file…"));
-        let start_model = selector(Vec::new(), window, cx);
         let language = selector(Vec::new(), window, cx);
-        let start_language = selector(Vec::new(), window, cx);
         let subscriptions = vec![
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&find, |view, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     view.find_files(cx);
                 }
-                cx.notify();
-            }),
-            cx.subscribe(&start_model, |view, _, event, cx| {
-                let SelectEvent::Confirm(Some(value)) = event else {
-                    return;
-                };
-                view.start_model_key = view
-                    .choices
-                    .iter()
-                    .find(|choice| model_value(&choice.key) == *value)
-                    .map(|choice| choice.key.clone());
-                cx.notify();
-            }),
-            cx.subscribe(&start_language, |view, _, event, cx| {
-                let SelectEvent::Confirm(Some(value)) = event else {
-                    return;
-                };
-                view.start_language_key = language_from_value(value);
                 cx.notify();
             }),
             cx.subscribe(&language, |view, _, event, cx| {
@@ -464,13 +427,7 @@ impl CodeView {
             front: Front::Chat,
             expanded_folders: BTreeSet::new(),
             find,
-            start_model,
-            start_model_key: None,
             language,
-            start_language,
-            start_language_key: None,
-            starting: None,
-            after_open: VecDeque::new(),
             editor: None,
             drawing: Drawing::Picture,
             tab_body: TabBody::File,
@@ -558,15 +515,6 @@ impl CodeView {
         cx.notify();
     }
 
-    /// Sends the next setting queued for a project the start page opened.
-    fn next_after_open(&mut self, cx: &mut Context<Self>) {
-        if self.pending.is_none()
-            && let Some(command) = self.after_open.pop_front()
-        {
-            self.send(command, cx);
-        }
-    }
-
     /// Called after the shell folds the event. This observes form acknowledgements;
     /// it never maintains a second copy of the domain model.
     pub(crate) fn observed(
@@ -584,7 +532,6 @@ impl CodeView {
             if !matches!(event, CodeEvent::Error(_)) {
                 self.retry = None;
             }
-            self.next_after_open(cx);
         }
         match event {
             CodeEvent::Loaded { .. } => {
@@ -603,21 +550,6 @@ impl CodeView {
                 self.page = Page::Session;
                 self.panels.rename = false;
                 self.refresh.selection = true;
-                if let Some(choices) = self.starting.take() {
-                    if let Some(model) = choices.model {
-                        self.after_open.push_back(CodeCommand::SetModel {
-                            session_id: session.id.clone(),
-                            model: Some(model),
-                        });
-                    }
-                    if let Some(language) = choices.language {
-                        self.after_open.push_back(CodeCommand::SetLanguage {
-                            session_id: session.id.clone(),
-                            language: Some(language),
-                        });
-                    }
-                    self.next_after_open(cx);
-                }
                 self.refresh_folders(&session.id, state, cx);
             }
             CodeEvent::FileOpened { .. } => {
@@ -855,25 +787,8 @@ impl CodeView {
             .and_then(|s| s.language.clone())
             .unwrap_or_else(|| "any".to_owned());
         self.language.update(cx, |select, cx| {
-            select.set_items(SearchableVec::new(languages.clone()), window, cx);
-            select.set_selected_value(&session_language, window, cx);
-        });
-        let start_language = self
-            .start_language_key
-            .clone()
-            .unwrap_or_else(|| "any".to_owned());
-        self.start_language.update(cx, |select, cx| {
             select.set_items(SearchableVec::new(languages), window, cx);
-            select.set_selected_value(&start_language, window, cx);
-        });
-        let start_choices = choices.clone();
-        let start_value = self
-            .start_model_key
-            .as_ref()
-            .map_or_else(|| "default".to_owned(), model_value);
-        self.start_model.update(cx, |select, cx| {
-            select.set_items(SearchableVec::new(start_choices), window, cx);
-            select.set_selected_value(&start_value, window, cx);
+            select.set_selected_value(&session_language, window, cx);
         });
         self.model.update(cx, |select, cx| {
             select.set_items(SearchableVec::new(choices), window, cx);
@@ -1676,160 +1591,32 @@ impl CodeView {
             .into_any_element()
     }
 
-    fn welcome(&mut self, snapshot: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
+    /// The whole start: one button. The chat model does the work; model, language
+    /// and permissions wait under More for whoever wants them.
+    fn welcome(&mut self, _snapshot: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let busy = self.pending.is_some() || self.picking;
-        // One row per step: a number, what it is, the one control for it. Rows wrap in
-        // a narrow pane so the control drops under its label.
-        let step = |number: &'static str,
-                    title: &'static str,
-                    hint: &'static str,
-                    control: AnyElement,
-                    cx: &mut Context<Self>| {
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .flex_wrap()
-                .items_center()
-                .gap(t.space.medium)
-                .py(t.space.small)
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .w(t.layout.control_height)
-                        .h(t.layout.control_height)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .sovra_surface(Surface::Chrome, cx)
-                        .sovra_text(TextRole::SectionTitle, cx)
-                        .child(number),
-                )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .flex_basis(t.layout.filter_width)
-                        .min_w_0()
-                        .gap(t.space.hair)
-                        .child(div().sovra_text(TextRole::SectionTitle, cx).child(title))
-                        .child(
-                            div()
-                                .whitespace_normal()
-                                .sovra_text(TextRole::Caption, cx)
-                                .text_color(t.text_secondary)
-                                .child(hint),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .flex_basis(t.diff.picker_width)
-                        .min_w_0()
-                        .child(control),
-                )
-        };
-        let model_control = if self.choices.is_empty() {
-            design::button("code-start-models", "Add an AI model", cx)
-                .outline()
-                .w_full()
-                .tooltip("Connect a model provider first; the chat uses the same one")
-                .on_click(cx.listener(|view, _, _, cx| {
-                    let _ = view
-                        .shell
-                        .update(cx, |shell, cx| shell.select_tab(NavTab::Models, cx));
-                }))
-                .into_any_element()
-        } else {
-            div()
-                .w_full()
-                .h(t.layout.control_height)
-                .child(
-                    Select::new(&self.start_model)
-                        .cursor_pointer()
-                        .id("code-start-model")
-                        .accessibility_label("Model for the helper")
-                        .disabled(busy)
-                        .size_full(),
-                )
-                .into_any_element()
-        };
-        let folder_control = design::primary_button("code-start-project", "Choose a folder…", cx)
-            .icon(IconName::FolderOpen)
-            .w_full()
-            .disabled(busy)
-            .on_click(cx.listener(Self::open_clicked))
-            .into_any_element();
-        let language_control = div()
-            .w_full()
-            .h(t.layout.control_height)
-            .child(
-                Select::new(&self.start_language)
-                    .cursor_pointer()
-                    .id("code-start-language")
-                    .accessibility_label("Language for new code")
-                    .disabled(busy)
-                    .size_full(),
-            )
-            .into_any_element();
-        let card = v_flex()
-            .id("code-start-card")
-            .test_support()
-            .w_full()
-            .min_w_0()
-            .px(t.space.large)
-            .py(t.space.small)
-            .rounded(t.radius.card)
-            .sovra_surface(Surface::Subtle, cx)
-            .child(step(
-                "1",
-                "Model",
-                "The AI that writes the code. The chat model is a fine default.",
-                model_control,
-                cx,
-            ))
-            .child(div().w_full().h(t.layout.hairline).bg(cx.theme().border))
-            .child(step(
-                "2",
-                "Folder",
-                "Where the project lives. An empty folder is fine; the helper starts it for you.",
-                folder_control,
-                cx,
-            ))
-            .child(div().w_full().h(t.layout.hairline).bg(cx.theme().border))
-            .child(step(
-                "3",
-                "Language",
-                "Any language works. A preference for new code; existing projects keep theirs.",
-                language_control,
-                cx,
-            ));
-        let mut body = v_flex()
+        let body = v_flex()
             .w_full()
             .max_w(t.layout.reading_width)
             .min_w_0()
+            .items_center()
             .gap(t.space.large)
             .p(t.space.large)
             .py(t.space.section)
+            .child(Icon::new(IconName::Code).size(t.layout.logo_medium))
             .child(
-                v_flex()
-                    .w_full()
-                    .items_center()
-                    .gap(t.space.small)
-                    .child(Icon::new(IconName::Code).size(t.layout.logo_medium))
-                    .child(
-                        div()
-                            .sovra_text(TextRole::Display, cx)
-                            .child("What do you want to build?"),
-                    )
-                    .child(
-                        div()
-                            .whitespace_normal()
-                            .text_center()
-                            .sovra_text(TextRole::Body, cx)
-                            .text_color(t.text_secondary)
-                            .child("Pick a model, choose a folder and say what you want. The helper reads and writes the code, draws what you ask for and shows every change."),
-                    ),
+                div()
+                    .sovra_text(TextRole::Display, cx)
+                    .child("What do you want to build?"),
+            )
+            .child(
+                div()
+                    .whitespace_normal()
+                    .text_center()
+                    .sovra_text(TextRole::Body, cx)
+                    .text_color(t.text_secondary)
+                    .child("Choose a folder, new or existing, then tell the helper what you want."),
             )
             .children(self.carried.as_ref().map(|prompt| {
                 div()
@@ -1845,25 +1632,20 @@ impl CodeView {
                         prompt.chars().take(200).collect::<String>()
                     ))
             }))
-            .child(card);
-        let recent: Vec<_> = snapshot
-            .rows
-            .iter()
-            .filter(|row| !row.archived)
-            .take(5)
-            .cloned()
-            .collect();
-        if !recent.is_empty() {
-            let mut list = v_flex().w_full().min_w_0().gap(t.space.compact).child(
+            .child(
+                design::primary_button("code-start-project", "Choose a folder…", cx)
+                    .icon(IconName::FolderOpen)
+                    .disabled(busy)
+                    .on_click(cx.listener(Self::open_clicked)),
+            )
+            .child(
                 div()
-                    .sovra_text(TextRole::SectionTitle, cx)
-                    .child("Recent projects"),
+                    .whitespace_normal()
+                    .text_center()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child("Your projects are under Projects. The model, the language and the permissions are under More."),
             );
-            for row in &recent {
-                list = list.child(self.session_row(row, false, cx));
-            }
-            body = body.child(list);
-        }
         div()
             .id("code-workspace-scroll")
             .test_support()
@@ -2030,10 +1812,6 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.starting = Some(StartChoices {
-            model: self.start_model_key.clone(),
-            language: self.start_language_key.clone(),
-        });
         self.choose_folder(window, cx);
     }
 }

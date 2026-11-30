@@ -1178,7 +1178,7 @@ fn the_helpers_changes_are_listed_in_files_and_shown_in_the_tab(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
-fn the_start_page_is_a_model_and_a_folder_at_every_size(cx: &mut TestAppContext) {
+fn the_start_page_is_one_button_at_every_size(cx: &mut TestAppContext) {
     for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
         let (client, commands, events) = Client::loopback();
         cx.update(|cx| {
@@ -1204,16 +1204,19 @@ fn the_start_page_is_a_model_and_a_folder_at_every_size(cx: &mut TestAppContext)
         );
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            // The card is taller than a short pane; its controls are what people reach.
-            assert!(window.try_find("code-start-card").is_some());
-            // Without a connected model the first step points to where one is added.
-            reveal(window, "code-workspace-scroll", "code-start-models", cx);
+            // One button; everything else waits under More.
             reveal(window, "code-workspace-scroll", "code-start-project", cx);
-            reveal(window, "code-workspace-scroll", "code-start-language", cx);
-            assert!(
-                window.try_find("code-start-connect").is_none(),
-                "boards come from plugins"
-            );
+            for id in [
+                "code-start-model",
+                "code-start-language",
+                "code-start-connect",
+                "code-recent",
+            ] {
+                assert!(
+                    window.try_find(id).is_none(),
+                    "{id} has no place on the start page"
+                );
+            }
         })
         .unwrap();
         // A project opened from the start page with the chat model sends no model change.

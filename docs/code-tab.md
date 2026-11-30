@@ -12,8 +12,9 @@ Developer words (diff, commit, subagent) are used on the Code tab only.
 
 ## Four steps
 
-1. **Start.** On the Code page pick the model, press **Choose a folder** (an empty folder is
-   fine) and, if you like, pick the language for new code. You are in the workspace. For
+1. **Start.** On the Code page press **Choose a folder…** (an empty folder is fine). You are
+   in the workspace; the chat model does the work, and **More** holds the model, the
+   language for new code and the permissions if you want to change them. For
    a board, install its plugin (Raspberry Pi, BeagleBone, …) and press **Code for my …**
    on the Plugins page: the project opens with the board set, its address is shown next
    to the project's name (click it to change, as you would type it after `ssh`), and
