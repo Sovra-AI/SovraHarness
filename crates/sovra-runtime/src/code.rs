@@ -574,6 +574,32 @@ impl Actor {
                 }
                 self.emit(CodeEvent::ApprovalsCleared { session_id }).await;
             }
+            CodeCommand::Compact { session_id } => {
+                let live = self
+                    .live
+                    .get(&session_id)
+                    .ok_or("Open this session and send a request first.")?;
+                if live.run.is_some() {
+                    return Err("Wait for the helper to finish, then try again.".into());
+                }
+                let (_, helper) = live
+                    .helper
+                    .clone()
+                    .ok_or("There is nothing to summarise yet. Send a request first.")?;
+                let events = self.events.clone();
+                self.spawner.spawn(async move {
+                    let text = match helper.compact().await {
+                        Ok(()) => {
+                            helper.take_compacted_notice();
+                            sovra_core::code::compaction::COMPACTED_NOTICE.to_owned()
+                        }
+                        Err(message) => message,
+                    };
+                    let _ = events
+                        .send(Event::Code(CodeEvent::Notice { session_id, text }))
+                        .await;
+                });
+            }
             CodeCommand::AnswerQuestion {
                 session_id,
                 call_id,
@@ -1096,6 +1122,22 @@ impl Actor {
                 result
             };
             let (result, ()) = tokio::join!(run, forward);
+            // Near the context limit: summarise now so the next request has room, as
+            // OpenCode compacts at its buffer.
+            if result.is_ok()
+                && helper.needs_compaction()
+                && let Err(error) = helper.compact().await
+            {
+                tracing::warn!(%error, "Code session compaction failed");
+            }
+            if helper.take_compacted_notice() {
+                let _ = events
+                    .send(Event::Code(CodeEvent::Notice {
+                        session_id: task_session.clone(),
+                        text: sovra_core::code::compaction::COMPACTED_NOTICE.to_owned(),
+                    }))
+                    .await;
+            }
             let _ = events
                 .send(Event::Code(CodeEvent::TurnEnded {
                     session_id: task_session.clone(),

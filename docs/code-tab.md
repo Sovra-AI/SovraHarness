@@ -112,6 +112,21 @@ ask (or not) as your mode says, and **Undo** covers them. Only its final report 
 back to the main helper. A helper agent can't start another one, and it doesn't use
 connected services. The main helper waits for the report before it carries on.
 
+## Long sessions
+
+A model can only read so much at once. When a session's last request came close to
+that limit (within 15 % of it, and at least 16,000 tokens), or the model turns a
+request down as too long, Sovra asks it to summarise the conversation so far: what
+you're after, your requirements and decisions, what is done and what is next, and the
+files that matter. The helper then carries on from that summary, and the
+conversation shows **Older messages were summarised to save space.** Your files and
+the transcript on screen aren't changed. If the summary doesn't come back in that
+form, nothing is replaced and the helper keeps the full conversation.
+
+When a model call fails for a reason worth retrying (the provider is busy or the
+network dropped), the helper tries again on its own and shows **Attempt 2 – retrying
+in 4s** while it waits.
+
 ## Long results
 
 When a command or search prints more than 2,000 lines or 50 KiB, the helper sees the

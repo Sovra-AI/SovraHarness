@@ -35,7 +35,7 @@ impl Llm for ScriptLlm {
     ) -> adk_core::Result<LlmResponseStream> {
         let call = {
             let mut requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
-            requests.push(format!("{:?}", request.contents));
+            requests.push(format!("{:?} {:?}", request.contents, request.config));
             requests.len() - 1
         };
         let part = match self.steps.get(call).cloned().unwrap_or(Step::Say("Done.")) {
@@ -454,5 +454,86 @@ async fn a_session_is_named_from_its_first_request() {
         requests[0].contains("<message>\\nmake the opening hours easier to read\\n</message>"),
         "{}",
         requests[0]
+    );
+}
+
+#[tokio::test]
+async fn compacting_summarises_and_the_next_turn_starts_from_the_summary() {
+    let llm = Arc::new(ScriptLlm {
+        steps: vec![
+            Step::Say("Fixed the build in src/lib.rs."),
+            Step::Say("## Objective\n- Keep the build green\n\n## Next Move\n1. Add tests"),
+            Step::Say("Tests added."),
+        ],
+        requests: Mutex::new(Vec::new()),
+    });
+    let harness = AdkHarness::with_llm_and_tools(
+        &AgentConfig::default(),
+        Arc::clone(&llm) as Arc<dyn Llm>,
+        vec![],
+    )
+    .expect("harness");
+    let helper = harness.code_helper(
+        "code-5",
+        Arc::new(FakeAccess::default()) as Arc<dyn ProjectAccess>,
+    );
+    let (tx, _rx) = async_channel::unbounded();
+    helper
+        .run_turn(
+            &turn("First request: fix the build", PermissionMode::Manual),
+            &tx,
+        )
+        .await
+        .expect("turn");
+    assert!(!helper.take_compacted_notice());
+    helper.compact().await.expect("compacted");
+    assert!(helper.take_compacted_notice());
+    assert!(!helper.take_compacted_notice(), "the notice is taken once");
+    let reply = helper
+        .run_turn(&turn("Now add tests", PermissionMode::Manual), &tx)
+        .await
+        .expect("turn");
+    assert_eq!(reply, "Tests added.");
+
+    let requests = llm.requests.lock().unwrap_or_else(PoisonError::into_inner);
+    // The summary call read the conversation and OpenCode's instruction.
+    assert!(
+        requests[1].contains("User: First request: fix the build"),
+        "{}",
+        requests[1]
+    );
+    assert!(requests[1].contains("You MUST summarize the conversation above"));
+    // The next turn is a fresh conversation that starts from the summary.
+    assert!(requests[2].contains("summarised to save space"));
+    assert!(requests[2].contains("Keep the build green"));
+    assert!(!requests[2].contains("Fixed the build in src/lib.rs."));
+}
+
+#[tokio::test]
+async fn a_summary_without_the_template_changes_nothing() {
+    let llm = Arc::new(ScriptLlm {
+        steps: vec![Step::Say("Done."), Step::Say("Sure! Here's what happened.")],
+        requests: Mutex::new(Vec::new()),
+    });
+    let harness = AdkHarness::with_llm_and_tools(
+        &AgentConfig::default(),
+        Arc::clone(&llm) as Arc<dyn Llm>,
+        vec![],
+    )
+    .expect("harness");
+    let helper = harness.code_helper(
+        "code-6",
+        Arc::new(FakeAccess::default()) as Arc<dyn ProjectAccess>,
+    );
+    let (tx, _rx) = async_channel::unbounded();
+    helper
+        .run_turn(&turn("Do a thing", PermissionMode::Manual), &tx)
+        .await
+        .expect("turn");
+    assert!(helper.compact().await.is_err());
+    assert!(!helper.take_compacted_notice());
+    assert!(
+        !helper.needs_compaction(),
+        "no usage reported, so nothing to compact"
     );
 }

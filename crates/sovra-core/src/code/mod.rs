@@ -239,6 +239,11 @@ pub enum CodeCommand {
     ForgetApprovals {
         session_id: String,
     },
+    /// Summarises the session's conversation now, as compaction does on its own near
+    /// the model's limit. Answers with a [`CodeEvent::Notice`].
+    Compact {
+        session_id: String,
+    },
     /// Answers (or dismisses) the helper's question card.
     AnswerQuestion {
         session_id: String,
