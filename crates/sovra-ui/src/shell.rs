@@ -1711,6 +1711,7 @@ impl Shell {
     }
 
     pub fn start_new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.file_explorer.close();
         self.state.observe_time(wall_time());
         self.history_overlay_open = false;
         let previous = self.state.session_id.clone();
@@ -1725,6 +1726,7 @@ impl Shell {
     pub fn select_thread(&mut self, session_id: &str, cx: &mut Context<Self>) {
         let previous = self.state.session_id.clone();
         if self.state.select_thread(session_id) {
+            self.file_explorer.close();
             self.persist_thread(&previous, cx);
             if let Some(command) = self.state.resume_ready_prompt() {
                 let _ = cx.global::<RuntimeClient>().0.send(command);

@@ -28,6 +28,7 @@ package version.
   while **Add files** stays first in the shortcut suggestions.
   Folder reads run separately from other app commands, and the explorer remains
   reachable in the compact sidebar at 200% text size.
+  Starting a new chat or opening a saved conversation closes the explorer.
 
 - **Folders you already added can be refreshed after a restart.** macOS can give
   the same disk a new device number when it is mounted again. Sovra treated that
