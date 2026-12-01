@@ -1097,6 +1097,28 @@ fn drawings_show_as_pictures_and_board_projects_have_pins_at_every_size(cx: &mut
             assert!(window.find("code-drawing").visible());
         })
         .unwrap();
+        // A Markdown file reads as a page, with its text one click away.
+        deliver(
+            &events,
+            CodeEvent::FileOpened {
+                session_id: "pi".into(),
+                path: "README.md".into(),
+                text: "# Garden lights\n\nTurn **GPIO17** on at dusk.\n".into(),
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("code-preview").visible());
+            assert!(window.try_find("code-editor").is_none());
+            window.click("code-drawing-source", cx);
+            window.render_frame(cx);
+            assert!(window.find("code-editor").visible());
+            window.click("code-drawing-source", cx);
+            window.render_frame(cx);
+            assert!(window.find("code-preview").visible());
+        })
+        .unwrap();
     }
 }
 

@@ -608,6 +608,9 @@ impl CodeView {
         }
         let editor = self.editor.as_ref().map(|(_, state)| state.clone())?;
         let is_drawing = language_for(&active) == "xml" && active.to_lowercase().ends_with(".svg");
+        // Markdown reads as a page, as a drawing shows as a picture; Source is one click.
+        let is_markdown = language_for(&active) == "markdown";
+        let previewable = is_drawing || is_markdown;
         let change = self
             .files_view(&session.id, cx)
             .changes
@@ -686,12 +689,16 @@ impl CodeView {
                 })),
             );
         }
-        if is_drawing {
+        if previewable {
             let shows_source = self.drawing == Drawing::Source;
             row = row.child(
                 design::button(
                     "code-drawing-source",
-                    if shows_source { "Picture" } else { "Source" },
+                    match (shows_source, is_drawing) {
+                        (true, true) => "Picture",
+                        (true, false) => "Page",
+                        (false, _) => "Source",
+                    },
                     cx,
                 )
                 .ghost()
@@ -700,7 +707,11 @@ impl CodeView {
                 } else {
                     IconName::Code
                 })
-                .tooltip("Switch between the drawing and the SVG text behind it")
+                .tooltip(if is_drawing {
+                    "Switch between the drawing and the SVG text behind it"
+                } else {
+                    "Switch between the page and the Markdown text behind it"
+                })
                 .on_click(cx.listener(|view, _, _, cx| {
                     view.drawing = match view.drawing {
                         Drawing::Picture => Drawing::Source,
@@ -744,6 +755,34 @@ impl CodeView {
                         .font_family(cx.theme().mono_font_family.clone())
                         .text_size(cx.theme().mono_font_size)
                         .child(diff_rows(&change, cx))
+                } else if is_markdown && self.drawing == Drawing::Picture {
+                    let text = shell
+                        .read(cx)
+                        .state
+                        .code
+                        .files
+                        .get(&session.id)
+                        .and_then(|files| files.active_file())
+                        .map(|file| file.text.clone())
+                        .unwrap_or_default();
+                    div()
+                        .id("code-preview")
+                        .test_support()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .p(t.space.large)
+                        .child(
+                            div()
+                                .w_full()
+                                .max_w(t.layout.reading_width)
+                                .min_w_0()
+                                .child(crate::agui_widgets::agent_markdown(
+                                    SharedString::from(format!("code-preview-{active}")),
+                                    &text,
+                                )),
+                        )
                 } else if is_drawing && self.drawing == Drawing::Picture {
                     let bytes = shell
                         .read(cx)

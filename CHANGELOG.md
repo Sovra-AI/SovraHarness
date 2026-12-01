@@ -170,6 +170,9 @@ package version.
   also take **Not now, do this instead** with a sentence the helper continues from
   rather than retrying. Plan mode still refuses edits whatever the rules say.
 
+- **Code: Markdown reads as a page.** A `.md` file opens as formatted text in its tab
+  (headings, lists, bold, code), with **Source** one click away, the same way a drawing
+  opens as a picture.
 - **Code: Run, a tree that leads, and a diff that follows.** A **Run** button (Build & run
   for Rust and Go, Run for JavaScript and Python, Make, Open for a plain site) starts the
   project the way its manifest says and shows as one line in the conversation. Files now
