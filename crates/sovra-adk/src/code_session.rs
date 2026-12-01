@@ -29,6 +29,9 @@ use sovra_core::terminal::{DEFAULT_TIMEOUT_SECS, MAX_TIMEOUT_SECS};
 
 use crate::{AdkHarness, DEFAULT_USER_ID, extract_output};
 
+#[path = "code_goal.rs"]
+mod goal;
+
 /// Steps one Code turn may take. Real changes read, edit and verify many times over,
 /// so this is well above the chat helpers' limit.
 pub const CODE_MAX_STEPS: u32 = 120;
@@ -96,6 +99,8 @@ it.";
 #[derive(Debug, Clone)]
 pub struct CodeTurn {
     pub prompt: String,
+    /// The session's active objective, kept through compaction. Children receive none.
+    pub goal: Option<String>,
     pub mode: PermissionMode,
     /// `AGENTS.md` / `CLAUDE.md` files, git root first.
     pub instructions: Vec<ProjectInstruction>,
@@ -146,6 +151,7 @@ struct Compaction {
     used: u64,
     /// A compaction happened that the transcript hasn't been told about.
     notice: bool,
+    used_tools: bool,
 }
 
 impl std::fmt::Debug for CodeHelper {
@@ -211,6 +217,10 @@ impl CodeHelper {
         if let Some(summary) = &self.state().summary {
             text.push_str("\n\n");
             text.push_str(&compaction::resume_section(summary));
+        }
+        if let Some(objective) = &turn.goal {
+            text.push_str("\n\n");
+            text.push_str(&sovra_core::code::goal::reminder(objective));
         }
         text
     }
@@ -360,6 +370,7 @@ impl CodeHelper {
         turn: &CodeTurn,
         deltas: &Sender<CodeDelta>,
     ) -> Result<String, String> {
+        self.state().used_tools = false;
         match self.attempt(turn, deltas).await {
             Ok(reply) => Ok(reply),
             // A request too long for the model: summarise the conversation and try
@@ -396,6 +407,14 @@ impl CodeHelper {
         let mut reply = String::new();
         while let Some(item) = stream.next().await {
             let event = item.map_err(|error| fail(&error))?;
+            if event.llm_response.content.as_ref().is_some_and(|content| {
+                content
+                    .parts
+                    .iter()
+                    .any(|part| matches!(part, Part::FunctionCall { .. }))
+            }) {
+                self.state().used_tools = true;
+            }
             if let Some(usage) = &event.llm_response.usage_metadata {
                 let used = u64::try_from(usage.total_token_count).unwrap_or(0);
                 self.state().used = used;

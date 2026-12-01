@@ -79,7 +79,7 @@ pub(super) struct Shared {
     pub(super) shown_instructions: Mutex<std::collections::BTreeSet<String>>,
     /// Background commands still running, by call id. Owned tasks: aborting one
     /// stops its process tree.
-    jobs: Mutex<Vec<(String, tokio::task::JoinHandle<()>)>>,
+    jobs: Mutex<Vec<(String, String, tokio::task::JoinHandle<()>)>>,
     /// Results of finished background commands the helper hasn't been told yet.
     notices: Mutex<Vec<String>>,
 }
@@ -234,16 +234,16 @@ impl Shared {
     }
 
     /// Remembers a background job so it can be stopped with the session.
-    fn add_job(&self, call_id: String, task: tokio::task::JoinHandle<()>) {
+    fn add_job(&self, call_id: String, command: String, task: tokio::task::JoinHandle<()>) {
         let mut jobs = lock(&self.jobs);
-        jobs.retain(|(_, task)| !task.is_finished());
-        jobs.push((call_id, task));
+        jobs.retain(|(_, _, task)| !task.is_finished());
+        jobs.push((call_id, command, task));
     }
 
     /// Stops every background command (archive, shutdown). A plain Stop leaves them:
     /// a dev server outlives the turn that started it, as in `OpenCode`.
     pub(super) fn stop_jobs(&self) {
-        for (_, task) in lock(&self.jobs).drain(..) {
+        for (_, _, task) in lock(&self.jobs).drain(..) {
             task.abort();
         }
     }
@@ -253,7 +253,7 @@ impl Shared {
     pub(super) fn running_jobs(&self) -> usize {
         lock(&self.jobs)
             .iter()
-            .filter(|(_, task)| !task.is_finished())
+            .filter(|(_, _, task)| !task.is_finished())
             .count()
     }
 
@@ -264,6 +264,28 @@ impl Shared {
     /// The finished-job notices queued since the last turn, oldest first.
     pub(super) fn take_notices(&self) -> Vec<String> {
         std::mem::take(&mut *lock(&self.notices))
+    }
+
+    pub(super) fn goal_background(&self) -> Vec<String> {
+        lock(&self.jobs)
+            .iter()
+            .filter(|(_, _, task)| !task.is_finished())
+            .map(|(id, command, _)| format!("{id}: {command}"))
+            .collect()
+    }
+
+    pub(super) fn goal_notices(&self) -> Vec<String> {
+        let notices = lock(&self.notices);
+        let mut recent = notices.iter().rev().take(128).cloned().collect::<Vec<_>>();
+        recent.reverse();
+        if notices.len() > recent.len() {
+            recent.insert(
+                0,
+                "Older background results were omitted; they are not verified by this review."
+                    .into(),
+            );
+        }
+        recent
     }
 
     /// Declines every waiting card (Stop, archive, shutdown).
@@ -585,6 +607,7 @@ impl Access {
         // The child's own words aren't streamed; the parent reads its final report.
         let (sink, _unread) = async_channel::unbounded();
         let turn = sovra_adk::CodeTurn {
+            goal: None,
             prompt: task.prompt.clone(),
             mode: *lock(&self.shared.mode),
             instructions: Vec::new(),
@@ -1062,7 +1085,8 @@ impl Access {
             shared: Arc::clone(&self.shared),
         };
         let task = self.spawner.spawn(job.run(done_tx));
-        self.shared.add_job(call.call_id.clone(), task);
+        self.shared
+            .add_job(call.call_id.clone(), command.to_owned(), task);
         let waited = match plan.wait {
             Wait::Not => None,
             Wait::Until(limit) => tokio::time::timeout(limit, done_rx).await.ok(),

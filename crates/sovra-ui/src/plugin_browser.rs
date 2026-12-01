@@ -287,19 +287,15 @@ fn card(cx: &Context<Shell>) -> Div {
         .sovra_surface(Surface::Glass, cx)
 }
 
-/// Where a plugin came from, in words.
+/// Where a plugin came from, in words. A GitHub plugin's "version" is a commit
+/// ID, which means nothing to most people, so it stays out of the card; a
+/// catalog's version is a real release number and is shown.
 fn source(plugin: &InstalledPlugin) -> String {
-    plugin.github.as_ref().map_or_else(
-        || format!("From a catalog · version {}", plugin.entry.version),
-        |pin| {
-            if official_plugin(&plugin.entry.id).is_some() {
-                format!("Made by Sovra · version {}", pin.short_commit())
-            } else {
-                // The title is already the repository's name.
-                format!("From GitHub · version {}", pin.short_commit())
-            }
-        },
-    )
+    match &plugin.github {
+        None => format!("From a catalog · version {}", plugin.entry.version),
+        Some(_) if official_plugin(&plugin.entry.id).is_some() => "Made by Sovra".to_owned(),
+        Some(_) => "From GitHub".to_owned(),
+    }
 }
 
 /// The name a plugin goes by: an official plugin's everyday name, else its own title.

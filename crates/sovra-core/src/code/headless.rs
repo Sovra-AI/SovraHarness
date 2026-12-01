@@ -205,6 +205,7 @@ pub fn headless_step(event: &CodeEvent, auto: bool) -> HeadlessStep {
 pub fn headless_line(event: &CodeEvent, timestamp: u64) -> Option<String> {
     let session_id = event_session(event);
     let (kind, body): (&str, Value) = match event {
+        CodeEvent::GoalChanged { goal, .. } => ("goal", json!({ "goal": goal })),
         CodeEvent::Opened(session) => (
             "session",
             json!({ "folder": session.folder, "title": session.title }),
@@ -308,6 +309,8 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
     match event {
         CodeEvent::Opened(session) => Some(&session.id),
         CodeEvent::Renamed { session_id, .. }
+        | CodeEvent::GoalChanged { session_id, .. }
+        | CodeEvent::GoalAccepted { session_id, .. }
         | CodeEvent::InstructionsLoaded { session_id, .. }
         | CodeEvent::ModeChanged { session_id, .. }
         | CodeEvent::LanguageChanged { session_id, .. }

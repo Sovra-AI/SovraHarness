@@ -1120,3 +1120,31 @@ fn subagent_commands_never_outlive_the_subagent() {
         (BACKGROUND_LIMIT, Wait::Until(secs))
     );
 }
+
+#[tokio::test]
+async fn goal_background_evidence_tracks_owned_jobs_without_consuming_notices() {
+    let (access, _, _) = setup(PermissionMode::Manual);
+    let (finish, done) = tokio::sync::oneshot::channel();
+    let task = tokio::runtime::Handle::current().spawn(async move {
+        let _ = done.await;
+    });
+    let completed = task.abort_handle();
+    access
+        .shared
+        .add_job("tests".into(), "cargo test".into(), task);
+    assert_eq!(access.shared.goal_background(), ["tests: cargo test"]);
+    access.shared.push_notice("Earlier tests passed".into());
+    assert_eq!(access.shared.goal_notices(), ["Earlier tests passed"]);
+    assert_eq!(access.shared.goal_notices(), ["Earlier tests passed"]);
+    finish.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !completed.is_finished() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(access.shared.goal_background(), [] as [String; 0]);
+    assert_eq!(access.shared.take_notices(), ["Earlier tests passed"]);
+    assert_eq!(access.shared.goal_notices(), [] as [String; 0]);
+}

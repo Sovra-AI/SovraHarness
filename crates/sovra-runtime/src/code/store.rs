@@ -1,7 +1,7 @@
 //! A single-writer, versioned metadata book; failed reads never become empty saves.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs::{File, OpenOptions},
     io::Read as _,
     path::PathBuf,
@@ -22,6 +22,10 @@ const VERSION: u32 = 1;
 pub(super) struct Book {
     version: u32,
     pub(super) sessions: Vec<CodeSessionSummary>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) goals: BTreeMap<String, sovra_core::code::goal::GoalState>,
+    #[serde(default)]
+    pub(super) goal_serial: u64,
 }
 
 impl Default for Book {
@@ -29,6 +33,8 @@ impl Default for Book {
         Self {
             version: VERSION,
             sessions: Vec::new(),
+            goals: BTreeMap::new(),
+            goal_serial: 0,
         }
     }
 }
@@ -143,6 +149,15 @@ impl Book {
             return Err(
                 "Saved Code session metadata is invalid. The file has been preserved.".into(),
             );
+        }
+        let mut goal_ids = BTreeSet::new();
+        if self.goals.iter().any(|(session, goal)| {
+            !ids.contains(session)
+                || goal.id > self.goal_serial
+                || !goal_ids.insert(goal.id)
+                || goal.validate().is_err()
+        }) {
+            return Err("Saved coding goals are invalid. The file has been preserved.".into());
         }
         Ok(())
     }

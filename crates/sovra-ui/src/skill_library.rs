@@ -1304,7 +1304,16 @@ fn card(
                     let arguments =
                         crate::widgets::skill_pill::leading_skill(&shell.skills, &draft)
                             .map_or(draft.as_ref(), |(_, range)| draft[range.end..].trim_start());
-                    shell.stage_skill(&run_name, arguments, window, cx);
+                    if run_name == "goal" {
+                        shell.run_skill_action(
+                            sovra_core::skills::SkillAction::CodeGoal,
+                            arguments,
+                            window,
+                            cx,
+                        );
+                    } else {
+                        shell.stage_skill(&run_name, arguments, window, cx);
+                    }
                 })),
         )
         .children(show_example.then(|| {
@@ -1313,7 +1322,16 @@ fn card(
                 .ghost()
                 .disabled(!enabled)
                 .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.stage_skill(&example_name, &example_arguments, window, cx);
+                    if example_name == "goal" {
+                        shell.run_skill_action(
+                            sovra_core::skills::SkillAction::CodeGoal,
+                            &example_arguments,
+                            window,
+                            cx,
+                        );
+                    } else {
+                        shell.stage_skill(&example_name, &example_arguments, window, cx);
+                    }
                 }))
         }));
 

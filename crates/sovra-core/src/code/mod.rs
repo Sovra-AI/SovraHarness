@@ -15,6 +15,7 @@ mod diff;
 mod formatter;
 mod git;
 mod glob;
+pub mod goal;
 mod headless;
 mod mode;
 mod models;
@@ -211,6 +212,11 @@ pub enum CodeCommand {
         session_id: String,
         prompt: String,
     },
+    /// Sets, pauses, resumes, clears or describes this session's coding goal.
+    Goal {
+        session_id: String,
+        input: String,
+    },
     /// Stops the running turn: waiting cards are declined and commands stopped.
     Stop {
         session_id: String,
@@ -348,6 +354,16 @@ pub enum CodeCommand {
 /// Runtime notifications for the Code tab. Mutations acknowledge durable saves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeEvent {
+    /// Observed goal state, including startup recovery and an explicit save-failure pause.
+    GoalChanged {
+        session_id: String,
+        goal: Option<goal::GoalState>,
+    },
+    /// A user command succeeded, with any mutation saved durably. Automatic reviews never acknowledge.
+    GoalAccepted {
+        session_id: String,
+        input: String,
+    },
     Loaded {
         sessions: Vec<CodeSessionSummary>,
         /// Whether the OS sandbox is active on this computer.
@@ -528,6 +544,7 @@ pub struct CodeState {
     pub instructions: BTreeMap<String, Vec<ProjectInstruction>>,
     pub draft_errors: BTreeMap<String, String>,
     pub transcripts: BTreeMap<String, CodeTranscript>,
+    pub goals: BTreeMap<String, goal::GoalState>,
     pub git: BTreeMap<String, SessionGit>,
     /// Rules saved with "Always allow this" during this run, per session.
     pub approvals: BTreeMap<String, Vec<PermissionRule>>,
@@ -612,6 +629,23 @@ impl SessionFiles {
 impl CodeState {
     pub fn apply(&mut self, event: &CodeEvent) {
         match event {
+            CodeEvent::GoalChanged { session_id, goal } => {
+                if self
+                    .sessions
+                    .iter()
+                    .any(|session| session.id == *session_id)
+                {
+                    match goal {
+                        Some(goal) => {
+                            self.goals.insert(session_id.clone(), goal.clone());
+                        }
+                        None => {
+                            self.goals.remove(session_id);
+                        }
+                    }
+                }
+            }
+            CodeEvent::GoalAccepted { .. } => self.error = None,
             CodeEvent::Loaded {
                 sessions,
                 sandboxed,
@@ -626,6 +660,7 @@ impl CodeState {
                     })
                     .collect();
                 self.loaded = true;
+                self.goals.clear();
                 self.error = None;
                 self.instructions.retain(|id, _| {
                     self.sessions
