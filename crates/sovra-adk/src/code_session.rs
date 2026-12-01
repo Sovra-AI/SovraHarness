@@ -122,10 +122,12 @@ pub struct CodeTurn {
 pub enum CodeDelta {
     Thinking(String),
     Text(String),
-    /// The model ended without a word and was told to carry on (`attempt` of `of`).
+    /// The model ended its step early and was told to carry on (`attempt` of `of`),
+    /// with `open` plan items still to do.
     Nudged {
         attempt: usize,
         of: usize,
+        open: usize,
     },
 }
 
@@ -134,12 +136,15 @@ pub enum CodeDelta {
 /// few tool calls and waits; a person would type "continue", so Sovra does.
 const CONTINUE_NUDGES: usize = 3;
 
-/// What the model is told when it stops without a word.
-const CONTINUE_PROMPT: &str = "You stopped without a message. If any of the work is still to do, carry on with the next step now, without asking. When everything is done, reply with a short summary of what changed and what you verified.";
+/// What the model is told when it stops with work still open. Gemini narrates the
+/// next step ("I'm going to write styles.css now") and then ends without calling the
+/// tool; naming the tool and the open items gets it moving.
+const CONTINUE_PROMPT: &str = "You stopped before the work was done. Do the next step now by calling the tool (write_file, edit_file, run_command), without describing it first. Keep going until every item of your plan is completed or cancelled, then reply with a short summary of what changed and what you verified.";
 
-/// Whether a reply that came back empty earns another nudge.
-fn should_nudge(reply: &str, nudges: usize) -> bool {
-    reply.trim().is_empty() && nudges < CONTINUE_NUDGES
+/// Whether a step that just ended earns another nudge: it said nothing, or it left
+/// items of its own plan open.
+fn should_nudge(reply: &str, plan_open: usize, nudges: usize) -> bool {
+    nudges < CONTINUE_NUDGES && (reply.trim().is_empty() || plan_open > 0)
 }
 
 /// A Code session's helper. Keeps the conversation across turns, so follow-ups like
@@ -391,12 +396,13 @@ impl CodeHelper {
         self.state().used_tools = false;
         let mut reply = self.run_once(turn, deltas).await?;
         let mut nudges = 0;
-        while should_nudge(&reply, nudges) {
+        while should_nudge(&reply, self.access.plan_open(), nudges) {
             nudges += 1;
             let _ = deltas
                 .send(CodeDelta::Nudged {
                     attempt: nudges,
                     of: CONTINUE_NUDGES,
+                    open: self.access.plan_open(),
                 })
                 .await;
             let follow = CodeTurn {
@@ -448,6 +454,7 @@ impl CodeHelper {
             .map_err(|error| fail(&error))?;
         let mut accumulator = EventTextDeltas::default();
         let mut reply = String::new();
+        let mut last_end: Option<(Option<adk_core::FinishReason>, Option<String>, bool)> = None;
         while let Some(item) = stream.next().await {
             let event = item.map_err(|error| fail(&error))?;
             if event.llm_response.content.as_ref().is_some_and(|content| {
@@ -457,6 +464,13 @@ impl CodeHelper {
                     .any(|part| matches!(part, Part::FunctionCall { .. }))
             }) {
                 self.state().used_tools = true;
+            }
+            if event.llm_response.turn_complete || event.llm_response.finish_reason.is_some() {
+                last_end = Some((
+                    event.llm_response.finish_reason.clone(),
+                    event.llm_response.error_message.clone(),
+                    event.llm_response.interrupted,
+                ));
             }
             if let Some(usage) = &event.llm_response.usage_metadata {
                 let used = u64::try_from(usage.total_token_count).unwrap_or(0);
@@ -470,6 +484,18 @@ impl CodeHelper {
                 reply.push_str(&chunk);
                 let _ = deltas.send(CodeDelta::Text(chunk)).await;
             }
+        }
+        if reply.trim().is_empty() {
+            // Why a step ended with nothing to show: the log is the only place to see
+            // whether the model was cut off, refused, or simply stopped.
+            let (finish, error, interrupted) = last_end.unwrap_or((None, None, false));
+            tracing::warn!(
+                ?finish,
+                error = error.as_deref().unwrap_or(""),
+                interrupted,
+                used_tools = self.state().used_tools,
+                "Code model ended its step with nothing visible"
+            );
         }
         Ok(reply)
     }

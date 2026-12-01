@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -55,6 +55,8 @@ type WaitingQuestion = (oneshot::Sender<QuestionReply>, Vec<QuestionPrompt>);
 #[derive(Debug)]
 pub(super) struct Shared {
     pub(super) session_id: String,
+    /// Plan items still pending or in progress after the latest `update_todos`.
+    pub(super) plan_open: AtomicUsize,
     pub(super) root: String,
     pub(super) mode: Mutex<PermissionMode>,
     /// The agent's preset followed by the project's rules, plus saved approvals.
@@ -88,6 +90,7 @@ impl Shared {
     pub(super) fn new(session_id: &str, root: &str, mode: PermissionMode) -> Self {
         Self {
             session_id: session_id.to_owned(),
+            plan_open: AtomicUsize::new(0),
             root: root.to_owned(),
             mode: Mutex::new(mode),
             rules: Mutex::new(PermissionSet {
@@ -1272,6 +1275,10 @@ impl ProjectAccess for Access {
         self.agent.is_none()
     }
 
+    fn plan_open(&self) -> usize {
+        self.shared.plan_open.load(Ordering::Relaxed)
+    }
+
     async fn call(&self, call_id: &str, request: CodeToolRequest) -> CodeToolOutcome {
         // Model call ids repeat across turns ("call_0"), so make them unique.
         let serial = self.serial.fetch_add(1, Ordering::Relaxed);
@@ -1293,6 +1300,17 @@ impl ProjectAccess for Access {
         if let CodeToolRequest::Todo { items } = &request {
             return match validate_todos(items) {
                 Ok(()) => {
+                    let open = items
+                        .iter()
+                        .filter(|item| {
+                            matches!(
+                                item.status,
+                                sovra_core::code::TodoStatus::Pending
+                                    | sovra_core::code::TodoStatus::InProgress
+                            )
+                        })
+                        .count();
+                    self.shared.plan_open.store(open, Ordering::Relaxed);
                     self.emit(CodeEvent::Todos {
                         session_id: self.shared.session_id.clone(),
                         items: items.clone(),

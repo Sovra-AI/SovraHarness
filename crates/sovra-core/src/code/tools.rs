@@ -299,6 +299,11 @@ pub trait ProjectAccess: Send + Sync + fmt::Debug {
     fn offers_subagents(&self) -> bool {
         false
     }
+    /// How many items of the helper's own plan are still pending or in progress, so
+    /// a step that ends with work open can be told to carry on.
+    fn plan_open(&self) -> usize {
+        0
+    }
     /// Checks the request, asks the developer when needed, runs it and reports.
     /// Dropping the future abandons the approval wait or stops the command.
     async fn call(&self, call_id: &str, request: CodeToolRequest) -> CodeToolOutcome;

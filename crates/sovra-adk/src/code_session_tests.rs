@@ -554,8 +554,11 @@ async fn a_summary_without_the_template_changes_nothing() {
 #[test]
 fn an_empty_reply_is_nudged_a_bounded_number_of_times() {
     use super::{CONTINUE_NUDGES, should_nudge};
-    assert!(should_nudge("", 0));
-    assert!(should_nudge("  \n", CONTINUE_NUDGES - 1));
-    assert!(!should_nudge("", CONTINUE_NUDGES));
-    assert!(!should_nudge("Done: wrote App.tsx.", 0));
+    assert!(should_nudge("", 0, 0));
+    assert!(should_nudge("  \n", 0, CONTINUE_NUDGES - 1));
+    assert!(!should_nudge("", 0, CONTINUE_NUDGES));
+    assert!(!should_nudge("Done: wrote App.tsx.", 0, 0));
+    // Narrating the next step and stopping, with plan items open, is a stall too.
+    assert!(should_nudge("I'm going to write styles.css now.", 4, 0));
+    assert!(!should_nudge("All done.", 0, 0));
 }

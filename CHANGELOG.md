@@ -232,11 +232,16 @@ package version.
   with a long session on Gemini), the conversation now says "The helper finished without
   answering or doing anything. Send the request again, or pick another model under
   More." instead of leaving your message unanswered.
-- **Code: the helper carries on by itself.** When the model ends a step without a word
-  (Gemini does this after a few tool calls and then waits), Sovra tells it to carry on,
-  up to three times, and says so in the conversation ("The helper stopped without a
-  word; Sovra told it to carry on (1 of 3)"), instead of leaving a half-done plan on
-  screen. Only after that does the conversation say it stopped and how to continue.
+- **Gemini no longer gets cut off mid-thought.** A request that named no output limit was
+  capped at 4,096 tokens; Gemini counts its reasoning against that limit, so any sizeable
+  file write (and often the whole reply) was cut off before the tool call and the helper
+  looked like it had stopped for no reason. The limit is now the model's own.
+- **Code: the helper carries on by itself.** When the model ends a step without a word,
+  or narrates its next step and stops while its own plan still has items open (Gemini
+  does both), Sovra tells it to do the next step now, up to three times, and says so in
+  the conversation ("The helper stopped with 6 plan items still open; Sovra told it to
+  carry on (1 of 3)"), instead of leaving a half-done plan on screen. Only after that
+  does the conversation say it stopped and how to continue.
 - **Code: More opens where you can see it.** The More panel (permissions, model,
   language, instructions, name, git) and the board panel now sit above the conversation
   in their own scroll instead of inside it, where a long turn pushed them out of view and
