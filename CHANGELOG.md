@@ -22,6 +22,10 @@ package version.
   1 hour" is one WhatsApp job: it sends at the start and every 10 minutes through
   50 minutes, then stops. It does not send again at 60 minutes or on the next day.
 
+- **No commit IDs on plugin cards.** Under **Your plugins**, a plugin from Sovra now says
+  **Made by Sovra** and one from GitHub **From GitHub**, instead of a version like
+  `020f905` that meant nothing to most people. Catalog plugins keep their release number.
+
 - **One way to set up a Raspberry Pi.** The Skills page's **Set up and use your Raspberry
   Pi** now opens Plugins at the Raspberry Pi, with its setup open once the plugin is on,
   instead of a separate older setup under Connections.
