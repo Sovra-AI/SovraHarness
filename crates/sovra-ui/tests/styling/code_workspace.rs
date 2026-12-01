@@ -1913,7 +1913,7 @@ fn the_status_bar_names_the_model_that_is_coding(cx: &mut TestAppContext) {
         cx,
     );
     assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
-    deliver(&events, CodeEvent::Opened(s.clone()), cx);
+    deliver(&events, CodeEvent::Opened(s), cx);
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
