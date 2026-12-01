@@ -797,6 +797,8 @@ fn an_official_plugin_installs_with_one_click_then_offers_to_try_it(cx: &mut Tes
                 // What it does is on the page before anything is installed.
                 window.render_frame(cx);
                 assert!(window.try_find(("plugin-official-card", pool)).is_some());
+                // Before it is on, the card says what it does, to help you decide.
+                assert!(window.try_find(("plugin-official-about", pool)).is_some());
                 assert!(window.try_find(("plugin-official-try", pool)).is_none());
                 assert!(
                     window
@@ -841,6 +843,8 @@ fn an_official_plugin_installs_with_one_click_then_offers_to_try_it(cx: &mut Tes
             cx.update_window(window.into(), |_, window, cx| {
                 assert!(window.try_find(("plugin-official-install", pool)).is_none());
                 reveal(window, "plugin-notice", cx);
+                // Once on, the card is short: no long description, just what to do next.
+                assert!(window.try_find(("plugin-official-about", pool)).is_none());
                 // It is also listed with the plugins you have, under its everyday name.
                 assert!(window.try_find(("plugin-card", 0usize)).is_some());
                 for step in 1..official.actions.len() {

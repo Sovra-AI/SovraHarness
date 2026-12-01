@@ -14,6 +14,10 @@ package version.
 
 ## [Unreleased]
 
+- **Every Made by Sovra card is short once it is on.** The Computer pool card, like the
+  board cards, now hides its long description after it is installed, leaving its summary
+  and what you can do next.
+
 - **A wrong board sign-in points at the username too.** New Raspberry Pi OS has no
   default `pi` user, so a refused sign-in now says to check the username before the @ in
   the address as well as the password.
