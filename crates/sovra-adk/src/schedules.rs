@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use adk_core::{Tool, ToolContext};
 use serde_json::{Value, json};
-use sovra_core::communications::concrete_scheduled_recipient;
 use sovra_core::connections::ChannelKind;
 use sovra_core::{ResearchRequest, ScheduleCommand, ScheduledSend};
 
@@ -58,14 +57,19 @@ and confirmed timed WhatsApp or Telegram texts. \
 Cadence is the person's own words. Pass delay and once phrases through unchanged: \
 \"in 1 minute\", \"in a minute\", \"just once\". Never rewrite those as a clock time \
 such as 3:53 — that would make a daily repeat. Other examples: \"every morning at 7:30\", \
-\"weekdays at 9\", \"every 4 hours\", \"Fridays at 16:00\". \
+\"weekdays at 9\", \"every 4 hours\", \"every 10 minutes for 1 hour\", \"Fridays at 16:00\". \
+A phrase like \"every 10 minutes for 1 hour\" is one job that starts now and stops when that \
+hour is over. Pass it unchanged. Do not split it into six reminders and do not rewrite it \
+as every hour. \
 Never invent a run: list first, never invent when, who, or next-run. \
 Then create, pause, resume, or run now only when the person asked. \
 When they confirmed who, which app, the exact words, and when, create_schedule with \
-send_channel, send_recipient, and send_text. send_recipient must be the international \
-phone number they typed (starting with +), me, an exact chat id, or person:<id> from \
-find_people. Never store a first name — a timed send cannot look someone up by first \
-name. That job SENDS at the scheduled time; \
+send_channel, send_recipient, and send_text. Call find_people first and look through \
+every saved person. send_recipient is person:<id> from that result when one person \
+matches, or the name when exactly one person matches. Also allowed: the international \
+phone number they typed (starting with +), me, an exact chat id, or a WhatsApp group \
+id or unique group name. If several people match, ask which one and do not create yet. \
+Never invent a number. That job SENDS at the scheduled time; \
 they do not press Send then, and they need not be present. Do not offer only a draft \
 for them to Send, and do not create a reminder-only prompt such as \"remind them to send it\". \
 Live prepare_message still does not send until they press Send. \
@@ -118,7 +122,7 @@ impl Kind {
                 "properties": {
                     "name": string("Short title."),
                     "cadence": string(
-                        "How often, in the person's own words. Examples: in 1 minute, just once, every morning at 7:30. Pass delay phrases unchanged.",
+                        "How often, in the person's own words. Examples: in 1 minute, just once, every morning at 7:30, every 10 minutes for 1 hour. Pass that hour-long repeat unchanged. It is one job, not six reminders and not every hour.",
                     ),
                     "prompt": string("What Sovra should do when it runs."),
                     "send_channel": {
@@ -127,7 +131,7 @@ impl Kind {
                         "description": "If this task should send a message, which app. A confirmed timed text goes out at the scheduled time; the person does not press Send then.",
                     },
                     "send_recipient": string(
-                        "Who to message. For exact words: me, an international WhatsApp number starting with +, an exact chat id, or person:<id> from find_people. For a search summary: one WhatsApp group's name or its exact id. Never a first name.",
+                        "Who to message. For a person: person:<id> from find_people, or the name when exactly one saved person matches. Also me, an international WhatsApp number starting with +, or an exact chat id. For a search summary: one WhatsApp group's name or its exact id. If several people match, ask which one.",
                     ),
                     "send_text": string("Exact words to send at the scheduled time. Leave this out when search_query is set."),
                     "search_query": string(
@@ -243,7 +247,8 @@ fn optional_send(args: &Value) -> Result<Option<ScheduledSend>, String> {
     if text.is_empty() {
         return Err("Say the exact words to send at the scheduled time.".into());
     }
-    concrete_scheduled_recipient(channel, recipient).map_err(|error| error.to_string())?;
+    // A name is resolved against every saved person when the job is stored.
+    // Refusing it here would stop "dad" before that search runs.
     Ok(Some(ScheduledSend {
         channel,
         recipient: recipient.to_owned(),
@@ -419,19 +424,25 @@ mod tests {
             other => panic!("expected a timed send, got {other:?}"),
         }
         assert!(
-            PROCEDURE.contains("Never store a first name"),
+            PROCEDURE.contains("exactly one person matches"),
             "{PROCEDURE}"
         );
-        let rejected = Kind::Create.command(&json!({
-            "name": "Wake Ryan",
-            "cadence": "in 1 minute",
-            "prompt": "Send Ryan a WhatsApp: wake up from sovra",
-            "send_channel": "whats_app",
-            "send_recipient": "Ryan",
-            "send_text": "wake up from sovra",
-        }));
-        let err = rejected.expect_err("first name is not a timed-send recipient");
-        assert!(err.contains("first name"), "{err}");
+        let named = Kind::Create
+            .command(&json!({
+                "name": "Wake Dad",
+                "cadence": "every 10 minutes",
+                "prompt": "Text Dad: on my way",
+                "send_channel": "whats_app",
+                "send_recipient": "Dad",
+                "send_text": "on my way",
+            }))
+            .expect("a name is resolved when the job is stored");
+        match named {
+            ScheduleCommand::Create {
+                send: Some(send), ..
+            } => assert_eq!(send.recipient, "Dad"),
+            other => panic!("expected the name to be kept for lookup, got {other:?}"),
+        }
 
         let researched = Kind::Create
             .command(&json!({
@@ -483,5 +494,59 @@ mod tests {
         );
         assert!(!ids.iter().any(|id| id == "GoogleWorkspace"));
         assert!(!ids.iter().any(|id| id == "CommunicationsAgent"));
+    }
+
+    #[test]
+    fn assistant_create_schedule_binds_dad_for_an_hour() {
+        use sovra_core::people::{PeopleBook, Reach};
+        use sovra_core::{ScheduleBook, Timestamp, create_send_in_book};
+
+        const TEXT: &str = "The iPhone Duo folds two screens into one phone: a large inner display, a cover screen you can use while it is closed, Apple Intelligence, cameras on both sides, all-day battery, and the apps you already use.";
+        assert!(
+            PROCEDURE.contains("every 10 minutes for 1 hour"),
+            "{PROCEDURE}"
+        );
+        let mut people = PeopleBook::default();
+        people.observe_handle(Reach::WhatsApp, "+447700900111", "Dad");
+        people.observe_handle(Reach::WhatsApp, "+447700900222", "Aiden Hall");
+        let command = Kind::Create
+            .command(&json!({
+                "name": "Text Dad",
+                "cadence": "every 10 minutes for 1 hour",
+                "prompt": "Text Dad about the iPhone Duo",
+                "send_channel": "whats_app",
+                "send_recipient": "my dad",
+                "send_text": TEXT,
+            }))
+            .expect("a saved name is not rejected before lookup");
+        let ScheduleCommand::Create {
+            name,
+            cadence,
+            prompt,
+            send: Some(send),
+        } = command
+        else {
+            panic!("expected a timed create, got {command:?}");
+        };
+        assert_eq!(send.recipient, "my dad");
+        assert_eq!(cadence, "every 10 minutes for 1 hour");
+        assert!(!send.recipient.starts_with('+'), "{}", send.recipient);
+        let mut book = ScheduleBook::default();
+        let item = create_send_in_book(
+            &mut book,
+            &people,
+            &[],
+            &name,
+            &cadence,
+            &prompt,
+            send,
+            Timestamp(0),
+            0,
+        )
+        .expect("stored job");
+        let saved = item.send.expect("timed text");
+        assert_eq!(saved.recipient, "person:person-1");
+        assert_eq!(saved.text, TEXT);
+        assert_eq!(saved.channel, ChannelKind::WhatsApp);
     }
 }

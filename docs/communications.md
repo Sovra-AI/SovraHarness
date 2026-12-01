@@ -49,8 +49,12 @@ capability-provider registry, preserving that integration's draft-only email API
 
 `messaging_status`, `list_recent_chats`, and `read_recent_messages` inspect current
 connection state and the bounded local recent-message snapshot. This is not a
-complete phone-history API. `find_people` looks up saved people by name. An empty
-question returns a count and does not list everyone. The same phone number or the
+complete phone-history API. `find_people` looks through every saved person. A
+name or any part of a name matches (so "dad" finds Dad, and "Hall" finds Aiden
+Hall). Several words that match nobody fall back to the longest word, so "my
+dad" still finds Dad. Each match includes `person:<id>`. An empty question
+returns how many people are saved and does not list everyone. The same phone
+number or the
 same email joins one person. A shared first name never does. After `WhatsApp` is
 linked and online, the people list keeps every one-to-one contact and chat the
 phone names: saved address-book rows, chats that were never saved, the name
@@ -80,9 +84,9 @@ A phone number that is not a `WhatsApp` handle is not used as a `WhatsApp`
 recipient. Telegram still needs a chat that has already written to the bot, or a
 chat added on that person. Sovra does not download a Telegram address book.
 `list_recent_chats` also returns stored `WhatsApp` groups, and `find_people`
-returns up to eight `whatsapp_groups` whose subject contains every word asked
+returns every `whatsapp_groups` entry whose subject contains every word asked
 for (an empty question returns none), so "message the school group" finds the
-exact group id. A group review shows its subject and "WhatsApp group" rather than
+exact group id. The reply says how many people were searched. A group review shows its subject and "WhatsApp group" rather than
 the raw id. Looking up people is a safe read. Preparing a message stays ordered and does not send. Groups are never
 answered automatically.
 
@@ -90,8 +94,13 @@ A confirmed timed WhatsApp or Telegram text is a schedule job with
 `send_channel`, `send_recipient`, and `send_text`. Consent is the create step
 (who, which app, exact wording, when). `send_recipient` is the international
 number starting with `+`, `me`, an exact chat id, a `WhatsApp` group id, or
-`person:<id>` from `find_people`. A first name is refused at create so the job cannot fail only
-when it is due. When that job fires, the runtime transmits on the same
+`person:<id>` from `find_people`, or a name that matches exactly one saved person
+(that name is stored as the person's id when the job is saved). If several
+people match, the job is refused and their names are shown. A name that matches
+nobody is refused at create, after the whole saved list has been searched, so
+the job cannot fail only when it is due. `every 10 minutes for 1 hour` is one
+job that is due when it is saved, then every 10 minutes, and it does not send
+at 60 minutes or later. When that job fires, the runtime transmits on the same
 `send_text` path native Send uses. There is no fire-time review and no model
 approval tool. Live `prepare_message` is unchanged. A failed fire keeps the
 reason on the run so Schedules can show why it didn't finish.

@@ -103,6 +103,7 @@ impl ConnectionsRuntime {
         handle: &tokio::runtime::Handle,
         probes: Vec<Arc<dyn LinkProbe>>,
         known_groups: Arc<tokio::sync::RwLock<Vec<sovra_core::connections::SyncedGroup>>>,
+        known_people: Arc<tokio::sync::RwLock<sovra_core::people::PeopleBook>>,
     ) -> Self {
         let messaging_available = channels.whatsapp.is_some() || channels.telegram.is_some();
         let (inbox, rx) = async_channel::unbounded();
@@ -127,6 +128,7 @@ impl ConnectionsRuntime {
             contact_generation: 0,
             contact_task: None,
             known_groups,
+            known_people,
         };
         drop(handle.spawn(actor.run(rx)));
         Self {
@@ -309,6 +311,9 @@ struct Actor {
     /// Groups a saved search-then-send job may name. Written before the UI hears
     /// about them, and left in place when the link drops.
     known_groups: Arc<tokio::sync::RwLock<Vec<sovra_core::connections::SyncedGroup>>>,
+    /// Saved people a timed message may name. Written before the UI hears about
+    /// them, and left in place when the link drops.
+    known_people: Arc<tokio::sync::RwLock<sovra_core::people::PeopleBook>>,
 }
 
 impl Actor {
@@ -492,6 +497,7 @@ impl Actor {
                     | TelegramStatus::Error { .. } => TelegramStatus::Disconnected,
                 };
                 self.remember_groups().await;
+                self.remember_people().await;
             }
             Ok(None) => {}
             Err(error) => {
@@ -1217,6 +1223,7 @@ impl Actor {
     }
 
     async fn publish_people(&mut self) {
+        self.remember_people().await;
         self.emit(ConnectionEvent::PeopleChanged(self.state.people.clone()))
             .await;
         self.save().await;
@@ -1233,6 +1240,10 @@ impl Actor {
 
     async fn remember_groups(&self) {
         *self.known_groups.write().await = self.state.groups.clone();
+    }
+
+    async fn remember_people(&self) {
+        *self.known_people.write().await = self.state.people.clone();
     }
 
     async fn emit(&self, event: ConnectionEvent) {

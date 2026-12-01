@@ -14,6 +14,14 @@ package version.
 
 ## [Unreleased]
 
+- **WhatsApp contact search looks through everyone who is saved.** Saying "dad"
+  finds a saved person named Dad, including from "my dad", and a last name finds
+  that person too. A timed text to one matching person is saved to that person.
+  If several people match, their names are shown so you can choose. If nobody
+  matches, Sovra says how many contacts it looked through. "Every 10 minutes for
+  1 hour" is one WhatsApp job: it sends at the start and every 10 minutes through
+  50 minutes, then stops. It does not send again at 60 minutes or on the next day.
+
 - **File explorer is on the main window.** A button labeled File explorer sits
   beside New chat. It opens a folder tree without starting a coding session.
   Choosing a folder lists that folder's own files and folders, and opening a

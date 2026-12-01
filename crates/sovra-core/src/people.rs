@@ -154,19 +154,34 @@ pub enum NameMatch {
     Many,
 }
 
+/// One saved person a lookup may show. `id` is stable (`person-3`); callers that
+/// store a recipient prefix it as `person:person-3`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundPerson {
+    pub id: String,
+    pub name: String,
+    pub channels: Vec<&'static str>,
+}
+
 /// What the helper may see. The full list is never returned for an empty question.
+/// A name looks through every saved person, not only the first word of the name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lookup {
     Ask {
         count: usize,
     },
-    None,
+    None {
+        searched: usize,
+    },
     One {
+        id: String,
         name: String,
         channels: Vec<&'static str>,
     },
     Many {
-        names: Vec<String>,
+        searched: usize,
+        total: usize,
+        people: Vec<FoundPerson>,
     },
 }
 
@@ -325,11 +340,29 @@ impl PeopleBook {
     }
 
     pub fn resolve_name(&self, query: &str) -> NameMatch {
-        match self.matching(query).as_slice() {
+        match self.people_for(query).as_slice() {
             [] => NameMatch::None,
-            [index] => NameMatch::One(self.people[*index].id.clone()),
+            [person] => NameMatch::One(person.id.clone()),
             _ => NameMatch::Many,
         }
+    }
+
+    /// Everyone `query` finds. An empty question finds nobody here (the People
+    /// page uses [`Self::search`] for that). Several words that match nobody
+    /// fall back to the longest word, so "my dad" still finds Dad.
+    pub fn people_for(&self, query: &str) -> Vec<&Person> {
+        let direct = self.search(query);
+        if !direct.is_empty() || query.split_whitespace().count() < 2 {
+            return direct;
+        }
+        let Some(word) = query
+            .split_whitespace()
+            .filter(|word| word.chars().count() >= 3)
+            .max_by_key(|word| word.chars().count())
+        else {
+            return direct;
+        };
+        self.search(word)
     }
 
     pub fn lookup(&self, query: &str) -> Lookup {
@@ -338,21 +371,23 @@ impl PeopleBook {
                 count: self.people.len(),
             };
         }
-        let indexes = self.matching(query);
-        match indexes.as_slice() {
-            [] => Lookup::None,
-            [index] => {
-                let person = &self.people[*index];
-                Lookup::One {
-                    name: person.title(),
-                    channels: person.channel_labels(),
-                }
-            }
+        let found = self.people_for(query);
+        match found.as_slice() {
+            [] => Lookup::None {
+                searched: self.people.len(),
+            },
+            [person] => Lookup::One {
+                id: person.id.clone(),
+                name: person.title(),
+                channels: person.channel_labels(),
+            },
             many => Lookup::Many {
-                names: many
+                searched: self.people.len(),
+                total: many.len(),
+                people: many
                     .iter()
-                    .take(8)
-                    .map(|index| self.people[*index].title())
+                    .take(PEOPLE_PAGE)
+                    .map(|person| found_person(person))
                     .collect(),
             },
         }
@@ -505,26 +540,13 @@ impl PeopleBook {
             .map(|person| person.id.clone())
             .collect()
     }
+}
 
-    fn matching(&self, query: &str) -> Vec<usize> {
-        let query = normalized(query);
-        if query.is_empty() {
-            return Vec::new();
-        }
-        let single = !query.contains(' ');
-        self.people
-            .iter()
-            .enumerate()
-            .filter(|(_, person)| {
-                let title = normalized(&person.title());
-                title == query
-                    || (single
-                        && title
-                            .split_once(' ')
-                            .is_some_and(|(first, _)| first == query))
-            })
-            .map(|(index, _)| index)
-            .collect()
+fn found_person(person: &Person) -> FoundPerson {
+    FoundPerson {
+        id: person.id.clone(),
+        name: person.title(),
+        channels: person.channel_labels(),
     }
 }
 
@@ -613,10 +635,6 @@ fn join_class(reach: Reach) -> JoinClass {
 
 fn clean_name(name: &str) -> String {
     name.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn normalized(text: &str) -> String {
-    clean_name(text).to_lowercase()
 }
 
 fn person_number(id: &str) -> u64 {
@@ -903,6 +921,45 @@ mod tests {
         assert!(matches!(book.lookup("Sam"), Lookup::One { .. }));
         book.observe_handle(Reach::WhatsApp, "+447700900222", "Sam Okonkwo");
         assert!(matches!(book.lookup("Sam"), Lookup::Many { .. }));
+    }
+
+    #[test]
+    fn lookup_searches_every_saved_person_and_keeps_the_id() {
+        let mut book = PeopleBook::default();
+        book.observe_handle(Reach::WhatsApp, "+447700900111", "Dad");
+        book.observe_handle(Reach::WhatsApp, "+447700900222", "Aiden Hall");
+        match book.lookup("my dad") {
+            Lookup::One { id, name, .. } => {
+                assert_eq!(id, "person-1");
+                assert_eq!(name, "Dad");
+            }
+            other => panic!("dad should be the one match, got {other:?}"),
+        }
+        match book.lookup("Hall") {
+            Lookup::One { name, .. } => assert_eq!(name, "Aiden Hall"),
+            other => panic!("a last name should find the person, got {other:?}"),
+        }
+        match book.lookup("") {
+            Lookup::Ask { count } => assert_eq!(count, 2),
+            other => panic!("an empty question lists nobody, got {other:?}"),
+        }
+        book.observe_handle(Reach::WhatsApp, "+447700900333", "Dad Smith");
+        match book.lookup("dad") {
+            Lookup::Many {
+                total,
+                people,
+                searched,
+            } => {
+                assert_eq!(searched, 3);
+                assert_eq!(total, 2);
+                assert_eq!(people.len(), 2);
+            }
+            other => panic!("two dads must both be shown, got {other:?}"),
+        }
+        match book.lookup("nobody-here") {
+            Lookup::None { searched } => assert_eq!(searched, 3),
+            other => panic!("a missing name says how many were searched, got {other:?}"),
+        }
     }
 
     #[test]

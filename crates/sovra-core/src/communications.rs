@@ -177,7 +177,7 @@ pub fn resolve_recipient(
     match state.people.resolve_name(input) {
         NameMatch::One(person_id) => state.people.messaging_address(&person_id, channel),
         NameMatch::Many => Err(ChannelError::Failed(
-            "More than one saved person matches that name. Say the full name instead of guessing."
+            "More than one saved person matches that name. Say which person instead of guessing."
                 .into(),
         )),
         NameMatch::None => resolve_group_or_unknown(state, channel, input),

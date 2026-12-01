@@ -9,11 +9,12 @@ use async_channel::{Receiver, Sender};
 use serde_json::json;
 use sovra_adk::{ScheduleTools, SearchClient};
 use sovra_core::connections::{ConnectionCommand, SyncedGroup};
+use sovra_core::people::PeopleBook;
 use sovra_core::{
     Command, DueFire, Event, ScheduleBook, ScheduleCommand, ScheduleError, ScheduleEvent,
     ScheduleStore, Timestamp, complete_run, create_in_book, create_research_in_book,
-    delete_in_book, fail_stale_runs, pause_in_book, resume_in_book, run_now_in_book,
-    snapshot_event, tick,
+    create_send_in_book, delete_in_book, fail_stale_runs, pause_in_book, resume_in_book,
+    run_now_in_book, snapshot_event, tick,
 };
 use tokio::sync::RwLock;
 use tokio::sync::oneshot;
@@ -116,6 +117,7 @@ impl SchedulesRuntime {
         tz_offset_minutes: i32,
         handle: &tokio::runtime::Handle,
         groups: Arc<RwLock<Vec<SyncedGroup>>>,
+        people: Arc<RwLock<PeopleBook>>,
         search: SearchClient,
     ) -> (Self, Sender<Event>) {
         let store = store.unwrap_or_else(|| Arc::new(MemoryScheduleStore::default()));
@@ -128,6 +130,7 @@ impl SchedulesRuntime {
             commands_tx,
             tz_offset_minutes,
             groups,
+            people,
             search,
         };
         let task = handle.spawn(worker.run(inbox));
@@ -254,6 +257,8 @@ struct Worker {
     tz_offset_minutes: i32,
     /// Groups the connections actor has stored. Create reads this; it does not send.
     groups: Arc<RwLock<Vec<SyncedGroup>>>,
+    /// Saved people a timed message may name by any part of the name.
+    people: Arc<RwLock<PeopleBook>>,
     search: SearchClient,
 }
 
@@ -363,15 +368,32 @@ impl Worker {
                 send,
             } => {
                 created = Some(
-                    create_in_book(
-                        &mut self.book,
-                        &name,
-                        &cadence,
-                        &prompt,
-                        send,
-                        at,
-                        self.tz_offset_minutes,
-                    )
+                    match send {
+                        Some(send) => {
+                            let people = self.people.read().await.clone();
+                            let groups = self.groups.read().await.clone();
+                            create_send_in_book(
+                                &mut self.book,
+                                &people,
+                                &groups,
+                                &name,
+                                &cadence,
+                                &prompt,
+                                send,
+                                at,
+                                self.tz_offset_minutes,
+                            )
+                        }
+                        None => create_in_book(
+                            &mut self.book,
+                            &name,
+                            &cadence,
+                            &prompt,
+                            None,
+                            at,
+                            self.tz_offset_minutes,
+                        ),
+                    }
                     .map_err(|error| error.to_string())?,
                 );
             }

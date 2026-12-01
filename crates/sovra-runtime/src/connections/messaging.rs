@@ -94,14 +94,47 @@ fn people_lookup(book: &sovra_core::people::PeopleBook, query: &str) -> Value {
     match book.lookup(query) {
         sovra_core::people::Lookup::Ask { count } => json!({
             "count": count,
-            "ask": "Ask for a person's name. The full list is not sent."
+            "ask": format!("{count} people are saved. Say a name, or part of a name, and I will look through all of them.")
         }),
-        sovra_core::people::Lookup::None => json!({"matches": [], "ambiguous": false}),
-        sovra_core::people::Lookup::One { name, channels } => json!({
-            "matches": [{"name": name, "channels": channels}],
-            "ambiguous": false
+        sovra_core::people::Lookup::None { searched } => json!({
+            "searched": searched,
+            "matches": [],
+            "ambiguous": false,
+            "note": format!("I looked through all {searched} saved people. Nobody matches that.")
         }),
-        sovra_core::people::Lookup::Many { names } => json!({"ambiguous": true, "names": names}),
+        sovra_core::people::Lookup::One { id, name, channels } => json!({
+            "searched": book.people.len(),
+            "matches": [{"id": format!("person:{id}"), "name": name, "channels": channels}],
+            "ambiguous": false,
+            "note": format!("Looked through all {} saved people. One matches. Use id person:{id}.", book.people.len())
+        }),
+        sovra_core::people::Lookup::Many {
+            searched,
+            total,
+            people,
+        } => {
+            let shown = people.len();
+            let note = if shown < total {
+                format!(
+                    "Looked through all {searched} saved people. Showing {shown} of {total} matches. Say more of the name. Do not pick the first."
+                )
+            } else {
+                format!(
+                    "Looked through all {searched} saved people. {total} match. Ask which one. Do not pick the first."
+                )
+            };
+            json!({
+                "searched": searched,
+                "ambiguous": true,
+                "total": total,
+                "matches": people.iter().map(|person| json!({
+                    "id": format!("person:{}", person.id),
+                    "name": person.name,
+                    "channels": person.channels,
+                })).collect::<Vec<_>>(),
+                "note": note,
+            })
+        }
     }
 }
 
@@ -662,6 +695,9 @@ mod tests {
             contact_generation: 0,
             contact_task: None,
             known_groups: Arc::new(tokio::sync::RwLock::new(Vec::new())),
+            known_people: Arc::new(tokio::sync::RwLock::new(
+                sovra_core::people::PeopleBook::default(),
+            )),
         }
     }
     #[tokio::test]

@@ -6,9 +6,12 @@
 use serde::{Deserialize, Serialize};
 
 use crate::chat_history::format_relative_time;
-use crate::communications::{concrete_scheduled_recipient, validate_message};
+use crate::communications::{
+    concrete_scheduled_recipient, resolve_scheduled_group, validate_message,
+};
 use crate::connections::{ChannelKind, SyncedGroup};
 use crate::memory::Timestamp;
+use crate::people::PeopleBook;
 use crate::web_search::RankedSearch;
 
 const MINUTE_MS: i64 = 60_000;
@@ -104,6 +107,12 @@ pub enum ScheduleCadence {
     EveryHours {
         hours: u32,
     },
+    /// Repeats every `every_ms` from the moment the job is saved, and does not
+    /// send once `window_ms` has passed. The first send is due immediately.
+    EveryFor {
+        every_ms: i64,
+        window_ms: i64,
+    },
     /// A single fire `delay_ms` after next-run is computed. `0` means soon.
     Once {
         delay_ms: i64,
@@ -122,6 +131,16 @@ impl ScheduleCadence {
             } => format!("{} at {}", weekday.plural(), clock(hour, minute)),
             Self::EveryHours { hours: 1 } => "Every hour".to_owned(),
             Self::EveryHours { hours } => format!("Every {hours} hours"),
+            Self::EveryFor {
+                every_ms,
+                window_ms,
+            } => {
+                format!(
+                    "Every {} for {}",
+                    span_label(every_ms),
+                    span_label(window_ms)
+                )
+            }
             Self::Once { delay_ms } => once_label(delay_ms),
         }
     }
@@ -461,6 +480,9 @@ pub fn parse_cadence(input: &str) -> ScheduleCadence {
         .replace("utc", " ");
     let compact = collapse_ws(&s);
 
+    if let Some(bounded) = parse_every_for(&compact) {
+        return bounded;
+    }
     if let Some(once) = parse_once_cadence(&compact) {
         return once;
     }
@@ -497,6 +519,9 @@ pub fn next_run_after(
             let step = i64::from(hours.max(1)) * HOUR_MS;
             Timestamp(from.0.saturating_add(step))
         }
+        ScheduleCadence::EveryFor { every_ms, .. } => {
+            Timestamp(from.0.saturating_add(every_ms.max(1)))
+        }
         ScheduleCadence::Daily { hour, minute } => {
             next_civil_after(from, tz_offset_minutes, hour, minute, None, false)
         }
@@ -522,6 +547,14 @@ pub fn tick(book: &mut ScheduleBook, now: Timestamp) -> TickEffect {
         .map(|item| item.id.clone())
         .collect();
     for id in due {
+        if let Some(item) = book.schedules.iter().find(|item| item.id == id)
+            && !bounded_repeat_open(item, now)
+        {
+            if let Some(item) = book.schedules.iter_mut().find(|item| item.id == id) {
+                item.status = ScheduleStatus::Paused;
+            }
+            continue;
+        }
         if book.in_flight(&id) {
             let run_id = book.alloc_id("sched-run");
             book.push_run(ScheduleRun {
@@ -595,7 +628,7 @@ pub fn create_in_book(
         research: None,
         status: ScheduleStatus::Active,
         created_at: now,
-        next_run_at: next_run_after(cadence, tz_offset_minutes, now),
+        next_run_at: opening_run(cadence, tz_offset_minutes, now),
         tz_offset_minutes,
     };
     book.schedules.push(item.clone());
@@ -634,7 +667,7 @@ pub fn create_research_in_book(
     if query.is_empty() {
         return Err(ScheduleError("Say what to search for.".into()));
     }
-    let recipient = crate::communications::resolve_scheduled_group(groups, channel, &recipient)
+    let recipient = resolve_scheduled_group(groups, channel, &recipient)
         .map_err(|error| ScheduleError(error.to_string()))?;
     let cadence = parse_cadence(cadence);
     let id = book.alloc_id("sched");
@@ -651,7 +684,7 @@ pub fn create_research_in_book(
         }),
         status: ScheduleStatus::Active,
         created_at: now,
-        next_run_at: next_run_after(cadence, tz_offset_minutes, now),
+        next_run_at: opening_run(cadence, tz_offset_minutes, now),
         tz_offset_minutes,
     };
     book.schedules.push(item.clone());
@@ -790,6 +823,110 @@ fn plain_line(value: &str) -> String {
         .to_owned()
 }
 
+/// Saves a timed WhatsApp or Telegram text. A name is looked up across every
+/// saved person before it can be rejected. One match is stored as `person:<id>`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "same fields as create_in_book, plus the people and groups used to bind one recipient"
+)]
+pub fn create_send_in_book(
+    book: &mut ScheduleBook,
+    people: &PeopleBook,
+    groups: &[SyncedGroup],
+    name: &str,
+    cadence: &str,
+    prompt: &str,
+    send: ScheduledSend,
+    now: Timestamp,
+    tz_offset_minutes: i32,
+) -> Result<ScheduleItem, ScheduleError> {
+    let send = bind_timed_recipient(people, groups, send)?;
+    create_in_book(
+        book,
+        name,
+        cadence,
+        prompt,
+        Some(send),
+        now,
+        tz_offset_minutes,
+    )
+}
+
+/// Stores a timed recipient the job can send later. A number, `me`, a chat id,
+/// or `person:<id>` is kept. A name is looked up across every saved person:
+/// one match is stored as that person's id, and several matches are refused
+/// with their names so the person can choose.
+pub fn bind_timed_recipient(
+    people: &PeopleBook,
+    groups: &[SyncedGroup],
+    send: ScheduledSend,
+) -> Result<ScheduledSend, ScheduleError> {
+    let recipient = send.recipient.trim();
+    if recipient.is_empty() {
+        return Err(ScheduleError(
+            "Say who the timed message should go to.".into(),
+        ));
+    }
+    if concrete_scheduled_recipient(send.channel, recipient).is_ok() {
+        return validated_send(send);
+    }
+    match people.people_for(recipient).as_slice() {
+        [person] => {
+            people
+                .messaging_address(&person.id, send.channel)
+                .map_err(|error| ScheduleError(error.to_string()))?;
+            validated_send(ScheduledSend {
+                recipient: format!("person:{}", person.id),
+                channel: send.channel,
+                text: send.text,
+            })
+        }
+        [] => {
+            if send.channel == ChannelKind::WhatsApp {
+                match resolve_scheduled_group(groups, send.channel, recipient) {
+                    Ok(id) => {
+                        return validated_send(ScheduledSend {
+                            recipient: id,
+                            channel: send.channel,
+                            text: send.text,
+                        });
+                    }
+                    Err(error) if error.to_string().contains("More than one") => {
+                        return Err(ScheduleError(error.to_string()));
+                    }
+                    Err(_) => {}
+                }
+            }
+            Err(ScheduleError(nobody_saved(people, recipient)))
+        }
+        many => Err(ScheduleError(which_person(recipient, many))),
+    }
+}
+
+fn nobody_saved(people: &PeopleBook, recipient: &str) -> String {
+    if people.people.is_empty() {
+        "Nobody is saved yet. Connect WhatsApp in Settings, wait until your contacts appear, then say the name again.".into()
+    } else {
+        format!(
+            "I looked through all {} saved people and nobody matches \"{recipient}\".",
+            people.people.len()
+        )
+    }
+}
+
+fn which_person(recipient: &str, people: &[&crate::people::Person]) -> String {
+    let shown: Vec<_> = people.iter().take(8).map(|person| person.title()).collect();
+    let extra = people.len().saturating_sub(shown.len());
+    let mut message = format!(
+        "More than one saved person matches \"{recipient}\". Say which one: {}.",
+        shown.join(", ")
+    );
+    if extra > 0 {
+        message.push_str(&format!(" And {extra} more. Say more of the name."));
+    }
+    message
+}
+
 fn validated_send(send: ScheduledSend) -> Result<ScheduledSend, ScheduleError> {
     let recipient = send.recipient.trim();
     if recipient.is_empty() {
@@ -808,12 +945,46 @@ fn validated_send(send: ScheduledSend) -> Result<ScheduledSend, ScheduleError> {
 }
 
 /// One-shots pause after they fire so a later tick cannot run them again.
+/// A bounded repeat pauses when the next slot would fall outside its window.
 fn follow_on_after_run(item: &mut ScheduleItem, now: Timestamp) {
     if item.cadence.is_one_shot() {
         item.status = ScheduleStatus::Paused;
         return;
     }
+    if let ScheduleCadence::EveryFor {
+        every_ms,
+        window_ms,
+    } = item.cadence
+    {
+        let next = item.next_run_at.0.saturating_add(every_ms.max(1));
+        let end = item.created_at.0.saturating_add(window_ms.max(0));
+        item.next_run_at = Timestamp(next);
+        if next >= end {
+            item.status = ScheduleStatus::Paused;
+        }
+        return;
+    }
     item.next_run_at = next_run_after(item.cadence, item.tz_offset_minutes, now);
+}
+
+/// First due time. A bounded repeat is due when it is saved. Other cadences
+/// wait until the next instant strictly after `now`.
+fn opening_run(cadence: ScheduleCadence, tz_offset_minutes: i32, now: Timestamp) -> Timestamp {
+    if matches!(cadence, ScheduleCadence::EveryFor { .. }) {
+        now
+    } else {
+        next_run_after(cadence, tz_offset_minutes, now)
+    }
+}
+
+/// A bounded repeat sends only while both the scheduled slot and the tick are
+/// still inside the window that started when the job was saved.
+fn bounded_repeat_open(item: &ScheduleItem, now: Timestamp) -> bool {
+    let ScheduleCadence::EveryFor { window_ms, .. } = item.cadence else {
+        return true;
+    };
+    let end = item.created_at.0.saturating_add(window_ms.max(0));
+    item.next_run_at.0 < end && now.0 < end
 }
 
 /// Marks unfinished runs as failed so a later tick can fire. Returns whether any changed.
@@ -992,6 +1163,43 @@ fn once_label(delay_ms: i64) -> String {
         format!("Once, in {minutes} minutes")
     } else {
         "Once, soon".to_owned()
+    }
+}
+
+/// "every 10 minutes for 1 hour": one job, due at the start, stopped when the
+/// window ends. Checked before delay phrases so "for 1 hour" is not a one-shot.
+fn parse_every_for(s: &str) -> Option<ScheduleCadence> {
+    let rest = s.strip_prefix("every ")?;
+    let (step, window) = rest.split_once(" for ")?;
+    let every_ms = phrase_ms(step)?;
+    let window_ms = phrase_ms(window)?;
+    if every_ms <= 0 || window_ms <= every_ms {
+        return None;
+    }
+    Some(ScheduleCadence::EveryFor {
+        every_ms,
+        window_ms,
+    })
+}
+
+fn phrase_ms(phrase: &str) -> Option<i64> {
+    let mut words = phrase.split_whitespace();
+    let qty = words.next()?;
+    let unit = words.next()?;
+    qty_unit_ms(qty, unit)
+}
+
+fn span_label(ms: i64) -> String {
+    if ms == HOUR_MS {
+        "1 hour".to_owned()
+    } else if ms > 0 && ms % HOUR_MS == 0 {
+        format!("{} hours", ms / HOUR_MS)
+    } else if ms == MINUTE_MS {
+        "1 minute".to_owned()
+    } else if ms > 0 && ms % MINUTE_MS == 0 {
+        format!("{} minutes", ms / MINUTE_MS)
+    } else {
+        "a while".to_owned()
     }
 }
 
@@ -1406,6 +1614,207 @@ mod tests {
         assert!(once_next.0 - now.0 < MINUTE_MS);
         assert_eq!(once.label(), "Once, soon");
         assert!(!once.label().contains("Every day"));
+    }
+
+    #[test]
+    fn dad_whatsapp_hour_texts_the_saved_person_six_times_then_stops() {
+        use crate::people::Reach;
+
+        const IPHONE_DUO: &str = "The iPhone Duo folds two screens into one phone: a large inner display, a cover screen you can use while it is closed, Apple Intelligence, cameras on both sides, all-day battery, and the apps you already use.";
+        let cadence = "every 10 minutes for 1 hour";
+        let parsed = parse_cadence(cadence);
+        assert_eq!(
+            parsed,
+            ScheduleCadence::EveryFor {
+                every_ms: 10 * MINUTE_MS,
+                window_ms: HOUR_MS,
+            }
+        );
+        assert_eq!(parsed.label(), "Every 10 minutes for 1 hour");
+
+        let mut empty = ScheduleBook::default();
+        let missing = create_send_in_book(
+            &mut empty,
+            &PeopleBook::default(),
+            &[],
+            "Text Dad",
+            cadence,
+            "Text Dad about the iPhone Duo",
+            ScheduledSend {
+                channel: ChannelKind::WhatsApp,
+                recipient: "dad".into(),
+                text: IPHONE_DUO.into(),
+            },
+            Timestamp(0),
+            0,
+        )
+        .expect_err("empty book");
+        assert!(missing.to_string().contains("Nobody is saved"), "{missing}");
+        assert!(!missing.to_string().contains("person:"), "{missing}");
+        assert_eq!(empty.schedules.len(), 0);
+
+        let mut unnumbered_people = PeopleBook::default();
+        unnumbered_people.observe_handle(Reach::Email, "dad@example.com", "Dad");
+        unnumbered_people.observe_handle(Reach::WhatsApp, "+447700900222", "Aiden Hall");
+        let mut unnumbered = ScheduleBook::default();
+        let no_number = create_send_in_book(
+            &mut unnumbered,
+            &unnumbered_people,
+            &[],
+            "Text Dad",
+            cadence,
+            "Text Dad about the iPhone Duo",
+            ScheduledSend {
+                channel: ChannelKind::WhatsApp,
+                recipient: "dad".into(),
+                text: IPHONE_DUO.into(),
+            },
+            Timestamp(0),
+            0,
+        )
+        .expect_err("dad has no whatsapp number");
+        let no_number = no_number.to_string();
+        assert!(no_number.contains("not on WhatsApp"), "{no_number}");
+        assert!(!no_number.contains("+447700900222"), "{no_number}");
+        assert_eq!(unnumbered.schedules.len(), 0);
+
+        let mut people = PeopleBook::default();
+        people.observe_handle(Reach::WhatsApp, "+447700900111", "Dad");
+        people.observe_handle(Reach::WhatsApp, "+447700900222", "Aiden Hall");
+        for words in ["dad", "my dad"] {
+            let found = people.people_for(words);
+            assert_eq!(found.len(), 1, "{words}");
+            assert_eq!(found[0].id, "person-1");
+            assert_eq!(found[0].title(), "Dad");
+        }
+
+        let mut book = ScheduleBook::default();
+        let item = create_send_in_book(
+            &mut book,
+            &people,
+            &[],
+            "Text Dad",
+            cadence,
+            "Text Dad about the iPhone Duo",
+            ScheduledSend {
+                channel: ChannelKind::WhatsApp,
+                recipient: "my dad".into(),
+                text: IPHONE_DUO.into(),
+            },
+            Timestamp(0),
+            0,
+        )
+        .expect("one saved dad");
+        assert_eq!(book.schedules.len(), 1);
+        assert_eq!(item.next_run_at, Timestamp(0));
+        let saved = item.send.expect("timed text");
+        assert_eq!(saved.recipient, "person:person-1");
+        assert_eq!(saved.text, IPHONE_DUO);
+        assert_eq!(saved.channel, ChannelKind::WhatsApp);
+
+        let mut sent_at = Vec::new();
+        for step in 0..6 {
+            let at = Timestamp(step * 10 * MINUTE_MS);
+            assert_eq!(book.schedules[0].next_run_at, at, "due slot {step}");
+            let effect = tick(&mut book, at);
+            assert_eq!(effect.fire.len(), 1, "slot {step}");
+            let send = effect.fire[0].send.clone().expect("whatsapp payload");
+            assert_eq!(send.recipient, saved.recipient);
+            assert_eq!(send.text, IPHONE_DUO);
+            assert_eq!(send.channel, ChannelKind::WhatsApp);
+            sent_at.push(at.0);
+            assert!(complete_run(
+                &mut book,
+                &effect.fire[0].session_id,
+                true,
+                None,
+                at
+            ));
+        }
+        assert_eq!(
+            sent_at,
+            vec![
+                0,
+                10 * MINUTE_MS,
+                20 * MINUTE_MS,
+                30 * MINUTE_MS,
+                40 * MINUTE_MS,
+                50 * MINUTE_MS,
+            ]
+        );
+        let after = tick(&mut book, Timestamp(HOUR_MS));
+        assert_eq!(after.fire.len(), 0);
+        assert_eq!(after.skipped.len(), 0);
+        assert_eq!(book.schedules[0].status, ScheduleStatus::Paused);
+        assert_eq!(book.schedules.len(), 1);
+
+        people.observe_handle(Reach::WhatsApp, "+447700900333", "Dad Smith");
+        let mut ambiguous = ScheduleBook::default();
+        let err = create_send_in_book(
+            &mut ambiguous,
+            &people,
+            &[],
+            "Text Dad",
+            cadence,
+            "Text Dad about the iPhone Duo",
+            ScheduledSend {
+                channel: ChannelKind::WhatsApp,
+                recipient: "dad".into(),
+                text: IPHONE_DUO.into(),
+            },
+            Timestamp(0),
+            0,
+        )
+        .expect_err("two dads");
+        let err = err.to_string();
+        assert!(err.contains("Dad") && err.contains("Dad Smith"), "{err}");
+        assert!(err.contains("which"), "{err}");
+        assert_eq!(ambiguous.schedules.len(), 0);
+    }
+
+    #[test]
+    fn a_timed_text_to_dad_stores_the_one_saved_person_who_matches() {
+        use crate::people::Reach;
+
+        let mut people = PeopleBook::default();
+        let missing = bind_timed_recipient(
+            &people,
+            &[],
+            ScheduledSend {
+                channel: ChannelKind::WhatsApp,
+                recipient: "dad".into(),
+                text: "On my way".into(),
+            },
+        )
+        .unwrap_err();
+        assert!(missing.to_string().contains("Nobody is saved"), "{missing}");
+        people.observe_handle(Reach::WhatsApp, "+447700900111", "Dad");
+        people.observe_handle(Reach::WhatsApp, "+447700900222", "Aiden Hall");
+        let send = bind_timed_recipient(
+            &people,
+            &[],
+            ScheduledSend {
+                channel: ChannelKind::WhatsApp,
+                recipient: "my dad".into(),
+                text: "On my way".into(),
+            },
+        )
+        .expect("one dad");
+        assert_eq!(send.recipient, "person:person-1");
+        people.observe_handle(Reach::WhatsApp, "+447700900333", "Dad Smith");
+        let ambiguous = bind_timed_recipient(
+            &people,
+            &[],
+            ScheduledSend {
+                channel: ChannelKind::WhatsApp,
+                recipient: "dad".into(),
+                text: "On my way".into(),
+            },
+        )
+        .unwrap_err();
+        let text = ambiguous.to_string();
+        assert!(text.contains("Dad") && text.contains("Dad Smith"), "{text}");
+        assert!(text.contains("which"), "{text}");
     }
 
     #[test]
