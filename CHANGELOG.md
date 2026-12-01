@@ -148,6 +148,9 @@ package version.
   also take **Not now, do this instead** with a sentence the helper continues from
   rather than retrying. Plan mode still refuses edits whatever the rules say.
 
+- **Code: the helper knows your Skills page.** Every skill installed on the Skills page
+  is offered to the coding helper alongside the skills in your home and project
+  folders; a project's own skill still wins.
 - **Code: a folder path works too.** Under **Choose a folder…** there is a box to type a
   folder path (with `~`) and press Enter, for when the system picker does not appear.
 - **Code: one button to start.** The Code page is a title, one sentence and **Choose a

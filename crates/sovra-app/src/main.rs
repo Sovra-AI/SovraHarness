@@ -198,6 +198,7 @@ fn main() -> anyhow::Result<ExitCode> {
                 skill_files: Some(Arc::new(sovra_skills::LocalSkillFiles)),
                 agent_files: Some(Arc::new(sovra_skills::LocalAgentFiles)),
                 home: directories::UserDirs::new().map(|dirs| dirs.home_dir().to_path_buf()),
+                skill_library: Some(data_dir.as_path().join("skills")),
             }),
             training: Some(sovra_runtime::TrainingConfig {
                 engine: Arc::new(sovra_train::BurnTrainingEngine::default()),

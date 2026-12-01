@@ -52,6 +52,8 @@ pub struct CodeConfig {
     pub skill_files: Option<Arc<dyn sovra_core::code::skills::SkillFiles>>,
     /// The home folder, for `~/.claude/skills` and `~/.agents/skills`.
     pub home: Option<PathBuf>,
+    /// The app's own Skills page library: every skill installed there is offered too.
+    pub skill_library: Option<PathBuf>,
     /// Reads `OpenCode` agent files; without it built-in agents run unchanged.
     pub agent_files: Option<Arc<dyn sovra_core::code::agent_files::AgentFiles>>,
 }
@@ -1089,6 +1091,7 @@ impl Actor {
             self.config.as_ref().and_then(|c| c.skill_files.clone()),
             self.config.as_ref().and_then(|c| c.home.clone()),
             self.config.as_ref().and_then(|c| c.global_config.clone()),
+            self.config.as_ref().and_then(|c| c.skill_library.clone()),
             instructions::project_root(&folder),
             folder,
             prompt.clone(),
