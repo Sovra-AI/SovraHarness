@@ -28,7 +28,9 @@ fn file_explorer_skill_opens_the_explorer_without_a_coding_session(cx: &mut Test
     while commands.try_recv().is_ok() {}
     cx.update_window(window.into(), |_, window, cx| {
         shell.update(cx, |shell, cx| {
-            shell.fill_composer_draft("/file-explorer", window, cx);
+            // Skills stages a shortcut with a trailing separator; without it,
+            // Enter first accepts the still-open completion menu.
+            shell.fill_composer_draft("/file-explorer ", window, cx);
             shell.submit_composer(window, cx);
         });
         window.render_frame(cx);
