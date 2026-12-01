@@ -574,6 +574,15 @@ impl CodeView {
                 // The editor is rebuilt with the fresh text on the next frame.
                 self.editor = None;
             }
+            CodeEvent::FileClosed { session_id, .. } => {
+                if state
+                    .files
+                    .get(session_id)
+                    .is_none_or(|files| files.open.is_empty())
+                {
+                    self.front = Front::Chat;
+                }
+            }
             CodeEvent::Archived { .. } => {
                 if let Some(id) = &state.active {
                     self.send(
@@ -592,7 +601,6 @@ impl CodeView {
             | CodeEvent::Error(_) => self.refresh.selection = true,
             CodeEvent::InstructionsLoaded { .. }
             | CodeEvent::Folder { .. }
-            | CodeEvent::FileClosed { .. }
             | CodeEvent::FileSaved { .. }
             | CodeEvent::FilesFound { .. }
             | CodeEvent::FileFailed { .. }
@@ -988,6 +996,11 @@ impl CodeView {
                                     Page::Session => Page::Start,
                                     Page::Start => Page::Session,
                                 };
+                                // In a narrow pane the list is an overlay; the start
+                                // page must take its place to be seen.
+                                if !view.width_class.fits_detail_pane() {
+                                    view.panels.sessions = false;
+                                }
                                 cx.notify();
                             })),
                     )
@@ -1647,7 +1660,7 @@ impl CodeView {
                     .text_center()
                     .sovra_text(TextRole::Body, cx)
                     .text_color(t.text_secondary)
-                    .child("Choose a folder, new or existing, then tell the helper what you want."),
+                    .child("Choose a folder, or type a path to a new one, then tell the helper what you want."),
             )
             .children(self.carried.as_ref().map(|prompt| {
                 div()
@@ -1756,6 +1769,23 @@ impl CodeView {
         let Some(session) = session else {
             return bar.into_any_element();
         };
+        if !compact {
+            // A narrow bar keeps one row; the Projects rail has New there.
+            bar = bar.child(
+                design::button("code-new-project", "New", cx)
+                    .ghost()
+                    .icon(IconName::Plus)
+                    .accessibility_label("New project")
+                    .tooltip("Start a new project in another folder")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.page = Page::Start;
+                        view.panels.sessions = false;
+                        view.panels.strip = Strip::None;
+                        view.notice = None;
+                        cx.notify();
+                    })),
+            );
+        }
         let shown = self.files_open.unwrap_or(self.width_class.fits_side_pane());
         bar = bar.child(
             design::button("code-toggle-files", if compact { "" } else { "Files" }, cx)

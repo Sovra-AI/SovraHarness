@@ -21,8 +21,9 @@ use sovra_core::code::question::{QuestionOption, QuestionPrompt};
 use sovra_core::code::subagent::SubagentRequest;
 use sovra_core::code::webfetch::{FetchFormat, MAX_FETCH_TIMEOUT_SECS, WebFetchRequest};
 use sovra_core::code::{
-    CodeToolRequest, DEFAULT_READ_LINES, DEFAULT_SEARCH_LIMIT, MAX_RESULTS, PermissionMode,
-    ProjectAccess, ProjectInstruction, TodoItem, TodoStatus,
+    CodeToolRequest, DEFAULT_KNOWLEDGE_LIMIT, DEFAULT_READ_LINES, DEFAULT_SEARCH_LIMIT,
+    MAX_KNOWLEDGE_LIMIT, MAX_RESULTS, PermissionMode, ProjectAccess, ProjectInstruction, TodoItem,
+    TodoStatus,
 };
 use sovra_core::terminal::{DEFAULT_TIMEOUT_SECS, MAX_TIMEOUT_SECS};
 
@@ -69,6 +70,9 @@ variables or the project's existing configuration pattern.
 - Commands run without a keyboard: never start interactive programs, pagers or editors, and \
 pass non-interactive flags. Prefer the project's own scripts and tools.
 - If a call is declined or refused, don't retry it or a variant. Adjust, or ask.
+- search_knowledge looks through what Sovra remembers about the person and their work \
+(preferences, decisions, notes, earlier conversations). Use it before asking them for \
+something they may already have told Sovra.
 - Drawings: when asked for a schematic, a wiring diagram, a flow chart or any picture, \
 write it as a plain SVG file in the project (for example drawings/wiring.svg: a viewBox, \
 readable text, every wire, pin and part labelled, 3.3 V/5 V/GND marked), then name the file \
@@ -579,12 +583,13 @@ enum Kind {
     Todos,
     Fetch,
     Skill,
+    Knowledge,
     Question,
     Subagent,
 }
 
 impl Kind {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::Read,
         Self::List,
         Self::Find,
@@ -595,6 +600,7 @@ impl Kind {
         Self::Todos,
         Self::Fetch,
         Self::Skill,
+        Self::Knowledge,
         Self::Question,
         Self::Subagent,
     ];
@@ -706,6 +712,7 @@ impl Tool for CodeTool {
             Kind::Todos => "update_todos",
             Kind::Fetch => "webfetch",
             Kind::Skill => "skill",
+            Kind::Knowledge => "search_knowledge",
             Kind::Question => "question",
             Kind::Subagent => "subagent",
         }
@@ -740,6 +747,9 @@ impl Tool for CodeTool {
             }
             Kind::Skill => {
                 "Load a specialized skill's instructions and resources into the current conversation when the task at hand matches its description. The skill ID must match an available skill or a skill explicitly referenced by the user."
+            }
+            Kind::Knowledge => {
+                "Search what Sovra remembers about this person and their work: preferences, decisions, notes, facts from earlier conversations and knowledge they added. Use it before asking something they may already have told Sovra."
             }
             Kind::Question => {
                 "Use this tool when you need to ask the user questions during execution. This allows you to: 1. Gather user preferences or requirements 2. Clarify ambiguous instructions 3. Get decisions on implementation choices as you work 4. Offer choices to the user about what direction to take. Usage notes: a \"Type your own answer\" option is added automatically; don't include a separate option for free form answers. Set `multiple: true` to allow selecting more than one option. If you recommend a specific option, make that the first option in the list and add \"(Recommended)\" at the end of the label."
@@ -843,6 +853,14 @@ impl Tool for CodeTool {
                     "id": path("The ID of an available skill or a skill explicitly referenced by the user.")
                 },
                 "required": ["id"]
+            }),
+            Kind::Knowledge => json!({
+                "type": "object",
+                "properties": {
+                    "query": path("What to look for, in a few words."),
+                    "limit": { "type": "integer", "minimum": 1, "maximum": MAX_KNOWLEDGE_LIMIT, "description": format!("How many facts to return (default {DEFAULT_KNOWLEDGE_LIMIT}).") }
+                },
+                "required": ["query"]
             }),
             Kind::Question => json!({
                 "type": "object",
@@ -1002,6 +1020,16 @@ fn parse(kind: Kind, args: &Value) -> Result<CodeToolRequest, String> {
         }
         Kind::Skill => CodeToolRequest::Skill {
             id: required("id")?.trim().to_owned(),
+        },
+        Kind::Knowledge => CodeToolRequest::Knowledge {
+            query: required("query")?.trim().to_owned(),
+            limit: args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .and_then(|limit| usize::try_from(limit).ok())
+                .map_or(DEFAULT_KNOWLEDGE_LIMIT, |limit| {
+                    limit.clamp(1, MAX_KNOWLEDGE_LIMIT)
+                }),
         },
         Kind::Subagent => CodeToolRequest::Subagent(SubagentRequest::new(
             &required("agent")?,

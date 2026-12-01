@@ -542,11 +542,19 @@ impl CodeView {
     ) -> Option<AnyElement> {
         let t = design::tokens(cx);
         let shell = self.shell.upgrade()?;
-        let (tabs, active) = {
-            let files = shell.read(cx).state.code.files.get(&session.id)?;
-            let active = files.active.clone()?;
-            let tabs: Vec<String> = files.open.iter().map(|file| file.path.clone()).collect();
-            (tabs, active)
+        let open = shell
+            .read(cx)
+            .state
+            .code
+            .files
+            .get(&session.id)
+            .and_then(|files| {
+                let active = files.active.clone()?;
+                let tabs: Vec<String> = files.open.iter().map(|file| file.path.clone()).collect();
+                Some((tabs, active))
+            });
+        let Some((tabs, active)) = open else {
+            return Some(Self::empty_editor(beside_chat, cx));
         };
         let key = (session.id.clone(), active.clone());
         if self.editor.as_ref().is_none_or(|(shown, _)| *shown != key) {
@@ -751,6 +759,58 @@ impl CodeView {
                 })
                 .into_any_element(),
         )
+    }
+
+    /// The middle of the workspace before any file is open: what to do, in a sentence.
+    fn empty_editor(beside_chat: bool, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let mut body = v_flex()
+            .w_full()
+            .max_w(t.layout.reading_width)
+            .min_w_0()
+            .items_center()
+            .gap(t.space.small)
+            .p(t.space.large)
+            .child(
+                div()
+                    .sovra_text(TextRole::SectionTitle, cx)
+                    .text_color(t.text_secondary)
+                    .child("Nothing open yet"),
+            )
+            .child(
+                div()
+                    .whitespace_normal()
+                    .text_center()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child(if beside_chat {
+                        "Say what you want on the right. Files the helper writes appear under Files; click one to read it here."
+                    } else {
+                        "Click a file under Files to read it here."
+                    }),
+            );
+        if !beside_chat {
+            body = body.child(
+                design::button("code-show-chat", "Chat", cx)
+                    .ghost()
+                    .icon(IconName::PanelRightOpen)
+                    .accessibility_label("Back to the conversation")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.front = Front::Chat;
+                        cx.notify();
+                    })),
+            );
+        }
+        v_flex()
+            .id("code-editor-empty")
+            .test_support()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .items_center()
+            .justify_center()
+            .child(body)
+            .into_any_element()
     }
 
     /// The board's pin maps where the editor would be; `None` without a board.

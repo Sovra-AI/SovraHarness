@@ -726,6 +726,13 @@ fn deploy_and_the_board_show_only_for_a_board_project_at_every_size(cx: &mut Tes
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
                 assert!(window.find("code-more").visible());
+                if width >= 1600. {
+                    assert!(window.find("code-new-project").visible());
+                    // Cursor's shape from the first moment: the middle is the editor,
+                    // the conversation sits at the right.
+                    assert!(window.find("code-editor-empty").visible());
+                    assert!(window.find("code-workspace-scroll").visible());
+                }
                 assert!(window.try_find("code-deploy").is_none());
                 assert!(window.try_find("code-target").is_none());
                 assert!(window.try_find("code-connect").is_none());
@@ -764,6 +771,20 @@ fn deploy_and_the_board_show_only_for_a_board_project_at_every_size(cx: &mut Tes
                     session_id: "board".into()
                 }
             );
+            // New project goes straight to the start page (from the bar, or from the
+            // Projects rail in a narrow pane).
+            cx.update_window(window.into(), |_, window, cx| {
+                if window.try_find("code-new-project").is_some() {
+                    window.click("code-new-project", cx);
+                } else {
+                    window.click("code-toggle-sessions", cx);
+                    window.render_frame(cx);
+                    window.click("code-new", cx);
+                }
+                window.render_frame(cx);
+                reveal(window, "code-workspace-scroll", "code-start-project", cx);
+            })
+            .unwrap();
         }
     }
 }

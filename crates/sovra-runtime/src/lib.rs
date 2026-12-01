@@ -594,6 +594,7 @@ async fn serve(
         events.clone(),
         &handle,
     );
+    let memory = open_memory(memory_factory).await;
     let mut code = code::CodeRuntime::start(
         code,
         code::CodeServices {
@@ -604,6 +605,7 @@ async fn serve(
                 .as_ref()
                 .map(|models| models.web_search_enabled.clone()),
             remote: Some(mcp.remote_tools()),
+            memory: memory.clone(),
         },
         events.clone(),
         &handle,
@@ -612,7 +614,6 @@ async fn serve(
     let mut memory_taps = tokio::task::JoinSet::new();
     let mut routing_config = RoutingConfig::default();
     let mut specialists = default_sovra_srx_agents();
-    let memory = open_memory(memory_factory).await;
     auth.attach_store(memory.clone());
     {
         // Federated recall answers from this computer's own memory, by keyword, and

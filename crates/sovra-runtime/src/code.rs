@@ -69,6 +69,8 @@ pub(crate) struct CodeServices {
     pub(crate) web_search_enabled: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Connected services (MCP) the helper may use, each call gated by the rules.
     pub(crate) remote: Option<crate::mcp::RemoteTools>,
+    /// What Sovra remembers, for the helper's `search_knowledge`.
+    pub(crate) memory: Option<Arc<dyn sovra_core::MemoryStore>>,
 }
 
 pub(crate) struct CodeRuntime {
@@ -435,6 +437,10 @@ impl Actor {
             }
             CodeCommand::Open { folder } => {
                 let folder = self.expand_home(folder);
+                // A new project is a folder that doesn't exist yet: make it, don't refuse.
+                tokio::fs::create_dir_all(&folder)
+                    .await
+                    .map_err(|error| format!("Couldn't create the folder {folder}: {error}"))?;
                 self.open(folder, None).await?;
             }
             CodeCommand::NewBoardProject { model, address } => {
@@ -1028,6 +1034,7 @@ impl Actor {
                     .remote
                     .as_ref()
                     .map(crate::mcp::RemoteTools::caller),
+                memory: self.services.memory.clone(),
                 spawner: self.spawner.clone(),
                 in_background: std::sync::Mutex::new(std::collections::HashSet::new()),
                 agent: None,

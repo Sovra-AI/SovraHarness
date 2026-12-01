@@ -106,6 +106,11 @@ and noted in the log.
 
 ## Let the helper look things up
 
+The helper can also search what Sovra remembers about you and your work (the same
+memory the chat uses) with its `search_knowledge` tool. It only reads; nothing is
+written to memory from the Code tab.
+
+
 The helper can fetch a web page you name, such as a library's documentation or an
 issue, and read it as Markdown, plain text or the page source. Pages on your own
 computer or local network are never fetched, and every redirect is checked against
