@@ -360,12 +360,18 @@ fn official_card(
         (true, false) => Some(pill("Installed · Off", t.tiles.neutral, cx)),
         (false, _) => None,
     };
-    let mut does = v_flex().w_full().min_w_0().gap(t.space.compact).child(
-        div()
-            .sovra_text(TextRole::Caption, cx)
-            .text_color(t.text_secondary)
-            .child("What it does"),
-    );
+    let mut does = v_flex()
+        .id(("plugin-official-about", index))
+        .test_support()
+        .w_full()
+        .min_w_0()
+        .gap(t.space.compact)
+        .child(
+            div()
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(t.text_secondary)
+                .child("What it does"),
+        );
     for line in plugin.does {
         does = does.child(
             h_flex()
@@ -531,9 +537,9 @@ fn official_card(
         steps = steps.child(caption("What you can do next", cx));
     }
     let actions = steps.child(actions.child(learn));
-    // Once a board plugin is on, the board choice says it all; the long description
-    // is for deciding whether you want it.
-    let describe = !(boards && enabled);
+    // The long description is for deciding whether you want a plugin; once it is on,
+    // the board choice or the next steps say it all.
+    let describe = !enabled;
 
     card(cx)
         .id(("plugin-official-card", index))

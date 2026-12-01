@@ -14,6 +14,14 @@ package version.
 
 ## [Unreleased]
 
+- **Test fix:** the local model server tests wait up to 20 seconds for a child to start,
+  exit or release its port (still under the real 30-second startup deadline), so a
+  loaded machine checking fresh test programs no longer fails them.
+
+- **Every Made by Sovra card is short once it is on.** The Computer pool card, like the
+  board cards, now hides its long description after it is installed, leaving its summary
+  and what you can do next.
+
 - **A wrong board sign-in points at the username too.** New Raspberry Pi OS has no
   default `pi` user, so a refused sign-in now says to check the username before the @ in
   the address as well as the password.

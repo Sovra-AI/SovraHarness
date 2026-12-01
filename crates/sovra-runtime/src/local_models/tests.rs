@@ -2,6 +2,13 @@
 use super::*;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
+/// How long a test waits for a child to start, exit or let go of its port. Kept
+/// under the 30-second startup deadline in `ensure_ready`, so passing still proves
+/// an early exit is reported before that deadline. It is not tighter because
+/// macOS checks each freshly written script and test binary before running it,
+/// which under a loaded full run took several seconds on its own.
+const TEST_DEADLINE: Duration = Duration::from_secs(20);
+
 fn connection() -> ModelConnection {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let mut connection = ModelConnection::new("test", sovra_core::models::ProviderKind::Ollama);
@@ -80,7 +87,7 @@ async fn starts_once_reuses_restarts_and_cleans_up_only_owned_servers() {
     servers.ensure_ready(&connection).await.unwrap();
     assert_ne!(servers.children.lock().await[&address].id(), Some(pid));
     drop(servers);
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(TEST_DEADLINE, async {
         while tokio::net::TcpStream::connect(&address).await.is_ok() {
             sleep(Duration::from_millis(20)).await;
         }
@@ -94,7 +101,7 @@ async fn starts_once_reuses_restarts_and_cleans_up_only_owned_servers() {
 async fn early_exit_is_reported_without_waiting_for_the_chat_timeout() {
     let dir = tempfile::tempdir().unwrap();
     let servers = LocalModelServers::new(vec![program(dir.path(), "exit 1")]);
-    let result = tokio::time::timeout(Duration::from_secs(5), servers.ensure_ready(&connection()))
+    let result = tokio::time::timeout(TEST_DEADLINE, servers.ensure_ready(&connection()))
         .await
         .unwrap();
     assert!(result.unwrap_err().0.contains("exited"));
@@ -145,7 +152,7 @@ async fn slow_initialization_can_outlast_one_health_probe() {
         ),
     );
     let servers = LocalModelServers::new(vec![program]);
-    tokio::time::timeout(Duration::from_secs(8), servers.ensure_ready(&connection()))
+    tokio::time::timeout(TEST_DEADLINE, servers.ensure_ready(&connection()))
         .await
         .unwrap()
         .unwrap();
