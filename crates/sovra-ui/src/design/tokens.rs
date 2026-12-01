@@ -612,7 +612,8 @@ pub fn tokens(cx: &App) -> SovraTokens {
         } else {
             colour(0xdc_fc_e7)
         },
-        code_background: if dark { layer(0.05) } else { colour(p.hover) },
+        // Code and diffs sit on a surface barely lifted from the canvas, as editors do.
+        code_background: if dark { layer(0.035) } else { colour(p.hover) },
         scan_code_dark: colour(0x00_00_00),
         scan_code_light: colour(WHITE),
     }

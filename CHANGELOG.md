@@ -170,6 +170,15 @@ package version.
   also take **Not now, do this instead** with a sentence the helper continues from
   rather than retrying. Plan mode still refuses edits whatever the rules say.
 
+- **Code: `/` opens your commands and skills.** Typing `/` in the Code box lists the
+  project's command files and every skill on the Skills page; pick one and it fills the
+  box. A command runs with what follows it; a skill is handed to the helper as a mention.
+- **Code: modes you can see, and an Auto that means it.** The modes sit above the message
+  box in plain words (**Ask first**, **Edits allowed**, **Plan only**, **Auto**, and **No
+  asking** inside a sandbox), one click each; Shift+Tab cycles them. **Auto** no longer
+  asks for every command: only risky ones (deleting, admin rights, force pushes) and your
+  own ask rules stop it. Each project row in **Projects** has a Remove that moves it to
+  Archived. Code and diffs sit on a calmer background.
 - **Code: Markdown reads as a page.** A `.md` file opens as formatted text in its tab
   (headings, lists, bold, code), with **Source** one click away, the same way a drawing
   opens as a picture.

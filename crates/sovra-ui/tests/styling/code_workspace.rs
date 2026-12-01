@@ -1329,3 +1329,195 @@ fn the_start_page_is_one_button_at_every_size(cx: &mut TestAppContext) {
         );
     }
 }
+
+#[gpui_kit::test]
+fn modes_switch_from_the_composer_and_projects_leave_the_list(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        let s = session("m");
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: vec![s.clone()],
+                sandboxed: false,
+            },
+            cx,
+        );
+        assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+        deliver(&events, CodeEvent::Opened(s.clone()), cx);
+        let _ = take_files(&commands);
+        // Auto is one click in the composer.
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-composer", "code-mode-auto", cx);
+            assert!(
+                window.try_find("code-mode-bypass").is_none(),
+                "no sandbox, no Bypass"
+            );
+            window.click("code-mode-auto", cx);
+        })
+        .unwrap();
+        settle(cx);
+        assert_eq!(
+            take(&commands),
+            CodeCommand::SetMode {
+                session_id: "m".into(),
+                mode: PermissionMode::Auto,
+            }
+        );
+        deliver(
+            &events,
+            CodeEvent::ModeChanged {
+                session_id: "m".into(),
+                mode: PermissionMode::Auto,
+            },
+            cx,
+        );
+        // Shift+Tab cycles to the next available mode.
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-composer", "code-draft", cx);
+            window.click("code-draft", cx);
+            window.press("shift-tab", cx);
+        })
+        .unwrap();
+        settle(cx);
+        assert_eq!(
+            take(&commands),
+            CodeCommand::SetMode {
+                session_id: "m".into(),
+                mode: PermissionMode::Auto.next(false),
+            }
+        );
+        deliver(
+            &events,
+            CodeEvent::ModeChanged {
+                session_id: "m".into(),
+                mode: PermissionMode::Auto.next(false),
+            },
+            cx,
+        );
+        // A project leaves the list from the list itself.
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            if window.try_find("code-session-list").is_none() {
+                window.click("code-toggle-sessions", cx);
+                window.render_frame(cx);
+            }
+            reveal(window, "code-session-list", "code-session-remove-m", cx);
+            window.click("code-session-remove-m", cx);
+        })
+        .unwrap();
+        settle(cx);
+        assert_eq!(
+            take(&commands),
+            CodeCommand::Archive {
+                session_id: "m".into()
+            }
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_slash_in_the_box_offers_commands_and_skills(cx: &mut TestAppContext) {
+    use sovra_core::code::SlashCommand;
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        let s = session("s");
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: vec![s.clone()],
+                sandboxed: false,
+            },
+            cx,
+        );
+        assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+        deliver(&events, CodeEvent::Opened(s.clone()), cx);
+        let _ = take_files(&commands);
+        deliver(
+            &events,
+            CodeEvent::SlashCommandsLoaded {
+                session_id: "s".into(),
+                commands: vec![SlashCommand {
+                    name: "review".into(),
+                    description: "Review the last change".into(),
+                    agent: None,
+                    model: None,
+                    subagent: false,
+                    template: "Review $ARGUMENTS".into(),
+                    source: sovra_core::code::SlashCommandSource::Project,
+                }],
+            },
+            cx,
+        );
+        // A command file: /rev → /review, and Enter runs it with its arguments.
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-composer", "code-draft", cx);
+            window.click("code-draft", cx);
+            window.input("/rev", cx);
+            window.render_frame(cx);
+            reveal(window, "code-composer", "code-slash-review", cx);
+            window.click("code-slash-review", cx);
+            window.render_frame(cx);
+            window.click("code-draft", cx);
+            window.input("now", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        settle(cx);
+        let mut sent = std::iter::from_fn(|| commands.try_recv().ok()).filter_map(|c| match c {
+            Command::Code(CodeCommand::RunSlash {
+                name, arguments, ..
+            }) => Some((name, arguments)),
+            _ => None,
+        });
+        assert_eq!(sent.next(), Some(("review".to_owned(), "now".to_owned())));
+        // A Skills-page skill: the helper is told about it as a mention.
+        cx.update_window(window.into(), |_, window, cx| {
+            window.click("code-draft", cx);
+            window.input("/cod", cx);
+            window.render_frame(cx);
+            reveal(window, "code-composer", "code-slash-coding", cx);
+            window.click("code-slash-coding", cx);
+            window.render_frame(cx);
+            window.click("code-draft", cx);
+            window.input("a todo app", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        settle(cx);
+        let prompt = std::iter::from_fn(|| commands.try_recv().ok()).find_map(|c| match c {
+            Command::Code(CodeCommand::Send { prompt, .. }) => Some(prompt),
+            _ => None,
+        });
+        assert_eq!(prompt.as_deref(), Some("@coding a todo app"));
+    }
+}
