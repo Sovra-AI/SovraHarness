@@ -14,6 +14,10 @@ package version.
 
 ## [Unreleased]
 
+- **Test fix:** the local model server tests wait up to 20 seconds for a child to start,
+  exit or release its port (still under the real 30-second startup deadline), so a
+  loaded machine checking fresh test programs no longer fails them.
+
 - **Every Made by Sovra card is short once it is on.** The Computer pool card, like the
   board cards, now hides its long description after it is installed, leaving its summary
   and what you can do next.
