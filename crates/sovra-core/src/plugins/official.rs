@@ -27,7 +27,8 @@ pub struct OfficialPlugin {
     /// starting point, offered as **Try it in chat**.
     pub actions: &'static [OfficialAction],
     /// Boards it supports, as `code::DEVICE_MODELS` ids. Each becomes a one-click
-    /// **Code for my …** button that opens the Code workspace with a project for it.
+    /// **Set up my …** button: the official first steps, this computer's SSH key, then
+    /// **Start developing** opens the Code workspace with a project for it.
     pub boards: &'static [&'static str],
 }
 
@@ -91,7 +92,7 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
             "Tests pins, parts and projects, and checks temperature, power and space",
         ],
         needs: "A Raspberry Pi on your network, or a Pico plugged in by USB. Sovra asks before it installs or runs anything on this computer or the board.",
-        good_to_know: "Code for my Raspberry Pi opens the Code workspace with a new project for the board; Deploy copies it there and starts it.",
+        good_to_know: "Set up my Raspberry Pi follows the official guide, adds this computer's SSH key with your Pi password once, then Start developing opens the Code workspace; Deploy copies your project to the Pi and starts it.",
         actions: &[
             OfficialAction {
                 label: "Set up my Pi",
@@ -127,7 +128,7 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
             "Checks temperature, memory, space and failing services",
         ],
         needs: "A BeagleBone Black or another BeagleBoard plugged in by USB or on your network. Sovra asks before it runs anything on the board.",
-        good_to_know: "Code for my BeagleBone opens the Code workspace with a new project for the board; Deploy copies it there and starts it.",
+        good_to_know: "Set up my BeagleBone follows the official guide (debian@beaglebone.local, password temppwd), adds this computer's SSH key once, then Start developing opens the Code workspace; Deploy copies your project to the board and starts it.",
         actions: &[
             OfficialAction {
                 label: "Set up my BeagleBone",

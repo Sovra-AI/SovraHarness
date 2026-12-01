@@ -1161,11 +1161,12 @@ impl Shell {
         cx.notify();
     }
 
-    /// Opens Code with a fresh project for a board (a `code::DEVICE_MODELS` id), the
-    /// single click behind every "Code for this board" button.
-    pub fn code_for_board(&mut self, model: &str, cx: &mut Context<Self>) {
+    /// Opens Code with a fresh project for a board (a `code::DEVICE_MODELS` id) at
+    /// `address` (`user@address` for a board reached over SSH), the click behind
+    /// **Start developing**.
+    pub fn code_for_board(&mut self, model: &str, address: Option<String>, cx: &mut Context<Self>) {
         self.code_view
-            .update(cx, |view, cx| view.start_board_project(model, cx));
+            .update(cx, |view, cx| view.start_board_project(model, address, cx));
         self.select_tab(NavTab::Code, cx);
     }
 

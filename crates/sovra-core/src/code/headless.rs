@@ -336,7 +336,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::FilesFound { session_id, .. }
         | CodeEvent::FileFailed { session_id, .. }
         | CodeEvent::Notice { session_id, .. } => Some(session_id),
-        CodeEvent::Loaded { .. } | CodeEvent::Error(_) => None,
+        CodeEvent::Loaded { .. } | CodeEvent::BoardAccess { .. } | CodeEvent::Error(_) => None,
     }
 }
 
