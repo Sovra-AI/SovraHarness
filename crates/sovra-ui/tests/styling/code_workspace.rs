@@ -195,9 +195,9 @@ fn code_folder_picker_rename_and_sessions_work_at_every_size(cx: &mut TestAppCon
                 // Everything a beginner never needs sits behind More.
                 assert!(window.try_find("code-rename").is_none());
                 open_more(window, cx);
-                reveal(window, "code-workspace-scroll", "code-rename", cx);
+                reveal(window, "code-strip-scroll", "code-rename", cx);
                 window.click("code-rename", cx);
-                reveal(window, "code-workspace-scroll", "code-session-name", cx);
+                reveal(window, "code-strip-scroll", "code-session-name", cx);
                 window.click("code-session-name", cx);
                 window.press(
                     if cfg!(target_os = "macos") {
@@ -240,7 +240,7 @@ fn code_folder_picker_rename_and_sessions_work_at_every_size(cx: &mut TestAppCon
             );
             cx.update_window(window.into(), |_, window, cx| {
                 open_more(window, cx);
-                reveal(window, "code-workspace-scroll", "code-archive", cx);
+                reveal(window, "code-strip-scroll", "code-archive", cx);
                 window.click("code-archive", cx);
             })
             .unwrap();
@@ -277,9 +277,9 @@ fn code_folder_picker_rename_and_sessions_work_at_every_size(cx: &mut TestAppCon
                 window.render_frame(cx);
                 assert!(window.try_find("code-session-list").is_none());
                 open_more(window, cx);
-                reveal(window, "code-workspace-scroll", "code-model", cx);
-                reveal(window, "code-workspace-scroll", "code-mode", cx);
-                reveal(window, "code-workspace-scroll", "code-copy-draft", cx);
+                reveal(window, "code-strip-scroll", "code-model", cx);
+                reveal(window, "code-strip-scroll", "code-mode", cx);
+                reveal(window, "code-strip-scroll", "code-copy-draft", cx);
             })
             .unwrap();
         }
@@ -360,7 +360,7 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
             Some("Saving draft")
         );
         open_more(window, cx);
-        reveal(window, "code-workspace-scroll", "code-copy-draft", cx);
+        reveal(window, "code-strip-scroll", "code-copy-draft", cx);
         window.click("code-copy-draft", cx);
         assert_eq!(
             cx.read_from_clipboard().unwrap().text().unwrap(),
@@ -396,7 +396,7 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
     deliver(&events, CodeEvent::Opened(b), cx);
     cx.update_window(window.into(), |_, window, cx| {
         open_more(window, cx);
-        reveal(window, "code-workspace-scroll", "code-copy-draft", cx);
+        reveal(window, "code-strip-scroll", "code-copy-draft", cx);
         window.click("code-copy-draft", cx);
         assert_eq!(
             cx.read_from_clipboard().unwrap().text().unwrap(),
@@ -417,7 +417,7 @@ fn late_draft_acknowledgements_preserve_newer_text_and_session_switching(cx: &mu
     deliver(&events, CodeEvent::Opened(a), cx);
     cx.update_window(window.into(), |_, window, cx| {
         open_more(window, cx);
-        reveal(window, "code-workspace-scroll", "code-copy-draft", cx);
+        reveal(window, "code-strip-scroll", "code-copy-draft", cx);
         window.click("code-copy-draft", cx);
         assert_eq!(
             cx.read_from_clipboard().unwrap().text().unwrap(),
@@ -760,7 +760,7 @@ fn deploy_and_the_board_show_only_for_a_board_project_at_every_size(cx: &mut Tes
                 window.click("code-target", cx);
                 window.render_frame(cx);
                 assert!(window.try_find("code-connect-panel").is_some());
-                reveal(window, "code-workspace-scroll", "code-device-address", cx);
+                reveal(window, "code-strip-scroll", "code-device-address", cx);
                 window.click("code-deploy", cx);
             })
             .unwrap();
@@ -1959,4 +1959,86 @@ fn the_status_bar_names_the_model_that_is_coding(cx: &mut TestAppContext) {
         );
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn more_opens_in_view_however_long_the_conversation_is(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (1280., 800., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        let s = session("long");
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: vec![s.clone()],
+                sandboxed: false,
+            },
+            cx,
+        );
+        assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+        deliver(&events, CodeEvent::Opened(s.clone()), cx);
+        let _ = take_files(&commands);
+        // A long turn: many finished steps keep the conversation scrolled to its end.
+        deliver(
+            &events,
+            CodeEvent::TurnStarted {
+                session_id: "long".into(),
+                prompt: "Build it all".into(),
+            },
+            cx,
+        );
+        for n in 0..40 {
+            deliver(
+                &events,
+                CodeEvent::Call {
+                    session_id: "long".into(),
+                    call: CodeCall {
+                        call_id: format!("r-{n}"),
+                        kind: CallKind::Look,
+                        summary: format!("Read src/file{n}.ts"),
+                        state: CallState::Done,
+                        note: None,
+                        output: "1 | export {}\n".into(),
+                        change: None,
+                    },
+                },
+                cx,
+            );
+        }
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("code-more", cx);
+            window.render_frame(cx);
+            // The panel is on screen at once, above the conversation, without scrolling.
+            let strip = window.find("code-strip-scroll");
+            assert!(strip.visible());
+            let scroll = window.find("code-workspace-scroll").bounds();
+            assert!(strip.bounds().bottom() <= scroll.top() + px(1.));
+            assert!(window.find("code-more-panel").visible());
+            // A short window scrolls inside the panel, never the conversation.
+            reveal(window, "code-strip-scroll", "code-model", cx);
+            let strip = window.find("code-strip-scroll").bounds();
+            let model = window.find("code-model").bounds();
+            assert!(model.top() >= strip.top() - px(1.));
+            assert!(model.bottom() <= strip.bottom() + px(1.));
+            // The conversation and the box still have their room.
+            assert!(window.find("code-draft").visible());
+            window.click("code-more", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("code-strip-scroll").is_none());
+        })
+        .unwrap();
+    }
 }

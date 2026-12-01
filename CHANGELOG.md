@@ -232,6 +232,10 @@ package version.
   with a long session on Gemini), the conversation now says "The helper finished without
   answering or doing anything. Send the request again, or pick another model under
   More." instead of leaving your message unanswered.
+- **Code: More opens where you can see it.** The More panel (permissions, model,
+  language, instructions, name, git) and the board panel now sit above the conversation
+  in their own scroll instead of inside it, where a long turn pushed them out of view and
+  More looked like it did nothing.
 - **Code: a helper that stops mid-plan says so.** When a turn ends with plan items still
   open and no explanation, the conversation says how many are left and that sending
   "continue" (or a /goal) carries on, instead of a plan that just sits there.

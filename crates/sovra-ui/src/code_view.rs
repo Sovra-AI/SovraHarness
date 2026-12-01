@@ -1480,22 +1480,48 @@ impl CodeView {
             self.follow = (entries, tail);
             self.scroll.scroll_to_bottom();
         }
-        let mut column = v_flex()
+        // More and the board panel sit above the conversation in their own bounded
+        // scroll: inside the conversation's scroll they were pushed off the top as soon
+        // as a long turn kept the newest output in view, so More looked like it did
+        // nothing.
+        let strip = match self.panels.strip {
+            Strip::Connect => Some(self.connect_panel(cx)),
+            Strip::More => Some(self.more_strip(&session, snapshot, cx)),
+            Strip::None => None,
+        };
+        let strip = strip.map(|panel| {
+            div()
+                .id("code-strip-scroll")
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .flex_shrink_0()
+                .max_h(gpui_kit::relative(0.5))
+                .overflow_y_scroll()
+                .px(t.space.large)
+                .pt(t.space.large)
+                .child(
+                    h_flex().w_full().min_w_0().justify_center().child(
+                        div()
+                            .w_full()
+                            .max_w(t.chat.column_width)
+                            .min_w_0()
+                            .child(panel),
+                    ),
+                )
+        });
+        let column = v_flex()
             .w_full()
             .max_w(t.chat.column_width)
             .min_w_0()
             .gap(t.space.large)
-            .p(t.space.large);
-        match self.panels.strip {
-            Strip::Connect => column = column.child(self.connect_panel(cx)),
-            Strip::More => column = column.child(self.more_strip(&session, snapshot, cx)),
-            Strip::None => {}
-        }
-        column = column.child(self.transcript(&session.id, session.mode, transcript.as_ref(), cx));
+            .p(t.space.large)
+            .child(self.transcript(&session.id, session.mode, transcript.as_ref(), cx));
         v_flex()
             .size_full()
             .min_w_0()
             .min_h_0()
+            .children(strip)
             .child(
                 div()
                     .id("code-workspace-scroll")
