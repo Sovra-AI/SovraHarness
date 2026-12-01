@@ -70,6 +70,11 @@ impl CodeView {
             return column.into_any_element();
         }
         for (index, entry) in entries.iter().enumerate() {
+            // Empty prompts retain turn boundaries for undo without exposing the
+            // automatic goal continuation instructions in the conversation.
+            if matches!(entry, CodeEntry::Prompt(text) if text.is_empty()) {
+                continue;
+            }
             column = column.child(match entry {
                 CodeEntry::Prompt(text) => h_flex()
                     .w_full()
