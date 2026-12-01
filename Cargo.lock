@@ -15647,6 +15647,7 @@ dependencies = [
  "image",
  "serde_json",
  "sovra-core",
+ "sovra-files",
  "sovra-runtime",
  "syntect",
  "time",

@@ -310,7 +310,13 @@ pub(super) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
             panel = panel.child(div().sovra_text(TextRole::Body, cx).child("Some folders have not finished scanning. This inventory may be incomplete; refresh those folders and reload the list."));
         }
         if page.files.is_empty() {
-            panel = panel.child(div().sovra_text(TextRole::Body, cx).child("No observed files match. Try All files, clear the filename filter, or check the folder’s scan notices."));
+            panel = panel.child(
+                div()
+                    .id("index-inventory-empty")
+                    .test_support()
+                    .sovra_text(TextRole::Body, cx)
+                    .child("No observed files match. Try All files, clear the filename filter, or check the folder’s scan notices."),
+            );
         }
         for (index, entry) in page.files.iter().enumerate() {
             let selected = entry.clone();
@@ -325,6 +331,7 @@ pub(super) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                 .child(
                     div()
                         .id(("index-inventory-path", index))
+                        .test_support()
                         .w_full()
                         .min_w_0()
                         .text_ellipsis()

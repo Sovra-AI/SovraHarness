@@ -25,6 +25,8 @@ serde_json = { workspace = true }
 [dev-dependencies]
 async-channel = { workspace = true }
 gpui-kit = { workspace = true, features = ["test-support"] }
+# Headless Knowledge Files test: scan a real folder, then render the catalogue.
+sovra-files = { workspace = true }
 
 [lints]
 workspace = true

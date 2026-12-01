@@ -1,5 +1,6 @@
 use super::*;
-use sovra_core::file_index::{NoticeKind, NoticeQuery};
+use rusqlite::{Connection, params};
+use sovra_core::file_index::{CatalogQuery, FileIndex, NoticeKind, NoticeQuery};
 
 fn query(root_id: &str) -> NoticeQuery {
     NoticeQuery {
@@ -164,6 +165,103 @@ fn complete_scan_report_survives_reopen_and_pages_past_fifty_examples() {
     );
     store.remove(&root.id).unwrap();
     assert!(store.report(&query(&root.id)).is_err());
+}
+
+/// macOS gives a volume a new device id when it is mounted again. The folder is
+/// the same one when the inode and birth time match. A real replacement (the
+/// directory is removed and another is created at that path) still refuses.
+#[test]
+fn a_remounted_folder_still_lists_and_opens_its_files() {
+    let fixture = Fixture::new();
+    fixture.write("notes/hello.txt", "hello from disk\n");
+    fixture.write("keep.txt", "leave me\n");
+    std::fs::create_dir(fixture.source().join("vacant")).expect("empty folder");
+    let outside = fixture.0.join("secret.txt");
+    std::fs::write(&outside, "secret\n").expect("outside");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, fixture.source().join("notes/leap")).expect("link");
+
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).expect("add");
+    let scanned = store
+        .scan(&root.id, &Observer::default())
+        .expect("first scan");
+    assert_eq!(scanned.status, IndexStatus::Ready, "{:?}", scanned.issues);
+    let page = store.catalogue(&CatalogQuery::default()).expect("list");
+    let mut names: Vec<&str> = page.files.iter().map(|file| file.path.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["keep.txt", "notes/hello.txt"]);
+    let hello = page
+        .files
+        .iter()
+        .find(|file| file.path == "notes/hello.txt")
+        .expect("hello");
+    let opened = store
+        .read(hello.first_passage.as_ref().expect("passage"))
+        .expect("open");
+    assert_eq!(opened.text, "Source: notes/hello.txt\n\nhello from disk\n");
+    assert_eq!(
+        std::fs::read_to_string(fixture.source().join("keep.txt")).expect("keep"),
+        "leave me\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&outside).expect("secret"),
+        "secret\n"
+    );
+
+    let database = fixture.0.join("index").join("files.sqlite3");
+    let connection = Connection::open(&database).expect("index");
+    let stored: String = connection
+        .query_row(
+            "SELECT identity FROM index_roots WHERE id=?1",
+            [&root.id],
+            |row| row.get(0),
+        )
+        .expect("identity");
+    let rest = stored.split_once(':').expect("dev:rest").1;
+    connection
+        .execute(
+            "UPDATE index_roots SET identity=?1 WHERE id=?2",
+            params![format!("999:{rest}"), root.id],
+        )
+        .expect("remount");
+    drop(connection);
+
+    fixture.write("notes/extra.txt", "new file\n");
+    let again = store.scan(&root.id, &Observer::default()).expect("rescan");
+    assert_eq!(
+        again.status,
+        IndexStatus::Ready,
+        "a new device id refused the same folder: {:?}",
+        again.issues
+    );
+    let page = store
+        .catalogue(&CatalogQuery::default())
+        .expect("list again");
+    let mut names: Vec<&str> = page.files.iter().map(|file| file.path.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["keep.txt", "notes/extra.txt", "notes/hello.txt"]);
+    let extra = page
+        .files
+        .iter()
+        .find(|file| file.path == "notes/extra.txt")
+        .expect("extra");
+    let opened = store
+        .read(extra.first_passage.as_ref().expect("passage"))
+        .expect("open extra");
+    assert_eq!(opened.text, "Source: notes/extra.txt\n\nnew file\n");
+    assert_eq!(
+        std::fs::read_to_string(fixture.source().join("keep.txt")).expect("keep"),
+        "leave me\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.source().join("notes/hello.txt")).expect("hello"),
+        "hello from disk\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&outside).expect("secret"),
+        "secret\n"
+    );
 }
 
 #[test]

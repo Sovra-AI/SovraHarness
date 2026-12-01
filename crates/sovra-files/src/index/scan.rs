@@ -95,11 +95,29 @@ fn run_observed(
             |r| r.get(0),
         )
         .map_err(|error| db_error(&error))?;
-    if identity(&dir.dir_metadata().map_err(|e| io_error(&e))?) != expected {
-        return Err(IndexError(
-            "This folder was replaced or moved. Remove its old index and choose the folder again."
-                .into(),
-        ));
+    // macOS assigns a new device id when the same volume is mounted again. The
+    // inode and birth time still name this folder, so only that pair is the
+    // replacement check. A different inode or birth time stays refused. File
+    // identity keeps the device id so rename tracking is unchanged.
+    let metadata = dir.dir_metadata().map_err(|e| io_error(&e))?;
+    let current = identity(&metadata);
+    if current != expected {
+        let same_folder = expected.split_once(':').is_some_and(|(_, rest)| {
+            current
+                .split_once(':')
+                .is_some_and(|(_, now)| !rest.is_empty() && rest == now)
+        });
+        if !same_folder {
+            return Err(IndexError(
+                "This folder was replaced or moved. Remove its old index and choose the folder again."
+                    .into(),
+            ));
+        }
+        db.execute(
+            "UPDATE index_roots SET identity=?1 WHERE id=?2",
+            params![&current, &root.id],
+        )
+        .map_err(|error| db_error(&error))?;
     }
     db.execute(
         "UPDATE index_roots SET generation=generation+1 WHERE id=?1",
