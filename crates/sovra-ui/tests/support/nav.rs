@@ -15,7 +15,7 @@ const SCROLLERS: [&str; 3] = [
 ];
 
 /// Scrolls whichever sidebar list holds `id` until it can be clicked.
-fn reveal_in_sidebar(window: &mut Window, id: impl Into<ElementId>, cx: &mut App) {
+pub(crate) fn reveal_in_sidebar(window: &mut Window, id: impl Into<ElementId>, cx: &mut App) {
     let id = id.into();
     for _ in 0..60 {
         window.render_frame(cx);

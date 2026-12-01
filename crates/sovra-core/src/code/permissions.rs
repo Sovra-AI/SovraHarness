@@ -484,9 +484,9 @@ fn command_baseline(command: &str, context: CheckContext) -> Decision {
         PermissionMode::Manual | PermissionMode::AcceptEdits | PermissionMode::Plan => {
             Decision::Ask(AskReason::Mode)
         }
-        PermissionMode::Auto | PermissionMode::Bypass if !context.sandboxed => {
-            Decision::Ask(AskReason::Unsandboxed)
-        }
+        // Auto is the "don't ask me for every command" mode: a sandbox is not required,
+        // only the serious risks stop it. Bypass (nothing asks) still needs the sandbox.
+        PermissionMode::Bypass if !context.sandboxed => Decision::Ask(AskReason::Unsandboxed),
         PermissionMode::Auto if prompt.risks.iter().copied().any(Risk::is_serious) => {
             Decision::Ask(AskReason::Risky)
         }
@@ -805,7 +805,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_runs_sandboxed_commands_but_asks_when_unsandboxed_or_risky() {
+    fn auto_runs_commands_with_or_without_a_sandbox_but_asks_when_risky() {
         let none = PermissionSet::default();
         assert_eq!(
             decide(
@@ -821,7 +821,16 @@ mod tests {
                 &command("npm install"),
                 unsandboxed(PermissionMode::Auto)
             ),
-            Decision::Ask(AskReason::Unsandboxed)
+            Decision::Allow,
+            "Auto is the mode for not approving every command"
+        );
+        assert_eq!(
+            decide(
+                &none,
+                &command("rm -rf build"),
+                unsandboxed(PermissionMode::Auto)
+            ),
+            Decision::Ask(AskReason::Risky)
         );
         assert_eq!(
             decide(

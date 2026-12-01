@@ -2,6 +2,7 @@
 
 mod agent_defs;
 mod approvals;
+mod board_key;
 mod formatter;
 mod git;
 mod headless;
@@ -52,6 +53,8 @@ pub struct CodeConfig {
     pub skill_files: Option<Arc<dyn sovra_core::code::skills::SkillFiles>>,
     /// The home folder, for `~/.claude/skills` and `~/.agents/skills`.
     pub home: Option<PathBuf>,
+    /// The app's own Skills page library: every skill installed there is offered too.
+    pub skill_library: Option<PathBuf>,
     /// Reads `OpenCode` agent files; without it built-in agents run unchanged.
     pub agent_files: Option<Arc<dyn sovra_core::code::agent_files::AgentFiles>>,
 }
@@ -66,6 +69,8 @@ pub(crate) struct CodeServices {
     pub(crate) web_search_enabled: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Connected services (MCP) the helper may use, each call gated by the rules.
     pub(crate) remote: Option<crate::mcp::RemoteTools>,
+    /// What Sovra remembers, for the helper's `search_knowledge`.
+    pub(crate) memory: Option<Arc<dyn sovra_core::MemoryStore>>,
 }
 
 pub(crate) struct CodeRuntime {
@@ -430,7 +435,14 @@ impl Actor {
                 })
                 .await;
             }
-            CodeCommand::Open { folder } => self.open(folder, None).await?,
+            CodeCommand::Open { folder } => {
+                let folder = self.expand_home(folder);
+                // A new project is a folder that doesn't exist yet: make it, don't refuse.
+                tokio::fs::create_dir_all(&folder)
+                    .await
+                    .map_err(|error| format!("Couldn't create the folder {folder}: {error}"))?;
+                self.open(folder, None).await?;
+            }
             CodeCommand::NewBoardProject { model, address } => {
                 self.new_board_project(&model, address).await?;
             }
@@ -599,6 +611,10 @@ impl Actor {
                 }
                 self.emit(CodeEvent::ApprovalsCleared { session_id }).await;
             }
+            CodeCommand::CheckBoardAccess { address } => self.board_access(address, None).await,
+            CodeCommand::AddBoardKey { address, password } => {
+                self.board_access(address, Some(password)).await;
+            }
             CodeCommand::Compact { session_id } => {
                 let live = self
                     .live
@@ -655,6 +671,26 @@ impl Actor {
             CodeCommand::CloseFile { session_id, path } => {
                 self.index(&session_id)?;
                 self.emit(CodeEvent::FileClosed { session_id, path }).await;
+            }
+            CodeCommand::Run { session_id } => {
+                let root = self.book.sessions[self.index(&session_id)?].folder.clone();
+                let files = self
+                    .config
+                    .as_ref()
+                    .and_then(|config| config.files.clone())
+                    .ok_or("Project file access is unavailable. Restart Sovra.")?;
+                let listing = tokio::task::spawn_blocking(move || files.list(&root, ""))
+                    .await
+                    .map_err(|_| "The file operation stopped unexpectedly.".to_owned())?
+                    .map_err(|error| error.to_string())?;
+                let kind = sovra_core::code::run::run_kind(&listing.items)
+                    .ok_or("Nothing here to run yet. Ask the helper to start the project first.")?;
+                self.send_shown(
+                    session_id,
+                    kind.request.to_owned(),
+                    Some(kind.label.to_owned()),
+                )
+                .await?;
             }
         }
         Ok(())
@@ -946,6 +982,19 @@ impl Actor {
         Ok(())
     }
 
+    /// A typed path may start with `~`; the home folder comes from the composition root.
+    fn expand_home(&self, folder: String) -> String {
+        let home = self
+            .config
+            .as_ref()
+            .and_then(|config| config.home.as_deref());
+        match (folder.strip_prefix("~/"), home) {
+            (Some(rest), Some(home)) => home.join(rest).to_string_lossy().into_owned(),
+            (None, Some(home)) if folder == "~" => home.to_string_lossy().into_owned(),
+            _ => folder,
+        }
+    }
+
     /// The session's live state, created on first use.
     async fn live(&mut self, session: &CodeSessionSummary) -> Result<&mut Live, String> {
         if !self.live.contains_key(&session.id) {
@@ -1005,6 +1054,7 @@ impl Actor {
                     .remote
                     .as_ref()
                     .map(crate::mcp::RemoteTools::caller),
+                memory: self.services.memory.clone(),
                 spawner: self.spawner.clone(),
                 in_background: std::sync::Mutex::new(std::collections::HashSet::new()),
                 agent: None,
@@ -1073,6 +1123,7 @@ impl Actor {
             self.config.as_ref().and_then(|c| c.skill_files.clone()),
             self.config.as_ref().and_then(|c| c.home.clone()),
             self.config.as_ref().and_then(|c| c.global_config.clone()),
+            self.config.as_ref().and_then(|c| c.skill_library.clone()),
             instructions::project_root(&folder),
             folder,
             prompt.clone(),
@@ -1261,6 +1312,48 @@ impl Actor {
     }
 
     /// Renames a session from its first request, unless it was renamed meanwhile.
+    /// Checks a board's SSH sign-in, or adds this computer's key to it with its
+    /// password, off the actor; the answer arrives as [`CodeEvent::BoardAccess`].
+    async fn board_access(
+        &mut self,
+        address: String,
+        password: Option<sovra_core::models::ModelSecret>,
+    ) {
+        use sovra_core::code::board_access::BoardAccess;
+
+        let address = address.trim().to_owned();
+        let Some(home) = self.config.as_ref().and_then(|config| config.home.clone()) else {
+            self.emit(CodeEvent::BoardAccess {
+                address,
+                access: BoardAccess::Failed(
+                    "Sovra couldn't find your home folder for SSH keys.".into(),
+                ),
+            })
+            .await;
+            return;
+        };
+        let pending = if password.is_some() {
+            BoardAccess::Adding
+        } else {
+            BoardAccess::Checking
+        };
+        self.emit(CodeEvent::BoardAccess {
+            address: address.clone(),
+            access: pending,
+        })
+        .await;
+        let events = self.events.clone();
+        self.spawner.spawn(async move {
+            let access = match password {
+                Some(password) => board_key::add_key(&home, &address, &password).await,
+                None => board_key::check(&home, &address).await,
+            };
+            let _ = events
+                .send(Event::Code(CodeEvent::BoardAccess { address, access }))
+                .await;
+        });
+    }
+
     async fn titled(&mut self, named: Titled) {
         let Ok(index) = self.index(&named.session_id) else {
             return;

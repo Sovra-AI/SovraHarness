@@ -35,6 +35,7 @@ use crate::{
 const INSTALLED_PAGE_SIZE: usize = 20;
 /// Room for each official plugin's action buttons in one ID range.
 const OFFICIAL_ACTION_SLOTS: usize = 8;
+mod board_setup;
 mod cleanup;
 
 pub(crate) struct PluginBrowser {
@@ -54,6 +55,15 @@ pub(crate) struct PluginBrowser {
     /// The page column's width, so the two ways of adding sit side by side only
     /// when both fit.
     width_class: design::WidthClass,
+    /// The board whose setup panel is open (a `code::DEVICE_MODELS` id).
+    board: Option<&'static str>,
+    board_address: Entity<InputState>,
+    /// Used once to add this computer's SSH key, then cleared; never stored.
+    board_password: Entity<InputState>,
+    board_notice: Option<String>,
+    /// The address whose key was last sent with a password, so a failure there
+    /// offers the password again while a board that never answered doesn't.
+    key_tried: Option<String>,
     _search: Subscription,
 }
 
@@ -83,6 +93,16 @@ impl PluginBrowser {
             confirm_code: None,
             installing: None,
             width_class: design::WidthClass::Compact,
+            board: None,
+            board_address: cx
+                .new(|cx| InputState::new(window, cx).placeholder("pi@raspberrypi.local")),
+            board_password: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("The board's password")
+                    .masked(true)
+            }),
+            board_notice: None,
+            key_tried: None,
             _search: subscription,
         }
     }
@@ -314,7 +334,7 @@ fn official_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement 
             cx,
         ));
     for (index, plugin) in OFFICIAL_PLUGINS.iter().enumerate() {
-        section = section.child(official_card(index, plugin, &shell.plugins, cx));
+        section = section.child(official_card(index, plugin, shell, cx));
     }
     section
 }
@@ -322,10 +342,11 @@ fn official_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement 
 fn official_card(
     index: usize,
     plugin: &'static OfficialPlugin,
-    browser: &PluginBrowser,
+    shell: &Shell,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
+    let browser = &shell.plugins;
     let state = &browser.state;
     let busy = state.busy;
     let id = plugin.id();
@@ -379,41 +400,83 @@ fn official_card(
         .icon(IconName::ExternalLink)
         .accessibility_label(format!("Learn more about {title} on its web page"))
         .on_click(move |_, _, cx| cx.open_url(&web));
-    let mut actions = h_flex()
-        .w_full()
-        .min_w_0()
-        .flex_wrap()
-        .items_center()
-        .gap(t.space.small);
-    if enabled {
-        // A board plugin's first step is building for the board: one click opens Code
-        // with a project for it, where Deploy puts it on the board.
-        for (slot, board) in plugin.boards.iter().enumerate() {
-            let Some(model) = sovra_core::code::device_model(board) else {
-                continue;
-            };
-            let name = model.name.split(" (").next().unwrap_or(model.name);
-            actions = actions.child(
-                design::primary_button(
-                    format!("plugin-official-code-{index}-{slot}"),
-                    format!("Code for my {name}"),
-                    cx,
-                )
-                .icon(IconName::Code)
-                .accessibility_label(format!(
-                    "Code for my {name}: open the Code workspace with a new project"
-                ))
-                .disabled(busy)
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.code_for_board(board, cx);
-                })),
-            );
+    let row = || {
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .items_center()
+            .gap(t.space.small)
+    };
+    let caption = |text: &'static str, cx: &Context<Shell>| {
+        div()
+            .sovra_text(TextRole::Caption, cx)
+            .text_color(t.text_secondary)
+            .child(text)
+    };
+    let boards = !plugin.boards.is_empty();
+    let mut actions = row();
+    let mut choices = row();
+    let mut setup = None;
+    // A board plugin starts by choosing the board. That one click installs or turns
+    // the plugin on when needed and opens the board's setup, so there is no separate
+    // Install step to understand first.
+    let open_board = plugin
+        .boards
+        .iter()
+        .find(|board| browser.board == Some(**board));
+    for (slot, board) in plugin.boards.iter().enumerate() {
+        let Some(model) = sovra_core::code::device_model(board) else {
+            continue;
+        };
+        let name = model.name.split(" (").next().unwrap_or(model.name);
+        let open = browser.board == Some(model.id);
+        if open && enabled {
+            setup = Some(board_setup::panel(model, shell, cx));
         }
-        // Each button starts one of its skills in chat with a ready request, so the
-        // person always has an obvious next step once it is set up.
+        let label = if open && installing {
+            "Getting it ready…".to_owned()
+        } else {
+            name.to_owned()
+        };
+        let button = design::button(format!("plugin-official-code-{index}-{slot}"), label, cx);
+        let button = if open || (open_board.is_none() && slot == 0) {
+            button.primary()
+        } else {
+            button
+        };
+        let plugin_id = id.clone();
+        choices = choices.child(
+            button
+                .icon(if open && installing {
+                    IconName::LoaderCircle
+                } else {
+                    IconName::Cpu
+                })
+                .accessibility_label(format!("{name}: connect it, then start developing for it"))
+                .disabled(busy)
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    if !enabled {
+                        shell.plugin_command(
+                            PluginCommand::InstallOfficial {
+                                id: plugin_id.clone(),
+                            },
+                            cx,
+                        );
+                    }
+                    shell.toggle_board_setup(model, window, cx);
+                })),
+        );
+    }
+    if enabled {
+        // Each button starts one of its skills in chat with a ready request. A board
+        // plugin's own "set up" requests are left out: choosing the board does that.
         for (step, action) in plugin.actions.iter().enumerate() {
+            if boards && action.skill.starts_with("set-up-") {
+                continue;
+            }
             let command = plugin.command(action);
-            let button = if step == 0 && plugin.boards.is_empty() {
+            let button = if step == 0 && !boards {
                 design::primary_button(("plugin-official-try", index), action.label, cx)
                     .icon(IconName::MessageCircle)
             } else {
@@ -435,7 +498,7 @@ fn official_card(
                     })),
             );
         }
-    } else {
+    } else if !boards {
         let (label, icon) = match (installing, installed.is_some()) {
             (true, _) => ("Installing…", IconName::LoaderCircle),
             (false, true) => ("Turn on", IconName::Play),
@@ -457,18 +520,24 @@ fn official_card(
                 })),
         );
     }
-    let actions = v_flex()
+    let mut steps = v_flex()
         .w_full()
         .min_w_0()
         .gap(t.space.compact)
-        .pt(t.space.compact)
-        .children(enabled.then(|| {
-            div()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child("What you can do next")
-        }))
-        .child(actions.child(learn));
+        .pt(t.space.compact);
+    if boards {
+        steps = steps
+            .child(caption("Which board do you have?", cx))
+            .child(choices)
+            .children(setup)
+            .children(enabled.then(|| caption("Ask Sovra about your board", cx)));
+    } else if enabled {
+        steps = steps.child(caption("What you can do next", cx));
+    }
+    let actions = steps.child(actions.child(learn));
+    // Once a board plugin is on, the board choice says it all; the long description
+    // is for deciding whether you want it.
+    let describe = !(boards && enabled);
 
     card(cx)
         .id(("plugin-official-card", index))
@@ -511,26 +580,21 @@ fn official_card(
                 .sovra_text(TextRole::Body, cx)
                 .child(plugin.summary),
         )
-        .child(does)
-        .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .max_w(t.layout.reading_width)
-                .whitespace_normal()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child(plugin.needs),
-        )
-        .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .max_w(t.layout.reading_width)
-                .whitespace_normal()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child(plugin.good_to_know),
+        .children(describe.then_some(does))
+        .children(
+            [plugin.needs, plugin.good_to_know]
+                .into_iter()
+                .filter(|_| describe)
+                .map(|note| {
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .max_w(t.layout.reading_width)
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(note)
+                }),
         )
         .child(actions)
 }

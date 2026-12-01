@@ -28,14 +28,44 @@ Developer words (diff, commit, subagent) are used on the Code tab only.
    beside the conversation; on a narrow one **Chat** brings the conversation back.
 3. **Draw and code.** Ask for a wiring drawing or a schematic and for the code that goes
    with it. The helper saves the drawing as an SVG file; click it in **Files** to see the
-   picture (**Source** shows the text behind it). A Raspberry Pi or Pico project also has
+   picture (**Source** shows the text behind it); a Markdown file reads as a page the same way. A Raspberry Pi or Pico project also has
    **Board pins** at the top of Files: a map of the pins with a word on what each one does.
-4. **Deploy.** Press **Deploy** at the top right. Where the project runs shows next to its
+4. **Run or Deploy.** **Run** (or **Build & run**, **Make**, **Open**, depending on what
+   the folder holds) starts the project and tells you how to see it. Press **Deploy** at the top right. Where the project runs shows next to its
    name; click it to change the board or address.
 
 Everything else (permission mode, model, instructions, the project's name, git) sits
 behind **More** at the top right. **Projects** on the left lists your recent and archived
 projects.
+
+### Starting from a board
+
+On **Plugins**, each board plugin (Raspberry Pi, BeagleBone, Small boards) asks
+**Which board do you have?** with one button per board. Choosing a board installs or turns
+on the plugin if needed and opens that board's panel, so there is no separate Install
+step; the plugin's own "set up" chat shortcuts are left out because the panel does that,
+and the plugin's long description is shown only until it is on. Every board's panel shows
+the first steps from its official guide (ESP32:
+[MicroPython on the ESP32](https://docs.micropython.org/en/latest/esp32/tutorial/intro.html);
+Arduino: [Getting started](https://docs.arduino.cc/learn/starting-guide/getting-started-arduino/)).
+For a board reached over the network, the panel follows:
+[Raspberry Pi getting started](https://www.raspberrypi.com/documentation/computers/getting-started.html)
+(Imager with a username, password and SSH turned on; `pi@raspberrypi.local`) or
+[BeagleBone Black](https://docs.beagleboard.org/boards/beaglebone/black/)
+(`debian@beaglebone.local`, or `debian@192.168.7.2` over the USB cable; password
+`temppwd`). Opening the panel checks the usual address straight away (**Check again**
+repeats it after an edit) with `ssh -o BatchMode=yes`, exactly as Deploy will, recording a new board's host key on first contact (`accept-new`) and refusing a
+changed one. When the board refuses the key, the panel asks for its password once (**Sign in to my
+board**; the field appears only after the board answered, or after a sign-in failed) and
+adds this computer's public key to `~/.ssh/authorized_keys` on the board the way
+`ssh-copy-id` does: a private `~/.ssh`, mode 600, no duplicate line. Sovra uses the
+existing `~/.ssh/id_ed25519`, `id_ecdsa` or `id_rsa` key and runs
+`ssh-keygen -t ed25519` only when there is none. The password travels in the command
+as a secret, is never stored, logged or sent back in an event, and the field is cleared
+on use. **Start developing** is enabled once the key works; it opens the workspace with
+a new project for that board at that address. USB boards (Pico, ESP32, Arduino) skip
+the key step. The rules are in `sovra-core/src/code/board_access.rs`; the SSH work is in
+`sovra-runtime/src/code/board_key.rs`.
 
 ## Give the helper skills
 
@@ -84,6 +114,11 @@ Agent files are read again before every request. A file Sovra can't read is skip
 and noted in the log.
 
 ## Let the helper look things up
+
+The helper can also search what Sovra remembers about you and your work (the same
+memory the chat uses) with its `search_knowledge` tool. It only reads; nothing is
+written to memory from the Code tab.
+
 
 The helper can fetch a web page you name, such as a library's documentation or an
 issue, and read it as Markdown, plain text or the page source. Pages on your own

@@ -601,6 +601,7 @@ async fn serve(
         events.clone(),
         &handle,
     );
+    let memory = open_memory(memory_factory).await;
     let mut code = code::CodeRuntime::start(
         code,
         code::CodeServices {
@@ -611,15 +612,17 @@ async fn serve(
                 .as_ref()
                 .map(|models| models.web_search_enabled.clone()),
             remote: Some(mcp.remote_tools()),
+            memory: memory.clone(),
         },
         events.clone(),
         &handle,
     );
+    let mut file_explorer =
+        file_explorer::ExplorerRuntime::start(project_files, events.clone(), &handle);
     let mut runs = std::collections::BTreeMap::<String, ActiveRun>::new();
     let mut memory_taps = tokio::task::JoinSet::new();
     let mut routing_config = RoutingConfig::default();
     let mut specialists = default_sovra_srx_agents();
-    let memory = open_memory(memory_factory).await;
     auth.attach_store(memory.clone());
     {
         // Federated recall answers from this computer's own memory, by keyword, and
@@ -842,9 +845,7 @@ async fn serve(
                 }
             }
             Command::FileIndex(command) => file_index.send(command),
-            Command::FileExplorer(command) => {
-                file_explorer::browse(project_files.clone(), command, events.clone()).await;
-            }
+            Command::FileExplorer(command) => file_explorer.send(command),
             Command::Teams(sovra_core::teams::TeamCommand::Run {
                 session_id,
                 prompt,
@@ -1355,6 +1356,7 @@ async fn serve(
         run.task.abort();
     }
     code.stop().await;
+    file_explorer.stop().await;
     training.stop().await;
     artifact_library.stop().await;
     memory_taps.abort_all();

@@ -23,6 +23,9 @@ pub const MAX_LINE_CHARS: usize = 2_000;
 pub const MAX_TEXT_BYTES: u64 = 4 * 1024 * 1024;
 /// Most paths a list, glob or search returns.
 pub const MAX_RESULTS: usize = 200;
+/// How many remembered facts a knowledge search returns unless the helper asks.
+pub const DEFAULT_KNOWLEDGE_LIMIT: usize = 8;
+pub const MAX_KNOWLEDGE_LIMIT: usize = 25;
 /// Most items in the todo list.
 pub const MAX_TODOS: usize = 50;
 
@@ -85,6 +88,8 @@ pub enum CodeToolRequest {
     WebFetch(super::webfetch::WebFetchRequest),
     /// Loads one skill's instructions by id (`OpenCode`'s `skill`).
     Skill { id: String },
+    /// Searches what Sovra remembers (facts, notes, gathered knowledge) by text.
+    Knowledge { query: String, limit: usize },
     /// Asks the developer questions and waits for the answers (`OpenCode`'s
     /// `question`).
     Question {
@@ -124,6 +129,11 @@ impl CodeToolRequest {
             Self::WebFetch(fetch) => Some(ToolAction::Tool {
                 action: "webfetch".to_owned(),
                 resource: fetch.url.clone(),
+                read_only: true,
+            }),
+            Self::Knowledge { query, .. } => Some(ToolAction::Tool {
+                action: "knowledge".to_owned(),
+                resource: query.clone(),
                 read_only: true,
             }),
             Self::Skill { id } => Some(ToolAction::Tool {
@@ -186,6 +196,7 @@ impl CodeToolRequest {
             Self::Todo { items } => format!("Update todos ({})", items.len()),
             Self::WebFetch(fetch) => format!("Fetch {}", fetch.url),
             Self::Skill { id } => format!("Load the {id} skill"),
+            Self::Knowledge { query, .. } => format!("Search memory for {query}"),
             Self::Question { questions } => match questions.as_slice() {
                 [only] => format!("Ask: {}", only.header),
                 many => format!("Ask {} questions", many.len()),

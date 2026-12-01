@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Selectable as _,
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
     button::ButtonVariants as _,
     h_flex,
     input::{EditorState, Input, InputEvent, InputState, Textarea, TextareaState},
@@ -46,7 +46,8 @@ gpui_kit::actions!(
         ToggleSessions,
         ClosePanel,
         ToggleFiles,
-        FindFile
+        FindFile,
+        CycleMode
     ]
 );
 
@@ -88,6 +89,7 @@ pub(crate) fn init(cx: &mut App) {
             FindFile,
             Some("CodeWorkspace"),
         ),
+        KeyBinding::new("shift-tab", CycleMode, Some("CodeWorkspace")),
         KeyBinding::new("escape", ClosePanel, Some("CodeWorkspace")),
     ]);
 }
@@ -140,6 +142,13 @@ enum Drawing {
 enum TabBody {
     File,
     Changes,
+}
+
+/// The helper's changes in the Files pane: a one-line count, or the list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChangesList {
+    Folded,
+    Shown,
 }
 
 /// What the main pane shows when a session is open.
@@ -224,10 +233,16 @@ pub(crate) struct CodeView {
     /// Folders unfolded in the tree, by [`files::folder_key`].
     expanded_folders: BTreeSet<String>,
     find: Entity<InputState>,
+    /// A typed folder path, for when the folder picker cannot open or is not wanted.
+    folder_path: Entity<InputState>,
     /// The session's language for new code.
     language: Entity<Selector>,
     /// The editor for the file in front, keyed by session and path.
     editor: Option<((String, String), Entity<EditorState>)>,
+    /// The last finished edit the middle pane followed, so it follows each one once.
+    followed_call: Option<String>,
+    /// Whether the Files pane lists the helper's changes above the tree.
+    changes_list: ChangesList,
     drawing: Drawing,
     tab_body: TabBody,
     /// The pin picked in the Pins view: service id, pin map id, physical pin.
@@ -249,12 +264,21 @@ impl CodeView {
         let address = cx.new(|cx| InputState::new(window, cx).placeholder("Board address"));
         let git = cx.new(|cx| git::GitPanel::new(shell.clone(), window, cx));
         let find = cx.new(|cx| InputState::new(window, cx).placeholder("Find a file…"));
+        let folder_path = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("…or type a folder path and press Enter")
+        });
         let language = selector(Vec::new(), window, cx);
         let subscriptions = vec![
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&find, |view, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     view.find_files(cx);
+                }
+                cx.notify();
+            }),
+            cx.subscribe(&folder_path, |view, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    view.open_folder_path(cx);
                 }
                 cx.notify();
             }),
@@ -427,8 +451,11 @@ impl CodeView {
             front: Front::Chat,
             expanded_folders: BTreeSet::new(),
             find,
+            folder_path,
             language,
             editor: None,
+            followed_call: None,
+            changes_list: ChangesList::Folded,
             drawing: Drawing::Picture,
             tab_body: TabBody::File,
             pin_selection: None,
@@ -492,12 +519,18 @@ impl CodeView {
         }
     }
 
-    /// Starts a project for a board in one click (from the board picker elsewhere).
-    pub(crate) fn start_board_project(&mut self, model: &str, cx: &mut Context<Self>) {
+    /// Starts a project for a board in one click, at `address` when the board's
+    /// setup on Plugins checked it.
+    pub(crate) fn start_board_project(
+        &mut self,
+        model: &str,
+        address: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.send(
             CodeCommand::NewBoardProject {
                 model: model.to_owned(),
-                address: None,
+                address,
             },
             cx,
         );
@@ -556,6 +589,48 @@ impl CodeView {
                 // The editor is rebuilt with the fresh text on the next frame.
                 self.editor = None;
             }
+            // A finished edit shows in the middle as its diff while the helper works,
+            // and the folders on the way to it unfold.
+            CodeEvent::Call { session_id, call } => {
+                if call.state == sovra_core::code::CallState::Done
+                    && let Some(change) = &call.change
+                    && self.followed_call.as_deref() != Some(call.call_id.as_str())
+                {
+                    self.followed_call = Some(call.call_id.clone());
+                    let mut parent = change.path.rsplit_once('/').map(|(folder, _)| folder);
+                    while let Some(folder) = parent {
+                        self.expanded_folders
+                            .insert(files::folder_key(session_id, folder));
+                        let listed = state
+                            .files
+                            .get(session_id)
+                            .is_some_and(|files| files.folders.contains_key(folder));
+                        if !listed {
+                            self.request_folder(session_id, folder, cx);
+                        }
+                        parent = folder.rsplit_once('/').map(|(folder, _)| folder);
+                    }
+                    if self.width_class.fits_detail_pane() {
+                        self.tab_body = TabBody::Changes;
+                        self.dispatch(
+                            CodeCommand::OpenFile {
+                                session_id: session_id.clone(),
+                                path: change.path.clone(),
+                            },
+                            cx,
+                        );
+                    }
+                }
+            }
+            CodeEvent::FileClosed { session_id, .. } => {
+                if state
+                    .files
+                    .get(session_id)
+                    .is_none_or(|files| files.open.is_empty())
+                {
+                    self.front = Front::Chat;
+                }
+            }
             CodeEvent::Archived { .. } => {
                 if let Some(id) = &state.active {
                     self.send(
@@ -574,7 +649,6 @@ impl CodeView {
             | CodeEvent::Error(_) => self.refresh.selection = true,
             CodeEvent::InstructionsLoaded { .. }
             | CodeEvent::Folder { .. }
-            | CodeEvent::FileClosed { .. }
             | CodeEvent::FileSaved { .. }
             | CodeEvent::FilesFound { .. }
             | CodeEvent::FileFailed { .. }
@@ -586,11 +660,11 @@ impl CodeView {
             | CodeEvent::SlashCommandsLoaded { .. }
             | CodeEvent::Question { .. }
             | CodeEvent::Notice { .. }
+            | CodeEvent::BoardAccess { .. }
             | CodeEvent::DraftSaved { .. }
             | CodeEvent::DraftFailed { .. }
             | CodeEvent::TurnStarted { .. }
             | CodeEvent::Delta { .. }
-            | CodeEvent::Call { .. }
             | CodeEvent::Todos { .. }
             | CodeEvent::Undone { .. } => {}
             // The helper may have added or removed files: the tree lists itself again.
@@ -651,18 +725,94 @@ impl CodeView {
             cx.notify();
             return;
         }
-        self.dispatch(
-            CodeCommand::Send {
+        let command = match self.slash_target(session_id, &prompt, cx) {
+            Some(SlashTarget::Command { name, arguments }) => CodeCommand::RunSlash {
+                session_id: session_id.to_owned(),
+                name,
+                arguments,
+            },
+            Some(SlashTarget::Skill { name, rest }) => CodeCommand::Send {
+                session_id: session_id.to_owned(),
+                // The helper loads a skill it sees mentioned as @name.
+                prompt: format!("@{name} {rest}").trim_end().to_owned(),
+            },
+            None => CodeCommand::Send {
                 session_id: session_id.to_owned(),
                 prompt,
             },
-            cx,
-        );
+        };
+        self.dispatch(command, cx);
         if let Some(draft) = self.drafts.get(session_id) {
             draft
                 .input
                 .update(cx, |input, cx| input.set_value("", window, cx));
         }
+    }
+
+    /// What a request starting with `/` names: a command file of the project, or a
+    /// skill from the Skills page. Anything else is an ordinary request.
+    fn slash_target(&self, session_id: &str, prompt: &str, cx: &App) -> Option<SlashTarget> {
+        let rest = prompt.trim_start().strip_prefix('/')?;
+        let (name, arguments) = rest
+            .split_once(char::is_whitespace)
+            .map_or((rest, ""), |(name, arguments)| (name, arguments.trim()));
+        if name.is_empty() {
+            return None;
+        }
+        let shell = self.shell.upgrade()?;
+        let shell = shell.read(cx);
+        let is_command = shell
+            .state
+            .code
+            .slash_commands
+            .get(session_id)
+            .is_some_and(|commands| commands.iter().any(|command| command.name == name));
+        if is_command {
+            return Some(SlashTarget::Command {
+                name: name.to_owned(),
+                arguments: arguments.to_owned(),
+            });
+        }
+        shell.skills.find(name).map(|skill| SlashTarget::Skill {
+            name: skill.name.clone(),
+            rest: arguments.to_owned(),
+        })
+    }
+
+    /// The commands and skills a `/` prefix could mean, for the menu over the box.
+    fn slash_choices(&self, session_id: &str, typed: &str, cx: &App) -> Vec<(String, String)> {
+        let needle = typed
+            .trim_start()
+            .strip_prefix('/')
+            .unwrap_or("")
+            .to_lowercase();
+        let Some(shell) = self.shell.upgrade() else {
+            return Vec::new();
+        };
+        let shell = shell.read(cx);
+        let mut choices: Vec<(String, String)> = shell
+            .state
+            .code
+            .slash_commands
+            .get(session_id)
+            .map(|commands| {
+                commands
+                    .iter()
+                    .map(|command| (command.name.clone(), command.description.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        choices.extend(
+            shell
+                .skills
+                .skills()
+                .iter()
+                .map(|skill| (skill.name.clone(), skill.title.clone())),
+        );
+        choices.retain(|(name, _)| name.to_lowercase().starts_with(&needle));
+        choices.dedup_by(|a, b| a.0 == b.0);
+        choices.truncate(MAX_SLASH_CHOICES);
+        choices
     }
 
     fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -699,7 +849,8 @@ impl CodeView {
                     Ok(Ok(None)) => {}
                     _ => {
                         view.notice = Some(
-                            "The folder picker could not open. Try Open project again.".into(),
+                            "The folder picker could not open. Type the folder's full path instead."
+                                .into(),
                         );
                     }
                 }
@@ -707,6 +858,18 @@ impl CodeView {
             });
         }));
         cx.notify();
+    }
+
+    /// Opens the folder typed on the start page (the runtime expands a leading `~`); a
+    /// picker still open is left to close on its own and its later answer, if any,
+    /// opens another project.
+    fn open_folder_path(&mut self, cx: &mut Context<Self>) {
+        let folder = self.folder_path.read(cx).value().trim().to_owned();
+        if folder.is_empty() || self.pending.is_some() {
+            return;
+        }
+        self.picking = false;
+        self.send(CodeCommand::Open { folder }, cx);
     }
 
     fn rename(&mut self, cx: &mut Context<Self>) {
@@ -956,6 +1119,11 @@ impl CodeView {
                                     Page::Session => Page::Start,
                                     Page::Start => Page::Session,
                                 };
+                                // In a narrow pane the list is an overlay; the start
+                                // page must take its place to be seen.
+                                if !view.width_class.fits_detail_pane() {
+                                    view.panels.sessions = false;
+                                }
                                 cx.notify();
                             })),
                     )
@@ -1016,16 +1184,36 @@ impl CodeView {
     fn session_row(&self, row: &SessionRow, active: bool, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let id = row.id.clone();
-        div()
+        let remove_id = row.id.clone();
+        h_flex()
             .w_full()
             .min_w_0()
+            .items_start()
+            .gap(t.space.hair)
             .px(t.space.medium)
             .pb(t.space.compact)
+            .children((!row.archived).then(|| {
+                design::button(format!("code-session-remove-{}", row.id), "", cx)
+                    .ghost()
+                    .icon(IconName::Close)
+                    .accessibility_label(format!("Remove {} from the list", row.title))
+                    .tooltip("Remove from the list (it moves to Archived; the folder stays)")
+                    .disabled(self.pending.is_some())
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.send(
+                            CodeCommand::Archive {
+                                session_id: remove_id.clone(),
+                            },
+                            cx,
+                        );
+                    }))
+            }))
             .child(
                 design::button(format!("code-session-{id}"), "", cx)
                     .ghost()
                     .selected(active)
-                    .w_full()
+                    .flex_1()
+                    .min_w_0()
                     .h_auto()
                     .min_h(t.layout.control_height)
                     .py(t.space.compact)
@@ -1529,6 +1717,114 @@ impl CodeView {
                     })),
             );
         }
+        // Typing `/` lists the project's commands and the Skills page's skills; one
+        // click puts the name in the box.
+        let slash_menu = (text.trim_start().starts_with('/')
+            && !text.trim_start().contains(char::is_whitespace))
+        .then(|| {
+            let choices = self.slash_choices(&session.id, &text, cx);
+            let mut menu = v_flex()
+                .id("code-slash-menu")
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.hair)
+                .p(t.space.compact)
+                .rounded(t.radius.small)
+                .sovra_surface(Surface::Subtle, cx);
+            if choices.is_empty() {
+                menu = menu.child(
+                    div()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child("No command or skill starts like that."),
+                );
+            }
+            for (name, about) in choices {
+                let session_id = session.id.clone();
+                let chosen = name.clone();
+                menu = menu.child(
+                    design::button(format!("code-slash-{name}"), "", cx)
+                        .ghost()
+                        .w_full()
+                        .accessibility_label(format!("Use {name}"))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .gap(t.space.small)
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .sovra_text(TextRole::Body, cx)
+                                        .child(format!("/{name}")),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .sovra_text(TextRole::Caption, cx)
+                                        .text_color(t.text_secondary)
+                                        .child(about),
+                                ),
+                        )
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            if let Some(draft) = view.drafts.get(&session_id) {
+                                let draft = draft.input.clone();
+                                draft.update(cx, |input, cx| {
+                                    input.set_value(format!("/{chosen} "), window, cx);
+                                });
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+            menu
+        });
+        // The modes, in plain words, where the request is written; Shift+Tab cycles.
+        let mut modes = h_flex()
+            .id("code-modes")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .items_center()
+            .gap(t.space.compact);
+        for mode in PermissionMode::ALL
+            .into_iter()
+            .filter(|mode| mode.available(snapshot.sandboxed))
+        {
+            let session_id = session.id.clone();
+            modes = modes.child(
+                design::button(format!("code-mode-{}", mode_slug(mode)), mode.label(), cx)
+                    .ghost()
+                    .small()
+                    .selected(session.mode == mode)
+                    .tooltip(mode_description(mode))
+                    .disabled(self.pending.is_some())
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if view.active(cx).is_some_and(|s| s.mode != mode) {
+                            view.send(
+                                CodeCommand::SetMode {
+                                    session_id: session_id.clone(),
+                                    mode,
+                                },
+                                cx,
+                            );
+                        }
+                    })),
+            );
+        }
+        modes = modes.child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(t.text_secondary)
+                .child("Shift+Tab switches"),
+        );
         let id = session.id.clone();
         actions = if running {
             actions.child(
@@ -1570,6 +1866,8 @@ impl CodeView {
             .border_t_1()
             .border_color(cx.theme().border)
             .sovra_surface(Surface::Chrome, cx)
+            .children(slash_menu)
+            .child(modes)
             .child(
                 h_flex().w_full().min_w_0().justify_center().child(
                     v_flex()
@@ -1595,7 +1893,6 @@ impl CodeView {
     /// and permissions wait under More for whoever wants them.
     fn welcome(&mut self, _snapshot: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
-        let busy = self.pending.is_some() || self.picking;
         let body = v_flex()
             .w_full()
             .max_w(t.layout.reading_width)
@@ -1616,7 +1913,7 @@ impl CodeView {
                     .text_center()
                     .sovra_text(TextRole::Body, cx)
                     .text_color(t.text_secondary)
-                    .child("Choose a folder, new or existing, then tell the helper what you want."),
+                    .child("Choose a folder, or type a path to a new one, then tell the helper what you want."),
             )
             .children(self.carried.as_ref().map(|prompt| {
                 div()
@@ -1635,8 +1932,21 @@ impl CodeView {
             .child(
                 design::primary_button("code-start-project", "Choose a folder…", cx)
                     .icon(IconName::FolderOpen)
-                    .disabled(busy)
+                    .disabled(self.pending.is_some())
                     .on_click(cx.listener(Self::open_clicked)),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .max_w(t.layout.dialog_width)
+                    .min_w_0()
+                    .child(
+                        Input::new(&self.folder_path)
+                            .id("code-folder-path")
+                            .aria_label("Folder path, for example ~/Projects/my-app")
+                            .disabled(self.pending.is_some())
+                            .w_full(),
+                    ),
             )
             .child(
                 div()
@@ -1712,6 +2022,23 @@ impl CodeView {
         let Some(session) = session else {
             return bar.into_any_element();
         };
+        if !compact {
+            // A narrow bar keeps one row; the Projects rail has New there.
+            bar = bar.child(
+                design::button("code-new-project", "New", cx)
+                    .ghost()
+                    .icon(IconName::Plus)
+                    .accessibility_label("New project")
+                    .tooltip("Start a new project in another folder")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.page = Page::Start;
+                        view.panels.sessions = false;
+                        view.panels.strip = Strip::None;
+                        view.notice = None;
+                        cx.notify();
+                    })),
+            );
+        }
         let shown = self.files_open.unwrap_or(self.width_class.fits_side_pane());
         bar = bar.child(
             design::button("code-toggle-files", if compact { "" } else { "Files" }, cx)
@@ -1785,6 +2112,39 @@ impl CodeView {
                     cx.notify();
                 })),
         );
+        let run = self.shell.upgrade().and_then(|shell| {
+            shell
+                .read(cx)
+                .state
+                .code
+                .files
+                .get(&session.id)
+                .and_then(|files| files.folders.get(""))
+                .and_then(|listing| sovra_core::code::run::run_kind(&listing.items))
+        });
+        if let Some(kind) = run {
+            let id = session.id.clone();
+            let button = if session.device.is_some() {
+                design::button("code-run", if compact { "" } else { kind.label }, cx)
+            } else {
+                design::primary_button("code-run", if compact { "" } else { kind.label }, cx)
+            };
+            bar = bar.child(
+                button
+                    .icon(IconName::Play)
+                    .accessibility_label(format!("{} this project", kind.label))
+                    .tooltip("The helper builds and starts the project and tells you how to see it")
+                    .disabled(running || self.pending.is_some())
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.dispatch(
+                            CodeCommand::Run {
+                                session_id: id.clone(),
+                            },
+                            cx,
+                        );
+                    })),
+            );
+        }
         if let Some(device) = session.device.as_ref() {
             let id = session.id.clone();
             bar = bar.child(
@@ -1850,6 +2210,21 @@ impl Render for CodeView {
                     view.front = Front::Chat;
                 }
                 cx.notify();
+            }))
+            .on_action(cx.listener(|view, _: &CycleMode, _, cx| {
+                if let Some(session) = view.active(cx) {
+                    let sandboxed = view
+                        .shell
+                        .upgrade()
+                        .is_some_and(|shell| shell.read(cx).state.code.sandboxed);
+                    view.send(
+                        CodeCommand::SetMode {
+                            session_id: session.id,
+                            mode: session.mode.next(sandboxed),
+                        },
+                        cx,
+                    );
+                }
             }))
             .on_action(cx.listener(|view, _: &ToggleFiles, _, cx| {
                 let shown = view.files_open.unwrap_or(view.width_class.fits_side_pane());
@@ -2012,6 +2387,15 @@ fn model_value(key: &ModelKey) -> String {
     )
 }
 
+/// How many commands and skills the `/` menu lists at once.
+const MAX_SLASH_CHOICES: usize = 8;
+
+/// What a `/name` at the start of a request means.
+enum SlashTarget {
+    Command { name: String, arguments: String },
+    Skill { name: String, rest: String },
+}
+
 /// A picker value back into a language; `any` is no preference.
 fn language_from_value(value: &str) -> Option<String> {
     (value != "any").then(|| value.to_owned())
@@ -2019,17 +2403,28 @@ fn language_from_value(value: &str) -> Option<String> {
 
 fn mode_description(mode: PermissionMode) -> &'static str {
     match mode {
-        PermissionMode::Manual => "Review edits and changing commands before they run.",
+        PermissionMode::Manual => "Every edit and every changing command asks you first.",
         PermissionMode::AcceptEdits => {
-            "Allow project edits. Changing commands still ask for approval."
+            "Edits go in without asking; commands that change things still ask."
         }
-        PermissionMode::Plan => "Explore the project and prepare a plan before editing files.",
+        PermissionMode::Plan => "Reads and plans only; nothing is changed until you say so.",
         PermissionMode::Auto => {
-            "Allow project edits; commands need approval unless safely sandboxed."
+            "Edits and commands run without asking. Only risky commands (deleting, admin rights, force pushes) and your ask rules stop it."
         }
         PermissionMode::Bypass => {
-            "Use the active sandbox without routine approval prompts. Explicit ask and deny rules still apply."
+            "Nothing asks, inside the OS sandbox only. Your ask and deny rules still apply."
         }
+    }
+}
+
+/// A short, stable id for a mode's button.
+fn mode_slug(mode: PermissionMode) -> &'static str {
+    match mode {
+        PermissionMode::Manual => "manual",
+        PermissionMode::AcceptEdits => "edits",
+        PermissionMode::Plan => "plan",
+        PermissionMode::Auto => "auto",
+        PermissionMode::Bypass => "bypass",
     }
 }
 

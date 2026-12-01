@@ -21,6 +21,7 @@ pub(super) async fn discover(
     finder: Option<Arc<dyn SkillFiles>>,
     home: Option<PathBuf>,
     config: Option<PathBuf>,
+    library: Option<PathBuf>,
     root: PathBuf,
     folder: PathBuf,
     prompt: String,
@@ -33,6 +34,7 @@ pub(super) async fn discover(
         let roots = skills::skill_roots(
             home.as_deref().and_then(Path::to_str),
             config.as_deref().and_then(Path::to_str),
+            library.as_deref().and_then(Path::to_str),
             &dirs,
         );
         let found = skills::merge(finder.discover(&roots));

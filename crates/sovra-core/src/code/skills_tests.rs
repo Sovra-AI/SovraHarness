@@ -66,6 +66,7 @@ fn roots_load_compatibility_folders_first_and_opencode_last() {
     let roots = skill_roots(
         Some("/home/me/"),
         Some("/home/me/.config/opencode"),
+        Some("/data/sovra/skills/"),
         &["/repo".to_owned(), "/repo/app".to_owned()],
     );
     assert_eq!(
@@ -77,6 +78,7 @@ fn roots_load_compatibility_folders_first_and_opencode_last() {
             "/home/me/.agents/skills",
             "/repo/.agents/skills",
             "/repo/app/.agents/skills",
+            "/data/sovra/skills",
             "/home/me/.config/opencode/skill",
             "/home/me/.config/opencode/skills",
             "/repo/.opencode/skill",
@@ -85,7 +87,7 @@ fn roots_load_compatibility_folders_first_and_opencode_last() {
             "/repo/app/.opencode/skills",
         ]
     );
-    assert_eq!(skill_roots(None, None, &[]), Vec::<String>::new());
+    assert_eq!(skill_roots(None, None, None, &[]), Vec::<String>::new());
 }
 
 #[test]

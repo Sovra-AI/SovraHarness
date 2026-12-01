@@ -22,10 +22,34 @@ package version.
   1 hour" is one WhatsApp job: it sends at the start and every 10 minutes through
   50 minutes, then stops. It does not send again at 60 minutes or on the next day.
 
+- **One way to set up a Raspberry Pi.** The Skills page's **Set up and use your Raspberry
+  Pi** now opens Plugins at the Raspberry Pi, with its setup open once the plugin is on,
+  instead of a separate older setup under Connections.
+
+- **Board plugins are one question: Which board do you have?** Each board plugin shows
+  one button per board, even before it is installed; choosing one installs or turns the
+  plugin on and opens that board's panel, so there is no separate Install step. The
+  panel looks for a network board at its usual address straight away, speaks plainly
+  (**Looking for your board…**, **Found your board. Type its password once…**,
+  **Sign in to my board**, **Connected.**), and every board (ESP32 and Arduino too) shows
+  its official first steps. Once a board plugin is on, its long description and the chat
+  shortcuts that duplicated setup are gone; the rest sit under **Ask Sovra about your board**.
+
+- **Board buttons say Connect my Raspberry Pi / BeagleBone Black.** They no longer sit
+  beside the plugin's chat shortcuts **Set up my Pi** / **Set up my BeagleBone** with
+  nearly the same name, and the first board's button is the highlighted first step. The
+  password field now appears only once the board has answered and asked for a key (or
+  after a key attempt failed), not when the board simply couldn't be reached.
+
 - **File explorer is on the main window.** A button labeled File explorer sits
   beside New chat. It opens a folder tree without starting a coding session.
   Choosing a folder lists that folder's own files and folders, and opening a
   text file shows the text that is in the file now.
+  The same action is available in Skills as **Browse folders and read files**,
+  while **Add files** stays first in the shortcut suggestions.
+  Folder reads run separately from other app commands, and the explorer remains
+  reachable in the compact sidebar at 200% text size.
+  Starting a new chat or opening a saved conversation closes the explorer.
 
 - **Folders you already added can be refreshed after a restart.** macOS can give
   the same disk a new device number when it is mounted again. Sovra treated that
@@ -33,6 +57,22 @@ package version.
   still there. A folder is reported moved only when it really is a different
   folder. Refresh lists and opens those files, and leaves every other file
   unchanged.
+
+- **Set up a Raspberry Pi or BeagleBone Black, then start developing.** On Plugins, the
+  Raspberry Pi and BeagleBone plugins now offer **Connect my …** for each board. The panel
+  follows the official guide (Raspberry Pi Imager with SSH on; BeagleBone Black as
+  `debian@beaglebone.local` or `debian@192.168.7.2` over USB, password `temppwd`),
+  checks the board exactly as Deploy connects (key only, batch mode), and adds this
+  computer's SSH key with the board's password once, like `ssh-copy-id` (it creates a key
+  with `ssh-keygen` only when there is none). The password is used once and never stored
+  or shown again, and the board's identity is recorded the first time and refused if it
+  changes. **Start developing** then opens the Cursor-style Code workspace with a project
+  for that board, driven by the OpenCode conversation. USB boards (Pico, ESP32, Arduino)
+  go straight to **Start developing**.
+
+- **Test fix:** the shared test model server now holds a paused reply for up to 60 seconds,
+  matching the tests' own event deadline, so the memory pause-and-resume test no longer
+  fails under a loaded full run because the stream was cut short.
 
 - **Code opens in three steps: choose a folder, choose a model, enter the coding environment.**
   Setup no longer mixes in permissions, board setup, session management or a chat composer.
@@ -161,6 +201,38 @@ package version.
   also take **Not now, do this instead** with a sentence the helper continues from
   rather than retrying. Plan mode still refuses edits whatever the rules say.
 
+- **Code: `/` opens your commands and skills.** Typing `/` in the Code box lists the
+  project's command files and every skill on the Skills page; pick one and it fills the
+  box. A command runs with what follows it; a skill is handed to the helper as a mention.
+- **Code: modes you can see, and an Auto that means it.** The modes sit above the message
+  box in plain words (**Ask first**, **Edits allowed**, **Plan only**, **Auto**, and **No
+  asking** inside a sandbox), one click each; Shift+Tab cycles them. **Auto** no longer
+  asks for every command: only risky ones (deleting, admin rights, force pushes) and your
+  own ask rules stop it. Each project row in **Projects** has a Remove that moves it to
+  Archived. Code and diffs sit on a calmer background.
+- **Code: Markdown reads as a page.** A `.md` file opens as formatted text in its tab
+  (headings, lists, bold, code), with **Source** one click away, the same way a drawing
+  opens as a picture.
+- **Code: Run, a tree that leads, and a diff that follows.** A **Run** button (Build & run
+  for Rust and Go, Run for JavaScript and Python, Make, Open for a plain site) starts the
+  project the way its manifest says and shows as one line in the conversation. Files now
+  shows the project tree first with the helper's changes folded into one line under it;
+  folders on the way to a changed file unfold on their own, and changed files are
+  coloured. On a wide window the middle follows each finished edit as a full-height,
+  review-style diff.
+- **Code: New project, a folder that makes itself, and Cursor's shape from the start.**
+  **New** in the bar goes straight to the start page. Typing a path to a folder that
+  doesn't exist yet creates it. With a project open the middle of the window is always
+  the editor (an empty note until a file opens) and the conversation sits at the right,
+  as in Cursor; closing the last tab in a narrow window returns to the conversation.
+- **Code: the helper can look in Sovra's memory.** A `search_knowledge` tool lets the
+  coding helper read what Sovra remembers about you and your work (preferences, decisions,
+  notes, earlier conversations) before it asks you again. It only reads.
+- **Code: the helper knows your Skills page.** Every skill installed on the Skills page
+  is offered to the coding helper alongside the skills in your home and project
+  folders; a project's own skill still wins.
+- **Code: a folder path works too.** Under **Choose a folder…** there is a box to type a
+  folder path (with `~`) and press Enter, for when the system picker does not appear.
 - **Code: one button to start.** The Code page is a title, one sentence and **Choose a
   folder…**; nothing else. Projects wait behind **Projects**; the model, the language and
   the permissions wait behind **More**.

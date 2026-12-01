@@ -84,11 +84,13 @@ pub fn autoinvoke(
 /// earlier one with the same id).
 ///
 /// `home` is the home folder, `config` the global `OpenCode` config folder
-/// (`~/.config/opencode`), and `project_dirs` the folders from the git root down to
-/// the session folder, outermost first.
+/// (`~/.config/opencode`), `library` the app's own Skills page library (one folder of
+/// `SKILL.md` folders), and `project_dirs` the folders from the git root down to the
+/// session folder, outermost first.
 pub fn skill_roots(
     home: Option<&str>,
     config: Option<&str>,
+    library: Option<&str>,
     project_dirs: &[String],
 ) -> Vec<String> {
     let mut roots = Vec::new();
@@ -105,6 +107,11 @@ pub fn skill_roots(
         for dir in project_dirs {
             push(format!("{}/{name}/skills", trim(dir)));
         }
+    }
+    // The skills a person installed on the Skills page come next: theirs beats the
+    // compatibility folders, and a project's own skill still beats them.
+    if let Some(library) = library {
+        push(trim(library).to_owned());
     }
     // OpenCode's own folders are the most specific, so they load last and win.
     let opencode = config

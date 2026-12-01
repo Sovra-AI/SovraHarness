@@ -13,7 +13,8 @@ pub enum PermissionMode {
     AcceptEdits,
     /// Explores and proposes a plan. Edits are refused until the plan is approved.
     Plan,
-    /// Edits and runs sandboxed commands without asking; risky or unsandboxed work asks.
+    /// Edits and runs commands without asking; only risky commands (deleting, admin
+    /// rights, force pushes) and ask rules stop it.
     Auto,
     /// Never asks except for ask and deny rules. Only offered while the sandbox is active.
     Bypass,
@@ -30,11 +31,11 @@ impl PermissionMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Manual => "Manual",
-            Self::AcceptEdits => "Accept edits",
-            Self::Plan => "Plan",
+            Self::Manual => "Ask first",
+            Self::AcceptEdits => "Edits allowed",
+            Self::Plan => "Plan only",
             Self::Auto => "Auto",
-            Self::Bypass => "Bypass permissions",
+            Self::Bypass => "No asking",
         }
     }
 
@@ -122,11 +123,11 @@ mod tests {
         assert_eq!(
             labels,
             [
-                "Manual",
-                "Accept edits",
-                "Plan",
+                "Ask first",
+                "Edits allowed",
+                "Plan only",
                 "Auto",
-                "Bypass permissions"
+                "No asking"
             ]
         );
     }
