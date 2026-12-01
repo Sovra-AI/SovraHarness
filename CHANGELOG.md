@@ -14,6 +14,10 @@ package version.
 
 ## [Unreleased]
 
+- **A wrong board sign-in points at the username too.** New Raspberry Pi OS has no
+  default `pi` user, so a refused sign-in now says to check the username before the @ in
+  the address as well as the password.
+
 - **Code goals keep working across turns.** `/goal <objective>` starts a saved goal
   for the current project session. A separate reviewer checks actual tool evidence,
   then continues, marks the goal met, or pauses with a reason. `/goal`, `pause`,

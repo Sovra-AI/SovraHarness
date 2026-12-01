@@ -189,7 +189,7 @@ async fn install(user: &str, host: &str, password: &str, command: &str) -> Resul
         .map_err(|_| UNREACHABLE.to_owned())?;
     if !signed_in.success() {
         return Err(format!(
-            "The board didn't accept that password for {user}. Use the password you set when you prepared the board (the guide shows the default)."
+            "The board didn't accept that username and password ({user}). Check the name before the @ in the address is the username you chose when you prepared the board, and use its password (the guide shows the default)."
         ));
     }
     let mut channel = session
