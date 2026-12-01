@@ -1031,6 +1031,16 @@ fn choosing_a_board_installs_its_plugin_and_opens_the_setup(cx: &mut TestAppCont
         cx.update_window(window.into(), |_, window, cx| {
             reveal(window, "plugin-board-guide", cx);
             reveal(window, "plugin-board-start", cx);
+            // Under Your plugins it says who made it, never a commit ID.
+            let label = window
+                .find(("plugin-card", 0usize))
+                .label()
+                .unwrap_or_default()
+                .to_string();
+            assert!(
+                label.contains("Made by Sovra") && !label.contains("version"),
+                "{label}"
+            );
             // Its own "set up" chat shortcut is not offered beside the board choice.
             let set_up = official
                 .actions
