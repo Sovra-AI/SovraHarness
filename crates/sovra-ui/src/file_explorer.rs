@@ -23,6 +23,7 @@ enum Pending {
     Open(u64),
 }
 
+#[derive(Default)]
 pub(crate) struct FileExplorer {
     open: bool,
     root: Option<String>,
@@ -34,23 +35,6 @@ pub(crate) struct FileExplorer {
     next_request: u64,
     pending: Option<Pending>,
     picker: Option<Task<()>>,
-}
-
-impl Default for FileExplorer {
-    fn default() -> Self {
-        Self {
-            open: false,
-            root: None,
-            here: String::new(),
-            entries: Vec::new(),
-            text: None,
-            notice: String::new(),
-            listed: false,
-            next_request: 0,
-            pending: None,
-            picker: None,
-        }
-    }
 }
 
 impl FileExplorer {
@@ -101,7 +85,7 @@ impl FileExplorer {
         }
     }
 
-    fn request(&mut self, command: ExplorerCommand, cx: &mut Context<Shell>) {
+    fn request(command: ExplorerCommand, cx: &mut Context<Shell>) {
         let _ = cx
             .global::<RuntimeClient>()
             .0
@@ -161,7 +145,7 @@ impl Shell {
         let request_id = self.file_explorer.next_request;
         let relative = self.file_explorer.here.clone();
         self.file_explorer.pending = Some(Pending::List(request_id));
-        self.file_explorer.request(
+        FileExplorer::request(
             ExplorerCommand::List {
                 request_id,
                 root,
@@ -173,7 +157,7 @@ impl Shell {
 
     fn open_entry(&mut self, path: &str, is_folder: bool, cx: &mut Context<Self>) {
         if is_folder {
-            self.file_explorer.here = path.to_owned();
+            path.clone_into(&mut self.file_explorer.here);
             self.file_explorer.text = None;
             self.list_here(cx);
             return;
@@ -184,7 +168,7 @@ impl Shell {
         self.file_explorer.next_request = self.file_explorer.next_request.wrapping_add(1);
         let request_id = self.file_explorer.next_request;
         self.file_explorer.pending = Some(Pending::Open(request_id));
-        self.file_explorer.request(
+        FileExplorer::request(
             ExplorerCommand::Open {
                 request_id,
                 root,

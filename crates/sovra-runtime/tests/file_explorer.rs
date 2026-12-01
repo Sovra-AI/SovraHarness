@@ -114,7 +114,7 @@ async fn file_explorer_reads_without_blocking_ping_and_preserves_request_ids() {
         .send(Command::FileExplorer(ExplorerCommand::List {
             request_id: 17,
             root: "fixture".into(),
-            relative: "".into(),
+            relative: String::new(),
         }))
         .expect("list");
     tokio::time::timeout(Duration::from_secs(10), reading.recv())

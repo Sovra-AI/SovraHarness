@@ -28,7 +28,6 @@ package version.
   Folder reads run separately from other app commands, and the explorer remains
   reachable in the compact sidebar at 200% text size.
 
-
 - **Folders you already added can be refreshed after a restart.** macOS can give
   the same disk a new device number when it is mounted again. Sovra treated that
   as the folder being replaced, so Knowledge stopped reading the files that were
