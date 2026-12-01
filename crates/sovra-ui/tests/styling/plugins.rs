@@ -924,6 +924,20 @@ fn a_board_is_set_up_with_its_key_before_start_developing_opens_code(cx: &mut Te
             "only the connection check is sent: {sent:?}"
         );
 
+        // A board that never answered doesn't ask for its password.
+        events
+            .send_blocking(Event::Code(CodeEvent::BoardAccess {
+                address: address.into(),
+                access: BoardAccess::Failed("Couldn't reach the board.".into()),
+            }))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "plugin-board-status", cx);
+            assert!(window.try_find("plugin-board-password").is_none());
+        })
+        .unwrap();
+
         events
             .send_blocking(Event::Code(CodeEvent::BoardAccess {
                 address: address.into(),

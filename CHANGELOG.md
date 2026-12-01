@@ -14,6 +14,12 @@ package version.
 
 ## [Unreleased]
 
+- **Board buttons say Connect my Raspberry Pi / BeagleBone Black.** They no longer sit
+  beside the plugin's chat shortcuts **Set up my Pi** / **Set up my BeagleBone** with
+  nearly the same name, and the first board's button is the highlighted first step. The
+  password field now appears only once the board has answered and asked for a key (or
+  after a key attempt failed), not when the board simply couldn't be reached.
+
 - **Folders you already added can be refreshed after a restart.** macOS can give
   the same disk a new device number when it is mounted again. Sovra treated that
   as the folder being replaced, so Knowledge stopped reading the files that were
@@ -22,7 +28,7 @@ package version.
   unchanged.
 
 - **Set up a Raspberry Pi or BeagleBone Black, then start developing.** On Plugins, the
-  Raspberry Pi and BeagleBone plugins now offer **Set up my …** for each board. The panel
+  Raspberry Pi and BeagleBone plugins now offer **Connect my …** for each board. The panel
   follows the official guide (Raspberry Pi Imager with SSH on; BeagleBone Black as
   `debian@beaglebone.local` or `debian@192.168.7.2` over USB, password `temppwd`),
   checks the board exactly as Deploy connects (key only, batch mode), and adds this

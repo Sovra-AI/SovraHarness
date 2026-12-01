@@ -40,7 +40,7 @@ projects.
 
 ### Starting from a board
 
-On **Plugins**, an installed Raspberry Pi or BeagleBone plugin offers **Set up my …**
+On **Plugins**, an installed Raspberry Pi or BeagleBone plugin offers **Connect my …**
 for each board. The panel follows the board's official guide:
 [Raspberry Pi getting started](https://www.raspberrypi.com/documentation/computers/getting-started.html)
 (Imager with a username, password and SSH turned on; `pi@raspberrypi.local`) or
