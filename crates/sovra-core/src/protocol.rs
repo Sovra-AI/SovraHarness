@@ -24,6 +24,8 @@ pub enum Command {
     KnowledgeMap(crate::knowledge_map::MapRequest),
     Explore(crate::knowledge_analysis::ExploreRequest),
     FileIndex(crate::file_index::IndexCommand),
+    /// List or open a file in the File explorer. This does not start a coding session.
+    FileExplorer(crate::file_explorer::ExplorerCommand),
     Skills(crate::skills::SkillCommand),
     Plugins(crate::plugins::PluginCommand),
     Teams(crate::teams::TeamCommand),
@@ -119,6 +121,8 @@ pub enum Event {
         result: Result<crate::knowledge_analysis::Exploration, String>,
     },
     FileIndex(crate::file_index::IndexEvent),
+    /// A folder listing or an opened file for the File explorer.
+    FileExplorer(crate::file_explorer::ExplorerEvent),
     Skills(crate::skills::SkillEvent),
     Plugins(crate::plugins::PluginEvent),
     Teams(crate::teams::TeamEvent),
@@ -221,6 +225,7 @@ impl Event {
             | Self::KnowledgeMapped { .. }
             | Self::Explored { .. }
             | Self::FileIndex(_)
+            | Self::FileExplorer(_)
             | Self::Skills(_)
             | Self::Plugins(_)
             | Self::Teams(_)

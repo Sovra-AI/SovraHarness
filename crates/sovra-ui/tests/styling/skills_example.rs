@@ -204,3 +204,33 @@ fn selected_skill_pill_fits_the_composer_at_every_test_size(cx: &mut TestAppCont
         .unwrap();
     }
 }
+
+#[gpui_kit::test]
+fn the_raspberry_pi_skill_opens_its_board_choice_on_plugins(cx: &mut TestAppContext) {
+    let (client, _, _events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let skill = builtin_skills()
+        .into_iter()
+        .find(|skill| skill.name == "raspberry-pi")
+        .expect("the Raspberry Pi skill");
+    let mut shell = None;
+    let window = cx.open_window(size(px(2560.), px(1440.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        view.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.expect("shell view");
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("skill-search", cx);
+        window.input("Raspberry", cx);
+        window.render_frame(cx);
+        let index = card_index(window, &skill);
+        window.click(("skill-use", index), cx);
+        // One way to set up a board: the Pi's own choice on Plugins, not a second
+        // setup under Connections.
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Plugins);
+    })
+    .unwrap();
+}

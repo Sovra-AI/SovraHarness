@@ -26,6 +26,7 @@ const SELECTED_SKILL_MARKER: &str = "Active user-selected skill.";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SkillAction {
     AddFiles,
+    FileExplorer,
     IndexFolder,
     Help,
     Plugins,

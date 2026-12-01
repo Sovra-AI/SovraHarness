@@ -164,9 +164,10 @@ has the first run, group steps, every setting, privacy details and limits.
   save and automatically deploy a project to that Pi. Setup lessons and connection
   settings stay under **Details**. See [Raspberry Pi plugins](docs/raspberry-pi.md)
   for SSH/MicroPython prerequisites and supported project types.
-- **Code for a Raspberry Pi or BeagleBone Black:** on **Plugins**, choose **Connect my …**,
-  follow the official first steps, enter the board's password once so Sovra can add this
-  computer's SSH key, then **Start developing** opens the Code workspace for that board.
+- **Code for a Raspberry Pi, BeagleBone, ESP32 or Arduino:** on **Plugins**, answer
+  **Which board do you have?** with one click (it installs the plugin if needed), follow the
+  official first steps, type a network board's password once, then **Start developing**
+  opens the Code workspace for that board.
   See [Starting from a board](docs/code-tab.md#starting-from-a-board).
 - **Schedule tasks:** run repeating prompts, confirm timed messages, or send a
   scheduled search note to a WhatsApp group.
@@ -181,12 +182,16 @@ The interface includes a guided tour, a language picker, Arabic right-to-left
 layout, and adjustable text size. See the [getting started guide](docs/getting-started.md)
 for a tour of the features.
 
+**File explorer** sits beside **New chat** on the main window. Choose a folder,
+open its subfolders and read text files without starting a coding session or
+changing your files. You can also open it from **Skills** using **Browse folders
+and read files**.
+
 **Code** is a native coding workspace, Sovra's own take on OpenCode and the Claude
-Code desktop app, with no extra program to install. Choose your **project folder**,
-choose your **coding model**, then press **Enter coding environment**. The workspace
-opens with a file explorer, editable file tabs, the OpenCode assistant and command
-output. **Save** (Cmd/Ctrl+S) writes a file; switching tabs preserves unsaved edits,
-and an externally changed file is never silently overwritten. Type what you want
+Code desktop app, with no extra program to install. Press **Choose a folder**;
+if the system picker does not appear, enter the folder's path in the fallback
+form. The workspace opens with file previews, the OpenCode assistant and command
+output. Choose the coding model and permissions under **More**. Type what you want
 in the OpenCode panel and press Enter. The helper reads the project, edits files, runs your
 build and tests, and streams every step: each change appears as a `+N −M` diff. In
 **Manual** mode every edit and command waits for **Allow** or **Decline** on its card.

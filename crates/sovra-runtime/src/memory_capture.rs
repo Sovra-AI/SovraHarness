@@ -178,6 +178,7 @@ pub(crate) fn tap(
                     | Event::KnowledgeMapped { .. }
                     | Event::Explored { .. }
                     | Event::FileIndex(_)
+                    | Event::FileExplorer(_)
                     | Event::ChatHistoryLoaded { .. }
                     | Event::Ready { .. }
                     | Event::Pong

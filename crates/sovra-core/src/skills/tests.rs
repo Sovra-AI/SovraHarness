@@ -26,6 +26,18 @@ fn automatic_shortcuts_support_any_title_and_avoid_names_and_aliases() {
 #[test]
 fn builtins_are_valid_unique_and_aliases_resolve() {
     let catalog = SkillCatalog::new(builtin_skills()).unwrap();
+    let explorer = catalog.resolve("/file-explorer").unwrap().unwrap();
+    assert_eq!(
+        explorer.skill.kind,
+        SkillKind::Action(SkillAction::FileExplorer)
+    );
+    assert!(
+        explorer
+            .skill
+            .friendly_card_copy()
+            .example_display
+            .contains("shopping list")
+    );
     assert_eq!(catalog.find("FILE-SYSTEM").unwrap().name, "files");
     assert_eq!(catalog.find("web").unwrap().name, "web-search");
     let resolved = catalog

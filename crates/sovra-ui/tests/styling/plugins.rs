@@ -443,6 +443,15 @@ fn plugins_window(
     (window, commands, events)
 }
 
+/// The computer pool: the official plugin without boards, and its place on the page.
+fn pool() -> (usize, &'static sovra_core::plugins::OfficialPlugin) {
+    sovra_core::plugins::OFFICIAL_PLUGINS
+        .iter()
+        .enumerate()
+        .find(|(_, plugin)| plugin.boards.is_empty())
+        .expect("the computer pool")
+}
+
 const SIZES: [(f32, f32, u16); 3] = [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)];
 
 #[gpui_kit::test]
@@ -730,7 +739,7 @@ fn a_code_plugin_turns_on_only_after_its_access_is_shown_and_allowed(cx: &mut Te
 
 /// The official plugin as it is once installed, with its starter skill.
 fn official_plugin(enabled: bool) -> (InstalledPlugin, sovra_core::plugins::PluginPackage) {
-    let official = &sovra_core::plugins::OFFICIAL_PLUGINS[0];
+    let (_, official) = pool();
     let snapshot = sovra_core::plugins::RepositorySnapshot {
         repository: official.github(),
         commit: "0123456789abcdef0123456789abcdef01234567".into(),
@@ -761,7 +770,7 @@ fn official_plugin(enabled: bool) -> (InstalledPlugin, sovra_core::plugins::Plug
 
 #[gpui_kit::test]
 fn an_official_plugin_installs_with_one_click_then_offers_to_try_it(cx: &mut TestAppContext) {
-    let official = &sovra_core::plugins::OFFICIAL_PLUGINS[0];
+    let (pool, official) = pool();
     for sizing in SIZES {
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             let (client, commands, events) = Client::loopback();
@@ -787,16 +796,16 @@ fn an_official_plugin_installs_with_one_click_then_offers_to_try_it(cx: &mut Tes
             cx.update_window(window.into(), |_, window, cx| {
                 // What it does is on the page before anything is installed.
                 window.render_frame(cx);
-                assert!(window.try_find(("plugin-official-card", 0usize)).is_some());
-                assert!(window.try_find(("plugin-official-try", 0usize)).is_none());
+                assert!(window.try_find(("plugin-official-card", pool)).is_some());
+                assert!(window.try_find(("plugin-official-try", pool)).is_none());
                 assert!(
                     window
-                        .try_find(("plugin-official-action", 1usize))
+                        .try_find(("plugin-official-action", pool * 8 + 1))
                         .is_none(),
                     "next steps appear once it is on"
                 );
-                reveal(window, ("plugin-official-install", 0usize), cx);
-                window.click(("plugin-official-install", 0usize), cx);
+                reveal(window, ("plugin-official-install", pool), cx);
+                window.click(("plugin-official-install", pool), cx);
             })
             .unwrap();
             let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
@@ -830,20 +839,16 @@ fn an_official_plugin_installs_with_one_click_then_offers_to_try_it(cx: &mut Tes
                 .advance_clock(std::time::Duration::from_millis(16));
             cx.run_until_parked();
             cx.update_window(window.into(), |_, window, cx| {
-                assert!(
-                    window
-                        .try_find(("plugin-official-install", 0usize))
-                        .is_none()
-                );
+                assert!(window.try_find(("plugin-official-install", pool)).is_none());
                 reveal(window, "plugin-notice", cx);
                 // It is also listed with the plugins you have, under its everyday name.
                 assert!(window.try_find(("plugin-card", 0usize)).is_some());
                 for step in 1..official.actions.len() {
                     // Every next step stays reachable, wrapping at narrow sizes.
-                    reveal(window, ("plugin-official-action", step), cx);
+                    reveal(window, ("plugin-official-action", pool * 8 + step), cx);
                 }
-                reveal(window, ("plugin-official-try", 0usize), cx);
-                window.click(("plugin-official-try", 0usize), cx);
+                reveal(window, ("plugin-official-try", pool), cx);
+                window.click(("plugin-official-try", pool), cx);
                 assert_eq!(
                     shell.read(cx).workspace().active_tab,
                     sovra_core::NavTab::Chat,
@@ -915,13 +920,12 @@ fn a_board_is_set_up_with_its_key_before_start_developing_opens_code(cx: &mut Te
             window.click("plugin-board-start", cx);
             assert!(window.try_find("plugin-board-password").is_none());
             reveal(window, "plugin-board-check", cx);
-            window.click("plugin-board-check", cx);
         })
         .unwrap();
         let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
         assert!(
             matches!(sent.as_slice(), [Command::Code(CodeCommand::CheckBoardAccess { address: sent })] if sent == address),
-            "only the connection check is sent: {sent:?}"
+            "opening the panel looks for the board at its usual address, and only that: {sent:?}"
         );
 
         // A board that never answered doesn't ask for its password.
@@ -981,5 +985,65 @@ fn a_board_is_set_up_with_its_key_before_start_developing_opens_code(cx: &mut Te
         );
         cx.update_window(window.into(), |_, window, _| window.remove_window())
             .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn choosing_a_board_installs_its_plugin_and_opens_the_setup(cx: &mut TestAppContext) {
+    use sovra_core::code::CodeCommand;
+
+    let index = sovra_core::plugins::OFFICIAL_PLUGINS
+        .iter()
+        .position(|plugin| plugin.boards.contains(&"beaglebone-black"))
+        .expect("the BeagleBone plugin");
+    let official = &sovra_core::plugins::OFFICIAL_PLUGINS[index];
+    for sizing in SIZES {
+        let (window, commands, events) = plugins_window(cx, sizing, ThemeMode::Light);
+        cx.run_until_parked();
+        while commands.try_recv().is_ok() {}
+        cx.update_window(window.into(), |_, window, cx| {
+            // Not installed: the board question is the only thing to do, no Install step.
+            assert!(
+                window
+                    .try_find(("plugin-official-install", index))
+                    .is_none()
+            );
+            let board = format!("plugin-official-code-{index}-0");
+            reveal(window, board.clone(), cx);
+            window.click(board, cx);
+        })
+        .unwrap();
+        let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert!(
+            matches!(sent.as_slice(), [
+                Command::Plugins(PluginCommand::InstallOfficial { id }),
+                Command::Code(CodeCommand::CheckBoardAccess { address }),
+            ] if *id == official.id() && address == "debian@beaglebone.local"),
+            "one click installs and starts looking for the board: {sent:?}"
+        );
+        events
+            .send_blocking(Event::Plugins(PluginEvent::Loaded(PluginLibrary {
+                catalog_url: None,
+                installed: vec![installed_board_plugin(index)],
+            })))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "plugin-board-guide", cx);
+            reveal(window, "plugin-board-start", cx);
+            // Its own "set up" chat shortcut is not offered beside the board choice.
+            let set_up = official
+                .actions
+                .iter()
+                .position(|action| action.skill.starts_with("set-up-"))
+                .expect("a set-up shortcut");
+            assert!(
+                window
+                    .try_find(("plugin-official-action", index * 8 + set_up))
+                    .is_none()
+            );
+            window.remove_window();
+        })
+        .unwrap();
     }
 }

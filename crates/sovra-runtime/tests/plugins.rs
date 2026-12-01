@@ -1022,7 +1022,10 @@ fn github_client(store: Arc<Store>, root: &str) -> Client {
 
 #[tokio::test]
 async fn official_plugin_installs_switched_on_in_one_step() {
-    let official = &sovra_core::plugins::OFFICIAL_PLUGINS[0];
+    let official = sovra_core::plugins::OFFICIAL_PLUGINS
+        .iter()
+        .find(|plugin| plugin.boards.is_empty())
+        .expect("the computer pool");
     let repository = official.repository;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut initial = BTreeMap::from([(

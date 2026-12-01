@@ -40,15 +40,23 @@ projects.
 
 ### Starting from a board
 
-On **Plugins**, an installed Raspberry Pi or BeagleBone plugin offers **Connect my …**
-for each board. The panel follows the board's official guide:
+On **Plugins**, each board plugin (Raspberry Pi, BeagleBone, Small boards) asks
+**Which board do you have?** with one button per board. Choosing a board installs or turns
+on the plugin if needed and opens that board's panel, so there is no separate Install
+step; the plugin's own "set up" chat shortcuts are left out because the panel does that,
+and the plugin's long description is shown only until it is on. Every board's panel shows
+the first steps from its official guide (ESP32:
+[MicroPython on the ESP32](https://docs.micropython.org/en/latest/esp32/tutorial/intro.html);
+Arduino: [Getting started](https://docs.arduino.cc/learn/starting-guide/getting-started-arduino/)).
+For a board reached over the network, the panel follows:
 [Raspberry Pi getting started](https://www.raspberrypi.com/documentation/computers/getting-started.html)
 (Imager with a username, password and SSH turned on; `pi@raspberrypi.local`) or
 [BeagleBone Black](https://docs.beagleboard.org/boards/beaglebone/black/)
 (`debian@beaglebone.local`, or `debian@192.168.7.2` over the USB cable; password
-`temppwd`). **Check the connection** runs `ssh -o BatchMode=yes` exactly as Deploy
-will, recording a new board's host key on first contact (`accept-new`) and refusing a
-changed one. When the board refuses the key, the panel asks for its password once and
+`temppwd`). Opening the panel checks the usual address straight away (**Check again**
+repeats it after an edit) with `ssh -o BatchMode=yes`, exactly as Deploy will, recording a new board's host key on first contact (`accept-new`) and refusing a
+changed one. When the board refuses the key, the panel asks for its password once (**Sign in to my
+board**; the field appears only after the board answered, or after a sign-in failed) and
 adds this computer's public key to `~/.ssh/authorized_keys` on the board the way
 `ssh-copy-id` does: a private `~/.ssh`, mode 600, no duplicate line. Sovra uses the
 existing `~/.ssh/id_ed25519`, `id_ecdsa` or `id_rsa` key and runs

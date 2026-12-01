@@ -23,6 +23,8 @@ mod connection_feedback;
 mod decisions;
 #[path = "styling/development.rs"]
 mod development;
+#[path = "styling/file_explorer.rs"]
+mod file_explorer;
 #[path = "styling/file_knowledge.rs"]
 mod file_knowledge;
 #[path = "styling/help_hint.rs"]

@@ -14,11 +14,34 @@ package version.
 
 ## [Unreleased]
 
+- **One way to set up a Raspberry Pi.** The Skills page's **Set up and use your Raspberry
+  Pi** now opens Plugins at the Raspberry Pi, with its setup open once the plugin is on,
+  instead of a separate older setup under Connections.
+
+- **Board plugins are one question: Which board do you have?** Each board plugin shows
+  one button per board, even before it is installed; choosing one installs or turns the
+  plugin on and opens that board's panel, so there is no separate Install step. The
+  panel looks for a network board at its usual address straight away, speaks plainly
+  (**Looking for your board…**, **Found your board. Type its password once…**,
+  **Sign in to my board**, **Connected.**), and every board (ESP32 and Arduino too) shows
+  its official first steps. Once a board plugin is on, its long description and the chat
+  shortcuts that duplicated setup are gone; the rest sit under **Ask Sovra about your board**.
+
 - **Board buttons say Connect my Raspberry Pi / BeagleBone Black.** They no longer sit
   beside the plugin's chat shortcuts **Set up my Pi** / **Set up my BeagleBone** with
   nearly the same name, and the first board's button is the highlighted first step. The
   password field now appears only once the board has answered and asked for a key (or
   after a key attempt failed), not when the board simply couldn't be reached.
+
+- **File explorer is on the main window.** A button labeled File explorer sits
+  beside New chat. It opens a folder tree without starting a coding session.
+  Choosing a folder lists that folder's own files and folders, and opening a
+  text file shows the text that is in the file now.
+  The same action is available in Skills as **Browse folders and read files**,
+  while **Add files** stays first in the shortcut suggestions.
+  Folder reads run separately from other app commands, and the explorer remains
+  reachable in the compact sidebar at 200% text size.
+  Starting a new chat or opening a saved conversation closes the explorer.
 
 - **Folders you already added can be refreshed after a restart.** macOS can give
   the same disk a new device number when it is mounted again. Sovra treated that

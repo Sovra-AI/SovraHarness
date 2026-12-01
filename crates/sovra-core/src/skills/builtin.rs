@@ -25,6 +25,7 @@ impl Skill {
             "code" => "Work on a software project",
             "training" => "Teach your own AI model with your group",
             "files" => "Attach files or photos",
+            "file-explorer" => "Browse folders and read files",
             "index-folder" => "Connect folders on your computer",
             "help" => "Browse all skills & shortcuts",
             "new" => "Start a fresh chat",
@@ -110,6 +111,10 @@ impl Skill {
             );
 
         let (example_display, sample_draft) = match self.name.as_str() {
+            "file-explorer" => (
+                "Open my Documents folder and read my shopping list.".into(),
+                "/file-explorer".into(),
+            ),
             "code" => ("Open the folder for my garden club website and make the opening times easier to read.".into(), "/code".into()),
             "training" => ("Open Training and press Start training to try the garden sample, or paste your family's recipes or choose a text file first. Watch the chart as it learns, then press Try it to see what it writes. Leave Train with my group on and everyone in your group gets the finished model. Turn on Add finished models to Ollama to run it with ollama run.".to_owned(), "/training".to_owned()),
             "files" => (
@@ -416,7 +421,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "code",
             "Work on a software project",
-            "Open a folder, or connect a Raspberry Pi or another computer by its address, and say what you want. The helper reads the code, makes the changes, runs the tests and shows every change; your files sit beside the conversation. Ask for a wiring drawing and it draws one you can open. To build for a Raspberry Pi or BeagleBone, choose Connect my Raspberry Pi (or BeagleBone Black) on Plugins, let this computer in with the board's password once, then Start developing. Press Deploy to send the project to the board and start it. It can look up a web page and follow the coding skills you keep in your project or home folder.",
+            "Open a folder, or connect a Raspberry Pi or another computer by its address, and say what you want. The helper reads the code, makes the changes, runs the tests and shows every change; your files sit beside the conversation. Ask for a wiring drawing and it draws one you can open. To build for a board, choose it on Plugins first. Press Deploy to send the project to the board and start it. It can look up a web page and follow the coding skills you keep in your project or home folder.",
             SkillAction::Code,
             &[],
         ),
@@ -426,6 +431,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Let Sovra read folders on your computer so you can ask about them. It shows what it's finding as it goes and sorts everything into plain groups like photos, bills and letters.",
             SkillAction::IndexFolder,
             &["index-file-system", "index-files"],
+        ),
+        action(
+            "file-explorer",
+            "Browse folders and read files",
+            "Choose a folder on your computer, look through its folders and read text files without changing them.",
+            SkillAction::FileExplorer,
+            &[],
         ),
         action(
             "help",
@@ -619,7 +631,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "raspberry-pi",
             "Set up and use your Raspberry Pi",
-            "Find your Raspberry Pi, sign in once, see its wiring pins, and build projects that are saved and sent to it from chat.",
+            "Choose your Raspberry Pi on the Plugins page, type its password once, then build projects and put them on it with one click.",
             SkillAction::RaspberryPi,
             &["pi", "pico"],
         ),

@@ -19,6 +19,7 @@ mod remote_reference;
 pub use development::{DevelopmentConfig, run_development_mcp};
 pub use remote_control::{RemoteConfig, RemoteEndpointFactory, RemoteEndpointFuture};
 pub use remote_reference::{RemoteReferenceClient, run_remote_reference};
+mod file_explorer;
 mod file_index;
 mod files;
 mod github;
@@ -509,6 +510,8 @@ async fn serve(
         groups: group_services,
         schedule_search: schedule_search_override,
     } = services;
+    // The File explorer reads through the same project-file port as Code, without a session.
+    let project_files = code.as_ref().and_then(|config| config.files.clone());
     let channels = connections::Channels {
         whatsapp: messaging.whatsapp,
         telegram: messaging.telegram,
@@ -610,6 +613,8 @@ async fn serve(
         events.clone(),
         &handle,
     );
+    let mut file_explorer =
+        file_explorer::ExplorerRuntime::start(project_files, events.clone(), &handle);
     let mut runs = std::collections::BTreeMap::<String, ActiveRun>::new();
     let mut memory_taps = tokio::task::JoinSet::new();
     let mut routing_config = RoutingConfig::default();
@@ -835,6 +840,7 @@ async fn serve(
                 }
             }
             Command::FileIndex(command) => file_index.send(command),
+            Command::FileExplorer(command) => file_explorer.send(command),
             Command::Teams(sovra_core::teams::TeamCommand::Run {
                 session_id,
                 prompt,
@@ -1345,6 +1351,7 @@ async fn serve(
         run.task.abort();
     }
     code.stop().await;
+    file_explorer.stop().await;
     training.stop().await;
     artifact_library.stop().await;
     memory_taps.abort_all();
