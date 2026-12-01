@@ -14,7 +14,7 @@ use sovra_core::{
     Command, DueFire, Event, ScheduleBook, ScheduleCommand, ScheduleError, ScheduleEvent,
     ScheduleStore, Timestamp, complete_run, create_in_book, create_research_in_book,
     create_send_in_book, delete_in_book, fail_stale_runs, pause_in_book, resume_in_book,
-    run_now_in_book, snapshot_event, tick,
+    run_now_in_book, snapshot_event, take_fresh_feature, tick,
 };
 use tokio::sync::RwLock;
 use tokio::sync::oneshot;
@@ -110,6 +110,10 @@ pub(crate) struct SchedulesRuntime {
 }
 
 impl SchedulesRuntime {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the schedule worker is wired once from the composition root; each dependency stays a separate argument"
+    )]
     pub(crate) fn start(
         store: Option<Arc<dyn ScheduleStore>>,
         events: Sender<Event>,
@@ -403,6 +407,7 @@ impl Worker {
                 prompt,
                 request,
             } => {
+                let people = self.people.read().await.clone();
                 let groups = self.groups.read().await.clone();
                 created = Some(
                     create_research_in_book(
@@ -411,6 +416,7 @@ impl Worker {
                         &cadence,
                         &prompt,
                         request,
+                        &people,
                         &groups,
                         at,
                         self.tz_offset_minutes,
@@ -482,31 +488,16 @@ impl Worker {
         let _ = self
             .events
             .send(Event::Schedule(ScheduleEvent::Fired {
-                schedule_id: fire.schedule_id,
+                schedule_id: fire.schedule_id.clone(),
                 session_id: fire.session_id.clone(),
-                name: fire.name,
+                name: fire.name.clone(),
             }))
             .await;
-        if let Some(research) = fire.research {
-            match self.search.digest(&research.query).await {
-                Ok(summary) => {
-                    let _ = self
-                        .commands_tx
-                        .send(Command::Connections(ConnectionCommand::SendScheduled {
-                            session_id: fire.session_id,
-                            channel: research.channel,
-                            recipient: research.recipient,
-                            text: summary,
-                        }))
-                        .await;
-                }
-                Err(error) => {
-                    complete_run(&mut self.book, &fire.session_id, false, Some(error), now());
-                    if let Err(error) = self.persist().await {
-                        self.report_error(error).await;
-                    }
-                    self.publish_snapshot().await;
-                }
+        if let Some(research) = fire.research.clone() {
+            if research.recipient.starts_with("person:") {
+                self.dispatch_person_feature(fire, research).await;
+            } else {
+                self.dispatch_research_summary(fire, research).await;
             }
             return;
         }
@@ -524,6 +515,80 @@ impl Worker {
             },
         };
         let _ = self.commands_tx.send(command).await;
+    }
+
+    /// A saved person gets one finding this job has not already sent.
+    async fn dispatch_person_feature(&mut self, fire: DueFire, research: sovra_core::ResearchSend) {
+        let ranked = match self.search.ranked(&research.query).await {
+            Ok(ranked) => ranked,
+            Err(error) => {
+                self.finish_research_without_send(&fire.session_id, error)
+                    .await;
+                return;
+            }
+        };
+        let Some(text) = take_fresh_feature(&mut self.book, &fire.schedule_id, &ranked) else {
+            self.finish_research_without_send(&fire.session_id, "Nothing new to send.".into())
+                .await;
+            return;
+        };
+        if let Err(error) = self.persist().await {
+            if let Some(saved) = self
+                .book
+                .schedules
+                .iter_mut()
+                .find(|item| item.id == fire.schedule_id)
+                .and_then(|item| item.research.as_mut())
+            {
+                saved.sent.pop();
+            }
+            self.report_error(error).await;
+            self.finish_research_without_send(&fire.session_id, "Could not save schedules.".into())
+                .await;
+            return;
+        }
+        let _ = self
+            .commands_tx
+            .send(Command::Connections(ConnectionCommand::SendScheduled {
+                session_id: fire.session_id,
+                channel: research.channel,
+                recipient: research.recipient,
+                text,
+            }))
+            .await;
+    }
+
+    /// A group still gets one short note that can mention several findings.
+    async fn dispatch_research_summary(
+        &mut self,
+        fire: DueFire,
+        research: sovra_core::ResearchSend,
+    ) {
+        match self.search.digest(&research.query).await {
+            Ok(summary) => {
+                let _ = self
+                    .commands_tx
+                    .send(Command::Connections(ConnectionCommand::SendScheduled {
+                        session_id: fire.session_id,
+                        channel: research.channel,
+                        recipient: research.recipient,
+                        text: summary,
+                    }))
+                    .await;
+            }
+            Err(error) => {
+                self.finish_research_without_send(&fire.session_id, error)
+                    .await;
+            }
+        }
+    }
+
+    async fn finish_research_without_send(&mut self, session_id: &str, error: String) {
+        complete_run(&mut self.book, session_id, false, Some(error), now());
+        if let Err(error) = self.persist().await {
+            self.report_error(error).await;
+        }
+        self.publish_snapshot().await;
     }
 
     async fn persist(&self) -> Result<(), String> {

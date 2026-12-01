@@ -78,6 +78,12 @@ create_schedule with search_query, send_channel whats_app, and send_recipient se
 group's name or exact id. Do not write the summary in send_text: the findings are looked \
 up when the job runs, and nothing is sent when it is saved. If more than one group has \
 that name, ask for the exact group id instead of guessing. \
+When they want one saved person to get a new looked-up fact each time, such as a \
+different feature every 10 minutes for an hour, pass search_query, send_channel \
+whats_app, and send_recipient as that person's name (dad, my dad, or person:<id>). \
+Do not pass send_text. Each run looks up one new finding and sends only that finding. \
+It does not repeat a finding this job already sent, and it sends nothing when the \
+lookup finds nothing. The hour-long repeat is still one job. \
 After a change, list_schedules and tell them the name, when it next runs, and whether \
 it will send the message, in plain words.";
 
@@ -101,7 +107,7 @@ impl Kind {
                 "List the person's scheduled tasks, including whether each is on, paused, and when it next runs."
             }
             Self::Create => {
-                "Create a scheduled task. `name` is a short title, `cadence` is the person's own words (in 1 minute, just once, every morning at 7:30, weekdays at 9, every 4 hours, Fridays at 16:00) — pass delay phrases unchanged, never as a clock — and `prompt` is what Sovra should do when it runs. For a confirmed timed WhatsApp or Telegram text, also pass `send_channel`, `send_recipient`, and `send_text`; that job sends at the scheduled time without another Send click. For a confirmed web search whose short summary goes to one WhatsApp group, pass `search_query`, `send_channel` whats_app, and `send_recipient` as the group name or exact id, and do not pass `send_text`."
+                "Create a scheduled task. `name` is a short title, `cadence` is the person's own words (in 1 minute, just once, every morning at 7:30, weekdays at 9, every 4 hours, Fridays at 16:00) — pass delay phrases unchanged, never as a clock — and `prompt` is what Sovra should do when it runs. For a confirmed timed WhatsApp or Telegram text, also pass `send_channel`, `send_recipient`, and `send_text`; that job sends at the scheduled time without another Send click. For a confirmed web search, pass `search_query`, `send_channel` whats_app, and `send_recipient`, and do not pass `send_text`. A group gets one short summary. A saved person gets one new finding each time the job runs; a finding already sent is not sent again, and an empty lookup sends nothing."
             }
             Self::Pause => {
                 "Pause a scheduled task so it stops running until resumed. `id` comes from list_schedules."
@@ -135,7 +141,7 @@ impl Kind {
                     ),
                     "send_text": string("Exact words to send at the scheduled time. Leave this out when search_query is set."),
                     "search_query": string(
-                        "What to look up on the web when the task runs. The short summary of what is found is sent then. Do not also pass send_text.",
+                        "What to look up on the web when the task runs. A group gets the short summary. A saved person gets one new finding each run, not a paragraph stored now. Do not also pass send_text.",
                     ),
                 },
                 "required": ["name", "prompt"],
@@ -199,11 +205,11 @@ fn create_command(
             serde_json::from_value(args.get("send_channel").cloned().unwrap_or(Value::Null))
                 .map_err(|_| "Choose whats_app or telegram for send_channel.".to_owned())?;
         if channel != ChannelKind::WhatsApp {
-            return Err("A search that sends to a group works on WhatsApp.".into());
+            return Err("A search that sends works on WhatsApp.".into());
         }
         let recipient = text("send_recipient");
         if recipient.is_empty() {
-            return Err("Say which WhatsApp group should get the summary.".into());
+            return Err("Say who should get what the search finds.".into());
         }
         return Ok(ScheduleCommand::CreateResearch {
             name,
@@ -497,15 +503,17 @@ mod tests {
     }
 
     #[test]
-    fn assistant_create_schedule_binds_dad_for_an_hour() {
+    fn assistant_create_schedule_looks_up_a_new_feature_for_dad_each_time() {
         use sovra_core::people::{PeopleBook, Reach};
-        use sovra_core::{ScheduleBook, Timestamp, create_send_in_book};
+        use sovra_core::{ScheduleBook, Timestamp, create_research_in_book};
 
-        const TEXT: &str = "The iPhone Duo folds two screens into one phone: a large inner display, a cover screen you can use while it is closed, Apple Intelligence, cameras on both sides, all-day battery, and the apps you already use.";
+        const QUERY: &str = "iPhone Duo features";
         assert!(
             PROCEDURE.contains("every 10 minutes for 1 hour"),
             "{PROCEDURE}"
         );
+        assert!(PROCEDURE.contains("Do not pass send_text"), "{PROCEDURE}");
+        assert!(PROCEDURE.contains("already sent"), "{PROCEDURE}");
         let mut people = PeopleBook::default();
         people.observe_handle(Reach::WhatsApp, "+447700900111", "Dad");
         people.observe_handle(Reach::WhatsApp, "+447700900222", "Aiden Hall");
@@ -513,40 +521,44 @@ mod tests {
             .command(&json!({
                 "name": "Text Dad",
                 "cadence": "every 10 minutes for 1 hour",
-                "prompt": "Text Dad about the iPhone Duo",
+                "prompt": "Look up one new iPhone Duo feature and text Dad",
                 "send_channel": "whats_app",
                 "send_recipient": "my dad",
-                "send_text": TEXT,
+                "search_query": QUERY,
             }))
             .expect("a saved name is not rejected before lookup");
-        let ScheduleCommand::Create {
+        let ScheduleCommand::CreateResearch {
             name,
             cadence,
             prompt,
-            send: Some(send),
+            request,
         } = command
         else {
-            panic!("expected a timed create, got {command:?}");
+            panic!("expected a lookup each time, got {command:?}");
         };
-        assert_eq!(send.recipient, "my dad");
+        assert_eq!(request.recipient, "my dad");
+        assert_eq!(request.query, QUERY);
         assert_eq!(cadence, "every 10 minutes for 1 hour");
-        assert!(!send.recipient.starts_with('+'), "{}", send.recipient);
+        assert!(!request.recipient.starts_with('+'), "{}", request.recipient);
         let mut book = ScheduleBook::default();
-        let item = create_send_in_book(
+        let item = create_research_in_book(
             &mut book,
-            &people,
-            &[],
             &name,
             &cadence,
             &prompt,
-            send,
+            request,
+            &people,
+            &[],
             Timestamp(0),
             0,
         )
         .expect("stored job");
-        let saved = item.send.expect("timed text");
+        assert!(item.send.is_none(), "the message body is not frozen");
+        let saved = item.research.expect("lookup job");
         assert_eq!(saved.recipient, "person:person-1");
-        assert_eq!(saved.text, TEXT);
+        assert_eq!(saved.query, QUERY);
+        assert_eq!(saved.sent.len(), 0);
         assert_eq!(saved.channel, ChannelKind::WhatsApp);
+        assert_ne!(saved.query, prompt);
     }
 }

@@ -812,3 +812,239 @@ async fn whatsapp_link_pairs_answers_on_the_phone_and_unlinks() {
     assert_eq!(channel.forgotten.load(Ordering::SeqCst), 2);
     stop(client).await;
 }
+
+const DAD_FEATURES: [&str; 6] = [
+    "A large inner display folds open.",
+    "A cover screen works while the phone is closed.",
+    "Apple Intelligence runs on the device.",
+    "Cameras sit on both sides.",
+    "The battery lasts all day.",
+    "The apps you already use still run.",
+];
+const DAD_JID: &str = "447700900111@s.whatsapp.net";
+
+fn scripted_findings(
+    findings: Vec<Option<&'static str>>,
+) -> (sovra_adk::SearchClient, Arc<AtomicU64>) {
+    let calls = Arc::new(AtomicU64::new(0));
+    let queue = Arc::new(Mutex::new(std::collections::VecDeque::from(findings)));
+    let calls_for_search = Arc::clone(&calls);
+    let client = sovra_adk::SearchClient::from_fn(move |_query| {
+        let call = calls_for_search.fetch_add(1, Ordering::SeqCst) + 1;
+        let next = queue.lock().expect("findings").pop_front().flatten();
+        let body = match next {
+            Some(feature) => json!({
+                "results": [{
+                    "title": "Listing",
+                    "url": format!("https://example.com/duo-{call}"),
+                    "content": feature,
+                }]
+            })
+            .to_string(),
+            None => r#"{"results":[]}"#.to_owned(),
+        };
+        async move { Ok(body) }
+    });
+    (client, calls)
+}
+
+fn feature_client(channel: Arc<ScriptedChannel>, search: sovra_adk::SearchClient) -> Client {
+    sovra_runtime::start_with_services(
+        "dad-feature-schedule-test",
+        AgentConfig::default(),
+        sovra_runtime::RuntimeServices {
+            messaging: sovra_runtime::MessagingChannels {
+                whatsapp: Some(channel),
+                telegram: None,
+            },
+            schedule_search: Some(search),
+            ..sovra_runtime::RuntimeServices::default()
+        },
+    )
+    .expect("runtime")
+}
+
+async fn wait_sent(channel: &ScriptedChannel, count: usize) -> Vec<(String, String)> {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let sent = channel.session.sent.lock().expect("sent").clone();
+            if sent.len() == count {
+                return sent;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the due run sends")
+}
+
+async fn wait_runs(client: &Client, succeeded: usize, failed: usize) {
+    event(client, |event| {
+        let Event::Schedule(sovra_core::ScheduleEvent::Snapshot { runs, .. }) = event else {
+            return false;
+        };
+        let ok = runs
+            .iter()
+            .filter(|run| run.outcome == Some(sovra_core::RunOutcome::Succeeded))
+            .count();
+        let bad = runs
+            .iter()
+            .filter(|run| run.outcome == Some(sovra_core::RunOutcome::Failed))
+            .count();
+        ok == succeeded && bad == failed
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn dad_hour_dispatches_six_features_and_skips_empty_or_repeat() {
+    use sovra_core::connections::ChannelKind;
+    use sovra_core::people::SyncedContact;
+    use sovra_core::{ResearchRequest, ScheduleCommand, ScheduleEvent, ScheduleStatus};
+
+    let mut script: Vec<Option<&str>> = DAD_FEATURES.iter().copied().map(Some).collect();
+    script.push(Some(DAD_FEATURES[0]));
+    script.push(Some(DAD_FEATURES[0]));
+    script.push(None);
+    let (search, calls) = scripted_findings(script);
+    let channel = Arc::new(ScriptedChannel::default());
+    let client = feature_client(Arc::clone(&channel), search);
+    open_whatsapp(&client, &channel, true).await;
+    channel.emit(ChannelEvent::Contacts(vec![SyncedContact {
+        name: "Dad".into(),
+        phone: "+447700900111".into(),
+        removed: false,
+    }]));
+    event(&client, |event| {
+        matches!(
+            event,
+            Event::Connections(ConnectionEvent::PeopleChanged(book))
+                if book.people.iter().any(|person| person.title() == "Dad")
+        )
+    })
+    .await;
+
+    client
+        .send(Command::Schedule(ScheduleCommand::CreateResearch {
+            name: "Text Dad".into(),
+            cadence: "every 10 minutes for 1 hour".into(),
+            prompt: "Look up one new iPhone Duo feature and text Dad".into(),
+            request: ResearchRequest {
+                channel: ChannelKind::WhatsApp,
+                recipient: "my dad".into(),
+                query: "iPhone Duo features".into(),
+            },
+        }))
+        .expect("create");
+    let created = event(&client, |event| {
+        matches!(
+            event,
+            Event::Schedule(ScheduleEvent::Snapshot { schedules, .. }) if schedules.len() == 1
+        )
+    })
+    .await;
+    let Event::Schedule(ScheduleEvent::Snapshot { schedules, .. }) = created else {
+        panic!("{created:?}");
+    };
+    let item = &schedules[0];
+    assert_eq!(item.status, ScheduleStatus::Active);
+    assert!(item.send.is_none(), "the message body is not frozen");
+    let research = item.research.as_ref().expect("lookup job");
+    assert_eq!(research.recipient, "person:person-1");
+    assert_eq!(research.query, "iPhone Duo features");
+    assert_eq!(research.sent.len(), 0);
+    let start = item.created_at;
+    assert_eq!(item.next_run_at, start);
+
+    for (step, feature) in DAD_FEATURES.iter().enumerate() {
+        client
+            .send(Command::Schedule(ScheduleCommand::Tick {
+                now: sovra_core::Timestamp(
+                    start.0 + i64::try_from(step).expect("slot") * 10 * 60_000,
+                ),
+            }))
+            .expect("tick");
+        let sent = wait_sent(&channel, step + 1).await;
+        assert_eq!(sent[step].0, DAD_JID);
+        assert_eq!(sent[step].1, *feature);
+        wait_runs(&client, step + 1, 0).await;
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 6);
+    client
+        .send(Command::Schedule(ScheduleCommand::Tick {
+            now: sovra_core::Timestamp(start.0 + 3_600_000),
+        }))
+        .expect("hour tick");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(channel.session.sent.lock().expect("sent").len(), 6);
+    assert_eq!(calls.load(Ordering::SeqCst), 6);
+
+    client
+        .send(Command::Schedule(ScheduleCommand::CreateResearch {
+            name: "Text Dad again".into(),
+            cadence: "every 10 minutes for 1 hour".into(),
+            prompt: "Look up one new iPhone Duo feature and text Dad".into(),
+            request: ResearchRequest {
+                channel: ChannelKind::WhatsApp,
+                recipient: "dad".into(),
+                query: "iPhone Duo features".into(),
+            },
+        }))
+        .expect("second job");
+    let second = event(&client, |event| {
+        matches!(
+            event,
+            Event::Schedule(ScheduleEvent::Snapshot { schedules, .. })
+                if schedules.iter().any(|item| item.name == "Text Dad again")
+        )
+    })
+    .await;
+    let Event::Schedule(ScheduleEvent::Snapshot { schedules, .. }) = second else {
+        panic!("{second:?}");
+    };
+    let again = schedules
+        .iter()
+        .find(|item| item.name == "Text Dad again")
+        .expect("second job");
+    assert_eq!(
+        again.research.as_ref().expect("lookup").recipient,
+        "person:person-1"
+    );
+    let again_at = again.created_at;
+
+    client
+        .send(Command::Schedule(ScheduleCommand::Tick { now: again_at }))
+        .expect("first of the second job");
+    let sent = wait_sent(&channel, 7).await;
+    assert_eq!(sent[6].0, DAD_JID);
+    assert_eq!(sent[6].1, DAD_FEATURES[0]);
+    wait_runs(&client, 7, 0).await;
+
+    client
+        .send(Command::Schedule(ScheduleCommand::Tick {
+            now: sovra_core::Timestamp(again_at.0 + 10 * 60_000),
+        }))
+        .expect("repeat");
+    wait_runs(&client, 7, 1).await;
+    assert_eq!(channel.session.sent.lock().expect("sent").len(), 7);
+
+    client
+        .send(Command::Schedule(ScheduleCommand::Tick {
+            now: sovra_core::Timestamp(again_at.0 + 20 * 60_000),
+        }))
+        .expect("empty");
+    wait_runs(&client, 7, 2).await;
+    assert_eq!(channel.session.sent.lock().expect("sent").len(), 7);
+    assert_eq!(calls.load(Ordering::SeqCst), 9);
+    let texts: Vec<String> = channel
+        .session
+        .sent
+        .lock()
+        .expect("sent")
+        .iter()
+        .map(|(_, text)| text.clone())
+        .collect();
+    assert_eq!(texts[..6], DAD_FEATURES.map(String::from));
+    assert_eq!(texts[6], DAD_FEATURES[0]);
+    stop(client).await;
+}

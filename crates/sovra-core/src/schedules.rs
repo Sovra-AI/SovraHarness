@@ -12,7 +12,7 @@ use crate::communications::{
 use crate::connections::{ChannelKind, SyncedGroup};
 use crate::memory::Timestamp;
 use crate::people::PeopleBook;
-use crate::web_search::RankedSearch;
+use crate::web_search::{RankedSearch, SearchHit};
 
 const MINUTE_MS: i64 = 60_000;
 const HOUR_MS: i64 = 3_600_000;
@@ -161,10 +161,10 @@ pub struct ScheduledSend {
     pub text: String,
 }
 
-/// A confirmed search whose short summary is sent when the job fires.
+/// A confirmed search whose findings are written when the job fires.
 ///
-/// The query is saved. The findings are written at fire time, not frozen here.
-/// `recipient` is a group name or exact group id; saving resolves it.
+/// The query is saved. The message is not frozen here. `recipient` is a saved
+/// person's name, `person:<id>`, a group name, or an exact group id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResearchRequest {
     pub channel: ChannelKind,
@@ -172,12 +172,19 @@ pub struct ResearchRequest {
     pub query: String,
 }
 
-/// Saved search-then-send. `recipient` is the one resolved `WhatsApp` group id.
+/// Saved search-then-send.
+///
+/// `recipient` is one `WhatsApp` group id, or `person:<id>` for one saved person.
+/// A person job sends one new finding each time it fires and remembers that
+/// finding in [`Self::sent`] so a later fire does not repeat it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResearchSend {
     pub channel: ChannelKind,
     pub recipient: String,
     pub query: String,
+    /// Findings this job has already sent, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sent: Vec<String>,
 }
 
 /// A recurring prompt the runtime fires on cadence, optionally a timed send.
@@ -396,7 +403,8 @@ pub enum ScheduleCommand {
         prompt: String,
         send: Option<ScheduledSend>,
     },
-    /// Search when the job fires, then send one short summary to one group.
+    /// Search when the job fires. A group gets one short summary. A saved person
+    /// gets one new finding each fire.
     CreateResearch {
         name: String,
         cadence: String,
@@ -635,11 +643,14 @@ pub fn create_in_book(
     Ok(item)
 }
 
-/// Saves a search-then-send job. A unique group name or exact group id is stored
-/// as that group's id. Nothing is transmitted here.
+/// Saves a search-then-send job. Nothing is transmitted here.
+///
+/// One saved person is stored as `person:<id>`. A unique group name or exact
+/// group id is stored as that group's id. A person job later sends one new
+/// finding per fire. A group job later sends one short summary.
 #[expect(
     clippy::too_many_arguments,
-    reason = "same fields as create_in_book, plus the stored groups used to bind one recipient"
+    reason = "same fields as create_in_book, plus the people and groups used to bind one recipient"
 )]
 pub fn create_research_in_book(
     book: &mut ScheduleBook,
@@ -647,6 +658,7 @@ pub fn create_research_in_book(
     cadence: &str,
     prompt: &str,
     request: ResearchRequest,
+    people: &PeopleBook,
     groups: &[SyncedGroup],
     now: Timestamp,
     tz_offset_minutes: i32,
@@ -667,8 +679,12 @@ pub fn create_research_in_book(
     if query.is_empty() {
         return Err(ScheduleError("Say what to search for.".into()));
     }
-    let recipient = resolve_scheduled_group(groups, channel, &recipient)
-        .map_err(|error| ScheduleError(error.to_string()))?;
+    if channel != ChannelKind::WhatsApp {
+        return Err(ScheduleError(
+            "A search that sends works on WhatsApp.".into(),
+        ));
+    }
+    let recipient = bind_research_recipient(people, groups, channel, &recipient)?;
     let cadence = parse_cadence(cadence);
     let id = book.alloc_id("sched");
     let item = ScheduleItem {
@@ -681,6 +697,7 @@ pub fn create_research_in_book(
             channel,
             recipient,
             query: query.to_owned(),
+            sent: Vec::new(),
         }),
         status: ScheduleStatus::Active,
         created_at: now,
@@ -689,6 +706,100 @@ pub fn create_research_in_book(
     };
     book.schedules.push(item.clone());
     Ok(item)
+}
+
+/// The one finding this job has not already sent.
+///
+/// The text is that finding alone. An empty lookup, a blank hit, or a finding
+/// already sent returns nothing, so the caller does not invent a message.
+pub fn one_fresh_feature(ranked: &RankedSearch, already: &[String]) -> Option<String> {
+    ranked.hits.iter().find_map(|hit| {
+        let feature = feature_text(hit);
+        if feature.is_empty() || already.contains(&feature) {
+            return None;
+        }
+        validate_message(&feature).ok()?;
+        Some(feature)
+    })
+}
+
+/// Records one new finding on the job when the lookup has something new to send.
+pub fn take_fresh_feature(
+    book: &mut ScheduleBook,
+    schedule_id: &str,
+    ranked: &RankedSearch,
+) -> Option<String> {
+    let already = book
+        .schedules
+        .iter()
+        .find(|item| item.id == schedule_id)
+        .and_then(|item| item.research.as_ref())
+        .map(|research| research.sent.clone())
+        .unwrap_or_default();
+    let feature = one_fresh_feature(ranked, &already)?;
+    let research = book
+        .schedules
+        .iter_mut()
+        .find(|item| item.id == schedule_id)
+        .and_then(|item| item.research.as_mut())?;
+    research.sent.push(feature.clone());
+    Some(feature)
+}
+
+fn feature_text(hit: &SearchHit) -> String {
+    let snippet = plain_line(&hit.snippet);
+    if !snippet.is_empty() {
+        return snippet;
+    }
+    plain_line(&hit.title)
+}
+
+fn bind_research_recipient(
+    people: &PeopleBook,
+    groups: &[SyncedGroup],
+    channel: ChannelKind,
+    recipient: &str,
+) -> Result<String, ScheduleError> {
+    let recipient = recipient.trim();
+    if recipient.is_empty() {
+        return Err(ScheduleError(
+            "Say who should get what the search finds.".into(),
+        ));
+    }
+    if let Some(id) = recipient.strip_prefix("person:") {
+        people
+            .messaging_address(id, channel)
+            .map_err(|error| ScheduleError(error.to_string()))?;
+        return Ok(format!("person:{id}"));
+    }
+    if concrete_scheduled_recipient(channel, recipient).is_ok() {
+        return Ok(recipient.to_owned());
+    }
+    match people.people_for(recipient).as_slice() {
+        [person] => {
+            people
+                .messaging_address(&person.id, channel)
+                .map_err(|error| ScheduleError(error.to_string()))?;
+            Ok(format!("person:{}", person.id))
+        }
+        [] => {
+            if people.people.is_empty() && groups.is_empty() {
+                return Err(ScheduleError(nobody_saved(people, recipient)));
+            }
+            match resolve_scheduled_group(groups, channel, recipient) {
+                Ok(id) => Ok(id),
+                Err(error) => {
+                    let message = error.to_string();
+                    if message.contains("More than one") || people.people.is_empty() {
+                        Err(ScheduleError(message))
+                    } else {
+                        Err(ScheduleError(nobody_saved(people, recipient)))
+                    }
+                }
+            }
+        }
+        many => Err(ScheduleError(which_person(recipient, many))),
+    }
 }
 
 pub fn pause_in_book(book: &mut ScheduleBook, id: &str) -> Result<(), ScheduleError> {
@@ -823,7 +934,7 @@ fn plain_line(value: &str) -> String {
         .to_owned()
 }
 
-/// Saves a timed WhatsApp or Telegram text. A name is looked up across every
+/// Saves a timed `WhatsApp` or Telegram text. A name is looked up across every
 /// saved person before it can be rejected. One match is stored as `person:<id>`.
 #[expect(
     clippy::too_many_arguments,
@@ -922,7 +1033,8 @@ fn which_person(recipient: &str, people: &[&crate::people::Person]) -> String {
         shown.join(", ")
     );
     if extra > 0 {
-        message.push_str(&format!(" And {extra} more. Say more of the name."));
+        use std::fmt::Write;
+        let _ = write!(message, " And {extra} more. Say more of the name.");
     }
     message
 }
@@ -1453,6 +1565,19 @@ mod tests {
 
     const NINE: i64 = 9 * HOUR_MS;
 
+    fn feature_hit(text: &str) -> RankedSearch {
+        RankedSearch {
+            hits: vec![SearchHit {
+                title: "Listing".into(),
+                url: "https://example.com/duo".into(),
+                snippet: text.into(),
+                sources: Vec::new(),
+            }],
+            errors: Vec::new(),
+            pages: Vec::new(),
+        }
+    }
+
     fn book_with(item: ScheduleItem) -> ScheduleBook {
         ScheduleBook {
             next_seq: 1,
@@ -1617,10 +1742,18 @@ mod tests {
     }
 
     #[test]
-    fn dad_whatsapp_hour_texts_the_saved_person_six_times_then_stops() {
+    fn dad_hour_sends_six_looked_up_features_then_stops() {
         use crate::people::Reach;
 
-        const IPHONE_DUO: &str = "The iPhone Duo folds two screens into one phone: a large inner display, a cover screen you can use while it is closed, Apple Intelligence, cameras on both sides, all-day battery, and the apps you already use.";
+        const FEATURES: [&str; 6] = [
+            "A large inner display folds open.",
+            "A cover screen works while the phone is closed.",
+            "Apple Intelligence runs on the device.",
+            "Cameras sit on both sides.",
+            "The battery lasts all day.",
+            "The apps you already use still run.",
+        ];
+        const QUERY: &str = "iPhone Duo features";
         let cadence = "every 10 minutes for 1 hour";
         let parsed = parse_cadence(cadence);
         assert_eq!(
@@ -1632,19 +1765,20 @@ mod tests {
         );
         assert_eq!(parsed.label(), "Every 10 minutes for 1 hour");
 
+        let request = |recipient: &str| ResearchRequest {
+            channel: ChannelKind::WhatsApp,
+            recipient: recipient.into(),
+            query: QUERY.into(),
+        };
         let mut empty = ScheduleBook::default();
-        let missing = create_send_in_book(
+        let missing = create_research_in_book(
             &mut empty,
-            &PeopleBook::default(),
-            &[],
             "Text Dad",
             cadence,
-            "Text Dad about the iPhone Duo",
-            ScheduledSend {
-                channel: ChannelKind::WhatsApp,
-                recipient: "dad".into(),
-                text: IPHONE_DUO.into(),
-            },
+            "Look up one new iPhone Duo feature and text Dad",
+            request("dad"),
+            &PeopleBook::default(),
+            &[],
             Timestamp(0),
             0,
         )
@@ -1657,18 +1791,14 @@ mod tests {
         unnumbered_people.observe_handle(Reach::Email, "dad@example.com", "Dad");
         unnumbered_people.observe_handle(Reach::WhatsApp, "+447700900222", "Aiden Hall");
         let mut unnumbered = ScheduleBook::default();
-        let no_number = create_send_in_book(
+        let no_number = create_research_in_book(
             &mut unnumbered,
-            &unnumbered_people,
-            &[],
             "Text Dad",
             cadence,
-            "Text Dad about the iPhone Duo",
-            ScheduledSend {
-                channel: ChannelKind::WhatsApp,
-                recipient: "dad".into(),
-                text: IPHONE_DUO.into(),
-            },
+            "Look up one new iPhone Duo feature and text Dad",
+            request("dad"),
+            &unnumbered_people,
+            &[],
             Timestamp(0),
             0,
         )
@@ -1689,48 +1819,53 @@ mod tests {
         }
 
         let mut book = ScheduleBook::default();
-        let item = create_send_in_book(
+        let item = create_research_in_book(
             &mut book,
-            &people,
-            &[],
             "Text Dad",
             cadence,
-            "Text Dad about the iPhone Duo",
-            ScheduledSend {
-                channel: ChannelKind::WhatsApp,
-                recipient: "my dad".into(),
-                text: IPHONE_DUO.into(),
-            },
+            "Look up one new iPhone Duo feature and text Dad",
+            request("my dad"),
+            &people,
+            &[],
             Timestamp(0),
             0,
         )
         .expect("one saved dad");
         assert_eq!(book.schedules.len(), 1);
         assert_eq!(item.next_run_at, Timestamp(0));
-        let saved = item.send.expect("timed text");
+        assert!(
+            item.send.is_none(),
+            "the message is not frozen at create time"
+        );
+        let saved = item.research.expect("lookup job");
         assert_eq!(saved.recipient, "person:person-1");
-        assert_eq!(saved.text, IPHONE_DUO);
         assert_eq!(saved.channel, ChannelKind::WhatsApp);
+        assert_eq!(saved.query, QUERY);
+        assert_eq!(saved.sent.len(), 0);
 
+        let mut sent = Vec::new();
         let mut sent_at = Vec::new();
-        for step in 0..6 {
-            let at = Timestamp(step * 10 * MINUTE_MS);
+        for (step, feature) in FEATURES.iter().enumerate() {
+            let at = Timestamp(i64::try_from(step).expect("slot") * 10 * MINUTE_MS);
             assert_eq!(book.schedules[0].next_run_at, at, "due slot {step}");
             let effect = tick(&mut book, at);
             assert_eq!(effect.fire.len(), 1, "slot {step}");
-            let send = effect.fire[0].send.clone().expect("whatsapp payload");
-            assert_eq!(send.recipient, saved.recipient);
-            assert_eq!(send.text, IPHONE_DUO);
-            assert_eq!(send.channel, ChannelKind::WhatsApp);
+            let fire = &effect.fire[0];
+            assert!(fire.send.is_none(), "slot {step} has no frozen text");
+            let research = fire.research.clone().expect("lookup");
+            assert_eq!(research.recipient, saved.recipient);
+            assert_eq!(research.channel, ChannelKind::WhatsApp);
+            assert_eq!(research.sent.len(), step);
+            let text = take_fresh_feature(&mut book, &fire.schedule_id, &feature_hit(feature))
+                .expect("one new feature");
+            assert_eq!(text, *feature);
+            assert_ne!(text, QUERY);
+            assert_ne!(text, fire.prompt);
+            sent.push(text);
             sent_at.push(at.0);
-            assert!(complete_run(
-                &mut book,
-                &effect.fire[0].session_id,
-                true,
-                None,
-                at
-            ));
+            assert!(complete_run(&mut book, &fire.session_id, true, None, at));
         }
+        assert_eq!(sent, FEATURES);
         assert_eq!(
             sent_at,
             vec![
@@ -1742,6 +1877,47 @@ mod tests {
                 50 * MINUTE_MS,
             ]
         );
+        let remembered = book.schedules[0]
+            .research
+            .as_ref()
+            .expect("lookup job")
+            .sent
+            .clone();
+        assert_eq!(remembered, FEATURES);
+        let repeated = take_fresh_feature(&mut book, &item.id, &feature_hit(FEATURES[0]));
+        assert!(
+            repeated.is_none(),
+            "a feature already sent is not sent again"
+        );
+        assert_eq!(
+            book.schedules[0].research.as_ref().expect("lookup").sent,
+            remembered
+        );
+        let blank = take_fresh_feature(
+            &mut book,
+            &item.id,
+            &RankedSearch {
+                hits: vec![SearchHit {
+                    title: " ".into(),
+                    url: "https://example.com/blank".into(),
+                    snippet: " ".into(),
+                    sources: Vec::new(),
+                }],
+                errors: Vec::new(),
+                pages: Vec::new(),
+            },
+        );
+        assert!(blank.is_none(), "a blank lookup does not invent a feature");
+        let empty = take_fresh_feature(
+            &mut book,
+            &item.id,
+            &RankedSearch {
+                hits: Vec::new(),
+                errors: vec!["offline".into()],
+                pages: Vec::new(),
+            },
+        );
+        assert!(empty.is_none(), "an empty lookup sends nothing");
         let after = tick(&mut book, Timestamp(HOUR_MS));
         assert_eq!(after.fire.len(), 0);
         assert_eq!(after.skipped.len(), 0);
@@ -1750,18 +1926,14 @@ mod tests {
 
         people.observe_handle(Reach::WhatsApp, "+447700900333", "Dad Smith");
         let mut ambiguous = ScheduleBook::default();
-        let err = create_send_in_book(
+        let err = create_research_in_book(
             &mut ambiguous,
-            &people,
-            &[],
             "Text Dad",
             cadence,
-            "Text Dad about the iPhone Duo",
-            ScheduledSend {
-                channel: ChannelKind::WhatsApp,
-                recipient: "dad".into(),
-                text: IPHONE_DUO.into(),
-            },
+            "Look up one new iPhone Duo feature and text Dad",
+            request("dad"),
+            &people,
+            &[],
             Timestamp(0),
             0,
         )
@@ -1769,6 +1941,7 @@ mod tests {
         let err = err.to_string();
         assert!(err.contains("Dad") && err.contains("Dad Smith"), "{err}");
         assert!(err.contains("which"), "{err}");
+        assert!(!err.contains("+447"), "{err}");
         assert_eq!(ambiguous.schedules.len(), 0);
     }
 
@@ -2164,6 +2337,7 @@ mod tests {
             "every morning at 615 am",
             "Search and send a short note",
             request,
+            &PeopleBook::default(),
             std::slice::from_ref(&group),
             Timestamp(0),
             240,
@@ -2192,6 +2366,7 @@ mod tests {
                 recipient: group.id.clone(),
                 query: "investments in AI in the UAE".into(),
             },
+            &PeopleBook::default(),
             std::slice::from_ref(&group),
             Timestamp(0),
             240,
@@ -2214,6 +2389,7 @@ mod tests {
                 recipient: "The Gentlemen".into(),
                 query: "investments in AI in the UAE".into(),
             },
+            &PeopleBook::default(),
             &[group.clone(), twin],
             Timestamp(0),
             240,
@@ -2233,6 +2409,7 @@ mod tests {
                 recipient: "Missing".into(),
                 query: "investments in AI in the UAE".into(),
             },
+            &PeopleBook::default(),
             std::slice::from_ref(&group),
             Timestamp(0),
             240,
@@ -2251,6 +2428,7 @@ mod tests {
                 recipient: "The Gentlemen".into(),
                 query: "investments in AI in the UAE".into(),
             },
+            &PeopleBook::default(),
             std::slice::from_ref(&group),
             Timestamp(0),
             240,
@@ -2268,6 +2446,7 @@ mod tests {
                 recipient: "The Gentlemen".into(),
                 query: "  ".into(),
             },
+            &PeopleBook::default(),
             std::slice::from_ref(&group),
             Timestamp(0),
             240,
@@ -2276,7 +2455,7 @@ mod tests {
         assert!(err.0.contains("Say what to search for"), "{err}");
 
         let ranked = RankedSearch {
-            hits: vec![crate::SearchHit {
+            hits: vec![SearchHit {
                 title: "UAE AI fund".into(),
                 url: "https://example.com/uae-ai".into(),
                 snippet: "STUB-FINDING-UAE-AI-FUND".into(),

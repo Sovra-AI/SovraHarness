@@ -14,6 +14,13 @@ package version.
 
 ## [Unreleased]
 
+- **A timed WhatsApp to one saved person can look up a new fact each time.**
+  Saying "text my dad every 10 minutes for 1 hour" about the iPhone Duo is still
+  one job to that person. Each time it is due, Sovra looks up one feature and
+  sends only that. The six texts are different. It does not save one paragraph
+  and repeat it. If a lookup finds nothing, or only a feature this job already
+  sent, it sends nothing and does not make a feature up.
+
 - **WhatsApp contact search looks through everyone who is saved.** Saying "dad"
   finds a saved person named Dad, including from "my dad", and a last name finds
   that person too. A timed text to one matching person is saved to that person.
