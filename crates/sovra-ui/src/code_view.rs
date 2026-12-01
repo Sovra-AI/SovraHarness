@@ -4,6 +4,7 @@
 
 mod files;
 mod git;
+mod goal;
 mod transcript;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -111,7 +112,14 @@ struct SessionRow {
     branch: Option<String>,
 }
 
+struct SubmittedGoal {
+    input: String,
+    prompt: String,
+    accepted: bool,
+}
+
 struct Snapshot {
+    goal: Option<sovra_core::code::goal::GoalState>,
     active: Option<CodeSessionSummary>,
     rows: Vec<SessionRow>,
     files: Vec<String>,
@@ -213,6 +221,8 @@ pub(crate) struct CodeView {
     refresh: ControlRefresh,
     selected: Option<String>,
     drafts: BTreeMap<String, Draft>,
+    submitted_goals: BTreeMap<String, SubmittedGoal>,
+    goal_details: BTreeSet<String>,
     session_list: ListState,
     shown_sessions: Vec<String>,
     /// Tool calls the developer opened to see their change or output.
@@ -429,6 +439,8 @@ impl CodeView {
             },
             selected: None,
             drafts: BTreeMap::new(),
+            submitted_goals: BTreeMap::new(),
+            goal_details: BTreeSet::new(),
             // The list only measures rows inside its overdraw and cannot scroll past
             // measured rows: with none, a header that exactly fills a short pane hides
             // every session below it.
@@ -481,6 +493,10 @@ impl CodeView {
         let state = &shell.read(cx).state.code;
         let active = state.active_session().cloned();
         Snapshot {
+            goal: active
+                .as_ref()
+                .and_then(|session| state.goals.get(&session.id))
+                .cloned(),
             files: active
                 .as_ref()
                 .and_then(|s| state.instructions.get(&s.id))
@@ -567,6 +583,18 @@ impl CodeView {
             }
         }
         match event {
+            CodeEvent::GoalAccepted { session_id, input } => {
+                if let Some(submitted) = self.submitted_goals.get_mut(session_id)
+                    && submitted.input == *input
+                {
+                    submitted.accepted = true;
+                }
+            }
+            CodeEvent::Error(_) => {
+                self.submitted_goals
+                    .retain(|_, submitted| submitted.accepted);
+                self.refresh.selection = true;
+            }
             CodeEvent::Loaded { .. } => {
                 self.refresh.selection = true;
                 if let Some(id) = &state.active {
@@ -645,9 +673,9 @@ impl CodeView {
             CodeEvent::ModeChanged { .. }
             | CodeEvent::ModelChanged { .. }
             | CodeEvent::LanguageChanged { .. }
-            | CodeEvent::DeviceChanged { .. }
-            | CodeEvent::Error(_) => self.refresh.selection = true,
-            CodeEvent::InstructionsLoaded { .. }
+            | CodeEvent::DeviceChanged { .. } => self.refresh.selection = true,
+            CodeEvent::GoalChanged { .. }
+            | CodeEvent::InstructionsLoaded { .. }
             | CodeEvent::Folder { .. }
             | CodeEvent::FileSaved { .. }
             | CodeEvent::FilesFound { .. }
@@ -708,6 +736,41 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) {
         if prompt.trim().is_empty() {
+            return;
+        }
+        if let Some(input) = sovra_core::code::goal::slash_input(&prompt) {
+            if let Err(message) = sovra_core::code::goal::parse_input(input) {
+                self.notice = Some(message);
+                cx.notify();
+                return;
+            }
+            if self
+                .submitted_goals
+                .get(session_id)
+                .is_some_and(|submitted| !submitted.accepted && submitted.prompt == prompt)
+            {
+                return;
+            }
+            let input = input.to_owned();
+            let command = CodeCommand::Goal {
+                session_id: session_id.to_owned(),
+                input: input.clone(),
+            };
+            match cx.global::<RuntimeClient>().0.send(Command::Code(command)) {
+                Ok(()) => {
+                    self.notice = None;
+                    self.submitted_goals.insert(
+                        session_id.to_owned(),
+                        SubmittedGoal {
+                            input,
+                            prompt,
+                            accepted: false,
+                        },
+                    );
+                }
+                Err(error) => self.notice = Some(error.to_string()),
+            }
+            cx.notify();
             return;
         }
         let running = self.shell.upgrade().is_some_and(|shell| {
@@ -809,8 +872,17 @@ impl CodeView {
                 .iter()
                 .map(|skill| (skill.name.clone(), skill.title.clone())),
         );
-        choices.retain(|(name, _)| name.to_lowercase().starts_with(&needle));
-        choices.dedup_by(|a, b| a.0 == b.0);
+        choices.insert(
+            0,
+            (
+                "goal".into(),
+                "Keep working toward a goal · pause, resume or clear".into(),
+            ),
+        );
+        let mut seen = BTreeSet::new();
+        choices.retain(|(name, _)| {
+            name.to_lowercase().starts_with(&needle) && seen.insert(name.clone())
+        });
         choices.truncate(MAX_SLASH_CHOICES);
         choices
     }
@@ -1667,6 +1739,15 @@ impl CodeView {
         if let Some(prompt) = self.carried.take() {
             draft.update(cx, |input, cx| input.set_value(prompt, window, cx));
         }
+        if self
+            .submitted_goals
+            .get(&session.id)
+            .is_some_and(|submitted| submitted.accepted)
+            && let Some(submitted) = self.submitted_goals.remove(&session.id)
+            && draft.read(cx).value().as_ref() == submitted.prompt
+        {
+            draft.update(cx, |input, cx| input.set_value("", window, cx));
+        }
         let text = draft.read(cx).value().to_string();
         let saved = text == session.draft;
         let running = transcript.is_some_and(|t| t.running);
@@ -1826,7 +1907,7 @@ impl CodeView {
                 .child("Shift+Tab switches"),
         );
         let id = session.id.clone();
-        actions = if running {
+        actions = if running && sovra_core::code::goal::slash_input(&text).is_none() {
             actions.child(
                 design::button("code-stop", "Stop", cx)
                     .icon(IconName::Square)
@@ -1866,6 +1947,12 @@ impl CodeView {
             .border_t_1()
             .border_color(cx.theme().border)
             .sovra_surface(Surface::Chrome, cx)
+            .children(
+                snapshot
+                    .goal
+                    .as_ref()
+                    .map(|goal| self.goal_panel(&session.id, goal, cx)),
+            )
             .children(slash_menu)
             .child(modes)
             .child(

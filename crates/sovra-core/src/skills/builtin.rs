@@ -23,6 +23,7 @@ impl Skill {
     pub fn friendly_card_copy(&self) -> SkillCardCopy {
         let friendly_title = match self.name.as_str() {
             "code" => "Work on a software project",
+            "goal" => "Keep working toward a coding goal",
             "training" => "Teach your own AI model with your group",
             "files" => "Attach files or photos",
             "file-explorer" => "Browse folders and read files",
@@ -115,6 +116,7 @@ impl Skill {
                 "Open my Documents folder and read my shopping list.".into(),
                 "/file-explorer".into(),
             ),
+            "goal" => ("Make the opening times on my garden club website easy to read on a phone, and check that the tests pass.".into(), "/goal Make the opening times easy to read on a phone, and check that the tests pass.".into()),
             "code" => ("Open the folder for my garden club website and make the opening times easier to read.".into(), "/code".into()),
             "training" => ("Open Training and press Start training to try the garden sample, or paste your family's recipes or choose a text file first. Watch the chart as it learns, then press Try it to see what it writes. Leave Train with my group on and everyone in your group gets the finished model. Turn on Add finished models to Ollama to run it with ollama run.".to_owned(), "/training".to_owned()),
             "files" => (
@@ -423,6 +425,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Work on a software project",
             "Open a folder, or connect a Raspberry Pi or another computer by its address, and say what you want. The helper reads the code, makes the changes, runs the tests and shows every change; your files sit beside the conversation. Ask for a wiring drawing and it draws one you can open. To build for a board, choose it on Plugins first. Press Deploy to send the project to the board and start it. It can look up a web page and follow the coding skills you keep in your project or home folder.",
             SkillAction::Code,
+            &[],
+        ),
+        action(
+            "goal",
+            "Keep working toward a coding goal",
+            "Set a goal in Code. The helper checks its progress and keeps working until it is done or needs you. Pause, resume or clear the goal at any time.",
+            SkillAction::CodeGoal,
             &[],
         ),
         action(

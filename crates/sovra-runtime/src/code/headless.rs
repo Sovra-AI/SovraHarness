@@ -50,6 +50,23 @@ async fn drive(
         out.flush()?;
         Ok(false)
     };
+    let goal_input = match sovra_core::code::goal::slash_input(&request.prompt)
+        .map(sovra_core::code::goal::parse_input)
+        .transpose()
+    {
+        Ok(input) => input,
+        Err(message) => return fail(out, &message),
+    };
+    if goal_input.is_some() && !request.files.is_empty() {
+        return fail(
+            out,
+            "Use file paths in the goal objective so the helper can read them. --file cannot be combined with /goal.",
+        );
+    }
+    let goal_runs = matches!(
+        goal_input,
+        Some(sovra_core::code::goal::GoalInput::Set(_) | sovra_core::code::goal::GoalInput::Resume)
+    );
     let send = |command: Command| client.send(command).map_err(|error| error.to_string());
 
     // The window normally asks for model settings; without it, this run does.
@@ -65,7 +82,9 @@ async fn drive(
     })
     .await;
     // No chosen model: the request still runs and reports the model problem itself.
-    if let Some(Err(problem)) = ready {
+    if let Some(Err(problem)) = ready
+        && (goal_input.is_none() || goal_runs)
+    {
         return fail(out, &problem);
     }
 
@@ -153,6 +172,7 @@ async fn drive(
         return fail(out, &message);
     }
     let turn = async {
+        let mut goal_accepted = false;
         loop {
             let Ok(event) = events.recv().await else {
                 return fail(out, "Sovra stopped before the request finished.");
@@ -167,6 +187,26 @@ async fn drive(
             if let Some(line) = headless_line(&event, now_ms()) {
                 writeln!(out, "{line}")?;
                 out.flush()?;
+            }
+            if goal_input.is_some() {
+                match &event {
+                    CodeEvent::GoalAccepted { .. } => {
+                        if !goal_runs {
+                            return Ok(true);
+                        }
+                        goal_accepted = true;
+                    }
+                    CodeEvent::GoalChanged {
+                        goal: Some(goal), ..
+                    } if goal_runs && goal_accepted => match goal.status {
+                        sovra_core::code::goal::GoalStatus::Complete => return Ok(true),
+                        sovra_core::code::goal::GoalStatus::Paused => return Ok(false),
+                        sovra_core::code::goal::GoalStatus::Active => {}
+                    },
+                    // A goal can have many worker turns before it settles.
+                    CodeEvent::TurnEnded { error: None, .. } if goal_runs => continue,
+                    _ => {}
+                }
             }
             match headless_step(&event, request.auto) {
                 HeadlessStep::Continue => {}

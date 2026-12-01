@@ -1093,3 +1093,6 @@ async fn run_reads_the_manifest_and_shows_as_one_line() {
     ));
     stop(client).await;
 }
+
+#[path = "goal_tests.rs"]
+mod goal;

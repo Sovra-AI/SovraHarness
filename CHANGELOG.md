@@ -14,6 +14,16 @@ package version.
 
 ## [Unreleased]
 
+- **Code goals keep working across turns.** `/goal <objective>` starts a saved goal
+  for the current project session. A separate reviewer checks actual tool evidence,
+  then continues, marks the goal met, or pauses with a reason. `/goal`, `pause`,
+  `resume` and `clear` have native controls and a Skills page example. Automatic
+  continuation prompts stay out of the visible conversation. Goals survive
+  summarisation and pause after restart, errors, repeated stalls or 50 continuation
+  rounds. Pending reviews are cancelled when the user changes the goal; owned
+  background commands wake a waiting review, with a 30-minute inactivity limit.
+  The headless runner waits for the goal outcome and prints goal state events.
+
 - **One way to set up a Raspberry Pi.** The Skills page's **Set up and use your Raspberry
   Pi** now opens Plugins at the Raspberry Pi, with its setup open once the plugin is on,
   instead of a separate older setup under Connections.

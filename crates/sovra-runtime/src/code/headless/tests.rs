@@ -378,3 +378,79 @@ fn a_folder_that_cannot_open_fails_the_run() {
     assert!(!ok);
     assert!(output.contains("doesn't exist"));
 }
+
+#[test]
+fn goal_headless_waits_for_the_review_and_controls_finish_without_a_turn() {
+    use sovra_core::code::goal::{GoalState, GoalStatus};
+    for input in ["Read the project twice", "pause", "clear", ""] {
+        let (commands, events, finished) = start(HeadlessRequest {
+            folder: "/work/project".into(),
+            prompt: format!("/goal {input}"),
+            mode: PermissionMode::Manual,
+            auto: false,
+            continue_last: false,
+            files: vec![],
+        });
+        assert!(matches!(
+            next(&commands),
+            Command::Models(ModelCommand::Load)
+        ));
+        events
+            .send_blocking(Event::Models(ModelEvent::ActiveModelStatus {
+                problem: None,
+            }))
+            .unwrap();
+        assert!(matches!(next(&commands), Command::Code(CodeCommand::Load)));
+        events
+            .send_blocking(Event::Code(CodeEvent::Loaded {
+                sessions: vec![],
+                sandboxed: false,
+            }))
+            .unwrap();
+        assert!(matches!(
+            next(&commands),
+            Command::Code(CodeCommand::Open { .. })
+        ));
+        events
+            .send_blocking(Event::Code(CodeEvent::Opened(session())))
+            .unwrap();
+        assert!(matches!(
+            next(&commands),
+            Command::Code(CodeCommand::Send { .. })
+        ));
+        let send = |event| events.send_blocking(Event::Code(event)).unwrap();
+        let prior = GoalState::new(1, "Previous goal".into())
+            .unwrap()
+            .pause("Restarted");
+        send(CodeEvent::GoalChanged {
+            session_id: "h1".into(),
+            goal: Some(prior),
+        });
+        send(CodeEvent::GoalAccepted {
+            session_id: "h1".into(),
+            input: input.into(),
+        });
+        if input.starts_with("Read") {
+            for _ in 0..2 {
+                send(CodeEvent::TurnEnded {
+                    session_id: "h1".into(),
+                    error: None,
+                    undoable: false,
+                });
+            }
+            let mut goal = GoalState::new(1, input.into()).unwrap();
+            goal.status = GoalStatus::Complete;
+            send(CodeEvent::GoalChanged {
+                session_id: "h1".into(),
+                goal: Some(goal),
+            });
+        }
+        let (ok, output) = finished
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        assert!(ok);
+        if input.starts_with("Read") {
+            assert!(lines(&output).iter().any(|line| line["type"] == "goal"));
+        }
+    }
+}

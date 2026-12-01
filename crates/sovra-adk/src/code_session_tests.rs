@@ -20,6 +20,7 @@ struct ScriptLlm {
 enum Step {
     Call(&'static str, Value),
     Say(&'static str),
+    Fail(&'static str),
 }
 
 #[async_trait::async_trait]
@@ -35,7 +36,12 @@ impl Llm for ScriptLlm {
     ) -> adk_core::Result<LlmResponseStream> {
         let call = {
             let mut requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
-            requests.push(format!("{:?} {:?}", request.contents, request.config));
+            requests.push(format!(
+                "{:?} {:?} tools={:?}",
+                request.contents,
+                request.config,
+                request.tools.keys().collect::<Vec<_>>()
+            ));
             requests.len() - 1
         };
         let part = match self.steps.get(call).cloned().unwrap_or(Step::Say("Done.")) {
@@ -46,6 +52,7 @@ impl Llm for ScriptLlm {
                 thought_signature: None,
             },
             Step::Say(text) => Part::Text { text: text.into() },
+            Step::Fail(message) => return Err(adk_core::AdkError::model(message)),
         };
         let response = LlmResponse {
             content: Some(adk_core::Content {
@@ -60,6 +67,9 @@ impl Llm for ScriptLlm {
         Ok(Box::pin(futures::stream::iter(vec![Ok(response)])))
     }
 }
+
+#[path = "code_goal_tests.rs"]
+mod goal;
 
 #[derive(Debug, Default)]
 struct FakeAccess {
@@ -88,6 +98,7 @@ impl ProjectAccess for FakeAccess {
 
 fn turn(prompt: &str, mode: PermissionMode) -> CodeTurn {
     CodeTurn {
+        goal: None,
         remote_tools: Vec::new(),
         prompt: prompt.to_owned(),
         mode,

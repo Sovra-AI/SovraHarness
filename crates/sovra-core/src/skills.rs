@@ -34,6 +34,7 @@ pub enum SkillAction {
     Models,
     Training,
     Code,
+    CodeGoal,
     Knowledge,
     ExploreKnowledge,
     Schedules,
