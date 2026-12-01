@@ -154,6 +154,9 @@ impl Activity {
 /// How much of a thought or an output line the status shows.
 const DETAIL_CHARS: usize = 160;
 
+/// Shown when the model returns without a word or a step.
+pub const SILENT_TURN_NOTICE: &str = "The helper finished without answering or doing anything. Send the request again, or pick another model under More.";
+
 /// The last non-empty line of `text`, shortened to `DETAIL_CHARS`.
 fn last_line(text: &str) -> Option<String> {
     let line = text.lines().rev().find(|line| !line.trim().is_empty())?;
@@ -307,6 +310,19 @@ impl CodeTranscript {
         self.running = false;
         self.undoable = undoable;
         self.live = Live::Deciding;
+        // A turn that ends with nothing said and nothing done would leave the person
+        // staring at their own message; say so, and what to try.
+        let silent = error.is_none()
+            && self.this_turn().iter().all(|entry| match entry {
+                CodeEntry::Reply { text, .. } => text.trim().is_empty(),
+                CodeEntry::Prompt(_) | CodeEntry::Call(_) | CodeEntry::Notice { .. } => false,
+            });
+        if silent {
+            self.push(CodeEntry::Notice {
+                text: SILENT_TURN_NOTICE.to_owned(),
+                error: true,
+            });
+        }
         // A turn that ends leaves no card waiting and nothing running.
         for entry in &mut self.entries {
             if let CodeEntry::Call(call) = entry
@@ -462,6 +478,46 @@ mod tests {
         assert_eq!(transcript.changes_this_turn().len(), 1);
         transcript.start("two");
         assert_eq!(transcript.changes_this_turn().len(), 0);
+    }
+
+    #[test]
+    fn a_turn_that_says_and_does_nothing_is_called_out() {
+        let mut transcript = CodeTranscript::default();
+        transcript.start("finish it");
+        transcript.delta(true, "hmm");
+        transcript.end(None, false);
+        assert_eq!(
+            transcript.entries.last(),
+            Some(&CodeEntry::Notice {
+                text: super::SILENT_TURN_NOTICE.to_owned(),
+                error: true
+            })
+        );
+        // A turn that replied, ran a step, or failed is not silent.
+        for prepare in [
+            (|t: &mut CodeTranscript| t.delta(false, "Done.")) as fn(&mut CodeTranscript),
+            |t| t.call(&call("1", CallState::Done)),
+        ] {
+            let mut transcript = CodeTranscript::default();
+            transcript.start("go");
+            prepare(&mut transcript);
+            transcript.end(None, false);
+            assert!(!matches!(
+                transcript.entries.last(),
+                Some(CodeEntry::Notice { error: true, .. })
+            ));
+        }
+        let mut failed = CodeTranscript::default();
+        failed.start("go");
+        failed.end(Some("boom"), false);
+        assert_eq!(
+            failed
+                .entries
+                .iter()
+                .filter(|entry| matches!(entry, CodeEntry::Notice { .. }))
+                .count(),
+            1
+        );
     }
 
     #[test]

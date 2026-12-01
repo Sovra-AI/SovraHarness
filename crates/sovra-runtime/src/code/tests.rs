@@ -886,7 +886,15 @@ async fn the_files_pane_lists_folders_opens_files_and_finds_paths() {
         }
         other => panic!("{other:?}"),
     }
-    // A read right after a listing never cancels it: both answers arrive.
+    // Listing two folders and reading a file at once never cancels any of them: the
+    // tree refresh after a turn asks for every open folder together.
+    send(
+        &client,
+        CodeCommand::ListFolder {
+            session_id: id.clone(),
+            path: String::new(),
+        },
+    );
     send(
         &client,
         CodeCommand::ListFolder {
@@ -902,7 +910,7 @@ async fn the_files_pane_lists_folders_opens_files_and_finds_paths() {
         },
     );
     let mut got = Vec::new();
-    for _ in 0..2 {
+    for _ in 0..3 {
         match next(&client).await {
             CodeEvent::Folder { path, .. } => got.push(format!("folder {path}")),
             CodeEvent::FileOpened { path, text, .. } => {
@@ -913,7 +921,7 @@ async fn the_files_pane_lists_folders_opens_files_and_finds_paths() {
         }
     }
     got.sort();
-    assert_eq!(got, ["file src/main.rs", "folder src"]);
+    assert_eq!(got, ["file src/main.rs", "folder ", "folder src"]);
     send(
         &client,
         CodeCommand::OpenFile {

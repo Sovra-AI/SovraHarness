@@ -87,10 +87,11 @@ enum Browse {
 }
 
 /// Which in-flight request a new one replaces.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 enum BrowseSlot {
-    Listing,
-    Read,
+    Folder(String),
+    Find,
+    File(String),
 }
 
 /// Lists, reads or searches on a blocking thread; the error text is what the pane shows.
@@ -305,9 +306,10 @@ struct Actor {
     slash: HashMap<String, Vec<sovra_core::code::SlashCommand>>,
     /// At most one git action per session, so two never fight over the index lock.
     git: HashMap<String, GitTask>,
-    /// The Files pane's requests per session, one slot for listings and searches and one
-    /// for file reads: a newer request of the same slot replaces an older still running,
-    /// so an edit's read never cancels the folder listing it triggered.
+    /// The Files pane's requests per session, keyed by what they ask for: a newer
+    /// request for the same folder, file or search replaces an older still running,
+    /// while listings of different folders and reads run side by side, so refreshing
+    /// the whole tree after a turn never cancels its own root listing.
     browse: HashMap<(String, BrowseSlot), tokio::task::JoinHandle<()>>,
     finished: Sender<Finished>,
     titled: Sender<Titled>,
@@ -827,10 +829,11 @@ impl Actor {
             .and_then(|config| config.files.clone())
             .ok_or("Project file access is unavailable. Restart Sovra.")?;
         let slot = match &what {
-            Browse::Folder(_) | Browse::Find(_) => BrowseSlot::Listing,
-            Browse::File(_) => BrowseSlot::Read,
+            Browse::Folder(path) => BrowseSlot::Folder(path.clone()),
+            Browse::Find(_) => BrowseSlot::Find,
+            Browse::File(path) => BrowseSlot::File(path.clone()),
         };
-        if let Some(previous) = self.browse.remove(&(session_id.to_owned(), slot)) {
+        if let Some(previous) = self.browse.remove(&(session_id.to_owned(), slot.clone())) {
             previous.abort();
         }
         let events = self.events.clone();
@@ -871,11 +874,12 @@ impl Actor {
         .await?;
         self.stop_turn(&session_id, None).await;
         self.live.remove(&session_id);
-        for slot in [BrowseSlot::Listing, BrowseSlot::Read] {
-            if let Some(browse) = self.browse.remove(&(session_id.clone(), slot)) {
+        self.browse.retain(|(session, _), browse| {
+            if *session == session_id {
                 browse.abort();
             }
-        }
+            *session != session_id
+        });
         let index = self.index(&session_id)?;
         let mut next = self.book.clone();
         next.sessions[index].archived = true;

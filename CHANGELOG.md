@@ -207,6 +207,14 @@ package version.
   also take **Not now, do this instead** with a sentence the helper continues from
   rather than retrying. Plan mode still refuses edits whatever the rules say.
 
+- **Memory opens even when two Sovra processes start together.** The memory store's
+  schema write is retried when another process commits at the same moment, instead of
+  the app starting "without memory" (which also took the knowledge tool away from the
+  Code helper).
+- **Code: a silent turn says so.** When the model returns without a word or a step (seen
+  with a long session on Gemini), the conversation now says "The helper finished without
+  answering or doing anything. Send the request again, or pick another model under
+  More." instead of leaving your message unanswered.
 - **Code: between steps, the status names the step just finished** ("Deciding what to
   do next… · Just finished: Write src/server/app.ts"), so a silent model never looks stuck.
 - **Code: the tree keeps up and the bar names the coding model.** A file the helper
@@ -224,9 +232,10 @@ package version.
   timeout, so **Run** reported a server that was no longer there. It now keeps running
   for up to an hour, or until the project is archived, as the changelog already said.
 - **Code: steadier following.** A folder listing is no longer cancelled by a file read
-  that comes right after it (a folder could stay on "Loading…" while the helper wrote
-  files), and following the helper's edits reuses one tab instead of opening one per
-  file; a file you open yourself keeps its tab.
+  or by another folder's listing that comes right after it (the tree could say "This
+  folder is empty" or stay on "Loading…" while the helper wrote files, and the Run
+  button stayed hidden), and following the helper's edits reuses one tab instead of
+  opening one per file; a file you open yourself keeps its tab.
 - **Code: `/` opens your commands and skills.** Typing `/` in the Code box lists the
   project's command files and every skill on the Skills page; pick one and it fills the
   box. A command runs with what follows it; a skill is handed to the helper as a mention.
