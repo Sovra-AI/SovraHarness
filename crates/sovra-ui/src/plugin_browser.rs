@@ -61,6 +61,9 @@ pub(crate) struct PluginBrowser {
     /// Used once to add this computer's SSH key, then cleared; never stored.
     board_password: Entity<InputState>,
     board_notice: Option<String>,
+    /// The address whose key was last sent with a password, so a failure there
+    /// offers the password again while a board that never answered doesn't.
+    key_tried: Option<String>,
     _search: Subscription,
 }
 
@@ -99,6 +102,7 @@ impl PluginBrowser {
                     .masked(true)
             }),
             board_notice: None,
+            key_tried: None,
             _search: subscription,
         }
     }
@@ -417,15 +421,20 @@ fn official_card(
             }
             let button = design::button(
                 format!("plugin-official-code-{index}-{slot}"),
-                format!("Set up my {name}"),
+                format!("Connect my {name}"),
                 cx,
             );
-            let button = if open { button.primary() } else { button };
+            // The first board is the obvious first step; an open panel stays highlighted.
+            let button = if open || slot == 0 {
+                button.primary()
+            } else {
+                button
+            };
             actions = actions.child(
                 button
                     .icon(IconName::Cpu)
                     .accessibility_label(format!(
-                        "Set up my {name}: connect it, then start developing for it"
+                        "Connect my {name}: let this computer in, then start developing for it"
                     ))
                     .disabled(busy)
                     .on_click(cx.listener(move |shell, _, window, cx| {

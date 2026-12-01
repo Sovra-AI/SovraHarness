@@ -39,6 +39,7 @@ impl Shell {
             self.plugins.board = None;
         } else {
             self.plugins.board = Some(model.id);
+            self.plugins.key_tried = None;
             self.plugins.board_address.update(cx, |input, cx| {
                 input.set_value(model.address_hint, window, cx);
             });
@@ -156,15 +157,16 @@ pub(super) fn panel(
         .child(
             div()
                 .sovra_text(TextRole::SectionTitle, cx)
-                .child(format!("Set up your {name}")),
+                .child(format!("Connect your {name}")),
         )
         .child(steps);
 
     if model.kind == DeviceKind::Linux {
-        let needs_password = matches!(
-            access,
-            Some(BoardAccess::NeedsKey { .. } | BoardAccess::Failed(_))
-        );
+        let needs_password = match &access {
+            Some(BoardAccess::NeedsKey { .. }) => true,
+            Some(BoardAccess::Failed(_)) => shell.plugins.key_tried.as_deref() == Some(&address),
+            Some(BoardAccess::Checking | BoardAccess::Adding | BoardAccess::Ready) | None => false,
+        };
         body = body
             .child(
                 v_flex()
@@ -234,6 +236,7 @@ pub(super) fn panel(
                                 shell.plugins.board_password.update(cx, |input, cx| {
                                     input.set_value("", window, cx);
                                 });
+                                shell.plugins.key_tried = Some(address.clone());
                                 shell.board_command(
                                     CodeCommand::AddBoardKey { address, password },
                                     cx,
