@@ -1204,8 +1204,12 @@ fn the_start_page_is_one_button_at_every_size(cx: &mut TestAppContext) {
         );
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            // One button; everything else waits under More.
+            // One button and a typed path under it; everything else waits under More.
             reveal(window, "code-workspace-scroll", "code-start-project", cx);
+            reveal(window, "code-workspace-scroll", "code-folder-path", cx);
+            window.click("code-folder-path", cx);
+            window.input("~/Projects/garden", cx);
+            window.press("enter", cx);
             for id in [
                 "code-start-model",
                 "code-start-language",
@@ -1219,7 +1223,12 @@ fn the_start_page_is_one_button_at_every_size(cx: &mut TestAppContext) {
             }
         })
         .unwrap();
-        // A project opened from the start page with the chat model sends no model change.
+        settle(cx);
+        // The typed path opens straight away; the runtime expands the leading ~.
+        assert!(matches!(
+            take(&commands),
+            CodeCommand::Open { folder } if folder == "~/Projects/garden"
+        ));
         deliver(&events, CodeEvent::Opened(session("m")), cx);
         assert!(
             take_files(&commands).len() == 1 && commands.try_recv().is_err(),

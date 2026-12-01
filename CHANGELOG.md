@@ -141,6 +141,8 @@ package version.
   also take **Not now, do this instead** with a sentence the helper continues from
   rather than retrying. Plan mode still refuses edits whatever the rules say.
 
+- **Code: a folder path works too.** Under **Choose a folder…** there is a box to type a
+  folder path (with `~`) and press Enter, for when the system picker does not appear.
 - **Code: one button to start.** The Code page is a title, one sentence and **Choose a
   folder…**; nothing else. Projects wait behind **Projects**; the model, the language and
   the permissions wait behind **More**.

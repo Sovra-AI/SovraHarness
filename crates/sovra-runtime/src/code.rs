@@ -430,7 +430,10 @@ impl Actor {
                 })
                 .await;
             }
-            CodeCommand::Open { folder } => self.open(folder, None).await?,
+            CodeCommand::Open { folder } => {
+                let folder = self.expand_home(folder);
+                self.open(folder, None).await?;
+            }
             CodeCommand::NewBoardProject { model, address } => {
                 self.new_board_project(&model, address).await?;
             }
@@ -944,6 +947,19 @@ impl Actor {
         }
         self.emit(CodeEvent::ModeChanged { session_id, mode }).await;
         Ok(())
+    }
+
+    /// A typed path may start with `~`; the home folder comes from the composition root.
+    fn expand_home(&self, folder: String) -> String {
+        let home = self
+            .config
+            .as_ref()
+            .and_then(|config| config.home.as_deref());
+        match (folder.strip_prefix("~/"), home) {
+            (Some(rest), Some(home)) => home.join(rest).to_string_lossy().into_owned(),
+            (None, Some(home)) if folder == "~" => home.to_string_lossy().into_owned(),
+            _ => folder,
+        }
     }
 
     /// The session's live state, created on first use.

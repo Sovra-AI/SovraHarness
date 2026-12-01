@@ -224,6 +224,8 @@ pub(crate) struct CodeView {
     /// Folders unfolded in the tree, by [`files::folder_key`].
     expanded_folders: BTreeSet<String>,
     find: Entity<InputState>,
+    /// A typed folder path, for when the folder picker cannot open or is not wanted.
+    folder_path: Entity<InputState>,
     /// The session's language for new code.
     language: Entity<Selector>,
     /// The editor for the file in front, keyed by session and path.
@@ -249,12 +251,21 @@ impl CodeView {
         let address = cx.new(|cx| InputState::new(window, cx).placeholder("Board address"));
         let git = cx.new(|cx| git::GitPanel::new(shell.clone(), window, cx));
         let find = cx.new(|cx| InputState::new(window, cx).placeholder("Find a file…"));
+        let folder_path = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("…or type a folder path and press Enter")
+        });
         let language = selector(Vec::new(), window, cx);
         let subscriptions = vec![
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&find, |view, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     view.find_files(cx);
+                }
+                cx.notify();
+            }),
+            cx.subscribe(&folder_path, |view, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    view.open_folder_path(cx);
                 }
                 cx.notify();
             }),
@@ -427,6 +438,7 @@ impl CodeView {
             front: Front::Chat,
             expanded_folders: BTreeSet::new(),
             find,
+            folder_path,
             language,
             editor: None,
             drawing: Drawing::Picture,
@@ -699,7 +711,8 @@ impl CodeView {
                     Ok(Ok(None)) => {}
                     _ => {
                         view.notice = Some(
-                            "The folder picker could not open. Try Open project again.".into(),
+                            "The folder picker could not open. Type the folder's full path instead."
+                                .into(),
                         );
                     }
                 }
@@ -707,6 +720,18 @@ impl CodeView {
             });
         }));
         cx.notify();
+    }
+
+    /// Opens the folder typed on the start page (the runtime expands a leading `~`); a
+    /// picker still open is left to close on its own and its later answer, if any,
+    /// opens another project.
+    fn open_folder_path(&mut self, cx: &mut Context<Self>) {
+        let folder = self.folder_path.read(cx).value().trim().to_owned();
+        if folder.is_empty() || self.pending.is_some() {
+            return;
+        }
+        self.picking = false;
+        self.send(CodeCommand::Open { folder }, cx);
     }
 
     fn rename(&mut self, cx: &mut Context<Self>) {
@@ -1595,7 +1620,6 @@ impl CodeView {
     /// and permissions wait under More for whoever wants them.
     fn welcome(&mut self, _snapshot: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
-        let busy = self.pending.is_some() || self.picking;
         let body = v_flex()
             .w_full()
             .max_w(t.layout.reading_width)
@@ -1635,8 +1659,21 @@ impl CodeView {
             .child(
                 design::primary_button("code-start-project", "Choose a folder…", cx)
                     .icon(IconName::FolderOpen)
-                    .disabled(busy)
+                    .disabled(self.pending.is_some())
                     .on_click(cx.listener(Self::open_clicked)),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .max_w(t.layout.dialog_width)
+                    .min_w_0()
+                    .child(
+                        Input::new(&self.folder_path)
+                            .id("code-folder-path")
+                            .aria_label("Folder path, for example ~/Projects/my-app")
+                            .disabled(self.pending.is_some())
+                            .w_full(),
+                    ),
             )
             .child(
                 div()
