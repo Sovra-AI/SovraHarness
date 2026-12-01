@@ -1366,6 +1366,19 @@ impl Actor {
                         let (thinking, text) = match delta {
                             sovra_adk::CodeDelta::Thinking(text) => (true, text),
                             sovra_adk::CodeDelta::Text(text) => (false, text),
+                            sovra_adk::CodeDelta::Nudged { attempt, of } => {
+                                // Said in the conversation, so a pause before the
+                                // helper carries on is never a mystery.
+                                let _ = events
+                                    .send(Event::Code(CodeEvent::Notice {
+                                        session_id: session_id.clone(),
+                                        text: format!(
+                                            "The helper stopped without a word; Sovra told it to carry on ({attempt} of {of})."
+                                        ),
+                                    }))
+                                    .await;
+                                continue;
+                            }
                         };
                         let _ = events
                             .send(Event::Code(CodeEvent::Delta {

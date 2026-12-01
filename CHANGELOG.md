@@ -232,6 +232,11 @@ package version.
   with a long session on Gemini), the conversation now says "The helper finished without
   answering or doing anything. Send the request again, or pick another model under
   More." instead of leaving your message unanswered.
+- **Code: the helper carries on by itself.** When the model ends a step without a word
+  (Gemini does this after a few tool calls and then waits), Sovra tells it to carry on,
+  up to three times, and says so in the conversation ("The helper stopped without a
+  word; Sovra told it to carry on (1 of 3)"), instead of leaving a half-done plan on
+  screen. Only after that does the conversation say it stopped and how to continue.
 - **Code: More opens where you can see it.** The More panel (permissions, model,
   language, instructions, name, git) and the board panel now sit above the conversation
   in their own scroll instead of inside it, where a long turn pushed them out of view and

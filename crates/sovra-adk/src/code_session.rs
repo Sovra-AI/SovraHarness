@@ -122,6 +122,24 @@ pub struct CodeTurn {
 pub enum CodeDelta {
     Thinking(String),
     Text(String),
+    /// The model ended without a word and was told to carry on (`attempt` of `of`).
+    Nudged {
+        attempt: usize,
+        of: usize,
+    },
+}
+
+/// How many times a turn that ends without a word is told to carry on before the
+/// conversation says it stopped. Gemini in particular returns an empty message after a
+/// few tool calls and waits; a person would type "continue", so Sovra does.
+const CONTINUE_NUDGES: usize = 3;
+
+/// What the model is told when it stops without a word.
+const CONTINUE_PROMPT: &str = "You stopped without a message. If any of the work is still to do, carry on with the next step now, without asking. When everything is done, reply with a short summary of what changed and what you verified.";
+
+/// Whether a reply that came back empty earns another nudge.
+fn should_nudge(reply: &str, nudges: usize) -> bool {
+    reply.trim().is_empty() && nudges < CONTINUE_NUDGES
 }
 
 /// A Code session's helper. Keeps the conversation across turns, so follow-ups like
@@ -371,6 +389,31 @@ impl CodeHelper {
         deltas: &Sender<CodeDelta>,
     ) -> Result<String, String> {
         self.state().used_tools = false;
+        let mut reply = self.run_once(turn, deltas).await?;
+        let mut nudges = 0;
+        while should_nudge(&reply, nudges) {
+            nudges += 1;
+            let _ = deltas
+                .send(CodeDelta::Nudged {
+                    attempt: nudges,
+                    of: CONTINUE_NUDGES,
+                })
+                .await;
+            let follow = CodeTurn {
+                prompt: CONTINUE_PROMPT.to_owned(),
+                ..turn.clone()
+            };
+            reply = self.run_once(&follow, deltas).await?;
+        }
+        Ok(reply)
+    }
+
+    /// One turn, with the overflow recovery; the nudges above wrap it.
+    async fn run_once(
+        &self,
+        turn: &CodeTurn,
+        deltas: &Sender<CodeDelta>,
+    ) -> Result<String, String> {
         match self.attempt(turn, deltas).await {
             Ok(reply) => Ok(reply),
             // A request too long for the model: summarise the conversation and try
