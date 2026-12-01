@@ -2251,7 +2251,7 @@ impl Shell {
     fn status_model(&self) -> String {
         let code = &self.state.code;
         let project_model = (self.state.active_tab == NavTab::Code)
-            .then(|| code.active.as_ref())
+            .then_some(code.active.as_ref())
             .flatten()
             .and_then(|id| code.sessions.iter().find(|session| &session.id == id))
             .and_then(|session| session.model.as_ref())

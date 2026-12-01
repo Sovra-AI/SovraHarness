@@ -155,7 +155,7 @@ impl Activity {
 const DETAIL_CHARS: usize = 160;
 
 /// Shown when the model returns without a word or a step.
-pub const SILENT_TURN_NOTICE: &str = "The helper finished without answering or doing anything. Send the request again, or pick another model under More.";
+const SILENT_TURN_NOTICE: &str = "The helper finished without answering or doing anything. Send the request again, or pick another model under More.";
 
 /// The last non-empty line of `text`, shortened to `DETAIL_CHARS`.
 fn last_line(text: &str) -> Option<String> {
