@@ -2232,18 +2232,39 @@ impl Render for Shell {
                         RuntimeStatus::Ready { .. } => "Ready",
                         RuntimeStatus::Stopped => "Disconnected",
                     })
-                    .child(
-                        self.state
-                            .routing
-                            .global_model
-                            .as_ref()
-                            .map_or("Sovra".to_owned(), |model| model.model_id.clone()),
-                    ),
+                    .child({
+                        let model = self.status_model();
+                        div()
+                            .id("status-model")
+                            .test_support()
+                            .role(Role::Status)
+                            .aria_label(model.clone())
+                            .child(model)
+                    }),
             )
     }
 }
 
 impl Shell {
+    /// The model the status bar names: the Code project's own model while the Code tab
+    /// is open and the project has one, otherwise the chat model.
+    fn status_model(&self) -> String {
+        let code = &self.state.code;
+        let project_model = (self.state.active_tab == NavTab::Code)
+            .then(|| code.active.as_ref())
+            .flatten()
+            .and_then(|id| code.sessions.iter().find(|session| &session.id == id))
+            .and_then(|session| session.model.as_ref())
+            .map(|model| model.model_id.clone());
+        project_model.unwrap_or_else(|| {
+            self.state
+                .routing
+                .global_model
+                .as_ref()
+                .map_or("Sovra".to_owned(), |model| model.model_id.clone())
+        })
+    }
+
     /// Whether the app must draw the title bar itself. macOS and Windows hand the
     /// titlebar to the app; on Linux the window manager frames the window unless it
     /// granted client-side decorations, and a second, empty bar under the system one

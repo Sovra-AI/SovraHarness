@@ -641,18 +641,29 @@ impl CodeView {
                     && self.followed_call.as_deref() != Some(call.call_id.as_str())
                 {
                     self.followed_call = Some(call.call_id.clone());
-                    let mut parent = change.path.rsplit_once('/').map(|(folder, _)| folder);
-                    while let Some(folder) = parent {
-                        self.expanded_folders
-                            .insert(files::folder_key(session_id, folder));
+                    // The folder holding the file and the project folder list again at
+                    // once, so a new file shows in the tree while the helper works, not
+                    // only when the turn ends; the folders between open and list if they
+                    // weren't shown yet.
+                    let holder = change
+                        .path
+                        .rsplit_once('/')
+                        .map_or("", |(folder, _)| folder);
+                    let mut folder = holder;
+                    loop {
                         let listed = state
                             .files
                             .get(session_id)
                             .is_some_and(|files| files.folders.contains_key(folder));
-                        if !listed {
+                        if folder == holder || folder.is_empty() || !listed {
                             self.request_folder(session_id, folder, cx);
                         }
-                        parent = folder.rsplit_once('/').map(|(folder, _)| folder);
+                        if folder.is_empty() {
+                            break;
+                        }
+                        self.expanded_folders
+                            .insert(files::folder_key(session_id, folder));
+                        folder = folder.rsplit_once('/').map_or("", |(folder, _)| folder);
                     }
                     if self.width_class.fits_detail_pane() {
                         self.tab_body = TabBody::Changes;

@@ -10,7 +10,7 @@ use sovra_core::{
         CallKind, CallState, CodeAnswer, CodeCall, CodeCommand, CodeEvent, CodeSessionSummary,
         FileChange, PermissionMode,
     },
-    models::InterfaceScale,
+    models::{InterfaceScale, ModelKey},
 };
 use sovra_runtime::Client;
 use sovra_ui::{Shell, design};
@@ -1191,11 +1191,17 @@ fn the_helpers_changes_are_listed_in_files_and_shown_in_the_tab(cx: &mut TestApp
         // is listed, and the file opens as its diff.
         let wide = width >= 1600.;
         let mut sent = take_files(&commands);
+        // The folder holding the file and the project folder list again at once, so
+        // the new file shows in the tree before the turn ends.
+        assert!(sent.contains(&CodeCommand::ListFolder {
+            session_id: "c".into(),
+            path: "src".into(),
+        }));
+        assert!(sent.contains(&CodeCommand::ListFolder {
+            session_id: "c".into(),
+            path: String::new(),
+        }));
         if wide {
-            assert!(sent.contains(&CodeCommand::ListFolder {
-                session_id: "c".into(),
-                path: "src".into(),
-            }));
             assert!(sent.contains(&CodeCommand::OpenFile {
                 session_id: "c".into(),
                 path: "src/lib.rs".into(),
@@ -1227,12 +1233,11 @@ fn the_helpers_changes_are_listed_in_files_and_shown_in_the_tab(cx: &mut TestApp
                 path: "src/main.rs".into(),
             }));
         } else {
-            assert_eq!(
-                sent,
-                [CodeCommand::ListFolder {
-                    session_id: "c".into(),
-                    path: "src".into(),
-                }]
+            // Narrow: the folders list again, but no file opens on its own.
+            assert!(
+                !sent
+                    .iter()
+                    .any(|command| matches!(command, CodeCommand::OpenFile { .. }))
             );
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
@@ -1876,4 +1881,55 @@ fn code_goal_controls_and_durable_draft_work_at_every_size(cx: &mut TestAppConte
             .unwrap();
         }
     }
+}
+
+#[gpui_kit::test]
+fn the_status_bar_names_the_model_that_is_coding(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell_entity = None;
+    let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(0, window, cx);
+            shell.select_tab(NavTab::Code, cx);
+            shell
+        });
+        shell_entity = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    let shell = shell_entity.unwrap();
+    assert_eq!(take(&commands), CodeCommand::Load);
+    let mut s = session("m");
+    s.model = Some(ModelKey {
+        connection_id: "openrouter".into(),
+        model_id: "google/gemini-4-argon".into(),
+    });
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: vec![s.clone()],
+            sandboxed: false,
+        },
+        cx,
+    );
+    assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+    deliver(&events, CodeEvent::Opened(s.clone()), cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("status-model").label(),
+            Some("google/gemini-4-argon")
+        );
+    })
+    .unwrap();
+    // Away from the Code tab the bar names the chat model again.
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Chat, cx));
+        window.render_frame(cx);
+        assert_ne!(
+            window.find("status-model").label(),
+            Some("google/gemini-4-argon")
+        );
+    })
+    .unwrap();
 }

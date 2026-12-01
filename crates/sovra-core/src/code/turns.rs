@@ -183,10 +183,12 @@ impl CodeTranscript {
         let mut steps_done = 0;
         let mut commands_run = 0;
         let mut running = None;
+        let mut last_done = None;
         for entry in turn {
             if let CodeEntry::Call(call) = entry {
                 if call.state.settled() {
                     steps_done += 1;
+                    last_done = Some(call);
                     if call.kind == CallKind::Command {
                         commands_run += 1;
                     }
@@ -212,7 +214,12 @@ impl CodeTranscript {
                 Live::Deciding if turn.is_empty() => {
                     ("Reading your request and planning…".to_owned(), None)
                 }
-                Live::Deciding => ("Deciding what to do next…".to_owned(), None),
+                // Between steps the model is silent; the step just finished says
+                // where things stand.
+                Live::Deciding => (
+                    "Deciding what to do next…".to_owned(),
+                    last_done.map(|call| format!("Just finished: {}", call.summary)),
+                ),
             },
         };
         Activity {
@@ -406,6 +413,7 @@ mod tests {
         transcript.call(&call("2", CallState::Done));
         let deciding = transcript.activity();
         assert_eq!(deciding.headline, "Deciding what to do next…");
+        assert_eq!(deciding.detail.as_deref(), Some("Just finished: Edit a.rs"));
         assert_eq!(
             deciding.progress(),
             "2 steps done · 1 file changed · 1 command run"

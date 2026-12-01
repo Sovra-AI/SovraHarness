@@ -207,6 +207,13 @@ package version.
   also take **Not now, do this instead** with a sentence the helper continues from
   rather than retrying. Plan mode still refuses edits whatever the rules say.
 
+- **Code: between steps, the status names the step just finished** ("Deciding what to
+  do next… · Just finished: Write src/server/app.ts"), so a silent model never looks stuck.
+- **Code: the tree keeps up and the bar names the coding model.** A file the helper
+  writes shows in Files at once (the folder holding it and the project folder list
+  again), instead of the tree saying "This folder is empty" until the turn ends. The
+  status bar at the bottom names the project's own model while the Code tab is open,
+  so you always know which model is coding.
 - **Code: you can see what the helper is doing.** The bare "Working…" spinner is now a
   status that says the current step in plain words ("Thinking…", "Now: Run the tests:
   cargo test", "Writing the reply…"), shows the latest line of thought or of the
