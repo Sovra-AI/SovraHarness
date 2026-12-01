@@ -210,14 +210,38 @@ impl Actor {
                 self.pause_goal(&session, "Paused by the user").await?;
             }
             GoalInput::Resume => {
-                let resumed = current.ok_or("No paused goal to resume.")?.resume()?;
-                self.goals.cancel_review(&session).await;
-                self.persist_goal(&session, resumed.clone()).await?;
-                pending = Some(Pending {
-                    prompt: goal::continuation(&resumed.objective, "The user resumed this goal."),
-                    shown: String::new(),
-                    expected: resumed,
-                });
+                let current = current
+                    .ok_or("No saved goal to continue. Use /goal <objective> to set one.")?;
+                match current.status {
+                    GoalStatus::Active => {
+                        // A duplicate continuation must not cancel a review, replace
+                        // queued work, or reset the current goal's safety limits.
+                        self.emit(CodeEvent::Notice {
+                            session_id: session.clone(),
+                            text: "The current goal is already active. Sovra will keep working toward it.".into(),
+                        })
+                        .await;
+                    }
+                    GoalStatus::Paused => {
+                        let resumed = current.resume()?;
+                        self.goals.cancel_review(&session).await;
+                        self.persist_goal(&session, resumed.clone()).await?;
+                        pending = Some(Pending {
+                            prompt: goal::continuation(
+                                &resumed.objective,
+                                "The user resumed this goal.",
+                            ),
+                            shown: String::new(),
+                            expected: resumed,
+                        });
+                    }
+                    GoalStatus::Complete => {
+                        return Err(
+                            "This goal is already met. Use /goal <objective> to start another."
+                                .into(),
+                        );
+                    }
+                }
             }
             GoalInput::Clear => {
                 if current.is_none() {

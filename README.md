@@ -207,7 +207,8 @@ and description and loaded when a task matches; write `@skill-name` to use one d
 [Code workspace roadmap](docs/superpowers/plans/2026-11-27-code-tab-roadmap.md).
 Type `/goal <objective>` in Code to keep working across turns. A separate reviewer
 checks the evidence before the goal is marked met. Use `/goal pause`, `/goal resume`
-or `/goal clear`, or the buttons beside the composer. The Skills page offers
+(also `/goal continue`) or `/goal clear`, or the buttons beside the composer.
+Continuing an active goal keeps its objective and progress intact. The Skills page offers
 **Keep working toward a coding goal** with an example. Goals pause after a restart,
 a failure, repeated stalls or 50 continuation rounds; your permission mode still applies.
 The chat-based builder described above remains available.

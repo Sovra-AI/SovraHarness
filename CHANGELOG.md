@@ -14,6 +14,10 @@ package version.
 
 ## [Unreleased]
 
+- **A wrong board sign-in points at the username too.** New Raspberry Pi OS has no
+  default `pi` user, so a refused sign-in now says to check the username before the @ in
+  the address as well as the password.
+
 - **Code goals keep working across turns.** `/goal <objective>` starts a saved goal
   for the current project session. A separate reviewer checks actual tool evidence,
   then continues, marks the goal met, or pauses with a reason. `/goal`, `pause`,
@@ -23,6 +27,11 @@ package version.
   rounds. Pending reviews are cancelled when the user changes the goal; owned
   background commands wake a waiting review, with a 30-minute inactivity limit.
   The headless runner waits for the goal outcome and prints goal state events.
+
+- **Continue the same coding goal.** `/goal continue` now means `/goal resume`,
+  instead of replacing the objective with “continue”. An active goal keeps its
+  progress and running work; a paused goal resumes its saved objective. Missing
+  or completed goals show guidance without starting a replacement goal.
 
 - **No commit IDs on plugin cards.** Under **Your plugins**, a plugin from Sovra now says
   **Made by Sovra** and one from GitHub **From GitHub**, instead of a version like

@@ -382,7 +382,14 @@ fn a_folder_that_cannot_open_fails_the_run() {
 #[test]
 fn goal_headless_waits_for_the_review_and_controls_finish_without_a_turn() {
     use sovra_core::code::goal::{GoalState, GoalStatus};
-    for input in ["Read the project twice", "pause", "clear", ""] {
+    for (input, runs) in [
+        ("Read the project twice", true),
+        ("resume", true),
+        ("continue", true),
+        ("pause", false),
+        ("clear", false),
+        ("", false),
+    ] {
         let (commands, events, finished) = start(HeadlessRequest {
             folder: "/work/project".into(),
             prompt: format!("/goal {input}"),
@@ -430,7 +437,7 @@ fn goal_headless_waits_for_the_review_and_controls_finish_without_a_turn() {
             session_id: "h1".into(),
             input: input.into(),
         });
-        if input.starts_with("Read") {
+        if runs {
             for _ in 0..2 {
                 send(CodeEvent::TurnEnded {
                     session_id: "h1".into(),
@@ -449,7 +456,7 @@ fn goal_headless_waits_for_the_review_and_controls_finish_without_a_turn() {
             .recv_timeout(std::time::Duration::from_secs(10))
             .unwrap();
         assert!(ok);
-        if input.starts_with("Read") {
+        if runs {
             assert!(lines(&output).iter().any(|line| line["type"] == "goal"));
         }
     }

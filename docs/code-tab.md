@@ -170,7 +170,11 @@ click its status for the full objective, reason and continuation count.
 - `/goal` shows the current goal and usage.
 - `/goal pause` prevents further automatic turns. The current turn can finish;
   **Stop** also stops that turn and pauses the goal.
-- `/goal resume` resumes a paused goal with a fresh continuation allowance.
+- `/goal resume` or `/goal continue` resumes a paused goal with a fresh continuation
+  allowance. If it is already active, the same goal keeps working without restarting
+  its turn or resetting its progress. With no saved goal, Sovra asks you to set an
+  objective; a completed goal stays complete. These commands never replace the
+  objective with the word “continue”.
 - `/goal clear` removes the saved goal without deleting files or conversation.
 - A new objective replaces the old one. If a turn is running, it starts when that
   turn finishes. Pause, clear and replacement cancel any pending review.
