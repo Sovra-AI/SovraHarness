@@ -611,6 +611,8 @@ async fn serve(
         events.clone(),
         &handle,
     );
+    let mut file_explorer =
+        file_explorer::ExplorerRuntime::start(project_files, events.clone(), &handle);
     let mut runs = std::collections::BTreeMap::<String, ActiveRun>::new();
     let mut memory_taps = tokio::task::JoinSet::new();
     let mut routing_config = RoutingConfig::default();
@@ -837,9 +839,7 @@ async fn serve(
                 }
             }
             Command::FileIndex(command) => file_index.send(command),
-            Command::FileExplorer(command) => {
-                file_explorer::browse(project_files.clone(), command, events.clone()).await;
-            }
+            Command::FileExplorer(command) => file_explorer.send(command),
             Command::Teams(sovra_core::teams::TeamCommand::Run {
                 session_id,
                 prompt,
@@ -1350,6 +1350,7 @@ async fn serve(
         run.task.abort();
     }
     code.stop().await;
+    file_explorer.stop().await;
     training.stop().await;
     artifact_library.stop().await;
     memory_taps.abort_all();

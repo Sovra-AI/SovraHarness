@@ -286,7 +286,10 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                 .id("file-explorer-text")
                 .test_support()
                 .w_full()
+                .max_w(t.layout.reading_width)
+                .mx_auto()
                 .min_w_0()
+                .whitespace_normal()
                 .aria_label(text.clone())
                 .sovra_text(TextRole::Body, cx)
                 .child(text.clone()),

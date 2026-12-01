@@ -7,7 +7,60 @@ use sovra_core::Event;
 use sovra_core::code::ProjectFiles;
 use sovra_core::file_explorer::{ExplorerCommand, ExplorerEvent};
 
-pub(crate) async fn browse(
+pub(crate) struct ExplorerRuntime {
+    commands: Sender<ExplorerCommand>,
+    events: Sender<Event>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl ExplorerRuntime {
+    pub(crate) fn start(
+        files: Option<Arc<dyn ProjectFiles>>,
+        events: Sender<Event>,
+        handle: &tokio::runtime::Handle,
+    ) -> Self {
+        // One reader and a bounded queue keep slow disks from occupying the
+        // command loop or creating an unbounded number of blocking IO tasks.
+        let (commands, receiver) = async_channel::bounded(8);
+        let task = handle.spawn({
+            let events = events.clone();
+            async move {
+                while let Ok(command) = receiver.recv().await {
+                    browse(files.clone(), command, events.clone()).await;
+                }
+            }
+        });
+        Self {
+            commands,
+            events,
+            task,
+        }
+    }
+
+    pub(crate) fn send(&self, command: ExplorerCommand) {
+        if let Err(error) = self.commands.try_send(command) {
+            let command = error.into_inner();
+            let event = failed(
+                matches!(command, ExplorerCommand::Open { .. }),
+                request_id(&command),
+            );
+            let _ = self.events.try_send(Event::FileExplorer(event));
+        }
+    }
+
+    pub(crate) async fn stop(&mut self) {
+        self.task.abort();
+        let _ = (&mut self.task).await;
+    }
+}
+
+impl Drop for ExplorerRuntime {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+async fn browse(
     files: Option<Arc<dyn ProjectFiles>>,
     command: ExplorerCommand,
     events: Sender<Event>,

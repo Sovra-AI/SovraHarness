@@ -13,6 +13,35 @@ use sovra_files::LocalProjectFiles;
 use sovra_runtime::Client;
 use sovra_ui::Shell;
 
+#[gpui_kit::test]
+fn file_explorer_skill_opens_the_explorer_without_a_coding_session(cx: &mut TestAppContext) {
+    let (client, commands, _events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.expect("shell");
+    cx.run_until_parked();
+    while commands.try_recv().is_ok() {}
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft("/file-explorer", window, cx);
+            shell.submit_composer(window, cx);
+        });
+        window.render_frame(cx);
+        assert!(window.find("file-explorer-page").visible());
+        assert!(window.find("file-explorer-choose").visible());
+    })
+    .expect("skill opens explorer");
+    assert!(
+        !std::iter::from_fn(|| commands.try_recv().ok())
+            .any(|command| matches!(command, Command::Code(_)))
+    );
+}
+
 struct Fixture(PathBuf);
 
 impl Drop for Fixture {

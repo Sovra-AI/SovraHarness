@@ -24,6 +24,9 @@ package version.
   beside New chat. It opens a folder tree without starting a coding session.
   Choosing a folder lists that folder's own files and folders, and opening a
   text file shows the text that is in the file now.
+  The same action is available in Skills as **Browse folders and read files**.
+  Folder reads run separately from other app commands, and the explorer remains
+  reachable in the compact sidebar at 200% text size.
 
 
 - **Folders you already added can be refreshed after a restart.** macOS can give

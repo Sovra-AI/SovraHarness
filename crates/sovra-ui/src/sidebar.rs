@@ -217,7 +217,11 @@ fn render_collapsed_sidebar(
                 .gap(t.space.hair)
                 .child(expand)
                 .child(new_chat)
-                .child(file_explorer_button(cx))
+                .child(
+                    rail_btn("file-explorer", "File explorer", "File explorer", cx)
+                        .icon(IconName::FolderOpen)
+                        .on_click(cx.listener(|shell, _, _, cx| shell.open_file_explorer(cx))),
+                )
                 .children(NavTab::ALL.into_iter().map(|tab| {
                     let is_active = state.active_tab == tab;
                     let (id, icon) = nav_tab_meta(tab);
