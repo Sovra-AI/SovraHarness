@@ -33,18 +33,19 @@ pub struct OfficialPlugin {
     /// official first steps, this computer's SSH key, then **Start developing** opens
     /// the Code workspace with a project for it.
     pub boards: &'static [&'static str],
-    /// The online service its skills work through, when there is one. The same server
-    /// is listed in the repository's `.mcp.json`; naming it here lets the card offer
-    /// **Connect** as the first step once the plugin is on, and say when it is done.
+    /// The service its skills work through, when there is one: a program the plugin
+    /// starts on this computer (a local address) or an online service with a browser
+    /// sign-in. Naming it here lets the card offer **Connect** once the plugin is on,
+    /// and say when it is done.
     pub connection: Option<OfficialConnection>,
 }
 
-/// An online service an official plugin connects to, with a browser sign-in.
+/// A service an official plugin connects to through the Connections page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OfficialConnection {
     /// The connection's name on the Connections page.
     pub name: &'static str,
-    /// Its HTTPS address, exactly as the plugin's `.mcp.json` lists it.
+    /// Its address: HTTPS, or plain HTTP only on this computer (`127.0.0.1`, `localhost`).
     pub address: &'static str,
 }
 
@@ -193,20 +194,21 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
     OfficialPlugin {
         repository: "Sovra-AI/sovra-supabase",
         title: "Supabase",
-        summary: "Give your app a database, sign-in for its users, a place for files and code that runs in the cloud, all through one Supabase account.",
+        summary: "Run Supabase on your own computer, in Docker, with nothing in the cloud: a database, sign-in for your app's users, file storage and code that runs in the background.",
         does: &[
-            "Starts a project and sets up the tables your app keeps its information in",
+            "Installs Docker and Supabase on this computer and starts them, all stored on this computer",
+            "Sets up the tables your app keeps its information in, with privacy rules",
             "Adds sign-in with email, Google, Apple or GitHub, and a profile for each person",
-            "Stores photos and files, runs code in the cloud, and answers questions about your data",
-            "Checks the project is up, safe and within its free limits, and fixes what it finds",
+            "Stores photos and files, runs code in the background, answers questions about your data",
+            "Checks it is healthy, keeps backups, and moves it to a server you own when the app goes live",
         ],
-        needs: "A free Supabase account. You sign in once in your browser; Sovra never sees a password or key. Anything that costs money or deletes data asks you first.",
-        good_to_know: "This is for the service behind an app you are building. Sovra's own memory and knowledge stay on this computer and do not use Supabase.",
+        needs: "Room for about 3 GB on this computer. Sovra asks before it installs or runs anything, and before anything that deletes data. No Supabase account is needed.",
+        good_to_know: "This is for the service behind an app you are building. Sovra's own memory and knowledge stay as they are and do not use Supabase.",
         actions: &[
             OfficialAction {
-                label: "Connect my account",
-                skill: "connect-supabase",
-                prompt: "Check that my Supabase account is connected and show me my projects.",
+                label: "Set it up here",
+                skill: "set-up-supabase-locally",
+                prompt: "Set up Supabase on this computer so my app has a database and sign-in that I control.",
             },
             OfficialAction {
                 label: "Set up my tables",
@@ -219,15 +221,15 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
                 prompt: "Add sign-in to my app with Supabase, with email and a Google button.",
             },
             OfficialAction {
-                label: "Check on my project",
+                label: "Check on it",
                 skill: "check-on-my-supabase",
-                prompt: "How is my Supabase project doing? Is anything wrong, slow or unsafe?",
+                prompt: "How is my Supabase doing? Is anything wrong, slow or unsafe?",
             },
         ],
         boards: &[],
         connection: Some(OfficialConnection {
             name: "Supabase",
-            address: "https://mcp.supabase.com/mcp",
+            address: "http://127.0.0.1:54321/mcp",
         }),
     },
 ];
@@ -277,7 +279,6 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use crate::plugins::check_download_url;
     use crate::skills::valid_name;
 
     #[test]
@@ -366,8 +367,8 @@ mod tests {
                     !connection.name.is_empty() && connection.name.len() <= 40,
                     "{name} connection name"
                 );
-                check_download_url(connection.address)
-                    .unwrap_or_else(|error| panic!("{name} connection address: {error}"));
+                crate::mcp::check_service_address(connection.address)
+                    .unwrap_or_else(|error| panic!("{name} connection address: {error:?}"));
             }
             for jargon in ["agent", "persona", "repository", "CLI", "API", "cluster"] {
                 let copy = [

@@ -496,9 +496,9 @@ fn official_card(
         };
         let label = format!("{label} {}", connection.name);
         let hint = if connected {
-            "Your account is connected. Sovra works through it, with your permissions."
+            "Connected. Sovra works through this connection."
         } else {
-            "First, connect your account. Press the button, then Connect on the page that opens, and sign in in your browser."
+            "First, connect it. Press the button, then Add server on the page that opens. A service on this computer connects at once; an online one asks you to sign in in your browser."
         };
         let button = if connected {
             design::button(("plugin-official-connect", index), label.clone(), cx)
