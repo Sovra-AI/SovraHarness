@@ -206,6 +206,13 @@ impl CodeView {
     /// gives way to the editor.
     fn open_file(&mut self, session_id: &str, path: &str, cx: &mut Context<Self>) {
         self.front = Front::File;
+        if self
+            .followed_path
+            .as_ref()
+            .is_some_and(|(_, followed)| followed == path)
+        {
+            self.followed_path = None;
+        }
         if !self.files_dock() {
             self.files_open = Some(false);
         }

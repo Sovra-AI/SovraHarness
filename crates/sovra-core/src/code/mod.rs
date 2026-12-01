@@ -74,8 +74,8 @@ pub use permissions::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub use turns::{
-    CallKind, CallState, CodeAnswer, CodeCall, CodeEntry, CodeTranscript, MAX_ENTRIES,
-    MAX_OUTPUT_CHARS, MAX_PROMPT_BYTES, output_tail,
+    Activity, CallKind, CallState, CodeAnswer, CodeCall, CodeEntry, CodeTranscript, Live,
+    MAX_ENTRIES, MAX_OUTPUT_CHARS, MAX_PROMPT_BYTES, output_tail,
 };
 
 /// Bound text retained for an unsent turn, independently of the storage format.

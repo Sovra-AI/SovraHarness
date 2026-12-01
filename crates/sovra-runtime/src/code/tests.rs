@@ -886,6 +886,14 @@ async fn the_files_pane_lists_folders_opens_files_and_finds_paths() {
         }
         other => panic!("{other:?}"),
     }
+    // A read right after a listing never cancels it: both answers arrive.
+    send(
+        &client,
+        CodeCommand::ListFolder {
+            session_id: id.clone(),
+            path: "src".into(),
+        },
+    );
     send(
         &client,
         CodeCommand::OpenFile {
@@ -893,10 +901,19 @@ async fn the_files_pane_lists_folders_opens_files_and_finds_paths() {
             path: "src/main.rs".into(),
         },
     );
-    assert!(matches!(
-        next(&client).await,
-        CodeEvent::FileOpened { path, text, .. } if path == "src/main.rs" && text == "fn main() {}\n"
-    ));
+    let mut got = Vec::new();
+    for _ in 0..2 {
+        match next(&client).await {
+            CodeEvent::Folder { path, .. } => got.push(format!("folder {path}")),
+            CodeEvent::FileOpened { path, text, .. } => {
+                assert_eq!(text, "fn main() {}\n");
+                got.push(format!("file {path}"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    got.sort();
+    assert_eq!(got, ["file src/main.rs", "folder src"]);
     send(
         &client,
         CodeCommand::OpenFile {

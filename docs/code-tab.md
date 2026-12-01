@@ -34,6 +34,11 @@ Developer words (diff, commit, subagent) are used on the Code tab only.
    the folder holds) starts the project and tells you how to see it. Press **Deploy** at the top right. Where the project runs shows next to its
    name; click it to change the board or address.
 
+While the helper works, the status under the conversation says what it is doing in
+plain words ("Thinking…", "Now: Run the tests: cargo test", "Writing the reply…"), shows
+the latest line of thought or of the running command's output, how long the turn has
+taken and what it has done so far; each step also appears as its own row as it starts.
+
 Everything else (permission mode, model, instructions, the project's name, git) sits
 behind **More** at the top right. **Projects** on the left lists your recent and archived
 projects.

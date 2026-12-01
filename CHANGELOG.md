@@ -193,6 +193,19 @@ package version.
   also take **Not now, do this instead** with a sentence the helper continues from
   rather than retrying. Plan mode still refuses edits whatever the rules say.
 
+- **Code: you can see what the helper is doing.** The bare "Working…" spinner is now a
+  status that says the current step in plain words ("Thinking…", "Now: Run the tests:
+  cargo test", "Writing the reply…"), shows the latest line of thought or of the
+  running command's output, how long the turn has taken, and what it has done so far
+  ("3 steps done · 2 files changed · 1 command run").
+- **Code: a background server stays up.** A command the helper starts in the background
+  (`npx expo start`, a dev server) was stopped at the helper's two-minute waiting
+  timeout, so **Run** reported a server that was no longer there. It now keeps running
+  for up to an hour, or until the project is archived, as the changelog already said.
+- **Code: steadier following.** A folder listing is no longer cancelled by a file read
+  that comes right after it (a folder could stay on "Loading…" while the helper wrote
+  files), and following the helper's edits reuses one tab instead of opening one per
+  file; a file you open yourself keeps its tab.
 - **Code: `/` opens your commands and skills.** Typing `/` in the Code box lists the
   project's command files and every skill on the Skills page; pick one and it fills the
   box. A command runs with what follows it; a skill is handed to the helper as a mention.

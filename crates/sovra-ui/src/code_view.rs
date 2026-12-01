@@ -6,7 +6,7 @@ mod files;
 mod git;
 mod transcript;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -201,6 +201,10 @@ pub(crate) struct CodeView {
     retry: Option<CodeCommand>,
     notice: Option<String>,
     picker: Option<Task<()>>,
+    /// When each running turn started, for the elapsed time in the status.
+    turn_started: HashMap<String, std::time::Instant>,
+    /// Re-renders once a second while a turn runs so the elapsed time moves.
+    turn_ticker: Option<Task<()>>,
     picking: bool,
     search: Entity<InputState>,
     title: Entity<InputState>,
@@ -241,6 +245,9 @@ pub(crate) struct CodeView {
     editor: Option<((String, String), Entity<EditorState>)>,
     /// The last finished edit the middle pane followed, so it follows each one once.
     followed_call: Option<String>,
+    /// The tab the middle opened on its own to follow an edit; the next edit replaces it
+    /// unless the person opened the file themselves, so following never piles up tabs.
+    followed_path: Option<(String, String)>,
     /// Whether the Files pane lists the helper's changes above the tree.
     changes_list: ChangesList,
     drawing: Drawing,
@@ -415,6 +422,8 @@ impl CodeView {
             retry: None,
             notice: None,
             picker: None,
+            turn_started: HashMap::new(),
+            turn_ticker: None,
             picking: false,
             search,
             title,
@@ -455,6 +464,7 @@ impl CodeView {
             language,
             editor: None,
             followed_call: None,
+            followed_path: None,
             changes_list: ChangesList::Folded,
             drawing: Drawing::Picture,
             tab_body: TabBody::File,
@@ -618,6 +628,21 @@ impl CodeView {
                     }
                     if self.width_class.fits_detail_pane() {
                         self.tab_body = TabBody::Changes;
+                        let previous = self
+                            .followed_path
+                            .replace((session_id.clone(), change.path.clone()));
+                        if let Some((followed_session, followed)) = previous
+                            && followed_session == *session_id
+                            && followed != change.path
+                        {
+                            self.dispatch(
+                                CodeCommand::CloseFile {
+                                    session_id: session_id.clone(),
+                                    path: followed,
+                                },
+                                cx,
+                            );
+                        }
                         self.dispatch(
                             CodeCommand::OpenFile {
                                 session_id: session_id.clone(),
@@ -669,12 +694,19 @@ impl CodeView {
             | CodeEvent::BoardAccess { .. }
             | CodeEvent::DraftSaved { .. }
             | CodeEvent::DraftFailed { .. }
-            | CodeEvent::TurnStarted { .. }
             | CodeEvent::Delta { .. }
             | CodeEvent::Todos { .. }
             | CodeEvent::Undone { .. } => {}
+            CodeEvent::TurnStarted { session_id, .. } => {
+                self.turn_started
+                    .insert(session_id.clone(), std::time::Instant::now());
+                self.ensure_turn_ticker(cx);
+            }
             // The helper may have added or removed files: the tree lists itself again.
-            CodeEvent::TurnEnded { session_id, .. } => self.refresh_folders(session_id, state, cx),
+            CodeEvent::TurnEnded { session_id, .. } => {
+                self.turn_started.remove(session_id);
+                self.refresh_folders(session_id, state, cx);
+            }
         }
         cx.notify();
     }
@@ -753,6 +785,42 @@ impl CodeView {
                 .input
                 .update(cx, |input, cx| input.set_value("", window, cx));
         }
+    }
+
+    /// Keeps the elapsed time moving while any turn runs; stops itself after.
+    fn ensure_turn_ticker(&mut self, cx: &mut Context<Self>) {
+        if self.turn_ticker.is_some() {
+            return;
+        }
+        self.turn_ticker = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                let running = this.update(cx, |view, cx| {
+                    if view.turn_started.is_empty() {
+                        view.turn_ticker = None;
+                        false
+                    } else {
+                        cx.notify();
+                        true
+                    }
+                });
+                if !matches!(running, Ok(true)) {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// `12s`, `1m 5s`, `1h 2m` since the session's turn started.
+    fn turn_elapsed(&self, session_id: &str) -> Option<String> {
+        let secs = self.turn_started.get(session_id)?.elapsed().as_secs();
+        Some(match (secs / 3600, (secs % 3600) / 60, secs % 60) {
+            (0, 0, s) => format!("{s}s"),
+            (0, m, s) => format!("{m}m {s}s"),
+            (h, m, _) => format!("{h}h {m}m"),
+        })
     }
 
     /// What a request starting with `/` names: a command file of the project, or a

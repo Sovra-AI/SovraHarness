@@ -357,8 +357,9 @@ struct CommandPlan {
 }
 
 impl CommandPlan {
-    /// A background command is stopped at its timeout; a foreground one that moves to
-    /// the background keeps the long bound, as `OpenCode` keeps it running. A subagent
+    /// A command the helper starts in the background (a dev server, a watcher) keeps
+    /// the long bound, as does a foreground one that moves there: the per-call timeout
+    /// only says how long the helper waits, never when a server is killed. A subagent
     /// finishes its work inside its own turn, so its commands never go to the
     /// background: they run in front and stop at their timeout.
     fn new(background: bool, subagent: bool, timeout_secs: u64) -> Self {
@@ -371,7 +372,7 @@ impl CommandPlan {
             },
             (false, true) => Self {
                 background: true,
-                limit: timeout,
+                limit: BACKGROUND_LIMIT,
                 wait: Wait::Not,
             },
             (false, false) => Self {

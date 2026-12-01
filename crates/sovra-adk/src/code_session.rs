@@ -815,7 +815,7 @@ impl Tool for CodeTool {
                 "properties": {
                     "command": path("The exact command line."),
                     "description": path("A few words on what it does and why, shown to the developer (e.g. \"Run the unit tests\")."),
-                    "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": MAX_TIMEOUT_SECS, "description": format!("Seconds to wait (default {DEFAULT_TIMEOUT_SECS}). When it passes, a foreground command moves to the background and a background command is stopped.") },
+                    "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": MAX_TIMEOUT_SECS, "description": format!("Seconds to wait (default {DEFAULT_TIMEOUT_SECS}). When it passes, a foreground command moves to the background. A background command ignores it and keeps running (a dev server stays up for an hour, or until the project is archived).") },
                     "background": { "type": "boolean", "description": "Run in the background and return immediately (dev servers, long builds). You do not need '&'. You will be told when it finishes; do not poll for completion." },
                     "workdir": path("Folder to run in, relative to the project (default: the project folder). Prefer this over `cd` in the command.")
                 },

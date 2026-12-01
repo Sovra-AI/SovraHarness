@@ -1200,6 +1200,32 @@ fn the_helpers_changes_are_listed_in_files_and_shown_in_the_tab(cx: &mut TestApp
                 session_id: "c".into(),
                 path: "src/lib.rs".into(),
             }));
+            // The next edit replaces the followed tab instead of adding one.
+            deliver(
+                &events,
+                CodeEvent::Call {
+                    session_id: "c".into(),
+                    call: CodeCall {
+                        call_id: "e-2".into(),
+                        kind: CallKind::Change,
+                        summary: "Edit src/main.rs".into(),
+                        state: CallState::Done,
+                        note: None,
+                        output: String::new(),
+                        change: Some(FileChange::between("src/main.rs", None, "fn main() {}\n")),
+                    },
+                },
+                cx,
+            );
+            let followed = take_files(&commands);
+            assert!(followed.contains(&CodeCommand::CloseFile {
+                session_id: "c".into(),
+                path: "src/lib.rs".into(),
+            }));
+            assert!(followed.contains(&CodeCommand::OpenFile {
+                session_id: "c".into(),
+                path: "src/main.rs".into(),
+            }));
         } else {
             assert_eq!(
                 sent,
@@ -1555,4 +1581,115 @@ fn files_dock_beside_the_conversation_at_laptop_width(cx: &mut TestAppContext) {
         assert!(window.find("code-workspace-scroll").visible());
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn the_status_says_what_the_helper_is_doing_while_it_works(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        let s = session("w");
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: vec![s.clone()],
+                sandboxed: false,
+            },
+            cx,
+        );
+        assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+        deliver(&events, CodeEvent::Opened(s.clone()), cx);
+        let _ = take_files(&commands);
+        deliver(
+            &events,
+            CodeEvent::TurnStarted {
+                session_id: "w".into(),
+                prompt: "Fix the build".into(),
+            },
+            cx,
+        );
+        // Before anything streams, the status says it is planning.
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-workspace-scroll", "code-working", cx);
+            assert_eq!(
+                window.find("code-working").label(),
+                Some("Reading your request and planning…")
+            );
+            assert!(window.find("code-working-elapsed").visible());
+            assert!(window.try_find("code-working-detail").is_none());
+        })
+        .unwrap();
+        // A thought shows its latest line, even with thinking folded away.
+        deliver(
+            &events,
+            CodeEvent::Delta {
+                session_id: "w".into(),
+                thinking: true,
+                text: "The error is in main.rs.\nI'll read it first.".into(),
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-workspace-scroll", "code-working", cx);
+            assert_eq!(window.find("code-working").label(), Some("Thinking…"));
+            assert!(window.find("code-working-detail").visible());
+        })
+        .unwrap();
+        // A running command is named, with its latest output line.
+        deliver(
+            &events,
+            CodeEvent::Call {
+                session_id: "w".into(),
+                call: CodeCall {
+                    call_id: "c-1".into(),
+                    kind: CallKind::Command,
+                    summary: "Run the tests: cargo test".into(),
+                    state: CallState::Running,
+                    note: None,
+                    output: "Compiling app\nrunning 4 tests\n".into(),
+                    change: None,
+                },
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-workspace-scroll", "code-working", cx);
+            assert_eq!(
+                window.find("code-working").label(),
+                Some("Now: Run the tests: cargo test")
+            );
+            assert!(window.find("code-working-progress").visible());
+        })
+        .unwrap();
+        // The turn ending removes the status.
+        deliver(
+            &events,
+            CodeEvent::TurnEnded {
+                session_id: "w".into(),
+                error: None,
+                undoable: false,
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-working").is_none());
+        })
+        .unwrap();
+    }
 }

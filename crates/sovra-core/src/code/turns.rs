@@ -98,9 +98,132 @@ pub struct CodeTranscript {
     pub todos: Vec<TodoItem>,
     /// Whether the latest turn changed files that Undo can restore.
     pub undoable: bool,
+    /// What the model's stream was last doing, for the status while it works.
+    pub live: Live,
+}
+
+/// What the helper's stream was last doing between tool calls.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Live {
+    /// Waiting for the model's next move (its first, or after a tool call).
+    #[default]
+    Deciding,
+    Thinking,
+    Writing,
+}
+
+/// What the helper is doing right now, in plain words, for the status that replaces a
+/// bare spinner: the person sees the step, the latest thought or output line, and how
+/// much this turn has done so far.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Activity {
+    /// `Thinking…`, `Writing the reply…`, `Now: Run the tests: cargo test`.
+    pub headline: String,
+    /// The latest line of thought or of the running command's output.
+    pub detail: Option<String>,
+    /// Tool calls finished this turn.
+    pub steps_done: usize,
+    pub files_changed: usize,
+    pub commands_run: usize,
+}
+
+impl Activity {
+    /// `3 steps done · 2 files changed · 1 command run`, or what is true so far.
+    pub fn progress(&self) -> String {
+        fn count(n: usize, one: &str, many: &str) -> String {
+            if n == 1 {
+                format!("1 {one}")
+            } else {
+                format!("{n} {many}")
+            }
+        }
+        if self.steps_done == 0 {
+            return "Nothing run yet".to_owned();
+        }
+        let mut parts = vec![count(self.steps_done, "step done", "steps done")];
+        if self.files_changed > 0 {
+            parts.push(count(self.files_changed, "file changed", "files changed"));
+        }
+        if self.commands_run > 0 {
+            parts.push(count(self.commands_run, "command run", "commands run"));
+        }
+        parts.join(" · ")
+    }
+}
+
+/// How much of a thought or an output line the status shows.
+const DETAIL_CHARS: usize = 160;
+
+/// The last non-empty line of `text`, shortened to `DETAIL_CHARS`.
+fn last_line(text: &str) -> Option<String> {
+    let line = text.lines().rev().find(|line| !line.trim().is_empty())?;
+    let line = line.trim();
+    Some(if line.chars().count() > DETAIL_CHARS {
+        let cut: String = line.chars().take(DETAIL_CHARS).collect();
+        format!("{}…", cut.trim_end())
+    } else {
+        line.to_owned()
+    })
 }
 
 impl CodeTranscript {
+    /// The entries since the latest prompt.
+    fn this_turn(&self) -> &[CodeEntry] {
+        let start = self
+            .entries
+            .iter()
+            .rposition(|entry| matches!(entry, CodeEntry::Prompt(_)))
+            .map_or(0, |index| index + 1);
+        &self.entries[start..]
+    }
+
+    /// What the helper is doing right now (see `Activity`).
+    pub fn activity(&self) -> Activity {
+        let turn = self.this_turn();
+        let mut steps_done = 0;
+        let mut commands_run = 0;
+        let mut running = None;
+        for entry in turn {
+            if let CodeEntry::Call(call) = entry {
+                if call.state.settled() {
+                    steps_done += 1;
+                    if call.kind == CallKind::Command {
+                        commands_run += 1;
+                    }
+                } else {
+                    running = Some(call);
+                }
+            }
+        }
+        let (headline, detail) = match running {
+            Some(call) if call.state == CallState::Asking => {
+                ("Waiting for your answer".to_owned(), None)
+            }
+            Some(call) => (format!("Now: {}", call.summary), last_line(&call.output)),
+            None => match self.live {
+                Live::Thinking => {
+                    let thought = turn.iter().rev().find_map(|entry| match entry {
+                        CodeEntry::Reply { thinking, .. } => Some(thinking.as_str()),
+                        _ => None,
+                    });
+                    ("Thinking…".to_owned(), thought.and_then(last_line))
+                }
+                Live::Writing => ("Writing the reply…".to_owned(), None),
+                Live::Deciding if turn.is_empty() => {
+                    ("Reading your request and planning…".to_owned(), None)
+                }
+                Live::Deciding => ("Deciding what to do next…".to_owned(), None),
+            },
+        };
+        Activity {
+            headline,
+            detail,
+            steps_done,
+            files_changed: self.changes_this_turn().len(),
+            commands_run,
+        }
+    }
+
     pub fn asking(&self) -> impl Iterator<Item = &CodeCall> {
         self.entries.iter().filter_map(|entry| match entry {
             CodeEntry::Call(call) if call.state == CallState::Asking => Some(call),
@@ -132,9 +255,15 @@ impl CodeTranscript {
         self.push(CodeEntry::Prompt(prompt.to_owned()));
         self.running = true;
         self.undoable = false;
+        self.live = Live::Deciding;
     }
 
     pub(super) fn delta(&mut self, thinking: bool, chunk: &str) {
+        self.live = if thinking {
+            Live::Thinking
+        } else {
+            Live::Writing
+        };
         if !matches!(self.entries.last(), Some(CodeEntry::Reply { .. })) {
             self.push(CodeEntry::Reply {
                 text: String::new(),
@@ -155,6 +284,8 @@ impl CodeTranscript {
     }
 
     pub(super) fn call(&mut self, call: &CodeCall) {
+        // A call means the stream's step ended; the next move is the model's.
+        self.live = Live::Deciding;
         let existing = self.entries.iter_mut().rev().find_map(|entry| match entry {
             CodeEntry::Call(existing) if existing.call_id == call.call_id => Some(existing),
             _ => None,
@@ -168,6 +299,7 @@ impl CodeTranscript {
     pub(super) fn end(&mut self, error: Option<&str>, undoable: bool) {
         self.running = false;
         self.undoable = undoable;
+        self.live = Live::Deciding;
         // A turn that ends leaves no card waiting and nothing running.
         for entry in &mut self.entries {
             if let CodeEntry::Call(call) = entry
@@ -240,6 +372,56 @@ mod tests {
             output: String::new(),
             change: Some(FileChange::between("a.rs", Some("a\n"), "b\n")),
         }
+    }
+
+    #[test]
+    fn the_activity_says_what_the_helper_is_doing_right_now() {
+        let mut transcript = CodeTranscript::default();
+        transcript.start("fix it");
+        let planning = transcript.activity();
+        assert_eq!(planning.headline, "Reading your request and planning…");
+        assert_eq!(planning.progress(), "Nothing run yet");
+
+        transcript.delta(true, "The build fails in a.rs.\nI should look at the");
+        transcript.delta(true, " test first.");
+        let thinking = transcript.activity();
+        assert_eq!(thinking.headline, "Thinking…");
+        assert_eq!(
+            thinking.detail.as_deref(),
+            Some("I should look at the test first.")
+        );
+
+        let mut command = call("1", CallState::Running);
+        command.kind = CallKind::Command;
+        command.summary = "Run the tests: cargo test".into();
+        command.change = None;
+        command.output = "Compiling a\nrunning 3 tests\n".into();
+        transcript.call(&command);
+        let running = transcript.activity();
+        assert_eq!(running.headline, "Now: Run the tests: cargo test");
+        assert_eq!(running.detail.as_deref(), Some("running 3 tests"));
+
+        command.state = CallState::Done;
+        transcript.call(&command);
+        transcript.call(&call("2", CallState::Done));
+        let deciding = transcript.activity();
+        assert_eq!(deciding.headline, "Deciding what to do next…");
+        assert_eq!(
+            deciding.progress(),
+            "2 steps done · 1 file changed · 1 command run"
+        );
+
+        transcript.delta(false, "All green.");
+        assert_eq!(transcript.activity().headline, "Writing the reply…");
+        transcript.call(&call("3", CallState::Asking));
+        assert_eq!(transcript.activity().headline, "Waiting for your answer");
+
+        let long = "x".repeat(400);
+        transcript.start("again");
+        transcript.delta(true, &long);
+        let detail = transcript.activity().detail.expect("shortened thought");
+        assert_eq!(detail.chars().count(), 161);
+        assert!(detail.ends_with('…'));
     }
 
     #[test]

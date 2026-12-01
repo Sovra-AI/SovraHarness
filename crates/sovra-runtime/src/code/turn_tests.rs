@@ -1106,9 +1106,13 @@ fn subagent_commands_never_outlive_the_subagent() {
     assert_eq!((child.limit, child.wait), (secs, Wait::ToTheEnd));
     assert_eq!(CommandPlan::new(false, true, 30), child);
 
+    // A background dev server is not killed at the helper's waiting timeout.
     let background = CommandPlan::new(true, false, 30);
     assert!(background.background);
-    assert_eq!((background.limit, background.wait), (secs, Wait::Not));
+    assert_eq!(
+        (background.limit, background.wait),
+        (BACKGROUND_LIMIT, Wait::Not)
+    );
     let front = CommandPlan::new(false, false, 30);
     assert!(!front.background);
     assert_eq!(

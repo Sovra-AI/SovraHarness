@@ -85,6 +85,13 @@ enum Browse {
     Find(String),
 }
 
+/// Which in-flight request a new one replaces.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum BrowseSlot {
+    Listing,
+    Read,
+}
+
 /// Lists, reads or searches on a blocking thread; the error text is what the pane shows.
 fn browse_blocking(
     files: &dyn ProjectFiles,
@@ -281,8 +288,10 @@ struct Actor {
     slash: HashMap<String, Vec<sovra_core::code::SlashCommand>>,
     /// At most one git action per session, so two never fight over the index lock.
     git: HashMap<String, GitTask>,
-    /// The Files pane's request per session; a newer one replaces an older still running.
-    browse: HashMap<String, tokio::task::JoinHandle<()>>,
+    /// The Files pane's requests per session, one slot for listings and searches and one
+    /// for file reads: a newer request of the same slot replaces an older still running,
+    /// so an edit's read never cancels the folder listing it triggered.
+    browse: HashMap<(String, BrowseSlot), tokio::task::JoinHandle<()>>,
     finished: Sender<Finished>,
     titled: Sender<Titled>,
     /// Sessions already named from a request this run, so a failed attempt isn't
@@ -748,7 +757,11 @@ impl Actor {
             .as_ref()
             .and_then(|config| config.files.clone())
             .ok_or("Project file access is unavailable. Restart Sovra.")?;
-        if let Some(previous) = self.browse.remove(session_id) {
+        let slot = match &what {
+            Browse::Folder(_) | Browse::Find(_) => BrowseSlot::Listing,
+            Browse::File(_) => BrowseSlot::Read,
+        };
+        if let Some(previous) = self.browse.remove(&(session_id.to_owned(), slot)) {
             previous.abort();
         }
         let events = self.events.clone();
@@ -777,15 +790,17 @@ impl Actor {
             };
             let _ = events.send(Event::Code(event)).await;
         });
-        self.browse.insert(session_id.to_owned(), task);
+        self.browse.insert((session_id.to_owned(), slot), task);
         Ok(())
     }
 
     async fn archive(&mut self, session_id: String) -> Result<(), String> {
         self.stop_turn(&session_id, None).await;
         self.live.remove(&session_id);
-        if let Some(browse) = self.browse.remove(&session_id) {
-            browse.abort();
+        for slot in [BrowseSlot::Listing, BrowseSlot::Read] {
+            if let Some(browse) = self.browse.remove(&(session_id.clone(), slot)) {
+                browse.abort();
+            }
         }
         let index = self.index(&session_id)?;
         let mut next = self.book.clone();
