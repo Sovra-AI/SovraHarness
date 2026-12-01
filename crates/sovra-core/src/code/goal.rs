@@ -8,7 +8,8 @@ pub const MAX_OBJECTIVE_CHARS: usize = 4_000;
 pub const MAX_REASON_CHARS: usize = 4_000;
 pub const MAX_ROUNDS: u32 = 50;
 pub const MAX_STALLS: u32 = 3;
-pub const USAGE: &str = "Use /goal <objective>, /goal pause, /goal resume or /goal clear.";
+pub const USAGE: &str =
+    "Use /goal <objective>, /goal pause, /goal resume (or /goal continue), or /goal clear.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -65,7 +66,7 @@ pub fn parse_input(input: &str) -> Result<GoalInput, String> {
     Ok(match text.to_lowercase().as_str() {
         "" => GoalInput::Show,
         "pause" => GoalInput::Pause,
-        "resume" => GoalInput::Resume,
+        "resume" | "continue" => GoalInput::Resume,
         "clear" => GoalInput::Clear,
         _ => GoalInput::Set(text.to_owned()),
     })

@@ -222,11 +222,27 @@ async fn goal_runs_multiple_evidence_checked_turns_and_persists_completion() {
     let complete = goal_event(&client).await.unwrap();
     assert_eq!(complete.status, GoalStatus::Complete);
     assert_eq!(complete.id, initial.id);
+    goal_command(&client, &session, "continue");
+    assert!(matches!(
+        next_matching(&client, |e| matches!(
+            e,
+            CodeEvent::Error(_) | CodeEvent::GoalChanged { .. }
+        ))
+        .await,
+        CodeEvent::Error(_)
+    ));
     let other = open(&client, root.path()).await;
-    goal_command(&client, &other, "resume");
-    assert!(
-        matches!(next_matching(&client, |e| matches!(e, CodeEvent::Error(_))).await, CodeEvent::Error(message) if message.contains("No paused goal"))
-    );
+    for control in ["resume", "continue"] {
+        goal_command(&client, &other, control);
+        assert!(matches!(
+            next_matching(&client, |e| matches!(
+                e,
+                CodeEvent::Error(_) | CodeEvent::GoalChanged { .. }
+            ))
+            .await,
+            CodeEvent::Error(_)
+        ));
+    }
     stop(client).await;
     let (store, book) = super::super::store::Store::open(root.path().join("code")).unwrap();
     assert_eq!(book.goals.get(&session.id), Some(&complete));
@@ -244,6 +260,81 @@ async fn goal_runs_multiple_evidence_checked_turns_and_persists_completion() {
             .count(),
         2
     );
+}
+
+#[tokio::test]
+async fn goal_continue_preserves_an_active_review_and_resumes_the_same_paused_objective() {
+    let root = tempfile::tempdir().unwrap();
+    let (release, gate) = std::sync::mpsc::channel();
+    let server = server(Some(Arc::new(Mutex::new(gate))));
+    let client = model_client(root.path(), &server).await;
+    let session = open(&client, root.path()).await;
+    goal_command(&client, &session, "Read evidence.txt and verify the parser");
+    let initial = goal_event(&client).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !server.requests.lock().unwrap().iter().any(|request| {
+            request.body["messages"]
+                .to_string()
+                .contains("independent reviewer")
+        }) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    for control in ["continue", "resume"] {
+        send(
+            &client,
+            CodeCommand::Send {
+                session_id: session.id.clone(),
+                prompt: format!("/goal {control}"),
+            },
+        );
+        let accepted = next_matching(&client, |event| match event {
+            CodeEvent::GoalAccepted { input, .. } => {
+                matches!(input.as_str(), "continue" | "resume")
+            }
+            CodeEvent::GoalChanged { .. } | CodeEvent::Error(_) => true,
+            _ => false,
+        })
+        .await;
+        assert!(
+            matches!(&accepted, CodeEvent::GoalAccepted { input, .. } if input == control),
+            "{accepted:?}"
+        );
+    }
+    // The first review is still held: neither control may restart the worker.
+    assert_eq!(
+        server
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| {
+                request.path.ends_with("/chat/completions")
+                    && !request.body["messages"]
+                        .to_string()
+                        .contains("independent reviewer")
+            })
+            .count(),
+        2
+    );
+    goal_command(&client, &session, "pause");
+    let paused = goal_event(&client).await.unwrap();
+    assert_eq!(paused.objective, initial.objective);
+    assert_eq!(paused.id, initial.id);
+    assert_eq!(paused.revision, initial.revision + 1);
+    goal_command(&client, &session, "continue");
+    let resumed = goal_event(&client).await.unwrap();
+    assert_eq!(resumed, paused.resume().unwrap());
+    goal_command(&client, &session, "clear");
+    assert!(goal_event(&client).await.is_none());
+    release.send(()).unwrap();
+    release.send(()).unwrap();
+    stop(client).await;
+    let (_, book) = super::super::store::Store::open(root.path().join("code")).unwrap();
+    assert_eq!(book.goal_serial, initial.id);
+    assert!(!book.goals.contains_key(&session.id));
 }
 
 #[tokio::test]
