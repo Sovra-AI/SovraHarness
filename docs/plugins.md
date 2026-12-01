@@ -40,6 +40,7 @@ of jargon.
 | Plugin | Repository | What it does |
 | --- | --- | --- |
 | Computer pool | [Sovra-AI/sovra-compute-pool](https://github.com/Sovra-AI/sovra-compute-pool) | Joins your Linux computers into one pool and runs big jobs, such as AI training, across their processors, memory and graphics cards |
+| Supabase | [Sovra-AI/sovra-supabase](https://github.com/Sovra-AI/sovra-supabase) | Connects a Supabase account with one browser sign-in, then starts projects, sets up tables with privacy rules, adds sign-in to apps, stores files, runs code in the cloud and checks on it all |
 
 **Install** sends `PluginCommand::InstallOfficial`. The runtime refuses any ID
 that is not on the list, so this path can never be pointed at another address.
@@ -55,6 +56,20 @@ next step after setup. The card also says that the pool is separate from the
 the pool runs programs you choose on your computers. It also appears under **Your plugins** with its everyday name,
 where **Turn off**, **Check for update** and **Remove** work as for any plugin.
 
+An official plugin that works through an online service names it
+(`OfficialPlugin::connection`, the same server as its `.mcp.json`). Once the
+plugin is on, its card says **First, connect your account** and offers
+**Connect <service>** as the one primary step: it opens **Connections** with the
+name and address filled in, exactly as **Set up connection** under *What's
+included* does, and the person presses **Connect** and signs in in the browser.
+The card then says **Connected <service>** (from the Connections state, matched by
+address) and the first next step becomes primary. For Supabase the service is
+Supabase's own hosted server at `https://mcp.supabase.com/mcp`, which signs in
+with the browser and needs no key; the plugin's skills then use its tools for
+projects, tables, sign-in settings, functions, logs and documentation with the
+person's permissions. A plugin like it for another database follows the same
+layout: one *connect* skill, one skill per everyday job, and `uninstall-plugin`.
+
 Turning on at install is the only difference from other GitHub plugins, and it
 never applies to code: an official plugin that brings
 [code](#plugins-with-code) is added switched off like any other, and its card's
@@ -67,7 +82,8 @@ and starts its program, for example), the normal
 
 To add an official plugin, publish it under `Sovra-AI` so that
 `check_repository` passes with nothing left out, add an entry to
-`OFFICIAL_PLUGINS` (and its icon in `plugin_browser::official_icon`), and add it
+`OFFICIAL_PLUGINS` (with its `connection` when it works through an online
+service, and its icon in `plugin_browser::official_icon`), and add it
 to the table above.
 
 ## Start from the template

@@ -865,6 +865,184 @@ fn an_official_plugin_installs_with_one_click_then_offers_to_try_it(cx: &mut Tes
     }
 }
 
+/// The official plugin that works through an online service (Supabase), and its
+/// place on the page.
+fn with_connection() -> (usize, &'static sovra_core::plugins::OfficialPlugin) {
+    sovra_core::plugins::OFFICIAL_PLUGINS
+        .iter()
+        .enumerate()
+        .find(|(_, plugin)| plugin.connection.is_some())
+        .expect("an official plugin with a connection")
+}
+
+/// An official plugin as it is once installed, with its starter skill only.
+fn installed_official(
+    index: usize,
+    enabled: bool,
+) -> (InstalledPlugin, sovra_core::plugins::PluginPackage) {
+    let official = &sovra_core::plugins::OFFICIAL_PLUGINS[index];
+    let snapshot = sovra_core::plugins::RepositorySnapshot {
+        repository: official.github(),
+        commit: "0123456789abcdef0123456789abcdef01234567".into(),
+        description: Some(official.summary.into()),
+        skills: vec![
+            sovra_core::plugins::repository_skill(
+                official.starter().skill.into(),
+                official.starter().skill,
+                "Connect the account.",
+                "Check the tools, then guide the sign-in.".into(),
+            )
+            .expect("valid skill"),
+        ],
+        manifests: Vec::new(),
+        module: None,
+        left_out: Vec::new(),
+    };
+    let (entry, bytes, pin) = snapshot.package().expect("package");
+    let package = entry.verify_package(&bytes).expect("verified package");
+    let plugin = InstalledPlugin {
+        entry,
+        catalog_url: snapshot.repository.web_url(),
+        enabled,
+        github: Some(pin),
+    };
+    (plugin, package)
+}
+
+#[gpui_kit::test]
+fn an_official_plugin_with_a_service_offers_connect_first_then_says_connected(
+    cx: &mut TestAppContext,
+) {
+    use sovra_core::mcp::{McpEvent, McpPhase, McpService};
+
+    let (index, official) = with_connection();
+    let connection = official.connection.expect("a connection");
+    for sizing in SIZES {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            Theme::change(ThemeMode::Light, None, cx);
+            design::set_interface_scale(
+                sovra_core::models::InterfaceScale::from_percent(sizing.2),
+                cx,
+            );
+        });
+        let mut shell = None;
+        let window = cx.open_window(size(px(sizing.0), px(sizing.1)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            view.update(cx, |shell, cx| {
+                shell.select_tab(sovra_core::NavTab::Plugins, cx);
+            });
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.expect("shell view");
+        while commands.try_recv().is_ok() {}
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            // Nothing to connect before it is installed and on.
+            assert!(window.try_find(("plugin-official-card", index)).is_some());
+            assert!(
+                window
+                    .try_find(("plugin-official-connect", index))
+                    .is_none()
+            );
+        })
+        .unwrap();
+
+        let (plugin, package) = installed_official(index, true);
+        events
+            .send_blocking(Event::Plugins(PluginEvent::Loaded(PluginLibrary {
+                catalog_url: None,
+                installed: vec![plugin],
+            })))
+            .unwrap();
+        events
+            .send_blocking(Event::Skills(sovra_core::skills::SkillEvent::Loaded {
+                skills: package.skills(true),
+                issues: Vec::new(),
+            }))
+            .unwrap();
+        events
+            .send_blocking(Event::Plugins(PluginEvent::Added {
+                id: official.id(),
+                package,
+                left_out: Vec::new(),
+                enabled: true,
+            }))
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            // Once on, connecting the account is the first step, before the next steps.
+            reveal(window, ("plugin-official-connect", index), cx);
+            assert!(window.try_find(("plugin-official-try", index)).is_some());
+            window.click(("plugin-official-connect", index), cx);
+            assert_eq!(
+                shell.read(cx).workspace().active_tab,
+                sovra_core::NavTab::Connections,
+                "Connect opens the Connections page"
+            );
+        })
+        .unwrap();
+        while commands.try_recv().is_ok() {}
+        cx.update_window(window.into(), |_, window, cx| {
+            // The form is filled in: one press of Connect asks for exactly this service.
+            reveal_in(window, "connections-scroll", "mcp-connect", cx);
+            assert_ne!(window.find("mcp-connect").disabled(), Some(true));
+            window.click("mcp-connect", cx);
+        })
+        .unwrap();
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                command,
+                Command::Mcp(sovra_core::mcp::McpCommand::Connect { name, address, secret: None })
+                    if name == connection.name && address == connection.address
+            )),
+            "Connect sends the service's name and address, with no secret"
+        );
+
+        // The Connections state says it is connected; the card says so too and the
+        // connect button no longer opens anything.
+        events
+            .send_blocking(Event::Mcp(McpEvent::Upsert(McpService {
+                id: "supabase".into(),
+                name: connection.name.into(),
+                address: connection.address.into(),
+                phase: McpPhase::Connected,
+                message: String::new(),
+                tools: Vec::new(),
+                ..McpService::default()
+            })))
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        shell.update(cx, |shell, cx| {
+            shell.select_tab(sovra_core::NavTab::Plugins, cx);
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, ("plugin-official-connect", index), cx);
+            window.click(("plugin-official-connect", index), cx);
+            assert_eq!(
+                shell.read(cx).workspace().active_tab,
+                sovra_core::NavTab::Plugins,
+                "a connected service's button is settled, not a way to Connections"
+            );
+            // The starter skill is now the primary next step and still works.
+            reveal(window, ("plugin-official-try", index), cx);
+            window.click(("plugin-official-try", index), cx);
+            assert_eq!(
+                shell.read(cx).workspace().active_tab,
+                sovra_core::NavTab::Chat
+            );
+            window.remove_window();
+        })
+        .unwrap();
+    }
+}
+
 /// An official board plugin as it is once installed and on.
 fn installed_board_plugin(index: usize) -> InstalledPlugin {
     let official = &sovra_core::plugins::OFFICIAL_PLUGINS[index];

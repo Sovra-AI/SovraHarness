@@ -14,6 +14,16 @@ package version.
 
 ## [Unreleased]
 
+- **Supabase plugin.** **Plugins → Made by Sovra** lists **Supabase**
+  ([Sovra-AI/sovra-supabase](https://github.com/Sovra-AI/sovra-supabase)): one click
+  installs it and turns it on, then **Connect Supabase** opens Connections with
+  Supabase's hosted server filled in for a browser sign-in. Its skills start
+  projects, set up tables with privacy rules, add sign-in (email, magic link,
+  Google, Apple, GitHub) with profiles, answer questions about data, store files,
+  run code in the cloud, check on a project and disconnect, and include Supabase's
+  own MIT-licensed skills. An official plugin may now name its online service
+  (`OfficialPlugin::connection`); the card offers **Connect** first and says
+  **Connected** from the Connections state.
 - **Test fix:** the local model server tests wait up to 20 seconds for a child to start,
   exit or release its port (still under the real 30-second startup deadline), so a
   loaded machine checking fresh test programs no longer fails them.
