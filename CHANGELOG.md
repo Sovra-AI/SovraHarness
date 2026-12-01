@@ -14,6 +14,10 @@ package version.
 
 ## [Unreleased]
 
+- **One way to set up a Raspberry Pi.** The Skills page's **Set up and use your Raspberry
+  Pi** now opens Plugins at the Raspberry Pi, with its setup open once the plugin is on,
+  instead of a separate older setup under Connections.
+
 - **Board plugins are one question: Which board do you have?** Each board plugin shows
   one button per board, even before it is installed; choosing one installs or turns the
   plugin on and opens that board's panel, so there is no separate Install step. The

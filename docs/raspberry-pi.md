@@ -1,7 +1,9 @@
 # Raspberry Pi plugins
 
-Open **Skills → Set up and use your Raspberry Pi**, or **Connections → MCP
-servers → Raspberry Pi**. Choose your model. For a Pi computer, Sovra searches
+To build for a Pi, open **Plugins** (or **Skills → Set up and use your Raspberry Pi**,
+which goes to the same place) and choose your board under **Which board do you have?**;
+see [Starting from a board](code-tab.md#starting-from-a-board). To chat with a Pi and its
+pins instead, open **Connections → MCP servers → Raspberry Pi** and choose your model. For a Pi computer, Sovra searches
 the local network for eight seconds; choose your computer name from the results
 or enter it yourself, add your account and password once, then press **Connect and chat**.
 **Find my Pi** repeats the search. Other computers can appear too: discovery is

@@ -60,6 +60,35 @@ impl Shell {
         cx.notify();
     }
 
+    /// Opens Plugins at a board's plugin, with its setup open when the plugin is on,
+    /// so every way in (the Skills page, a chat shortcut) ends at the same place.
+    pub(crate) fn show_board(
+        &mut self,
+        model_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_tab(sovra_core::NavTab::Plugins, cx);
+        let Some(model) = sovra_core::code::device_model(model_id) else {
+            return;
+        };
+        let enabled = sovra_core::plugins::OFFICIAL_PLUGINS
+            .iter()
+            .find(|plugin| plugin.boards.contains(&model.id))
+            .is_some_and(|plugin| {
+                let id = plugin.id();
+                self.plugins
+                    .state
+                    .library
+                    .installed
+                    .iter()
+                    .any(|installed| installed.entry.id == id && installed.enabled)
+            });
+        if enabled && self.plugins.board != Some(model.id) {
+            self.toggle_board_setup(model, window, cx);
+        }
+    }
+
     fn board_command(&mut self, command: CodeCommand, cx: &mut Context<Self>) {
         if cx
             .global::<RuntimeClient>()

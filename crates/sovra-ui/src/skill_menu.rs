@@ -192,18 +192,8 @@ impl Shell {
                     cx,
                 );
             }
-            SkillAction::RaspberryPi => {
-                self.present_connections(
-                    Some(sovra_core::CatalogueKind::WebAddress),
-                    false,
-                    window,
-                    cx,
-                );
-                self.models().update(cx, |models, cx| {
-                    models.services_screen.mode = crate::service_connect_view::AddMode::RaspberryPi;
-                    cx.notify();
-                });
-            }
+            // One way to set up a board: the Raspberry Pi's own choice on Plugins.
+            SkillAction::RaspberryPi => self.show_board("raspberry-pi", window, cx),
             SkillAction::RemoteControl => {
                 if !crate::remote_control_view::is_remote_input(cx) {
                     self.open_remote_control(cx);

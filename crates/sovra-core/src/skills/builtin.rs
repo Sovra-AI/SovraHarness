@@ -421,7 +421,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "code",
             "Work on a software project",
-            "Open a folder, or connect a Raspberry Pi or another computer by its address, and say what you want. The helper reads the code, makes the changes, runs the tests and shows every change; your files sit beside the conversation. Ask for a wiring drawing and it draws one you can open. To build for a Raspberry Pi or BeagleBone, open Plugins, choose your board under Which board do you have?, type the board's password once, then Start developing. Press Deploy to send the project to the board and start it. It can look up a web page and follow the coding skills you keep in your project or home folder.",
+            "Open a folder, or connect a Raspberry Pi or another computer by its address, and say what you want. The helper reads the code, makes the changes, runs the tests and shows every change; your files sit beside the conversation. Ask for a wiring drawing and it draws one you can open. To build for a board, choose it on Plugins first. Press Deploy to send the project to the board and start it. It can look up a web page and follow the coding skills you keep in your project or home folder.",
             SkillAction::Code,
             &[],
         ),
@@ -631,7 +631,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "raspberry-pi",
             "Set up and use your Raspberry Pi",
-            "Find your Raspberry Pi, sign in once, see its wiring pins, and build projects that are saved and sent to it from chat.",
+            "Choose your Raspberry Pi on the Plugins page, type its password once, then build projects and put them on it with one click.",
             SkillAction::RaspberryPi,
             &["pi", "pico"],
         ),
