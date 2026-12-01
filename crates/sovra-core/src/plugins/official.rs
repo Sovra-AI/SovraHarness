@@ -26,9 +26,10 @@ pub struct OfficialPlugin {
     /// What the person can do once it is on, as buttons. The first one is the
     /// starting point, offered as **Try it in chat**.
     pub actions: &'static [OfficialAction],
-    /// Boards it supports, as `code::DEVICE_MODELS` ids. Each becomes a one-click
-    /// **Connect my …** button: the official first steps, this computer's SSH key, then
-    /// **Start developing** opens the Code workspace with a project for it.
+    /// Boards it supports, as `code::DEVICE_MODELS` ids, offered under "Which board do
+    /// you have?". Choosing one installs the plugin if needed and opens its setup: the
+    /// official first steps, this computer's SSH key, then **Start developing** opens
+    /// the Code workspace with a project for it.
     pub boards: &'static [&'static str],
 }
 
@@ -43,44 +44,9 @@ pub struct OfficialAction {
     pub prompt: &'static str,
 }
 
-/// Every official plugin, in the order the Plugins page shows them.
+/// Every official plugin, in the order the Plugins page shows them: boards first,
+/// because choosing your board is the most common reason to open the page.
 pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
-    OfficialPlugin {
-        repository: "Sovra-AI/sovra-compute-pool",
-        title: "Computer pool",
-        summary: "Join the computers you already have into one big shared computer, and run large jobs such as training an AI model across all of them at once.",
-        does: &[
-            "Sets up a pool on this computer and shows you how to add your other computers",
-            "Runs a job on whichever computers have room, including their graphics cards",
-            "Shares files between the computers and brings the results back to you",
-            "Shows what each computer in the pool is doing, and helps when something goes wrong",
-        ],
-        needs: "Works with Linux computers on your network or over the internet. Sovra asks before it installs or runs anything on a computer.",
-        good_to_know: "This is separate from the Training page. Training teaches Sovra's own small models with your group; the pool runs programs you choose, such as your own training scripts, on your computers.",
-        actions: &[
-            OfficialAction {
-                label: "Set up the pool",
-                skill: "set-up-a-computer-pool",
-                prompt: "Set up a computer pool on this computer so I can add my other computers to it.",
-            },
-            OfficialAction {
-                label: "Add another computer",
-                skill: "add-a-computer-to-the-pool",
-                prompt: "Help me add another of my computers to my computer pool.",
-            },
-            OfficialAction {
-                label: "Run a job",
-                skill: "run-a-job-on-the-pool",
-                prompt: "Help me run a program on my computer pool and bring the results back.",
-            },
-            OfficialAction {
-                label: "Check on the pool",
-                skill: "check-on-the-pool",
-                prompt: "How is my computer pool doing? Which computers are in it and what are they busy with?",
-            },
-        ],
-        boards: &[],
-    },
     OfficialPlugin {
         repository: "Sovra-AI/sovra-raspberry-pi",
         title: "Raspberry Pi",
@@ -92,7 +58,7 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
             "Tests pins, parts and projects, and checks temperature, power and space",
         ],
         needs: "A Raspberry Pi on your network, or a Pico plugged in by USB. Sovra asks before it installs or runs anything on this computer or the board.",
-        good_to_know: "Connect my Raspberry Pi follows the official guide, adds this computer's SSH key with your Pi password once, then Start developing opens the Code workspace; Deploy copies your project to the Pi and starts it.",
+        good_to_know: "Choose your board below. Sovra shows the official first steps, asks for the Pi's password once, then opens a place to build your project and put it on the board.",
         actions: &[
             OfficialAction {
                 label: "Set up my Pi",
@@ -128,7 +94,7 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
             "Checks temperature, memory, space and failing services",
         ],
         needs: "A BeagleBone Black or another BeagleBoard plugged in by USB or on your network. Sovra asks before it runs anything on the board.",
-        good_to_know: "Connect my BeagleBone Black follows the official guide (debian@beaglebone.local, password temppwd), adds this computer's SSH key once, then Start developing opens the Code workspace; Deploy copies your project to the board and starts it.",
+        good_to_know: "Choose your board below. Sovra shows the official first steps, asks for the board's password once (temppwd on a new board), then opens a place to build your project and put it on the board.",
         actions: &[
             OfficialAction {
                 label: "Set up my BeagleBone",
@@ -154,7 +120,7 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
             "Fixes boards that won't show up, won't upload or keep restarting",
         ],
         needs: "A board plugged in by USB with a data cable. Sovra asks before it installs anything or writes to the board.",
-        good_to_know: "For a Raspberry Pi Pico, use the Raspberry Pi plugin.",
+        good_to_know: "Choose your board below, plug it in, and start building. For a Raspberry Pi Pico, use the Raspberry Pi plugin.",
         actions: &[
             OfficialAction {
                 label: "Set up my board",
@@ -168,6 +134,42 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
             },
         ],
         boards: &["esp32", "arduino"],
+    },
+    OfficialPlugin {
+        repository: "Sovra-AI/sovra-compute-pool",
+        title: "Computer pool",
+        summary: "Join the computers you already have into one big shared computer, and run large jobs such as training an AI model across all of them at once.",
+        does: &[
+            "Sets up a pool on this computer and shows you how to add your other computers",
+            "Runs a job on whichever computers have room, including their graphics cards",
+            "Shares files between the computers and brings the results back to you",
+            "Shows what each computer in the pool is doing, and helps when something goes wrong",
+        ],
+        needs: "Works with Linux computers on your network or over the internet. Sovra asks before it installs or runs anything on a computer.",
+        good_to_know: "This is separate from the Training page. Training teaches Sovra's own small models with your group; the pool runs programs you choose, such as your own training scripts, on your computers.",
+        actions: &[
+            OfficialAction {
+                label: "Set up the pool",
+                skill: "set-up-a-computer-pool",
+                prompt: "Set up a computer pool on this computer so I can add my other computers to it.",
+            },
+            OfficialAction {
+                label: "Add another computer",
+                skill: "add-a-computer-to-the-pool",
+                prompt: "Help me add another of my computers to my computer pool.",
+            },
+            OfficialAction {
+                label: "Run a job",
+                skill: "run-a-job-on-the-pool",
+                prompt: "Help me run a program on my computer pool and bring the results back.",
+            },
+            OfficialAction {
+                label: "Check on the pool",
+                skill: "check-on-the-pool",
+                prompt: "How is my computer pool doing? Which computers are in it and what are they busy with?",
+            },
+        ],
+        boards: &[],
     },
 ];
 
@@ -327,7 +329,11 @@ mod tests {
     #[test]
     fn one_click_never_switches_on_code_without_its_approval() {
         let entry = |api_version| PluginEntry {
-            id: OFFICIAL_PLUGINS[0].id(),
+            id: OFFICIAL_PLUGINS
+                .iter()
+                .find(|plugin| plugin.boards.is_empty())
+                .expect("the computer pool")
+                .id(),
             title: "Computer pool".into(),
             description: String::new(),
             version: "1.0.0".into(),
@@ -341,7 +347,10 @@ mod tests {
 
     #[test]
     fn only_official_ids_pass_the_one_click_check() {
-        let pool = &OFFICIAL_PLUGINS[0];
+        let pool = OFFICIAL_PLUGINS
+            .iter()
+            .find(|plugin| plugin.boards.is_empty())
+            .expect("the computer pool");
         assert_eq!(pool.id(), "io.github.sovra-ai.sovra-compute-pool");
         let starter = pool.command(pool.starter());
         assert!(

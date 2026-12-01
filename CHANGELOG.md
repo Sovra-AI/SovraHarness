@@ -14,6 +14,15 @@ package version.
 
 ## [Unreleased]
 
+- **Board plugins are one question: Which board do you have?** Each board plugin shows
+  one button per board, even before it is installed; choosing one installs or turns the
+  plugin on and opens that board's panel, so there is no separate Install step. The
+  panel looks for a network board at its usual address straight away, speaks plainly
+  (**Looking for your board…**, **Found your board. Type its password once…**,
+  **Sign in to my board**, **Connected.**), and every board (ESP32 and Arduino too) shows
+  its official first steps. Once a board plugin is on, its long description and the chat
+  shortcuts that duplicated setup are gone; the rest sit under **Ask Sovra about your board**.
+
 - **Board buttons say Connect my Raspberry Pi / BeagleBone Black.** They no longer sit
   beside the plugin's chat shortcuts **Set up my Pi** / **Set up my BeagleBone** with
   nearly the same name, and the first board's button is the highlighted first step. The

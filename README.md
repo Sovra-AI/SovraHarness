@@ -164,9 +164,10 @@ has the first run, group steps, every setting, privacy details and limits.
   save and automatically deploy a project to that Pi. Setup lessons and connection
   settings stay under **Details**. See [Raspberry Pi plugins](docs/raspberry-pi.md)
   for SSH/MicroPython prerequisites and supported project types.
-- **Code for a Raspberry Pi or BeagleBone Black:** on **Plugins**, choose **Connect my …**,
-  follow the official first steps, enter the board's password once so Sovra can add this
-  computer's SSH key, then **Start developing** opens the Code workspace for that board.
+- **Code for a Raspberry Pi, BeagleBone, ESP32 or Arduino:** on **Plugins**, answer
+  **Which board do you have?** with one click (it installs the plugin if needed), follow the
+  official first steps, type a network board's password once, then **Start developing**
+  opens the Code workspace for that board.
   See [Starting from a board](docs/code-tab.md#starting-from-a-board).
 - **Schedule tasks:** run repeating prompts, confirm timed messages, or send a
   scheduled search note to a WhatsApp group.

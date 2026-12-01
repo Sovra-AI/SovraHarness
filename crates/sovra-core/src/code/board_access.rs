@@ -33,7 +33,7 @@ pub fn guide(model_id: &str) -> Option<BoardGuide> {
             steps: &[
                 "Put Raspberry Pi OS on the card with Raspberry Pi Imager. In its settings, choose a username and password and turn on SSH.",
                 "Start the Pi on the same network as this computer. It is usually reached as raspberrypi.local.",
-                "Enter your username and the Pi's address below, then add this computer's key with your Pi password.",
+                "Check your username and the Pi's address below. Sovra asks for your Pi password once, then signs in by itself.",
             ],
         }),
         "raspberry-pi-pico" => Some(BoardGuide {
@@ -48,14 +48,28 @@ pub fn guide(model_id: &str) -> Option<BoardGuide> {
             steps: &[
                 "Plug the board into this computer with its USB cable, or into your network. It starts Debian on its own.",
                 "It is reached as debian@beaglebone.local, or debian@192.168.7.2 over the USB cable.",
-                "Add this computer's key below with the board's password (temppwd unless you changed it).",
+                "Sovra asks for the board's password once (temppwd unless you changed it), then signs in by itself.",
             ],
         }),
         "beagleboard" => Some(BoardGuide {
             url: "https://docs.beagleboard.org/boards/",
             steps: &[
                 "Start the board with its Debian image, plugged in by USB or on your network.",
-                "Use its user and address (for example debian@beagleplay.local) below, then add this computer's key with its password.",
+                "Check its username and address below (for example debian@beagleplay.local). Sovra asks for its password once, then signs in by itself.",
+            ],
+        }),
+        "esp32" => Some(BoardGuide {
+            url: "https://docs.micropython.org/en/latest/esp32/tutorial/intro.html",
+            steps: &[
+                "Plug the board into this computer with a USB cable that carries data (some only charge).",
+                "Sovra finds it on USB and can put MicroPython on it for you, so there is nothing else to set up.",
+            ],
+        }),
+        "arduino" => Some(BoardGuide {
+            url: "https://docs.arduino.cc/learn/starting-guide/getting-started-arduino/",
+            steps: &[
+                "Plug the Arduino into this computer with its USB cable.",
+                "Sovra finds it on USB and installs the tools it needs, so there is nothing else to set up.",
             ],
         }),
         _ => None,
@@ -144,7 +158,13 @@ mod tests {
                 .any(|step| step.contains("debian@beaglebone.local"))
         );
         assert!(beagle.steps.iter().any(|step| step.contains("temppwd")));
-        assert!(guide("esp32").is_none());
+        for board in ["raspberry-pi-pico", "beagleboard", "esp32", "arduino"] {
+            assert!(
+                guide(board).is_some_and(|guide| !guide.steps.is_empty()),
+                "{board} has first steps"
+            );
+        }
+        assert!(guide("jetson").is_none());
     }
 
     #[test]

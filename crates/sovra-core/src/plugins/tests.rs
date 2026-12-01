@@ -292,7 +292,10 @@ fn code_is_only_switched_on_for_the_package_the_person_saw() {
 
 #[test]
 fn a_one_click_official_install_says_it_is_ready_not_that_it_is_off() {
-    let official = &OFFICIAL_PLUGINS[0];
+    let official = OFFICIAL_PLUGINS
+        .iter()
+        .find(|plugin| plugin.boards.is_empty())
+        .expect("the computer pool");
     let package = PluginPackage {
         schema_version: 1,
         title: official.repository.into(),

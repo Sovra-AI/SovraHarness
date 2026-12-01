@@ -16,7 +16,7 @@ use sovra_core::code::board_access::{
 };
 use sovra_core::models::ModelSecret;
 
-const UNREACHABLE: &str = "Couldn't reach the board. Check it's switched on and on the same network as this computer (or plugged in by USB), and that the address is right.";
+const UNREACHABLE: &str = "Couldn't find your board. Check it's switched on and on the same Wi-Fi or network as this computer (or plugged in by USB), and that the address above is right.";
 const IDENTITY_CHANGED: &str = "This board's identity has changed since this computer last saw it, so Sovra stopped. If you reinstalled the board, remove its old entry with `ssh-keygen -R <address>` and try again.";
 const NO_SSH: &str = "This computer has no `ssh` program. Install OpenSSH, then try again.";
 const STEP: Duration = Duration::from_secs(20);
@@ -239,7 +239,7 @@ mod tests {
         ));
         assert!(matches!(
             classify("ssh: Could not resolve hostname raspberrypi.local", String::new()),
-            BoardAccess::Failed(message) if message.contains("Couldn't reach")
+            BoardAccess::Failed(message) if message.contains("Couldn't find your board")
         ));
     }
 

@@ -46,6 +46,16 @@ impl Shell {
             self.plugins
                 .board_password
                 .update(cx, |input, cx| input.set_value("", window, cx));
+            // Look for the board straight away at its usual address, so most people
+            // never press a button before they see where they stand.
+            if model.kind == DeviceKind::Linux {
+                self.board_command(
+                    CodeCommand::CheckBoardAccess {
+                        address: model.address_hint.to_owned(),
+                    },
+                    cx,
+                );
+            }
         }
         cx.notify();
     }
@@ -78,11 +88,14 @@ impl Shell {
 /// What a board's sign-in looks like to the person, from `CodeState::board_access`.
 fn access_line(access: Option<&BoardAccess>) -> String {
     match access {
-        None => "Check the connection first. Sovra connects the way Deploy will.".into(),
-        Some(BoardAccess::Checking) => "Checking the board…".into(),
-        Some(BoardAccess::Adding) => "Adding this computer's key to the board…".into(),
-        Some(BoardAccess::NeedsKey { .. }) => "The board answered. Enter its password once so Sovra can add this computer's key; after that no password is needed.".into(),
-        Some(BoardAccess::Ready) => "Connected with this computer's key. Deploy will work.".into(),
+        None => "Press Check again to look for your board at this address.".into(),
+        Some(BoardAccess::Checking) => "Looking for your board…".into(),
+        Some(BoardAccess::Adding) => "Signing in to your board…".into(),
+        Some(BoardAccess::NeedsKey { .. }) => {
+            "Found your board. Type its password once so Sovra can sign in by itself from now on."
+                .into()
+        }
+        Some(BoardAccess::Ready) => "Connected. Sovra can put your projects on this board.".into(),
         Some(BoardAccess::Failed(message)) => message.clone(),
     }
 }
@@ -176,7 +189,7 @@ pub(super) fn panel(
                     .child(
                         div()
                             .sovra_text(TextRole::Caption, cx)
-                            .child("Board address (user@address)"),
+                            .child("Your board's address"),
                     )
                     .child(
                         Input::new(&shell.plugins.board_address)
@@ -184,7 +197,7 @@ pub(super) fn panel(
                             .aria_label(format!("{name} address, as user@address")),
                     )
                     .child(
-                        design::button("plugin-board-check", "Check the connection", cx)
+                        design::button("plugin-board-check", "Check again", cx)
                             .self_start()
                             .icon(IconName::RefreshCw)
                             .disabled(working || address.is_empty())
@@ -216,7 +229,7 @@ pub(super) fn panel(
                     .child(
                         div()
                             .sovra_text(TextRole::Caption, cx)
-                            .child("The board's password (used once, never saved)"),
+                            .child("Your board's password (used once, never saved)"),
                     )
                     .child(
                         Input::new(&shell.plugins.board_password)
@@ -224,7 +237,7 @@ pub(super) fn panel(
                             .aria_label(format!("{name} password, used once to add the key")),
                     )
                     .child(
-                        design::button("plugin-board-add-key", "Add my key to the board", cx)
+                        design::primary_button("plugin-board-add-key", "Sign in to my board", cx)
                             .self_start()
                             .icon(IconName::Key)
                             .disabled(working)
@@ -295,7 +308,7 @@ pub(super) fn panel(
                             .whitespace_normal()
                             .sovra_text(TextRole::Caption, cx)
                             .text_color(t.text_secondary)
-                            .child("Connect the board with its key first."),
+                            .child("Connect your board first."),
                     )
                     .into_any_element()
             })),
