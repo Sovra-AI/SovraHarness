@@ -35,6 +35,7 @@ impl RuntimeStatus {
             | Event::KnowledgeMapped { .. }
             | Event::Explored { .. }
             | Event::FileIndex(_)
+            | Event::FileExplorer(_)
             | Event::Teams(_)
             | Event::Artifacts(_)
             | Event::Google(_)

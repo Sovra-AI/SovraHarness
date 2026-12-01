@@ -181,12 +181,16 @@ The interface includes a guided tour, a language picker, Arabic right-to-left
 layout, and adjustable text size. See the [getting started guide](docs/getting-started.md)
 for a tour of the features.
 
+**File explorer** sits beside **New chat** on the main window. Choose a folder,
+open its subfolders and read text files without starting a coding session or
+changing your files. You can also open it from **Skills** using **Browse folders
+and read files**.
+
 **Code** is a native coding workspace, Sovra's own take on OpenCode and the Claude
-Code desktop app, with no extra program to install. Choose your **project folder**,
-choose your **coding model**, then press **Enter coding environment**. The workspace
-opens with a file explorer, editable file tabs, the OpenCode assistant and command
-output. **Save** (Cmd/Ctrl+S) writes a file; switching tabs preserves unsaved edits,
-and an externally changed file is never silently overwritten. Type what you want
+Code desktop app, with no extra program to install. Press **Choose a folder**;
+if the system picker does not appear, enter the folder's path in the fallback
+form. The workspace opens with file previews, the OpenCode assistant and command
+output. Choose the coding model and permissions under **More**. Type what you want
 in the OpenCode panel and press Enter. The helper reads the project, edits files, runs your
 build and tests, and streams every step: each change appears as a `+N −M` diff. In
 **Manual** mode every edit and command waits for **Allow** or **Decline** on its card.

@@ -22,6 +22,7 @@ mod conversation_context;
 pub mod decisions;
 pub mod development;
 pub mod document_reading;
+pub mod file_explorer;
 pub mod file_index;
 pub mod files;
 pub mod github;

@@ -145,12 +145,16 @@ impl Shell {
     ) {
         if !matches!(
             action,
-            SkillAction::AddFiles | SkillAction::IndexFolder | SkillAction::Code
+            SkillAction::AddFiles
+                | SkillAction::FileExplorer
+                | SkillAction::IndexFolder
+                | SkillAction::Code
         ) {
             self.fill_composer_draft(arguments, window, cx);
         }
         match action {
             SkillAction::AddFiles => self.choose_files(window, cx),
+            SkillAction::FileExplorer => self.open_file_explorer(cx),
             SkillAction::IndexFolder => self.choose_index_folder(window, cx),
             SkillAction::Help => {
                 self.select_tab(NavTab::Skills, cx);

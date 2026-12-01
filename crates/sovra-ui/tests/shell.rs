@@ -1602,6 +1602,7 @@ fn interactive_system_tour_walks_through_every_page_and_state_aware_chat_setup(
         // The chat card keeps one job (pick an AI); the tour starts from the setup bar or sidebar.
         assert!(window.try_find("surface-setup-start-tour").is_none());
         assert!(window.find("sidebar-tour-btn").visible());
+        nav::reveal_in_sidebar(window, "nav-models", cx);
         assert!(
             window
                 .find(("nav-context-badge", NavTab::Models as usize))
@@ -1612,6 +1613,7 @@ fn interactive_system_tour_walks_through_every_page_and_state_aware_chat_setup(
         window.render_frame(cx);
         assert!(window.find("sovra-tour-coach-bar").visible());
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
+        nav::reveal_in_sidebar(window, "nav-chat", cx);
         assert!(
             window
                 .find(("nav-spotlight-badge", NavTab::Chat as usize))

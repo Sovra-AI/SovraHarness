@@ -20,6 +20,16 @@ package version.
   password field now appears only once the board has answered and asked for a key (or
   after a key attempt failed), not when the board simply couldn't be reached.
 
+- **File explorer is on the main window.** A button labeled File explorer sits
+  beside New chat. It opens a folder tree without starting a coding session.
+  Choosing a folder lists that folder's own files and folders, and opening a
+  text file shows the text that is in the file now.
+  The same action is available in Skills as **Browse folders and read files**,
+  while **Add files** stays first in the shortcut suggestions.
+  Folder reads run separately from other app commands, and the explorer remains
+  reachable in the compact sidebar at 200% text size.
+  Starting a new chat or opening a saved conversation closes the explorer.
+
 - **Folders you already added can be refreshed after a restart.** macOS can give
   the same disk a new device number when it is mounted again. Sovra treated that
   as the folder being replaced, so Knowledge stopped reading the files that were
