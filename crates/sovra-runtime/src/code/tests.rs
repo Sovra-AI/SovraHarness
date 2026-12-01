@@ -391,13 +391,14 @@ async fn invalid_requests_preserve_the_last_acknowledged_state() {
         );
         assert!(matches!(next(&client).await, CodeEvent::Error(_)));
     }
-    for folder in [
-        "relative".into(),
-        temp.path().join("missing").to_str().unwrap().into(),
-    ] {
-        send(&client, CodeCommand::Open { folder });
-        assert!(matches!(next(&client).await, CodeEvent::Error(_)));
-    }
+    // A missing folder is created on purpose; only a non-absolute path is refused.
+    send(
+        &client,
+        CodeCommand::Open {
+            folder: "relative".into(),
+        },
+    );
+    assert!(matches!(next(&client).await, CodeEvent::Error(_)));
     send(
         &client,
         CodeCommand::Resume {
@@ -1052,5 +1053,43 @@ async fn the_language_choice_is_saved_with_the_session() {
     assert!(matches!(next(&client).await, CodeEvent::Error(_)));
     let saved = load(&client).await;
     assert_eq!(saved[0].language.as_deref(), Some("Python"));
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn opening_a_folder_that_does_not_exist_yet_creates_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let client = client(&temp.path().join("code"));
+    let project = temp.path().join("brand-new").join("stock-tracker");
+    assert!(!project.exists());
+    let session = open(&client, &project).await;
+    assert!(project.is_dir(), "the folder was created");
+    assert_eq!(session.title, "stock-tracker");
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn run_reads_the_manifest_and_shows_as_one_line() {
+    let temp = tempfile::tempdir().unwrap();
+    let memory = std::sync::Arc::new(super::turn::tests::Memory::default());
+    memory.seed("Cargo.toml", "[package]\nname = \"lights\"\n");
+    let client = client_full(&temp.path().join("code"), Vec::new(), Some(memory));
+    let project = temp.path().join("lights");
+    std::fs::create_dir_all(&project).unwrap();
+    let session = open(&client, &project).await;
+    send(
+        &client,
+        CodeCommand::Run {
+            session_id: session.id.clone(),
+        },
+    );
+    match next(&client).await {
+        CodeEvent::TurnStarted { prompt, .. } => assert_eq!(prompt, "Build & run"),
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::TurnEnded { error: Some(_), .. }
+    ));
     stop(client).await;
 }

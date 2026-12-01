@@ -69,6 +69,8 @@ pub(crate) struct CodeServices {
     pub(crate) web_search_enabled: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Connected services (MCP) the helper may use, each call gated by the rules.
     pub(crate) remote: Option<crate::mcp::RemoteTools>,
+    /// What Sovra remembers, for the helper's `search_knowledge`.
+    pub(crate) memory: Option<Arc<dyn sovra_core::MemoryStore>>,
 }
 
 pub(crate) struct CodeRuntime {
@@ -435,6 +437,10 @@ impl Actor {
             }
             CodeCommand::Open { folder } => {
                 let folder = self.expand_home(folder);
+                // A new project is a folder that doesn't exist yet: make it, don't refuse.
+                tokio::fs::create_dir_all(&folder)
+                    .await
+                    .map_err(|error| format!("Couldn't create the folder {folder}: {error}"))?;
                 self.open(folder, None).await?;
             }
             CodeCommand::NewBoardProject { model, address } => {
@@ -665,6 +671,26 @@ impl Actor {
             CodeCommand::CloseFile { session_id, path } => {
                 self.index(&session_id)?;
                 self.emit(CodeEvent::FileClosed { session_id, path }).await;
+            }
+            CodeCommand::Run { session_id } => {
+                let root = self.book.sessions[self.index(&session_id)?].folder.clone();
+                let files = self
+                    .config
+                    .as_ref()
+                    .and_then(|config| config.files.clone())
+                    .ok_or("Project file access is unavailable. Restart Sovra.")?;
+                let listing = tokio::task::spawn_blocking(move || files.list(&root, ""))
+                    .await
+                    .map_err(|_| "The file operation stopped unexpectedly.".to_owned())?
+                    .map_err(|error| error.to_string())?;
+                let kind = sovra_core::code::run::run_kind(&listing.items)
+                    .ok_or("Nothing here to run yet. Ask the helper to start the project first.")?;
+                self.send_shown(
+                    session_id,
+                    kind.request.to_owned(),
+                    Some(kind.label.to_owned()),
+                )
+                .await?;
             }
         }
         Ok(())
@@ -1028,6 +1054,7 @@ impl Actor {
                     .remote
                     .as_ref()
                     .map(crate::mcp::RemoteTools::caller),
+                memory: self.services.memory.clone(),
                 spawner: self.spawner.clone(),
                 in_background: std::sync::Mutex::new(std::collections::HashSet::new()),
                 agent: None,

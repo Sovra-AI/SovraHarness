@@ -28,9 +28,10 @@ Developer words (diff, commit, subagent) are used on the Code tab only.
    beside the conversation; on a narrow one **Chat** brings the conversation back.
 3. **Draw and code.** Ask for a wiring drawing or a schematic and for the code that goes
    with it. The helper saves the drawing as an SVG file; click it in **Files** to see the
-   picture (**Source** shows the text behind it). A Raspberry Pi or Pico project also has
+   picture (**Source** shows the text behind it); a Markdown file reads as a page the same way. A Raspberry Pi or Pico project also has
    **Board pins** at the top of Files: a map of the pins with a word on what each one does.
-4. **Deploy.** Press **Deploy** at the top right. Where the project runs shows next to its
+4. **Run or Deploy.** **Run** (or **Build & run**, **Make**, **Open**, depending on what
+   the folder holds) starts the project and tells you how to see it. Press **Deploy** at the top right. Where the project runs shows next to its
    name; click it to change the board or address.
 
 Everything else (permission mode, model, instructions, the project's name, git) sits
@@ -105,6 +106,11 @@ Agent files are read again before every request. A file Sovra can't read is skip
 and noted in the log.
 
 ## Let the helper look things up
+
+The helper can also search what Sovra remembers about you and your work (the same
+memory the chat uses) with its `search_knowledge` tool. It only reads; nothing is
+written to memory from the Code tab.
+
 
 The helper can fetch a web page you name, such as a library's documentation or an
 issue, and read it as Markdown, plain text or the page source. Pages on your own

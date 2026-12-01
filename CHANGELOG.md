@@ -179,6 +179,24 @@ package version.
   also take **Not now, do this instead** with a sentence the helper continues from
   rather than retrying. Plan mode still refuses edits whatever the rules say.
 
+- **Code: Markdown reads as a page.** A `.md` file opens as formatted text in its tab
+  (headings, lists, bold, code), with **Source** one click away, the same way a drawing
+  opens as a picture.
+- **Code: Run, a tree that leads, and a diff that follows.** A **Run** button (Build & run
+  for Rust and Go, Run for JavaScript and Python, Make, Open for a plain site) starts the
+  project the way its manifest says and shows as one line in the conversation. Files now
+  shows the project tree first with the helper's changes folded into one line under it;
+  folders on the way to a changed file unfold on their own, and changed files are
+  coloured. On a wide window the middle follows each finished edit as a full-height,
+  review-style diff.
+- **Code: New project, a folder that makes itself, and Cursor's shape from the start.**
+  **New** in the bar goes straight to the start page. Typing a path to a folder that
+  doesn't exist yet creates it. With a project open the middle of the window is always
+  the editor (an empty note until a file opens) and the conversation sits at the right,
+  as in Cursor; closing the last tab in a narrow window returns to the conversation.
+- **Code: the helper can look in Sovra's memory.** A `search_knowledge` tool lets the
+  coding helper read what Sovra remembers about you and your work (preferences, decisions,
+  notes, earlier conversations) before it asks you again. It only reads.
 - **Code: the helper knows your Skills page.** Every skill installed on the Skills page
   is offered to the coding helper alongside the skills in your home and project
   folders; a project's own skill still wins.

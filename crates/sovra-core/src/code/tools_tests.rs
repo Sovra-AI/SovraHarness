@@ -322,6 +322,22 @@ fn fetches_and_skills_are_checked_as_read_only_tools() {
         })
     );
     assert_eq!(skill.summary(), "Load the release skill");
+    let knowledge = CodeToolRequest::Knowledge {
+        query: "garden club deadline".to_owned(),
+        limit: 8,
+    };
+    assert_eq!(
+        knowledge.action(ROOT),
+        Some(ToolAction::Tool {
+            action: "knowledge".to_owned(),
+            resource: "garden club deadline".to_owned(),
+            read_only: true,
+        })
+    );
+    assert_eq!(
+        knowledge.summary(),
+        "Search memory for garden club deadline"
+    );
 }
 
 #[test]

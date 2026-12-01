@@ -24,7 +24,7 @@ use sovra_core::code::{
     FoundFiles,
 };
 
-use super::{CodeView, Drawing, Front, TabBody, transcript::diff_view};
+use super::{ChangesList, CodeView, Drawing, Front, TabBody, transcript::diff_rows};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 
 /// What the Files pane shows for one session, copied out of the shell's state without
@@ -298,14 +298,39 @@ impl CodeView {
                         })),
                 );
             }
-            if !view.changes.is_empty() {
-                body = body.child(caption("Changed by the helper", cx));
-                for change in view.changes.iter().rev() {
-                    body = body.child(Self::change_row(&session.id, change, &view, cx));
-                }
-                body = body.child(caption("Project", cx));
-            }
+            // The tree first, as in any editor; the helper's changes fold into one line
+            // underneath so they never push the project out of view.
             body = body.child(self.tree(&view, &session.id, "", cx));
+            if !view.changes.is_empty() {
+                let shown = self.changes_list == ChangesList::Shown;
+                body = body.child(
+                    design::button(
+                        "code-changes-toggle",
+                        format!("{} changed by the helper", view.changes.len()),
+                        cx,
+                    )
+                    .ghost()
+                    .w_full()
+                    .icon(if shown {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .selected(shown)
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.changes_list = match view.changes_list {
+                            ChangesList::Folded => ChangesList::Shown,
+                            ChangesList::Shown => ChangesList::Folded,
+                        };
+                        cx.notify();
+                    })),
+                );
+                if shown {
+                    for change in view.changes.iter().rev() {
+                        body = body.child(Self::change_row(&session.id, change, &view, cx));
+                    }
+                }
+            }
             if view
                 .folders
                 .get("")
@@ -390,7 +415,9 @@ impl CodeView {
                 && self
                     .expanded_folders
                     .contains(&folder_key(session_id, &entry.path));
+            let changed = view.changes.iter().any(|change| change.path == entry.path);
             let colour = match view.states.get(&entry.path) {
+                _ if changed => Some(cx.theme().warning),
                 Some(FileState::Added | FileState::Untracked) => Some(t.diff.added_text),
                 Some(FileState::Deleted) => Some(t.diff.removed_text),
                 Some(FileState::Conflicted) => Some(cx.theme().danger),
@@ -542,11 +569,19 @@ impl CodeView {
     ) -> Option<AnyElement> {
         let t = design::tokens(cx);
         let shell = self.shell.upgrade()?;
-        let (tabs, active) = {
-            let files = shell.read(cx).state.code.files.get(&session.id)?;
-            let active = files.active.clone()?;
-            let tabs: Vec<String> = files.open.iter().map(|file| file.path.clone()).collect();
-            (tabs, active)
+        let open = shell
+            .read(cx)
+            .state
+            .code
+            .files
+            .get(&session.id)
+            .and_then(|files| {
+                let active = files.active.clone()?;
+                let tabs: Vec<String> = files.open.iter().map(|file| file.path.clone()).collect();
+                Some((tabs, active))
+            });
+        let Some((tabs, active)) = open else {
+            return Some(Self::empty_editor(beside_chat, cx));
         };
         let key = (session.id.clone(), active.clone());
         if self.editor.as_ref().is_none_or(|(shown, _)| *shown != key) {
@@ -573,6 +608,9 @@ impl CodeView {
         }
         let editor = self.editor.as_ref().map(|(_, state)| state.clone())?;
         let is_drawing = language_for(&active) == "xml" && active.to_lowercase().ends_with(".svg");
+        // Markdown reads as a page, as a drawing shows as a picture; Source is one click.
+        let is_markdown = language_for(&active) == "markdown";
+        let previewable = is_drawing || is_markdown;
         let change = self
             .files_view(&session.id, cx)
             .changes
@@ -651,12 +689,16 @@ impl CodeView {
                 })),
             );
         }
-        if is_drawing {
+        if previewable {
             let shows_source = self.drawing == Drawing::Source;
             row = row.child(
                 design::button(
                     "code-drawing-source",
-                    if shows_source { "Picture" } else { "Source" },
+                    match (shows_source, is_drawing) {
+                        (true, true) => "Picture",
+                        (true, false) => "Page",
+                        (false, _) => "Source",
+                    },
                     cx,
                 )
                 .ghost()
@@ -665,7 +707,11 @@ impl CodeView {
                 } else {
                     IconName::Code
                 })
-                .tooltip("Switch between the drawing and the SVG text behind it")
+                .tooltip(if is_drawing {
+                    "Switch between the drawing and the SVG text behind it"
+                } else {
+                    "Switch between the page and the Markdown text behind it"
+                })
                 .on_click(cx.listener(|view, _, _, cx| {
                     view.drawing = match view.drawing {
                         Drawing::Picture => Drawing::Source,
@@ -704,8 +750,39 @@ impl CodeView {
                         .min_w_0()
                         .min_h_0()
                         .overflow_y_scroll()
-                        .p(t.space.medium)
-                        .child(diff_view(&change, cx))
+                        .bg(t.code_background)
+                        .py(t.space.compact)
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .text_size(cx.theme().mono_font_size)
+                        .child(diff_rows(&change, cx))
+                } else if is_markdown && self.drawing == Drawing::Picture {
+                    let text = shell
+                        .read(cx)
+                        .state
+                        .code
+                        .files
+                        .get(&session.id)
+                        .and_then(|files| files.active_file())
+                        .map(|file| file.text.clone())
+                        .unwrap_or_default();
+                    div()
+                        .id("code-preview")
+                        .test_support()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .p(t.space.large)
+                        .child(
+                            div()
+                                .w_full()
+                                .max_w(t.layout.reading_width)
+                                .min_w_0()
+                                .child(crate::agui_widgets::agent_markdown(
+                                    SharedString::from(format!("code-preview-{active}")),
+                                    &text,
+                                )),
+                        )
                 } else if is_drawing && self.drawing == Drawing::Picture {
                     let bytes = shell
                         .read(cx)
@@ -751,6 +828,58 @@ impl CodeView {
                 })
                 .into_any_element(),
         )
+    }
+
+    /// The middle of the workspace before any file is open: what to do, in a sentence.
+    fn empty_editor(beside_chat: bool, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let mut body = v_flex()
+            .w_full()
+            .max_w(t.layout.reading_width)
+            .min_w_0()
+            .items_center()
+            .gap(t.space.small)
+            .p(t.space.large)
+            .child(
+                div()
+                    .sovra_text(TextRole::SectionTitle, cx)
+                    .text_color(t.text_secondary)
+                    .child("Nothing open yet"),
+            )
+            .child(
+                div()
+                    .whitespace_normal()
+                    .text_center()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child(if beside_chat {
+                        "Say what you want on the right. Files the helper writes appear under Files; click one to read it here."
+                    } else {
+                        "Click a file under Files to read it here."
+                    }),
+            );
+        if !beside_chat {
+            body = body.child(
+                design::button("code-show-chat", "Chat", cx)
+                    .ghost()
+                    .icon(IconName::PanelRightOpen)
+                    .accessibility_label("Back to the conversation")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.front = Front::Chat;
+                        cx.notify();
+                    })),
+            );
+        }
+        v_flex()
+            .id("code-editor-empty")
+            .test_support()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .items_center()
+            .justify_center()
+            .child(body)
+            .into_any_element()
     }
 
     /// The board's pin maps where the editor would be; `None` without a board.

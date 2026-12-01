@@ -23,6 +23,7 @@ mod path;
 mod permissions;
 pub mod question;
 pub mod retry;
+pub mod run;
 pub mod skills;
 pub mod subagent;
 pub mod title;
@@ -89,10 +90,10 @@ pub struct ProjectInstruction {
 }
 
 pub use tools::{
-    CodeToolOutcome, CodeToolRequest, DEFAULT_READ_LINES, EditError, FolderEntry, Found, GrepMatch,
-    MAX_LINE_CHARS, MAX_PAGE_BYTES, MAX_RESULTS, MAX_TEXT_BYTES, MAX_TODOS, ProjectAccess,
-    ProjectFileError, ProjectFiles, TodoItem, TodoStatus, apply_edit, glob_patterns, readable,
-    validate_todos,
+    CodeToolOutcome, CodeToolRequest, DEFAULT_KNOWLEDGE_LIMIT, DEFAULT_READ_LINES, EditError,
+    FolderEntry, Found, GrepMatch, MAX_KNOWLEDGE_LIMIT, MAX_LINE_CHARS, MAX_PAGE_BYTES,
+    MAX_RESULTS, MAX_TEXT_BYTES, MAX_TODOS, ProjectAccess, ProjectFileError, ProjectFiles,
+    TodoItem, TodoStatus, apply_edit, glob_patterns, readable, validate_todos,
 };
 
 /// One Code session as the session sidebar lists it.
@@ -323,6 +324,11 @@ pub enum CodeCommand {
     CloseFile {
         session_id: String,
         path: String,
+    },
+    /// Starts the project the way its manifest says ([`run::run_kind`]); the helper
+    /// does the work as a turn shown as one line.
+    Run {
+        session_id: String,
     },
     /// Saves an explicit editor edit without overwriting a newer file on disk.
     SaveFile {
