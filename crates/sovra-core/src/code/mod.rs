@@ -45,6 +45,7 @@ pub use config::{
 };
 pub use devices::{
     DEVICE_MODELS, DeviceKind, DeviceModel, DeviceTarget, MAX_ADDRESS_CHARS, device_model,
+    exact_models,
 };
 pub use diff::{DiffLine, DiffLineKind, FileChange, MAX_DIFF_LINES};
 pub use formatter::{
@@ -246,6 +247,8 @@ pub enum CodeCommand {
         model: String,
         /// The board's address when the person typed one; otherwise the model's usual.
         address: Option<String>,
+        /// The exact model ([`crate::raspberry_pi::Board`] id) when the person chose one.
+        exact: Option<String>,
     },
     /// Re-reads the git status of the session's folder.
     GitRefresh {

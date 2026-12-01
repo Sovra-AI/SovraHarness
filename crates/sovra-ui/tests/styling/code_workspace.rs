@@ -750,6 +750,7 @@ fn deploy_and_the_board_show_only_for_a_board_project_at_every_size(cx: &mut Tes
             // A project from a board plugin: where it runs, and one Deploy button.
             let mut board = session("board");
             board.device = Some(sovra_core::code::DeviceTarget {
+                board: None,
                 model: "raspberry-pi".into(),
                 address: "pi@raspberrypi.local".into(),
             });
@@ -1023,6 +1024,7 @@ fn drawings_show_as_pictures_and_board_projects_have_pins_at_every_size(cx: &mut
         );
         let mut pi = session("pi");
         pi.device = Some(sovra_core::code::DeviceTarget {
+            board: None,
             model: "raspberry-pi".into(),
             address: "pi@raspberrypi.local".into(),
         });

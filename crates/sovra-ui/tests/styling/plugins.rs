@@ -1096,6 +1096,8 @@ fn a_board_is_set_up_with_its_key_before_start_developing_opens_code(cx: &mut Te
             reveal(window, set_up.clone(), cx);
             window.click(set_up, cx);
             reveal(window, "plugin-board-guide", cx);
+            // Which Pi it is stays optional, for the exact model's pins.
+            reveal(window, "plugin-board-model", cx);
             reveal(window, "plugin-board-address", cx);
             // Start developing waits for the key: a click sends nothing.
             reveal(window, "plugin-board-start", cx);
@@ -1162,8 +1164,8 @@ fn a_board_is_set_up_with_its_key_before_start_developing_opens_code(cx: &mut Te
         cx.run_until_parked();
         let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
         assert!(
-            sent.iter().any(|command| matches!(command, Command::Code(CodeCommand::NewBoardProject { model, address: Some(sent) }) if model == "raspberry-pi" && sent == address)),
-            "Start developing opens a project for that board: {sent:?}"
+            sent.iter().any(|command| matches!(command, Command::Code(CodeCommand::NewBoardProject { model, address: Some(sent), exact: None }) if model == "raspberry-pi" && sent == address)),
+            "Start developing opens a project for that board, with \"Not sure\" sending no exact model: {sent:?}"
         );
         cx.update_window(window.into(), |_, window, _| window.remove_window())
             .unwrap();
@@ -1213,6 +1215,8 @@ fn choosing_a_board_installs_its_plugin_and_opens_the_setup(cx: &mut TestAppCont
         cx.update_window(window.into(), |_, window, cx| {
             reveal(window, "plugin-board-guide", cx);
             reveal(window, "plugin-board-start", cx);
+            // Only a Raspberry Pi or Pico asks which model it is.
+            assert!(window.try_find("plugin-board-model").is_none());
             // Under Your plugins it says who made it, never a commit ID.
             let label = window
                 .find(("plugin-card", 0usize))

@@ -64,7 +64,11 @@ pub(crate) struct PluginBrowser {
     /// The address whose key was last sent with a password, so a failure there
     /// offers the password again while a board that never answered doesn't.
     key_tried: Option<String>,
+    /// "Which model is it?" for a Raspberry Pi or Pico, and what was chosen there.
+    board_model: Entity<crate::widgets::select::Selector>,
+    board_exact: Option<String>,
     _search: Subscription,
+    _board_model: Subscription,
 }
 
 impl PluginBrowser {
@@ -77,6 +81,21 @@ impl PluginBrowser {
                 cx.notify();
             }
         });
+        let board_model = crate::widgets::select::selector(Vec::new(), window, cx);
+        let board_model_subscription = cx.subscribe(
+            &board_model,
+            |shell,
+             _,
+             event: &gpui_kit::component::select::SelectEvent<
+                gpui_kit::component::searchable_list::SearchableVec<crate::widgets::select::Choice>,
+            >,
+             cx| {
+                let gpui_kit::component::select::SelectEvent::Confirm(value) = event;
+                shell.plugins.board_exact =
+                    value.clone().filter(|value| value != board_setup::NOT_SURE);
+                cx.notify();
+            },
+        );
         Self {
             scroll: gpui_kit::ScrollHandle::new(),
             state: PluginState::default(),
@@ -103,7 +122,10 @@ impl PluginBrowser {
             }),
             board_notice: None,
             key_tried: None,
+            board_model,
+            board_exact: None,
             _search: subscription,
+            _board_model: board_model_subscription,
         }
     }
 }
