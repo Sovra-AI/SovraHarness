@@ -14,6 +14,28 @@ package version.
 
 ## [Unreleased]
 
+- **Every Raspberry Pi and Pico gets its own pins.** The Raspberry Pi and Pico panels on
+  Plugins ask **Which model is it?** (optional, starting at **Not sure**) with all 39
+  models from the catalogue. The chosen model goes with **Start developing**, so the
+  helper sees that board's name and pin reference: the 26-pin header on an original
+  Model A or B, a Compute Module's carrier-board warning, the Pico W's light. Not sure
+  keeps the family's 40-pin or Pico reference as before.
+
+
+- **Supabase plugin, all on your own computer.** **Plugins → Made by Sovra** lists
+  **Supabase** ([Sovra-AI/sovra-supabase](https://github.com/Sovra-AI/sovra-supabase)):
+  one click installs it and turns it on. **Set it up here** installs Docker and the
+  Supabase tool and starts Supabase in Docker on this computer (every step asks
+  first); **Connect Supabase** then opens Connections with the local tool server
+  `http://127.0.0.1:54321/mcp` filled in, and one press of **Add server** connects
+  with nothing to sign in to. Its skills set up tables with privacy rules, add
+  sign-in (email, magic link, Google, Apple, GitHub) with profiles, answer questions
+  about data, store files, run code in the background, check on it, move it to a
+  server the person owns, and remove it, keeping every change as a file in the
+  project; Supabase's own MIT-licensed skills are included. An official plugin may
+  now name its service (`OfficialPlugin::connection`, HTTPS or a local HTTP
+  address); the card offers **Connect** first and says **Connected** from the
+  Connections state.
 - **Test fix:** the local model server tests wait up to 20 seconds for a child to start,
   exit or release its port (still under the real 30-second startup deadline), so a
   loaded machine checking fresh test programs no longer fails them.

@@ -147,6 +147,11 @@ has the first run, group steps, every setting, privacy details and limits.
   ([Sovra-AI/sovra-compute-pool](https://github.com/Sovra-AI/sovra-compute-pool)):
   join your Linux computers into one pool and run big jobs, such as AI training, on
   their processors and graphics cards.
+  **Supabase** ([Sovra-AI/sovra-supabase](https://github.com/Sovra-AI/sovra-supabase))
+  runs Supabase on your own computer in Docker, with nothing in the cloud: install,
+  press **Set it up here** (Sovra installs Docker and the Supabase tool and starts it,
+  asking first), press **Connect Supabase**, and ask for tables, sign-in with email or
+  Google, or "how many people signed up this week?".
 - **Download plugins:** open **Plugins** (in the menu on the left) and paste a GitHub repository
   address to add its `SKILL.md` skills and tools, or browse a GitHub Pages catalog. A plugin's
   tools run their own code in a sealed box that sees nothing on your computer and reaches only

@@ -549,6 +549,7 @@ async fn one_click_board_projects_open_with_the_board_chosen() {
         CodeCommand::NewBoardProject {
             model: "raspberry-pi".into(),
             address: None,
+            exact: None,
         },
     );
     let CodeEvent::Opened(first) = next(&client).await else {
@@ -571,6 +572,7 @@ async fn one_click_board_projects_open_with_the_board_chosen() {
         CodeCommand::NewBoardProject {
             model: "raspberry-pi".into(),
             address: None,
+            exact: None,
         },
     );
     let CodeEvent::Opened(second) = next(&client).await else {
@@ -1022,11 +1024,20 @@ async fn deploy_shows_as_one_line_in_the_conversation() {
         CodeCommand::NewBoardProject {
             model: "raspberry-pi".into(),
             address: Some("pi@garden.local".into()),
+            exact: Some("pi-4-b".into()),
         },
     );
     let CodeEvent::Opened(session) = next(&client).await else {
         panic!("Expected a new session");
     };
+    // The exact model chosen on Plugins is kept, so the helper gets its own pins.
+    assert_eq!(
+        session
+            .device
+            .as_ref()
+            .and_then(|device| device.board.as_deref()),
+        Some("pi-4-b")
+    );
     assert!(matches!(
         next(&client).await,
         CodeEvent::InstructionsLoaded { .. }
@@ -1038,9 +1049,11 @@ async fn deploy_shows_as_one_line_in_the_conversation() {
         },
     );
     // Without a model the turn ends at once, but what the conversation shows is the
-    // short line, not the built-in request.
+    // short line naming the exact model chosen, not the built-in request.
     match next(&client).await {
-        CodeEvent::TurnStarted { prompt, .. } => assert_eq!(prompt, "Deploy to Raspberry Pi"),
+        CodeEvent::TurnStarted { prompt, .. } => {
+            assert_eq!(prompt, "Deploy to Raspberry Pi 4 Model B");
+        }
         other => panic!("{other:?}"),
     }
     assert!(matches!(

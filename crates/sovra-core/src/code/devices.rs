@@ -106,6 +106,24 @@ pub struct DeviceTarget {
     /// `user@host` for Linux boards; a serial port or empty (auto) for USB boards.
     #[serde(default)]
     pub address: String,
+    /// The exact model, a [`crate::raspberry_pi::Board`] id, when the person chose one
+    /// ("Not sure" leaves it empty and the family's pin reference is used).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board: Option<String>,
+}
+
+/// The exact models a board choice can be narrowed to: every Raspberry Pi computer for
+/// `raspberry-pi`, every Pico for `raspberry-pi-pico`, none for other boards.
+pub fn exact_models(model_id: &str) -> Vec<&'static crate::raspberry_pi::Board> {
+    let pico = match model_id {
+        "raspberry-pi" => false,
+        "raspberry-pi-pico" => true,
+        _ => return Vec::new(),
+    };
+    crate::raspberry_pi::BOARDS
+        .iter()
+        .filter(|board| (board.family == crate::raspberry_pi::Family::Pico) == pico)
+        .collect()
 }
 
 impl DeviceTarget {
@@ -113,9 +131,20 @@ impl DeviceTarget {
         device_model(&self.model)
     }
 
-    /// The board's everyday name.
+    /// The board's everyday name: the exact model when one was chosen.
     pub fn name(&self) -> &str {
+        if let Some(board) = self.exact() {
+            return board.name;
+        }
         self.model().map_or(self.model.as_str(), |model| model.name)
+    }
+
+    /// The exact model chosen, when it belongs to this target's board family.
+    pub fn exact(&self) -> Option<&'static crate::raspberry_pi::Board> {
+        let id = self.board.as_deref()?;
+        exact_models(&self.model)
+            .into_iter()
+            .find(|board| board.id == id)
     }
 
     /// Checks a target from the UI or a saved session.
@@ -130,6 +159,9 @@ impl DeviceTarget {
                 .any(|ch| ch.is_control() || ch == '\'' || ch == '"' || ch == '`')
         {
             return Err("Use a plain address such as pi@raspberrypi.local.".into());
+        }
+        if self.board.is_some() && self.exact().is_none() {
+            return Err(format!("Choose a {} model from the list.", model.name));
         }
         if model.kind == DeviceKind::Linux && address.is_empty() {
             return Err(format!(
@@ -150,9 +182,14 @@ impl DeviceTarget {
     }
 
     /// [`Self::context`] plus the board's pin reference, for the helper's instructions.
+    /// An exact model gets its own reference, even one without a header (a Compute
+    /// Module's warning about its carrier board matters more than a wrong map).
     pub fn prompt_context(&self) -> String {
         let mut text = self.context();
-        if let Some(board) = self.board() {
+        if let Some(board) = self.exact() {
+            text.push_str("\n\nPin reference for this exact model:\n");
+            text.push_str(&board.gpio_guide());
+        } else if let Some(board) = self.board() {
             text.push_str(
                 "\n\nPin reference for this board family (check the exact model on the board):\n",
             );
@@ -264,6 +301,7 @@ mod tests {
 
     fn target(model: &str, address: &str) -> DeviceTarget {
         DeviceTarget {
+            board: None,
             model: model.into(),
             address: address.into(),
         }
@@ -344,5 +382,40 @@ mod tests {
         let uno = target("arduino", "/dev/ttyACM0");
         assert!(uno.board().is_none());
         assert_eq!(uno.prompt_context(), uno.context());
+    }
+
+    #[test]
+    fn an_exact_model_gets_its_own_name_and_pins() {
+        let computers = super::exact_models("raspberry-pi");
+        let picos = super::exact_models("raspberry-pi-pico");
+        assert_eq!(
+            computers.len() + picos.len(),
+            crate::raspberry_pi::BOARDS.len()
+        );
+        assert_eq!(
+            super::exact_models("arduino"),
+            Vec::<&crate::raspberry_pi::Board>::new()
+        );
+
+        let mut old = target("raspberry-pi", "pi@raspberrypi.local");
+        old.board = Some("pi-1-a".into());
+        assert_eq!(old.validate(), Ok(()));
+        assert!(old.context().contains("Raspberry Pi 1 Model A"));
+        assert!(old.prompt_context().contains("26-pin"));
+
+        let mut module = target("raspberry-pi", "pi@cm.local");
+        module.board = Some("cm-4".into());
+        assert!(module.prompt_context().contains("carrier"));
+
+        let mut wireless = target("raspberry-pi-pico", "");
+        wireless.board = Some("pico-w".into());
+        assert!(wireless.prompt_context().contains("Pin('LED')"));
+
+        // A Pico can't be chosen for a Pi computer, nor an unknown model.
+        let mut wrong = target("raspberry-pi", "pi@raspberrypi.local");
+        wrong.board = Some("pico-w".into());
+        assert!(wrong.validate().is_err());
+        wrong.board = Some("pi-9".into());
+        assert!(wrong.validate().is_err());
     }
 }

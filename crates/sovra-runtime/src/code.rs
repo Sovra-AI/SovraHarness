@@ -495,8 +495,12 @@ impl Actor {
                     .map_err(|error| format!("Couldn't create the folder {folder}: {error}"))?;
                 self.open(folder, None).await?;
             }
-            CodeCommand::NewBoardProject { model, address } => {
-                self.new_board_project(&model, address).await?;
+            CodeCommand::NewBoardProject {
+                model,
+                address,
+                exact,
+            } => {
+                self.new_board_project(&model, address, exact).await?;
             }
             CodeCommand::Resume { session_id } => self.resume(&session_id).await?,
             CodeCommand::Rename { session_id, title } => {
@@ -1663,6 +1667,7 @@ impl Actor {
         &mut self,
         model: &str,
         address: Option<String>,
+        exact: Option<String>,
     ) -> Result<(), String> {
         let board = sovra_core::code::device_model(model).ok_or("Choose a board from the list.")?;
         let parent = self
@@ -1702,6 +1707,7 @@ impl Actor {
             .map(|a| a.trim().to_owned())
             .filter(|a| !a.is_empty());
         let device = sovra_core::code::DeviceTarget {
+            board: exact,
             model: board.id.to_owned(),
             address: typed.unwrap_or_else(|| {
                 if board.kind == sovra_core::code::DeviceKind::Linux {

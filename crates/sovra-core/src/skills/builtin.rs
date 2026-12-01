@@ -179,7 +179,7 @@ impl Skill {
                 "Opens your saved documents, checklists, tables, code and website projects. Use folders, favorites, search and sorting to find your work.".to_owned(),
                 "/artifacts ".to_owned(),
             ),
-            "plugins" => ("Open Plugins and choose Install on Computer pool to join your computers into one, or paste a GitHub address to add someone else's helpers.".into(), "/plugins".into()),
+            "plugins" => ("Open Plugins and choose Install on Supabase to give your app a database and sign-in, or on Computer pool to join your computers into one, or paste a GitHub address to add someone else's helpers.".into(), "/plugins".into()),
             "connections" => (
                 "Opens Connections, where you link an AI, WhatsApp, Telegram, Google, or a service from a web address."
                     .to_owned(),
@@ -549,7 +549,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "plugins",
             "Add ready-made plugins and tools",
-            "Install Sovra's own plugins, such as Computer pool, with one click, or add helpers and tools from a GitHub address or catalog you trust. See what a plugin's code can reach before you allow it, review updates, turn plugins on or off, and get help cleaning up when you remove one.",
+            "Install Sovra's own plugins, such as Supabase or Computer pool, with one click, or add helpers and tools from a GitHub address or catalog you trust. See what a plugin's code can reach before you allow it, review updates, turn plugins on or off, and get help cleaning up when you remove one.",
             SkillAction::Plugins,
             &[],
         ),

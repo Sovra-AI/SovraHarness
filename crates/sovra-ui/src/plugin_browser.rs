@@ -64,7 +64,11 @@ pub(crate) struct PluginBrowser {
     /// The address whose key was last sent with a password, so a failure there
     /// offers the password again while a board that never answered doesn't.
     key_tried: Option<String>,
+    /// "Which model is it?" for a Raspberry Pi or Pico, and what was chosen there.
+    board_model: Entity<crate::widgets::select::Selector>,
+    board_exact: Option<String>,
     _search: Subscription,
+    _board_model: Subscription,
 }
 
 impl PluginBrowser {
@@ -77,6 +81,21 @@ impl PluginBrowser {
                 cx.notify();
             }
         });
+        let board_model = crate::widgets::select::selector(Vec::new(), window, cx);
+        let board_model_subscription = cx.subscribe(
+            &board_model,
+            |shell,
+             _,
+             event: &gpui_kit::component::select::SelectEvent<
+                gpui_kit::component::searchable_list::SearchableVec<crate::widgets::select::Choice>,
+            >,
+             cx| {
+                let gpui_kit::component::select::SelectEvent::Confirm(value) = event;
+                shell.plugins.board_exact =
+                    value.clone().filter(|value| value != board_setup::NOT_SURE);
+                cx.notify();
+            },
+        );
         Self {
             scroll: gpui_kit::ScrollHandle::new(),
             state: PluginState::default(),
@@ -103,7 +122,10 @@ impl PluginBrowser {
             }),
             board_notice: None,
             key_tried: None,
+            board_model,
+            board_exact: None,
             _search: subscription,
+            _board_model: board_model_subscription,
         }
     }
 }
@@ -310,6 +332,7 @@ fn display_title(plugin: &InstalledPlugin) -> String {
 fn official_icon(plugin: &OfficialPlugin) -> IconName {
     match plugin.repository {
         "Sovra-AI/sovra-compute-pool" => IconName::Cpu,
+        "Sovra-AI/sovra-supabase" => IconName::Database,
         _ => IconName::Puzzle,
     }
 }
@@ -470,6 +493,71 @@ fn official_card(
                 })),
         );
     }
+    // A plugin that works through an online service connects it first. The button does
+    // what **Set up connection** under *What's included* does, so there is one way to
+    // connect, and the card says when it is done.
+    let connect = plugin.connection.filter(|_| enabled).map(|connection| {
+        let services = &shell.models().read(cx).services.services;
+        let service = services
+            .iter()
+            .find(|service| service.address == connection.address);
+        let phase = service.map(|service| service.phase);
+        let connected = phase == Some(sovra_core::mcp::McpPhase::Connected);
+        let (label, icon) = match phase {
+            Some(sovra_core::mcp::McpPhase::Connected) => ("Connected", IconName::Check),
+            Some(sovra_core::mcp::McpPhase::Connecting) => {
+                ("Connecting…", IconName::LoaderCircle)
+            }
+            Some(
+                sovra_core::mcp::McpPhase::NeedsSignIn
+                | sovra_core::mcp::McpPhase::NeedsClientDetails
+                | sovra_core::mcp::McpPhase::NeedsApproval,
+            ) => ("Finish signing in", IconName::Plug),
+            Some(sovra_core::mcp::McpPhase::Saved | sovra_core::mcp::McpPhase::Failed)
+            | None => ("Connect", IconName::Plug),
+        };
+        let label = format!("{label} {}", connection.name);
+        let hint = if connected {
+            "Connected. Sovra works through this connection."
+        } else {
+            "First, connect it. Press the button, then Add server on the page that opens. A service on this computer connects at once; an online one asks you to sign in in your browser."
+        };
+        let button = if connected {
+            design::button(("plugin-official-connect", index), label.clone(), cx)
+                .ghost()
+                .icon(icon)
+                .disabled(true)
+        } else {
+            design::primary_button(("plugin-official-connect", index), label.clone(), cx)
+                .icon(icon)
+                .disabled(busy)
+        };
+        let name = connection.name.to_owned();
+        let address = connection.address.to_owned();
+        let button = button
+            .accessibility_label(if connected {
+                format!("{}: connected", connection.name)
+            } else {
+                format!("{label}: open Connections with its address filled in")
+            })
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.present_connections(
+                    Some(sovra_core::CatalogueKind::WebAddress),
+                    false,
+                    window,
+                    cx,
+                );
+                shell.models().update(cx, |models, cx| {
+                    models.service_name.update(cx, |input, cx| {
+                        input.set_value(name.clone(), window, cx);
+                    });
+                    models.service_address.update(cx, |input, cx| {
+                        input.set_value(address.clone(), window, cx);
+                    });
+                });
+            }));
+        (hint, button, connected)
+    });
     if enabled {
         // Each button starts one of its skills in chat with a ready request. A board
         // plugin's own "set up" requests are left out: choosing the board does that.
@@ -478,8 +566,13 @@ fn official_card(
                 continue;
             }
             let command = plugin.command(action);
-            let button = if step == 0 && !boards {
+            // Until the account is connected, connecting is the one primary step.
+            let primary = step == 0 && !boards && connect.as_ref().is_none_or(|c| c.2);
+            let button = if primary {
                 design::primary_button(("plugin-official-try", index), action.label, cx)
+                    .icon(IconName::MessageCircle)
+            } else if step == 0 && !boards {
+                design::button(("plugin-official-try", index), action.label, cx)
                     .icon(IconName::MessageCircle)
             } else {
                 design::button(
@@ -534,6 +627,9 @@ fn official_card(
             .children(setup)
             .children(enabled.then(|| caption("Ask Sovra about your board", cx)));
     } else if enabled {
+        if let Some((hint, button, _)) = connect {
+            steps = steps.child(caption(hint, cx)).child(row().child(button));
+        }
         steps = steps.child(caption("What you can do next", cx));
     }
     let actions = steps.child(actions.child(learn));

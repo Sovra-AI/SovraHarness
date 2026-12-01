@@ -27,6 +27,9 @@ use crate::{
     shell::Shell,
 };
 
+/// The "Which model is it?" choice that leaves the family's pin reference in use.
+pub(super) const NOT_SURE: &str = "not-sure";
+
 impl Shell {
     /// Opens (or closes) the setup panel for one board, with its usual address filled in.
     pub(crate) fn toggle_board_setup(
@@ -40,6 +43,21 @@ impl Shell {
         } else {
             self.plugins.board = Some(model.id);
             self.plugins.key_tried = None;
+            self.plugins.board_exact = None;
+            let mut choices = vec![crate::widgets::select::Choice::new(NOT_SURE, "Not sure")];
+            choices.extend(
+                sovra_core::code::exact_models(model.id)
+                    .into_iter()
+                    .map(|board| crate::widgets::select::Choice::new(board.id, board.name)),
+            );
+            self.plugins.board_model.update(cx, |select, cx| {
+                select.set_items(
+                    gpui_kit::component::searchable_list::SearchableVec::new(choices),
+                    window,
+                    cx,
+                );
+                select.set_selected_value(&NOT_SURE.to_owned(), window, cx);
+            });
             self.plugins.board_address.update(cx, |input, cx| {
                 input.set_value(model.address_hint, window, cx);
             });
@@ -185,6 +203,7 @@ pub(super) fn panel(
         );
     }
 
+    let exact_models = !sovra_core::code::exact_models(model.id).is_empty();
     let mut body = v_flex()
         .id("plugin-board-setup")
         .test_support()
@@ -201,7 +220,26 @@ pub(super) fn panel(
                 .sovra_text(TextRole::SectionTitle, cx)
                 .child(format!("Connect your {name}")),
         )
-        .child(steps);
+        .child(steps)
+        // Optional: the exact model gives the helper that board's own pins (a 26-pin
+        // original Pi, a Compute Module's carrier board, a Pico W's light).
+        .children(exact_models.then(|| {
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.compact)
+                .child(
+                    div()
+                        .sovra_text(TextRole::Caption, cx)
+                        .child("Which model is it? (optional, it's printed on the board)"),
+                )
+                .child(
+                    gpui_kit::component::select::Select::new(&shell.plugins.board_model)
+                        .cursor_pointer()
+                        .id("plugin-board-model")
+                        .accessibility_label(format!("Which {name} model it is (optional)")),
+                )
+        }));
 
     if model.kind == DeviceKind::Linux {
         let needs_password = match &access {
@@ -318,7 +356,8 @@ pub(super) fn panel(
                     .disabled(!ready)
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         shell.plugins.board = None;
-                        shell.code_for_board(model.id, start_address.clone(), cx);
+                        let exact = shell.plugins.board_exact.clone();
+                        shell.code_for_board(model.id, start_address.clone(), exact, cx);
                     })),
             )
             .children((!ready).then(|| {

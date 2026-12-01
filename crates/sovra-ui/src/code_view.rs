@@ -382,6 +382,7 @@ impl CodeView {
                     view.address
                         .update(cx, |input, cx| input.set_value(address.clone(), window, cx));
                     sovra_core::code::DeviceTarget {
+                        board: None,
                         model: model.id.to_owned(),
                         address,
                     }
@@ -413,6 +414,7 @@ impl CodeView {
                             CodeCommand::SetDevice {
                                 session_id: session.id,
                                 device: Some(sovra_core::code::DeviceTarget {
+                                    board: None,
                                     model: current.model,
                                     address,
                                 }),
@@ -561,12 +563,14 @@ impl CodeView {
         &mut self,
         model: &str,
         address: Option<String>,
+        exact: Option<String>,
         cx: &mut Context<Self>,
     ) {
         self.send(
             CodeCommand::NewBoardProject {
                 model: model.to_owned(),
                 address,
+                exact,
             },
             cx,
         );
