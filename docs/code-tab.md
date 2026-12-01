@@ -38,6 +38,9 @@ While the helper works, the status under the conversation says what it is doing 
 plain words ("Thinking…", "Now: Run the tests: cargo test", "Writing the reply…"), shows
 the latest line of thought or of the running command's output, how long the turn has
 taken and what it has done so far; each step also appears as its own row as it starts.
+If the model ends a step without a word (some models do after a few tool calls), Sovra
+tells it to carry on, up to three times, and says so in the conversation; only then does
+the conversation say the helper stopped and how to continue.
 
 Everything else (permission mode, model, instructions, the project's name, git) sits
 behind **More** at the top right. **Projects** on the left lists your recent and archived
