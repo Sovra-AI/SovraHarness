@@ -24,7 +24,7 @@ use sovra_core::code::{
     FoundFiles,
 };
 
-use super::{CodeView, Drawing, Front, TabBody, transcript::diff_view};
+use super::{ChangesList, CodeView, Drawing, Front, TabBody, transcript::diff_rows};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 
 /// What the Files pane shows for one session, copied out of the shell's state without
@@ -298,14 +298,39 @@ impl CodeView {
                         })),
                 );
             }
-            if !view.changes.is_empty() {
-                body = body.child(caption("Changed by the helper", cx));
-                for change in view.changes.iter().rev() {
-                    body = body.child(Self::change_row(&session.id, change, &view, cx));
-                }
-                body = body.child(caption("Project", cx));
-            }
+            // The tree first, as in any editor; the helper's changes fold into one line
+            // underneath so they never push the project out of view.
             body = body.child(self.tree(&view, &session.id, "", cx));
+            if !view.changes.is_empty() {
+                let shown = self.changes_list == ChangesList::Shown;
+                body = body.child(
+                    design::button(
+                        "code-changes-toggle",
+                        format!("{} changed by the helper", view.changes.len()),
+                        cx,
+                    )
+                    .ghost()
+                    .w_full()
+                    .icon(if shown {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .selected(shown)
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.changes_list = match view.changes_list {
+                            ChangesList::Folded => ChangesList::Shown,
+                            ChangesList::Shown => ChangesList::Folded,
+                        };
+                        cx.notify();
+                    })),
+                );
+                if shown {
+                    for change in view.changes.iter().rev() {
+                        body = body.child(Self::change_row(&session.id, change, &view, cx));
+                    }
+                }
+            }
             if view
                 .folders
                 .get("")
@@ -390,7 +415,9 @@ impl CodeView {
                 && self
                     .expanded_folders
                     .contains(&folder_key(session_id, &entry.path));
+            let changed = view.changes.iter().any(|change| change.path == entry.path);
             let colour = match view.states.get(&entry.path) {
+                _ if changed => Some(cx.theme().warning),
                 Some(FileState::Added | FileState::Untracked) => Some(t.diff.added_text),
                 Some(FileState::Deleted) => Some(t.diff.removed_text),
                 Some(FileState::Conflicted) => Some(cx.theme().danger),
@@ -712,8 +739,11 @@ impl CodeView {
                         .min_w_0()
                         .min_h_0()
                         .overflow_y_scroll()
-                        .p(t.space.medium)
-                        .child(diff_view(&change, cx))
+                        .bg(t.code_background)
+                        .py(t.space.compact)
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .text_size(cx.theme().mono_font_size)
+                        .child(diff_rows(&change, cx))
                 } else if is_drawing && self.drawing == Drawing::Picture {
                     let bytes = shell
                         .read(cx)

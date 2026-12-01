@@ -23,6 +23,7 @@ mod path;
 mod permissions;
 pub mod question;
 pub mod retry;
+pub mod run;
 pub mod skills;
 pub mod subagent;
 pub mod title;
@@ -323,6 +324,11 @@ pub enum CodeCommand {
     CloseFile {
         session_id: String,
         path: String,
+    },
+    /// Starts the project the way its manifest says ([`run::run_kind`]); the helper
+    /// does the work as a turn shown as one line.
+    Run {
+        session_id: String,
     },
     /// Saves an explicit editor edit without overwriting a newer file on disk.
     SaveFile {

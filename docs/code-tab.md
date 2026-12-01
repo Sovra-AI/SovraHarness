@@ -30,7 +30,8 @@ Developer words (diff, commit, subagent) are used on the Code tab only.
    with it. The helper saves the drawing as an SVG file; click it in **Files** to see the
    picture (**Source** shows the text behind it). A Raspberry Pi or Pico project also has
    **Board pins** at the top of Files: a map of the pins with a word on what each one does.
-4. **Deploy.** Press **Deploy** at the top right. Where the project runs shows next to its
+4. **Run or Deploy.** **Run** (or **Build & run**, **Make**, **Open**, depending on what
+   the folder holds) starts the project and tells you how to see it. Press **Deploy** at the top right. Where the project runs shows next to its
    name; click it to change the board or address.
 
 Everything else (permission mode, model, instructions, the project's name, git) sits

@@ -1067,3 +1067,29 @@ async fn opening_a_folder_that_does_not_exist_yet_creates_it() {
     assert_eq!(session.title, "stock-tracker");
     stop(client).await;
 }
+
+#[tokio::test]
+async fn run_reads_the_manifest_and_shows_as_one_line() {
+    let temp = tempfile::tempdir().unwrap();
+    let memory = std::sync::Arc::new(super::turn::tests::Memory::default());
+    memory.seed("Cargo.toml", "[package]\nname = \"lights\"\n");
+    let client = client_full(&temp.path().join("code"), Vec::new(), Some(memory));
+    let project = temp.path().join("lights");
+    std::fs::create_dir_all(&project).unwrap();
+    let session = open(&client, &project).await;
+    send(
+        &client,
+        CodeCommand::Run {
+            session_id: session.id.clone(),
+        },
+    );
+    match next(&client).await {
+        CodeEvent::TurnStarted { prompt, .. } => assert_eq!(prompt, "Build & run"),
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::TurnEnded { error: Some(_), .. }
+    ));
+    stop(client).await;
+}

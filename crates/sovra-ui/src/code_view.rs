@@ -142,6 +142,13 @@ enum TabBody {
     Changes,
 }
 
+/// The helper's changes in the Files pane: a one-line count, or the list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChangesList {
+    Folded,
+    Shown,
+}
+
 /// What the main pane shows when a session is open.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -230,6 +237,10 @@ pub(crate) struct CodeView {
     language: Entity<Selector>,
     /// The editor for the file in front, keyed by session and path.
     editor: Option<((String, String), Entity<EditorState>)>,
+    /// The last finished edit the middle pane followed, so it follows each one once.
+    followed_call: Option<String>,
+    /// Whether the Files pane lists the helper's changes above the tree.
+    changes_list: ChangesList,
     drawing: Drawing,
     tab_body: TabBody,
     /// The pin picked in the Pins view: service id, pin map id, physical pin.
@@ -441,6 +452,8 @@ impl CodeView {
             folder_path,
             language,
             editor: None,
+            followed_call: None,
+            changes_list: ChangesList::Folded,
             drawing: Drawing::Picture,
             tab_body: TabBody::File,
             pin_selection: None,
@@ -574,6 +587,39 @@ impl CodeView {
                 // The editor is rebuilt with the fresh text on the next frame.
                 self.editor = None;
             }
+            // A finished edit shows in the middle as its diff while the helper works,
+            // and the folders on the way to it unfold.
+            CodeEvent::Call { session_id, call } => {
+                if call.state == sovra_core::code::CallState::Done
+                    && let Some(change) = &call.change
+                    && self.followed_call.as_deref() != Some(call.call_id.as_str())
+                {
+                    self.followed_call = Some(call.call_id.clone());
+                    let mut parent = change.path.rsplit_once('/').map(|(folder, _)| folder);
+                    while let Some(folder) = parent {
+                        self.expanded_folders
+                            .insert(files::folder_key(session_id, folder));
+                        let listed = state
+                            .files
+                            .get(session_id)
+                            .is_some_and(|files| files.folders.contains_key(folder));
+                        if !listed {
+                            self.request_folder(session_id, folder, cx);
+                        }
+                        parent = folder.rsplit_once('/').map(|(folder, _)| folder);
+                    }
+                    if self.width_class.fits_detail_pane() {
+                        self.tab_body = TabBody::Changes;
+                        self.dispatch(
+                            CodeCommand::OpenFile {
+                                session_id: session_id.clone(),
+                                path: change.path.clone(),
+                            },
+                            cx,
+                        );
+                    }
+                }
+            }
             CodeEvent::FileClosed { session_id, .. } => {
                 if state
                     .files
@@ -617,7 +663,6 @@ impl CodeView {
             | CodeEvent::DraftFailed { .. }
             | CodeEvent::TurnStarted { .. }
             | CodeEvent::Delta { .. }
-            | CodeEvent::Call { .. }
             | CodeEvent::Todos { .. }
             | CodeEvent::Undone { .. } => {}
             // The helper may have added or removed files: the tree lists itself again.
@@ -1859,6 +1904,39 @@ impl CodeView {
                     cx.notify();
                 })),
         );
+        let run = self.shell.upgrade().and_then(|shell| {
+            shell
+                .read(cx)
+                .state
+                .code
+                .files
+                .get(&session.id)
+                .and_then(|files| files.folders.get(""))
+                .and_then(|listing| sovra_core::code::run::run_kind(&listing.items))
+        });
+        if let Some(kind) = run {
+            let id = session.id.clone();
+            let button = if session.device.is_some() {
+                design::button("code-run", if compact { "" } else { kind.label }, cx)
+            } else {
+                design::primary_button("code-run", if compact { "" } else { kind.label }, cx)
+            };
+            bar = bar.child(
+                button
+                    .icon(IconName::Play)
+                    .accessibility_label(format!("{} this project", kind.label))
+                    .tooltip("The helper builds and starts the project and tells you how to see it")
+                    .disabled(running || self.pending.is_some())
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.dispatch(
+                            CodeCommand::Run {
+                                session_id: id.clone(),
+                            },
+                            cx,
+                        );
+                    })),
+            );
+        }
         if let Some(device) = session.device.as_ref() {
             let id = session.id.clone();
             bar = bar.child(

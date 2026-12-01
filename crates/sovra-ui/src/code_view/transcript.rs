@@ -476,7 +476,27 @@ fn hash(text: &str) -> usize {
         .fold(5381usize, |h, b| h.wrapping_mul(33) ^ usize::from(b))
 }
 
+/// A change as a card in the conversation: the rows, capped so the card scrolls.
 pub(super) fn diff_view(change: &FileChange, cx: &mut Context<CodeView>) -> AnyElement {
+    let t = design::tokens(cx);
+    div()
+        .id(("code-diff", hash(&change.path)))
+        .w_full()
+        .min_w_0()
+        .max_h(t.diff.max_height)
+        .overflow_y_scroll()
+        .rounded(t.radius.small)
+        .bg(t.code_background)
+        .py(t.space.compact)
+        .font_family(cx.theme().mono_font_family.clone())
+        .text_size(cx.theme().mono_font_size)
+        .child(diff_rows(change, cx))
+        .into_any_element()
+}
+
+/// The rows of a change, one per line, the way a code review shows them; the caller
+/// decides how tall they may be.
+pub(super) fn diff_rows(change: &FileChange, cx: &mut Context<CodeView>) -> AnyElement {
     let t = design::tokens(cx);
     let mut lines = v_flex().w_full().min_w_0();
     for line in &change.lines {
@@ -513,19 +533,7 @@ pub(super) fn diff_view(change: &FileChange, cx: &mut Context<CodeView>) -> AnyE
                 .child("More lines changed than are shown here."),
         );
     }
-    div()
-        .id(("code-diff", hash(&change.path)))
-        .w_full()
-        .min_w_0()
-        .max_h(t.diff.max_height)
-        .overflow_y_scroll()
-        .rounded(t.radius.small)
-        .bg(t.code_background)
-        .py(t.space.compact)
-        .font_family(cx.theme().mono_font_family.clone())
-        .text_size(cx.theme().mono_font_size)
-        .child(lines)
-        .into_any_element()
+    lines.into_any_element()
 }
 
 fn output_view(output: &str, cx: &mut Context<CodeView>) -> AnyElement {

@@ -672,6 +672,26 @@ impl Actor {
                 self.index(&session_id)?;
                 self.emit(CodeEvent::FileClosed { session_id, path }).await;
             }
+            CodeCommand::Run { session_id } => {
+                let root = self.book.sessions[self.index(&session_id)?].folder.clone();
+                let files = self
+                    .config
+                    .as_ref()
+                    .and_then(|config| config.files.clone())
+                    .ok_or("Project file access is unavailable. Restart Sovra.")?;
+                let listing = tokio::task::spawn_blocking(move || files.list(&root, ""))
+                    .await
+                    .map_err(|_| "The file operation stopped unexpectedly.".to_owned())?
+                    .map_err(|error| error.to_string())?;
+                let kind = sovra_core::code::run::run_kind(&listing.items)
+                    .ok_or("Nothing here to run yet. Ask the helper to start the project first.")?;
+                self.send_shown(
+                    session_id,
+                    kind.request.to_owned(),
+                    Some(kind.label.to_owned()),
+                )
+                .await?;
+            }
         }
         Ok(())
     }

@@ -840,11 +840,12 @@ fn the_files_pane_opens_files_in_tabs_at_every_size(cx: &mut TestAppContext) {
             cx,
         );
         // A wide window shows the files beside the conversation; a narrow one offers
-        // the Files button and opens them as an overlay.
+        // the Files button and opens them as an overlay. No manifest, no Run button yet.
         let wide = width >= 1600.;
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.try_find("code-files").is_some(), wide);
+            assert!(window.try_find("code-run").is_none());
             if !wide {
                 window.click("code-toggle-files", cx);
                 window.render_frame(cx);
@@ -956,6 +957,29 @@ fn the_files_pane_opens_files_in_tabs_at_every_size(cx: &mut TestAppContext) {
                 truncated: false,
             },
             cx,
+        );
+        // A manifest in the project folder puts a Run button in the bar.
+        deliver(
+            &events,
+            CodeEvent::Folder {
+                session_id: "f".into(),
+                path: String::new(),
+                entries: vec![entry("src", true), entry("Cargo.toml", false)],
+                truncated: false,
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("code-run", cx);
+        })
+        .unwrap();
+        settle(cx);
+        assert_eq!(
+            take(&commands),
+            CodeCommand::Run {
+                session_id: "f".into()
+            }
         );
         cx.update_window(window.into(), |_, window, cx| {
             reveal(window, "code-files-scroll", "code-found-src/main.rs", cx);
@@ -1141,23 +1165,49 @@ fn the_helpers_changes_are_listed_in_files_and_shown_in_the_tab(cx: &mut TestApp
             },
             cx,
         );
-        cx.update_window(window.into(), |_, window, cx| {
-            window.render_frame(cx);
-            if window.try_find("code-files").is_none() {
-                window.click("code-toggle-files", cx);
-                window.render_frame(cx);
-            }
-            reveal(window, "code-files-scroll", "code-change-src/lib.rs", cx);
-            window.click("code-change-src/lib.rs", cx);
-        })
-        .unwrap();
-        assert_eq!(
-            take_files(&commands),
-            [CodeCommand::OpenFile {
+        // A wide pane follows the finished edit on its own: the folder on the way to it
+        // is listed, and the file opens as its diff.
+        let wide = width >= 1600.;
+        let mut sent = take_files(&commands);
+        if wide {
+            assert!(sent.contains(&CodeCommand::ListFolder {
+                session_id: "c".into(),
+                path: "src".into(),
+            }));
+            assert!(sent.contains(&CodeCommand::OpenFile {
                 session_id: "c".into(),
                 path: "src/lib.rs".into(),
-            }]
-        );
+            }));
+        } else {
+            assert_eq!(
+                sent,
+                [CodeCommand::ListFolder {
+                    session_id: "c".into(),
+                    path: "src".into(),
+                }]
+            );
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                if window.try_find("code-files").is_none() {
+                    window.click("code-toggle-files", cx);
+                    window.render_frame(cx);
+                }
+                // The tree comes first; the helper's changes sit behind one line.
+                reveal(window, "code-files-scroll", "code-changes-toggle", cx);
+                window.click("code-changes-toggle", cx);
+                reveal(window, "code-files-scroll", "code-change-src/lib.rs", cx);
+                window.click("code-change-src/lib.rs", cx);
+            })
+            .unwrap();
+            sent = take_files(&commands);
+            assert_eq!(
+                sent,
+                [CodeCommand::OpenFile {
+                    session_id: "c".into(),
+                    path: "src/lib.rs".into(),
+                }]
+            );
+        }
         deliver(
             &events,
             CodeEvent::FileOpened {
