@@ -807,7 +807,11 @@ mod tests {
             book.resolve_name("Sam Okonkwo"),
             NameMatch::One(_)
         ));
-        assert!(matches!(book.resolve_name("Rivera"), NameMatch::None));
+        // A last name that belongs to one saved person is that person.
+        assert_eq!(
+            book.resolve_name("Rivera"),
+            NameMatch::One("person-1".into())
+        );
     }
 
     #[test]
