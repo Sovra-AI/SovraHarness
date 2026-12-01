@@ -412,13 +412,6 @@ fn sample_pair(name: &str, example_request: &str) -> (String, String) {
 pub fn builtin_skills() -> Vec<Skill> {
     let mut skills = vec![
         action(
-            "file-explorer",
-            "Browse folders and read files",
-            "Choose a folder on your computer, look through its folders and read text files without changing them.",
-            SkillAction::FileExplorer,
-            &[],
-        ),
-        action(
             "files",
             "Add files",
             "Choose local files to read and discuss in this chat.",
@@ -438,6 +431,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Let Sovra read folders on your computer so you can ask about them. It shows what it's finding as it goes and sorts everything into plain groups like photos, bills and letters.",
             SkillAction::IndexFolder,
             &["index-file-system", "index-files"],
+        ),
+        action(
+            "file-explorer",
+            "Browse folders and read files",
+            "Choose a folder on your computer, look through its folders and read text files without changing them.",
+            SkillAction::FileExplorer,
+            &[],
         ),
         action(
             "help",
