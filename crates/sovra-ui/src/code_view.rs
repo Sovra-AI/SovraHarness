@@ -211,6 +211,9 @@ pub(crate) struct CodeView {
     picker: Option<Task<()>>,
     /// When each running turn started, for the elapsed time in the status.
     turn_started: HashMap<String, std::time::Instant>,
+    /// When the helper last did something visible per session (a word, a step), so
+    /// the status can say how long the current wait has lasted.
+    last_activity: HashMap<String, std::time::Instant>,
     /// Re-renders once a second while a turn runs so the elapsed time moves.
     turn_ticker: Option<Task<()>>,
     picking: bool,
@@ -433,6 +436,7 @@ impl CodeView {
             notice: None,
             picker: None,
             turn_started: HashMap::new(),
+            last_activity: HashMap::new(),
             turn_ticker: None,
             picking: false,
             search,
@@ -636,6 +640,8 @@ impl CodeView {
             // A finished edit shows in the middle as its diff while the helper works,
             // and the folders on the way to it unfold.
             CodeEvent::Call { session_id, call } => {
+                self.last_activity
+                    .insert(session_id.clone(), std::time::Instant::now());
                 if call.state == sovra_core::code::CallState::Done
                     && let Some(change) = &call.change
                     && self.followed_call.as_deref() != Some(call.call_id.as_str())
@@ -733,17 +739,24 @@ impl CodeView {
             | CodeEvent::BoardAccess { .. }
             | CodeEvent::DraftSaved { .. }
             | CodeEvent::DraftFailed { .. }
-            | CodeEvent::Delta { .. }
-            | CodeEvent::Todos { .. }
             | CodeEvent::Undone { .. } => {}
             CodeEvent::TurnStarted { session_id, .. } => {
+                // A session resumed mid-turn replays its start; keep the first time.
                 self.turn_started
+                    .entry(session_id.clone())
+                    .or_insert_with(std::time::Instant::now);
+                self.last_activity
                     .insert(session_id.clone(), std::time::Instant::now());
                 self.ensure_turn_ticker(cx);
+            }
+            CodeEvent::Delta { session_id, .. } | CodeEvent::Todos { session_id, .. } => {
+                self.last_activity
+                    .insert(session_id.clone(), std::time::Instant::now());
             }
             // The helper may have added or removed files: the tree lists itself again.
             CodeEvent::TurnEnded { session_id, .. } => {
                 self.turn_started.remove(session_id);
+                self.last_activity.remove(session_id);
                 self.refresh_folders(session_id, state, cx);
             }
         }
@@ -889,12 +902,15 @@ impl CodeView {
 
     /// `12s`, `1m 5s`, `1h 2m` since the session's turn started.
     fn turn_elapsed(&self, session_id: &str) -> Option<String> {
-        let secs = self.turn_started.get(session_id)?.elapsed().as_secs();
-        Some(match (secs / 3600, (secs % 3600) / 60, secs % 60) {
-            (0, 0, s) => format!("{s}s"),
-            (0, m, s) => format!("{m}m {s}s"),
-            (h, m, _) => format!("{h}h {m}m"),
-        })
+        Some(clock(
+            self.turn_started.get(session_id)?.elapsed().as_secs(),
+        ))
+    }
+
+    /// How long the helper has shown nothing new, once that is worth saying.
+    fn waiting_for(&self, session_id: &str) -> Option<String> {
+        let secs = self.last_activity.get(session_id)?.elapsed().as_secs();
+        (secs >= LONG_WAIT_SECS).then(|| format!("waiting {}", clock(secs)))
     }
 
     /// What a request starting with `/` names: a command file of the project, or a
@@ -2561,6 +2577,18 @@ fn model_value(key: &ModelKey) -> String {
 
 /// How many commands and skills the `/` menu lists at once.
 const MAX_SLASH_CHOICES: usize = 8;
+
+/// A wait the status starts counting out loud, so a slow model never looks hung.
+const LONG_WAIT_SECS: u64 = 5;
+
+/// `12s`, `1m 5s`, `1h 2m`.
+fn clock(secs: u64) -> String {
+    match (secs / 3600, (secs % 3600) / 60, secs % 60) {
+        (0, 0, s) => format!("{s}s"),
+        (0, m, s) => format!("{m}m {s}s"),
+        (h, m, _) => format!("{h}h {m}m"),
+    }
+}
 
 /// What a `/name` at the start of a request means.
 enum SlashTarget {

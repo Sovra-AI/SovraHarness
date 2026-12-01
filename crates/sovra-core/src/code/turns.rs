@@ -3,7 +3,7 @@
 //! runtime events; the runtime never keeps a second copy for the UI.
 
 use super::diff::FileChange;
-use super::tools::TodoItem;
+use super::tools::{TodoItem, TodoStatus};
 
 /// Entries one session keeps on screen; older ones scroll away for good.
 pub const MAX_ENTRIES: usize = 600;
@@ -125,6 +125,8 @@ pub struct Activity {
     pub steps_done: usize,
     pub files_changed: usize,
     pub commands_run: usize,
+    /// Plan items done and in total, when the helper keeps a plan.
+    pub plan: Option<(usize, usize)>,
 }
 
 impl Activity {
@@ -137,15 +139,20 @@ impl Activity {
                 format!("{n} {many}")
             }
         }
+        let mut parts = Vec::new();
+        if let Some((done, total)) = self.plan {
+            parts.push(format!("Plan {done} of {total} done"));
+        }
         if self.steps_done == 0 {
-            return "Nothing run yet".to_owned();
-        }
-        let mut parts = vec![count(self.steps_done, "step done", "steps done")];
-        if self.files_changed > 0 {
-            parts.push(count(self.files_changed, "file changed", "files changed"));
-        }
-        if self.commands_run > 0 {
-            parts.push(count(self.commands_run, "command run", "commands run"));
+            parts.push("Nothing run yet".to_owned());
+        } else {
+            parts.push(count(self.steps_done, "step done", "steps done"));
+            if self.files_changed > 0 {
+                parts.push(count(self.files_changed, "file changed", "files changed"));
+            }
+            if self.commands_run > 0 {
+                parts.push(count(self.commands_run, "command run", "commands run"));
+            }
         }
         parts.join(" · ")
     }
@@ -169,7 +176,55 @@ fn last_line(text: &str) -> Option<String> {
     })
 }
 
+impl CodeCall {
+    /// A few words on what a finished call came back with, for its row: how much a
+    /// look read or found, how a command ended. Edits already show their +/− counts.
+    pub fn result_hint(&self) -> Option<String> {
+        if !self.state.settled() {
+            return None;
+        }
+        match self.kind {
+            CallKind::Look | CallKind::Service => {
+                let lines = self.output.lines().filter(|l| !l.trim().is_empty()).count();
+                (lines > 0).then(|| {
+                    if lines == 1 {
+                        "1 line".to_owned()
+                    } else {
+                        format!("{lines} lines")
+                    }
+                })
+            }
+            CallKind::Command => Some(match (&self.note, self.state) {
+                (Some(note), _) => note.clone(),
+                (None, CallState::Done) => "exit 0".to_owned(),
+                (None, _) => state_label_words(self.state).to_owned(),
+            }),
+            CallKind::Change | CallKind::Todos => None,
+        }
+    }
+}
+
+/// A finished state in plain words.
+fn state_label_words(state: CallState) -> &'static str {
+    match state {
+        CallState::Done => "done",
+        CallState::Declined => "declined",
+        CallState::Failed => "didn't work",
+        CallState::Refused => "refused",
+        CallState::Running => "running",
+        CallState::Asking => "waiting for you",
+    }
+}
+
 impl CodeTranscript {
+    /// Whether the helper said anything in this turn's latest reply.
+    fn last_reply_has_text(&self) -> bool {
+        self.this_turn().iter().rev().any(|entry| match entry {
+            CodeEntry::Reply { text, .. } => !text.trim().is_empty(),
+            CodeEntry::Prompt(_) | CodeEntry::Call(_) | CodeEntry::Notice { .. } => false,
+        })
+    }
+
     /// The entries since the latest prompt.
     fn this_turn(&self) -> &[CodeEntry] {
         let start = self
@@ -225,12 +280,21 @@ impl CodeTranscript {
                 ),
             },
         };
+        let plan = (!self.todos.is_empty()).then(|| {
+            let done = self
+                .todos
+                .iter()
+                .filter(|item| item.status == TodoStatus::Completed)
+                .count();
+            (done, self.todos.len())
+        });
         Activity {
             headline,
             detail,
             steps_done,
             files_changed: self.changes_this_turn().len(),
             commands_run,
+            plan,
         }
     }
 
@@ -322,6 +386,23 @@ impl CodeTranscript {
                 text: SILENT_TURN_NOTICE.to_owned(),
                 error: true,
             });
+        } else if error.is_none() && !self.last_reply_has_text() {
+            // The helper stopped with plan items open and no word on why: say how many
+            // are left and how to carry on, instead of a plan that just sits there.
+            let open = self
+                .todos
+                .iter()
+                .filter(|item| matches!(item.status, TodoStatus::Pending | TodoStatus::InProgress))
+                .count();
+            if open > 0 {
+                self.push(CodeEntry::Notice {
+                    text: format!(
+                        "Stopped with {open} plan {} still open. Send \"continue\" to carry on, or type /goal and what you want so it keeps going on its own.",
+                        if open == 1 { "item" } else { "items" }
+                    ),
+                    error: false,
+                });
+            }
         }
         // A turn that ends leaves no card waiting and nothing running.
         for entry in &mut self.entries {
@@ -384,6 +465,7 @@ pub fn output_tail(output: &str) -> String {
 mod tests {
     use super::{CallKind, CallState, CodeCall, CodeEntry, CodeTranscript, MAX_ENTRIES};
     use crate::code::diff::FileChange;
+    use crate::code::tools::{TodoItem, TodoStatus};
 
     fn call(id: &str, state: CallState) -> CodeCall {
         CodeCall {
@@ -434,6 +516,22 @@ mod tests {
             deciding.progress(),
             "2 steps done · 1 file changed · 1 command run"
         );
+        // With a plan, its progress leads.
+        transcript.todos = vec![
+            TodoItem {
+                content: "Read the code".into(),
+                status: TodoStatus::Completed,
+            },
+            TodoItem {
+                content: "Write the editor".into(),
+                status: TodoStatus::InProgress,
+            },
+        ];
+        assert_eq!(
+            transcript.activity().progress(),
+            "Plan 1 of 2 done · 2 steps done · 1 file changed · 1 command run"
+        );
+        transcript.todos.clear();
 
         transcript.delta(false, "All green.");
         assert_eq!(transcript.activity().headline, "Writing the reply…");
@@ -478,6 +576,68 @@ mod tests {
         assert_eq!(transcript.changes_this_turn().len(), 1);
         transcript.start("two");
         assert_eq!(transcript.changes_this_turn().len(), 0);
+    }
+
+    #[test]
+    fn stopping_with_plan_items_open_says_how_to_carry_on() {
+        let mut transcript = CodeTranscript::default();
+        transcript.start("build it");
+        transcript.call(&call("1", CallState::Done));
+        transcript.todos = vec![
+            TodoItem {
+                content: "Read".into(),
+                status: TodoStatus::Completed,
+            },
+            TodoItem {
+                content: "Write the editor".into(),
+                status: TodoStatus::InProgress,
+            },
+            TodoItem {
+                content: "Write tests".into(),
+                status: TodoStatus::Pending,
+            },
+        ];
+        transcript.end(None, true);
+        assert!(matches!(
+            transcript.entries.last(),
+            Some(CodeEntry::Notice { text, error: false }) if text.starts_with("Stopped with 2 plan items still open.")
+        ));
+        // A turn that explains itself, or finishes the plan, adds nothing.
+        let mut explained = CodeTranscript::default();
+        explained.start("build it");
+        explained.call(&call("1", CallState::Done));
+        explained.todos = transcript.todos.clone();
+        explained.delta(false, "I'll continue with the editor next.");
+        explained.end(None, true);
+        assert!(!matches!(
+            explained.entries.last(),
+            Some(CodeEntry::Notice { .. })
+        ));
+    }
+
+    #[test]
+    fn a_finished_row_hints_at_its_result() {
+        let mut look = call("1", CallState::Done);
+        look.kind = CallKind::Look;
+        look.change = None;
+        look.output = "1 | fn main() {}\n2 | // end\n\n".into();
+        assert_eq!(look.result_hint().as_deref(), Some("2 lines"));
+        look.state = CallState::Running;
+        assert_eq!(look.result_hint(), None);
+
+        let mut command = call("2", CallState::Done);
+        command.kind = CallKind::Command;
+        command.change = None;
+        assert_eq!(command.result_hint().as_deref(), Some("exit 0"));
+        command.state = CallState::Failed;
+        command.note = Some("Exited with code 1.".into());
+        assert_eq!(
+            command.result_hint().as_deref(),
+            Some("Exited with code 1.")
+        );
+
+        let edit = call("3", CallState::Done);
+        assert_eq!(edit.result_hint(), None);
     }
 
     #[test]

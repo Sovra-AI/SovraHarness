@@ -1654,7 +1654,8 @@ fn the_status_says_what_the_helper_is_doing_while_it_works(cx: &mut TestAppConte
             assert!(window.find("code-working-detail").visible());
         })
         .unwrap();
-        // A running command is named, with its latest output line.
+        // A running command is named, with its latest output line, and its last
+        // lines show under its own row.
         deliver(
             &events,
             CodeEvent::Call {
@@ -1679,6 +1680,32 @@ fn the_status_says_what_the_helper_is_doing_while_it_works(cx: &mut TestAppConte
                 Some("Now: Run the tests: cargo test")
             );
             assert!(window.find("code-working-progress").visible());
+            reveal(window, "code-workspace-scroll", "code-call-live-c-1", cx);
+            assert!(window.find("code-call-live-c-1").visible());
+        })
+        .unwrap();
+        // When it finishes, the row says how it ended instead of staying mute.
+        deliver(
+            &events,
+            CodeEvent::Call {
+                session_id: "w".into(),
+                call: CodeCall {
+                    call_id: "c-1".into(),
+                    kind: CallKind::Command,
+                    summary: "Run the tests: cargo test".into(),
+                    state: CallState::Done,
+                    note: None,
+                    output: "Compiling app\nrunning 4 tests\ntest result: ok\n".into(),
+                    change: None,
+                },
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-call-live-c-1").is_none());
+            reveal(window, "code-workspace-scroll", "code-call-hint-c-1", cx);
+            assert_eq!(window.find("code-call-hint-c-1").label(), None);
         })
         .unwrap();
         // The turn ending removes the status.

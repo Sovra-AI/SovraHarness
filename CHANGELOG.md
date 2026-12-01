@@ -232,6 +232,13 @@ package version.
   with a long session on Gemini), the conversation now says "The helper finished without
   answering or doing anything. Send the request again, or pick another model under
   More." instead of leaving your message unanswered.
+- **Code: a helper that stops mid-plan says so.** When a turn ends with plan items still
+  open and no explanation, the conversation says how many are left and that sending
+  "continue" (or a /goal) carries on, instead of a plan that just sits there.
+- **Code: no more silent spinner.** While the helper works you now also see how long the
+  current wait has lasted ("Deciding what to do next… · waiting 42s"), the plan's
+  progress ("Plan 1 of 5 done"), the last lines of a running command right under its
+  row, and a hint on every finished row ("212 lines", "exit 0", "Exited with code 1.").
 - **Code: between steps, the status names the step just finished** ("Deciding what to
   do next… · Just finished: Write src/server/app.ts"), so a silent model never looks stuck.
 - **Code: the tree keeps up and the bar names the coding model.** A file the helper

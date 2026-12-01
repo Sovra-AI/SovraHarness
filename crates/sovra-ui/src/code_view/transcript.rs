@@ -7,7 +7,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
     prelude::FluentBuilder as _,
 };
 use sovra_core::code::question::{QuestionPrompt, QuestionReply};
@@ -18,6 +18,9 @@ use sovra_core::code::{
 
 use super::CodeView;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
+
+/// How many lines of a running command's output show under its row.
+const LIVE_OUTPUT_LINES: usize = 3;
 
 fn call_icon(call: &CodeCall) -> IconName {
     match call.state {
@@ -215,6 +218,11 @@ impl CodeView {
     ) -> AnyElement {
         let t = design::tokens(cx);
         let activity = transcript.activity();
+        // A long silence is said out loud: "Deciding what to do next… · waiting 42s".
+        let headline = match self.waiting_for(session_id) {
+            Some(waiting) => format!("{} · {waiting}", activity.headline),
+            None => activity.headline.clone(),
+        };
         let mut head = h_flex()
             .w_full()
             .min_w_0()
@@ -227,7 +235,7 @@ impl CodeView {
                     .min_w_0()
                     .truncate()
                     .sovra_text(TextRole::Body, cx)
-                    .child(activity.headline.clone()),
+                    .child(headline.clone()),
             );
         if let Some(elapsed) = self.turn_elapsed(session_id) {
             head = head.child(
@@ -244,7 +252,7 @@ impl CodeView {
             .id("code-working")
             .test_support()
             .role(Role::Status)
-            .aria_label(activity.headline.clone())
+            .aria_label(headline)
             .w_full()
             .min_w_0()
             .gap(t.space.small)
@@ -343,6 +351,20 @@ impl CodeView {
                     .text_color(t.text_secondary)
                     .child(state_label(call.state)),
             );
+        } else if let Some(hint) = call.result_hint() {
+            // What a finished look or command came back with, without opening it.
+            header = header.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "code-call-hint-{}",
+                        call.call_id
+                    )))
+                    .test_support()
+                    .flex_shrink_0()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child(hint),
+            );
         }
         if has_detail && !asking {
             header = header
@@ -378,6 +400,37 @@ impl CodeView {
                 cx,
             )
             .child(header);
+        // A command still running shows its latest lines right here, so a long build
+        // or test run is never a silent spinner.
+        if call.state == CallState::Running && !open && !call.output.trim().is_empty() {
+            let tail: Vec<String> = call
+                .output
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .rev()
+                .take(LIVE_OUTPUT_LINES)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            row = row.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "code-call-live-{}",
+                        call.call_id
+                    )))
+                    .test_support()
+                    .w_full()
+                    .min_w_0()
+                    .pl(t.space.large)
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .whitespace_normal()
+                    .child(tail.join("\n")),
+            );
+        }
         if let Some(note) = &call.note {
             row = row.child(
                 div()
