@@ -32,6 +32,17 @@ fn goal_command_is_exact_and_controls_are_case_insensitive() {
 }
 
 #[test]
+fn continue_resumes_instead_of_replacing_the_goal_with_a_control_word() {
+    for input in ["continue", " CONTINUE ", "'Continue'", "“continue”"] {
+        assert_eq!(parse_input(input).unwrap(), GoalInput::Resume);
+    }
+    assert_eq!(
+        parse_input("Continue fixing the parser").unwrap(),
+        GoalInput::Set("Continue fixing the parser".into())
+    );
+}
+
+#[test]
 fn unicode_objectives_are_bounded_and_saved_state_is_validated() {
     assert!(parse_input(&"🦀".repeat(MAX_OBJECTIVE_CHARS)).is_ok());
     assert!(parse_input(&"🦀".repeat(MAX_OBJECTIVE_CHARS + 1)).is_err());

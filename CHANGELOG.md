@@ -28,6 +28,11 @@ package version.
   background commands wake a waiting review, with a 30-minute inactivity limit.
   The headless runner waits for the goal outcome and prints goal state events.
 
+- **Continue the same coding goal.** `/goal continue` now means `/goal resume`,
+  instead of replacing the objective with “continue”. An active goal keeps its
+  progress and running work; a paused goal resumes its saved objective. Missing
+  or completed goals show guidance without starting a replacement goal.
+
 - **No commit IDs on plugin cards.** Under **Your plugins**, a plugin from Sovra now says
   **Made by Sovra** and one from GitHub **From GitHub**, instead of a version like
   `020f905` that meant nothing to most people. Catalog plugins keep their release number.
