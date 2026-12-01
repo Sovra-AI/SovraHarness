@@ -463,6 +463,12 @@ impl CodeView {
         }
     }
 
+    /// Whether the Files rail docks beside the main pane. Editors dock their file tree
+    /// from a laptop-sized pane, well below the window's own side-pane threshold.
+    fn files_dock(&self) -> bool {
+        self.width_class >= design::WidthClass::Expanded
+    }
+
     fn active(&self, cx: &App) -> Option<CodeSessionSummary> {
         self.shell
             .upgrade()?
@@ -2039,7 +2045,7 @@ impl CodeView {
                     })),
             );
         }
-        let shown = self.files_open.unwrap_or(self.width_class.fits_side_pane());
+        let shown = self.files_open.unwrap_or(self.files_dock());
         bar = bar.child(
             design::button("code-toggle-files", if compact { "" } else { "Files" }, cx)
                 .ghost()
@@ -2204,7 +2210,7 @@ impl Render for CodeView {
                 view.panels.sessions = false;
                 view.panels.rename = false;
                 view.panels.strip = Strip::None;
-                if !view.width_class.fits_side_pane() {
+                if !view.files_dock() {
                     // Overlays close; the conversation comes back.
                     view.files_open = Some(false);
                     view.front = Front::Chat;
@@ -2227,7 +2233,7 @@ impl Render for CodeView {
                 }
             }))
             .on_action(cx.listener(|view, _: &ToggleFiles, _, cx| {
-                let shown = view.files_open.unwrap_or(view.width_class.fits_side_pane());
+                let shown = view.files_open.unwrap_or(view.files_dock());
                 view.files_open = Some(!shown);
                 cx.notify();
             }))
@@ -2289,7 +2295,7 @@ impl Render for CodeView {
                     ),
             );
         }
-        let side = self.width_class.fits_side_pane();
+        let side = self.files_dock();
         let session = snapshot
             .active
             .clone()

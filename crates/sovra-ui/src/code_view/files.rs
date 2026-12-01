@@ -206,7 +206,7 @@ impl CodeView {
     /// gives way to the editor.
     fn open_file(&mut self, session_id: &str, path: &str, cx: &mut Context<Self>) {
         self.front = Front::File;
-        if !self.width_class.fits_side_pane() {
+        if !self.files_dock() {
             self.files_open = Some(false);
         }
         self.dispatch(
@@ -291,7 +291,7 @@ impl CodeView {
                         )
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.front = Front::Pins;
-                            if !view.width_class.fits_side_pane() {
+                            if !view.files_dock() {
                                 view.files_open = Some(false);
                             }
                             cx.notify();

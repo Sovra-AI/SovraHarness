@@ -1521,3 +1521,38 @@ fn a_slash_in_the_box_offers_commands_and_skills(cx: &mut TestAppContext) {
         assert_eq!(prompt.as_deref(), Some("@coding a todo app"));
     }
 }
+
+#[gpui_kit::test]
+fn files_dock_beside_the_conversation_at_laptop_width(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(0, window, cx);
+            shell.select_tab(NavTab::Code, cx);
+            shell
+        });
+        Root::new(shell, window, cx)
+    });
+    assert_eq!(take(&commands), CodeCommand::Load);
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: Vec::new(),
+            sandboxed: false,
+        },
+        cx,
+    );
+    deliver(&events, CodeEvent::Opened(session("l")), cx);
+    let _ = take_files(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        // A 1280-wide window: the tree docks at the left, the editor sits in the
+        // middle and the conversation keeps the right, as on a laptop in Cursor.
+        assert!(window.find("code-files").visible());
+        assert!(window.find("code-editor-empty").visible());
+        assert!(window.find("code-workspace-scroll").visible());
+    })
+    .unwrap();
+}
