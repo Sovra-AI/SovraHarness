@@ -1,0 +1,74 @@
+# GitHub sometimes has no macOS arm64 runner free. The job then waits fifteen
+# minutes and ends with "The job was not acquired by Runner of type hosted even
+# after multiple attempts": no step ran, yet the run is red. This reruns such a
+# run, up to twice, after a pause for capacity to come back.
+#
+# Only that one message is acted on. A job that ran and failed is never rerun
+# here, so a real test failure stays red.
+name: Rerun stranded jobs
+
+on:
+  # Runs from the default branch with a token that may rerun workflows. It never
+  # checks out or runs code from the run it looks at; it only reads that run's
+  # job list through the API.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  rerun:
+    name: Rerun jobs that never reached a runner
+    if: >-
+      contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion)
+      && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: rerun-stranded-${{ github.event.workflow_run.id }}
+      cancel-in-progress: false
+    permissions:
+      actions: write # rerun the failed jobs of the run
+      checks: read # read why a job ended
+    steps:
+      - name: Rerun when a job was never given a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          candidates=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" \
+            --jq '.jobs[] | select((.conclusion == "cancelled" or .conclusion == "failure") and (.runner_id // 0) == 0) | .id')
+          stranded=0
+          for job in $candidates; do
+            if gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message' \
+                | grep -q 'was not acquired by Runner'; then
+              echo "Job $job was never given a runner."
+              stranded=$((stranded + 1))
+            fi
+          done
+          if [[ "$stranded" == 0 ]]; then
+            echo "Every job that ended badly had a runner. Nothing to rerun."
+            exit 0
+          fi
+          # A newer push to a pull request already has its own run, and a rerun
+          # of this one would cancel it (they share a concurrency group).
+          if [[ "$EVENT" == "pull_request" ]]; then
+            newest=$(gh api --method GET "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs" \
+              -f event=pull_request -f branch="$HEAD_BRANCH" -F per_page=1 \
+              --jq '.workflow_runs[0].id')
+            if [[ "$newest" != "$RUN_ID" ]]; then
+              echo "Run $newest is newer for this pull request. Leaving this one."
+              exit 0
+            fi
+          fi
+          pause=$((ATTEMPT * 300))
+          echo "Attempt $ATTEMPT left $stranded job(s) without a runner. Rerunning in $pause seconds."
+          sleep "$pause"
+          gh api --method POST "repos/$REPO/actions/runs/$RUN_ID/rerun-failed-jobs"

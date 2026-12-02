@@ -13,6 +13,7 @@ use gpui_kit::component::{
 use gpui_kit::{
     Context, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    prelude::FluentBuilder as _,
 };
 use sovra_core::models::ChromeKey;
 use sovra_core::{NavTab, WorkspaceState};
@@ -116,20 +117,23 @@ fn render_sidebar_footer(
         .gap(t.space.compact)
         .border_t_1()
         .border_color(cx.theme().border)
-        .child(
-            design::button(
-                "sidebar-tour-btn",
-                design::chrome(cx, ChromeKey::NavTour),
-                cx,
+        // Once taken (or skipped), the tour lives only in Settings.
+        .when(!state.onboarding_completed, |footer| {
+            footer.child(
+                design::button(
+                    "sidebar-tour-btn",
+                    design::chrome(cx, ChromeKey::NavTour),
+                    cx,
+                )
+                .icon(IconName::Sparkles)
+                .tooltip(design::chrome(cx, ChromeKey::NavTourHint))
+                .accessibility_label(design::chrome(cx, ChromeKey::NavTour))
+                .small()
+                .ghost()
+                .w_full()
+                .on_click(cx.listener(|shell, _, _, cx| shell.start_system_tour(cx))),
             )
-            .icon(IconName::Sparkles)
-            .tooltip(design::chrome(cx, ChromeKey::NavTourHint))
-            .accessibility_label(design::chrome(cx, ChromeKey::NavTour))
-            .small()
-            .ghost()
-            .w_full()
-            .on_click(cx.listener(|shell, _, _, cx| shell.start_system_tour(cx))),
-        )
+        })
         .child(render_user_profile(state, cx))
 }
 

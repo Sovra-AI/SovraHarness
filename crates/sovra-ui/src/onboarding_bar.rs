@@ -13,7 +13,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div, relative,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    prelude::FluentBuilder as _, relative,
 };
 use sovra_core::models::SetupStage;
 use sovra_core::{NavTab, TourStep, WorkspaceState};
@@ -46,8 +47,13 @@ pub(crate) fn render_onboarding_bar(
     }
     if state.models_loaded && !state.has_active_llm {
         return Some(
-            render_setup_coach_strip(&state.setup_stage, state.llm_setup_hint.as_deref(), cx)
-                .into_any_element(),
+            render_setup_coach_strip(
+                &state.setup_stage,
+                state.llm_setup_hint.as_deref(),
+                !state.onboarding_completed,
+                cx,
+            )
+            .into_any_element(),
         );
     }
     None
@@ -448,6 +454,7 @@ fn render_tour_actions(step: TourStep, cx: &mut Context<Shell>) -> impl IntoElem
 fn render_setup_coach_strip(
     stage: &SetupStage,
     hint: Option<&str>,
+    offer_tour: bool,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
@@ -521,13 +528,16 @@ fn render_setup_coach_strip(
                             shell.handle_llm_setup_action(target, window, cx);
                         })),
                 )
-                .child(
-                    design::button("setup-strip-tour-btn", "Quick tour", cx)
-                        .small()
-                        .ghost()
-                        .on_click(cx.listener(|shell, _, _, cx| {
-                            shell.start_system_tour(cx);
-                        })),
-                ),
+                // Once taken (or skipped), the tour lives only in Settings.
+                .when(offer_tour, |row| {
+                    row.child(
+                        design::button("setup-strip-tour-btn", "Quick tour", cx)
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|shell, _, _, cx| {
+                                shell.start_system_tour(cx);
+                            })),
+                    )
+                }),
         )
 }
