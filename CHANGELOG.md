@@ -20,7 +20,9 @@ package version.
   without a macOS runner is rerun by itself (up to twice), a test that hangs is stopped
   after five minutes and named, one run reports every failing test, the committed
   `plugin.wasm` is checked against its source, and the workflow files are linted
-  (actionlint, zizmor). Dependabot waits a week before proposing a new version and no
+  (actionlint, zizmor). That check found that `plugin.wasm` came out differently on a
+  computer with the Rust `rust-src` component installed; it now builds to the same
+  bytes on macOS and Linux either way, and the committed file is rebuilt. Dependabot waits a week before proposing a new version and no
   longer proposes SurrealDB 4.
 
 - **The guided tour steps aside once taken.** After someone finishes or skips the
