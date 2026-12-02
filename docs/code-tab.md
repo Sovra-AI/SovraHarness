@@ -4,11 +4,60 @@ The **Code** tab is a coding workspace for a real project folder on your compute
 You say what you want; Sovra's helper reads the project, changes files, runs your
 build and tests, and shows every step. It follows the rules and file formats of
 [OpenCode](https://opencode.ai), so a project already set up for OpenCode or Claude
-Code works as it is. Opening a project, permission modes, approval cards, undo and
-git are described in the [project README](../README.md#what-you-can-do); this guide covers
-what the helper can draw on and how to steer it.
+Code works as it is. This guide covers opening a project, staying in control of what
+the helper does, what it can draw on, and how to steer it.
 
 Developer words (diff, commit, subagent) are used on the Code tab only.
+
+## Open a project and stay in control
+
+The Code tab is a native coding workspace, Sovra's own take on OpenCode and the Claude
+Code desktop app, with no extra program to install. Press **Choose a folder**;
+if the system picker does not appear, enter the folder's path in the fallback
+form. The workspace opens with file previews, the OpenCode assistant and command
+output. Choose the coding model and permissions under **More**. Type what you want
+in the OpenCode panel and press Enter. The helper reads the project, edits files, runs your
+build and tests, and streams every step: each change appears as a `+N −M` diff. In
+**Manual** mode every edit and command waits for **Allow** or **Decline** on its card.
+**Allow all edits** switches the session to **Accept edits**; **Plan** only explores and
+proposes. **Undo changes** puts back every file the last request changed, and **Stop**
+ends a request at once. Each session keeps its own model, mode and unsent draft, and
+follows `AGENTS.md` / `CLAUDE.md` from the project. With web search on, the helper
+looks up current documentation, and it can fetch a page you name (a library's docs, an
+issue) as markdown; your rules can block a site or make it ask, and pages on your own
+computer or network are never fetched. Skills in `.opencode/skills`, `.claude/skills` or
+`.agents/skills` (in the project or your home folder) are offered to the helper by name
+and description and loaded when a task matches; write `@skill-name` to use one directly. Board setup remains available through **Plugins → Made by Sovra**. Roadmap:
+[Code workspace roadmap](superpowers/plans/2026-11-27-code-tab-roadmap.md).
+Type `/goal <objective>` in Code to keep working across turns. A separate reviewer
+checks the evidence before the goal is marked met. Use `/goal pause`, `/goal resume`
+(also `/goal continue`) or `/goal clear`, or the buttons beside the composer.
+Continuing an active goal keeps its objective and progress intact. The Skills page offers
+**Keep working toward a coding goal** with an example. Goals pause after a restart,
+a failure, repeated stalls or 50 continuation rounds; your permission mode still applies.
+The chat-based builder described above remains available.
+
+### Approvals, rules and your own commands
+
+When Sovra asks before an edit or a command, the card offers **Allow**, **Always allow
+this** (saves a rule for this project: a command's first words, a website, an outside
+folder) and **Not now**, where you can say what to do instead. Rules follow OpenCode:
+the last matching rule wins, and a saved approval never overrides a block. Put
+standing instructions in `~/.config/opencode/AGENTS.md` (or `~/.claude/CLAUDE.md`) and
+per-project `AGENTS.md` files; reusable requests go in `.opencode/commands/<name>.md`
+and show up as `/name`, with `$ARGUMENTS`, `$1`…`$N` and `` !`command` `` blocks.
+
+### Run it from scripts and CI
+
+For scripts and CI, `sovra --code-headless --folder <dir> --prompt <text> [--mode
+manual|accept-edits|plan|auto] [--auto] [--continue] [--file <path>]` runs one request
+without a window and prints one JSON object per line in the shape `opencode run --format
+json` uses: `text`, `reasoning`, `tool_use`, `step_start`, `step_finish`, `todos`,
+`committed` and `error`, each with a `timestamp` and `sessionID` (plus a first `session`
+line). Nobody can answer an approval card, so cards are declined unless `--auto` allows
+whatever no rule refuses. `--continue` picks up the folder's latest session and `--file`
+attaches a text file (up to 10 MiB) to the request. Exit code 0 when the request finishes,
+1 when it fails, 2 for a usage error.
 
 ## Four steps
 
