@@ -34,6 +34,11 @@ Developer words (diff, commit, subagent) are used on the Code tab only.
    the folder holds) starts the project and tells you how to see it. Press **Deploy** at the top right. Where the project runs shows next to its
    name; click it to change the board or address.
 
+While the helper works, the status under the conversation says what it is doing in
+plain words ("Thinking…", "Now: Run the tests: cargo test", "Writing the reply…"), shows
+the latest line of thought or of the running command's output, how long the turn has
+taken and what it has done so far; each step also appears as its own row as it starts.
+
 Everything else (permission mode, model, instructions, the project's name, git) sits
 behind **More** at the top right. **Projects** on the left lists your recent and archived
 projects.
@@ -153,6 +158,52 @@ Its steps appear in the conversation labelled **Explore** or **General**, its ed
 ask (or not) as your mode says, and **Undo** covers them. Only its final report goes
 back to the main helper. A helper agent can't start another one, and it doesn't use
 connected services. The main helper waits for the report before it carries on.
+
+## Keep working toward a goal
+
+Type `/goal Make the opening times easy to read on a phone, and check the tests`
+in the Code composer. Sovra saves the objective for this session, starts work,
+and independently reviews the evidence after each turn. If something remains,
+it takes the next step automatically. The goal stays visible above the composer;
+click its status for the full objective, reason and continuation count.
+
+- `/goal` shows the current goal and usage.
+- `/goal pause` prevents further automatic turns. The current turn can finish;
+  **Stop** also stops that turn and pauses the goal.
+- `/goal resume` or `/goal continue` resumes a paused goal with a fresh continuation
+  allowance. If it is already active, the same goal keeps working without restarting
+  its turn or resetting its progress. With no saved goal, Sovra asks you to set an
+  objective; a completed goal stays complete. These commands never replace the
+  objective with the word “continue”.
+- `/goal clear` removes the saved goal without deleting files or conversation.
+- A new objective replaces the old one. If a turn is running, it starts when that
+  turn finishes. Pause, clear and replacement cancel any pending review.
+
+Objectives allow up to 4,000 characters, optionally wrapped in matching quotes.
+Each session owns its goal; another session, worktree or helper does not inherit it.
+Normal permissions and approval cards still apply. The Skills page's **Keep working
+toward a coding goal** opens Code with an editable example.
+
+Goals pause when help is needed, after a failure or restart, after three consecutive
+stalls, or at 50 continuation rounds. A reviewer has no tools and must check evidence
+for the whole objective. Invalid verdicts get one retry; an overfull review can
+summarise once. A review has a two-minute deadline. Waiting is allowed only for
+actual owned background commands, with a 30-minute limit without a completion;
+a development server is not evidence that a goal should keep waiting. Helper
+agents are awaited by the worker and cannot spawn their own helpers.
+
+Headless runs also accept `--prompt '/goal <objective>'` and print `goal` JSON
+records. They wait through intermediate turns, return success only for a completed
+goal (or a successful control command), and retain the existing one-hour deadline.
+Use paths in the objective for the helper to read files; `--file` cannot be combined
+with `/goal`. Use `--continue` to control the folder's latest saved session.
+
+Implementation reference: the local OpenCode checkout at commit
+`314842df119544845441fe6f7a3dec0bba857624`, especially
+`packages/core/src/plugin/goal.ts`, its prompt templates, and
+`packages/tui/src/feature-plugins/prompt/goal.tsx`. Sovra adapts that behavior to its
+native Command/Event interface, private session book, owned tasks and permission
+cards; it does not launch a separate OpenCode process.
 
 ## Long sessions
 

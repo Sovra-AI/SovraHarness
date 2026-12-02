@@ -550,3 +550,39 @@ fn board_access_is_kept_by_address() {
         BoardAccess::Ready
     );
 }
+
+#[test]
+fn goals_belong_to_known_sessions_and_reload_discards_stale_state() {
+    let mut state = loaded(
+        vec![
+            session("a", PermissionMode::Manual),
+            session("b", PermissionMode::Manual),
+        ],
+        false,
+    );
+    let goal = super::goal::GoalState::new(1, "Check the parser".into()).unwrap();
+    for id in ["a", "unknown"] {
+        state.apply(&CodeEvent::GoalChanged {
+            session_id: id.into(),
+            goal: Some(goal.clone()),
+        });
+    }
+    assert_eq!(state.goals.len(), 1);
+    state.apply(&CodeEvent::Opened(session("b", PermissionMode::Plan)));
+    assert!(!state.goals.contains_key("b"));
+    assert_eq!(state.goals.get("a"), Some(&goal));
+    state.apply(&CodeEvent::GoalChanged {
+        session_id: "a".into(),
+        goal: None,
+    });
+    assert!(state.goals.is_empty());
+    state.apply(&CodeEvent::GoalChanged {
+        session_id: "a".into(),
+        goal: Some(goal),
+    });
+    state.apply(&CodeEvent::Loaded {
+        sessions: vec![session("a", PermissionMode::Manual)],
+        sandboxed: false,
+    });
+    assert!(state.goals.is_empty());
+}

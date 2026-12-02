@@ -549,6 +549,7 @@ async fn one_click_board_projects_open_with_the_board_chosen() {
         CodeCommand::NewBoardProject {
             model: "raspberry-pi".into(),
             address: None,
+            exact: None,
         },
     );
     let CodeEvent::Opened(first) = next(&client).await else {
@@ -571,6 +572,7 @@ async fn one_click_board_projects_open_with_the_board_chosen() {
         CodeCommand::NewBoardProject {
             model: "raspberry-pi".into(),
             address: None,
+            exact: None,
         },
     );
     let CodeEvent::Opened(second) = next(&client).await else {
@@ -886,6 +888,22 @@ async fn the_files_pane_lists_folders_opens_files_and_finds_paths() {
         }
         other => panic!("{other:?}"),
     }
+    // Listing two folders and reading a file at once never cancels any of them: the
+    // tree refresh after a turn asks for every open folder together.
+    send(
+        &client,
+        CodeCommand::ListFolder {
+            session_id: id.clone(),
+            path: String::new(),
+        },
+    );
+    send(
+        &client,
+        CodeCommand::ListFolder {
+            session_id: id.clone(),
+            path: "src".into(),
+        },
+    );
     send(
         &client,
         CodeCommand::OpenFile {
@@ -893,10 +911,19 @@ async fn the_files_pane_lists_folders_opens_files_and_finds_paths() {
             path: "src/main.rs".into(),
         },
     );
-    assert!(matches!(
-        next(&client).await,
-        CodeEvent::FileOpened { path, text, .. } if path == "src/main.rs" && text == "fn main() {}\n"
-    ));
+    let mut got = Vec::new();
+    for _ in 0..3 {
+        match next(&client).await {
+            CodeEvent::Folder { path, .. } => got.push(format!("folder {path}")),
+            CodeEvent::FileOpened { path, text, .. } => {
+                assert_eq!(text, "fn main() {}\n");
+                got.push(format!("file {path}"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    got.sort();
+    assert_eq!(got, ["file src/main.rs", "folder ", "folder src"]);
     send(
         &client,
         CodeCommand::OpenFile {
@@ -997,11 +1024,20 @@ async fn deploy_shows_as_one_line_in_the_conversation() {
         CodeCommand::NewBoardProject {
             model: "raspberry-pi".into(),
             address: Some("pi@garden.local".into()),
+            exact: Some("pi-4-b".into()),
         },
     );
     let CodeEvent::Opened(session) = next(&client).await else {
         panic!("Expected a new session");
     };
+    // The exact model chosen on Plugins is kept, so the helper gets its own pins.
+    assert_eq!(
+        session
+            .device
+            .as_ref()
+            .and_then(|device| device.board.as_deref()),
+        Some("pi-4-b")
+    );
     assert!(matches!(
         next(&client).await,
         CodeEvent::InstructionsLoaded { .. }
@@ -1013,9 +1049,11 @@ async fn deploy_shows_as_one_line_in_the_conversation() {
         },
     );
     // Without a model the turn ends at once, but what the conversation shows is the
-    // short line, not the built-in request.
+    // short line naming the exact model chosen, not the built-in request.
     match next(&client).await {
-        CodeEvent::TurnStarted { prompt, .. } => assert_eq!(prompt, "Deploy to Raspberry Pi"),
+        CodeEvent::TurnStarted { prompt, .. } => {
+            assert_eq!(prompt, "Deploy to Raspberry Pi 4 Model B");
+        }
         other => panic!("{other:?}"),
     }
     assert!(matches!(
@@ -1093,3 +1131,6 @@ async fn run_reads_the_manifest_and_shows_as_one_line() {
     ));
     stop(client).await;
 }
+
+#[path = "goal_tests.rs"]
+mod goal;

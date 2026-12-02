@@ -4,9 +4,10 @@
 
 mod files;
 mod git;
+mod goal;
 mod transcript;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -111,7 +112,14 @@ struct SessionRow {
     branch: Option<String>,
 }
 
+struct SubmittedGoal {
+    input: String,
+    prompt: String,
+    accepted: bool,
+}
+
 struct Snapshot {
+    goal: Option<sovra_core::code::goal::GoalState>,
     active: Option<CodeSessionSummary>,
     rows: Vec<SessionRow>,
     files: Vec<String>,
@@ -201,6 +209,13 @@ pub(crate) struct CodeView {
     retry: Option<CodeCommand>,
     notice: Option<String>,
     picker: Option<Task<()>>,
+    /// When each running turn started, for the elapsed time in the status.
+    turn_started: HashMap<String, std::time::Instant>,
+    /// When the helper last did something visible per session (a word, a step), so
+    /// the status can say how long the current wait has lasted.
+    last_activity: HashMap<String, std::time::Instant>,
+    /// Re-renders once a second while a turn runs so the elapsed time moves.
+    turn_ticker: Option<Task<()>>,
     picking: bool,
     search: Entity<InputState>,
     title: Entity<InputState>,
@@ -213,6 +228,8 @@ pub(crate) struct CodeView {
     refresh: ControlRefresh,
     selected: Option<String>,
     drafts: BTreeMap<String, Draft>,
+    submitted_goals: BTreeMap<String, SubmittedGoal>,
+    goal_details: BTreeSet<String>,
     session_list: ListState,
     shown_sessions: Vec<String>,
     /// Tool calls the developer opened to see their change or output.
@@ -241,6 +258,9 @@ pub(crate) struct CodeView {
     editor: Option<((String, String), Entity<EditorState>)>,
     /// The last finished edit the middle pane followed, so it follows each one once.
     followed_call: Option<String>,
+    /// The tab the middle opened on its own to follow an edit; the next edit replaces it
+    /// unless the person opened the file themselves, so following never piles up tabs.
+    followed_path: Option<(String, String)>,
     /// Whether the Files pane lists the helper's changes above the tree.
     changes_list: ChangesList,
     drawing: Drawing,
@@ -362,6 +382,7 @@ impl CodeView {
                     view.address
                         .update(cx, |input, cx| input.set_value(address.clone(), window, cx));
                     sovra_core::code::DeviceTarget {
+                        board: None,
                         model: model.id.to_owned(),
                         address,
                     }
@@ -393,6 +414,7 @@ impl CodeView {
                             CodeCommand::SetDevice {
                                 session_id: session.id,
                                 device: Some(sovra_core::code::DeviceTarget {
+                                    board: None,
                                     model: current.model,
                                     address,
                                 }),
@@ -415,6 +437,9 @@ impl CodeView {
             retry: None,
             notice: None,
             picker: None,
+            turn_started: HashMap::new(),
+            last_activity: HashMap::new(),
+            turn_ticker: None,
             picking: false,
             search,
             title,
@@ -429,6 +454,8 @@ impl CodeView {
             },
             selected: None,
             drafts: BTreeMap::new(),
+            submitted_goals: BTreeMap::new(),
+            goal_details: BTreeSet::new(),
             // The list only measures rows inside its overdraw and cannot scroll past
             // measured rows: with none, a header that exactly fills a short pane hides
             // every session below it.
@@ -455,12 +482,19 @@ impl CodeView {
             language,
             editor: None,
             followed_call: None,
+            followed_path: None,
             changes_list: ChangesList::Folded,
             drawing: Drawing::Picture,
             tab_body: TabBody::File,
             pin_selection: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Whether the Files rail docks beside the main pane. Editors dock their file tree
+    /// from a laptop-sized pane, well below the window's own side-pane threshold.
+    fn files_dock(&self) -> bool {
+        self.width_class >= design::WidthClass::Expanded
     }
 
     fn active(&self, cx: &App) -> Option<CodeSessionSummary> {
@@ -481,6 +515,10 @@ impl CodeView {
         let state = &shell.read(cx).state.code;
         let active = state.active_session().cloned();
         Snapshot {
+            goal: active
+                .as_ref()
+                .and_then(|session| state.goals.get(&session.id))
+                .cloned(),
             files: active
                 .as_ref()
                 .and_then(|s| state.instructions.get(&s.id))
@@ -525,12 +563,14 @@ impl CodeView {
         &mut self,
         model: &str,
         address: Option<String>,
+        exact: Option<String>,
         cx: &mut Context<Self>,
     ) {
         self.send(
             CodeCommand::NewBoardProject {
                 model: model.to_owned(),
                 address,
+                exact,
             },
             cx,
         );
@@ -567,6 +607,18 @@ impl CodeView {
             }
         }
         match event {
+            CodeEvent::GoalAccepted { session_id, input } => {
+                if let Some(submitted) = self.submitted_goals.get_mut(session_id)
+                    && submitted.input == *input
+                {
+                    submitted.accepted = true;
+                }
+            }
+            CodeEvent::Error(_) => {
+                self.submitted_goals
+                    .retain(|_, submitted| submitted.accepted);
+                self.refresh.selection = true;
+            }
             CodeEvent::Loaded { .. } => {
                 self.refresh.selection = true;
                 if let Some(id) = &state.active {
@@ -592,26 +644,54 @@ impl CodeView {
             // A finished edit shows in the middle as its diff while the helper works,
             // and the folders on the way to it unfold.
             CodeEvent::Call { session_id, call } => {
+                self.last_activity
+                    .insert(session_id.clone(), std::time::Instant::now());
                 if call.state == sovra_core::code::CallState::Done
                     && let Some(change) = &call.change
                     && self.followed_call.as_deref() != Some(call.call_id.as_str())
                 {
                     self.followed_call = Some(call.call_id.clone());
-                    let mut parent = change.path.rsplit_once('/').map(|(folder, _)| folder);
-                    while let Some(folder) = parent {
-                        self.expanded_folders
-                            .insert(files::folder_key(session_id, folder));
+                    // The folder holding the file and the project folder list again at
+                    // once, so a new file shows in the tree while the helper works, not
+                    // only when the turn ends; the folders between open and list if they
+                    // weren't shown yet.
+                    let holder = change
+                        .path
+                        .rsplit_once('/')
+                        .map_or("", |(folder, _)| folder);
+                    let mut folder = holder;
+                    loop {
                         let listed = state
                             .files
                             .get(session_id)
                             .is_some_and(|files| files.folders.contains_key(folder));
-                        if !listed {
+                        if folder == holder || folder.is_empty() || !listed {
                             self.request_folder(session_id, folder, cx);
                         }
-                        parent = folder.rsplit_once('/').map(|(folder, _)| folder);
+                        if folder.is_empty() {
+                            break;
+                        }
+                        self.expanded_folders
+                            .insert(files::folder_key(session_id, folder));
+                        folder = folder.rsplit_once('/').map_or("", |(folder, _)| folder);
                     }
                     if self.width_class.fits_detail_pane() {
                         self.tab_body = TabBody::Changes;
+                        let previous = self
+                            .followed_path
+                            .replace((session_id.clone(), change.path.clone()));
+                        if let Some((followed_session, followed)) = previous
+                            && followed_session == *session_id
+                            && followed != change.path
+                        {
+                            self.dispatch(
+                                CodeCommand::CloseFile {
+                                    session_id: session_id.clone(),
+                                    path: followed,
+                                },
+                                cx,
+                            );
+                        }
                         self.dispatch(
                             CodeCommand::OpenFile {
                                 session_id: session_id.clone(),
@@ -645,9 +725,9 @@ impl CodeView {
             CodeEvent::ModeChanged { .. }
             | CodeEvent::ModelChanged { .. }
             | CodeEvent::LanguageChanged { .. }
-            | CodeEvent::DeviceChanged { .. }
-            | CodeEvent::Error(_) => self.refresh.selection = true,
-            CodeEvent::InstructionsLoaded { .. }
+            | CodeEvent::DeviceChanged { .. } => self.refresh.selection = true,
+            CodeEvent::GoalChanged { .. }
+            | CodeEvent::InstructionsLoaded { .. }
             | CodeEvent::Folder { .. }
             | CodeEvent::FileSaved { .. }
             | CodeEvent::FilesFound { .. }
@@ -663,12 +743,26 @@ impl CodeView {
             | CodeEvent::BoardAccess { .. }
             | CodeEvent::DraftSaved { .. }
             | CodeEvent::DraftFailed { .. }
-            | CodeEvent::TurnStarted { .. }
-            | CodeEvent::Delta { .. }
-            | CodeEvent::Todos { .. }
             | CodeEvent::Undone { .. } => {}
+            CodeEvent::TurnStarted { session_id, .. } => {
+                // A session resumed mid-turn replays its start; keep the first time.
+                self.turn_started
+                    .entry(session_id.clone())
+                    .or_insert_with(std::time::Instant::now);
+                self.last_activity
+                    .insert(session_id.clone(), std::time::Instant::now());
+                self.ensure_turn_ticker(cx);
+            }
+            CodeEvent::Delta { session_id, .. } | CodeEvent::Todos { session_id, .. } => {
+                self.last_activity
+                    .insert(session_id.clone(), std::time::Instant::now());
+            }
             // The helper may have added or removed files: the tree lists itself again.
-            CodeEvent::TurnEnded { session_id, .. } => self.refresh_folders(session_id, state, cx),
+            CodeEvent::TurnEnded { session_id, .. } => {
+                self.turn_started.remove(session_id);
+                self.last_activity.remove(session_id);
+                self.refresh_folders(session_id, state, cx);
+            }
         }
         cx.notify();
     }
@@ -710,6 +804,41 @@ impl CodeView {
         if prompt.trim().is_empty() {
             return;
         }
+        if let Some(input) = sovra_core::code::goal::slash_input(&prompt) {
+            if let Err(message) = sovra_core::code::goal::parse_input(input) {
+                self.notice = Some(message);
+                cx.notify();
+                return;
+            }
+            if self
+                .submitted_goals
+                .get(session_id)
+                .is_some_and(|submitted| !submitted.accepted && submitted.prompt == prompt)
+            {
+                return;
+            }
+            let input = input.to_owned();
+            let command = CodeCommand::Goal {
+                session_id: session_id.to_owned(),
+                input: input.clone(),
+            };
+            match cx.global::<RuntimeClient>().0.send(Command::Code(command)) {
+                Ok(()) => {
+                    self.notice = None;
+                    self.submitted_goals.insert(
+                        session_id.to_owned(),
+                        SubmittedGoal {
+                            input,
+                            prompt,
+                            accepted: false,
+                        },
+                    );
+                }
+                Err(error) => self.notice = Some(error.to_string()),
+            }
+            cx.notify();
+            return;
+        }
         let running = self.shell.upgrade().is_some_and(|shell| {
             shell
                 .read(cx)
@@ -747,6 +876,45 @@ impl CodeView {
                 .input
                 .update(cx, |input, cx| input.set_value("", window, cx));
         }
+    }
+
+    /// Keeps the elapsed time moving while any turn runs; stops itself after.
+    fn ensure_turn_ticker(&mut self, cx: &mut Context<Self>) {
+        if self.turn_ticker.is_some() {
+            return;
+        }
+        self.turn_ticker = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                let running = this.update(cx, |view, cx| {
+                    if view.turn_started.is_empty() {
+                        view.turn_ticker = None;
+                        false
+                    } else {
+                        cx.notify();
+                        true
+                    }
+                });
+                if !matches!(running, Ok(true)) {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// `12s`, `1m 5s`, `1h 2m` since the session's turn started.
+    fn turn_elapsed(&self, session_id: &str) -> Option<String> {
+        Some(clock(
+            self.turn_started.get(session_id)?.elapsed().as_secs(),
+        ))
+    }
+
+    /// How long the helper has shown nothing new, once that is worth saying.
+    fn waiting_for(&self, session_id: &str) -> Option<String> {
+        let secs = self.last_activity.get(session_id)?.elapsed().as_secs();
+        (secs >= LONG_WAIT_SECS).then(|| format!("waiting {}", clock(secs)))
     }
 
     /// What a request starting with `/` names: a command file of the project, or a
@@ -809,8 +977,17 @@ impl CodeView {
                 .iter()
                 .map(|skill| (skill.name.clone(), skill.title.clone())),
         );
-        choices.retain(|(name, _)| name.to_lowercase().starts_with(&needle));
-        choices.dedup_by(|a, b| a.0 == b.0);
+        choices.insert(
+            0,
+            (
+                "goal".into(),
+                "Keep working toward a goal · pause, resume or clear".into(),
+            ),
+        );
+        let mut seen = BTreeSet::new();
+        choices.retain(|(name, _)| {
+            name.to_lowercase().starts_with(&needle) && seen.insert(name.clone())
+        });
         choices.truncate(MAX_SLASH_CHOICES);
         choices
     }
@@ -1667,6 +1844,15 @@ impl CodeView {
         if let Some(prompt) = self.carried.take() {
             draft.update(cx, |input, cx| input.set_value(prompt, window, cx));
         }
+        if self
+            .submitted_goals
+            .get(&session.id)
+            .is_some_and(|submitted| submitted.accepted)
+            && let Some(submitted) = self.submitted_goals.remove(&session.id)
+            && draft.read(cx).value().as_ref() == submitted.prompt
+        {
+            draft.update(cx, |input, cx| input.set_value("", window, cx));
+        }
         let text = draft.read(cx).value().to_string();
         let saved = text == session.draft;
         let running = transcript.is_some_and(|t| t.running);
@@ -1826,7 +2012,7 @@ impl CodeView {
                 .child("Shift+Tab switches"),
         );
         let id = session.id.clone();
-        actions = if running {
+        actions = if running && sovra_core::code::goal::slash_input(&text).is_none() {
             actions.child(
                 design::button("code-stop", "Stop", cx)
                     .icon(IconName::Square)
@@ -1866,6 +2052,12 @@ impl CodeView {
             .border_t_1()
             .border_color(cx.theme().border)
             .sovra_surface(Surface::Chrome, cx)
+            .children(
+                snapshot
+                    .goal
+                    .as_ref()
+                    .map(|goal| self.goal_panel(&session.id, goal, cx)),
+            )
             .children(slash_menu)
             .child(modes)
             .child(
@@ -2039,7 +2231,7 @@ impl CodeView {
                     })),
             );
         }
-        let shown = self.files_open.unwrap_or(self.width_class.fits_side_pane());
+        let shown = self.files_open.unwrap_or(self.files_dock());
         bar = bar.child(
             design::button("code-toggle-files", if compact { "" } else { "Files" }, cx)
                 .ghost()
@@ -2204,7 +2396,7 @@ impl Render for CodeView {
                 view.panels.sessions = false;
                 view.panels.rename = false;
                 view.panels.strip = Strip::None;
-                if !view.width_class.fits_side_pane() {
+                if !view.files_dock() {
                     // Overlays close; the conversation comes back.
                     view.files_open = Some(false);
                     view.front = Front::Chat;
@@ -2227,7 +2419,7 @@ impl Render for CodeView {
                 }
             }))
             .on_action(cx.listener(|view, _: &ToggleFiles, _, cx| {
-                let shown = view.files_open.unwrap_or(view.width_class.fits_side_pane());
+                let shown = view.files_open.unwrap_or(view.files_dock());
                 view.files_open = Some(!shown);
                 cx.notify();
             }))
@@ -2289,7 +2481,7 @@ impl Render for CodeView {
                     ),
             );
         }
-        let side = self.width_class.fits_side_pane();
+        let side = self.files_dock();
         let session = snapshot
             .active
             .clone()
@@ -2389,6 +2581,18 @@ fn model_value(key: &ModelKey) -> String {
 
 /// How many commands and skills the `/` menu lists at once.
 const MAX_SLASH_CHOICES: usize = 8;
+
+/// A wait the status starts counting out loud, so a slow model never looks hung.
+const LONG_WAIT_SECS: u64 = 5;
+
+/// `12s`, `1m 5s`, `1h 2m`.
+fn clock(secs: u64) -> String {
+    match (secs / 3600, (secs % 3600) / 60, secs % 60) {
+        (0, 0, s) => format!("{s}s"),
+        (0, m, s) => format!("{m}m {s}s"),
+        (h, m, _) => format!("{h}h {m}m"),
+    }
+}
 
 /// What a `/name` at the start of a request means.
 enum SlashTarget {

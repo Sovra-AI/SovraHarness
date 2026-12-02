@@ -18,7 +18,7 @@ pub(crate) fn trust_prompt(
     message: &OutboundMessage,
     trusted: bool,
 ) -> Option<(String, &'static str)> {
-    if !matches!(message.delivery, MessageDelivery::Accepted { .. }) {
+    if !message.delivery.was_sent() {
         return None;
     }
     let who = &message.recipient_label;

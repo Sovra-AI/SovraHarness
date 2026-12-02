@@ -68,6 +68,10 @@ pub enum MessageDelivery {
     Accepted {
         message_id: String,
     },
+    /// The other person's device reported that it has the message.
+    Delivered {
+        message_id: String,
+    },
     Cancelled,
     Expired,
     NotSent,
@@ -76,6 +80,11 @@ pub enum MessageDelivery {
 }
 
 impl MessageDelivery {
+    /// The messaging service took the message, whether or not it has arrived yet.
+    pub fn was_sent(&self) -> bool {
+        matches!(self, Self::Accepted { .. } | Self::Delivered { .. })
+    }
+
     pub fn label(&self) -> &'static str {
         match self {
             Self::Review => "Review before sending",
@@ -83,6 +92,7 @@ impl MessageDelivery {
             Self::Accepted { .. } => {
                 "Accepted by the messaging service. Delivery and reading are not confirmed."
             }
+            Self::Delivered { .. } => "Delivered to their device.",
             Self::Cancelled => "Cancelled — not sent",
             Self::Expired => "Review expired — ask for a new message",
             Self::NotSent => {

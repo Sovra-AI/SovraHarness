@@ -23,6 +23,7 @@ impl Skill {
     pub fn friendly_card_copy(&self) -> SkillCardCopy {
         let friendly_title = match self.name.as_str() {
             "code" => "Work on a software project",
+            "goal" => "Keep working toward a coding goal",
             "training" => "Teach your own AI model with your group",
             "files" => "Attach files or photos",
             "file-explorer" => "Browse folders and read files",
@@ -115,6 +116,7 @@ impl Skill {
                 "Open my Documents folder and read my shopping list.".into(),
                 "/file-explorer".into(),
             ),
+            "goal" => ("Make the opening times on my garden club website easy to read on a phone, and check that the tests pass.".into(), "/goal Make the opening times easy to read on a phone, and check that the tests pass.".into()),
             "code" => ("Open the folder for my garden club website and make the opening times easier to read.".into(), "/code".into()),
             "training" => ("Open Training and press Start training to try the garden sample, or paste your family's recipes or choose a text file first. Watch the chart as it learns, then press Try it to see what it writes. Leave Train with my group on and everyone in your group gets the finished model. Turn on Add finished models to Ollama to run it with ollama run.".to_owned(), "/training".to_owned()),
             "files" => (
@@ -145,7 +147,7 @@ impl Skill {
                 "/knowledge ".to_owned(),
             ),
             "schedules" => (
-                "Opens Schedules so you can set a one-time or repeating task in plain words (in 1 minute, just once, or every morning at 6:15), including a WhatsApp or Telegram text that goes out at that time, a web search whose short note goes to one WhatsApp group, or one new looked-up note to a saved person each time.".to_owned(),
+                "Opens Schedules so you can set a one-time or repeating task in plain words (in 1 minute, just once, or every morning at 6:15), including a WhatsApp or Telegram text that goes out at that time, different messages that take turns each run, a set number of messages spaced apart (ten notes, one every 10 minutes), a web search whose short note goes to one WhatsApp group, or one new looked-up note to a saved person each time.".to_owned(),
                 "/schedules ".to_owned(),
             ),
             "agents" => (
@@ -177,7 +179,7 @@ impl Skill {
                 "Opens your saved documents, checklists, tables, code and website projects. Use folders, favorites, search and sorting to find your work.".to_owned(),
                 "/artifacts ".to_owned(),
             ),
-            "plugins" => ("Open Plugins and choose Install on Computer pool to join your computers into one, or paste a GitHub address to add someone else's helpers.".into(), "/plugins".into()),
+            "plugins" => ("Open Plugins and choose Install on Supabase to give your app a database and sign-in, or on Computer pool to join your computers into one, or paste a GitHub address to add someone else's helpers.".into(), "/plugins".into()),
             "connections" => (
                 "Opens Connections, where you link an AI, WhatsApp, Telegram, Google, or a service from a web address."
                     .to_owned(),
@@ -426,6 +428,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             &[],
         ),
         action(
+            "goal",
+            "Keep working toward a coding goal",
+            "Set a goal in Code. The helper checks its progress and keeps working until it is done or needs you. Pause, resume or clear the goal at any time.",
+            SkillAction::CodeGoal,
+            &[],
+        ),
+        action(
             "index-folder",
             "Index folders",
             "Let Sovra read folders on your computer so you can ask about them. It shows what it's finding as it goes and sorts everything into plain groups like photos, bills and letters.",
@@ -540,7 +549,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "plugins",
             "Add ready-made plugins and tools",
-            "Install Sovra's own plugins, such as Computer pool, with one click, or add helpers and tools from a GitHub address or catalog you trust. See what a plugin's code can reach before you allow it, review updates, turn plugins on or off, and get help cleaning up when you remove one.",
+            "Install Sovra's own plugins, such as Supabase or Computer pool, with one click, or add helpers and tools from a GitHub address or catalog you trust. See what a plugin's code can reach before you allow it, review updates, turn plugins on or off, and get help cleaning up when you remove one.",
             SkillAction::Plugins,
             &[],
         ),

@@ -57,7 +57,7 @@ and confirmed timed WhatsApp or Telegram texts. \
 Cadence is the person's own words. Pass delay and once phrases through unchanged: \
 \"in 1 minute\", \"in a minute\", \"just once\". Never rewrite those as a clock time \
 such as 3:53 — that would make a daily repeat. Other examples: \"every morning at 7:30\", \
-\"weekdays at 9\", \"every 4 hours\", \"every 10 minutes for 1 hour\", \"Fridays at 16:00\". \
+\"weekdays at 9\", \"every 4 hours\", \"every 10 minutes\", \"every 10 minutes for 1 hour\", \"Fridays at 16:00\". \
 A phrase like \"every 10 minutes for 1 hour\" is one job that starts now and stops when that \
 hour is over. Pass it unchanged. Do not split it into six reminders and do not rewrite it \
 as every hour. \
@@ -75,6 +75,17 @@ not create yet. Never invent a number. That job SENDS at the scheduled time; \
 they do not press Send then, and they need not be present. Do not offer only a draft \
 for them to Send, and do not create a reminder-only prompt such as \"remind them to send it\". \
 Live prepare_message still does not send until they press Send. \
+When they ask for different wording each time, compose a varied set matching their \
+requested language and meaning and pass send_texts instead of send_text. These exact \
+messages take turns, one per run, then repeat; say that clearly. Do not create a \
+prompt-only task that merely drafts a message. \
+When they ask for a fixed number of messages spaced apart (\"10 messages to Dad, one \
+every 10 minutes\"), create ONE task: cadence is the gap in their words (\"every 10 \
+minutes\"), send_texts holds every message in order, and send_texts_once is true. Each \
+goes out once and the task stops after the last. Never create one task per message, and \
+never write fewer messages than they asked for: count send_texts before you call. \
+A timed message that cannot go out because the app is offline is tried again on its own \
+for up to two hours; do not create a second task to make up for it. \
 When they confirmed a web search whose short summary should go to one WhatsApp group, \
 create_schedule with search_query, send_channel whats_app, and send_recipient set to that \
 group's name or exact id. Do not write the summary in send_text: the findings are looked \
@@ -109,7 +120,7 @@ impl Kind {
                 "List the person's scheduled tasks, including whether each is on, paused, and when it next runs."
             }
             Self::Create => {
-                "Create a scheduled task. `name` is a short title, `cadence` is the person's own words (in 1 minute, just once, every morning at 7:30, weekdays at 9, every 4 hours, Fridays at 16:00) — pass delay phrases unchanged, never as a clock — and `prompt` is what Sovra should do when it runs. For a confirmed timed WhatsApp or Telegram text, also pass `send_channel`, `send_recipient`, and `send_text`; that job sends at the scheduled time without another Send click. For a confirmed web search, pass `search_query`, `send_channel` whats_app, and `send_recipient`, and do not pass `send_text`. A group gets one short summary. A saved person gets one new finding each time the job runs; a finding already sent is not sent again, and an empty lookup sends nothing."
+                "Create a scheduled task. `name` is a short title, `cadence` is the person's own words (in 1 minute, just once, every morning at 7:30, weekdays at 9, every 4 hours, every 10 minutes, Fridays at 16:00) — pass delay phrases unchanged, never as a clock — and `prompt` is what Sovra should do when it runs. For a confirmed timed WhatsApp or Telegram text, also pass `send_channel`, `send_recipient`, and `send_text`; that job sends at the scheduled time without another Send click. For varied wording, pass `send_texts` instead of `send_text`; one message is sent per run in order, then the set repeats. For a fixed number of messages spaced apart, pass them all in `send_texts` with `send_texts_once` true in this one call; each is sent once and the task then stops. For a confirmed web search, pass `search_query`, `send_channel` whats_app, and `send_recipient`, and do not pass `send_text`. A group gets one short summary. A saved person gets one new finding each time the job runs; a finding already sent is not sent again, and an empty lookup sends nothing."
             }
             Self::Pause => {
                 "Pause a scheduled task so it stops running until resumed. `id` comes from list_schedules."
@@ -141,7 +152,18 @@ impl Kind {
                     "send_recipient": string(
                         "Who to message. For a person: person:<id> from find_people, or the name when exactly one saved person matches. Also me, an international WhatsApp number starting with +, or an exact chat id. For a search summary: one WhatsApp group's name or its exact id. If several people match, ask which one.",
                     ),
-                    "send_text": string("Exact words to send at the scheduled time. Leave this out when search_query is set."),
+                    "send_text": string("Exact words to send at the scheduled time. Leave this out when send_texts or search_query is set."),
+                    "send_texts": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "minItems": 2,
+                        "maxItems": 100,
+                        "description": "Different messages to take turns sending, one per run in order, then repeating. Compose these in the requested language when the person asks for varied wording. Do not also pass send_text or search_query.",
+                    },
+                    "send_texts_once": {
+                        "type": "boolean",
+                        "description": "True when send_texts is a fixed set (10 messages, one every 10 minutes): each is sent once, in order, and the task stops after the last. Leave out for messages that keep taking turns.",
+                    },
                     "search_query": string(
                         "What to look up on the web when the task runs. A group gets the short summary. A saved person gets one new finding each run, not a paragraph stored now. Do not also pass send_text.",
                     ),
@@ -199,7 +221,7 @@ fn create_command(
     let prompt = required("prompt")?;
     let search_query = text("search_query");
     let send_text = text("send_text");
-    if !search_query.is_empty() && !send_text.is_empty() {
+    if !search_query.is_empty() && (!send_text.is_empty() || args.get("send_texts").is_some()) {
         return Err("Say either the exact words or a search to send, not both.".into());
     }
     if !search_query.is_empty() {
@@ -243,6 +265,32 @@ fn optional_send(args: &Value) -> Result<Option<ScheduledSend>, String> {
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim();
+    let mut texts = match args.get("send_texts") {
+        Some(value) => {
+            if !text.is_empty() {
+                return Err("Use send_text or send_texts, not both.".into());
+            }
+            let texts: Vec<String> = serde_json::from_value(value.clone())
+                .map_err(|_| "send_texts must be a list of messages.".to_owned())?;
+            if !(2..=100).contains(&texts.len()) {
+                return Err("Choose between 2 and 100 messages to take turns sending.".into());
+            }
+            texts
+        }
+        None => Vec::new(),
+    };
+    let stop_after_last = args
+        .get("send_texts_once")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if stop_after_last && texts.is_empty() {
+        return Err("send_texts_once needs the messages in send_texts.".into());
+    }
+    let text = if texts.is_empty() {
+        text.to_owned()
+    } else {
+        texts.remove(0)
+    };
     let any = channel.is_some() || !recipient.is_empty() || !text.is_empty();
     if !any {
         return Ok(None);
@@ -260,7 +308,9 @@ fn optional_send(args: &Value) -> Result<Option<ScheduledSend>, String> {
     Ok(Some(ScheduledSend {
         channel,
         recipient: recipient.to_owned(),
-        text: text.to_owned(),
+        text,
+        alternatives: texts,
+        stop_after_last,
     }))
 }
 
@@ -348,6 +398,56 @@ mod tests {
     use std::sync::Mutex;
 
     struct IdleLlm;
+
+    #[test]
+    fn rotating_texts_are_explicit_and_cannot_mix_with_other_send_modes() {
+        let mut args = json!({
+            "name": "Thai love notes", "cadence": "every hour", "prompt": "Send a Thai love note",
+            "send_channel": "whats_app", "send_recipient": "+447700900123",
+            "send_texts": ["รักเธอนะ", "รักเธอที่สุด"]
+        });
+        let ScheduleCommand::Create {
+            send: Some(send), ..
+        } = Kind::Create.command(&args).expect("create")
+        else {
+            panic!("expected timed messages")
+        };
+        assert_eq!(send.text, "รักเธอนะ");
+        assert_eq!(send.alternatives, ["รักเธอที่สุด"]);
+        assert!(
+            !send.stop_after_last,
+            "texts take turns unless told otherwise"
+        );
+        args["send_texts_once"] = json!(true);
+        let ScheduleCommand::Create {
+            send: Some(series), ..
+        } = Kind::Create.command(&args).expect("create a series")
+        else {
+            panic!("expected a series")
+        };
+        assert!(series.stop_after_last);
+        assert_eq!(series.remaining(), Some(2));
+        let mut single = args.clone();
+        single.as_object_mut().expect("args").remove("send_texts");
+        single["send_text"] = json!("one message");
+        assert!(
+            Kind::Create.command(&single).is_err(),
+            "a series needs its messages"
+        );
+        args.as_object_mut()
+            .expect("args")
+            .remove("send_texts_once");
+        args["send_text"] = json!("conflicting text");
+        assert!(Kind::Create.command(&args).is_err());
+        args.as_object_mut().expect("args").remove("send_text");
+        args["search_query"] = json!("news");
+        assert!(Kind::Create.command(&args).is_err());
+        args.as_object_mut().expect("args").remove("search_query");
+        for invalid in [json!([]), json!(["only one"]), json!([5]), json!("text")] {
+            args["send_texts"] = invalid;
+            assert!(Kind::Create.command(&args).is_err());
+        }
+    }
 
     #[async_trait::async_trait]
     impl Llm for IdleLlm {

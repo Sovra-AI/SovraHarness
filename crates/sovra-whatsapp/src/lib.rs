@@ -24,14 +24,16 @@ use sovra_core::connections::{
     ChannelStartOptions, ChatKind, IncomingMessage, LinkedDevice, MessagingChannel,
 };
 use whatsapp_rust::Jid;
+use whatsapp_rust::SendOptions;
 use whatsapp_rust::bot::{Bot, BotHandle, EventDelivery};
 use whatsapp_rust::client::Client;
 use whatsapp_rust::pair_code::PairCodeOptions;
-use whatsapp_rust::proto_helpers::MessageExt as _;
+use whatsapp_rust::proto_helpers::{MessageBuilderExt as _, MessageExt as _};
 use whatsapp_rust::store::{AppSyncStore, SqliteStore};
 use whatsapp_rust::sync_task::MajorSyncTask;
 use whatsapp_rust::types::events::Event;
 use whatsapp_rust::types::events::LazyHistorySync;
+use whatsapp_rust::types::presence::ReceiptType;
 use whatsapp_rust::wacore::appstate::hash::HashState;
 use whatsapp_rust::wacore::appstate::patch_decode::WAPatchName;
 use whatsapp_rust::wacore::store::DevicePropsOverride;
@@ -265,7 +267,38 @@ impl ChannelSession for Session {
         let sent = self.client.send_text(to, text).await.map_err(|error| {
             ChannelError::Failed(format!("WhatsApp did not accept the message: {error}"))
         })?;
-        Ok(sent.message_id)
+        let message_id = require_message_id(sent.message_id)?;
+        tracing::info!(message_id = %message_id, "whatsapp text handed to the link");
+        Ok(message_id)
+    }
+
+    fn new_message_id(&self) -> Option<String> {
+        Some(self.client.generate_message_id())
+    }
+
+    /// The library returns as soon as the stanza is written to the socket. The
+    /// server's answer arrives later as `Event::ServerAck`, which `map_event`
+    /// reports under this same id, so the caller can tell taken from lost.
+    async fn send_text_as(
+        &self,
+        chat_jid: &str,
+        text: &str,
+        message_id: &str,
+    ) -> Result<String, ChannelError> {
+        let to: Jid = chat_jid
+            .parse()
+            .map_err(|error| ChannelError::Failed(format!("Bad WhatsApp address: {error}")))?;
+        let options = SendOptions::default().with_message_id(message_id);
+        let sent = self
+            .client
+            .send_message_with_options(to, wa::Message::text(text), options)
+            .await
+            .map_err(|error| {
+                ChannelError::Failed(format!("WhatsApp did not accept the message: {error}"))
+            })?;
+        let message_id = require_message_id(sent.message_id)?;
+        tracing::info!(message_id = %message_id, "whatsapp text handed to the link");
+        Ok(message_id)
     }
 
     async fn logout(&self) {
@@ -396,10 +429,61 @@ fn map_event(event: &Event, client: &Client, book: &Mutex<map::LearnedBook>) -> 
         Event::ArchiveUpdate(update) => named_chat(book, &update.jid),
         Event::MarkChatAsReadUpdate(update) => named_chat(book, &update.jid),
         Event::DeleteChatUpdate(update) => deleted_chat(book, &update.jid),
+        Event::ServerAck(ack) => server_ack(ack.class.as_deref(), &ack.id, ack.error.as_deref()),
+        Event::Receipt(receipt) => delivered(
+            &receipt.r#type,
+            receipt.source.is_from_me,
+            receipt.message_ids.clone(),
+        ),
         // Clearing a chat keeps the person. Muting someone's status is not a
-        // chat to store. The wildcard also covers receipts, presence and calls.
+        // chat to store. The wildcard also covers presence and calls.
         _ => Vec::new(),
     }
+}
+
+/// The library's message id is the only sign the stanza was handed over.
+fn require_message_id(message_id: String) -> Result<String, ChannelError> {
+    if message_id.trim().is_empty() {
+        Err(ChannelError::Failed(
+            "WhatsApp did not return a message id.".into(),
+        ))
+    } else {
+        Ok(message_id)
+    }
+}
+
+/// The server answers every outgoing stanza. Only a message's answer says
+/// whether a send was taken; a refusal carries the server's code.
+fn server_ack(class: Option<&str>, id: &str, error: Option<&str>) -> Vec<ChannelEvent> {
+    if !matches!(class, Some("message") | None) || id.is_empty() {
+        return Vec::new();
+    }
+    let message_id = id.to_owned();
+    vec![match error {
+        None => ChannelEvent::SendConfirmed { message_id },
+        Some(code) => {
+            tracing::warn!(message_id = %message_id, code, "whatsapp refused a message");
+            ChannelEvent::SendRejected {
+                message_id,
+                code: code.to_owned(),
+            }
+        }
+    }]
+}
+
+/// A receipt from the other person's device. Receipts from this account's own
+/// devices, and the kinds that do not mean "arrived", are not delivery.
+fn delivered(kind: &ReceiptType, from_me: bool, message_ids: Vec<String>) -> Vec<ChannelEvent> {
+    if from_me
+        || message_ids.is_empty()
+        || !matches!(
+            kind,
+            ReceiptType::Delivered | ReceiptType::Read | ReceiptType::Played
+        )
+    {
+        return Vec::new();
+    }
+    vec![ChannelEvent::Delivered { message_ids }]
 }
 
 fn publish(book: &Mutex<map::LearnedBook>, batch: map::SyncBatch<'_>) -> Vec<ChannelEvent> {
@@ -739,6 +823,45 @@ pub fn qr_matrix(payload: &str) -> Vec<Vec<bool>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_message_answer_confirms_a_send_and_a_refusal_keeps_its_code() {
+        assert_eq!(
+            server_ack(Some("message"), "3EB0AA", None),
+            vec![ChannelEvent::SendConfirmed {
+                message_id: "3EB0AA".into()
+            }]
+        );
+        assert_eq!(
+            server_ack(Some("message"), "3EB0AA", Some("463")),
+            vec![ChannelEvent::SendRejected {
+                message_id: "3EB0AA".into(),
+                code: "463".into()
+            }]
+        );
+        // Answers to receipts and notifications carry ids of other stanzas.
+        assert_eq!(server_ack(Some("receipt"), "3EB0AA", None), Vec::new());
+        assert_eq!(server_ack(Some("message"), "", None), Vec::new());
+        assert!(require_message_id(String::new()).is_err());
+    }
+
+    #[test]
+    fn only_the_other_persons_device_receipt_counts_as_delivered() {
+        let ids = || vec!["3EB0AA".to_owned()];
+        assert_eq!(
+            delivered(&ReceiptType::Delivered, false, ids()),
+            vec![ChannelEvent::Delivered { message_ids: ids() }]
+        );
+        assert_eq!(delivered(&ReceiptType::Read, false, ids()).len(), 1);
+        assert_eq!(delivered(&ReceiptType::Delivered, true, ids()), Vec::new());
+        // "Sent" is the server saying the other device could not take it.
+        assert_eq!(delivered(&ReceiptType::Sent, false, ids()), Vec::new());
+        assert_eq!(delivered(&ReceiptType::Retry, false, ids()), Vec::new());
+        assert_eq!(
+            delivered(&ReceiptType::Delivered, false, Vec::new()),
+            Vec::new()
+        );
+    }
 
     #[test]
     fn the_phone_lists_this_link_as_sovra_connection_and_is_asked_for_full_history() {

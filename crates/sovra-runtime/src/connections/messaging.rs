@@ -11,17 +11,70 @@ use sovra_core::communications::{
 use sovra_core::connections::{
     ChannelError, ChannelKind, ChannelSession, ConnectionEvent, channel_of_session,
 };
-use sovra_core::{Command, ScheduleCommand};
+use sovra_core::{AttemptOutcome, Command, FailureKind, ScheduleCommand};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::{Semaphore, oneshot};
 use tokio::task::JoinSet;
 
+/// How long a send may take to hand the message to the link.
+const HANDOVER_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long the service has to answer a message it was handed. `WhatsApp`
+/// answers within a second or two on a healthy link.
+const CONFIRM_TIMEOUT: Duration = Duration::from_secs(20);
+/// Delivery receipts that arrived before their send finished here.
+const EARLY_RECEIPTS_KEPT: usize = 32;
+
+/// The service's answer to one handed-over message: taken, or its refusal code.
+type Answer = Result<(), String>;
+
+/// Why a send did not end as confirmed.
+#[derive(Debug)]
+pub(super) struct SendFailure {
+    error: ChannelError,
+    class: FailureClass,
+    /// The id the attempt went out under, when the service lets the sender choose.
+    wire_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FailureClass {
+    /// Nothing went out, and a later try may work.
+    NotSent,
+    /// It was handed over and the service never answered. It may have arrived.
+    Unconfirmed,
+    /// The service said no, and saying it again will not help.
+    Refused,
+}
+
+impl SendFailure {
+    fn not_sent(error: ChannelError) -> Self {
+        Self {
+            error,
+            class: FailureClass::NotSent,
+            wire_id: None,
+        }
+    }
+
+    fn kind(&self) -> FailureKind {
+        match self.class {
+            FailureClass::NotSent => FailureKind::Transient,
+            FailureClass::Unconfirmed => FailureKind::Unconfirmed,
+            FailureClass::Refused => FailureKind::Permanent,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct MessagingState {
     bindings: BTreeMap<String, (u64, Arc<dyn ChannelSession>)>,
-    pub sends: JoinSet<(String, Result<String, ChannelError>)>,
+    pub sends: JoinSet<(String, Result<String, SendFailure>)>,
+    /// Message id → the send waiting for the service's answer to it.
+    answers: BTreeMap<String, oneshot::Sender<Answer>>,
+    /// Receipts that beat their own send's bookkeeping.
+    early_receipts: VecDeque<String>,
     /// Outbound id → schedule session id for confirmed timed sends.
     scheduled: BTreeMap<String, String>,
     /// Turn → sends that skipped review. Only recent turns are kept.
@@ -369,6 +422,7 @@ impl Actor {
                 message.recipient.clone(),
                 message.text.clone(),
                 session,
+                None,
             );
             let mut result = message_result(&message);
             if let Some(object) = result.as_object_mut() {
@@ -448,7 +502,7 @@ impl Actor {
             self.publish_message(message).await;
             return;
         }
-        self.spawn_send(message.id, message.recipient, message.text, session);
+        self.spawn_send(message.id, message.recipient, message.text, session, None);
     }
 
     pub(super) async fn send_scheduled(
@@ -457,31 +511,49 @@ impl Actor {
         channel: ChannelKind,
         recipient: &str,
         text: String,
+        wire_id: Option<String>,
     ) {
-        if let Err(error) = self
-            .start_scheduled_send(session_id, channel, recipient, text)
+        if let Err((error, kind)) = self
+            .start_scheduled_send(session_id, channel, recipient, text, wire_id)
             .await
         {
-            tracing::warn!(session_id, error = %error, "scheduled send failed");
-            self.emit(ConnectionEvent::Notice(error.to_string())).await;
-            self.finish_scheduled_run(session_id, false, Some(error.to_string()))
-                .await;
+            let lasting = kind == FailureKind::Permanent;
+            tracing::warn!(session_id, error = %error, lasting, "scheduled send did not start");
+            // A link that is briefly down is retried by the scheduler. Only a
+            // failure the person has to fix is worth interrupting them for.
+            if lasting {
+                self.emit(ConnectionEvent::Notice(error.to_string())).await;
+            }
+            self.finish_scheduled_run(
+                session_id,
+                AttemptOutcome::Failed {
+                    reason: error.to_string(),
+                    kind,
+                    wire_id: None,
+                },
+            )
+            .await;
         }
     }
 
+    /// The error says whether another try can help: a link that is down or
+    /// storage that is busy may recover, a bad recipient or wording will not.
     async fn start_scheduled_send(
         &mut self,
         session_id: &str,
         channel: ChannelKind,
         recipient: &str,
         text: String,
-    ) -> Result<(), ChannelError> {
-        validate_message(&text)?;
-        let (session, own) = self.connected(channel)?;
+        wire_id: Option<String>,
+    ) -> Result<(), (ChannelError, FailureKind)> {
+        let lasting = |error| (error, FailureKind::Permanent);
+        let passing = |error| (error, FailureKind::Transient);
+        validate_message(&text).map_err(lasting)?;
+        let (session, own) = self.connected(channel).map_err(passing)?;
         let (recipient, recipient_label) =
-            resolve_recipient(&self.state, channel, recipient, &own)?;
+            resolve_recipient(&self.state, channel, recipient, &own).map_err(lasting)?;
         let now = crate::now();
-        let id = new_outbound_id()?;
+        let id = new_outbound_id().map_err(passing)?;
         let sender = match channel {
             ChannelKind::WhatsApp => self
                 .state
@@ -514,44 +586,87 @@ impl Actor {
         if !self.publish_message(message).await {
             self.messaging.bindings.remove(&id);
             self.messaging.scheduled.remove(&id);
-            return Err(unavailable(
+            return Err(passing(unavailable(
                 "The timed message could not be saved. Nothing was sent.",
-            ));
+            )));
         }
-        self.spawn_send(id, recipient, text, session);
+        self.spawn_send(id, recipient, text, session, wire_id);
         Ok(())
     }
 
+    /// Starts one send. On a service that confirms each message, the task also
+    /// waits for that answer, so "sent" means the service took it and not only
+    /// that the words were written to a socket that may already be dead.
     fn spawn_send(
         &mut self,
         id: String,
         recipient: String,
         text: String,
         session: Arc<dyn ChannelSession>,
+        wire_id: Option<String>,
     ) {
+        let wire_id = wire_id.or_else(|| session.new_message_id());
+        // Registered before the message leaves: the answer can arrive while the
+        // send call is still returning.
+        let answer = wire_id.clone().map(|wire_id| {
+            let (tell, answer) = oneshot::channel();
+            self.messaging.answers.insert(wire_id, tell);
+            answer
+        });
         self.messaging.sends.spawn(async move {
-            let result = tokio::time::timeout(
-                Duration::from_secs(30),
-                session.send_text(&recipient, &text),
-            )
-            .await
-            .unwrap_or_else(|_| Err(unavailable("Sending could not be confirmed.")));
+            let result = deliver(session, &recipient, &text, wire_id, answer).await;
             (id, result)
         });
     }
 
-    async fn finish_scheduled_run(&self, session_id: &str, succeeded: bool, error: Option<String>) {
+    /// The service's answer to a message handed over under `message_id`.
+    pub(super) fn send_answered(&mut self, message_id: &str, answer: Answer) {
+        if let Some(waiting) = self.messaging.answers.remove(message_id) {
+            let _ = waiting.send(answer);
+        }
+    }
+
+    /// The other person's device has these messages.
+    pub(super) async fn messages_delivered(&mut self, message_ids: Vec<String>) {
+        for message_id in message_ids {
+            let Some(mut message) = self
+                .state
+                .outbound_messages
+                .iter()
+                .find(|m| matches!(&m.delivery, MessageDelivery::Accepted { message_id: id } if *id == message_id))
+                .cloned()
+            else {
+                // The receipt can beat the send's own bookkeeping by a moment.
+                self.messaging.early_receipts.push_back(message_id);
+                while self.messaging.early_receipts.len() > EARLY_RECEIPTS_KEPT {
+                    self.messaging.early_receipts.pop_front();
+                }
+                continue;
+            };
+            tracing::info!(message_id = %message_id, channel = message.channel.label(), "message delivered");
+            message.delivery = MessageDelivery::Delivered { message_id };
+            self.publish_message(message).await;
+        }
+    }
+
+    async fn finish_scheduled_run(&self, session_id: &str, outcome: AttemptOutcome) {
         let _ = self
             .commands
             .send(Command::Schedule(ScheduleCommand::FinishRun {
                 session_id: session_id.to_owned(),
-                succeeded,
-                error,
+                outcome,
             }))
             .await;
     }
 
-    pub(super) async fn sent_message(&mut self, id: &str, result: Result<String, ChannelError>) {
+    pub(super) async fn sent_message(&mut self, id: &str, result: Result<String, SendFailure>) {
+        if let Err(SendFailure {
+            wire_id: Some(wire_id),
+            ..
+        }) = &result
+        {
+            self.messaging.answers.remove(wire_id);
+        }
         let Some(mut message) = self
             .state
             .outbound_messages
@@ -561,19 +676,57 @@ impl Actor {
         else {
             return;
         };
-        let error = result.as_ref().err().map(ToString::to_string);
-        message.delivery = match result {
-            Ok(message_id) => {
-                self.link(message.channel).remember_sent(message_id.clone());
-                MessageDelivery::Accepted { message_id }
+        // An empty id is not acceptance. The library returns one only after the
+        // stanza is handed to the linked session.
+        let result = match result {
+            Ok(message_id) if message_id.trim().is_empty() => {
+                Err(SendFailure::not_sent(ChannelError::Failed(
+                    "WhatsApp did not return a message id. Nothing is recorded as sent.".into(),
+                )))
             }
-            Err(_) => MessageDelivery::Uncertain,
+            other => other,
         };
-        let succeeded = matches!(message.delivery, MessageDelivery::Accepted { .. });
+        message.delivery = match &result {
+            Ok(message_id) => {
+                tracing::info!(
+                    message_id = %message_id,
+                    channel = message.channel.label(),
+                    "message accepted"
+                );
+                self.link(message.channel).remember_sent(message_id.clone());
+                let receipts = &mut self.messaging.early_receipts;
+                if let Some(at) = receipts.iter().position(|early| early == message_id) {
+                    receipts.remove(at);
+                    MessageDelivery::Delivered {
+                        message_id: message_id.clone(),
+                    }
+                } else {
+                    MessageDelivery::Accepted {
+                        message_id: message_id.clone(),
+                    }
+                }
+            }
+            Err(failure) => {
+                tracing::warn!(
+                    channel = message.channel.label(),
+                    error = %failure.error,
+                    class = ?failure.class,
+                    "message not confirmed"
+                );
+                MessageDelivery::Uncertain
+            }
+        };
         self.publish_message(message).await;
         if let Some(session_id) = self.messaging.scheduled.remove(id) {
-            self.finish_scheduled_run(&session_id, succeeded, error)
-                .await;
+            let outcome = match result {
+                Ok(_) => AttemptOutcome::Sent,
+                Err(failure) => AttemptOutcome::Failed {
+                    reason: failure.error.to_string(),
+                    kind: failure.kind(),
+                    wire_id: failure.wire_id,
+                },
+            };
+            self.finish_scheduled_run(&session_id, outcome).await;
         }
     }
 
@@ -603,6 +756,75 @@ impl Actor {
     }
 }
 
+/// Hands one message to the link and, where the service answers each message,
+/// waits for that answer.
+async fn deliver(
+    session: Arc<dyn ChannelSession>,
+    recipient: &str,
+    text: &str,
+    wire_id: Option<String>,
+    answer: Option<oneshot::Receiver<Answer>>,
+) -> Result<String, SendFailure> {
+    let handover = async {
+        match &wire_id {
+            Some(wire_id) => session.send_text_as(recipient, text, wire_id).await,
+            None => session.send_text(recipient, text).await,
+        }
+    };
+    let unconfirmed = |wire_id: Option<String>| SendFailure {
+        error: unavailable("Sending could not be confirmed."),
+        class: FailureClass::Unconfirmed,
+        wire_id,
+    };
+    let message_id = match tokio::time::timeout(HANDOVER_TIMEOUT, handover).await {
+        Err(_) => return Err(unconfirmed(wire_id)),
+        // An adapter error usually means nothing left this computer, but a
+        // request can fail after the service already has it. Under an id of
+        // its own a repeat cannot arrive twice, so it is worth another try.
+        // Without one, a repeat could be a second copy.
+        Ok(Err(error)) => {
+            let class = if wire_id.is_some() {
+                FailureClass::NotSent
+            } else {
+                FailureClass::Unconfirmed
+            };
+            return Err(SendFailure {
+                error,
+                class,
+                wire_id,
+            });
+        }
+        Ok(Ok(message_id)) => message_id,
+    };
+    let Some(answer) = answer else {
+        return Ok(message_id);
+    };
+    match tokio::time::timeout(CONFIRM_TIMEOUT, answer).await {
+        Ok(Ok(Ok(()))) => Ok(message_id),
+        Ok(Ok(Err(code))) => Err(refused(&code, wire_id)),
+        // No answer in time, or the link was replaced while waiting.
+        Ok(Err(_)) | Err(_) => Err(unconfirmed(wire_id)),
+    }
+}
+
+/// A refusal is final unless the code says the service itself was unavailable.
+fn refused(code: &str, wire_id: Option<String>) -> SendFailure {
+    let busy = code.starts_with('5');
+    SendFailure {
+        error: ChannelError::Failed(if busy {
+            format!("The messaging service was busy (code {code}). Nothing was sent.")
+        } else {
+            format!("The messaging service refused this message (code {code}). Nothing was sent.")
+        }),
+        class: if busy {
+            FailureClass::NotSent
+        } else {
+            FailureClass::Refused
+        },
+        wire_id,
+    }
+}
+
 fn new_outbound_id() -> Result<String, ChannelError> {
     let mut random = [0u8; 16];
     getrandom::fill(&mut random)
@@ -617,7 +839,7 @@ fn new_outbound_id() -> Result<String, ChannelError> {
 
 fn message_result(message: &OutboundMessage) -> Value {
     json!({"id":message.id,"channel":message.channel,"recipient":message.recipient,"text":message.text,
-        "status":message.delivery,"explanation":message.delivery.label(),"sent":matches!(message.delivery,MessageDelivery::Accepted {..})})
+        "status":message.delivery,"explanation":message.delivery.label(),"sent":message.delivery.was_sent()})
 }
 
 fn excerpt(text: &str, remaining: &mut usize) -> String {
@@ -640,6 +862,9 @@ mod tests {
     struct Session {
         sent: Mutex<Vec<(String, String)>>,
         fail: bool,
+        /// Lets the sender choose message ids and answers each one later.
+        confirms: bool,
+        sent_as: Mutex<Vec<String>>,
     }
     #[async_trait::async_trait]
     impl ChannelSession for Session {
@@ -651,6 +876,18 @@ mod tests {
                 Ok("receipt".into())
             }
         }
+        fn new_message_id(&self) -> Option<String> {
+            self.confirms.then(|| "WIRE-1".to_owned())
+        }
+        async fn send_text_as(
+            &self,
+            chat: &str,
+            text: &str,
+            message_id: &str,
+        ) -> Result<String, ChannelError> {
+            self.sent_as.lock().unwrap().push(message_id.into());
+            self.send_text(chat, text).await.map(|_| message_id.into())
+        }
         async fn logout(&self) {}
         async fn stop(&self) {}
         fn own_chat_jid(&self) -> Option<String> {
@@ -658,11 +895,35 @@ mod tests {
         }
     }
     fn actor(session: Arc<Session>) -> Actor {
+        actor_reporting(session).0
+    }
+    /// The actor plus the commands it sends back to the runtime, which is where
+    /// a timed send's result goes.
+    fn actor_reporting(session: Arc<Session>) -> (Actor, async_channel::Receiver<Command>) {
+        let (actor, commands, _) = actor_observed(session);
+        (actor, commands)
+    }
+    fn actor_observed(
+        session: Arc<Session>,
+    ) -> (
+        Actor,
+        async_channel::Receiver<Command>,
+        async_channel::Receiver<sovra_core::Event>,
+    ) {
         let (inbox, _) = async_channel::unbounded();
-        let (events, _) = async_channel::unbounded();
-        let (commands, _) = async_channel::unbounded();
-        let mut whatsapp = Link::new(ChannelKind::WhatsApp, None, &inbox);
-        let mut telegram = Link::new(ChannelKind::Telegram, None, &inbox);
+        let (events, seen) = async_channel::unbounded();
+        let (commands, reported) = async_channel::unbounded();
+        let actor = build_actor(session, &inbox, events, commands);
+        (actor, reported, seen)
+    }
+    fn build_actor(
+        session: Arc<Session>,
+        inbox: &async_channel::Sender<Input>,
+        events: async_channel::Sender<sovra_core::Event>,
+        commands: async_channel::Sender<Command>,
+    ) -> Actor {
+        let mut whatsapp = Link::new(ChannelKind::WhatsApp, None, inbox);
+        let mut telegram = Link::new(ChannelKind::Telegram, None, inbox);
         whatsapp.session = Some(session.clone());
         telegram.session = Some(session);
         Actor {
@@ -708,6 +969,186 @@ mod tests {
             )),
         }
     }
+    async fn timed_send(actor: &mut Actor, wire_id: Option<&str>) {
+        actor
+            .send_scheduled(
+                "sched-1-at-0",
+                ChannelKind::WhatsApp,
+                "+447700900111",
+                "hello".into(),
+                wire_id.map(str::to_owned),
+            )
+            .await;
+    }
+
+    async fn finish_send(actor: &mut Actor) {
+        let (id, result) = actor.messaging.sends.join_next().await.unwrap().unwrap();
+        actor.sent_message(&id, result).await;
+    }
+
+    fn reported(commands: &async_channel::Receiver<Command>) -> AttemptOutcome {
+        match commands.try_recv().expect("the run's result") {
+            Command::Schedule(ScheduleCommand::FinishRun {
+                session_id,
+                outcome,
+            }) => {
+                assert_eq!(session_id, "sched-1-at-0");
+                outcome
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn confirming() -> Arc<Session> {
+        Arc::new(Session {
+            confirms: true,
+            ..Session::default()
+        })
+    }
+
+    #[tokio::test]
+    async fn a_send_is_sent_only_once_the_service_answers_and_a_receipt_marks_it_delivered() {
+        let session = confirming();
+        let (mut actor, commands) = actor_reporting(session.clone());
+        timed_send(&mut actor, None).await;
+        assert!(commands.try_recv().is_err(), "handed over is not a result");
+        actor.send_answered("WIRE-1", Ok(()));
+        finish_send(&mut actor).await;
+        assert_eq!(reported(&commands), AttemptOutcome::Sent);
+        assert_eq!(
+            actor.state.outbound_messages[0].delivery,
+            MessageDelivery::Accepted {
+                message_id: "WIRE-1".into()
+            }
+        );
+        actor.messages_delivered(vec!["WIRE-1".into()]).await;
+        assert_eq!(
+            actor.state.outbound_messages[0].delivery,
+            MessageDelivery::Delivered {
+                message_id: "WIRE-1".into()
+            }
+        );
+        assert!(actor.state.outbound_messages[0].delivery.was_sent());
+        assert_eq!(session.sent_as.lock().unwrap().as_slice(), ["WIRE-1"]);
+    }
+
+    #[tokio::test]
+    async fn a_receipt_that_beats_the_answer_still_marks_the_message_delivered() {
+        let (mut actor, _commands) = actor_reporting(confirming());
+        timed_send(&mut actor, None).await;
+        actor.messages_delivered(vec!["WIRE-1".into()]).await;
+        actor.send_answered("WIRE-1", Ok(()));
+        finish_send(&mut actor).await;
+        assert!(matches!(
+            actor.state.outbound_messages[0].delivery,
+            MessageDelivery::Delivered { .. }
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_refusal_is_final_and_a_busy_service_is_worth_another_try() {
+        for (code, kind) in [
+            ("463", FailureKind::Permanent),
+            ("404", FailureKind::Permanent),
+            ("503", FailureKind::Transient),
+        ] {
+            let (mut actor, commands) = actor_reporting(confirming());
+            timed_send(&mut actor, None).await;
+            actor.send_answered("WIRE-1", Err(code.into()));
+            finish_send(&mut actor).await;
+            let AttemptOutcome::Failed {
+                reason, kind: got, ..
+            } = reported(&commands)
+            else {
+                panic!("a refused message is not sent")
+            };
+            assert_eq!(got, kind, "{code}");
+            assert!(reason.contains(code), "{reason}");
+            assert!(reason.contains("Nothing was sent"), "{reason}");
+            assert!(!actor.state.outbound_messages[0].delivery.was_sent());
+            assert!(actor.messaging.answers.is_empty());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_send_the_service_never_answers_is_unconfirmed_and_repeats_under_the_same_id() {
+        let session = confirming();
+        let (mut actor, commands) = actor_reporting(session.clone());
+        timed_send(&mut actor, None).await;
+        // No answer arrives. Paused time runs straight to the deadline.
+        finish_send(&mut actor).await;
+        let AttemptOutcome::Failed { kind, wire_id, .. } = reported(&commands) else {
+            panic!("an unanswered message is not sent")
+        };
+        assert_eq!(
+            (kind, wire_id.as_deref()),
+            (FailureKind::Unconfirmed, Some("WIRE-1"))
+        );
+        assert_eq!(
+            actor.state.outbound_messages[0].delivery,
+            MessageDelivery::Uncertain
+        );
+        assert!(
+            actor.messaging.answers.is_empty(),
+            "no waiter is left behind"
+        );
+
+        // The scheduler's retry hands the same id back, so it cannot arrive twice.
+        timed_send(&mut actor, Some("WIRE-1")).await;
+        actor.send_answered("WIRE-1", Ok(()));
+        finish_send(&mut actor).await;
+        assert_eq!(reported(&commands), AttemptOutcome::Sent);
+        assert_eq!(
+            session.sent_as.lock().unwrap().as_slice(),
+            ["WIRE-1", "WIRE-1"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_link_that_is_down_is_a_passing_failure_and_a_bad_recipient_a_lasting_one() {
+        let session = Arc::new(Session::default());
+        let (mut actor, commands, events) = actor_observed(session.clone());
+        actor.state.whatsapp = WhatsAppStatus::Connected {
+            device: LinkedDevice {
+                phone_display: "+15550000000".into(),
+                device_jid: "15550000000:1@s.whatsapp.net".into(),
+                companion_name: "fixture".into(),
+                linked_at: Timestamp(0),
+            },
+            online: false,
+        };
+        timed_send(&mut actor, None).await;
+        let AttemptOutcome::Failed { reason, kind, .. } = reported(&commands) else {
+            panic!("an offline link sends nothing")
+        };
+        assert_eq!(kind, FailureKind::Transient);
+        assert!(reason.contains("not connected"), "{reason}");
+        assert!(
+            events.try_recv().is_err(),
+            "a retry the scheduler handles is not worth a notice"
+        );
+
+        let (mut actor, commands, events) = actor_observed(session.clone());
+        actor
+            .send_scheduled(
+                "sched-1-at-0",
+                ChannelKind::WhatsApp,
+                "Ryan",
+                "hello".into(),
+                None,
+            )
+            .await;
+        let AttemptOutcome::Failed { kind, .. } = reported(&commands) else {
+            panic!("a first name is not a recipient")
+        };
+        assert_eq!(kind, FailureKind::Permanent);
+        assert!(matches!(
+            events.try_recv(),
+            Ok(sovra_core::Event::Connections(ConnectionEvent::Notice(_)))
+        ));
+        assert_eq!(session.sent.lock().unwrap().len(), 0);
+    }
+
     #[tokio::test]
     async fn scheduled_send_transmits_without_a_review_click() {
         let session = Arc::new(Session::default());
@@ -718,6 +1159,7 @@ mod tests {
                 ChannelKind::WhatsApp,
                 "+44 7347 529758",
                 "wake up from sovra".into(),
+                None,
             )
             .await;
         assert_eq!(
@@ -749,6 +1191,7 @@ mod tests {
                 ChannelKind::WhatsApp,
                 "Ryan",
                 "wake up from sovra".into(),
+                None,
             )
             .await;
         assert_eq!(actor.state.outbound_messages, []);

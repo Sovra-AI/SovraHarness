@@ -599,8 +599,9 @@ impl Actor {
                 channel,
                 recipient,
                 text,
+                wire_id,
             } => {
-                self.send_scheduled(&session_id, channel, &recipient, text)
+                self.send_scheduled(&session_id, channel, &recipient, text, wire_id)
                     .await;
             }
             ConnectionCommand::AttachHandle {
@@ -823,6 +824,11 @@ impl Actor {
             ChannelEvent::Message(message) => self.whatsapp_message(message).await,
             ChannelEvent::Contacts(contacts) => self.fold_contacts(contacts).await,
             ChannelEvent::Groups(groups) => self.fold_groups(groups).await,
+            ChannelEvent::SendConfirmed { message_id } => self.send_answered(&message_id, Ok(())),
+            ChannelEvent::SendRejected { message_id, code } => {
+                self.send_answered(&message_id, Err(code));
+            }
+            ChannelEvent::Delivered { message_ids } => self.messages_delivered(message_ids).await,
         }
     }
 
@@ -859,7 +865,11 @@ impl Actor {
             | ChannelEvent::PairingCodeFailed { .. }
             | ChannelEvent::Scanned { .. }
             | ChannelEvent::Contacts(_)
-            | ChannelEvent::Groups(_) => {}
+            | ChannelEvent::Groups(_)
+            // The Bot API answers each send in the same call, so it reports none of these.
+            | ChannelEvent::SendConfirmed { .. }
+            | ChannelEvent::SendRejected { .. }
+            | ChannelEvent::Delivered { .. } => {}
             ChannelEvent::Connected { device } => {
                 let bot_username = device.phone_display.trim_start_matches('@').to_owned();
                 let status = match &self.state.telegram {

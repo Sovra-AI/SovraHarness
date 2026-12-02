@@ -123,7 +123,23 @@ impl SurrealStore {
             config,
             last_fact_ms: Arc::new(AtomicI64::new(0)),
         };
-        store.apply_schema().await?;
+        // Two Sovra processes opening the same store at once (the app and a helper
+        // command such as a board bridge) race on the schema write; the loser's commit
+        // fails with a transaction conflict that passes on the next try. Without this
+        // the app started "without memory" and the Code helper lost its knowledge tool.
+        let mut attempt = 0;
+        loop {
+            match store.apply_schema().await {
+                Ok(()) => break,
+                Err(error) if attempt < SCHEMA_RETRIES && is_write_conflict(&error) => {
+                    // The other writer's commit is already through by the time the
+                    // conflict is reported, so the next try runs at once.
+                    attempt += 1;
+                    tracing::warn!(%error, attempt, "memory schema write conflicted; retrying");
+                }
+                Err(error) => return Err(error),
+            }
+        }
         Ok(store)
     }
 
@@ -1235,6 +1251,22 @@ fn backend(error: &surrealdb::Error) -> MemoryError {
     MemoryError::Backend(error.to_string())
 }
 
+/// How often the schema write is retried when another process commits at the same time.
+const SCHEMA_RETRIES: u32 = 3;
+
+/// A commit that lost to another writer; the same statements pass when run again.
+fn is_write_conflict(error: &MemoryError) -> bool {
+    match error {
+        MemoryError::Backend(text) | MemoryError::Unavailable(text) => {
+            let text = text.to_lowercase();
+            text.contains("transaction conflict") || text.contains("write conflict")
+        }
+        MemoryError::InvalidInput(_)
+        | MemoryError::NotFound(_)
+        | MemoryError::EmbeddingMismatch { .. } => false,
+    }
+}
+
 fn transaction_conflict(error: &surrealdb::Error) -> bool {
     matches!(
         error.query_details(),
@@ -1258,6 +1290,22 @@ fn ensure_ok(mut response: IndexedResults) -> Result<IndexedResults, MemoryError
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_lost_commit_is_retried_at_open() {
+        assert!(is_write_conflict(&MemoryError::Backend(
+            "statement 39: Cannot COMMIT: Transaction conflict: Transaction write conflict".into()
+        )));
+        assert!(is_write_conflict(&MemoryError::Unavailable(
+            "write conflict".into()
+        )));
+        assert!(!is_write_conflict(&MemoryError::Backend(
+            "unsupported memory schema 99".into()
+        )));
+        assert!(!is_write_conflict(&MemoryError::InvalidInput(
+            "conflict".into()
+        )));
+    }
 
     #[tokio::test]
     async fn version_eight_adds_identity_without_inventing_legacy_attribution() {

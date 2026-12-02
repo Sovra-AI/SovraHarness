@@ -147,6 +147,11 @@ has the first run, group steps, every setting, privacy details and limits.
   ([Sovra-AI/sovra-compute-pool](https://github.com/Sovra-AI/sovra-compute-pool)):
   join your Linux computers into one pool and run big jobs, such as AI training, on
   their processors and graphics cards.
+  **Supabase** ([Sovra-AI/sovra-supabase](https://github.com/Sovra-AI/sovra-supabase))
+  runs Supabase on your own computer in Docker, with nothing in the cloud: install,
+  press **Set it up here** (Sovra installs Docker and the Supabase tool and starts it,
+  asking first), press **Connect Supabase**, and ask for tables, sign-in with email or
+  Google, or "how many people signed up this week?".
 - **Download plugins:** open **Plugins** (in the menu on the left) and paste a GitHub repository
   address to add its `SKILL.md` skills and tools, or browse a GitHub Pages catalog. A plugin's
   tools run their own code in a sealed box that sees nothing on your computer and reaches only
@@ -169,8 +174,10 @@ has the first run, group steps, every setting, privacy details and limits.
   official first steps, type a network board's password once, then **Start developing**
   opens the Code workspace for that board.
   See [Starting from a board](docs/code-tab.md#starting-from-a-board).
-- **Schedule tasks:** run repeating prompts, confirm timed messages, or send a
-  scheduled search note to a WhatsApp group.
+- **Schedule tasks:** run repeating prompts, confirm timed messages (including
+  different messages that take turns each run, or a set number spaced apart), or
+  send a scheduled search note to a WhatsApp group. A timed message that cannot go
+  out is tried again on its own, and counts as sent only when WhatsApp confirms it.
 - **Share with a group:** share selected knowledge, artifacts, helpers, and
   schedules across computers, with a signed history of sharing activity. The
   computers can be on different networks or in different countries: an invite
@@ -205,6 +212,12 @@ computer or network are never fetched. Skills in `.opencode/skills`, `.claude/sk
 `.agents/skills` (in the project or your home folder) are offered to the helper by name
 and description and loaded when a task matches; write `@skill-name` to use one directly. Board setup remains available through **Plugins → Made by Sovra**. Roadmap:
 [Code workspace roadmap](docs/superpowers/plans/2026-11-27-code-tab-roadmap.md).
+Type `/goal <objective>` in Code to keep working across turns. A separate reviewer
+checks the evidence before the goal is marked met. Use `/goal pause`, `/goal resume`
+(also `/goal continue`) or `/goal clear`, or the buttons beside the composer.
+Continuing an active goal keeps its objective and progress intact. The Skills page offers
+**Keep working toward a coding goal** with an example. Goals pause after a restart,
+a failure, repeated stalls or 50 continuation rounds; your permission mode still applies.
 The chat-based builder described above remains available.
 
 When Sovra asks before an edit or a command, the card offers **Allow**, **Always allow

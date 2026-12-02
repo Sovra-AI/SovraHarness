@@ -7,7 +7,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
     prelude::FluentBuilder as _,
 };
 use sovra_core::code::question::{QuestionPrompt, QuestionReply};
@@ -18,6 +18,9 @@ use sovra_core::code::{
 
 use super::CodeView;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
+
+/// How many lines of a running command's output show under its row.
+const LIVE_OUTPUT_LINES: usize = 3;
 
 fn call_icon(call: &CodeCall) -> IconName {
     match call.state {
@@ -70,6 +73,11 @@ impl CodeView {
             return column.into_any_element();
         }
         for (index, entry) in entries.iter().enumerate() {
+            // Empty prompts retain turn boundaries for undo without exposing the
+            // automatic goal continuation instructions in the conversation.
+            if matches!(entry, CodeEntry::Prompt(text) if text.is_empty()) {
+                continue;
+            }
             column = column.child(match entry {
                 CodeEntry::Prompt(text) => h_flex()
                     .w_full()
@@ -174,18 +182,7 @@ impl CodeView {
                 column = column.child(todos(transcript, cx));
             }
             if transcript.running && transcript.asking().next().is_none() {
-                column = column.child(
-                    h_flex()
-                        .id("code-working")
-                        .test_support()
-                        .role(Role::Status)
-                        .aria_label("The helper is working")
-                        .gap(t.space.small)
-                        .sovra_text(TextRole::Caption, cx)
-                        .text_color(t.text_secondary)
-                        .child(Icon::new(IconName::LoaderCircle).small())
-                        .child("Working…"),
-                );
+                column = column.child(self.working(session_id, transcript, cx));
             } else if !transcript.running {
                 let changes = transcript.changes_this_turn();
                 if !changes.is_empty() {
@@ -208,6 +205,86 @@ impl CodeView {
             }
         }
         column.into_any_element()
+    }
+
+    /// The status while the helper works: what it is doing now, the latest thought or
+    /// output line, how long the turn has run and what it has done so far. Replaces a
+    /// bare spinner so the person always knows what is happening.
+    fn working(
+        &self,
+        session_id: &str,
+        transcript: &CodeTranscript,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let activity = transcript.activity();
+        // A long silence is said out loud: "Deciding what to do next… · waiting 42s".
+        let headline = match self.waiting_for(session_id) {
+            Some(waiting) => format!("{} · {waiting}", activity.headline),
+            None => activity.headline.clone(),
+        };
+        let mut head = h_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .items_center()
+            .child(Icon::new(IconName::LoaderCircle).small())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .sovra_text(TextRole::Body, cx)
+                    .child(headline.clone()),
+            );
+        if let Some(elapsed) = self.turn_elapsed(session_id) {
+            head = head.child(
+                div()
+                    .id("code-working-elapsed")
+                    .test_support()
+                    .flex_shrink_0()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child(elapsed),
+            );
+        }
+        let mut card = v_flex()
+            .id("code-working")
+            .test_support()
+            .role(Role::Status)
+            .aria_label(headline)
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .p(t.space.medium)
+            .rounded(t.radius.small)
+            .sovra_surface(Surface::Subtle, cx)
+            .child(head);
+        if let Some(detail) = &activity.detail {
+            card = card.child(
+                div()
+                    .id("code-working-detail")
+                    .test_support()
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child(detail.clone()),
+            );
+        }
+        card.child(
+            div()
+                .id("code-working-progress")
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(t.text_secondary)
+                .child(activity.progress()),
+        )
+        .into_any_element()
     }
 
     fn call_row(
@@ -274,6 +351,20 @@ impl CodeView {
                     .text_color(t.text_secondary)
                     .child(state_label(call.state)),
             );
+        } else if let Some(hint) = call.result_hint() {
+            // What a finished look or command came back with, without opening it.
+            header = header.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "code-call-hint-{}",
+                        call.call_id
+                    )))
+                    .test_support()
+                    .flex_shrink_0()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child(hint),
+            );
         }
         if has_detail && !asking {
             header = header
@@ -309,6 +400,37 @@ impl CodeView {
                 cx,
             )
             .child(header);
+        // A command still running shows its latest lines right here, so a long build
+        // or test run is never a silent spinner.
+        if call.state == CallState::Running && !open && !call.output.trim().is_empty() {
+            let tail: Vec<String> = call
+                .output
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .rev()
+                .take(LIVE_OUTPUT_LINES)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            row = row.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "code-call-live-{}",
+                        call.call_id
+                    )))
+                    .test_support()
+                    .w_full()
+                    .min_w_0()
+                    .pl(t.space.large)
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .whitespace_normal()
+                    .child(tail.join("\n")),
+            );
+        }
         if let Some(note) = &call.note {
             row = row.child(
                 div()

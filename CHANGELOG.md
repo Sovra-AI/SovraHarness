@@ -14,6 +14,41 @@ package version.
 
 ## [Unreleased]
 
+- **Timed messages are tried again instead of being dropped.** A WhatsApp or
+  Telegram text that came due while the link was down, including the first
+  seconds after the app starts, was marked failed and never sent. It now waits
+  and goes out with the same words when the link is back: waits grow from 5
+  seconds to 5 minutes for up to 2 hours, survive closing the app, and stop when
+  the task is paused or deleted. A message caught mid-send by a restart is not
+  sent twice.
+
+- **"Succeeded" means WhatsApp took the message.** A run used to succeed once the
+  words were written to the connection, which a dead connection accepts and
+  loses. Sovra now waits for WhatsApp's own answer for that message, fails the run
+  with the code when WhatsApp refuses it, and repeats an unanswered message under
+  the same id so it cannot arrive twice. The message card shows **Delivered to
+  their device** when the other person's phone reports it.
+
+- **A set number of messages is one task.** "Send Dad these 10 messages, one every
+  10 minutes" saves one task holding all ten. Each goes out once, in order, then
+  the task stops; a late message keeps its place. `every 10 minutes`, `every
+  minute` and `every half hour` are now real repeats. They used to be read as a
+  daily clock time.
+
+- **Schedules cannot run twice or be overwritten.** Only one running copy of Sovra
+  runs the schedules; a second window shows them and changes nothing. Saves are
+  flushed to disk, the previous save is kept as a backup, and an unreadable file
+  is set aside and never overwritten. Each fire, retry, confirmation and refusal
+  is written to the log.
+
+- **Hourly messages with varied wording.** The schedule helper can save a set of
+  messages that take turns, one per run, keeping the next text across restarts.
+  Each text is validated before saving; skipped overlaps and failed saves keep
+  the next text unchanged. “Hourly” and “every one hour” now mean every 60 minutes
+  instead of silently becoming daily tasks.
+  Timed messages now offer **Send now**, which dispatches the saved message through
+  the scheduler instead of asking a chat model to draft it again.
+
 - **Contacts are found the way you say them.** A contact saved as exactly the
   name you ask for wins over longer names, so "Dad" no longer stalls beside "Dad
   Barney New 2025", in chat and when scheduling. "My dad", "father" or "mum" find
@@ -42,6 +77,60 @@ package version.
   matches, Sovra says how many contacts it looked through. "Every 10 minutes for
   1 hour" is one WhatsApp job: it sends at the start and every 10 minutes through
   50 minutes, then stops. It does not send again at 60 minutes or on the next day.
+
+- **The guided tour steps aside once taken.** After someone finishes or skips the
+  tour, the sidebar's **Take a guided tour** button, the setup bar's **Quick tour**
+  button and the Models page's **Take a tour** button disappear.
+  **Settings → Take a tour** still starts it again, and the tour's last step now
+  points there.
+
+- **Every Raspberry Pi and Pico gets its own pins.** The Raspberry Pi and Pico panels on
+  Plugins ask **Which model is it?** (optional, starting at **Not sure**) with all 39
+  models from the catalogue. The chosen model goes with **Start developing**, so the
+  helper sees that board's name and pin reference: the 26-pin header on an original
+  Model A or B, a Compute Module's carrier-board warning, the Pico W's light. Not sure
+  keeps the family's 40-pin or Pico reference as before.
+
+- **Supabase plugin, all on your own computer.** **Plugins → Made by Sovra** lists
+  **Supabase** ([Sovra-AI/sovra-supabase](https://github.com/Sovra-AI/sovra-supabase)):
+  one click installs it and turns it on. **Set it up here** installs Docker and the
+  Supabase tool and starts Supabase in Docker on this computer (every step asks
+  first); **Connect Supabase** then opens Connections with the local tool server
+  `http://127.0.0.1:54321/mcp` filled in, and one press of **Add server** connects
+  with nothing to sign in to. Its skills set up tables with privacy rules, add
+  sign-in (email, magic link, Google, Apple, GitHub) with profiles, answer questions
+  about data, store files, run code in the background, check on it, move it to a
+  server the person owns, and remove it, keeping every change as a file in the
+  project; Supabase's own MIT-licensed skills are included. An official plugin may
+  now name its service (`OfficialPlugin::connection`, HTTPS or a local HTTP
+  address); the card offers **Connect** first and says **Connected** from the
+  Connections state.
+- **Test fix:** the local model server tests wait up to 20 seconds for a child to start,
+  exit or release its port (still under the real 30-second startup deadline), so a
+  loaded machine checking fresh test programs no longer fails them.
+
+- **Every Made by Sovra card is short once it is on.** The Computer pool card, like the
+  board cards, now hides its long description after it is installed, leaving its summary
+  and what you can do next.
+
+- **A wrong board sign-in points at the username too.** New Raspberry Pi OS has no
+  default `pi` user, so a refused sign-in now says to check the username before the @ in
+  the address as well as the password.
+
+- **Code goals keep working across turns.** `/goal <objective>` starts a saved goal
+  for the current project session. A separate reviewer checks actual tool evidence,
+  then continues, marks the goal met, or pauses with a reason. `/goal`, `pause`,
+  `resume` and `clear` have native controls and a Skills page example. Automatic
+  continuation prompts stay out of the visible conversation. Goals survive
+  summarisation and pause after restart, errors, repeated stalls or 50 continuation
+  rounds. Pending reviews are cancelled when the user changes the goal; owned
+  background commands wake a waiting review, with a 30-minute inactivity limit.
+  The headless runner waits for the goal outcome and prints goal state events.
+
+- **Continue the same coding goal.** `/goal continue` now means `/goal resume`,
+  instead of replacing the objective with “continue”. An active goal keeps its
+  progress and running work; a paused goal resumes its saved objective. Missing
+  or completed goals show guidance without starting a replacement goal.
 
 - **No commit IDs on plugin cards.** Under **Your plugins**, a plugin from Sovra now says
   **Made by Sovra** and one from GitHub **From GitHub**, instead of a version like
@@ -226,6 +315,42 @@ package version.
   also take **Not now, do this instead** with a sentence the helper continues from
   rather than retrying. Plan mode still refuses edits whatever the rules say.
 
+- **Memory opens even when two Sovra processes start together.** The memory store's
+  schema write is retried when another process commits at the same moment, instead of
+  the app starting "without memory" (which also took the knowledge tool away from the
+  Code helper).
+- **Code: a silent turn says so.** When the model returns without a word or a step (seen
+  with a long session on Gemini), the conversation now says "The helper finished without
+  answering or doing anything. Send the request again, or pick another model under
+  More." instead of leaving your message unanswered.
+- **Code: a helper that stops mid-plan says so.** When a turn ends with plan items still
+  open and no explanation, the conversation says how many are left and that sending
+  "continue" (or a /goal) carries on, instead of a plan that just sits there.
+- **Code: no more silent spinner.** While the helper works you now also see how long the
+  current wait has lasted ("Deciding what to do next… · waiting 42s"), the plan's
+  progress ("Plan 1 of 5 done"), the last lines of a running command right under its
+  row, and a hint on every finished row ("212 lines", "exit 0", "Exited with code 1.").
+- **Code: between steps, the status names the step just finished** ("Deciding what to
+  do next… · Just finished: Write src/server/app.ts"), so a silent model never looks stuck.
+- **Code: the tree keeps up and the bar names the coding model.** A file the helper
+  writes shows in Files at once (the folder holding it and the project folder list
+  again), instead of the tree saying "This folder is empty" until the turn ends. The
+  status bar at the bottom names the project's own model while the Code tab is open,
+  so you always know which model is coding.
+- **Code: you can see what the helper is doing.** The bare "Working…" spinner is now a
+  status that says the current step in plain words ("Thinking…", "Now: Run the tests:
+  cargo test", "Writing the reply…"), shows the latest line of thought or of the
+  running command's output, how long the turn has taken, and what it has done so far
+  ("3 steps done · 2 files changed · 1 command run").
+- **Code: a background server stays up.** A command the helper starts in the background
+  (`npx expo start`, a dev server) was stopped at the helper's two-minute waiting
+  timeout, so **Run** reported a server that was no longer there. It now keeps running
+  for up to an hour, or until the project is archived, as the changelog already said.
+- **Code: steadier following.** A folder listing is no longer cancelled by a file read
+  or by another folder's listing that comes right after it (the tree could say "This
+  folder is empty" or stay on "Loading…" while the helper wrote files, and the Run
+  button stayed hidden), and following the helper's edits reuses one tab instead of
+  opening one per file; a file you open yourself keeps its tab.
 - **Code: `/` opens your commands and skills.** Typing `/` in the Code box lists the
   project's command files and every skill on the Skills page; pick one and it fills the
   box. A command runs with what follows it; a skill is handed to the helper as a mention.

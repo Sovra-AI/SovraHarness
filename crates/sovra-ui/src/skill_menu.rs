@@ -149,6 +149,7 @@ impl Shell {
                 | SkillAction::FileExplorer
                 | SkillAction::IndexFolder
                 | SkillAction::Code
+                | SkillAction::CodeGoal
         ) {
             self.fill_composer_draft(arguments, window, cx);
         }
@@ -164,6 +165,7 @@ impl Shell {
             }
             SkillAction::NewChat => self.start_new_chat(window, cx),
             SkillAction::Code => self.select_tab(NavTab::Code, cx),
+            SkillAction::CodeGoal => self.continue_in_code(format!("/goal {arguments}"), cx),
             SkillAction::Training => self.select_tab(NavTab::Training, cx),
             SkillAction::Models => self.select_tab(NavTab::Models, cx),
             SkillAction::ExploreKnowledge => {
@@ -343,6 +345,37 @@ mod tests {
                 .focus(window, cx);
         });
         window.render_frame(cx);
+    }
+
+    #[gpui_kit::test]
+    fn goal_skill_opens_code_without_starting_work(cx: &mut TestAppContext) {
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.run_skill_action(
+                    SkillAction::CodeGoal,
+                    "Check the garden website",
+                    window,
+                    cx,
+                );
+            });
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Code);
+            assert!(window.try_find("code-start-project").is_some());
+        })
+        .unwrap();
+        assert!(
+            !std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                command,
+                Command::RunPrompt { .. }
+                    | Command::Code(
+                        sovra_core::code::CodeCommand::Goal { .. }
+                            | sovra_core::code::CodeCommand::Send { .. }
+                    )
+            ))
+        );
     }
 
     #[gpui_kit::test]

@@ -1167,9 +1167,16 @@ impl Shell {
     /// Opens Code with a fresh project for a board (a `code::DEVICE_MODELS` id) at
     /// `address` (`user@address` for a board reached over SSH), the click behind
     /// **Start developing**.
-    pub fn code_for_board(&mut self, model: &str, address: Option<String>, cx: &mut Context<Self>) {
-        self.code_view
-            .update(cx, |view, cx| view.start_board_project(model, address, cx));
+    pub fn code_for_board(
+        &mut self,
+        model: &str,
+        address: Option<String>,
+        exact: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.code_view.update(cx, |view, cx| {
+            view.start_board_project(model, address, exact, cx);
+        });
         self.select_tab(NavTab::Code, cx);
     }
 
@@ -2232,18 +2239,39 @@ impl Render for Shell {
                         RuntimeStatus::Ready { .. } => "Ready",
                         RuntimeStatus::Stopped => "Disconnected",
                     })
-                    .child(
-                        self.state
-                            .routing
-                            .global_model
-                            .as_ref()
-                            .map_or("Sovra".to_owned(), |model| model.model_id.clone()),
-                    ),
+                    .child({
+                        let model = self.status_model();
+                        div()
+                            .id("status-model")
+                            .test_support()
+                            .role(Role::Status)
+                            .aria_label(model.clone())
+                            .child(model)
+                    }),
             )
     }
 }
 
 impl Shell {
+    /// The model the status bar names: the Code project's own model while the Code tab
+    /// is open and the project has one, otherwise the chat model.
+    fn status_model(&self) -> String {
+        let code = &self.state.code;
+        let project_model = (self.state.active_tab == NavTab::Code)
+            .then_some(code.active.as_ref())
+            .flatten()
+            .and_then(|id| code.sessions.iter().find(|session| &session.id == id))
+            .and_then(|session| session.model.as_ref())
+            .map(|model| model.model_id.clone());
+        project_model.unwrap_or_else(|| {
+            self.state
+                .routing
+                .global_model
+                .as_ref()
+                .map_or("Sovra".to_owned(), |model| model.model_id.clone())
+        })
+    }
+
     /// Whether the app must draw the title bar itself. macOS and Windows hand the
     /// titlebar to the app; on Linux the window manager frames the window unless it
     /// granted client-side decorations, and a second, empty bar under the system one

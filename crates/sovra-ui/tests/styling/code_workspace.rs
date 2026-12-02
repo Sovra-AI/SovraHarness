@@ -10,7 +10,7 @@ use sovra_core::{
         CallKind, CallState, CodeAnswer, CodeCall, CodeCommand, CodeEvent, CodeSessionSummary,
         FileChange, PermissionMode,
     },
-    models::InterfaceScale,
+    models::{InterfaceScale, ModelKey},
 };
 use sovra_runtime::Client;
 use sovra_ui::{Shell, design};
@@ -750,6 +750,7 @@ fn deploy_and_the_board_show_only_for_a_board_project_at_every_size(cx: &mut Tes
             // A project from a board plugin: where it runs, and one Deploy button.
             let mut board = session("board");
             board.device = Some(sovra_core::code::DeviceTarget {
+                board: None,
                 model: "raspberry-pi".into(),
                 address: "pi@raspberrypi.local".into(),
             });
@@ -1023,6 +1024,7 @@ fn drawings_show_as_pictures_and_board_projects_have_pins_at_every_size(cx: &mut
         );
         let mut pi = session("pi");
         pi.device = Some(sovra_core::code::DeviceTarget {
+            board: None,
             model: "raspberry-pi".into(),
             address: "pi@raspberrypi.local".into(),
         });
@@ -1191,22 +1193,53 @@ fn the_helpers_changes_are_listed_in_files_and_shown_in_the_tab(cx: &mut TestApp
         // is listed, and the file opens as its diff.
         let wide = width >= 1600.;
         let mut sent = take_files(&commands);
+        // The folder holding the file and the project folder list again at once, so
+        // the new file shows in the tree before the turn ends.
+        assert!(sent.contains(&CodeCommand::ListFolder {
+            session_id: "c".into(),
+            path: "src".into(),
+        }));
+        assert!(sent.contains(&CodeCommand::ListFolder {
+            session_id: "c".into(),
+            path: String::new(),
+        }));
         if wide {
-            assert!(sent.contains(&CodeCommand::ListFolder {
-                session_id: "c".into(),
-                path: "src".into(),
-            }));
             assert!(sent.contains(&CodeCommand::OpenFile {
                 session_id: "c".into(),
                 path: "src/lib.rs".into(),
             }));
-        } else {
-            assert_eq!(
-                sent,
-                [CodeCommand::ListFolder {
+            // The next edit replaces the followed tab instead of adding one.
+            deliver(
+                &events,
+                CodeEvent::Call {
                     session_id: "c".into(),
-                    path: "src".into(),
-                }]
+                    call: CodeCall {
+                        call_id: "e-2".into(),
+                        kind: CallKind::Change,
+                        summary: "Edit src/main.rs".into(),
+                        state: CallState::Done,
+                        note: None,
+                        output: String::new(),
+                        change: Some(FileChange::between("src/main.rs", None, "fn main() {}\n")),
+                    },
+                },
+                cx,
+            );
+            let followed = take_files(&commands);
+            assert!(followed.contains(&CodeCommand::CloseFile {
+                session_id: "c".into(),
+                path: "src/lib.rs".into(),
+            }));
+            assert!(followed.contains(&CodeCommand::OpenFile {
+                session_id: "c".into(),
+                path: "src/main.rs".into(),
+            }));
+        } else {
+            // Narrow: the folders list again, but no file opens on its own.
+            assert!(
+                !sent
+                    .iter()
+                    .any(|command| matches!(command, CodeCommand::OpenFile { .. }))
             );
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
@@ -1520,4 +1553,412 @@ fn a_slash_in_the_box_offers_commands_and_skills(cx: &mut TestAppContext) {
         });
         assert_eq!(prompt.as_deref(), Some("@coding a todo app"));
     }
+}
+
+#[gpui_kit::test]
+fn files_dock_beside_the_conversation_at_laptop_width(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(0, window, cx);
+            shell.select_tab(NavTab::Code, cx);
+            shell
+        });
+        Root::new(shell, window, cx)
+    });
+    assert_eq!(take(&commands), CodeCommand::Load);
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: Vec::new(),
+            sandboxed: false,
+        },
+        cx,
+    );
+    deliver(&events, CodeEvent::Opened(session("l")), cx);
+    let _ = take_files(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        // A 1280-wide window: the tree docks at the left, the editor sits in the
+        // middle and the conversation keeps the right, as on a laptop in Cursor.
+        assert!(window.find("code-files").visible());
+        assert!(window.find("code-editor-empty").visible());
+        assert!(window.find("code-workspace-scroll").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn the_status_says_what_the_helper_is_doing_while_it_works(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        let s = session("w");
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: vec![s.clone()],
+                sandboxed: false,
+            },
+            cx,
+        );
+        assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+        deliver(&events, CodeEvent::Opened(s.clone()), cx);
+        let _ = take_files(&commands);
+        deliver(
+            &events,
+            CodeEvent::TurnStarted {
+                session_id: "w".into(),
+                prompt: "Fix the build".into(),
+            },
+            cx,
+        );
+        // Before anything streams, the status says it is planning.
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-workspace-scroll", "code-working", cx);
+            assert_eq!(
+                window.find("code-working").label(),
+                Some("Reading your request and planning…")
+            );
+            assert!(window.find("code-working-elapsed").visible());
+            assert!(window.try_find("code-working-detail").is_none());
+        })
+        .unwrap();
+        // A thought shows its latest line, even with thinking folded away.
+        deliver(
+            &events,
+            CodeEvent::Delta {
+                session_id: "w".into(),
+                thinking: true,
+                text: "The error is in main.rs.\nI'll read it first.".into(),
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-workspace-scroll", "code-working", cx);
+            assert_eq!(window.find("code-working").label(), Some("Thinking…"));
+            assert!(window.find("code-working-detail").visible());
+        })
+        .unwrap();
+        // A running command is named, with its latest output line, and its last
+        // lines show under its own row.
+        deliver(
+            &events,
+            CodeEvent::Call {
+                session_id: "w".into(),
+                call: CodeCall {
+                    call_id: "c-1".into(),
+                    kind: CallKind::Command,
+                    summary: "Run the tests: cargo test".into(),
+                    state: CallState::Running,
+                    note: None,
+                    output: "Compiling app\nrunning 4 tests\n".into(),
+                    change: None,
+                },
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-workspace-scroll", "code-working", cx);
+            assert_eq!(
+                window.find("code-working").label(),
+                Some("Now: Run the tests: cargo test")
+            );
+            assert!(window.find("code-working-progress").visible());
+            reveal(window, "code-workspace-scroll", "code-call-live-c-1", cx);
+            assert!(window.find("code-call-live-c-1").visible());
+        })
+        .unwrap();
+        // When it finishes, the row says how it ended instead of staying mute.
+        deliver(
+            &events,
+            CodeEvent::Call {
+                session_id: "w".into(),
+                call: CodeCall {
+                    call_id: "c-1".into(),
+                    kind: CallKind::Command,
+                    summary: "Run the tests: cargo test".into(),
+                    state: CallState::Done,
+                    note: None,
+                    output: "Compiling app\nrunning 4 tests\ntest result: ok\n".into(),
+                    change: None,
+                },
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-call-live-c-1").is_none());
+            reveal(window, "code-workspace-scroll", "code-call-hint-c-1", cx);
+            assert_eq!(window.find("code-call-hint-c-1").label(), None);
+        })
+        .unwrap();
+        // The turn ending removes the status.
+        deliver(
+            &events,
+            CodeEvent::TurnEnded {
+                session_id: "w".into(),
+                error: None,
+                undoable: false,
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-working").is_none());
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn code_goal_controls_and_durable_draft_work_at_every_size(cx: &mut TestAppContext) {
+    use sovra_core::code::goal::{GoalState, GoalStatus};
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let (client, commands, events) = Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+                Theme::change(mode, None, cx);
+            });
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let shell = cx.new(|cx| {
+                    let mut shell = Shell::new(0, window, cx);
+                    shell.select_tab(NavTab::Code, cx);
+                    shell
+                });
+                Root::new(shell, window, cx)
+            });
+            assert_eq!(take(&commands), CodeCommand::Load);
+            let take_goal = || {
+                let seen: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+                seen.iter()
+                    .find_map(|command| match command {
+                        Command::Code(command @ CodeCommand::Goal { .. }) => Some(command.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| {
+                        panic!("No goal command at {width}x{height}, {scale}% {mode:?}: {seen:?}")
+                    })
+            };
+            deliver(
+                &events,
+                CodeEvent::Loaded {
+                    sessions: vec![],
+                    sandboxed: false,
+                },
+                cx,
+            );
+            let mut saved = session("goal-session");
+            saved.draft = "/goal Read the parser and check its tests".into();
+            deliver(&events, CodeEvent::Opened(saved.clone()), cx);
+            deliver(
+                &events,
+                CodeEvent::TurnStarted {
+                    session_id: saved.id.clone(),
+                    prompt: "Earlier work".into(),
+                },
+                cx,
+            );
+            let send_goal = |window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+                window.render_frame(cx);
+                // At 200% in a short window the multiline input can be taller
+                // than its scroll pane; bring its click target into view.
+                for _ in 0..4 {
+                    let pane = window.find("code-composer").bounds();
+                    let input = window.find("code-draft").bounds();
+                    if (input.center().y - pane.center().y).abs() < px(1.) {
+                        break;
+                    }
+                    window.scroll(
+                        "code-composer",
+                        ScrollDelta::Pixels(point(px(0.), pane.center().y - input.center().y)),
+                        cx,
+                    );
+                    window.render_frame(cx);
+                }
+                let pane = window.find("code-composer").bounds();
+                let input = window.find("code-draft").bounds();
+                assert!(
+                    input.center().y > pane.top() && input.center().y < pane.bottom(),
+                    "input centre must sit inside the visible composer"
+                );
+                window.click("code-draft", cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.within("code-draft").find("input-state").focused(),
+                    Some(true),
+                    "composer focus at {width}x{height}, {scale}% {mode:?}: input={input:?}, pane={pane:?}"
+                );
+            };
+            cx.update_window(window.into(), |_, window, cx| send_goal(window, cx))
+                .unwrap();
+            cx.update_window(window.into(), |_, window, cx| window.press("enter", cx))
+                .unwrap();
+            let goal_command = CodeCommand::Goal {
+                session_id: saved.id.clone(),
+                input: "Read the parser and check its tests".into(),
+            };
+            assert_eq!(
+                take_goal(),
+                goal_command.clone(),
+                "goal submit or retry at {width}x{height}, {scale}% {mode:?}"
+            );
+            deliver(
+                &events,
+                CodeEvent::Error("Could not save the goal".into()),
+                cx,
+            );
+            // Retry uses the intact objective, even while another turn runs.
+            cx.update_window(window.into(), |_, window, cx| send_goal(window, cx))
+                .unwrap();
+            cx.update_window(window.into(), |_, window, cx| window.press("enter", cx))
+                .unwrap();
+            assert_eq!(
+                take_goal(),
+                goal_command.clone(),
+                "goal submit or retry at {width}x{height}, {scale}% {mode:?}"
+            );
+            cx.update_window(window.into(), |_, window, cx| {
+                window.press(
+                    if cfg!(target_os = "macos") {
+                        "cmd-down"
+                    } else {
+                        "ctrl-end"
+                    },
+                    cx,
+                );
+                window.input(" and lint", cx);
+            })
+            .unwrap();
+            deliver(
+                &events,
+                CodeEvent::GoalAccepted {
+                    session_id: saved.id.clone(),
+                    input: "Read the parser and check its tests".into(),
+                },
+                cx,
+            );
+            while commands.try_recv().is_ok() {}
+            cx.update_window(window.into(), |_, window, cx| send_goal(window, cx))
+                .unwrap();
+            cx.update_window(window.into(), |_, window, cx| window.press("enter", cx))
+                .unwrap();
+            let submitted: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+            assert!(submitted.iter().any(|c| matches!(c, Command::Code(CodeCommand::Goal { input, .. }) if input.contains("and lint"))), "a late acknowledgement must preserve newer typing: {submitted:?}");
+            let mut goal = GoalState::new(1, "Verify the parser ".repeat(80)).unwrap();
+            for (status, control, command) in [
+                (GoalStatus::Active, "code-goal-pause", "pause"),
+                (GoalStatus::Paused, "code-goal-resume", "resume"),
+                (GoalStatus::Complete, "code-goal-clear", "clear"),
+            ] {
+                goal.status = status;
+                deliver(
+                    &events,
+                    CodeEvent::GoalChanged {
+                        session_id: saved.id.clone(),
+                        goal: Some(goal.clone()),
+                    },
+                    cx,
+                );
+                while commands.try_recv().is_ok() {}
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.render_frame(cx);
+                    reveal(window, "code-composer", control, cx);
+                    window.click(control, cx);
+                })
+                .unwrap();
+                assert_eq!(
+                    take_goal(),
+                    CodeCommand::Goal {
+                        session_id: saved.id.clone(),
+                        input: command.into()
+                    },
+                    "{control} at {width}x{height}, {scale}% {mode:?}"
+                );
+            }
+            deliver(
+                &events,
+                CodeEvent::GoalChanged {
+                    session_id: saved.id.clone(),
+                    goal: None,
+                },
+                cx,
+            );
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.try_find("code-goal-status").is_none());
+            })
+            .unwrap();
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn the_status_bar_names_the_model_that_is_coding(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell_entity = None;
+    let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(0, window, cx);
+            shell.select_tab(NavTab::Code, cx);
+            shell
+        });
+        shell_entity = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    let shell = shell_entity.unwrap();
+    assert_eq!(take(&commands), CodeCommand::Load);
+    let mut s = session("m");
+    s.model = Some(ModelKey {
+        connection_id: "openrouter".into(),
+        model_id: "google/gemini-4-argon".into(),
+    });
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: vec![s.clone()],
+            sandboxed: false,
+        },
+        cx,
+    );
+    assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+    deliver(&events, CodeEvent::Opened(s), cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("status-model").label(),
+            Some("google/gemini-4-argon")
+        );
+    })
+    .unwrap();
+    // Away from the Code tab the bar names the chat model again.
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Chat, cx));
+        window.render_frame(cx);
+        assert_ne!(
+            window.find("status-model").label(),
+            Some("google/gemini-4-argon")
+        );
+    })
+    .unwrap();
 }

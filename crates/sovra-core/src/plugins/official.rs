@@ -4,6 +4,8 @@
 //! Only these repositories can be installed through `PluginCommand::InstallOfficial`,
 //! so the one-click path can never be pointed at an arbitrary address. They are still
 //! instruction-only GitHub plugins: nothing in them runs unless the person approves it.
+//! One may name the online service its skills work through, so its card can offer
+//! **Connect** right after **Install** instead of leaving that under *What's included*.
 
 use super::{CODE_API_VERSION, GitHubRepository, PluginEntry, skill_command_prefix};
 use crate::skills::SkillError;
@@ -31,6 +33,20 @@ pub struct OfficialPlugin {
     /// official first steps, this computer's SSH key, then **Start developing** opens
     /// the Code workspace with a project for it.
     pub boards: &'static [&'static str],
+    /// The service its skills work through, when there is one: a program the plugin
+    /// starts on this computer (a local address) or an online service with a browser
+    /// sign-in. Naming it here lets the card offer **Connect** once the plugin is on,
+    /// and say when it is done.
+    pub connection: Option<OfficialConnection>,
+}
+
+/// A service an official plugin connects to through the Connections page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OfficialConnection {
+    /// The connection's name on the Connections page.
+    pub name: &'static str,
+    /// Its address: HTTPS, or plain HTTP only on this computer (`127.0.0.1`, `localhost`).
+    pub address: &'static str,
 }
 
 /// One thing to do with an official plugin, started in chat with one click.
@@ -82,6 +98,7 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
             },
         ],
         boards: &["raspberry-pi", "raspberry-pi-pico"],
+        connection: None,
     },
     OfficialPlugin {
         repository: "Sovra-AI/sovra-beaglebone",
@@ -108,6 +125,7 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
             },
         ],
         boards: &["beaglebone-black", "beagleboard"],
+        connection: None,
     },
     OfficialPlugin {
         repository: "Sovra-AI/sovra-microcontrollers",
@@ -134,6 +152,7 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
             },
         ],
         boards: &["esp32", "arduino"],
+        connection: None,
     },
     OfficialPlugin {
         repository: "Sovra-AI/sovra-compute-pool",
@@ -170,6 +189,48 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
             },
         ],
         boards: &[],
+        connection: None,
+    },
+    OfficialPlugin {
+        repository: "Sovra-AI/sovra-supabase",
+        title: "Supabase",
+        summary: "Run Supabase on your own computer, in Docker, with nothing in the cloud: a database, sign-in for your app's users, file storage and code that runs in the background.",
+        does: &[
+            "Installs Docker and Supabase on this computer and starts them, all stored on this computer",
+            "Sets up the tables your app keeps its information in, with privacy rules",
+            "Adds sign-in with email, Google, Apple or GitHub, and a profile for each person",
+            "Stores photos and files, runs code in the background, answers questions about your data",
+            "Checks it is healthy, keeps backups, and moves it to a server you own when the app goes live",
+        ],
+        needs: "Room for about 3 GB on this computer. Sovra asks before it installs or runs anything, and before anything that deletes data. No Supabase account is needed.",
+        good_to_know: "This is for the service behind an app you are building. Sovra's own memory and knowledge stay as they are and do not use Supabase.",
+        actions: &[
+            OfficialAction {
+                label: "Set it up here",
+                skill: "set-up-supabase-locally",
+                prompt: "Set up Supabase on this computer so my app has a database and sign-in that I control.",
+            },
+            OfficialAction {
+                label: "Set up my tables",
+                skill: "set-up-my-database",
+                prompt: "Set up the tables my app needs in Supabase. I'll describe the app.",
+            },
+            OfficialAction {
+                label: "Add sign-in to my app",
+                skill: "add-sign-in-to-my-app",
+                prompt: "Add sign-in to my app with Supabase, with email and a Google button.",
+            },
+            OfficialAction {
+                label: "Check on it",
+                skill: "check-on-my-supabase",
+                prompt: "How is my Supabase doing? Is anything wrong, slow or unsafe?",
+            },
+        ],
+        boards: &[],
+        connection: Some(OfficialConnection {
+            name: "Supabase",
+            address: "http://127.0.0.1:54321/mcp",
+        }),
     },
 ];
 
@@ -300,6 +361,14 @@ mod tests {
                 assert!(skills.insert(action.skill), "{name}: one button per skill");
                 assert!(!action.label.is_empty() && action.label.len() <= 24);
                 assert!(!action.prompt.is_empty() && action.prompt.len() <= 200);
+            }
+            if let Some(connection) = plugin.connection {
+                assert!(
+                    !connection.name.is_empty() && connection.name.len() <= 40,
+                    "{name} connection name"
+                );
+                crate::mcp::check_service_address(connection.address)
+                    .unwrap_or_else(|error| panic!("{name} connection address: {error:?}"));
             }
             for jargon in ["agent", "persona", "repository", "CLI", "API", "cluster"] {
                 let copy = [

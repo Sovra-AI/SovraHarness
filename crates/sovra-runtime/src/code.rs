@@ -5,6 +5,7 @@ mod approvals;
 mod board_key;
 mod formatter;
 mod git;
+mod goal;
 mod headless;
 mod instructions;
 mod project_config;
@@ -83,6 +84,14 @@ enum Browse {
     Folder(String),
     File(String),
     Find(String),
+}
+
+/// Which in-flight request a new one replaces.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum BrowseSlot {
+    Folder(String),
+    Find,
+    File(String),
 }
 
 /// Lists, reads or searches on a blocking thread; the error text is what the pane shows.
@@ -180,6 +189,7 @@ impl CodeRuntime {
         let (commands, incoming) = async_channel::unbounded();
         let (finished, done) = async_channel::unbounded();
         let (titled, named) = async_channel::unbounded();
+        let (reviewed, reviews) = async_channel::bounded(16);
         let spawner = handle.clone();
         let task = handle.spawn(async move {
             let mut actor = Actor {
@@ -199,7 +209,10 @@ impl CodeRuntime {
                 named: std::collections::HashSet::new(),
                 generation: 0,
                 serial: Arc::new(AtomicU64::new(1)),
+                goals: goal::Work::new(reviewed),
             };
+            let mut goal_tick = tokio::time::interval(std::time::Duration::from_secs(1));
+            goal_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 let command = tokio::select! {
                     command = incoming.recv() => match command {
@@ -212,6 +225,18 @@ impl CodeRuntime {
                     }
                     Ok(named) = named.recv() => {
                         actor.titled(named).await;
+                        continue;
+                    }
+                    Ok(reviewed) = reviews.recv() => {
+                        if let Err(message) = actor.goal_reviewed(reviewed).await {
+                            actor.emit(CodeEvent::Error(message)).await;
+                        }
+                        continue;
+                    }
+                    _ = goal_tick.tick(), if actor.goals.waiting() => {
+                        if let Err(message) = actor.goal_tick().await {
+                            actor.emit(CodeEvent::Error(message)).await;
+                        }
                         continue;
                     }
                 };
@@ -281,8 +306,11 @@ struct Actor {
     slash: HashMap<String, Vec<sovra_core::code::SlashCommand>>,
     /// At most one git action per session, so two never fight over the index lock.
     git: HashMap<String, GitTask>,
-    /// The Files pane's request per session; a newer one replaces an older still running.
-    browse: HashMap<String, tokio::task::JoinHandle<()>>,
+    /// The Files pane's requests per session, keyed by what they ask for: a newer
+    /// request for the same folder, file or search replaces an older still running,
+    /// while listings of different folders and reads run side by side, so refreshing
+    /// the whole tree after a turn never cancels its own root listing.
+    browse: HashMap<(String, BrowseSlot), tokio::task::JoinHandle<()>>,
     finished: Sender<Finished>,
     titled: Sender<Titled>,
     /// Sessions already named from a request this run, so a failed attempt isn't
@@ -290,6 +318,13 @@ struct Actor {
     named: std::collections::HashSet<String>,
     generation: u64,
     serial: Arc<AtomicU64>,
+    goals: goal::Work,
+}
+
+impl Drop for Actor {
+    fn drop(&mut self) {
+        self.stop_all();
+    }
 }
 
 impl Actor {
@@ -314,6 +349,17 @@ impl Actor {
         // Never restore an elevation before the session's real sandbox is active.
         for session in &mut book.sessions {
             session.mode = session.mode.effective(false);
+        }
+        let mut recovered = false;
+        for goal in book.goals.values_mut() {
+            if goal.status == sovra_core::code::goal::GoalStatus::Active {
+                *goal =
+                    goal.pause("Sovra restarted while the goal was active. Resume to continue.");
+                recovered = true;
+            }
+        }
+        if recovered {
+            store.save(&book).await?;
         }
         self.book = book;
         self.store = Some(store);
@@ -355,6 +401,9 @@ impl Actor {
         name: &str,
         arguments: &str,
     ) -> Result<(), String> {
+        if name == "goal" {
+            return self.goal_command(session_id, arguments.to_owned()).await;
+        }
         let session = self.book.sessions[self.index(&session_id)?].clone();
         let command = self
             .slash
@@ -434,6 +483,9 @@ impl Actor {
                     sandboxed: false,
                 })
                 .await;
+                for session in self.book.goals.keys() {
+                    self.emit_goal(session).await;
+                }
             }
             CodeCommand::Open { folder } => {
                 let folder = self.expand_home(folder);
@@ -443,8 +495,12 @@ impl Actor {
                     .map_err(|error| format!("Couldn't create the folder {folder}: {error}"))?;
                 self.open(folder, None).await?;
             }
-            CodeCommand::NewBoardProject { model, address } => {
-                self.new_board_project(&model, address).await?;
+            CodeCommand::NewBoardProject {
+                model,
+                address,
+                exact,
+            } => {
+                self.new_board_project(&model, address, exact).await?;
             }
             CodeCommand::Resume { session_id } => self.resume(&session_id).await?,
             CodeCommand::Rename { session_id, title } => {
@@ -515,9 +571,18 @@ impl Actor {
                 self.save(next).await?;
                 self.emit(CodeEvent::DraftSaved { session_id, draft }).await;
             }
-            CodeCommand::Send { session_id, prompt } => self.send(session_id, prompt).await?,
+            CodeCommand::Send { session_id, prompt } => {
+                if let Some(input) = sovra_core::code::goal::slash_input(&prompt) {
+                    self.goal_command(session_id, input.to_owned()).await?;
+                } else {
+                    self.send(session_id, prompt).await?;
+                }
+            }
+            CodeCommand::Goal { session_id, input } => self.goal_command(session_id, input).await?,
             CodeCommand::Stop { session_id } => {
+                let paused = self.pause_goal(&session_id, "Stopped by the user").await;
                 self.stop_turn(&session_id, Some("Stopped.")).await;
+                paused?;
             }
             CodeCommand::Answer {
                 session_id,
@@ -544,7 +609,11 @@ impl Actor {
                     self.save_approval(&session_id, target).await?;
                 }
             }
-            CodeCommand::Undo { session_id } => self.undo(&session_id).await?,
+            CodeCommand::Undo { session_id } => {
+                self.pause_goal(&session_id, "Paused because you requested undo.")
+                    .await?;
+                self.undo(&session_id).await?;
+            }
             CodeCommand::SetDevice { session_id, device } => {
                 if let Some(device) = &device {
                     device.validate()?;
@@ -600,7 +669,14 @@ impl Actor {
                 name,
                 arguments,
             } => self.run_slash(session_id, &name, &arguments).await?,
-            CodeCommand::RevertTo { session_id, turn } => self.revert_to(&session_id, turn).await?,
+            CodeCommand::RevertTo { session_id, turn } => {
+                self.pause_goal(
+                    &session_id,
+                    "Paused because you requested an earlier version.",
+                )
+                .await?;
+                self.revert_to(&session_id, turn).await?;
+            }
             CodeCommand::ForgetApprovals { session_id } => {
                 let folder = self.book.sessions[self.index(&session_id)?].folder.clone();
                 if let Some(approvals) = self.approvals.as_mut() {
@@ -627,6 +703,14 @@ impl Actor {
                     .helper
                     .clone()
                     .ok_or("There is nothing to summarise yet. Send a request first.")?;
+                if self
+                    .book
+                    .goals
+                    .get(&session_id)
+                    .is_some_and(|goal| goal.status == sovra_core::code::goal::GoalStatus::Active)
+                {
+                    return self.compact_goal(&session_id).await;
+                }
                 let events = self.events.clone();
                 self.spawner.spawn(async move {
                     let text = match helper.compact().await {
@@ -748,7 +832,12 @@ impl Actor {
             .as_ref()
             .and_then(|config| config.files.clone())
             .ok_or("Project file access is unavailable. Restart Sovra.")?;
-        if let Some(previous) = self.browse.remove(session_id) {
+        let slot = match &what {
+            Browse::Folder(path) => BrowseSlot::Folder(path.clone()),
+            Browse::Find(_) => BrowseSlot::Find,
+            Browse::File(path) => BrowseSlot::File(path.clone()),
+        };
+        if let Some(previous) = self.browse.remove(&(session_id.to_owned(), slot.clone())) {
             previous.abort();
         }
         let events = self.events.clone();
@@ -777,16 +866,24 @@ impl Actor {
             };
             let _ = events.send(Event::Code(event)).await;
         });
-        self.browse.insert(session_id.to_owned(), task);
+        self.browse.insert((session_id.to_owned(), slot), task);
         Ok(())
     }
 
     async fn archive(&mut self, session_id: String) -> Result<(), String> {
+        self.pause_goal(
+            &session_id,
+            "The project was archived. Open it and resume the goal to continue.",
+        )
+        .await?;
         self.stop_turn(&session_id, None).await;
         self.live.remove(&session_id);
-        if let Some(browse) = self.browse.remove(&session_id) {
-            browse.abort();
-        }
+        self.browse.retain(|(session, _), browse| {
+            if *session == session_id {
+                browse.abort();
+            }
+            *session != session_id
+        });
         let index = self.index(&session_id)?;
         let mut next = self.book.clone();
         next.sessions[index].archived = true;
@@ -1076,7 +1173,22 @@ impl Actor {
     }
 
     async fn send(&mut self, session_id: String, prompt: String) -> Result<(), String> {
-        self.send_shown(session_id, prompt, None).await
+        if self
+            .live
+            .get(&session_id)
+            .is_some_and(|live| live.run.is_some())
+        {
+            return Err("The helper is still working. Stop it or wait for it to finish.".into());
+        }
+        let result = self.send_shown(session_id.clone(), prompt, None).await;
+        if let Err(message) = &result {
+            self.pause_goal(
+                &session_id,
+                &format!("Could not start the coding turn: {message}"),
+            )
+            .await?;
+        }
+        result
     }
 
     /// Starts a turn. `shown` is what the conversation displays instead of the full
@@ -1107,6 +1219,7 @@ impl Actor {
         {
             return Err("The helper is still working. Stop it or wait for it to finish.".into());
         }
+        self.goals.cancel_review(&session_id).await;
         let mut instructions = instructions::load(session.folder.clone(), self.globals())
             .await
             .map(|project| project.files)
@@ -1161,11 +1274,16 @@ impl Actor {
                         })
                         .await;
                         self.emit(CodeEvent::TurnEnded {
-                            session_id,
-                            error: Some(message),
+                            session_id: session_id.clone(),
+                            error: Some(message.clone()),
                             undoable: false,
                         })
                         .await;
+                        self.pause_goal(
+                            &session_id,
+                            &format!("Could not start the coding turn: {message}"),
+                        )
+                        .await?;
                         return Ok(());
                     }
                 };
@@ -1198,6 +1316,12 @@ impl Actor {
             .as_ref()
             .map(|remote| remote.offers_for(&session_id))
             .unwrap_or_default();
+        let active_goal = self
+            .book
+            .goals
+            .get(&session_id)
+            .filter(|goal| goal.status == sovra_core::code::goal::GoalStatus::Active)
+            .map(|goal| goal.objective.clone());
         let live = self.live(&session).await?;
         live.shared.begin_turn();
         let shared = Arc::clone(&live.shared);
@@ -1213,6 +1337,7 @@ impl Actor {
         // Results of background commands that finished since the last turn come first,
         // as OpenCode's `<background-result>` notices do.
         let turn = sovra_adk::CodeTurn {
+            goal: active_goal,
             prompt: turn::with_notices(
                 &live.shared.take_notices(),
                 skill_files::with_mentioned(&prompt, &found.mentioned),
@@ -1392,6 +1517,12 @@ impl Actor {
                 undoable: done.undoable,
             })
             .await;
+            if let Err(message) = self
+                .goal_after_turn(&done.session_id, done.error.as_deref())
+                .await
+            {
+                self.emit(CodeEvent::Error(message)).await;
+            }
         }
     }
 
@@ -1418,6 +1549,7 @@ impl Actor {
     }
 
     fn stop_all(&mut self) {
+        self.goals.stop_all();
         for (_, git) in self.git.drain() {
             git.task.abort();
         }
@@ -1514,6 +1646,7 @@ impl Actor {
         &mut self,
         model: &str,
         address: Option<String>,
+        exact: Option<String>,
     ) -> Result<(), String> {
         let board = sovra_core::code::device_model(model).ok_or("Choose a board from the list.")?;
         let parent = self
@@ -1553,6 +1686,7 @@ impl Actor {
             .map(|a| a.trim().to_owned())
             .filter(|a| !a.is_empty());
         let device = sovra_core::code::DeviceTarget {
+            board: exact,
             model: board.id.to_owned(),
             address: typed.unwrap_or_else(|| {
                 if board.kind == sovra_core::code::DeviceKind::Linux {
@@ -1668,6 +1802,9 @@ impl Actor {
         self.start_git(id, GitAction::Refresh);
         let session = self.book.sessions[0].clone();
         self.load_slash(&session).await;
+        if self.book.goals.contains_key(id) {
+            self.emit_goal(id).await;
+        }
         Ok(())
     }
 }
