@@ -25,6 +25,11 @@ package version.
   bytes on macOS and Linux either way, and the committed file is rebuilt. Dependabot waits a week before proposing a new version and no
   longer proposes SurrealDB 4.
 
+- **A README you can take in at a glance.** The front page now opens with pictures of
+  the app (Chat, Skills, Code, Training and Plugins), a short table of what Sovra does, and links to
+  each guide. The Code workspace and File explorer details it used to carry moved to
+  [Code tab](docs/code-tab.md) and [Files](docs/files.md).
+
 - **The guided tour steps aside once taken.** After someone finishes or skips the
   tour, the sidebar's **Take a guided tour** button, the setup bar's **Quick tour**
   button and the Models page's **Take a tour** button disappear.

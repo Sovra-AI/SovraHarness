@@ -318,3 +318,10 @@ retained for saved chat history; soft-deleting a chat does not delete evidence.
 Abandoned drafts are not restored across process restarts and may leave managed
 copies. No attachment content is copied into application logs or used to generate
 conversation titles. Text-only follow-ups use the latest file-bearing turn.
+
+## File explorer
+
+**File explorer** sits beside **New chat** on the main window. Choose a folder,
+open its subfolders and read text files without starting a coding session or
+changing your files. You can also open it from **Skills** using **Browse folders
+and read files**.
