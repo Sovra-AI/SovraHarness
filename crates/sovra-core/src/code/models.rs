@@ -57,6 +57,9 @@ pub struct CodeModelChoice {
     pub name: String,
     pub connection: String,
     pub tools: bool,
+    /// Whether the catalog says the model can reason at all; the chip says
+    /// "No thinking" for one that cannot, whatever level the project chose.
+    pub thinks: bool,
     pub favorite: bool,
 }
 
@@ -91,6 +94,7 @@ pub fn code_model_choices(models: &ModelsState) -> Vec<CodeModelChoice> {
                     },
                     connection: connection.name.clone(),
                     tools: model.supports("tools"),
+                    thinks: model.supports("reasoning") || model.supports("include_reasoning"),
                 },
             );
         }

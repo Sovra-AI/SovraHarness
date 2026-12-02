@@ -1206,6 +1206,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   often the whole reply, cut off before the tool call, so the helper looked like it had
   stopped for no reason. The limit is now the model's own, or an eighth of its window
   when the model doesn't say, on every service.
+- **Code: the chip never claims a model thinks when it cannot.** For a model whose
+  catalog entry has no reasoning ability (most small local models), the chip above the
+  box reads "model · No thinking" whatever level the project chose, since nothing is
+  sent for it.
 - **Code: a long file no longer looks like a stall.** While the model spells out a
   file change or command (tool-call arguments, which OpenAI-style services only hand
   over when the step ends, so nothing arrives for a while), the status card says

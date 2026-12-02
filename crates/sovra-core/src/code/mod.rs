@@ -169,6 +169,23 @@ pub fn code_thinking_label(level: crate::ai_tiers::ThinkingLevel) -> &'static st
     }
 }
 
+/// The chip above the box: the model and how much it thinks. A model the catalog
+/// says cannot reason reads "No thinking" whatever level the project chose, since
+/// nothing is sent for it (`thinks` is true when the model is unknown).
+#[must_use]
+pub fn code_setup_label(
+    model_name: &str,
+    level: crate::ai_tiers::ThinkingLevel,
+    thinks: bool,
+) -> String {
+    let how = if thinks {
+        code_thinking_label(level)
+    } else {
+        "No thinking"
+    };
+    format!("{model_name} · {how}")
+}
+
 /// One line on what a level costs and gives, for the picker.
 pub fn code_thinking_hint(level: crate::ai_tiers::ThinkingLevel) -> &'static str {
     match code_thinking(level) {
