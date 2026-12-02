@@ -467,7 +467,7 @@ impl CodeHelper {
             }
             if event.llm_response.turn_complete || event.llm_response.finish_reason.is_some() {
                 last_end = Some((
-                    event.llm_response.finish_reason.clone(),
+                    event.llm_response.finish_reason,
                     event.llm_response.error_message.clone(),
                     event.llm_response.interrupted,
                 ));
