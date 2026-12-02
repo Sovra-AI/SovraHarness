@@ -2403,3 +2403,43 @@ fn every_local_preset_is_reachable_at_all_supported_sizes(cx: &mut TestAppContex
         }
     }
 }
+
+#[gpui_kit::test]
+fn the_models_tour_button_goes_away_once_the_tour_is_done(cx: &mut TestAppContext) {
+    let (client, _commands, events) = Client::loopback();
+    let (window, shell) = open_shell(cx, client, 1600., 820.);
+    for event in fixture_events(vec![model("example/alpha", "Alpha", "text", true)]) {
+        events
+            .send_blocking(Event::Models(event))
+            .expect("test operation succeeds");
+    }
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        nav::click_in_sidebar(window, "nav-models", cx);
+        window.render_frame(cx);
+        assert!(window.find("models-start-tour").visible());
+    })
+    .expect("test operation succeeds");
+
+    let done = ModelPreferences {
+        onboarding_completed: true,
+        ..ModelPreferences::default()
+    };
+    events
+        .send_blocking(Event::Models(ModelEvent::PreferencesChanged(done)))
+        .expect("test operation succeeds");
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("models-browse-all").visible());
+        assert!(window.try_find("models-start-tour").is_none());
+        // Settings keeps the way back in.
+        shell.update(cx, |shell, cx| {
+            shell.select_tab(sovra_core::NavTab::Settings, cx);
+        });
+        window.render_frame(cx);
+        assert!(window.find("settings-restart-tour").visible());
+    })
+    .expect("test operation succeeds");
+}

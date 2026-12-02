@@ -1641,6 +1641,21 @@ fn interactive_system_tour_walks_through_every_page_and_state_aware_chat_setup(
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
         assert!(window.try_find("sovra-tour-coach-bar").is_none());
         assert!(shell.read(cx).workspace().onboarding_completed);
+
+        // Once taken, the tour switches off everywhere except Settings.
+        assert!(window.find("sovra-setup-coach-strip").visible());
+        assert!(window.try_find("sidebar-tour-btn").is_none());
+        assert!(window.try_find("setup-strip-tour-btn").is_none());
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Settings, cx));
+        window.render_frame(cx);
+        window.click("settings-restart-tour", cx);
+    })
+    .unwrap();
+    // The Settings button reaches the shell through a subscription, after effects flush.
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("sovra-tour-coach-bar").visible());
     })
     .unwrap();
 
