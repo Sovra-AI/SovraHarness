@@ -65,3 +65,8 @@ call. Small steps (reads, a one-line file) fit and worked, which is why it looke
       about ten seconds. A Code session now asks for the light level through each
       service's own reasoning setting (not tied to any model or vendor) when the person
       left the thinking level at the model default; a chosen level wins.
+- [x] The person chooses the level: a chip above the box ("model · Think a little") and a
+      **How much the helper thinks** choice under More with each level's cost, saved per
+      project, carried into the helper on any service (OpenRouter, Ollama, OpenAI-compatible,
+      Anthropic) through `thinking::request_fields`.
+
