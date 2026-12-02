@@ -155,6 +155,8 @@ struct Compaction {
     /// A compaction happened that the transcript hasn't been told about.
     #[serde(skip)]
     notice: bool,
+    /// Whether this turn called a tool; reset each turn, so never saved.
+    #[serde(skip)]
     used_tools: bool,
 }
 
