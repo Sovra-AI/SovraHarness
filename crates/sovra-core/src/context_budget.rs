@@ -74,13 +74,14 @@ impl ContextBudget {
             .context_tokens
             .unwrap_or(FALLBACK_WINDOW)
             .min(MAX_WINDOW);
-        // A request that names no output limit gets the model's own, or an eighth of
-        // its window when that is unknown (local models often say nothing), never a
-        // small fixed default: reasoning models count their thinking against this
-        // limit, so 4,096 cut off every sizeable file write (and often the whole
-        // reply) before the tool call. An eighth keeps a 32K model's input room.
+        // A request that names no output limit gets the model's own, or, when the
+        // model says nothing (local models often don't), an eighth of its window and
+        // at least the old 4,096, never a small fixed cap on its own: reasoning models
+        // count their thinking against this limit, so 4,096 cut off every sizeable
+        // file write (and often the whole reply) before the tool call. The quarter-of-
+        // the-window bound below still keeps a small model's input room.
         let output = requested_output
-            .unwrap_or(self.max_output_tokens.unwrap_or(window / 8))
+            .unwrap_or(self.max_output_tokens.unwrap_or((window / 8).max(4096)))
             .min(self.max_output_tokens.unwrap_or(65_536))
             .min(window / 4)
             .min(65_536);
@@ -164,6 +165,16 @@ mod tests {
             max_output_tokens: None,
         };
         assert_eq!(unknown_small.allowance(None).unwrap().output_tokens, 4096);
+        let unknown_tiny = ContextBudget {
+            context_tokens: Some(8192),
+            max_output_tokens: None,
+        };
+        assert_eq!(unknown_tiny.allowance(None).unwrap().output_tokens, 2048);
+        let unknown_large = ContextBudget {
+            context_tokens: Some(131_072),
+            max_output_tokens: None,
+        };
+        assert_eq!(unknown_large.allowance(None).unwrap().output_tokens, 16_384);
         // An explicit request still wins, bounded by the model.
         assert_eq!(known.allowance(Some(2048)).unwrap().output_tokens, 2048);
     }

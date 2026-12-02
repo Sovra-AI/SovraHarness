@@ -272,6 +272,11 @@ package version.
   often the whole reply, cut off before the tool call, so the helper looked like it had
   stopped for no reason. The limit is now the model's own, or an eighth of its window
   when the model doesn't say, on every service.
+- **Code: a model that goes quiet is given up, not waited on forever.** If nothing
+  arrives from the model for two minutes mid-step (an overloaded machine, a dropped
+  connection), the turn ends with "The model stopped answering for 120 seconds. Send the
+  request again; if it keeps happening, pick another model under More." instead of a
+  spinner for an hour.
 - **Code: the helper carries on by itself.** When the model ends a step without a word,
   or narrates its next step and stops while its own plan still has items open (Gemini
   does both), Sovra tells it to do the next step now, up to three times, and says so in

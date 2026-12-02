@@ -371,6 +371,36 @@ mod tests {
     }
 
     #[test]
+    fn a_code_session_default_reaches_every_service_the_same_way() {
+        use super::code_level;
+        // Not tied to any model or vendor: the light level goes out through each
+        // service's own setting, and a model or service without one gets nothing.
+        let level = code_level(ThinkingLevel::ModelDefault).expect("light by default");
+        let openrouter = model("some-vendor/some-model", &["reasoning", "tools"]);
+        assert_eq!(
+            sent(ProviderKind::OpenRouter, &openrouter, level),
+            Some(json!({ "reasoning": { "effort": "low" } }))
+        );
+        let local = model("qwen3:8b", &["reasoning"]);
+        assert_eq!(
+            sent(ProviderKind::Ollama, &local, level),
+            Some(json!({ "reasoning_effort": "low" }))
+        );
+        assert_eq!(
+            sent(ProviderKind::OpenAiCompatible, &local, level),
+            Some(json!({ "reasoning_effort": "low" }))
+        );
+        let plain = model("meta/llama-3", &["tools"]);
+        assert_eq!(sent(ProviderKind::OpenRouter, &plain, level), None);
+        assert_eq!(sent(ProviderKind::Ollama, &plain, level), None);
+        // Anthropic's level lives on its client, so the request carries nothing extra.
+        let claude = model("claude-opus-5-5", &["reasoning"]);
+        assert_eq!(sent(ProviderKind::Anthropic, &claude, level), None);
+        // A level the person chose is not overridden.
+        assert_eq!(code_level(ThinkingLevel::High), None);
+    }
+
+    #[test]
     fn model_default_sends_nothing_anywhere() {
         let reasoning = model("openai/gpt-5", &["reasoning"]);
         for kind in [

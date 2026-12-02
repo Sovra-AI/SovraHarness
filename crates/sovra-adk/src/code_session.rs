@@ -161,7 +161,14 @@ pub struct CodeHelper {
     context_window: Option<u64>,
     /// Shared by every copy of this helper, so a compaction is seen by all.
     compaction: Arc<std::sync::Mutex<Compaction>>,
+    /// How long the model may go quiet mid-step before the step is given up.
+    stall: std::time::Duration,
 }
+
+/// How long a model stream may go without an event before the step is cut off: a
+/// request that never answers (an overloaded machine, a dropped connection) used to
+/// hold the turn open for an hour with nothing on screen.
+const MODEL_STALL: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Where the conversation stands after any compactions.
 #[derive(Debug, Default)]
@@ -197,6 +204,7 @@ impl AdkHarness {
             retries: None,
             context_window: self.context_window,
             compaction: Arc::new(std::sync::Mutex::new(Compaction::default())),
+            stall: MODEL_STALL,
         }
     }
 }
@@ -389,6 +397,13 @@ impl CodeHelper {
         self
     }
 
+    /// How long the model may go quiet mid-step (tests shorten it).
+    #[must_use]
+    pub fn with_stall(mut self, stall: std::time::Duration) -> Self {
+        self.stall = stall;
+        self
+    }
+
     /// Runs one turn to completion, streaming output to `deltas`, and returns the
     /// reply text. Errors are safe to show (no keys or raw provider bodies).
     pub async fn run_turn(
@@ -458,7 +473,32 @@ impl CodeHelper {
         let mut accumulator = EventTextDeltas::default();
         let mut reply = String::new();
         let mut last_end: Option<(Option<adk_core::FinishReason>, Option<String>, bool)> = None;
-        while let Some(item) = stream.next().await {
+        // The runtime's timer (the retry hooks' sleep) bounds the wait for each event:
+        // no event for the bound means the request is dead, and a turn that waits
+        // forever shows nothing, which is worse than a plain error. Without hooks
+        // (unit tests of the loop) there is no bound.
+        let sleep = self.retries.as_ref().map(|hooks| hooks.sleep.clone());
+        loop {
+            let next = stream.next();
+            let item = match &sleep {
+                Some(sleep) => match futures::future::select(next, (sleep)(self.stall)).await {
+                    futures::future::Either::Left((item, _)) => item,
+                    futures::future::Either::Right(((), _)) => {
+                        let secs = self.stall.as_secs();
+                        tracing::warn!(secs, "Code model stream went quiet; giving the step up");
+                        return Err((
+                            format!("model stream stalled for {secs}s"),
+                            format!(
+                                "The model stopped answering for {secs} seconds. Send the request again; if it keeps happening, pick another model under More."
+                            ),
+                        ));
+                    }
+                },
+                None => next.await,
+            };
+            let Some(item) = item else {
+                break;
+            };
             let event = item.map_err(|error| fail(&error))?;
             if event.llm_response.content.as_ref().is_some_and(|content| {
                 content
