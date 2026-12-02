@@ -217,30 +217,27 @@ pub(crate) fn wrap(
     }
 }
 
-/// Whether a Code session should ask a model for light reasoning when the person left
-/// the level at the model's default. Gemini 3's default thinks for tens of thousands of
-/// tokens per step (minutes of silence before each file write), while `low` answers in
-/// seconds with the same tool calls; anyone who wants deeper thought picks a level.
-pub(crate) fn code_wants_low_reasoning(model_id: &str, level: ThinkingLevel) -> bool {
-    level == ThinkingLevel::ModelDefault && model_id.starts_with("google/gemini")
+/// The level a Code session uses when the person left it at the model's default:
+/// light reasoning, on whatever service and model this is. Reasoning models' defaults
+/// think for tens of thousands of tokens before each file write (minutes of silence
+/// per step), while the light level makes the same tool calls in seconds; anyone who
+/// wants deeper thought picks a level, and that choice wins.
+pub(crate) fn code_level(level: ThinkingLevel) -> Option<ThinkingLevel> {
+    (level == ThinkingLevel::ModelDefault).then_some(ThinkingLevel::Low)
 }
 
-/// The Code session's reasoning default for a model, inside any level the person chose.
+/// The Code session's reasoning default for this service and model, honouring a level
+/// the person chose and models or services without a reasoning setting.
 pub(crate) fn code_default(
     inner: Arc<dyn Llm>,
-    model_id: &str,
+    kind: ProviderKind,
+    model: &ModelInfo,
     level: ThinkingLevel,
 ) -> Arc<dyn Llm> {
-    if !code_wants_low_reasoning(model_id, level) {
-        return inner;
+    match code_level(level) {
+        Some(level) => wrap(inner, kind, model, level),
+        None => inner,
     }
-    let mut fields = Map::new();
-    fields.insert("reasoning".into(), json!({ "effort": "low" }));
-    Arc::new(ThinkingModel {
-        inner,
-        namespace: adk_model::openrouter::OPENROUTER_EXTENSION_NAMESPACE,
-        fields,
-    })
 }
 
 fn apply(request: &mut LlmRequest, namespace: &str, fields: &Map<String, Value>) {
@@ -348,20 +345,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_code_session_asks_gemini_for_light_reasoning_unless_a_level_was_chosen() {
-        use super::code_wants_low_reasoning;
-        assert!(code_wants_low_reasoning(
-            "google/gemini-3.8-flash",
-            ThinkingLevel::ModelDefault
-        ));
-        assert!(!code_wants_low_reasoning(
-            "google/gemini-3.8-flash",
-            ThinkingLevel::High
-        ));
-        assert!(!code_wants_low_reasoning(
-            "anthropic/claude-opus-5.5",
-            ThinkingLevel::ModelDefault
-        ));
+    fn a_code_session_asks_for_light_reasoning_unless_a_level_was_chosen() {
+        use super::code_level;
+        assert_eq!(
+            code_level(ThinkingLevel::ModelDefault),
+            Some(ThinkingLevel::Low)
+        );
+        assert_eq!(code_level(ThinkingLevel::High), None);
+        assert_eq!(code_level(ThinkingLevel::Off), None);
     }
 
     fn model(id: &str, params: &[&str]) -> ModelInfo {

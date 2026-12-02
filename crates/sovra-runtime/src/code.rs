@@ -283,7 +283,12 @@ struct Live {
     shared: Arc<turn::Shared>,
     access: Arc<turn::Access>,
     /// The helper and the model it was built for; rebuilt when the model changes.
-    helper: Option<(Option<ModelKey>, sovra_adk::CodeHelper)>,
+    /// The helper for this model and thinking level; either changing rebuilds it.
+    helper: Option<(
+        Option<ModelKey>,
+        sovra_core::ai_tiers::ThinkingLevel,
+        sovra_adk::CodeHelper,
+    )>,
     run: Option<Running>,
 }
 
@@ -543,6 +548,14 @@ impl Actor {
                 })
                 .await;
             }
+            CodeCommand::SetThinking { session_id, level } => {
+                let index = self.index(&session_id)?;
+                let mut next = self.book.clone();
+                next.sessions[index].thinking = level;
+                self.save(next).await?;
+                self.emit(CodeEvent::ThinkingChanged { session_id, level })
+                    .await;
+            }
             CodeCommand::Archive { session_id } => self.archive(session_id).await?,
             CodeCommand::SetModel { session_id, model } => {
                 if model
@@ -699,7 +712,7 @@ impl Actor {
                 if live.run.is_some() {
                     return Err("Wait for the helper to finish, then try again.".into());
                 }
-                let (_, helper) = live
+                let (_, _, helper) = live
                     .helper
                     .clone()
                     .ok_or("There is nothing to summarise yet. Send a request first.")?;
@@ -1259,10 +1272,18 @@ impl Actor {
             live.shared.record_tree(tree);
         }
         let helper = match &live.helper {
-            Some((model, helper)) if *model == session.model => helper.clone(),
+            Some((model, thinking, helper))
+                if *model == session.model && *thinking == session.thinking =>
+            {
+                helper.clone()
+            }
             _ => {
                 let harness = match harnesses {
-                    Some(source) => source.harness(session.model.clone()).await,
+                    Some(source) => {
+                        source
+                            .harness(session.model.clone(), session.thinking)
+                            .await
+                    }
                     None => Err("No AI model is set up yet. Add one in Models.".to_owned()),
                 };
                 let harness = match harness {
@@ -1292,7 +1313,7 @@ impl Actor {
                 let access = Arc::clone(&live.access) as Arc<dyn sovra_core::code::ProjectAccess>;
                 live.access.set_harness(harness.clone());
                 let helper = harness.code_helper(&session_id, access).with_retries(hooks);
-                live.helper = Some((session.model.clone(), helper.clone()));
+                live.helper = Some((session.model.clone(), session.thinking, helper.clone()));
                 helper
             }
         };
@@ -1750,6 +1771,7 @@ impl Actor {
                 .unwrap_or("Project"),
         );
         let mut session = CodeSessionSummary {
+            thinking: Default::default(),
             id: crate::private_storage::random_secret()?,
             title,
             folder: project.folder,

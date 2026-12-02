@@ -64,6 +64,7 @@ pub(crate) struct FileModel {
 /// model). Answered by the models actor, which owns connections and credentials.
 type HarnessRequest = (
     ModelKey,
+    ThinkingLevel,
     tokio::sync::oneshot::Sender<Result<AdkHarness, String>>,
 );
 
@@ -77,7 +78,11 @@ pub(crate) struct HarnessSource {
 impl HarnessSource {
     /// The harness for `key`, or for the selected chat model when `None`. Errors are
     /// safe to show.
-    pub(crate) async fn harness(&self, key: Option<ModelKey>) -> Result<AdkHarness, String> {
+    pub(crate) async fn harness(
+        &self,
+        key: Option<ModelKey>,
+        thinking: ThinkingLevel,
+    ) -> Result<AdkHarness, String> {
         let Some(key) = key else {
             return match self.execution.read().await.clone() {
                 ModelExecution::Selected { harness, .. } => Ok(*harness),
@@ -89,7 +94,7 @@ impl HarnessSource {
         };
         let (reply, answer) = tokio::sync::oneshot::channel();
         self.requests
-            .send((key, reply))
+            .send((key, thinking, reply))
             .await
             .map_err(|_| "Model settings are unavailable. Restart Sovra.".to_owned())?;
         answer
@@ -333,9 +338,17 @@ impl ModelActor {
                     Ok(command) => if let Err(error) = self.command(command).await { self.emit(ModelEvent::Error(error.0)).await; },
                     Err(_) => break,
                 },
-                Ok((key, reply)) = harness_requests.recv() => {
+                Ok((key, thinking, reply)) = harness_requests.recv() => {
+                    // A project's own level wins; the chat preference stands in when
+                    // the project has none.
+                    let thinking = match thinking {
+                        ThinkingLevel::ModelDefault => {
+                            self.saved.preferences.tier_routing.chat_thinking
+                        }
+                        chosen => chosen,
+                    };
                     let harness = self
-                        .configure_model(&key, self.saved.preferences.tier_routing.chat_thinking)
+                        .configure_model(&key, thinking)
                         .await
                         .map(|(harness, _, _)| harness)
                         .map_err(|error| error.0);

@@ -14,6 +14,7 @@ use sovra_ui::{Shell, design};
 
 fn session() -> CodeSessionSummary {
     CodeSessionSummary {
+        thinking: Default::default(),
         id: "g".into(),
         title: "Fix the calendar".into(),
         folder: "/projects/garden".into(),

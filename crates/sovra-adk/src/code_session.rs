@@ -228,7 +228,8 @@ impl CodeHelper {
     fn model(&self) -> Arc<dyn adk_core::Llm> {
         let llm = crate::thinking::code_default(
             Arc::clone(&self.harness.llm),
-            &self.harness.response_model.model_id,
+            self.harness.provider_kind,
+            &self.harness.model_info,
             self.harness.thinking,
         );
         match &self.retries {

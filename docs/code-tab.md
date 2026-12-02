@@ -42,6 +42,11 @@ If the model ends a step without a word (some models do after a few tool calls),
 tells it to carry on, up to three times, and says so in the conversation; only then does
 the conversation say the helper stopped and how to continue.
 
+A chip above the box says which model is working and how hard it thinks; click it to
+change either under **More**, where **How much the helper thinks** offers No thinking,
+Think a little (the default: fast, and good for most coding), Think, Think hard and
+Think deeply. The choice is saved with the project.
+
 Everything else (permission mode, model, instructions, the project's name, git) sits
 behind **More** at the top right. **Projects** on the left lists your recent and archived
 projects.

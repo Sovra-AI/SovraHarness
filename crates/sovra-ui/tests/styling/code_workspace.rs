@@ -63,6 +63,7 @@ pub(super) fn deliver(
 
 fn session(id: &str) -> CodeSessionSummary {
     CodeSessionSummary {
+        thinking: Default::default(),
         id: id.into(),
         title: format!(
             "Improve the website for our community garden · {}",
@@ -2040,6 +2041,73 @@ fn more_opens_in_view_however_long_the_conversation_is(cx: &mut TestAppContext) 
             window.click("code-more", cx);
             window.render_frame(cx);
             assert!(window.try_find("code-strip-scroll").is_none());
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn the_thinking_level_is_a_chip_above_the_box_and_a_choice_under_more(cx: &mut TestAppContext) {
+    use sovra_core::ai_tiers::ThinkingLevel;
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (1280., 800., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        let s = session("think");
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: vec![s.clone()],
+                sandboxed: false,
+            },
+            cx,
+        );
+        assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+        deliver(&events, CodeEvent::Opened(s.clone()), cx);
+        let _ = take_files(&commands);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            // The chip says what works and how hard it thinks, in plain words.
+            reveal(window, "code-composer", "code-setup-chip", cx);
+            assert_eq!(
+                window.find("code-setup-chip").label(),
+                Some("the chat model · Think a little")
+            );
+            // One click opens More, where the level is a choice.
+            window.click("code-setup-chip", cx);
+            window.render_frame(cx);
+            assert!(window.find("code-more-panel").visible());
+            reveal(window, "code-strip-scroll", "code-thinking-level", cx);
+            assert!(window.find("code-thinking-level").visible());
+        })
+        .unwrap();
+        // The runtime's answer updates the chip.
+        deliver(
+            &events,
+            CodeEvent::ThinkingChanged {
+                session_id: "think".into(),
+                level: ThinkingLevel::High,
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-composer", "code-setup-chip", cx);
+            assert_eq!(
+                window.find("code-setup-chip").label(),
+                Some("the chat model · Think hard")
+            );
         })
         .unwrap();
     }

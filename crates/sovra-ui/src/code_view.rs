@@ -254,6 +254,8 @@ pub(crate) struct CodeView {
     folder_path: Entity<InputState>,
     /// The session's language for new code.
     language: Entity<Selector>,
+    /// How much the helper thinks in this project.
+    thinking: Entity<Selector>,
     /// The editor for the file in front, keyed by session and path.
     editor: Option<((String, String), Entity<EditorState>)>,
     /// The last finished edit the middle pane followed, so it follows each one once.
@@ -288,7 +290,23 @@ impl CodeView {
             InputState::new(window, cx).placeholder("…or type a folder path and press Enter")
         });
         let language = selector(Vec::new(), window, cx);
+        let thinking = selector(Vec::new(), window, cx);
         let subscriptions = vec![
+            cx.subscribe(&thinking, |view, _, event, cx| {
+                let SelectEvent::Confirm(Some(value)) = event else {
+                    return;
+                };
+                if let (Some(session), Some(level)) = (view.active(cx), thinking_from_value(value))
+                {
+                    view.send(
+                        CodeCommand::SetThinking {
+                            session_id: session.id,
+                            level,
+                        },
+                        cx,
+                    );
+                }
+            }),
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&find, |view, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -480,6 +498,7 @@ impl CodeView {
             find,
             folder_path,
             language,
+            thinking,
             editor: None,
             followed_call: None,
             followed_path: None,
@@ -725,6 +744,7 @@ impl CodeView {
             CodeEvent::ModeChanged { .. }
             | CodeEvent::ModelChanged { .. }
             | CodeEvent::LanguageChanged { .. }
+            | CodeEvent::ThinkingChanged { .. }
             | CodeEvent::DeviceChanged { .. } => self.refresh.selection = true,
             CodeEvent::GoalChanged { .. }
             | CodeEvent::InstructionsLoaded { .. }
@@ -1129,6 +1149,33 @@ impl CodeView {
         self.language.update(cx, |select, cx| {
             select.set_items(SearchableVec::new(languages), window, cx);
             select.set_selected_value(&session_language, window, cx);
+        });
+        let levels: Vec<Choice> = sovra_core::code::CODE_THINKING_LEVELS
+            .into_iter()
+            .map(|level| {
+                Choice::new(
+                    level.wire_name().unwrap_or("low"),
+                    &format!(
+                        "{} · {}",
+                        sovra_core::code::code_thinking_label(level),
+                        sovra_core::code::code_thinking_hint(level)
+                    ),
+                )
+            })
+            .collect();
+        let session_thinking = snapshot
+            .active
+            .as_ref()
+            .map_or(sovra_core::ai_tiers::ThinkingLevel::ModelDefault, |s| {
+                s.thinking
+            });
+        let session_thinking = sovra_core::code::code_thinking(session_thinking)
+            .wire_name()
+            .unwrap_or("low")
+            .to_owned();
+        self.thinking.update(cx, |select, cx| {
+            select.set_items(SearchableVec::new(levels), window, cx);
+            select.set_selected_value(&session_thinking, window, cx);
         });
         self.model.update(cx, |select, cx| {
             select.set_items(SearchableVec::new(choices), window, cx);
@@ -1762,6 +1809,21 @@ impl CodeView {
                                 .disabled(self.pending.is_some())
                                 .size_full(),
                         ),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .flex_basis(t.diff.picker_width)
+                        .min_w_0()
+                        .h(t.layout.control_height)
+                        .child(
+                            Select::new(&self.thinking)
+                                .cursor_pointer()
+                                .id("code-thinking-level")
+                                .accessibility_label("How much the helper thinks")
+                                .disabled(self.pending.is_some())
+                                .size_full(),
+                        ),
                 ),
         );
         if let Some(draft) = self.drafts.get(&session.id) {
@@ -1994,6 +2056,28 @@ impl CodeView {
             }
             menu
         });
+        // What is doing the work and how hard it thinks, where the request is written;
+        // one click opens More to change either.
+        let model_name = session
+            .model
+            .as_ref()
+            .map_or_else(|| "the chat model".to_owned(), |key| key.model_id.clone());
+        let setup = design::button(
+            "code-setup-chip",
+            format!(
+                "{model_name} · {}",
+                sovra_core::code::code_thinking_label(session.thinking)
+            ),
+            cx,
+        )
+        .ghost()
+        .small()
+        .icon(IconName::Settings)
+        .tooltip("The model and how much it thinks. Click to change them under More.")
+        .on_click(cx.listener(|view, _, _, cx| {
+            view.panels.strip = Strip::More;
+            cx.notify();
+        }));
         // The modes, in plain words, where the request is written; Shift+Tab cycles.
         let mut modes = h_flex()
             .id("code-modes")
@@ -2085,6 +2169,7 @@ impl CodeView {
                     .map(|goal| self.goal_panel(&session.id, goal, cx)),
             )
             .children(slash_menu)
+            .child(h_flex().w_full().min_w_0().child(setup))
             .child(modes)
             .child(
                 h_flex().w_full().min_w_0().justify_center().child(
@@ -2626,6 +2711,13 @@ enum SlashTarget {
     Skill { name: String, rest: String },
 }
 
+/// A picker value back into a thinking level.
+fn thinking_from_value(value: &str) -> Option<sovra_core::ai_tiers::ThinkingLevel> {
+    sovra_core::code::CODE_THINKING_LEVELS
+        .into_iter()
+        .find(|level| level.wire_name() == Some(value))
+}
+
 /// A picker value back into a language; `any` is no preference.
 fn language_from_value(value: &str) -> Option<String> {
     (value != "any").then(|| value.to_owned())
@@ -2683,6 +2775,10 @@ fn acknowledges(command: &CodeCommand, event: &CodeEvent) -> bool {
         | (
             CodeCommand::SetLanguage { session_id: a, .. },
             CodeEvent::LanguageChanged { session_id: b, .. },
+        )
+        | (
+            CodeCommand::SetThinking { session_id: a, .. },
+            CodeEvent::ThinkingChanged { session_id: b, .. },
         )
         | (
             CodeCommand::SetDevice { session_id: a, .. },

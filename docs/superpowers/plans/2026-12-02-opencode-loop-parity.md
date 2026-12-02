@@ -62,5 +62,6 @@ call. Small steps (reads, a one-line file) fit and worked, which is why it looke
       uncapped (three minutes of silence per step). Probed: OpenRouter's
       `reasoning.max_tokens` is ignored by Gemini 3.8 Flash and cannot be combined with
       `effort`; `effort: low` gives zero reasoning tokens and the same tool call in
-      about ten seconds. A Code session now sends `low` for `google/gemini*` when the
-      person left the thinking level at the model default; a chosen level wins.
+      about ten seconds. A Code session now asks for the light level through each
+      service's own reasoning setting (not tied to any model or vendor) when the person
+      left the thinking level at the model default; a chosen level wins.

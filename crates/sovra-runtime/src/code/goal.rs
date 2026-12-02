@@ -360,7 +360,7 @@ impl Actor {
                 )
                 .await;
         };
-        let Some((_, helper)) = &live.helper else {
+        let Some((_, _, helper)) = &live.helper else {
             return self
                 .pause_goal(
                     session,
@@ -433,7 +433,7 @@ impl Actor {
         {
             return Ok(());
         }
-        if let Some((_, helper)) = self.live.get(session).and_then(|live| live.helper.as_ref())
+        if let Some((_, _, helper)) = self.live.get(session).and_then(|live| live.helper.as_ref())
             && helper.take_compacted_notice()
         {
             self.emit(CodeEvent::Notice {
@@ -542,6 +542,7 @@ mod tests {
         };
         actor.initialize().await.unwrap();
         let session = CodeSessionSummary {
+            thinking: Default::default(),
             id: "a".repeat(64),
             title: "Test".into(),
             folder: directory.to_str().unwrap().into(),

@@ -314,6 +314,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::InstructionsLoaded { session_id, .. }
         | CodeEvent::ModeChanged { session_id, .. }
         | CodeEvent::LanguageChanged { session_id, .. }
+        | CodeEvent::ThinkingChanged { session_id, .. }
         | CodeEvent::ModelChanged { session_id, .. }
         | CodeEvent::DraftSaved { session_id, .. }
         | CodeEvent::DraftFailed { session_id, .. }
@@ -435,6 +436,7 @@ mod tests {
     #[test]
     fn continue_picks_the_folders_latest_session() {
         let session = |id: &str, folder: &str, archived: bool| CodeSessionSummary {
+            thinking: Default::default(),
             id: id.into(),
             title: id.into(),
             folder: folder.into(),

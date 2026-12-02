@@ -17,6 +17,7 @@ use crate::Client;
 
 fn session() -> CodeSessionSummary {
     CodeSessionSummary {
+        thinking: Default::default(),
         id: "h1".into(),
         title: "Project".into(),
         folder: "/work/project".into(),

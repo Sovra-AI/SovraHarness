@@ -119,6 +119,56 @@ pub struct CodeSessionSummary {
     /// follow the project or choose.
     #[serde(default)]
     pub language: Option<String>,
+    /// How much the helper thinks before each step; `ModelDefault` is Sovra's light
+    /// default for coding (see `code_thinking_label`).
+    #[serde(default)]
+    pub thinking: crate::ai_tiers::ThinkingLevel,
+}
+
+/// The thinking levels a Code project offers, deepest last. The model's own default
+/// is not offered: for coding Sovra treats it as "think a little", which keeps every
+/// step to seconds, and anyone who wants more picks it here.
+pub const CODE_THINKING_LEVELS: [crate::ai_tiers::ThinkingLevel; 5] = [
+    crate::ai_tiers::ThinkingLevel::Off,
+    crate::ai_tiers::ThinkingLevel::Low,
+    crate::ai_tiers::ThinkingLevel::Medium,
+    crate::ai_tiers::ThinkingLevel::High,
+    crate::ai_tiers::ThinkingLevel::Max,
+];
+
+/// The level a project's setting means for coding: the light level stands in for the
+/// model's default.
+pub fn code_thinking(level: crate::ai_tiers::ThinkingLevel) -> crate::ai_tiers::ThinkingLevel {
+    match level {
+        crate::ai_tiers::ThinkingLevel::ModelDefault => crate::ai_tiers::ThinkingLevel::Low,
+        other => other,
+    }
+}
+
+/// A project's thinking level in plain words, for the chip and the picker.
+pub fn code_thinking_label(level: crate::ai_tiers::ThinkingLevel) -> &'static str {
+    match code_thinking(level) {
+        crate::ai_tiers::ThinkingLevel::ModelDefault | crate::ai_tiers::ThinkingLevel::Low => {
+            "Think a little"
+        }
+        crate::ai_tiers::ThinkingLevel::Off => "No thinking",
+        crate::ai_tiers::ThinkingLevel::Medium => "Think",
+        crate::ai_tiers::ThinkingLevel::High => "Think hard",
+        crate::ai_tiers::ThinkingLevel::Max => "Think deeply",
+    }
+}
+
+/// One line on what a level costs and gives, for the picker.
+pub fn code_thinking_hint(level: crate::ai_tiers::ThinkingLevel) -> &'static str {
+    match code_thinking(level) {
+        crate::ai_tiers::ThinkingLevel::ModelDefault | crate::ai_tiers::ThinkingLevel::Low => {
+            "fast; good for most coding"
+        }
+        crate::ai_tiers::ThinkingLevel::Off => "fastest; simple edits",
+        crate::ai_tiers::ThinkingLevel::Medium => "slower; trickier changes",
+        crate::ai_tiers::ThinkingLevel::High => "slow; plans and hard bugs",
+        crate::ai_tiers::ThinkingLevel::Max => "slowest; the hardest problems",
+    }
 }
 
 /// Languages the start page offers; any other is typed into the request.
@@ -196,6 +246,11 @@ pub enum CodeCommand {
     SetLanguage {
         session_id: String,
         language: Option<String>,
+    },
+    /// How much the helper thinks before each step in this project.
+    SetThinking {
+        session_id: String,
+        level: crate::ai_tiers::ThinkingLevel,
     },
     SetModel {
         session_id: String,
@@ -388,6 +443,10 @@ pub enum CodeEvent {
     LanguageChanged {
         session_id: String,
         language: Option<String>,
+    },
+    ThinkingChanged {
+        session_id: String,
+        level: crate::ai_tiers::ThinkingLevel,
     },
     ModelChanged {
         session_id: String,
@@ -703,6 +762,12 @@ impl CodeState {
             } => {
                 if let Some(session) = self.sessions.iter_mut().find(|s| s.id == *session_id) {
                     session.language.clone_from(language);
+                    self.error = None;
+                }
+            }
+            CodeEvent::ThinkingChanged { session_id, level } => {
+                if let Some(session) = self.sessions.iter_mut().find(|s| s.id == *session_id) {
+                    session.thinking = *level;
                     self.error = None;
                 }
             }
