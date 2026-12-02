@@ -142,8 +142,8 @@ pub use memory::{
     stored_version_link, validate_memory_batch, validate_memory_searches, validate_memory_vectors,
 };
 pub use people::{
-    EMPTY_PEOPLE_NOTE, Found, Handle, Lookup, NameMatch, PEOPLE_PAGE, PEOPLE_PULL_FAILED_NOTE,
-    PeopleBook, Person, Reach, SyncedContact, phone_digits,
+    EMPTY_PEOPLE_NOTE, Handle, Lookup, NameMatch, PEOPLE_PAGE, PEOPLE_PULL_FAILED_NOTE, PeopleBook,
+    Person, Reach, SyncedContact, phone_digits,
 };
 pub use protocol::{Command, Event};
 pub use providers::{
@@ -166,10 +166,11 @@ pub use schedules::{
     ResearchSend, RunOutcome, ScheduleBook, ScheduleCadence, ScheduleCommand, ScheduleError,
     ScheduleEvent, ScheduleItem, ScheduleRun, ScheduleStats, ScheduleStatus, ScheduleStore,
     ScheduledSend, TickEffect, TimelineMark, TimelineMarkKind, TimelineRange, Weekday,
-    complete_run, compute_stats, create_in_book, create_research_in_book, default_schedules,
-    delete_in_book, due_retries, finish_attempt, next_retry_at, next_run_after, parse_cadence,
-    pause_in_book, recover_runs, research_digest, resume_in_book, run_now_in_book, snapshot_event,
-    tick, timeline_marks,
+    bind_timed_recipient, complete_run, compute_stats, create_in_book, create_research_in_book,
+    create_send_in_book, default_schedules, delete_in_book, due_retries, finish_attempt,
+    next_retry_at, next_run_after, one_fresh_feature, parse_cadence, pause_in_book, pin_run_text,
+    recover_runs, research_digest, resume_in_book, run_now_in_book, snapshot_event,
+    take_fresh_feature, tick, timeline_marks,
 };
 pub use specialists::{SpecialistAgentSpec, default_sovra_srx_agents, specialist_id_for_route_key};
 pub use status::RuntimeStatus;

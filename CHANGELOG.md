@@ -41,16 +41,6 @@ package version.
   is set aside and never overwritten. Each fire, retry, confirmation and refusal
   is written to the log.
 
-- **Contacts are found the way you say them.** A contact saved as exactly the
-  name you ask for wins over longer names, so "Dad" no longer stalls beside "Dad
-  Barney New 2025". "My dad", "father" or "mum" find a card saved under the family
-  word, emoji and punctuation in names are ignored, and two cards with the very
-  same name still ask which. Every match now carries its phone numbers, email
-  addresses and a recipient the helper can use straight away. When a name is
-  ambiguous, each candidate is listed with its number so your choice can be acted
-  on. The scheduling and Google email helpers can look people up themselves,
-  instead of asking you for a number Sovra already has.
-
 - **Hourly messages with varied wording.** The schedule helper can save a set of
   messages that take turns, one per run, keeping the next text across restarts.
   Each text is validated before saving; skipped overlaps and failed saves keep
@@ -58,6 +48,33 @@ package version.
   instead of silently becoming daily tasks.
   Timed messages now offer **Send now**, which dispatches the saved message through
   the scheduler instead of asking a chat model to draft it again.
+
+- **Contacts are found the way you say them.** A contact saved as exactly the
+  name you ask for wins over longer names, so "Dad" no longer stalls beside "Dad
+  Barney New 2025", in chat and when scheduling. "My dad", "father" or "mum" find
+  a card saved under the family word, emoji and punctuation in names are ignored,
+  and two cards with the very same name still ask which. Every match now carries
+  its phone numbers and email addresses. The scheduling and Google email helpers
+  can look people up themselves instead of asking you for a number Sovra already
+  has.
+
+- **Timed feature texts read cleanly.** A feature looked up on the web no longer
+  carries feed leftovers such as `]]>` into the message sent to a person.
+
+- **A timed WhatsApp to one saved person can look up a new fact each time.**
+  Saying "text my dad every 10 minutes for 1 hour" about the iPhone Duo is still
+  one job to that person. Each time it is due, Sovra looks up one feature and
+  sends only that. The six texts are different. It does not save one paragraph
+  and repeat it. If a lookup finds nothing, or only a feature this job already
+  sent, it sends nothing and does not make a feature up.
+
+- **WhatsApp contact search looks through everyone who is saved.** Saying "dad"
+  finds a saved person named Dad, including from "my dad", and a last name finds
+  that person too. A timed text to one matching person is saved to that person.
+  If several people match, their names are shown so you can choose. If nobody
+  matches, Sovra says how many contacts it looked through. "Every 10 minutes for
+  1 hour" is one WhatsApp job: it sends at the start and every 10 minutes through
+  50 minutes, then stops. It does not send again at 60 minutes or on the next day.
 
 - **The guided tour steps aside once taken.** After someone finishes or skips the
   tour, the sidebar's **Take a guided tour** button, the setup bar's **Quick tour**

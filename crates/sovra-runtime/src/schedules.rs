@@ -15,12 +15,13 @@ use async_channel::{Receiver, Sender};
 use serde_json::json;
 use sovra_adk::{ScheduleTools, SearchClient};
 use sovra_core::connections::{ConnectionCommand, SyncedGroup};
+use sovra_core::people::PeopleBook;
 use sovra_core::{
     AttemptOutcome, AttemptVerdict, Command, DueFire, Event, FailureKind, ScheduleBook,
     ScheduleCommand, ScheduleError, ScheduleEvent, ScheduleStore, Timestamp, complete_run,
-    create_in_book, create_research_in_book, delete_in_book, due_retries, finish_attempt,
-    next_retry_at, pause_in_book, recover_runs, resume_in_book, run_now_in_book, snapshot_event,
-    tick,
+    create_in_book, create_research_in_book, create_send_in_book, delete_in_book, due_retries,
+    finish_attempt, next_retry_at, pause_in_book, pin_run_text, recover_runs, resume_in_book,
+    run_now_in_book, snapshot_event, take_fresh_feature, tick,
 };
 use tokio::sync::RwLock;
 use tokio::sync::oneshot;
@@ -230,6 +231,10 @@ pub(crate) struct SchedulesRuntime {
 }
 
 impl SchedulesRuntime {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the schedule worker is wired once from the composition root; each dependency stays a separate argument"
+    )]
     pub(crate) fn start(
         store: Option<Arc<dyn ScheduleStore>>,
         events: Sender<Event>,
@@ -237,6 +242,7 @@ impl SchedulesRuntime {
         tz_offset_minutes: i32,
         handle: &tokio::runtime::Handle,
         groups: Arc<RwLock<Vec<SyncedGroup>>>,
+        people: Arc<RwLock<PeopleBook>>,
         search: SearchClient,
     ) -> (Self, Sender<Event>) {
         let store = store.unwrap_or_else(|| Arc::new(MemoryScheduleStore::default()));
@@ -251,6 +257,7 @@ impl SchedulesRuntime {
             commands_tx,
             tz_offset_minutes,
             groups,
+            people,
             search,
         };
         let task = handle.spawn(worker.run(inbox, outcomes));
@@ -391,6 +398,8 @@ struct Worker {
     tz_offset_minutes: i32,
     /// Groups the connections actor has stored. Create reads this; it does not send.
     groups: Arc<RwLock<Vec<SyncedGroup>>>,
+    /// Saved people a timed message may name by any part of the name.
+    people: Arc<RwLock<PeopleBook>>,
     search: SearchClient,
 }
 
@@ -568,15 +577,32 @@ impl Worker {
                 send,
             } => {
                 created = Some(
-                    create_in_book(
-                        &mut self.book,
-                        &name,
-                        &cadence,
-                        &prompt,
-                        send,
-                        at,
-                        self.tz_offset_minutes,
-                    )
+                    match send {
+                        Some(send) => {
+                            let people = self.people.read().await.clone();
+                            let groups = self.groups.read().await.clone();
+                            create_send_in_book(
+                                &mut self.book,
+                                &people,
+                                &groups,
+                                &name,
+                                &cadence,
+                                &prompt,
+                                send,
+                                at,
+                                self.tz_offset_minutes,
+                            )
+                        }
+                        None => create_in_book(
+                            &mut self.book,
+                            &name,
+                            &cadence,
+                            &prompt,
+                            None,
+                            at,
+                            self.tz_offset_minutes,
+                        ),
+                    }
                     .map_err(|error| error.to_string())?,
                 );
             }
@@ -586,6 +612,7 @@ impl Worker {
                 prompt,
                 request,
             } => {
+                let people = self.people.read().await.clone();
                 let groups = self.groups.read().await.clone();
                 created = Some(
                     create_research_in_book(
@@ -594,6 +621,7 @@ impl Worker {
                         &cadence,
                         &prompt,
                         request,
+                        &people,
                         &groups,
                         at,
                         self.tz_offset_minutes,
@@ -734,40 +762,16 @@ impl Worker {
         let _ = self
             .events
             .send(Event::Schedule(ScheduleEvent::Fired {
-                schedule_id: fire.schedule_id,
+                schedule_id: fire.schedule_id.clone(),
                 session_id: fire.session_id.clone(),
-                name: fire.name,
+                name: fire.name.clone(),
             }))
             .await;
-        if let Some(research) = fire.research {
-            match self.search.digest(&research.query).await {
-                Ok(summary) => {
-                    let _ = self
-                        .commands_tx
-                        .send(Command::Connections(ConnectionCommand::SendScheduled {
-                            session_id: fire.session_id,
-                            channel: research.channel,
-                            recipient: research.recipient,
-                            text: summary,
-                            // The note is written afresh each time, so an
-                            // earlier attempt's id does not belong to it.
-                            wire_id: None,
-                        }))
-                        .await;
-                }
-                Err(error) => {
-                    // A search that failed sent nothing. It is worth another try.
-                    let outcome = AttemptOutcome::Failed {
-                        reason: error,
-                        kind: FailureKind::Transient,
-                        wire_id: None,
-                    };
-                    self.finish_run(&fire.session_id, outcome, now()).await;
-                    if let Err(error) = self.persist().await {
-                        self.report_error(error).await;
-                    }
-                    self.publish_snapshot().await;
-                }
+        if let Some(research) = fire.research.clone() {
+            if research.recipient.starts_with("person:") {
+                self.dispatch_person_feature(fire, research).await;
+            } else {
+                self.dispatch_research_summary(fire, research).await;
             }
             return;
         }
@@ -786,6 +790,107 @@ impl Worker {
             },
         };
         let _ = self.commands_tx.send(command).await;
+    }
+
+    /// A saved person gets one finding this job has not already sent.
+    async fn dispatch_person_feature(&mut self, fire: DueFire, research: sovra_core::ResearchSend) {
+        let ranked = match self.search.ranked(&research.query).await {
+            Ok(ranked) => ranked,
+            Err(error) => {
+                self.retry_failed_lookup(&fire.session_id, error).await;
+                return;
+            }
+        };
+        let Some(text) = take_fresh_feature(&mut self.book, &fire.schedule_id, &ranked) else {
+            self.finish_research_without_send(&fire.session_id, "Nothing new to send.".into())
+                .await;
+            return;
+        };
+        // The finding is now marked as sent. Keep its words on the run, so a
+        // retry sends this same finding and does not spend another one.
+        pin_run_text(
+            &mut self.book,
+            &fire.session_id,
+            sovra_core::ScheduledSend {
+                channel: research.channel,
+                recipient: research.recipient.clone(),
+                text: text.clone(),
+                alternatives: Vec::new(),
+                stop_after_last: false,
+            },
+        );
+        if let Err(error) = self.persist().await {
+            if let Some(saved) = self
+                .book
+                .schedules
+                .iter_mut()
+                .find(|item| item.id == fire.schedule_id)
+                .and_then(|item| item.research.as_mut())
+            {
+                saved.sent.pop();
+            }
+            self.report_error(error).await;
+            self.finish_research_without_send(&fire.session_id, "Could not save schedules.".into())
+                .await;
+            return;
+        }
+        let _ = self
+            .commands_tx
+            .send(Command::Connections(ConnectionCommand::SendScheduled {
+                session_id: fire.session_id,
+                channel: research.channel,
+                recipient: research.recipient,
+                text,
+                wire_id: None,
+            }))
+            .await;
+    }
+
+    /// A group still gets one short note that can mention several findings.
+    async fn dispatch_research_summary(
+        &mut self,
+        fire: DueFire,
+        research: sovra_core::ResearchSend,
+    ) {
+        match self.search.digest(&research.query).await {
+            Ok(summary) => {
+                let _ = self
+                    .commands_tx
+                    .send(Command::Connections(ConnectionCommand::SendScheduled {
+                        session_id: fire.session_id,
+                        channel: research.channel,
+                        recipient: research.recipient,
+                        text: summary,
+                        // The note is written afresh each time, so an
+                        // earlier attempt's id does not belong to it.
+                        wire_id: None,
+                    }))
+                    .await;
+            }
+            Err(error) => self.retry_failed_lookup(&fire.session_id, error).await,
+        }
+    }
+
+    /// A lookup that failed sent nothing, so it is worth another try.
+    async fn retry_failed_lookup(&mut self, session_id: &str, error: String) {
+        let outcome = AttemptOutcome::Failed {
+            reason: error,
+            kind: FailureKind::Transient,
+            wire_id: None,
+        };
+        self.finish_run(session_id, outcome, now()).await;
+        if let Err(error) = self.persist().await {
+            self.report_error(error).await;
+        }
+        self.publish_snapshot().await;
+    }
+
+    async fn finish_research_without_send(&mut self, session_id: &str, error: String) {
+        complete_run(&mut self.book, session_id, false, Some(error), now());
+        if let Err(error) = self.persist().await {
+            self.report_error(error).await;
+        }
+        self.publish_snapshot().await;
     }
 
     async fn persist(&self) -> Result<(), String> {

@@ -174,6 +174,22 @@ pub fn finish_attempt(
     }
 }
 
+/// Fixes the words of an open run once they have been written at fire time (a
+/// looked-up note). A retry then repeats exactly those words, under the same
+/// message id, and does not look anything up again.
+pub fn pin_run_text(book: &mut ScheduleBook, session_id: &str, send: ScheduledSend) {
+    if let Some(pending) = book
+        .runs
+        .iter_mut()
+        .rev()
+        .find(|run| run.session_id == session_id && run.finished_at.is_none())
+        .and_then(|run| run.pending.as_mut())
+    {
+        pending.send = Some(send);
+        pending.research = None;
+    }
+}
+
 /// Waiting sends whose time has come, ready to dispatch again. Also closes
 /// waiting runs that were stopped, lost their task, or ran out of time.
 pub fn due_retries(book: &mut ScheduleBook, now: Timestamp) -> Vec<DueFire> {

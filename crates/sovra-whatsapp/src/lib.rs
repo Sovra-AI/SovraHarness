@@ -9,7 +9,7 @@
 //! sends what it is told to.
 //!
 //! `process_sync_task` is one large generated future. Awaiting it from this
-//! crate's contact refresh nests that layout past rustc's default query depth.
+//! crate's connect handler nests that layout past rustc's default query depth.
 #![recursion_limit = "256"]
 
 use std::path::{Path, PathBuf};
@@ -133,18 +133,8 @@ impl MessagingChannel for WhatsAppChannel {
             ChannelError::Failed(format!("Could not open the WhatsApp store: {error}"))
         })?;
 
-        // Reset only before the client exists. Resetting a connected client's
-        // collection races its own reserved sync and can corrupt the MAC baseline.
-        fresh_contact_and_chat_baseline(&store).await?;
         let sink = events.clone();
-        let delivery = Arc::new(Mutex::new(true));
-        let session_delivery = Arc::clone(&delivery);
         let book = Arc::clone(&self.book);
-        let pair_options = options.phone_number.map(|phone_number| PairCodeOptions {
-            phone_number,
-            ..PairCodeOptions::default()
-        });
-        let refresh_options = pair_options.clone();
         // Concurrent delivery does not drop a large address book. Contact rows
         // are independent, and an empty later name does not clear a saved one.
         let mut builder = Bot::builder()
@@ -154,38 +144,24 @@ impl MessagingChannel for WhatsAppChannel {
             .on_event(move |event, client| {
                 let sink = sink.clone();
                 let book = Arc::clone(&book);
-                let delivery = Arc::clone(&delivery);
-                let refresh_options = refresh_options.clone();
                 async move {
-                    // Publish in the same order as the learned book changes, even
-                    // though the library delivers independent events concurrently.
-                    {
-                        let enabled = delivery
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        if !*enabled {
-                            return;
-                        }
-                        for mapped in map_event(event.as_ref(), client.as_ref(), &book) {
-                            sink(mapped);
-                        }
+                    let connected = matches!(event.as_ref(), Event::Connected(_));
+                    for mapped in map_event(event.as_ref(), client.as_ref(), &book) {
+                        sink(mapped);
                     }
-                    // The SDK retires a refused/expired flow before this event.
-                    // Renew on its existing socket and identity; rebuilding the bot
-                    // would discard the very pairing session being refreshed.
-                    if matches!(event.as_ref(), Event::PairingCodeRefresh(refresh) if !refresh.force_manual)
-                        && let Some(options) = refresh_options
-                        && !client.is_logged_in()
-                        && !client.shutdown_signal().is_fired()
-                    {
-                        // Both success and failure are emitted by the SDK and
-                        // pass through the delivery fence above. Never log the code.
-                        let _ = client.pair_with_code(options).await;
+                    // The link is reported online before the replay, so a slow
+                    // collection fetch cannot hide that the phone connected.
+                    // The book lock is not held across this await.
+                    if connected {
+                        replay_contact_and_chat_collections(&client).await;
                     }
                 }
             });
-        if let Some(options) = pair_options {
-            builder = builder.with_pair_code(options);
+        if let Some(phone_number) = options.phone_number {
+            builder = builder.with_pair_code(PairCodeOptions {
+                phone_number,
+                ..PairCodeOptions::default()
+            });
         }
         let bot = builder
             .build()
@@ -199,7 +175,6 @@ impl MessagingChannel for WhatsAppChannel {
         Ok(Arc::new(Session {
             client,
             handle: Mutex::new(Some(handle)),
-            delivery: session_delivery,
         }))
     }
 
@@ -214,26 +189,6 @@ impl MessagingChannel for WhatsAppChannel {
         let Some(client) = self.live_client() else {
             return Ok(AddressBookSnapshot::default());
         };
-        if !client.is_connected() {
-            return Err(ChannelError::Unavailable(
-                "WhatsApp is offline. Contacts will refresh when it reconnects.".into(),
-            ));
-        }
-        // The runtime owns and cancels this background work. The library reserves
-        // collections and paginates them; zero-version collections request snapshots.
-        replay_contact_and_chat_collections(&client).await;
-        let backend = client.persistence_manager().backend();
-        if let Ok(mappings) = backend.get_all_lid_mappings().await {
-            let pairs: Vec<_> = mappings
-                .iter()
-                .map(|pair| (pair.lid.as_str(), pair.phone_number.as_str()))
-                .collect();
-            // These pairs also restore names that arrived in earlier history chunks.
-            self.book
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .seed_phone_mappings(&pairs);
-        }
         let groups = match client.groups().get_participating().await {
             Ok(found) => Ok(found
                 .into_iter()
@@ -284,9 +239,6 @@ fn remove_if_present(path: &Path) -> Result<(), ChannelError> {
 struct Session {
     client: Arc<Client>,
     handle: Mutex<Option<BotHandle>>,
-    /// The SDK's QR rotation can outlive its bot handle. Stop every callback
-    /// before shutdown so old sessions cannot alter the shared contact book.
-    delivery: Arc<Mutex<bool>>,
 }
 
 impl std::fmt::Debug for Session {
@@ -298,13 +250,6 @@ impl std::fmt::Debug for Session {
 }
 
 impl Session {
-    fn stop_delivery(&self) {
-        *self
-            .delivery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
-    }
-
     fn take_handle(&self) -> Option<BotHandle> {
         self.handle
             .lock()
@@ -313,39 +258,12 @@ impl Session {
     }
 }
 
-impl Drop for Session {
-    fn drop(&mut self) {
-        self.stop_delivery();
-    }
-}
-
-/// Phone numbers use the library's phone-number JID. A LID or a group keeps the
-/// address it already had. Those are different servers and must not be rebuilt
-/// into each other.
-fn text_destination(chat_jid: &str) -> Result<Jid, ChannelError> {
-    if let Some(digits) = sovra_core::people::phone_digits(chat_jid) {
-        return Ok(Jid::pn(digits));
-    }
-    chat_jid
-        .parse()
-        .map_err(|error| ChannelError::Failed(format!("Bad WhatsApp address: {error}")))
-}
-
-/// The library's message id is the only sign the stanza was handed over.
-fn require_message_id(message_id: String) -> Result<String, ChannelError> {
-    if message_id.trim().is_empty() {
-        Err(ChannelError::Failed(
-            "WhatsApp did not return a message id.".into(),
-        ))
-    } else {
-        Ok(message_id)
-    }
-}
-
 #[async_trait]
 impl ChannelSession for Session {
     async fn send_text(&self, chat_jid: &str, text: &str) -> Result<String, ChannelError> {
-        let to = text_destination(chat_jid)?;
+        let to: Jid = chat_jid
+            .parse()
+            .map_err(|error| ChannelError::Failed(format!("Bad WhatsApp address: {error}")))?;
         let sent = self.client.send_text(to, text).await.map_err(|error| {
             ChannelError::Failed(format!("WhatsApp did not accept the message: {error}"))
         })?;
@@ -367,7 +285,9 @@ impl ChannelSession for Session {
         text: &str,
         message_id: &str,
     ) -> Result<String, ChannelError> {
-        let to = text_destination(chat_jid)?;
+        let to: Jid = chat_jid
+            .parse()
+            .map_err(|error| ChannelError::Failed(format!("Bad WhatsApp address: {error}")))?;
         let options = SendOptions::default().with_message_id(message_id);
         let sent = self
             .client
@@ -382,7 +302,6 @@ impl ChannelSession for Session {
     }
 
     async fn logout(&self) {
-        self.stop_delivery();
         self.client.logout().await;
         if let Some(handle) = self.take_handle() {
             handle.shutdown().await;
@@ -390,7 +309,6 @@ impl ChannelSession for Session {
     }
 
     async fn stop(&self) {
-        self.stop_delivery();
         if let Some(handle) = self.take_handle() {
             handle.shutdown().await;
         } else {
@@ -416,13 +334,6 @@ fn map_event(event: &Event, client: &Client, book: &Mutex<map::LearnedBook>) -> 
             code: code.code.clone(),
             expires_in_secs: secs(code.timeout),
         }],
-        Event::PairingCodeRefresh(refresh) => vec![ChannelEvent::PairingCodeFailed {
-            message: if refresh.force_manual {
-                "WhatsApp needs a new linking code. Choose Get a code to continue."
-            } else {
-                "WhatsApp needs a new linking code. Getting a replacement…"
-            }.into(),
-        }],
         Event::PairingCodeError(error) => vec![ChannelEvent::PairingCodeFailed {
             message: match &error.rejection {
                 Some(rejection) => format!(
@@ -431,15 +342,6 @@ fn map_event(event: &Event, client: &Client, book: &Mutex<map::LearnedBook>) -> 
                 None => "WhatsApp did not answer the phone-number request. Scan the QR code instead.".into(),
             },
         }],
-        Event::PairingQrCodesExhausted(expired) if !expired.disconnected => {
-            // A phone code has its own lifetime on this socket. Remove the
-            // expired QR without telling the runtime to stop the active link.
-            vec![ChannelEvent::QrCode {
-                payload: String::new(),
-                matrix: Vec::new(),
-                expires_in_secs: 0,
-            }]
-        }
         Event::PairingQrCodesExhausted(_) => vec![ChannelEvent::Failed {
             message: "The QR code expired before it was scanned. Click Connect WhatsApp to get a new one.".into(),
         }],
@@ -522,13 +424,6 @@ fn map_event(event: &Event, client: &Client, book: &Mutex<map::LearnedBook>) -> 
         }
         Event::ContactUpdate(update) => contacts_from_update(update, book),
         Event::HistorySync(history) => events_from_history(history, book),
-        Event::PushNameUpdate(update) => {
-            let id = update.jid.to_non_ad_string();
-            publish(book, map::SyncBatch {
-                push_names: &[(&id, &update.new_push_name)],
-                ..map::SyncBatch::empty()
-            })
-        },
         Event::PinUpdate(update) => named_chat(book, &update.jid),
         Event::MuteUpdate(update) => named_chat(book, &update.jid),
         Event::ArchiveUpdate(update) => named_chat(book, &update.jid),
@@ -543,6 +438,17 @@ fn map_event(event: &Event, client: &Client, book: &Mutex<map::LearnedBook>) -> 
         // Clearing a chat keeps the person. Muting someone's status is not a
         // chat to store. The wildcard also covers presence and calls.
         _ => Vec::new(),
+    }
+}
+
+/// The library's message id is the only sign the stanza was handed over.
+fn require_message_id(message_id: String) -> Result<String, ChannelError> {
+    if message_id.trim().is_empty() {
+        Err(ChannelError::Failed(
+            "WhatsApp did not return a message id.".into(),
+        ))
+    } else {
+        Ok(message_id)
     }
 }
 
@@ -583,7 +489,7 @@ fn delivered(kind: &ReceiptType, from_me: bool, message_ids: Vec<String>) -> Vec
 fn publish(book: &Mutex<map::LearnedBook>, batch: map::SyncBatch<'_>) -> Vec<ChannelEvent> {
     book.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .apply(batch)
+        .publish(map::map_sync(batch))
 }
 
 fn named_chat(book: &Mutex<map::LearnedBook>, jid: &Jid) -> Vec<ChannelEvent> {
@@ -616,7 +522,14 @@ fn contacts_from_update(
 ) -> Vec<ChannelEvent> {
     let jid = update.jid.to_non_ad_string();
     let action = update.action.as_ref();
-    let row = contact_row(&jid, action);
+    let row = map::ContactRow {
+        jid: &jid,
+        pn_jid: action.pn_jid.as_deref(),
+        full_name: action.full_name.as_deref(),
+        first_name: action.first_name.as_deref(),
+        save_on_primary_addressbook: action.save_on_primary_addressbook,
+        removed: false,
+    };
     publish(
         book,
         map::SyncBatch {
@@ -624,30 +537,6 @@ fn contacts_from_update(
             ..map::SyncBatch::empty()
         },
     )
-}
-
-fn contact_row<'a>(
-    jid: &'a str,
-    action: &'a wa::sync_action_value::ContactAction,
-) -> map::ContactRow<'a> {
-    map::ContactRow {
-        jid: action
-            .lid_jid
-            .as_deref()
-            .filter(|lid| is_person_jid(jid) && sovra_core::people::whatsapp_lid(lid).is_some())
-            .unwrap_or(jid),
-        pn_jid: if sovra_core::people::phone_digits(jid).is_some() {
-            Some(jid)
-        } else {
-            action.pn_jid.as_deref()
-        },
-        full_name: action.full_name.as_deref(),
-        first_name: action.first_name.as_deref(),
-        // This is a saved WhatsApp contact even when it is not saved in the
-        // phone's OS address book (save_on_primary_addressbook = false).
-        save_on_primary_addressbook: Some(true),
-        removed: false,
-    }
 }
 
 /// Conversation metadata from one history chunk. Every sync type is mapped the
@@ -685,7 +574,7 @@ fn events_from_history(
             pn_jid: row.pn_jid.as_deref(),
             full_name: row.full_name.as_deref(),
             first_name: row.first_name.as_deref(),
-            save_on_primary_addressbook: Some(true),
+            save_on_primary_addressbook: None,
             removed: false,
         })
         .collect();
@@ -806,28 +695,12 @@ fn fields_from_history(history: &wa::HistorySync) -> CollectedHistory {
     }
 }
 
-fn is_person_jid(jid: &str) -> bool {
-    sovra_core::people::phone_digits(jid).is_some()
-        || sovra_core::people::whatsapp_lid(jid).is_some()
-}
-
 fn owned_chat(conversation: &wa::Conversation) -> OwnedChat {
     OwnedChat {
-        id: conversation
-            .lid_jid
-            .as_ref()
-            .filter(|lid| {
-                is_person_jid(&conversation.id) && sovra_core::people::whatsapp_lid(lid).is_some()
-            })
-            .unwrap_or(&conversation.id)
-            .clone(),
+        id: conversation.id.clone(),
         name: conversation.name.clone(),
         display_name: conversation.display_name.clone(),
-        pn_jid: if sovra_core::people::phone_digits(&conversation.id).is_some() {
-            Some(conversation.id.clone())
-        } else {
-            conversation.pn_jid.clone()
-        },
+        pn_jid: conversation.pn_jid.clone(),
     }
 }
 
@@ -848,35 +721,38 @@ fn contact_and_chat_collections() -> [WAPatchName; 3] {
 /// fresh baseline, so the same snapshot is applied and its rows are dispatched.
 /// Old mutation MACs are cleared with that baseline; leftover ones would
 /// disagree with the next patch. The session file is not deleted.
-async fn fresh_contact_and_chat_baseline(backend: &dyn AppSyncStore) -> Result<(), ChannelError> {
+async fn fresh_contact_and_chat_baseline(backend: &dyn AppSyncStore) {
     for name in contact_and_chat_collections() {
         let collection = name.as_str();
-        backend
-            .set_version(collection, HashState::default())
-            .await
-            .map_err(|error| {
-                ChannelError::Failed(format!(
-                    "Could not prepare WhatsApp contacts for sync: {error}"
-                ))
-            })?;
-        backend
-            .clear_mutation_macs(collection)
-            .await
-            .map_err(|error| {
-                ChannelError::Failed(format!(
-                    "Could not prepare WhatsApp contact changes: {error}"
-                ))
-            })?;
+        // Lower the version first. Clearing MACs while the version is still
+        // current would make the next incremental patch fail its check.
+        if let Err(error) = backend.set_version(collection, HashState::default()).await {
+            tracing::warn!(
+                collection,
+                %error,
+                "could not lower the WhatsApp collection before asking for its snapshot"
+            );
+            continue;
+        }
+        if let Err(error) = backend.clear_mutation_macs(collection).await {
+            tracing::warn!(
+                collection,
+                %error,
+                "could not clear old WhatsApp chat rows before the snapshot"
+            );
+        }
     }
-    Ok(())
 }
 
 async fn replay_contact_and_chat_collections(client: &Arc<Client>) {
+    let backend = client.persistence_manager().backend();
+    let sync: &dyn AppSyncStore = backend.as_ref();
+    fresh_contact_and_chat_baseline(sync).await;
     for name in contact_and_chat_collections() {
         client
             .process_sync_task(MajorSyncTask::AppStateSync {
                 name,
-                full_sync: false,
+                full_sync: true,
             })
             .await;
     }
@@ -966,6 +842,7 @@ mod tests {
         // Answers to receipts and notifications carry ids of other stanzas.
         assert_eq!(server_ack(Some("receipt"), "3EB0AA", None), Vec::new());
         assert_eq!(server_ack(Some("message"), "", None), Vec::new());
+        assert!(require_message_id(String::new()).is_err());
     }
 
     #[test]
@@ -984,103 +861,6 @@ mod tests {
             delivered(&ReceiptType::Delivered, false, Vec::new()),
             Vec::new()
         );
-    }
-
-    #[test]
-    fn a_phone_address_is_the_library_phone_jid_and_an_empty_id_is_not_success() {
-        let phone = text_destination("447700900111@s.whatsapp.net").expect("phone");
-        assert!(phone.is_pn());
-        assert!(!phone.is_lid());
-        assert_eq!(phone.to_string(), "447700900111@s.whatsapp.net");
-        let lid = text_destination("15550000001@lid").expect("hidden id");
-        assert!(lid.is_lid());
-        assert!(!lid.is_pn());
-        let group = text_destination("120363111@g.us").expect("group");
-        assert!(!group.is_pn());
-        assert!(!group.is_lid());
-        assert_eq!(group.to_string(), "120363111@g.us");
-        assert_eq!(require_message_id("3EB0ABC".into()).expect("id"), "3EB0ABC");
-        assert!(require_message_id(String::new()).is_err());
-    }
-
-    #[tokio::test]
-    async fn sdk_pairing_refresh_invalidates_the_code_and_distinguishes_manual_retry() {
-        let dir = std::env::temp_dir().join(format!("sovra-wa-refresh-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let url = dir.join("session.sqlite").to_string_lossy().into_owned();
-        let bot = Bot::builder()
-            .with_backend(SqliteStore::new(&url).await.unwrap())
-            .with_version((2, 3000, 123_456_789))
-            .build()
-            .await
-            .unwrap();
-        let client = bot.client();
-        let book = Mutex::new(map::LearnedBook::default());
-        for (manual, expected) in [
-            (
-                false,
-                "WhatsApp needs a new linking code. Getting a replacement…",
-            ),
-            (
-                true,
-                "WhatsApp needs a new linking code. Choose Get a code to continue.",
-            ),
-        ] {
-            let event = Event::PairingCodeRefresh(
-                whatsapp_rust::types::events::PairingCodeRefresh::builder()
-                    .force_manual(manual)
-                    .build(),
-            );
-            let mapped = map_event(&event, &client, &book);
-            assert!(
-                matches!(mapped.as_slice(), [ChannelEvent::PairingCodeFailed { message }] if message == expected)
-            );
-        }
-        for disconnected in [false, true] {
-            let event = Event::PairingQrCodesExhausted(
-                whatsapp_rust::types::events::PairingQrCodesExhausted::builder()
-                    .disconnected(disconnected)
-                    .build(),
-            );
-            let mapped = map_event(&event, &client, &book);
-            if disconnected {
-                assert!(matches!(mapped.as_slice(), [ChannelEvent::Failed { .. }]));
-            } else {
-                assert!(
-                    matches!(mapped.as_slice(), [ChannelEvent::QrCode { payload, matrix, expires_in_secs: 0 }] if payload.is_empty() && matrix.is_empty()),
-                    "QR expiry must retire only the QR while the phone-code connection stays alive"
-                );
-            }
-        }
-        drop(client);
-        drop(bot);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn app_state_keeps_the_index_phone_and_action_hidden_id_for_whatsapp_only_contacts() {
-        let book = Mutex::new(map::LearnedBook::default());
-        let action = wa::sync_action_value::ContactAction {
-            full_name: Some("Sam Rivera".into()),
-            lid_jid: Some("123456789012345@lid".into()),
-            save_on_primary_addressbook: Some(false),
-            ..Default::default()
-        };
-        let row = contact_row("447700900111@s.whatsapp.net", &action);
-        publish(
-            &book,
-            map::SyncBatch {
-                contacts: &[row],
-                ..map::SyncBatch::empty()
-            },
-        );
-        let contacts = book.lock().unwrap().snapshot_contacts();
-        assert_eq!(contacts.len(), 1);
-        assert_eq!(contacts[0].lid.as_deref(), Some("123456789012345@lid"));
-        assert_eq!(contacts[0].phone, "447700900111");
-        assert!(contacts[0].is_saved);
-        let group_row = contact_row("120363111@g.us", &action);
-        assert!(map::map_contact_row(group_row, &std::collections::HashMap::new()).is_none());
     }
 
     #[test]
@@ -1128,19 +908,11 @@ mod tests {
     fn a_history_chunk_keeps_the_hidden_id_the_push_name_and_the_inline_contact() {
         let history = wa::HistorySync {
             sync_type: wa::history_sync::HistorySyncType::INITIAL_BOOTSTRAP,
-            conversations: vec![
-                wa::Conversation {
-                    id: "123456789012345@lid".into(),
-                    name: Some("Ada Lovelace".into()),
-                    ..Default::default()
-                },
-                wa::Conversation {
-                    id: "447700900333@s.whatsapp.net".into(),
-                    lid_jid: Some("333333333333333@lid".into()),
-                    name: Some("Jo Rivera".into()),
-                    ..Default::default()
-                },
-            ],
+            conversations: vec![wa::Conversation {
+                id: "123456789012345@lid".into(),
+                name: Some("Ada Lovelace".into()),
+                ..Default::default()
+            }],
             pushnames: vec![wa::Pushname {
                 id: Some("447700900666@s.whatsapp.net".into()),
                 pushname: Some("Pat Lee".into()),
@@ -1193,13 +965,6 @@ mod tests {
                     .any(|contact| contact.phone == "447700900111" && contact.name == "Sam Rivera")
             );
             assert!(
-                contacts
-                    .iter()
-                    .any(|contact| contact.phone == "447700900333"
-                        && contact.lid.as_deref() == Some("333333333333333@lid")
-                        && contact.name == "Jo Rivera")
-            );
-            assert!(
                 !contacts
                     .iter()
                     .any(|contact| contact.phone == "123456789012345")
@@ -1208,7 +973,7 @@ mod tests {
     }
 
     #[test]
-    fn collections_are_reset_before_start_and_refresh_uses_reserved_incremental_sync() {
+    fn a_later_connect_asks_for_contact_and_chat_collections_without_deleting_the_session() {
         let names: Vec<_> = contact_and_chat_collections()
             .into_iter()
             .map(|name| name.as_str())
@@ -1218,15 +983,35 @@ mod tests {
             ["critical_unblock_low", "regular_low", "regular_high"]
         );
         let src = link_source();
-        assert!(
-            src.find("fresh_contact_and_chat_baseline(&store)").unwrap()
-                < src.find("Bot::builder()").unwrap()
-        );
-        let replay = &src[src
+        let start = src
             .find("async fn replay_contact_and_chat_collections")
-            .unwrap()..];
-        assert!(!replay.contains("fresh_contact_and_chat_baseline"));
-        assert!(replay.contains("full_sync: false"));
+            .expect("replay");
+        let body = &src[start..];
+        let end = body.find("\nfn ").expect("next item");
+        let body = &body[..end];
+        assert!(body.contains("full_sync: true"));
+        assert!(body.contains("process_sync_task"));
+        let fresh = body
+            .find("fresh_contact_and_chat_baseline")
+            .expect("a matched collection is lowered before the snapshot");
+        let sync = body.find("process_sync_task").expect("snapshot request");
+        assert!(
+            fresh < sync,
+            "a version-matched collection must be lowered before the snapshot is requested"
+        );
+        assert!(!body.contains("forget("));
+        assert!(!body.contains("remove_file"));
+        assert!(!body.contains(DB_FILE));
+        let handler = src.find(".on_event(").expect("handler");
+        let handler = &src[handler..src.find("if let Some(phone_number)").expect("pair")];
+        let sink_at = handler.find("sink(mapped)").expect("connected is reported");
+        let replay_at = handler
+            .find("replay_contact_and_chat_collections")
+            .expect("replay follows");
+        assert!(
+            sink_at < replay_at,
+            "the link is reported online before contact collections are fetched again"
+        );
     }
 
     #[test]
@@ -1283,9 +1068,7 @@ mod tests {
                     .await
                     .expect("seed other mac");
 
-                fresh_contact_and_chat_baseline(&store)
-                    .await
-                    .expect("baseline");
+                fresh_contact_and_chat_baseline(&store).await;
 
                 for name in contact_and_chat_collections() {
                     let state = store.get_version(name.as_str()).await.expect("version");

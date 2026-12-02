@@ -16,8 +16,10 @@ task** reopens it. After a confirmed save, the next new task starts with empty
 fields. A blank timing field means every day at 9:00.
 
 Examples of supported cadence text are `in 1 minute`, `just once`,
-`every weekday at 9`, `Fridays at 4`, `every 4 hours`, and `every 10 minutes`.
-You can also ask the
+`every weekday at 9`, `Fridays at 4`, `every 4 hours`, `every 10 minutes`, and
+`every 10 minutes for 1 hour`. That last phrase is one job. It sends when you save
+it, then every 10 minutes, and it stops before the hour is over. It is not six
+separate reminders and it is not every hour. You can also ask the
 schedule helper in chat to create or manage a task. Check the saved task rather
 than treating a conversational promise as confirmation.
 
@@ -59,8 +61,10 @@ new offset. The run history retains at most 200 entries across the schedule book
 The chat helper can create a confirmed WhatsApp or Telegram text with the app,
 recipient, exact wording and time. Creating this job authorizes the later send;
 there is no second **Send** review when it fires. Use a concrete recipient, such
-as an international number, exact chat/group ID or a selected saved person.
-A first name alone is refused. The channel must be connected when the job runs.
+as an international number, exact chat/group ID, or the name of one saved person.
+A name that matches one saved person is stored as that person. If several people
+match, their names are shown and the job is not saved. A saved person with no
+WhatsApp number is not given a made-up number. The channel must be connected when the job runs.
 See [Messaging](communications.md) for recipient and delivery limitations.
 
 For different wording each time, ask the chat helper for messages that take turns,
@@ -72,12 +76,16 @@ or need a model connection to send. The next text survives restarting the app an
 clearing old run history. A dispatched attempt advances the rotation even if the
 channel fails; skipped overlaps and failed schedule saves do not advance it.
 
-A confirmed web search can be saved the same way for one WhatsApp group. The
-words to search for are stored; the short note is written when the job fires,
-from that search, and sent to the one group named when you confirmed. A unique
-group name is stored as that group's id. Nothing is sent when the job is saved.
-If the name matches more than one group, or none, the job is refused in plain
-words and is not scheduled. `every morning at 6:15 am` and `every morning at 615 am`
+A confirmed web search can be saved the same way for one WhatsApp group, or for
+one saved person. The words to search for are stored. Nothing is sent when the
+job is saved. A group gets one short note when the job fires. A saved person
+gets one new finding each time, and only that finding: a lookup that finds
+nothing, or only a finding this job already sent, sends nothing and does not
+make a finding up. "Every 10 minutes for 1 hour" to Dad is still one job. It
+sends at the start and every 10 minutes through 50 minutes, then stops. A unique
+group name is stored as that group's id. A unique saved name is stored as that
+person. If the name matches more than one person or group, or none, the job is
+refused in plain words and is not scheduled. `every morning at 6:15 am` and `every morning at 615 am`
 both mean every day at 06:15 in the task's saved UTC offset. At offset +240
 (Dubai / UAE), 06:15 local is 02:15 UTC. The app must be running and WhatsApp
 connected when the job fires. A disconnected WhatsApp records a failed run and

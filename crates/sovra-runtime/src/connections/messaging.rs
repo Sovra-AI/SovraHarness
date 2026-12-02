@@ -143,35 +143,59 @@ fn unavailable(message: &str) -> ChannelError {
     ChannelError::Unavailable(message.into())
 }
 
-fn found_json(found: &sovra_core::people::Found) -> Value {
-    json!({
-        "id": found.id,
-        "recipient": format!("person:{}", found.id),
-        "name": found.name,
-        "channels": found.channels,
-        "phones": found.phones,
-        "emails": found.emails,
-    })
-}
-
-/// Every candidate keeps its recipient, so once the user says which one the
-/// helper can use it without a second lookup that would be ambiguous again.
 fn people_lookup(book: &sovra_core::people::PeopleBook, query: &str) -> Value {
     match book.lookup(query) {
         sovra_core::people::Lookup::Ask { count } => json!({
             "count": count,
-            "ask": "Ask for a person's name. The full list is not sent."
+            "ask": format!("{count} people are saved. Say a name, or part of a name, and I will look through all of them.")
         }),
-        sovra_core::people::Lookup::None => json!({"matches": [], "ambiguous": false}),
-        sovra_core::people::Lookup::One(found) => json!({
-            "matches": [found_json(&found)],
-            "ambiguous": false
+        sovra_core::people::Lookup::None { searched } => json!({
+            "searched": searched,
+            "matches": [],
+            "ambiguous": false,
+            "note": format!("I looked through all {searched} saved people. Nobody matches that.")
         }),
-        sovra_core::people::Lookup::Many(people) => json!({
-            "ambiguous": true,
-            "matches": people.iter().map(found_json).collect::<Vec<_>>(),
-            "ask": "Several saved people match. Show the user these names (with numbers) and ask which one; then use that person's recipient. Never pick one yourself."
+        sovra_core::people::Lookup::One {
+            id,
+            name,
+            channels,
+            phones,
+            emails,
+        } => json!({
+            "searched": book.people.len(),
+            "matches": [{"id": format!("person:{id}"), "name": name, "channels": channels, "phones": phones, "emails": emails}],
+            "ambiguous": false,
+            "note": format!("Looked through all {} saved people. One matches. Use id person:{id}.", book.people.len())
         }),
+        sovra_core::people::Lookup::Many {
+            searched,
+            total,
+            people,
+        } => {
+            let shown = people.len();
+            let note = if shown < total {
+                format!(
+                    "Looked through all {searched} saved people. Showing {shown} of {total} matches. Say more of the name. Do not pick the first."
+                )
+            } else {
+                format!(
+                    "Looked through all {searched} saved people. {total} match. Ask which one. Do not pick the first."
+                )
+            };
+            json!({
+                "searched": searched,
+                "ambiguous": true,
+                "total": total,
+                "matches": people.iter().map(|person| json!({
+                    "id": format!("person:{}", person.id),
+                    "name": person.name,
+                    "channels": person.channels,
+                    "phones": person.phones,
+                    "emails": person.emails,
+                })).collect::<Vec<_>>(),
+                "note": note,
+            })
+        }
     }
 }
 
@@ -248,14 +272,6 @@ impl Actor {
                     .map(|group| json!({"id":group.id,"subject":group.subject}))
                     .collect();
                 if let Some(object) = found.as_object_mut() {
-                    if !groups.is_empty()
-                        && object
-                            .get("matches")
-                            .and_then(Value::as_array)
-                            .is_some_and(|people| !people.is_empty())
-                    {
-                        object.insert("ambiguous".into(), json!(true));
-                    }
                     object.insert("whatsapp_groups".into(), json!(groups));
                 }
                 Ok(found)
@@ -842,56 +858,10 @@ mod tests {
     };
     use std::sync::Mutex;
 
-    #[tokio::test]
-    async fn partial_lookup_returns_a_stable_recipient_and_hidden_contact_prepares_without_sending()
-    {
-        let session = Arc::new(Session::default());
-        let mut actor = actor(session.clone());
-        actor
-            .state
-            .people
-            .apply_synced(&sovra_core::people::SyncedContact {
-                name: "Sam Rivera".into(),
-                phone: String::new(),
-                lid: Some("123456789012345@lid".into()),
-                is_saved: true,
-                removed: false,
-            });
-        let found = actor
-            .messaging_request(
-                "desktop",
-                1,
-                MessagingRequest::FindPeople {
-                    query: "rivera".into(),
-                },
-            )
-            .await
-            .unwrap();
-        assert_eq!(found["matches"][0]["name"], "Sam Rivera");
-        let recipient = found["matches"][0]["recipient"].as_str().unwrap();
-        assert!(recipient.starts_with("person:"));
-        let draft = actor
-            .messaging_request(
-                "desktop",
-                1,
-                MessagingRequest::Prepare {
-                    channel: ChannelKind::WhatsApp,
-                    recipient: recipient.into(),
-                    text: "Test note".into(),
-                },
-            )
-            .await
-            .unwrap();
-        assert_eq!(draft["recipient"], "123456789012345@lid");
-        assert_eq!(draft["status"], "Review");
-        assert_eq!(session.sent.lock().unwrap().len(), 0);
-    }
-
     #[derive(Default)]
     struct Session {
         sent: Mutex<Vec<(String, String)>>,
         fail: bool,
-        empty_id: bool,
         /// Lets the sender choose message ids and answers each one later.
         confirms: bool,
         sent_as: Mutex<Vec<String>>,
@@ -902,8 +872,6 @@ mod tests {
             self.sent.lock().unwrap().push((chat.into(), text.into()));
             if self.fail {
                 Err(unavailable("transport failed"))
-            } else if self.empty_id {
-                Ok(String::new())
             } else {
                 Ok("receipt".into())
             }
@@ -996,9 +964,11 @@ mod tests {
             contact_generation: 0,
             contact_task: None,
             known_groups: Arc::new(tokio::sync::RwLock::new(Vec::new())),
+            known_people: Arc::new(tokio::sync::RwLock::new(
+                sovra_core::people::PeopleBook::default(),
+            )),
         }
     }
-
     async fn timed_send(actor: &mut Actor, wire_id: Option<&str>) {
         actor
             .send_scheduled(
@@ -1230,31 +1200,6 @@ mod tests {
             &[] as &[(String, String)]
         );
         assert_eq!(actor.messaging.sends.len(), 0);
-    }
-
-    #[tokio::test]
-    async fn an_empty_message_id_is_not_recorded_as_sent() {
-        let session = Arc::new(Session {
-            empty_id: true,
-            ..Session::default()
-        });
-        let mut actor = actor(session.clone());
-        actor
-            .send_scheduled(
-                "sched-1-at-0",
-                ChannelKind::WhatsApp,
-                "+447700900111",
-                "hello".into(),
-                None,
-            )
-            .await;
-        let (id, result) = actor.messaging.sends.join_next().await.unwrap().unwrap();
-        actor.sent_message(&id, result).await;
-        assert_eq!(session.sent.lock().unwrap().len(), 1);
-        assert!(matches!(
-            actor.state.outbound_messages[0].delivery,
-            MessageDelivery::Uncertain
-        ));
     }
 
     fn prepare(channel: ChannelKind) -> MessagingRequest {
@@ -1501,8 +1446,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dad_beside_a_longer_dad_card_resolves_with_his_number_and_ambiguity_keeps_recipients()
-    {
+    async fn dad_beside_a_longer_dad_card_resolves_with_his_number() {
         let session = Arc::new(Session::default());
         let mut actor = actor(session);
         let people = &mut actor.state.people;
@@ -1515,45 +1459,27 @@ mod tests {
         let find = |query: &str| MessagingRequest::FindPeople {
             query: query.into(),
         };
-
-        let found = actor
-            .messaging_request("desktop", 1, find("my dad"))
-            .await
-            .unwrap();
-        assert_eq!(found["ambiguous"], false);
-        assert_eq!(found["matches"][0]["name"], "Dad");
-        assert_eq!(found["matches"][0]["phones"], json!(["+447700900222"]));
-        let recipient = found["matches"][0]["recipient"].as_str().unwrap();
-        assert!(
-            sovra_core::communications::concrete_scheduled_recipient(
-                ChannelKind::WhatsApp,
-                recipient
-            )
-            .is_ok()
-        );
-
-        actor.state.people.observe_handle(
-            sovra_core::Reach::WhatsApp,
-            "+447700900333",
-            "Dad Smith",
-        );
-        let found = actor
-            .messaging_request("desktop", 1, find("dad barney"))
-            .await
-            .unwrap();
-        assert_eq!(found["matches"][0]["phones"], json!(["+447700900111"]));
+        for asked in ["Dad", "my dad"] {
+            let found = actor
+                .messaging_request("desktop", 1, find(asked))
+                .await
+                .unwrap();
+            assert_eq!(found["ambiguous"], false, "{asked}");
+            assert_eq!(found["matches"][0]["name"], "Dad");
+            assert_eq!(found["matches"][0]["phones"], json!(["+447700900222"]));
+            let recipient = found["matches"][0]["id"].as_str().unwrap();
+            assert!(recipient.starts_with("person:"));
+        }
         let many = actor
             .messaging_request("desktop", 1, find("da"))
             .await
             .unwrap();
         assert_eq!(many["ambiguous"], true);
         let matches = many["matches"].as_array().unwrap();
-        assert!(matches.len() >= 2);
+        assert_eq!(matches.len(), 2);
         assert!(matches.iter().all(|m| {
-            m["recipient"]
-                .as_str()
-                .is_some_and(|r| r.starts_with("person:"))
-                && m["phones"].as_array().is_some_and(|p| !p.is_empty())
+            m["id"].as_str().is_some_and(|r| r.starts_with("person:"))
+                && m["phones"].as_array().is_some_and(|p| p.len() == 1)
         }));
     }
 

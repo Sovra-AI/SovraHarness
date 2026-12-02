@@ -757,7 +757,6 @@ impl ConnectionsState {
                 let subject = normalize_group_subject(&group.subject);
                 group.id == query.trim() || words.iter().all(|word| subject.contains(word.as_str()))
             })
-            .take(8)
             .collect()
     }
 

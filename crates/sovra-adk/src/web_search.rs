@@ -234,15 +234,22 @@ impl SearchClient {
         indexed.into_iter().map(|(_, outcome)| outcome).collect()
     }
 
-    /// One short note for a saved search. Empty and failed searches return an
-    /// error so the caller does not send a blank message.
-    pub async fn digest(&self, query: &str) -> Result<String, String> {
+    /// The ranked hits for one saved search. Empty queries are refused. A search
+    /// that finds nothing is an empty list, not an invented finding.
+    pub async fn ranked(&self, query: &str) -> Result<RankedSearch, String> {
         let query = query.trim();
         if query.is_empty() {
             return Err("Say what to search for.".into());
         }
         let outcomes = self.search_many(vec![query.to_owned()]).await;
-        let ranked = fuse_engine_outcomes(&outcomes, MAX_FUSED_HITS);
+        Ok(fuse_engine_outcomes(&outcomes, MAX_FUSED_HITS))
+    }
+
+    /// One short note for a saved group search. Empty and failed searches return
+    /// an error so the caller does not send a blank message.
+    pub async fn digest(&self, query: &str) -> Result<String, String> {
+        let query = query.trim();
+        let ranked = self.ranked(query).await?;
         sovra_core::research_digest(query, &ranked)
     }
 }

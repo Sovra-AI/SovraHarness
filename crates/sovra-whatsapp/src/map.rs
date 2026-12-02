@@ -2,14 +2,14 @@
 //! chat-metadata ids into core contacts and groups.
 //!
 //! A chat that is not saved on the phone is still a person. Groups are never
-//! people. Phone numbers join hidden ids only through pairs `WhatsApp` supplies.
+//! people. A phone number is recorded only when this same sync names it.
 
 use std::collections::{BTreeMap, HashMap};
 
 use sovra_core::connections::{
     AddressBookSnapshot, ChannelEvent, SyncedGroup, is_whatsapp_group_id,
 };
-use sovra_core::people::{PeopleBook, Reach, SyncedContact, phone_digits, whatsapp_lid};
+use sovra_core::people::{SyncedContact, phone_digits};
 
 /// Address-book fields the phone actually sends (app-state contact action or
 /// an inline history contact). Message bodies are not used.
@@ -34,7 +34,8 @@ pub(crate) struct HistoryChat<'a> {
     pub pn_jid: Option<&'a str>,
 }
 
-/// One sync the phone delivered. Pairs are retained across batches by the book.
+/// One sync the phone delivered. Hidden ids resolve only from pairs in this
+/// same batch (a row's own phone, or the chunk's phone↔hidden-id map).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SyncBatch<'a> {
     pub contacts: &'a [ContactRow<'a>],
@@ -77,7 +78,7 @@ pub(crate) enum MappedChat {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MappedSync {
     pub contacts: Vec<SyncedContact>,
-    /// Phone or hidden-id keys saved in the address book.
+    /// Phones this batch saved on the phone's address book.
     pub saved_phones: Vec<String>,
     pub groups: Vec<SyncedGroup>,
     pub explicit_removals: Vec<String>,
@@ -90,20 +91,11 @@ pub(crate) fn map_contact_row(
     row: ContactRow<'_>,
     phones: &HashMap<String, String>,
 ) -> Option<SyncedContact> {
-    if is_skipped_chat(row.jid) || is_whatsapp_group_id(row.jid) {
-        return None;
-    }
-    let phone = lookup_phone(row.jid, row.pn_jid, phones).unwrap_or_default();
-    let lid = whatsapp_lid(row.jid);
-    if phone.is_empty() && lid.is_none() {
-        return None;
-    }
+    let phone = lookup_phone(row.jid, row.pn_jid, phones)?;
     let name = pick_name(row.full_name, row.first_name);
     Some(SyncedContact {
         name,
         phone,
-        lid,
-        is_saved: row.save_on_primary_addressbook == Some(true),
         removed: row.removed,
     })
 }
@@ -145,12 +137,8 @@ pub(crate) fn map_history_chat(
 
 /// The mapping the live link uses for contact updates, history chunks, and
 /// pin / archive / mute / mark-read / delete-chat ids.
-#[cfg(test)]
 pub(crate) fn map_sync(batch: SyncBatch<'_>) -> MappedSync {
-    map_sync_with_phones(batch, &phone_index(batch))
-}
-
-fn map_sync_with_phones(batch: SyncBatch<'_>, phones: &HashMap<String, String>) -> MappedSync {
+    let phones = phone_index(batch);
     let mut people: HashMap<String, PersonAccum> = HashMap::new();
     let mut groups: HashMap<String, SyncedGroup> = HashMap::new();
     let mut explicit_removals = Vec::new();
@@ -159,19 +147,19 @@ fn map_sync_with_phones(batch: SyncBatch<'_>, phones: &HashMap<String, String>) 
 
     for row in batch.contacts {
         if row.removed {
-            if let Some(phone) = lookup_address(row.jid, row.pn_jid, phones) {
+            if let Some(phone) = lookup_phone(row.jid, row.pn_jid, &phones) {
                 explicit_removals.push(phone);
             }
             continue;
         }
         remember_contact(
             &mut people,
-            map_contact_row(*row, phones),
+            map_contact_row(*row, &phones),
             row.save_on_primary_addressbook == Some(true),
         );
     }
     for chat in batch.chats {
-        match map_history_chat(*chat, phones) {
+        match map_history_chat(*chat, &phones) {
             MappedChat::Contact(contact) => remember_contact(&mut people, Some(contact), false),
             MappedChat::Group(group) => remember_group(&mut groups, group),
             MappedChat::Skip => {}
@@ -185,7 +173,7 @@ fn map_sync_with_phones(batch: SyncBatch<'_>, phones: &HashMap<String, String>) 
                 display_name: None,
                 pn_jid: None,
             },
-            phones,
+            &phones,
         ) {
             MappedChat::Contact(contact) => {
                 remember_contact(&mut people, Some(contact), false);
@@ -201,7 +189,7 @@ fn map_sync_with_phones(batch: SyncBatch<'_>, phones: &HashMap<String, String>) 
                 display_name: None,
                 pn_jid: None,
             },
-            phones,
+            &phones,
         ) {
             MappedChat::Contact(contact) => {
                 remember_contact(&mut people, Some(contact), false);
@@ -211,7 +199,7 @@ fn map_sync_with_phones(batch: SyncBatch<'_>, phones: &HashMap<String, String>) 
         }
     }
     for id in batch.removed_ids {
-        if let Some(phone) = lookup_address(id, None, phones) {
+        if let Some(phone) = lookup_phone(id, None, &phones) {
             explicit_removals.push(phone);
         }
     }
@@ -227,7 +215,7 @@ fn map_sync_with_phones(batch: SyncBatch<'_>, phones: &HashMap<String, String>) 
             groups.remove(*id);
             continue;
         }
-        if let Some(phone) = lookup_address(id, None, phones) {
+        if let Some(phone) = lookup_phone(id, None, &phones) {
             // A saved address-book row in this same sync is not the chat.
             if people
                 .get(&phone)
@@ -242,24 +230,23 @@ fn map_sync_with_phones(batch: SyncBatch<'_>, phones: &HashMap<String, String>) 
 
     let mut contacts: Vec<_> = people
         .into_iter()
-        .map(|(key, person)| {
-            let mut contact = contact_for_key(key, person.name, false);
-            contact.lid = person.lid.or(contact.lid);
-            contact.is_saved = person.saved_on_phone;
-            contact
+        .map(|(phone, person)| SyncedContact {
+            name: person.name,
+            phone,
+            removed: false,
         })
         .collect();
-    contacts.sort_by_key(contact_key);
+    contacts.sort_by(|left, right| left.phone.cmp(&right.phone));
     let mut saved_phones: Vec<_> = contacts
         .iter()
         .filter(|contact| {
             batch.contacts.iter().any(|row| {
                 row.save_on_primary_addressbook == Some(true)
-                    && lookup_address(row.jid, row.pn_jid, phones).as_deref()
-                        == Some(contact_key(contact).as_str())
+                    && lookup_phone(row.jid, row.pn_jid, &phones).as_deref()
+                        == Some(contact.phone.as_str())
             })
         })
-        .map(contact_key)
+        .map(|contact| contact.phone.clone())
         .collect();
     saved_phones.sort();
     explicit_removals.sort();
@@ -297,7 +284,6 @@ struct PersonAccum {
     name: String,
     saved_on_phone: bool,
     name_is_saved: bool,
-    lid: Option<String>,
 }
 
 fn remember_contact(
@@ -308,14 +294,11 @@ fn remember_contact(
     let Some(contact) = contact.filter(|contact| !contact.removed) else {
         return;
     };
-    let entry = people
-        .entry(contact_key(&contact))
-        .or_insert_with(|| PersonAccum {
-            name: String::new(),
-            saved_on_phone: false,
-            name_is_saved: false,
-            lid: None,
-        });
+    let entry = people.entry(contact.phone).or_insert_with(|| PersonAccum {
+        name: String::new(),
+        saved_on_phone: false,
+        name_is_saved: false,
+    });
     // A saved address-book name replaces a push name. A push name fills a blank.
     let fills_blank = entry.name.is_empty();
     let saved_name = saved_on_phone && !entry.name_is_saved;
@@ -324,7 +307,6 @@ fn remember_contact(
         entry.name_is_saved = saved_on_phone;
     }
     entry.saved_on_phone |= saved_on_phone;
-    entry.lid = contact.lid.or(entry.lid.take());
 }
 
 fn remember_group(groups: &mut HashMap<String, SyncedGroup>, group: SyncedGroup) {
@@ -362,15 +344,13 @@ fn note_pair(phones: &mut HashMap<String, String>, hidden: &str, phone_jid: &str
         return;
     };
     let hidden = hidden.trim();
-    let canonical = whatsapp_lid(hidden).or_else(|| {
-        (!hidden.contains('@'))
-            .then(|| format!("{hidden}@lid"))
-            .and_then(|id| whatsapp_lid(&id))
-    });
-    let Some(hidden) = canonical else {
+    if hidden.is_empty() || is_skipped_chat(hidden) || is_whatsapp_group_id(hidden) {
         return;
-    };
-    phones.insert(hidden, phone);
+    }
+    phones.insert(hidden.to_owned(), phone.clone());
+    if let Some((user, _)) = hidden.split_once('@') {
+        phones.insert(user.to_owned(), phone);
+    }
 }
 
 fn lid_id(id: &str) -> Option<&str> {
@@ -392,34 +372,11 @@ fn lookup_phone(
     if let Some(phone) = pn_jid.and_then(phone_from_jid) {
         return Some(phone);
     }
-    phones.get(&whatsapp_lid(id)?).cloned()
-}
-
-fn lookup_address(
-    id: &str,
-    pn_jid: Option<&str>,
-    phones: &HashMap<String, String>,
-) -> Option<String> {
-    lookup_phone(id, pn_jid, phones).or_else(|| whatsapp_lid(id))
-}
-
-fn contact_key(contact: &SyncedContact) -> String {
-    if contact.phone.is_empty() {
-        contact.lid.clone().unwrap_or_default()
-    } else {
-        contact.phone.clone()
+    if let Some(phone) = phones.get(id) {
+        return Some(phone.clone());
     }
-}
-
-fn contact_for_key(key: String, name: String, removed: bool) -> SyncedContact {
-    let lid = whatsapp_lid(&key);
-    SyncedContact {
-        name,
-        phone: if lid.is_some() { String::new() } else { key },
-        lid,
-        is_saved: false,
-        removed,
-    }
+    let user = id.split_once('@').map_or(id, |(user, _)| user);
+    phones.get(user).cloned()
 }
 
 /// Digits from a phone jid. `@c.us` is the legacy phone server. Other servers
@@ -463,100 +420,48 @@ fn clean_name(name: &str) -> String {
 /// The online pull returns this book. An empty pull must not be the only copy.
 #[derive(Debug, Default)]
 pub(crate) struct LearnedBook {
-    people: PeopleBook,
-    saved_ids: std::collections::BTreeSet<String>,
-    phones: HashMap<String, String>,
+    people: BTreeMap<String, LearnedPerson>,
     groups: BTreeMap<String, SyncedGroup>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LearnedPerson {
+    name: String,
+    saved_on_phone: bool,
+}
+
 impl LearnedBook {
-    /// The library's stored pairs may predate a contact action this session has
-    /// already observed. Use them to fill gaps, never to undo a newer live pair.
-    pub(crate) fn seed_phone_mappings(&mut self, pairs: &[(&str, &str)]) {
-        let candidates = phone_index(SyncBatch {
-            phone_by_hidden_id: pairs,
-            ..SyncBatch::empty()
-        });
-        let missing: Vec<_> = candidates
-            .iter()
-            .filter(|(lid, _)| !self.phones.contains_key(*lid))
-            .map(|(lid, phone)| (lid.as_str(), phone.as_str()))
-            .collect();
-        self.apply(SyncBatch {
-            phone_by_hidden_id: &missing,
-            ..SyncBatch::empty()
-        });
-    }
-
-    /// A phone mapping can arrive before or after the name, in a different chunk.
-    /// Keep both directions of that arrival useful, without guessing from digits.
-    pub(crate) fn apply(&mut self, batch: SyncBatch<'_>) -> Vec<ChannelEvent> {
-        let mappings = phone_index(batch);
-        let mut contacts = Vec::new();
-        for (hidden, phone) in &mappings {
-            let Some(lid) = whatsapp_lid(hidden) else {
-                continue;
-            };
-            if self.saved_ids.remove(&lid) {
-                self.saved_ids.insert(phone.clone());
-            }
-            if let Some(person) = self
-                .people
-                .people
-                .iter()
-                .find(|person| person.handles.iter().any(|handle| handle.key == lid))
-            {
-                contacts.push(SyncedContact {
-                    name: person.name.clone(),
-                    phone: phone.clone(),
-                    lid: Some(lid),
-                    is_saved: self.saved_ids.contains(phone),
-                    removed: false,
-                });
-            }
-        }
-        self.phones.extend(mappings);
-        for contact in &contacts {
-            self.people.apply_synced(contact);
-        }
-        let mut events = Vec::new();
-        if !contacts.is_empty() {
-            events.push(ChannelEvent::Contacts(contacts));
-        }
-        events.extend(self.publish(map_sync_with_phones(batch, &self.phones)));
-        events
-    }
-
     pub(crate) fn publish(&mut self, mapped: MappedSync) -> Vec<ChannelEvent> {
         let saved: std::collections::BTreeSet<_> = mapped.saved_phones.iter().cloned().collect();
         let mut contacts = Vec::new();
-        for mut contact in mapped.contacts {
-            let key = contact_key(&contact);
-            // A later profile/history name must not replace an address-book name.
-            if !saved.contains(&key)
-                && let Some(person) = self.people.people.iter().find(|person| {
-                    !person.name.is_empty() && person.handles.iter().any(|handle| handle.key == key)
-                })
+        for contact in mapped.contacts {
+            let phone = contact.phone.clone();
+            let saved_on_phone = saved.contains(&phone);
+            let stored = self.upsert(contact, saved_on_phone);
+            contacts.push(stored);
+        }
+        for phone in mapped.explicit_removals {
+            self.people.remove(&phone);
+            contacts.push(SyncedContact {
+                name: String::new(),
+                phone,
+                removed: true,
+            });
+        }
+        for phone in mapped.deleted_chats {
+            if self
+                .people
+                .get(&phone)
+                .is_some_and(|person| person.saved_on_phone)
             {
-                contact.name.clone_from(&person.name);
-            }
-            self.people.apply_synced(&contact);
-            contacts.push(contact);
-        }
-        self.saved_ids.extend(saved);
-        for key in mapped.explicit_removals {
-            self.saved_ids.remove(&key);
-            let contact = contact_for_key(key, String::new(), true);
-            self.people.apply_synced(&contact);
-            contacts.push(contact);
-        }
-        for key in mapped.deleted_chats {
-            if self.saved_ids.contains(&key) {
                 continue;
             }
-            let contact = contact_for_key(key, String::new(), true);
-            self.people.apply_synced(&contact);
-            contacts.push(contact);
+            self.people.remove(&phone);
+            contacts.push(SyncedContact {
+                name: String::new(),
+                phone,
+                removed: true,
+            });
         }
         for id in &mapped.deleted_group_ids {
             self.groups.remove(id);
@@ -579,132 +484,44 @@ impl LearnedBook {
     }
 
     pub(crate) fn snapshot_contacts(&self) -> Vec<SyncedContact> {
-        let mut contacts = Vec::new();
-        for person in &self.people.people {
-            for handle in person
-                .handles
-                .iter()
-                .filter(|handle| handle.reach == Reach::WhatsApp)
-            {
-                let mut contact = contact_for_key(handle.key.clone(), person.name.clone(), false);
-                contact.is_saved = self.saved_ids.contains(&handle.key);
-                let aliases: Vec<_> = self
-                    .phones
-                    .iter()
-                    .filter(|(_, phone)| **phone == handle.key)
-                    .collect();
-                if aliases.is_empty() {
-                    contacts.push(contact);
-                } else {
-                    for (lid, _) in aliases {
-                        contacts.push(SyncedContact {
-                            lid: Some(lid.clone()),
-                            ..contact.clone()
-                        });
-                    }
-                }
-            }
-        }
-        contacts
+        self.people
+            .iter()
+            .map(|(phone, person)| SyncedContact {
+                name: person.name.clone(),
+                phone: phone.clone(),
+                removed: false,
+            })
+            .collect()
     }
 
     pub(crate) fn clear(&mut self) {
-        *self = Self::default();
+        self.people.clear();
+        self.groups.clear();
+    }
+
+    fn upsert(&mut self, contact: SyncedContact, saved_on_phone: bool) -> SyncedContact {
+        let entry = self
+            .people
+            .entry(contact.phone.clone())
+            .or_insert_with(|| LearnedPerson {
+                name: String::new(),
+                saved_on_phone: false,
+            });
+        if !contact.name.is_empty() && (entry.name.is_empty() || saved_on_phone) {
+            entry.name.clone_from(&contact.name);
+        }
+        entry.saved_on_phone |= saved_on_phone;
+        SyncedContact {
+            name: entry.name.clone(),
+            phone: contact.phone,
+            removed: false,
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn stored_phone_pairs_cannot_undo_a_live_contact_pair() {
-        let mut book = LearnedBook::default();
-        book.apply(SyncBatch {
-            contacts: &[row(
-                "123456789012345@lid",
-                Some("447700900111"),
-                Some("Sam Rivera"),
-                Some(true),
-                false,
-            )],
-            ..SyncBatch::empty()
-        });
-        book.seed_phone_mappings(&[("123456789012345", "447700900222")]);
-        assert_eq!(book.snapshot_contacts().len(), 1);
-        assert_eq!(book.snapshot_contacts()[0].phone, "447700900111");
-    }
-
-    #[test]
-    fn names_and_phone_pairs_can_arrive_in_separate_batches_in_either_order() {
-        for mapping_first in [true, false] {
-            let mut book = LearnedBook::default();
-            let pairs = [("123456789012345", "447700900111")];
-            let mapping = SyncBatch {
-                phone_by_hidden_id: &pairs,
-                ..SyncBatch::empty()
-            };
-            let rows = [row(
-                "123456789012345:7@lid",
-                None,
-                Some("Sam Rivera"),
-                Some(true),
-                false,
-            )];
-            let names = SyncBatch {
-                contacts: &rows,
-                ..SyncBatch::empty()
-            };
-            let mut core = PeopleBook::default();
-            for batch in if mapping_first {
-                [mapping, names]
-            } else {
-                [names, mapping]
-            } {
-                for event in book.apply(batch) {
-                    if let ChannelEvent::Contacts(contacts) = event {
-                        for contact in contacts {
-                            core.apply_synced(&contact);
-                        }
-                    }
-                }
-            }
-            let snapshot = book.snapshot_contacts();
-            assert_eq!(snapshot.len(), 1);
-            assert_eq!(snapshot[0].phone, "447700900111");
-            assert_eq!(snapshot[0].name, "Sam Rivera");
-            assert_eq!(snapshot[0].lid.as_deref(), Some("123456789012345@lid"));
-            assert_eq!(core.people.len(), 1);
-            assert_eq!(core.people[0].name, "Sam Rivera");
-            // A later profile name and chat deletion cannot drop this saved person.
-            book.apply(SyncBatch {
-                push_names: &[("123456789012345@lid", "Sammy")],
-                ..SyncBatch::empty()
-            });
-            book.apply(SyncBatch {
-                deleted_chat_ids: &["123456789012345@lid"],
-                ..SyncBatch::empty()
-            });
-            assert_eq!(book.snapshot_contacts()[0].name, "Sam Rivera");
-        }
-    }
-
-    #[test]
-    fn hidden_id_contacts_are_kept_without_inventing_a_phone_number() {
-        let mapped = map_sync(SyncBatch {
-            contacts: &[row(
-                "123456789012345@lid",
-                None,
-                Some("Sam Rivera"),
-                Some(true),
-                false,
-            )],
-            ..SyncBatch::empty()
-        });
-        assert_eq!(mapped.contacts.len(), 1);
-        assert_eq!(mapped.contacts[0].name, "Sam Rivera");
-        assert_eq!(mapped.contacts[0].phone, "");
-    }
 
     fn row<'a>(
         jid: &'a str,
@@ -766,7 +583,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hidden_id_is_addressable_but_a_group_is_not_a_person() {
+    fn a_contact_with_no_usable_phone_is_not_a_person() {
         assert!(
             map_contact_row(
                 row(
@@ -778,7 +595,7 @@ mod tests {
                 ),
                 &HashMap::new(),
             )
-            .is_some()
+            .is_none()
         );
         assert!(
             map_contact_row(
@@ -973,7 +790,7 @@ mod tests {
             !mapped
                 .contacts
                 .iter()
-                .any(|contact| contact.phone == "999999999999999")
+                .any(|contact| contact.name == "Ghost" || contact.phone == "999999999999999")
         );
         assert_eq!(mapped.explicit_removals, vec!["447700900444".to_owned()]);
         assert_eq!(mapped.deleted_chats, vec!["447700900888".to_owned()]);

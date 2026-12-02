@@ -519,6 +519,9 @@ async fn serve(
     let known_groups = Arc::new(tokio::sync::RwLock::new(Vec::<
         sovra_core::connections::SyncedGroup,
     >::new()));
+    let known_people = Arc::new(tokio::sync::RwLock::new(
+        sovra_core::people::PeopleBook::default(),
+    ));
     // Every event passes the connections task first: answers for WhatsApp and Telegram
     // sessions go back to the phone instead of the chat window.
     let connections = connections::ConnectionsRuntime::start(
@@ -528,6 +531,7 @@ async fn serve(
         &handle,
         probes,
         known_groups.clone(),
+        known_people.clone(),
     );
     let events = connections.route_events(ui_events, &handle);
     let mut auth = auth::AuthRuntime::start(
@@ -724,6 +728,7 @@ async fn serve(
         tz_offset_minutes,
         &handle,
         known_groups,
+        known_people,
         schedule_search_override.unwrap_or_else(|| search.clone()),
     );
     while let Ok(command) = commands.recv().await {

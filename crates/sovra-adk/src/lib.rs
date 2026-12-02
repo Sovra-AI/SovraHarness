@@ -149,18 +149,19 @@ fn capability_providers(
             schedules::ROUTING,
         ),
     ] {
-        // Anyone who sends or schedules for a person can look that person up,
-        // so a saved name never has to be relayed through another helper.
-        let shares_people = matches!(
-            capability,
-            sovra_core::Capability::Schedules | sovra_core::Capability::GoogleWorkspace
-        );
         let mut tools: Vec<_> = turn_tools
             .iter()
             .filter(|tool| names.contains(&tool.name()))
             .cloned()
             .collect();
-        if shares_people && !tools.is_empty() {
+        // Anyone who sends or schedules for a person can look that person up,
+        // so a saved name never has to be relayed through another helper.
+        if !tools.is_empty()
+            && matches!(
+                capability,
+                sovra_core::Capability::Schedules | sovra_core::Capability::GoogleWorkspace
+            )
+        {
             tools.extend(
                 turn_tools
                     .iter()

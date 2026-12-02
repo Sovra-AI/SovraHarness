@@ -47,22 +47,18 @@ async fn whatsapp_servers_issue_a_real_pairing_qr_code() {
                     matrix.first().map_or(0, Vec::len),
                     expires_in_secs
                 );
-                // Pairing payloads contain live credentials, including on failure.
-                assert!(
-                    payload.starts_with("2@"),
-                    "expected a WhatsApp pairing reference"
-                );
-                assert_eq!(payload.matches(',').count(), 4, "expected five QR fields");
+                assert!(payload.starts_with("2@"), "{payload}");
+                assert_eq!(payload.matches(',').count(), 4, "{payload}");
                 assert!(matrix.len() >= 45, "a real payload needs a large QR");
                 assert!(matrix.iter().all(|row| row.len() == matrix.len()));
                 assert!(expires_in_secs > 0);
                 codes.push(payload);
             }
             ChannelEvent::Connecting => {}
-            _ => panic!("unexpected non-QR event before pairing"),
+            other => panic!("unexpected event before the QR code: {other:?}"),
         }
     }
-    assert!(codes[0] != codes[1], "codes rotate");
+    assert_ne!(codes[0], codes[1], "codes rotate");
     session.stop().await;
     channel.forget().expect("credentials removed");
     let _ = std::fs::remove_dir_all(&dir);

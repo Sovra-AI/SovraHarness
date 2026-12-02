@@ -147,7 +147,7 @@ impl Skill {
                 "/knowledge ".to_owned(),
             ),
             "schedules" => (
-                "Opens Schedules so you can set a one-time or repeating task in plain words (in 1 minute, just once, or every morning at 6:15), including a WhatsApp or Telegram text that goes out at that time, different messages that take turns each run, a set number of messages spaced apart (ten notes, one every 10 minutes), or a web search whose short note goes to one WhatsApp group.".to_owned(),
+                "Opens Schedules so you can set a one-time or repeating task in plain words (in 1 minute, just once, or every morning at 6:15), including a WhatsApp or Telegram text that goes out at that time, different messages that take turns each run, a set number of messages spaced apart (ten notes, one every 10 minutes), a web search whose short note goes to one WhatsApp group, or one new looked-up note to a saved person each time.".to_owned(),
                 "/schedules ".to_owned(),
             ),
             "agents" => (
@@ -348,7 +348,7 @@ impl Skill {
             ),
             "scheduler" => sample_pair(
                 "scheduler",
-                "Every morning at 6:15, search for AI investment news in the UAE and send a short note to my Gentlemen WhatsApp group",
+                "Text my dad every 10 minutes for 1 hour, and each time look up a new iPhone Duo feature and send just that",
             ),
             "todos" => sample_pair(
                 "todos",
@@ -493,7 +493,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "schedules",
             "Schedules",
-            "Open one-time and repeating tasks that run on their own, including a WhatsApp or Telegram text, or a web search whose short note goes to one WhatsApp group.",
+            "Open one-time and repeating tasks that run on their own, including a WhatsApp or Telegram text, a web search whose short note goes to one WhatsApp group, or one new looked-up note to a saved person each time.",
             SkillAction::Schedules,
             &[],
         ),
