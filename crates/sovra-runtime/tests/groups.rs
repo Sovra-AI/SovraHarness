@@ -25,6 +25,9 @@ use sovra_core::{AgentConfig, Command, Event};
 use sovra_runtime::{Client, GroupServices, RuntimeServices, TrainingConfig};
 
 const WAIT: Duration = Duration::from_secs(10);
+/// For one step that moves megabytes between computers over several rounds. On a
+/// busy CI runner, three times slower than usual, that step alone has outrun `WAIT`.
+const BULK_WAIT: Duration = Duration::from_secs(60);
 
 fn fake_signature(device: &DeviceId, message: &[u8]) -> Signature {
     let first: [u8; 32] =
@@ -452,8 +455,17 @@ impl Computer {
     }
 
     /// Waits for a group event matching `pred` and returns what it extracted.
-    async fn wait<T>(&self, mut pred: impl FnMut(GroupEvent) -> Option<T>) -> T {
-        tokio::time::timeout(WAIT, async {
+    async fn wait<T>(&self, pred: impl FnMut(GroupEvent) -> Option<T>) -> T {
+        self.wait_within(WAIT, pred).await
+    }
+
+    /// As `wait`, with the time allowed chosen by the caller.
+    async fn wait_within<T>(
+        &self,
+        limit: Duration,
+        mut pred: impl FnMut(GroupEvent) -> Option<T>,
+    ) -> T {
+        tokio::time::timeout(limit, async {
             loop {
                 if let Event::Group(event) = self.events.recv().await.expect("runtime running") {
                     let event = *event;
@@ -1031,7 +1043,14 @@ async fn shared_artifacts_reach_a_new_member_in_rounds_and_edits_become_new_vers
         link,
         computer_name: "Desktop".into(),
     });
-    let received = dad.artifacts(|artifacts| artifacts.len() == 21).await;
+    // Joining and then carrying 8 MB across several rounds is this file's largest
+    // single step, so it gets the longer limit.
+    let received = dad
+        .wait_within(BULK_WAIT, |event| match event {
+            GroupEvent::Artifacts(artifacts) if artifacts.len() == 21 => Some(artifacts),
+            _ => None,
+        })
+        .await;
     assert!(received.iter().all(SharedArtifact::is_latest));
 
     // Dad edits his copy of the list and shares it back as its newest version.

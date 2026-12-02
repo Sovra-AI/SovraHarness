@@ -343,7 +343,7 @@ impl TourStep {
                 Some("Try pasting github.com/anthropics/skills, then press Add from GitHub.")
             }
             Self::MakeItYours => {
-                Some("Press Take a guided tour at the bottom of the menu to watch this tour again.")
+                Some("Press Take a tour at the top of this page to watch this tour again.")
             }
         }
     }

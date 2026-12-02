@@ -5,6 +5,10 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    # Wait a week after a release, so one that is pulled or found to be
+    # compromised is not proposed here first.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       github-actions:
@@ -21,6 +25,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       rust-patches:
@@ -34,3 +40,8 @@ updates:
     ignore:
       # Pinned exactly; bump in a dedicated PR after reading that version's source.
       - dependency-name: gpui-kit
+      # Held on 3.x as the embedded memory engine (deny.toml and
+      # docs/architecture.md say why). The 4.x move is a migration with its own
+      # licence review, not a version bump, so its pull request can never pass.
+      - dependency-name: surrealdb
+        update-types: ["version-update:semver-major"]
