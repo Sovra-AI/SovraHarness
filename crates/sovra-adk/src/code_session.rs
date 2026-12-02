@@ -226,12 +226,14 @@ impl CodeHelper {
 
     /// The model, wrapped to retry when retries are on.
     fn model(&self) -> Arc<dyn adk_core::Llm> {
+        let llm = crate::thinking::code_default(
+            Arc::clone(&self.harness.llm),
+            &self.harness.response_model.model_id,
+            self.harness.thinking,
+        );
         match &self.retries {
-            Some(hooks) => Arc::new(crate::code_retry::RetryingLlm::new(
-                Arc::clone(&self.harness.llm),
-                hooks.clone(),
-            )),
-            None => Arc::clone(&self.harness.llm),
+            Some(hooks) => Arc::new(crate::code_retry::RetryingLlm::new(llm, hooks.clone())),
+            None => llm,
         }
     }
 

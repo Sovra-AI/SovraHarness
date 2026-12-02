@@ -217,6 +217,32 @@ pub(crate) fn wrap(
     }
 }
 
+/// Whether a Code session should ask a model for light reasoning when the person left
+/// the level at the model's default. Gemini 3's default thinks for tens of thousands of
+/// tokens per step (minutes of silence before each file write), while `low` answers in
+/// seconds with the same tool calls; anyone who wants deeper thought picks a level.
+pub(crate) fn code_wants_low_reasoning(model_id: &str, level: ThinkingLevel) -> bool {
+    level == ThinkingLevel::ModelDefault && model_id.starts_with("google/gemini")
+}
+
+/// The Code session's reasoning default for a model, inside any level the person chose.
+pub(crate) fn code_default(
+    inner: Arc<dyn Llm>,
+    model_id: &str,
+    level: ThinkingLevel,
+) -> Arc<dyn Llm> {
+    if !code_wants_low_reasoning(model_id, level) {
+        return inner;
+    }
+    let mut fields = Map::new();
+    fields.insert("reasoning".into(), json!({ "effort": "low" }));
+    Arc::new(ThinkingModel {
+        inner,
+        namespace: adk_model::openrouter::OPENROUTER_EXTENSION_NAMESPACE,
+        fields,
+    })
+}
+
 fn apply(request: &mut LlmRequest, namespace: &str, fields: &Map<String, Value>) {
     let config = request.config.get_or_insert_default();
     if config.response_schema.is_some() {
@@ -320,6 +346,23 @@ pub(crate) fn anthropic_config(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_code_session_asks_gemini_for_light_reasoning_unless_a_level_was_chosen() {
+        use super::code_wants_low_reasoning;
+        assert!(code_wants_low_reasoning(
+            "google/gemini-3.8-flash",
+            ThinkingLevel::ModelDefault
+        ));
+        assert!(!code_wants_low_reasoning(
+            "google/gemini-3.8-flash",
+            ThinkingLevel::High
+        ));
+        assert!(!code_wants_low_reasoning(
+            "anthropic/claude-opus-5.5",
+            ThinkingLevel::ModelDefault
+        ));
+    }
 
     fn model(id: &str, params: &[&str]) -> ModelInfo {
         ModelInfo {

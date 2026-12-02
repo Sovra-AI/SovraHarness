@@ -58,6 +58,9 @@ call. Small steps (reads, a one-line file) fit and worked, which is why it looke
       output limit" (and nudge with that wording), `permission_denied` → "declined".
 - [ ] When a tool call is declined, cancel the remaining calls of that step (OpenCode)
       instead of running them.
-- [ ] Reasoning budget: Gemini spent 45,000 reasoning tokens on one CSS file when
-      uncapped. Send OpenRouter `reasoning.max_tokens` from the thinking level so a
-      "medium" setting bounds it (OpenCode TS passes the provider's budget through).
+- [x] Reasoning budget: Gemini spent 45,000 reasoning tokens on one CSS file when
+      uncapped (three minutes of silence per step). Probed: OpenRouter's
+      `reasoning.max_tokens` is ignored by Gemini 3.8 Flash and cannot be combined with
+      `effort`; `effort: low` gives zero reasoning tokens and the same tool call in
+      about ten seconds. A Code session now sends `low` for `google/gemini*` when the
+      person left the thinking level at the model default; a chosen level wins.

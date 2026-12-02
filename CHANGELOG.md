@@ -254,6 +254,10 @@ package version.
   with a long session on Gemini), the conversation now says "The helper finished without
   answering or doing anything. Send the request again, or pick another model under
   More." instead of leaving your message unanswered.
+- **Code with Gemini answers in seconds, not minutes.** Unless you chose a thinking level,
+  a Code session asks Gemini for light reasoning: its default thought for tens of
+  thousands of tokens before each file (three minutes of silence per step), and the
+  light setting makes the same tool calls in about ten seconds.
 - **Gemini no longer gets cut off mid-thought.** A request that named no output limit was
   capped at 4,096 tokens; Gemini counts its reasoning against that limit, so any sizeable
   file write (and often the whole reply) was cut off before the tool call and the helper

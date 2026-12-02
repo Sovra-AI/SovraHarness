@@ -217,6 +217,9 @@ pub struct AdkHarness {
     web_search_enabled: bool,
     tools_enabled: bool,
     memory_output: memory::OutputMode,
+    /// The thinking level this harness was built with; `ModelDefault` lets a Code
+    /// session pick a sensible default for the model.
+    thinking: sovra_core::ai_tiers::ThinkingLevel,
     /// Model underneath automatic folder evidence, so a later call can remove it.
     file_model: Option<Arc<dyn Llm>>,
     /// The scoped folder reader, so a question the folders answer is not
@@ -540,6 +543,7 @@ impl AdkHarness {
             provider: connection.name.clone(),
         };
         harness.memory_output = memory::OutputMode::for_selected(connection.kind, model);
+        harness.thinking = thinking;
         if !secret.0.is_empty() {
             harness.secrets.push(secret.clone());
         }
@@ -826,6 +830,7 @@ impl AdkHarness {
             file_reader: None,
             page_viewer: None,
             memory_output: memory::OutputMode::Prompt,
+            thinking: sovra_core::ai_tiers::ThinkingLevel::ModelDefault,
             file_model: parent.and_then(|parent| parent.file_model.clone()),
             own_records: parent.and_then(|parent| parent.own_records.clone()),
             artifact_saver: None,
