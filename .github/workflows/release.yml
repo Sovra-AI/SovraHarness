@@ -1,5 +1,7 @@
 # Push to main, or a matching vX.Y.Z tag → build per OS → sign/notarize when
 # secrets exist → Velopack installers + update feeds → GitHub Release.
+# The CI workflow runs on the same revision first; nothing is published unless
+# it passes.
 # The package version comes from Cargo.toml. It is never the branch name.
 # Update feeds are produced; in-app update checks are not implemented yet.
 # A version already published is not published again.
@@ -14,10 +16,15 @@
 # Docs: https://docs.velopack.io/packaging/signing
 name: Release
 
-on:
+on: # zizmor: ignore[concurrency-limits]
   push:
     branches: [main]
     tags: ["v*"]
+
+# No workflow-level concurrency group: GitHub keeps one waiting run per group
+# and cancels the older one, which would drop the push that bumped the version
+# when another push to main lands behind a release that is still building.
+# The publish job has its own per-version group.
 
 permissions:
   contents: read
@@ -31,6 +38,7 @@ jobs:
   prepare:
     name: Select release version
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       version: ${{ steps.release.outputs.version }}
       build: ${{ steps.release.outputs.build }}
@@ -67,6 +75,18 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "build=$build" >> "$GITHUB_OUTPUT"
 
+  verify:
+    name: Verify
+    # The same jobs as a push to main, on the revision being released. The
+    # packages build meanwhile; publishing waits for both.
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    # A `./` reusable workflow is already read from the commit that is running.
+    # actionlint 1.7.12 does not accept the newer `$/` spelling yet.
+    uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
+    permissions:
+      contents: read
+
   package:
     needs: prepare
     if: needs.prepare.outputs.build == 'true'
@@ -87,6 +107,9 @@ jobs:
     env:
       HAS_MAC_SIGNING: ${{ secrets.BUILD_CERTIFICATE_BASE64 != '' }}
       HAS_WIN_SIGNING: ${{ secrets.AZURE_CLIENT_ID != '' }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      EXE: ${{ matrix.exe }}
+      CHANNEL: ${{ matrix.channel }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -113,7 +136,11 @@ jobs:
         if: runner.os == 'macOS'
         run: echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
       - run: rustup show
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # This cache is written only by this workflow's own runs on main and on
+      # release tags. Pull requests, forks included, save to their own scope,
+      # which a run on main never restores. A cold macOS build takes over two
+      # hours, so the release keeps the cache.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 # zizmor: ignore[cache-poisoning]
         with:
           # Saving the large Linux target dir after the build failed the job
           # (and so skipped publishing) even though the build had succeeded.
@@ -128,7 +155,7 @@ jobs:
         run: |
           cargo build --release --locked --package sovra-app
           mkdir -p target/pack
-          cp "target/release/${{ matrix.exe }}" target/pack/
+          cp "target/release/$EXE" target/pack/
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -143,6 +170,9 @@ jobs:
           INSTALLER_CERTIFICATE_BASE64: ${{ secrets.INSTALLER_CERTIFICATE_BASE64 }}
           P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
           KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM: ${{ secrets.APPLE_TEAM }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
         run: |
           KEYCHAIN="$RUNNER_TEMP/app-signing.keychain-db"
           echo -n "$BUILD_CERTIFICATE_BASE64" | base64 --decode -o "$RUNNER_TEMP/build.p12"
@@ -154,8 +184,8 @@ jobs:
           security import "$RUNNER_TEMP/installer.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
           security list-keychain -d user -s "$KEYCHAIN"
           xcrun notarytool store-credentials velopack-profile \
-            --apple-id "${{ secrets.APPLE_ID }}" --team-id "${{ secrets.APPLE_TEAM }}" \
-            --password "${{ secrets.APPLE_PASSWORD }}" --keychain "$KEYCHAIN"
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM" \
+            --password "$APPLE_PASSWORD" --keychain "$KEYCHAIN"
 
       - if: runner.os == 'Windows' && env.HAS_WIN_SIGNING == 'true'
         uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
@@ -166,16 +196,17 @@ jobs:
 
       - name: Package with Velopack
         shell: bash
+        env:
+          MAC_SIGN_NAME: ${{ secrets.MAC_SIGN_NAME }}
         run: |
-          version="${{ needs.prepare.outputs.version }}"
-          ARGS=(pack --packId "$PACK_ID" --packVersion "$version" --packDir target/pack
-                --mainExe "${{ matrix.exe }}" --channel "${{ matrix.channel }}" --outputDir target/dist)
+          ARGS=(pack --packId "$PACK_ID" --packVersion "$VERSION" --packDir target/pack
+                --mainExe "$EXE" --channel "$CHANNEL" --outputDir target/dist)
           if [[ "$RUNNER_OS" == "macOS" ]]; then
             ARGS+=(--bundleId com.sovra.harness --signEntitlements packaging/macos/sovra.entitlements)
             [[ -f packaging/macos/icon.icns ]] && ARGS+=(--icon packaging/macos/icon.icns)
             if [[ "$HAS_MAC_SIGNING" == "true" ]]; then
-              ARGS+=(--signAppIdentity "Developer ID Application: ${{ secrets.MAC_SIGN_NAME }}"
-                     --signInstallIdentity "Developer ID Installer: ${{ secrets.MAC_SIGN_NAME }}"
+              ARGS+=(--signAppIdentity "Developer ID Application: $MAC_SIGN_NAME"
+                     --signInstallIdentity "Developer ID Installer: $MAC_SIGN_NAME"
                      --notaryProfile velopack-profile --keychain "$RUNNER_TEMP/app-signing.keychain-db")
             fi
           fi
@@ -195,14 +226,14 @@ jobs:
 
   publish:
     name: Publish GitHub Release + update feeds
-    needs: [prepare, package]
+    needs: [prepare, verify, package]
     concurrency:
       group: publish-${{ needs.prepare.outputs.version }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
-      contents: write
+      contents: write # create the tag and the GitHub Release, upload its files
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -214,8 +245,9 @@ jobs:
       - name: Upload each channel to one release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          version="${{ needs.prepare.outputs.version }}"
+          version="$VERSION"
           tag="v$version"
           # Velopack otherwise creates a tag at the current default branch tip,
           # which can move while the three packages are building.

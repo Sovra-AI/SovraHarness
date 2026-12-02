@@ -13,8 +13,19 @@ test-group = 'mesh-network'
 # privacy, which a runner cannot be granted), so these tests fail there whatever the
 # code does. CI runs everything else on macOS with `--profile macos-ci` and these on
 # Linux with `--profile nearby`; locally both run as usual.
+#
+# Both CI profiles also:
+# - run every test after a failure, so one run names every broken test. Stopping at
+#   the first one left hundreds unrun and each later push found the next failure.
+# - stop a test five minutes in and report it by name. The slowest test takes about
+#   75 seconds on the macOS runner; without this a hung test held the runner until
+#   the job's three-hour limit and the log never said which test it was.
 [profile.macos-ci]
 default-filter = 'not test(/same_room_join_by_code|showing_a_code_is_found_on_the_same_network/)'
+fail-fast = false
+slow-timeout = { period = "60s", terminate-after = 5 }
 
 [profile.nearby]
 default-filter = 'test(/same_room_join_by_code|showing_a_code_is_found_on_the_same_network/)'
+fail-fast = false
+slow-timeout = { period = "60s", terminate-after = 5 }
