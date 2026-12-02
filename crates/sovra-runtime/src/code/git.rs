@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use sovra_core::code::{
-    GitStatus, GitWorktree, sovra_worktree, valid_branch_name, valid_commit_message,
-    worktree_folder,
+    GitStatus, GitWorktree, configured_worktree_folder, sovra_worktree, valid_branch_name,
+    valid_commit_message,
 };
 use tokio::io::AsyncReadExt as _;
 
@@ -181,7 +181,24 @@ async fn root(dir: &Path) -> Result<PathBuf, String> {
 
 /// Creates `branch` from HEAD in a new worktree and returns the folder to open: the
 /// session's own sub-folder inside the new worktree when it has one.
+pub(super) struct CreatedWorktree {
+    pub(super) folder: PathBuf,
+    pub(super) root: PathBuf,
+}
+
+#[cfg(test)]
 pub(super) async fn new_worktree(dir: &Path, branch: &str) -> Result<PathBuf, String> {
+    new_worktree_at(dir, branch, None, None)
+        .await
+        .map(|created| created.folder)
+}
+
+pub(super) async fn new_worktree_at(
+    dir: &Path,
+    branch: &str,
+    directory: Option<&str>,
+    home: Option<&Path>,
+) -> Result<CreatedWorktree, String> {
     let branch = valid_branch_name(branch).ok_or("That isn't a valid branch name.")?;
     let root = root(dir).await?;
     // A linked worktree's `--show-toplevel` is itself; nest new ones under the main one.
@@ -201,11 +218,13 @@ pub(super) async fn new_worktree(dir: &Path, branch: &str) -> Result<PathBuf, St
     let main = worktrees
         .first()
         .map_or_else(|| root.clone(), |tree| PathBuf::from(&tree.path));
-    let folder = worktree_folder(&main, &branch);
+    let folder = configured_worktree_folder(&main, &branch, directory, home)?;
     if tokio::fs::try_exists(&folder).await.unwrap_or(true) {
         return Err(format!("{} already exists.", folder.display()));
     }
-    ignore_sovra_folder(&main).await?;
+    if directory.is_none() {
+        ignore_sovra_folder(&main).await?;
+    }
     let target = folder.to_string_lossy().into_owned();
     let output = git(
         dir,
@@ -216,29 +235,72 @@ pub(super) async fn new_worktree(dir: &Path, branch: &str) -> Result<PathBuf, St
     if !output.success {
         return Err(failure(&output));
     }
+    let folder = tokio::fs::canonicalize(folder).await.map_err(|error| {
+        format!("The worktree was created but its path could not be resolved: {error}")
+    })?;
     // git prints resolved paths (`/private/var` on macOS), so resolve before comparing.
     let resolved = tokio::fs::canonicalize(dir)
         .await
         .unwrap_or_else(|_| dir.to_path_buf());
     let inner = resolved.strip_prefix(&root).unwrap_or(Path::new(""));
     let session_folder = folder.join(inner);
-    Ok(
-        if tokio::fs::try_exists(&session_folder)
+    Ok(CreatedWorktree {
+        folder: if tokio::fs::try_exists(&session_folder)
             .await
             .unwrap_or(false)
         {
             session_folder
         } else {
-            folder
+            folder.clone()
         },
-    )
+        root: folder,
+    })
 }
 
 /// Removes the Sovra-made worktree holding `folder`. Never forced: git refuses while
 /// it has uncommitted or untracked files, so no work is lost. The branch stays.
+#[cfg(test)]
 pub(super) async fn remove_worktree(folder: &Path) -> Result<(), String> {
-    let (main, tree) =
-        sovra_worktree(folder).ok_or("This session isn't in a worktree Sovra created.")?;
+    remove_owned_worktree(folder, None).await
+}
+
+pub(super) async fn remove_owned_worktree(
+    folder: &Path,
+    owned_root: Option<&str>,
+) -> Result<(), String> {
+    let tree = match owned_root {
+        Some(root) if sovra_core::code::valid_worktree_root(&folder.to_string_lossy(), root) => {
+            PathBuf::from(root)
+        }
+        Some(_) => return Err("The saved worktree ownership is invalid.".into()),
+        None => {
+            sovra_worktree(folder)
+                .ok_or("This session isn't in a worktree Sovra created.")?
+                .1
+        }
+    };
+    let tree = tokio::fs::canonicalize(tree)
+        .await
+        .map_err(|_| "The worktree folder is unavailable.")?;
+    let listed = git(folder, &["worktree", "list", "--porcelain", "-z"], QUICK).await?;
+    if !listed.success {
+        return Err(failure(&listed));
+    }
+    let worktrees = GitWorktree::parse_list(&listed.stdout);
+    let main = worktrees
+        .first()
+        .map(|item| PathBuf::from(&item.path))
+        .ok_or("The main repository is unavailable.")?;
+    if tree == main
+        || !worktrees
+            .iter()
+            .skip(1)
+            .any(|item| Path::new(&item.path) == tree)
+    {
+        return Err(
+            "The saved folder is not a registered linked worktree of this repository.".into(),
+        );
+    }
     let target = tree.to_string_lossy().into_owned();
     // Run from the main repository: a worktree cannot remove itself.
     let output = git(&main, &["worktree", "remove", "--", &target], SLOW).await?;

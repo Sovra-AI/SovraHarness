@@ -30,6 +30,66 @@ package version.
   button and the Models page's **Take a tour** button disappear.
   **Settings → Take a tour** still starts it again, and the tour's last step now
   points there.
+- **Code conversations survive restarting Sovra.** Private atomic saves retain
+  messages, tool results, todos and undo checkpoints. Invalid saved history is
+  preserved and reported. Completed requests are saved before they are reported
+  as finished; manual summaries can be stopped without losing earlier context.
+
+- **Background Code results continue the current task automatically.** Completed
+  command results are saved before delivery. **Stop** holds them for the next explicit
+  request. Headless runs wait for commands and follow-up replies to settle, and
+  report failure for failed background commands. Cancelling a foreground command
+  stops its owned process; commands moved to the background stay owned by their
+  session, keep running after the model finishes and settle on their own result.
+
+- **Code keeps context when changing models and reloads project rules.** Switching
+  models preserves earlier messages and tool results. Invalid configurations and
+  unsupported security settings stop new work with a visible error; unsupported
+  non-security settings are named in the conversation. Permissions and formatter
+  settings refresh between turns, and imported connected-tool denies apply even
+  after a saved approval.
+
+- **Code applies project model, snapshot and worktree settings.** An explicit
+  session model overrides the project default; unknown or ambiguous connections
+  produce an error. `snapshots: false` prevents project captures and edit backups
+  while retaining stale-write checks. Configured worktree directories are used,
+  survive restart, and removal checks Git registration, protects the main
+  repository and refuses dirty trees. Saved tool reports can be read past their
+  inline preview through a permission-checked route limited to the current session.
+
+- **Code configuration reaches the helper.** Environment and home-file placeholders
+  resolve from startup configuration with JSON escaping, and configured instruction
+  files are included in model turns. Independent instruction, skill and agent-file
+  discovery runs concurrently.
+
+- **Code permissions and approved edits are checked more carefully.** Search and
+  todo calls honor their configured rules; an outside-folder prompt cannot hide
+  a command deny. Corrected file names and edit hints respect read permissions.
+  Approving an edit checks for newer file contents before writing and records an
+  undo checkpoint only after success. Explicit line-ending changes and existing
+  UTF-8 byte-order marks are preserved, and incomplete large searches are labelled.
+
+- **Code web tools use the same permission checks.** Web searches check every query,
+  and page-reading aliases check fetch rules. Search results no longer open pages
+  automatically in Code. The **Web search** switch controls these tools. Page clients
+  check DNS answers before connecting and use direct connections so proxies cannot
+  bypass that check. Page reads share one deadline across redirects and challenge
+  retries; fractional timeout values are supported and invalid ones rejected.
+
+- **Code searches and rule matching are faster.** Sparse searches use bounded
+  parallel file reads (a four-worker pool that preserves result order, permission
+  filtering and search limits); dense searches keep their early serial exit.
+  Permission and path matching no longer backtrack recursively. Offline Criterion
+  suites measure these paths, config parsing and edits; the workloads and results
+  are in `docs/benchmarks/`. A shared upstream/Rust permission fixture checks the
+  rules against OpenCode on each platform's path conventions.
+
+- **Turn rewind records what each request changed.** Completed file spans and
+  compact conversation markers restrict a rewind to that request's files and
+  refuse to overwrite later edits. What is verified and what is still limited is
+  tracked in `docs/opencode-implementation-progress.md`, beside the audit it
+  works through (`docs/opencode-implementation-audit.md`).
+||||||| 8f68c49
 
 - **Every Raspberry Pi and Pico gets its own pins.** The Raspberry Pi and Pico panels on
   Plugins ask **Which model is it?** (optional, starting at **Not sure**) with all 39

@@ -17,6 +17,9 @@ authors = ["Sovra"]
 csv = "1.4.0"
 rust-stemmers = "1.2.0"
 rust_decimal = { version = "1.43.0", default-features = false, features = ["std", "serde"] }
+# Statistical benchmarks stay in dev-dependencies and never ship with the app.
+criterion = { version = "=0.8.2", default-features = false, features = ["cargo_bench_support"] }
+cpu-time = "=1.0.0"
 # Cross-platform USB serial enumeration for the bundled Pico plugin. No port is opened.
 serialport = { version = "=4.10.1", default-features = false }
 # Local network discovery for the Pi setup; runtime owns its bounded lifetime.

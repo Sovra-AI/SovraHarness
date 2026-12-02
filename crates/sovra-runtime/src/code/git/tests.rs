@@ -28,6 +28,18 @@ pub(in crate::code) fn repository() -> tempfile::TempDir {
 }
 
 #[tokio::test]
+async fn saved_worktree_ownership_cannot_remove_the_main_repository() {
+    let repo = repository();
+    let root = std::fs::canonicalize(repo.path()).unwrap();
+    assert!(
+        remove_owned_worktree(&root, Some(root.to_str().unwrap()))
+            .await
+            .is_err()
+    );
+    assert!(root.join("README.md").exists());
+}
+
+#[tokio::test]
 async fn a_folder_outside_any_repository_has_no_status() {
     let temp = tempfile::tempdir().expect("temporary folder");
     assert_eq!(status(temp.path()).await, Ok(None));

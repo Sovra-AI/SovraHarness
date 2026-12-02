@@ -8,7 +8,7 @@
 //! can't steer the helper into the developer's router or cloud metadata service.
 
 use std::fmt::Write as _;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use scraper::{ElementRef, Html, Node};
 use sovra_core::code::webfetch::{
@@ -40,6 +40,8 @@ pub struct FetchedPage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebFetchReply {
     pub status: u16,
+    /// The explicit Cloudflare challenge marker, not inferred from page contents.
+    pub challenge: bool,
     pub location: Option<String>,
     pub content_type: String,
     pub body: Vec<u8>,
@@ -54,6 +56,7 @@ pub trait WebFetchTransport: Send + Sync {
         url: &str,
         accept: &str,
         timeout: Duration,
+        user_agent: &str,
     ) -> Result<WebFetchReply, String>;
 }
 
@@ -64,13 +67,32 @@ pub async fn web_fetch(
     request: &WebFetchRequest,
     allowed: &(dyn Fn(&str) -> Result<(), String> + Sync),
 ) -> Result<FetchedPage, String> {
-    let timeout = Duration::from_secs(request.timeout_secs);
+    let deadline = Instant::now() + request.timeout;
     let mut url = request.url.clone();
     let mut redirects = 0;
+    let mut retried = false;
     let reply = loop {
+        let timeout = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or("Request timed out")?;
         let reply = transport
-            .get(&url, request.format.accept(), timeout)
+            .get(
+                &url,
+                request.format.accept(),
+                timeout,
+                if retried { "sovra" } else { USER_AGENT },
+            )
             .await?;
+        if Instant::now() >= deadline {
+            return Err("Request timed out".into());
+        }
+        if reply.status == 403 && reply.challenge && !retried {
+            allowed(&request.url)?;
+            retried = true;
+            url.clone_from(&request.url);
+            redirects = 0;
+            continue;
+        }
         let location = reply
             .location
             .as_deref()
@@ -126,8 +148,10 @@ pub struct HttpWebFetch {
 }
 
 impl HttpWebFetch {
-    pub fn new() -> Result<Self, String> {
+    pub fn new(dns: super::DnsLookup) -> Result<Self, String> {
         let client = reqwest::Client::builder()
+            .dns_resolver(std::sync::Arc::new(super::dns::PublicDns(dns)))
+            .no_proxy()
             .user_agent(USER_AGENT)
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -143,6 +167,7 @@ impl WebFetchTransport for HttpWebFetch {
         url: &str,
         accept: &str,
         timeout: Duration,
+        user_agent: &str,
     ) -> Result<WebFetchReply, String> {
         let parsed = reqwest::Url::parse(url).map_err(|_| format!("{url} isn't a web address"))?;
         check_public_url(&parsed).map_err(|reason| format!("Can't fetch {url}: {reason}"))?;
@@ -151,11 +176,13 @@ impl WebFetchTransport for HttpWebFetch {
             .get(parsed)
             .header(http::header::ACCEPT, accept)
             .header(http::header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
+            .header(http::header::USER_AGENT, user_agent)
             .timeout(timeout)
             .send()
             .await
             .map_err(|error| format!("Can't fetch {url}: {}", describe_request_error(error)))?;
-        // DNS can point a public name at a private address; refuse to read the reply.
+        // The resolver already blocked private addresses before connecting. Keep
+        // a second check in case a future transport bypasses that resolver.
         if let Some(address) = response.remote_addr()
             && !is_public_ip(address.ip())
         {
@@ -171,11 +198,17 @@ impl WebFetchTransport for HttpWebFetch {
                 .map(str::to_owned)
         };
         let status = response.status().as_u16();
+        let challenge = status == 403
+            && response
+                .headers()
+                .get("cf-mitigated")
+                .is_some_and(|value| value == "challenge");
         let location = header(http::header::LOCATION);
         let content_type = header(http::header::CONTENT_TYPE).unwrap_or_default();
-        if location.is_some() && is_redirect(status) {
+        if challenge || (location.is_some() && is_redirect(status)) {
             return Ok(WebFetchReply {
                 status,
+                challenge,
                 location,
                 content_type,
                 body: Vec::new(),
@@ -193,6 +226,7 @@ impl WebFetchTransport for HttpWebFetch {
         }
         Ok(WebFetchReply {
             status,
+            challenge,
             location,
             content_type,
             body,

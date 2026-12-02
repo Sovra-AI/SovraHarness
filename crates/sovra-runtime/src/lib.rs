@@ -13,6 +13,7 @@ pub use code::{CodeConfig, run_code_headless};
 mod connections;
 mod decisions;
 mod development;
+mod dns;
 mod private_storage;
 mod remote_control;
 mod remote_reference;
@@ -570,8 +571,8 @@ async fn serve(
     );
     let mut session_files = std::collections::BTreeMap::<String, Vec<String>>::new();
     let harness = build_harness(&agent_config);
-    let search =
-        SearchClient::built_in(agent_config.searxng_base_url.as_deref()).unwrap_or_else(|error| {
+    let search = SearchClient::built_in(agent_config.searxng_base_url.as_deref(), dns::lookup())
+        .unwrap_or_else(|error| {
             tracing::warn!(%error, "web search client unavailable");
             SearchClient::failing(error.to_string())
         });

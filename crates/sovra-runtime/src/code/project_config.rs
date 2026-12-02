@@ -1,13 +1,15 @@
 //! Finds and reads `opencode.json(c)` files for a session: the global one, then every
 //! one from the project root down to the session folder (`opencode.json`,
 //! `opencode.jsonc`, `.opencode/opencode.json(c)`), nearer files last so their rules
-//! win. `{file:path}` values are filled from bounded reads next to the file; `{env:}`
-//! values are left empty, since the runtime never reads the environment itself.
+//! win. Placeholder reads are bounded; environment and home are supplied by the
+//! composition root rather than read independently by the runtime.
 
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use sovra_core::code::{
-    MAX_CONFIG_BYTES, Placeholder, ProjectConfig, fill, parse_config, placeholders,
+    ConfigVariables, MAX_CONFIG_BYTES, Placeholder, ProjectConfig, fill, parse_config, placeholders,
 };
 
 const NAMES: [&str; 4] = [
@@ -20,7 +22,7 @@ const NAMES: [&str; 4] = [
 const MAX_FILE_VALUE_BYTES: u64 = 16 * 1024;
 
 /// The merged config for a session in `folder`, with the files it came from, in the
-/// order they were applied. Unreadable files are reported in `problems`, not fatal.
+/// order they were applied. A caller must validate before using any of the settings.
 #[derive(Debug, Default)]
 pub(super) struct Loaded {
     pub(super) config: ProjectConfig,
@@ -28,13 +30,56 @@ pub(super) struct Loaded {
     pub(super) problems: Vec<String>,
 }
 
-pub(super) async fn load(folder: PathBuf, root: PathBuf, global: Option<PathBuf>) -> Loaded {
-    tokio::task::spawn_blocking(move || read_all(&folder, &root, global.as_deref()))
-        .await
-        .unwrap_or_default()
+impl Loaded {
+    pub(super) fn validate(&self) -> Result<(), String> {
+        if self.problems.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "Fix the project configuration before continuing:\n{}",
+                self.problems.join("\n")
+            ))
+        }
+    }
+
+    pub(super) fn warning(&self) -> Option<String> {
+        (!self.config.unsupported.is_empty()).then(|| format!(
+            "These project configuration settings are not supported and have no effect in Code: {}.",
+            self.config.unsupported.join(", ")
+        ))
+    }
 }
 
-fn read_all(folder: &Path, root: &Path, global: Option<&Path>) -> Loaded {
+pub(super) async fn load(
+    folder: PathBuf,
+    root: PathBuf,
+    global: Option<PathBuf>,
+    home: Option<PathBuf>,
+    variables: Arc<ConfigVariables>,
+) -> Loaded {
+    tokio::task::spawn_blocking(move || {
+        read_all(
+            &folder,
+            &root,
+            global.as_deref(),
+            home.as_deref(),
+            &variables,
+        )
+    })
+    .await
+    .unwrap_or_else(|_| Loaded {
+        problems: vec!["Project configuration could not be loaded.".into()],
+        ..Loaded::default()
+    })
+}
+
+fn read_all(
+    folder: &Path,
+    root: &Path,
+    global: Option<&Path>,
+    home: Option<&Path>,
+    variables: &ConfigVariables,
+) -> Loaded {
     let mut loaded = Loaded::default();
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(global) = global {
@@ -53,7 +98,7 @@ fn read_all(folder: &Path, root: &Path, global: Option<&Path>) -> Loaded {
     }
     for path in candidates {
         let text = match std::fs::metadata(&path) {
-            Ok(meta) if meta.is_file() => match std::fs::read_to_string(&path) {
+            Ok(meta) if meta.is_file() => match read_bounded(&path, MAX_CONFIG_BYTES as u64) {
                 Ok(text) => text,
                 Err(error) => {
                     loaded
@@ -62,7 +107,20 @@ fn read_all(folder: &Path, root: &Path, global: Option<&Path>) -> Loaded {
                     continue;
                 }
             },
-            _ => continue,
+            Ok(_) => {
+                loaded
+                    .problems
+                    .push(format!("{} is not a configuration file.", path.display()));
+                continue;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                loaded.problems.push(format!(
+                    "{} could not be inspected: {error}.",
+                    path.display()
+                ));
+                continue;
+            }
         };
         if text.len() > MAX_CONFIG_BYTES {
             loaded
@@ -74,8 +132,8 @@ fn read_all(folder: &Path, root: &Path, global: Option<&Path>) -> Loaded {
         let mut text = text;
         for placeholder in placeholders(&text) {
             let value = match &placeholder {
-                Placeholder::Env(_) => None,
-                Placeholder::File(relative) => file_value(dir, relative),
+                Placeholder::Env(name) => variables.get(name).map(str::to_owned),
+                Placeholder::File(relative) => file_value(dir, relative, home),
             };
             text = fill(&text, &placeholder, value.as_deref());
         }
@@ -117,8 +175,10 @@ fn merge(into: &mut ProjectConfig, next: ProjectConfig) {
 
 /// The trimmed content of a small file next to the config; `None` when it can't be
 /// read, which leaves the value empty as `OpenCode` does.
-fn file_value(dir: &Path, relative: &str) -> Option<String> {
-    let path = if relative.starts_with('~') {
+fn file_value(dir: &Path, relative: &str, home: Option<&Path>) -> Option<String> {
+    let path = if let Some(relative) = relative.strip_prefix("~/") {
+        home?.join(relative)
+    } else if relative.starts_with('~') {
         return None;
     } else {
         dir.join(relative)
@@ -127,9 +187,22 @@ fn file_value(dir: &Path, relative: &str) -> Option<String> {
     if !meta.is_file() || meta.len() > MAX_FILE_VALUE_BYTES {
         return None;
     }
-    std::fs::read_to_string(path)
+    read_bounded(&path, MAX_FILE_VALUE_BYTES)
         .ok()
         .map(|text| text.trim().to_owned())
+}
+
+fn read_bounded(path: &Path, limit: u64) -> std::io::Result<String> {
+    let file = std::fs::File::open(path)?;
+    let mut text = String::new();
+    file.take(limit + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > limit {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "file exceeds configuration size limit",
+        ));
+    }
+    Ok(text)
 }
 
 #[cfg(test)]
@@ -161,7 +234,13 @@ mod tests {
         )
         .unwrap();
         std::fs::write(root.join("app/opencode.json"), "{ broken").unwrap();
-        let loaded = read_all(&root.join("app"), &root, Some(&global));
+        let loaded = read_all(
+            &root.join("app"),
+            &root,
+            Some(&global),
+            None,
+            &ConfigVariables::default(),
+        );
         let effects: Vec<RuleEffect> = loaded.config.permissions.iter().map(|r| r.effect).collect();
         assert_eq!(
             effects,
@@ -169,12 +248,38 @@ mod tests {
         );
         assert!(matches!(
             loaded.config.permissions[2].target,
-            RuleTarget::Edit(_)
+            RuleTarget::Tool { ref action, .. } if action == "edit"
         ));
         assert_eq!(loaded.config.model.as_deref(), Some("s3cret"));
         assert_eq!(loaded.config.snapshots, Some(false));
         assert_eq!(loaded.files.len(), 3);
         assert_eq!(loaded.problems.len(), 1, "{:?}", loaded.problems);
         assert!(loaded.problems[0].contains("app/opencode.json"));
+    }
+
+    #[test]
+    fn environment_and_home_file_placeholders_use_injected_values() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        let home = temp.path().join("home");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("rules.txt"), "line 1\n\"line 2\"\n").unwrap();
+        std::fs::write(root.join("opencode.json"), r#"{"instructions":["{file:~/rules.txt}"],"model":"{env:MODEL}","default_agent":"{env:UNSET}"}"#).unwrap();
+        let variables = ConfigVariables::new(std::collections::BTreeMap::from([(
+            "MODEL".into(),
+            "provider/model".into(),
+        )]));
+        let loaded = read_all(&root, &root, None, Some(&home), &variables);
+        assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
+        assert_eq!(loaded.config.model.as_deref(), Some("provider/model"));
+        assert_eq!(loaded.config.instructions, ["line 1\n\"line 2\""]);
+        assert_eq!(loaded.config.default_agent, None);
+        std::fs::write(
+            home.join("too-large.txt"),
+            "x".repeat(usize::try_from(MAX_FILE_VALUE_BYTES).unwrap() + 1),
+        )
+        .unwrap();
+        assert_eq!(file_value(&root, "~/too-large.txt", Some(&home)), None);
     }
 }

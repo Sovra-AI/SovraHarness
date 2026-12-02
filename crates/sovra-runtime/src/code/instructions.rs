@@ -101,21 +101,14 @@ pub(super) async fn configured(
     folder: PathBuf,
     root: PathBuf,
     sources: Vec<String>,
+    home: Option<PathBuf>,
 ) -> Vec<ProjectInstruction> {
     if sources.is_empty() {
         return Vec::new();
     }
-    tokio::task::spawn_blocking(move || {
-        read_configured(&folder, &root, &sources, home_dir().as_deref())
-    })
-    .await
-    .unwrap_or_default()
-}
-
-fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
+    tokio::task::spawn_blocking(move || read_configured(&folder, &root, &sources, home.as_deref()))
+        .await
+        .unwrap_or_default()
 }
 
 fn read_configured(

@@ -34,14 +34,14 @@ mod turns;
 pub mod webfetch;
 
 pub use agents::{CodeAgent, default_rules, session_rules};
-pub use checkpoints::{Before, Checkpoint, CheckpointLog};
+pub use checkpoints::{Before, Checkpoint, CheckpointLog, RestoreFile};
 pub use commands::{
     MAX_COMMAND_FILE_BYTES, MAX_COMMAND_NAME_CHARS, MAX_SHELL_BLOCKS, SlashCommand,
     SlashCommandSource, command_name, expand, parse_command, shell_blocks,
 };
 pub use config::{
-    InstructionSource, MAX_CONFIG_BYTES, MAX_INSTRUCTION_SOURCE_FILES, MAX_RULES, Placeholder,
-    ProjectConfig, classify_instruction_source, fill, parse_config, placeholders,
+    ConfigVariables, InstructionSource, MAX_CONFIG_BYTES, MAX_INSTRUCTION_SOURCE_FILES, MAX_RULES,
+    Placeholder, ProjectConfig, classify_instruction_source, fill, parse_config, placeholders,
 };
 pub use devices::{
     DEVICE_MODELS, DeviceKind, DeviceModel, DeviceTarget, MAX_ADDRESS_CHARS, device_model,
@@ -54,8 +54,8 @@ pub use formatter::{
 };
 pub use git::{
     FileState, GitFile, GitStatus, GitWorktree, MAX_BRANCH_CHARS, MAX_COMMIT_MESSAGE_BYTES,
-    MAX_STATUS_FILES, WORKTREES_DIR, sovra_worktree, valid_branch_name, valid_commit_message,
-    worktree_folder,
+    MAX_STATUS_FILES, WORKTREES_DIR, configured_worktree_folder, sovra_worktree, valid_branch_name,
+    valid_commit_message, valid_worktree_root, worktree_folder,
 };
 pub use glob::PathPattern;
 pub use headless::{
@@ -63,7 +63,7 @@ pub use headless::{
     attach_files, continue_session, event_session, headless_line, headless_step,
 };
 pub use mode::PermissionMode;
-pub use models::{CodeModelChoice, code_model_choices, valid_model_key};
+pub use models::{CodeModelChoice, code_model_choices, configured_model_key, valid_model_key};
 pub use output::{
     DEFAULT_SEARCH_LIMIT, TAIL_LINES, alternate_name, clamp_line, did_you_mean, format_glob,
     format_grep, format_listing, not_found_message, number_lines,
@@ -106,7 +106,7 @@ pub struct CodeSessionSummary {
     /// The project folder as an absolute path.
     pub folder: String,
     pub mode: PermissionMode,
-    /// `None` follows the app's selected chat model until a session model is chosen.
+    /// `None` follows the project model, then the app's selected chat model.
     #[serde(default)]
     pub model: Option<crate::models::ModelKey>,
     #[serde(default)]
@@ -119,6 +119,10 @@ pub struct CodeSessionSummary {
     /// follow the project or choose.
     #[serde(default)]
     pub language: Option<String>,
+    /// Root of the worktree Sovra created for this session, including custom paths.
+    /// Older default-location worktrees are recognized from their folder names.
+    #[serde(default)]
+    pub worktree_root: Option<String>,
     /// How much the helper thinks before each step; `ModelDefault` is Sovra's light
     /// default for coding (see `code_thinking_label`).
     #[serde(default)]
@@ -428,6 +432,11 @@ pub enum CodeEvent {
         sandboxed: bool,
     },
     Opened(CodeSessionSummary),
+    /// A saved conversation restored after a process restart or archive.
+    ConversationRestored {
+        session_id: String,
+        transcript: CodeTranscript,
+    },
     Renamed {
         session_id: String,
         title: String,
@@ -466,6 +475,20 @@ pub enum CodeEvent {
     TurnStarted {
         session_id: String,
         prompt: String,
+    },
+    /// Owned session work that uses the model without adding a user message.
+    CompactionStarted {
+        session_id: String,
+    },
+    /// A completed background result wakes the existing request without inventing
+    /// another user message or resetting its undo boundary.
+    ContinuationStarted {
+        session_id: String,
+    },
+    /// All admitted model work and commands have finished, including delivery of
+    /// background results. Headless callers may exit after this acknowledgement.
+    SessionIdle {
+        session_id: String,
     },
     /// Streamed reply text; `thinking` marks reasoning shown only on request.
     Delta {
@@ -819,10 +842,29 @@ impl CodeState {
                     self.active = self.first_open();
                 }
             }
+            CodeEvent::ConversationRestored {
+                session_id,
+                transcript,
+            } => {
+                self.transcripts
+                    .insert(session_id.clone(), transcript.clone());
+                self.questions.remove(session_id);
+            }
             CodeEvent::TurnStarted { session_id, prompt } => {
                 self.transcript(session_id).start(prompt);
                 self.error = None;
             }
+            CodeEvent::CompactionStarted { session_id } => {
+                let transcript = self.transcript(session_id);
+                transcript.running = true;
+                transcript.notice("Summarising older messages…");
+            }
+            CodeEvent::ContinuationStarted { session_id } => {
+                let transcript = self.transcript(session_id);
+                transcript.running = true;
+                transcript.notice("Continuing after a background command finished…");
+            }
+            CodeEvent::SessionIdle { .. } => {}
             CodeEvent::Delta {
                 session_id,
                 thinking,

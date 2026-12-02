@@ -6,10 +6,12 @@
 //! together, up to [`SEARCH_REQUEST_CONCURRENCY`], and a failure in one does not
 //! discard the others.
 
+mod dns;
 mod fetch;
 mod page;
 mod sources;
 
+pub use dns::DnsLookup;
 pub use fetch::{
     FetchedPage, HttpWebFetch, WebFetchReply, WebFetchTransport, html_to_markdown, html_to_text,
     web_fetch,
@@ -88,7 +90,7 @@ impl SearchClient {
     /// The built-in search: Mwmbl (open web index) and Wikipedia, plus the
     /// user's own `SearXNG` when `searxng_base_url` is set. No API key is sent
     /// anywhere, and page reading is confined to the public internet.
-    pub fn built_in(searxng_base_url: Option<&str>) -> Result<Self, Error> {
+    pub fn built_in(searxng_base_url: Option<&str>, dns: DnsLookup) -> Result<Self, Error> {
         let api = sources::api_client().map_err(Error::SearchClient)?;
         let mut kinds = vec![
             (SourceKind::Mwmbl, String::new()),
@@ -111,7 +113,7 @@ impl SearchClient {
                 }
             })
             .collect();
-        let page_client = page::page_client().map_err(Error::SearchClient)?;
+        let page_client = page::page_client(dns).map_err(Error::SearchClient)?;
         let pages: PageFn = Arc::new(move |url: String| {
             let client = page_client.clone();
             Box::pin(async move { page::fetch_page(&client, &url).await }) as PageFuture
@@ -232,6 +234,25 @@ impl SearchClient {
             .await;
         indexed.sort_by_key(|(index, _)| *index);
         indexed.into_iter().map(|(_, outcome)| outcome).collect()
+    }
+
+    /// Search for a Code session after the runtime authorizes each query. Result
+    /// pages are not opened here: their URLs need independent fetch permissions.
+    pub async fn search_only(&self, queries: Vec<String>) -> Result<RankedSearch, String> {
+        if queries.is_empty()
+            || queries.len() > MAX_QUERIES
+            || queries
+                .iter()
+                .any(|q| q.trim().is_empty() || q.chars().count() > MAX_QUERY_CHARS)
+        {
+            return Err(format!(
+                "Provide 1–{MAX_QUERIES} queries, each at most {MAX_QUERY_CHARS} characters."
+            ));
+        }
+        Ok(fuse_engine_outcomes(
+            &self.search_many(queries).await,
+            MAX_FUSED_HITS,
+        ))
     }
 
     /// One short note for a saved search. Empty and failed searches return an
@@ -432,7 +453,7 @@ impl Tool for ReadWebPageTool {
     }
 }
 
-fn queries_from_args(args: &Value) -> Result<Vec<String>, String> {
+pub(crate) fn queries_from_args(args: &Value) -> Result<Vec<String>, String> {
     let mut queries = Vec::new();
     if let Some(values) = args.get("queries").and_then(Value::as_array) {
         for value in values {
@@ -461,6 +482,17 @@ fn push_query(queries: &mut Vec<String>, raw: Option<&str>) {
 }
 
 #[cfg(test)]
+pub(crate) fn test_dns() -> DnsLookup {
+    Arc::new(|host| {
+        Box::pin(async move {
+            tokio::net::lookup_host((host.as_str(), 0))
+                .await
+                .map(Iterator::collect)
+        })
+    })
+}
+
+#[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -469,6 +501,29 @@ mod tests {
     use adk_core::{Content, FinishReason, Llm, LlmRequest, LlmResponse, LlmResponseStream, Part};
     use async_channel::Receiver;
     use sovra_core::{AgentConfig, Event, WEB_SEARCH_AGENT_ID};
+
+    #[tokio::test]
+    async fn code_search_bounds_queries_and_leaves_page_opening_to_its_permission_gate() {
+        let searched = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&searched);
+        let client = SearchClient::from_fn(move |_| {
+            count.fetch_add(1, Ordering::Relaxed);
+            async { Ok(r#"{"results":[{"title":"Docs","url":"https://docs.rs/","content":"Rust docs"}]}"#.into()) }
+        }).with_page_reader(|_| async { panic!("Code searches must not auto-open pages") });
+        for queries in [
+            Vec::new(),
+            vec!["q".into(); MAX_QUERIES + 1],
+            vec!["x".repeat(MAX_QUERY_CHARS + 1)],
+            vec![" ".into()],
+        ] {
+            assert!(client.search_only(queries).await.is_err());
+        }
+        assert_eq!(searched.load(Ordering::Relaxed), 0);
+        let found = client.search_only(vec!["Rust".into()]).await.unwrap();
+        assert_eq!(searched.load(Ordering::Relaxed), 1);
+        assert_ne!(found.hits, [] as [SearchHit; 0]);
+        assert_eq!(found.pages, [] as [WebPage; 0]);
+    }
 
     #[test]
     fn disabled_tool_list_omits_web_search() {
@@ -513,7 +568,7 @@ mod tests {
                 .with_parallel_tool_calls(false);
             let llm: Arc<dyn Llm> =
                 Arc::new(adk_model::OpenAICompatible::new(config).expect("ollama client"));
-            let built_in = SearchClient::built_in(None).expect("built-in search");
+            let built_in = SearchClient::built_in(None, test_dns()).expect("built-in search");
             let found = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
             let recording = SearchClient {
                 sources: built_in
@@ -602,7 +657,7 @@ mod tests {
             .build()
             .expect("real HTTP needs a reactor");
         runtime.block_on(async {
-            let client = SearchClient::built_in(None).expect("built-in search");
+            let client = SearchClient::built_in(None, test_dns()).expect("built-in search");
             let outcomes = client
                 .search_many(vec!["rust programming language".to_owned()])
                 .await;
@@ -628,7 +683,8 @@ mod tests {
 
     #[test]
     fn built_in_client_needs_no_setup_and_reads_pages() {
-        let client = SearchClient::built_in(None).expect("built-in search builds offline");
+        let client =
+            SearchClient::built_in(None, test_dns()).expect("built-in search builds offline");
         let names: Vec<&str> = client.sources.iter().map(|source| &*source.name).collect();
         assert_eq!(names, ["mwmbl", "wikipedia"]);
         let tools = agent_tools(&client);
@@ -636,9 +692,10 @@ mod tests {
         assert_eq!(tool_names, [WEB_SEARCH_TOOL_NAME, READ_WEB_PAGE_TOOL_NAME]);
         assert!(tools.iter().all(|tool| tool.is_read_only()));
 
-        let with_own = SearchClient::built_in(Some("https://searx.example/")).expect("searxng");
+        let with_own =
+            SearchClient::built_in(Some("https://searx.example/"), test_dns()).expect("searxng");
         assert_eq!(with_own.sources.len(), 3);
-        assert!(SearchClient::built_in(Some("ftp://nope")).is_err());
+        assert!(SearchClient::built_in(Some("ftp://nope"), test_dns()).is_err());
     }
 
     #[test]

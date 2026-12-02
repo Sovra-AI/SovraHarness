@@ -235,6 +235,215 @@ async fn a_turn_reads_edits_and_reports_through_project_access() {
 }
 
 #[tokio::test]
+async fn every_web_alias_reaches_project_access_instead_of_calling_network_directly() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let network_calls = Arc::new(AtomicUsize::new(0));
+    let searches = Arc::clone(&network_calls);
+    let pages = Arc::clone(&network_calls);
+    let search = crate::SearchClient::from_fn(move |_| {
+        searches.fetch_add(1, Ordering::Relaxed);
+        async { Ok("{\"results\":[]}".into()) }
+    })
+    .with_page_reader(move |_| {
+        pages.fetch_add(1, Ordering::Relaxed);
+        async { Err("network must be reached through project access".into()) }
+    });
+    let request = CodeTurn {
+        search: Some(search),
+        ..turn("Look up Rust documentation", PermissionMode::Manual)
+    };
+    let (_, access, _, _) = run(
+        vec![
+            Step::Call("web_search", json!({"queries":["Rust documentation"]})),
+            Step::Call("read_web_page", json!({"url":"https://docs.rs/"})),
+            Step::Call("webfetch", json!({"url":"https://docs.rs/"})),
+            Step::Say("Done."),
+        ],
+        &[request],
+    )
+    .await;
+    assert_eq!(
+        network_calls.load(Ordering::Relaxed),
+        0,
+        "the runtime permission boundary must own every network call"
+    );
+    assert_eq!(
+        access.calls.lock().unwrap().len(),
+        3,
+        "all aliases must be authorized and recorded"
+    );
+}
+
+#[tokio::test]
+async fn serialized_history_restores_messages_and_tool_results_in_a_new_helper() {
+    let first = Arc::new(ScriptLlm {
+        steps: vec![
+            Step::Call("read_file", json!({"path":"src/lib.rs"})),
+            Step::Say("Saved first response."),
+        ],
+        requests: Mutex::new(Vec::new()),
+    });
+    let harness =
+        AdkHarness::with_llm_and_tools(&AgentConfig::default(), first, Vec::new()).unwrap();
+    let helper = harness.code_helper("old-session", Arc::new(FakeAccess::default()));
+    let (deltas, _) = async_channel::unbounded();
+    helper
+        .run_turn(
+            &turn("Keep this first request", PermissionMode::Manual),
+            &deltas,
+        )
+        .await
+        .unwrap();
+    let bytes = serde_json::to_vec(&helper.history().await.unwrap()).unwrap();
+    drop(helper);
+    let second = Arc::new(ScriptLlm {
+        steps: vec![Step::Say("Restored.")],
+        requests: Mutex::new(Vec::new()),
+    });
+    let harness =
+        AdkHarness::with_llm_and_tools(&AgentConfig::default(), second.clone(), Vec::new())
+            .unwrap();
+    let restored = harness
+        .code_helper("new-session", Arc::new(FakeAccess::default()))
+        .with_history(serde_json::from_slice(&bytes).unwrap())
+        .await
+        .unwrap();
+    restored
+        .run_turn(
+            &turn("Continue after restart", PermissionMode::Manual),
+            &deltas,
+        )
+        .await
+        .unwrap();
+    let requests = second.requests.lock().unwrap();
+    assert!(requests[0].contains("Keep this first request"));
+    assert!(requests[0].contains("Saved first response."));
+    assert!(requests[0].contains("pub fn add() {}"));
+    assert!(requests[0].contains("Continue after restart"));
+}
+
+#[tokio::test]
+async fn serialized_history_rejects_future_versions_without_replacing_the_helper() {
+    let llm = Arc::new(ScriptLlm {
+        steps: Vec::new(),
+        requests: Mutex::new(Vec::new()),
+    });
+    let harness = AdkHarness::with_llm_and_tools(&AgentConfig::default(), llm, Vec::new()).unwrap();
+    let helper = harness.code_helper("history-version", Arc::new(FakeAccess::default()));
+    let mut value = serde_json::to_value(helper.history().await.unwrap()).unwrap();
+    value["version"] = json!(999);
+    assert!(
+        helper
+            .with_history(serde_json::from_value(value).unwrap())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn rewind_restores_the_original_generation_and_drops_later_tool_results() {
+    let llm = Arc::new(ScriptLlm {
+        steps: vec![
+            Step::Say("Keep this reply"),
+            Step::Call("read_file", json!({"path":"src/lib.rs"})),
+            Step::Say("Discard this reply"),
+            Step::Say(
+                "## Objective\n- Discard this compaction summary\n\n## Next Move\n1. Continue",
+            ),
+            Step::Say("Fresh continuation"),
+        ],
+        requests: Mutex::new(Vec::new()),
+    });
+    let harness =
+        AdkHarness::with_llm_and_tools(&AgentConfig::default(), llm.clone(), Vec::new()).unwrap();
+    let helper = harness.code_helper("rewind", Arc::new(FakeAccess::default()));
+    let (deltas, _) = async_channel::unbounded();
+    helper
+        .run_turn(&turn("Keep this request", PermissionMode::Manual), &deltas)
+        .await
+        .unwrap();
+    let mark = helper.history().await.unwrap().mark();
+    helper
+        .run_turn(
+            &turn("Discard this request", PermissionMode::Manual),
+            &deltas,
+        )
+        .await
+        .unwrap();
+    helper.compact().await.unwrap();
+    let original = helper.history().await.unwrap();
+    let mark = serde_json::from_slice(&serde_json::to_vec(&mark).unwrap()).unwrap();
+    let rewound = original.rewound(&mark).unwrap();
+    let helper = helper.with_history(rewound).await.unwrap();
+    helper
+        .run_turn(
+            &turn("Continue after rewind", PermissionMode::Manual),
+            &deltas,
+        )
+        .await
+        .unwrap();
+    let requests = llm.requests.lock().unwrap();
+    let last = requests.last().unwrap();
+    assert!(
+        last.contains("Keep this request") && last.contains("Keep this reply"),
+        "{last}"
+    );
+    assert!(
+        !last.contains("Discard") && !last.contains("pub fn add"),
+        "{last}"
+    );
+    assert!(last.contains("Continue after rewind"));
+    assert!(
+        serde_json::to_string(&original)
+            .unwrap()
+            .contains("Discard this reply")
+    );
+}
+
+#[tokio::test]
+async fn changing_models_keeps_prior_messages_and_tool_results() {
+    let first = Arc::new(ScriptLlm {
+        steps: vec![
+            Step::Call("read_file", json!({"path":"src/lib.rs"})),
+            Step::Say("First model response."),
+        ],
+        requests: Mutex::new(Vec::new()),
+    });
+    let second = Arc::new(ScriptLlm {
+        steps: vec![Step::Say("Second model response.")],
+        requests: Mutex::new(Vec::new()),
+    });
+    let access = Arc::new(FakeAccess::default());
+    let harness =
+        AdkHarness::with_llm_and_tools(&AgentConfig::default(), first, Vec::new()).unwrap();
+    let helper = harness.code_helper("switch-model", access);
+    let (deltas, _) = async_channel::unbounded();
+    helper
+        .run_turn(
+            &turn("Remember the first request", PermissionMode::Manual),
+            &deltas,
+        )
+        .await
+        .unwrap();
+    let switched = helper.with_harness(
+        AdkHarness::with_llm_and_tools(&AgentConfig::default(), second.clone(), Vec::new())
+            .unwrap(),
+    );
+    switched
+        .run_turn(
+            &turn("Use a different model now", PermissionMode::Manual),
+            &deltas,
+        )
+        .await
+        .unwrap();
+    let requests = second.requests.lock().unwrap();
+    assert!(requests[0].contains("Remember the first request"));
+    assert!(requests[0].contains("First model response."));
+    assert!(requests[0].contains("pub fn add() {}"));
+    assert!(requests[0].contains("Use a different model now"));
+}
+
+#[tokio::test]
 async fn follow_up_turns_remember_the_conversation() {
     let steps = vec![Step::Say("Added it."), Step::Say("Tests added.")];
     let (llm, _, _, reply) = run(
@@ -386,7 +595,7 @@ fn the_target_device_reaches_every_turn() {
 fn fetch_and_skill_arguments_parse_like_opencode() {
     let fetch = parse(
         Kind::Fetch,
-        &json!({ "url": "https://docs.rs/serde#derive", "format": "text", "timeout": 999 }),
+        &json!({ "url": "https://docs.rs/serde#derive", "format": "text", "timeout": 120 }),
     )
     .expect("fetch");
     let CodeToolRequest::WebFetch(request) = fetch else {
@@ -398,8 +607,8 @@ fn fetch_and_skill_arguments_parse_like_opencode() {
         sovra_core::code::webfetch::FetchFormat::Text
     );
     assert_eq!(
-        request.timeout_secs,
-        sovra_core::code::webfetch::MAX_FETCH_TIMEOUT_SECS
+        request.timeout,
+        std::time::Duration::from_secs(sovra_core::code::webfetch::MAX_FETCH_TIMEOUT_SECS)
     );
     assert!(parse(Kind::Fetch, &json!({ "url": "file:///etc/passwd" })).is_err());
     assert!(
@@ -456,6 +665,27 @@ fn question_arguments_parse_like_opencode() {
         .is_err()
     );
     assert!(parse(Kind::Question, &json!({})).is_err());
+}
+
+#[test]
+fn page_timeouts_accept_fractions_and_reject_invalid_values() {
+    for timeout in [json!(0), json!(-1), json!(121), json!("1")] {
+        assert!(
+            parse(
+                Kind::Fetch,
+                &json!({"url":"https://example.com/","timeout":timeout})
+            )
+            .is_err()
+        );
+    }
+    let request = parse(
+        Kind::Fetch,
+        &json!({"url":"https://example.com/","timeout":0.125}),
+    )
+    .unwrap();
+    assert!(
+        matches!(request, CodeToolRequest::WebFetch(fetch) if fetch.timeout == std::time::Duration::from_millis(125))
+    );
 }
 
 #[test]
@@ -547,6 +777,16 @@ async fn compacting_summarises_and_the_next_turn_starts_from_the_summary() {
     helper.compact().await.expect("compacted");
     assert!(helper.take_compacted_notice());
     assert!(!helper.take_compacted_notice(), "the notice is taken once");
+    // A completed summary advances the generation before the next conversation
+    // is created. That in-between state must survive a restart too.
+    let saved = helper.history().await.expect("save completed compaction");
+    let bytes = serde_json::to_vec(&saved).expect("encode compaction");
+    drop(helper);
+    let helper = harness
+        .code_helper("restored-summary", Arc::new(FakeAccess::default()))
+        .with_history(serde_json::from_slice(&bytes).expect("decode compaction"))
+        .await
+        .expect("restore completed compaction");
     let reply = helper
         .run_turn(&turn("Now add tests", PermissionMode::Manual), &tx)
         .await

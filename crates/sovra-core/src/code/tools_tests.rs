@@ -49,14 +49,25 @@ fn requests_map_onto_the_permission_check() {
         Some(ToolAction::Edit(ProjectPath::Inside("a.txt".to_owned())))
     );
     let todo = CodeToolRequest::Todo { items: Vec::new() };
-    assert_eq!(todo.action(ROOT), None);
+    assert_eq!(
+        todo.action(ROOT),
+        Some(ToolAction::Tool {
+            action: "todowrite".into(),
+            resource: "*".into(),
+            read_only: true
+        })
+    );
     let glob = CodeToolRequest::Glob {
         pattern: "**/*.rs".to_owned(),
         limit: DEFAULT_SEARCH_LIMIT,
     };
     assert_eq!(
         glob.action(ROOT),
-        Some(ToolAction::Read(ProjectPath::Inside(String::new())))
+        Some(ToolAction::Tool {
+            action: "glob".into(),
+            resource: "**/*.rs".into(),
+            read_only: true
+        })
     );
 }
 
