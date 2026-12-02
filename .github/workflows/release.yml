@@ -199,7 +199,8 @@ jobs:
         env:
           MAC_SIGN_NAME: ${{ secrets.MAC_SIGN_NAME }}
         run: |
-          ARGS=(pack --packId "$PACK_ID" --packVersion "$VERSION" --packDir target/pack
+          version="$VERSION"
+          ARGS=(pack --packId "$PACK_ID" --packVersion "$version" --packDir target/pack
                 --mainExe "$EXE" --channel "$CHANNEL" --outputDir target/dist)
           if [[ "$RUNNER_OS" == "macOS" ]]; then
             ARGS+=(--bundleId com.sovra.harness --signEntitlements packaging/macos/sovra.entitlements)
