@@ -49,11 +49,15 @@ call. Small steps (reads, a one-line file) fit and worked, which is why it looke
       `Now: <step>` with the latest output line, `Deciding what to do next…` with the step
       just finished, a wait timer, plan progress and step counts.
 - [x] Tool rows: live output under a running command, result hints on finished rows.
-- [ ] `Building a tool call…`: the ADK OpenRouter adapter only hands tool calls over at
-      the end of a step, so argument streaming is invisible. Surface it by counting
-      `tool_calls` deltas in a thin wrapper around the OpenRouter chat stream, or by
-      asking upstream for a partial `FunctionCall` event. Until then the wait timer says
-      how long the silence has lasted.
+- [x] `Building a tool call…` → **Preparing the next step…** (plain words): the ADK
+      OpenRouter adapter hands tool calls over only at the end of a step and yields
+      nothing at all while their arguments stream (checked live: an 860-line file read
+      "Writing the reply… · waiting 1m 33s"). The session loop ticks once a second
+      while its stream is silent (the headers are back, so the body is streaming) and
+      sends `CodeDelta::Preparing` per tick, which sets `Live::Preparing`; the same
+      ticks make up the stall bound.
+- [x] A stream that goes quiet for two minutes (no event at all) ends the step with a
+      plain error and a retry hint instead of holding the turn open (`MODEL_STALL`).
 - [ ] Surface the finish reason on the row: `max_tokens` → "cut off at the model's
       output limit" (and nudge with that wording), `permission_denied` → "declined".
 - [ ] When a tool call is declined, cancel the remaining calls of that step (OpenCode)

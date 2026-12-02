@@ -773,7 +773,9 @@ impl CodeView {
                     .insert(session_id.clone(), std::time::Instant::now());
                 self.ensure_turn_ticker(cx);
             }
-            CodeEvent::Delta { session_id, .. } | CodeEvent::Todos { session_id, .. } => {
+            CodeEvent::Delta { session_id, .. }
+            | CodeEvent::Preparing { session_id }
+            | CodeEvent::Todos { session_id, .. } => {
                 self.last_activity
                     .insert(session_id.clone(), std::time::Instant::now());
             }

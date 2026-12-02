@@ -261,6 +261,7 @@ pub fn headless_line(event: &CodeEvent, timestamp: u64) -> Option<String> {
             )
         }
         CodeEvent::Todos { items, .. } => ("todos", json!({ "items": items })),
+        CodeEvent::Preparing { .. } => ("preparing", json!({})),
         CodeEvent::TurnEnded {
             error, undoable, ..
         } => (
@@ -321,6 +322,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::Archived { session_id }
         | CodeEvent::TurnStarted { session_id, .. }
         | CodeEvent::Delta { session_id, .. }
+        | CodeEvent::Preparing { session_id }
         | CodeEvent::Call { session_id, .. }
         | CodeEvent::Todos { session_id, .. }
         | CodeEvent::TurnEnded { session_id, .. }

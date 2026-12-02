@@ -110,6 +110,8 @@ pub enum Live {
     Deciding,
     Thinking,
     Writing,
+    /// Spelling out a file change or command (tool-call arguments on the wire).
+    Preparing,
 }
 
 /// What the helper is doing right now, in plain words, for the status that replaces a
@@ -269,6 +271,12 @@ impl CodeTranscript {
                     ("Thinking…".to_owned(), thought.and_then(last_line))
                 }
                 Live::Writing => ("Writing the reply…".to_owned(), None),
+                // Tool-call arguments stream without anything to show until the step
+                // ends; a long file looked like a stall before this state existed.
+                Live::Preparing => (
+                    "Preparing the next step…".to_owned(),
+                    Some("Writing out a file change or a command to run".to_owned()),
+                ),
                 Live::Deciding if turn.is_empty() => {
                     ("Reading your request and planning…".to_owned(), None)
                 }
@@ -330,6 +338,10 @@ impl CodeTranscript {
         self.running = true;
         self.undoable = false;
         self.live = Live::Deciding;
+    }
+
+    pub(super) fn preparing(&mut self) {
+        self.live = Live::Preparing;
     }
 
     pub(super) fn delta(&mut self, thinking: bool, chunk: &str) {
@@ -533,6 +545,13 @@ mod tests {
         );
         transcript.todos.clear();
 
+        transcript.preparing();
+        let preparing = transcript.activity();
+        assert_eq!(preparing.headline, "Preparing the next step…");
+        assert_eq!(
+            preparing.detail.as_deref(),
+            Some("Writing out a file change or a command to run")
+        );
         transcript.delta(false, "All green.");
         assert_eq!(transcript.activity().headline, "Writing the reply…");
         transcript.call(&call("3", CallState::Asking));

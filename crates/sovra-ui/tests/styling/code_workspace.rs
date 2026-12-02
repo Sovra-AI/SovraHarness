@@ -1657,6 +1657,25 @@ fn the_status_says_what_the_helper_is_doing_while_it_works(cx: &mut TestAppConte
             assert!(window.find("code-working-detail").visible());
         })
         .unwrap();
+        // Tool-call arguments on the wire show nothing until the step ends: the card
+        // says the step is being prepared rather than looking stalled.
+        deliver(
+            &events,
+            CodeEvent::Preparing {
+                session_id: "w".into(),
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-workspace-scroll", "code-working", cx);
+            assert_eq!(
+                window.find("code-working").label(),
+                Some("Preparing the next step…")
+            );
+            assert!(window.find("code-working-detail").visible());
+        })
+        .unwrap();
         // A running command is named, with its latest output line, and its last
         // lines show under its own row.
         deliver(

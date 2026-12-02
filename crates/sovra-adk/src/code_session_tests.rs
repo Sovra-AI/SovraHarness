@@ -20,6 +20,8 @@ struct ScriptLlm {
 enum Step {
     Call(&'static str, Value),
     Say(&'static str),
+    /// Three events with nothing visible (tool-call arguments on the wire), then text.
+    Quiet(&'static str),
     Fail(&'static str),
 }
 
@@ -44,6 +46,7 @@ impl Llm for ScriptLlm {
             ));
             requests.len() - 1
         };
+        let mut items = Vec::new();
         let part = match self.steps.get(call).cloned().unwrap_or(Step::Say("Done.")) {
             Step::Call(name, args) => Part::FunctionCall {
                 name: name.into(),
@@ -52,6 +55,15 @@ impl Llm for ScriptLlm {
                 thought_signature: None,
             },
             Step::Say(text) => Part::Text { text: text.into() },
+            Step::Quiet(text) => {
+                for _ in 0..3 {
+                    items.push(Ok(LlmResponse {
+                        partial: true,
+                        ..LlmResponse::default()
+                    }));
+                }
+                Part::Text { text: text.into() }
+            }
             Step::Fail(message) => return Err(adk_core::AdkError::model(message)),
         };
         let response = LlmResponse {
@@ -64,12 +76,105 @@ impl Llm for ScriptLlm {
             turn_complete: true,
             ..LlmResponse::default()
         };
-        Ok(Box::pin(futures::stream::iter(vec![Ok(response)])))
+        items.push(Ok(response));
+        Ok(Box::pin(futures::stream::iter(items)))
     }
 }
 
 #[path = "code_goal_tests.rs"]
 mod goal;
+
+#[tokio::test]
+async fn a_stream_with_nothing_to_show_says_the_step_is_being_prepared() {
+    let (_, _, deltas, reply) = run(
+        vec![Step::Quiet("Done.")],
+        &[turn("hello", PermissionMode::Auto)],
+    )
+    .await;
+    assert_eq!(reply, "Done.");
+    // Three quiet events inside a second are one heartbeat, before the text.
+    assert_eq!(
+        deltas,
+        vec![CodeDelta::Preparing, CodeDelta::Text("Done.".into())]
+    );
+}
+
+/// A model whose stream yields its text only after a silence (tool-call arguments on
+/// the wire look exactly like this to the session).
+#[derive(Debug)]
+struct SlowLlm(std::time::Duration);
+
+#[async_trait::async_trait]
+impl Llm for SlowLlm {
+    fn name(&self) -> &'static str {
+        "slow"
+    }
+
+    async fn generate_content(
+        &self,
+        _request: LlmRequest,
+        _stream: bool,
+    ) -> adk_core::Result<LlmResponseStream> {
+        let silence = self.0;
+        Ok(Box::pin(futures::stream::once(async move {
+            tokio::time::sleep(silence).await;
+            Ok(LlmResponse {
+                content: Some(adk_core::Content {
+                    role: "model".into(),
+                    parts: vec![Part::Text {
+                        text: "Done.".into(),
+                    }],
+                }),
+                finish_reason: Some(FinishReason::Stop),
+                partial: false,
+                turn_complete: true,
+                ..LlmResponse::default()
+            })
+        })))
+    }
+}
+
+fn real_timer() -> crate::code_retry::RetryHooks {
+    crate::code_retry::RetryHooks {
+        sleep: Arc::new(|delay| Box::pin(tokio::time::sleep(delay))),
+        on_retry: Arc::new(|_, _: &str| {}),
+    }
+}
+
+#[tokio::test]
+async fn a_silent_stream_says_the_step_is_being_prepared_once_a_second() {
+    let harness = AdkHarness::with_llm_and_tools(
+        &AgentConfig::default(),
+        Arc::new(SlowLlm(std::time::Duration::from_millis(2300))) as Arc<dyn Llm>,
+        vec![],
+    )
+    .expect("harness");
+    let access = Arc::new(FakeAccess::default());
+    let helper = harness
+        .code_helper("code-slow", Arc::clone(&access) as Arc<dyn ProjectAccess>)
+        .with_retries(real_timer())
+        .with_stall(std::time::Duration::from_secs(30));
+    let (tx, rx) = async_channel::unbounded();
+    let reply = helper
+        .run_turn(&turn("hello", PermissionMode::Auto), &tx)
+        .await
+        .expect("turn");
+    drop(tx);
+    let mut deltas = Vec::new();
+    while let Ok(delta) = rx.recv().await {
+        deltas.push(delta);
+    }
+    assert_eq!(reply, "Done.");
+    // Two seconds of silence are two heartbeats, then the text.
+    assert_eq!(
+        deltas,
+        vec![
+            CodeDelta::Preparing,
+            CodeDelta::Preparing,
+            CodeDelta::Text("Done.".into())
+        ]
+    );
+}
 
 /// A model whose stream never yields: the request went out and nothing came back.
 #[derive(Debug)]
@@ -100,13 +205,9 @@ async fn a_model_that_goes_quiet_is_given_up_with_a_plain_error() {
     .expect("harness");
     let access = Arc::new(FakeAccess::default());
     // The runtime's timer stands in for the bound; tests use a real short sleep.
-    let hooks = crate::code_retry::RetryHooks {
-        sleep: Arc::new(|delay| Box::pin(tokio::time::sleep(delay))),
-        on_retry: Arc::new(|_, _: &str| {}),
-    };
     let helper = harness
         .code_helper("code-quiet", Arc::clone(&access) as Arc<dyn ProjectAccess>)
-        .with_retries(hooks)
+        .with_retries(real_timer())
         .with_stall(std::time::Duration::from_millis(50));
     let (tx, _rx) = async_channel::unbounded();
     let error = helper

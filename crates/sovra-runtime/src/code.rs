@@ -1391,6 +1391,14 @@ impl Actor {
                         let (thinking, text) = match delta {
                             sovra_adk::CodeDelta::Thinking(text) => (true, text),
                             sovra_adk::CodeDelta::Text(text) => (false, text),
+                            sovra_adk::CodeDelta::Preparing => {
+                                let _ = events
+                                    .send(Event::Code(CodeEvent::Preparing {
+                                        session_id: session_id.clone(),
+                                    }))
+                                    .await;
+                                continue;
+                            }
                             sovra_adk::CodeDelta::Nudged { attempt, of, open } => {
                                 // Said in the conversation, so a pause before the
                                 // helper carries on is never a mystery.

@@ -122,6 +122,11 @@ pub struct CodeTurn {
 pub enum CodeDelta {
     Thinking(String),
     Text(String),
+    /// The stream is open but has shown nothing for a second: the model is sending
+    /// something that cannot be shown yet (tool-call arguments, which OpenAI-style
+    /// services hand over only when the step ends), so the step is being prepared
+    /// rather than stalled. Sent once a second while that lasts.
+    Preparing,
     /// The model ended its step early and was told to carry on (`attempt` of `of`),
     /// with `open` plan items still to do.
     Nudged {
@@ -130,6 +135,10 @@ pub enum CodeDelta {
         open: usize,
     },
 }
+
+/// How often the conversation hears that a silent stream is still preparing a step
+/// (also the tick of the stall bound).
+const PREPARING_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// How many times a turn that ends without a word is told to carry on before the
 /// conversation says it stopped. Gemini in particular returns an empty message after a
@@ -473,25 +482,43 @@ impl CodeHelper {
         let mut accumulator = EventTextDeltas::default();
         let mut reply = String::new();
         let mut last_end: Option<(Option<adk_core::FinishReason>, Option<String>, bool)> = None;
-        // The runtime's timer (the retry hooks' sleep) bounds the wait for each event:
-        // no event for the bound means the request is dead, and a turn that waits
-        // forever shows nothing, which is worse than a plain error. Without hooks
-        // (unit tests of the loop) there is no bound.
+        let mut last_preparing: Option<std::time::Instant> = None;
+        // The runtime's timer (the retry hooks' sleep) ticks while the stream is
+        // silent. The response headers are back by now, so silence means the body is
+        // streaming something with nothing to show (tool-call arguments, which
+        // OpenAI-style adapters hand over only when the step ends): each tick says the
+        // step is being prepared. Silence for the whole bound means the request is
+        // dead, and a plain error beats a turn that waits forever. Without hooks (unit
+        // tests of the loop) there is neither.
         let sleep = self.retries.as_ref().map(|hooks| hooks.sleep.clone());
+        let tick = PREPARING_EVERY.min(self.stall);
+        let mut quiet = std::time::Duration::ZERO;
         loop {
             let next = stream.next();
             let item = match &sleep {
-                Some(sleep) => match futures::future::select(next, (sleep)(self.stall)).await {
-                    futures::future::Either::Left((item, _)) => item,
+                Some(sleep) => match futures::future::select(next, (sleep)(tick)).await {
+                    futures::future::Either::Left((item, _)) => {
+                        quiet = std::time::Duration::ZERO;
+                        item
+                    }
                     futures::future::Either::Right(((), _)) => {
-                        let secs = self.stall.as_secs();
-                        tracing::warn!(secs, "Code model stream went quiet; giving the step up");
-                        return Err((
-                            format!("model stream stalled for {secs}s"),
-                            format!(
-                                "The model stopped answering for {secs} seconds. Send the request again; if it keeps happening, pick another model under More."
-                            ),
-                        ));
+                        quiet += tick;
+                        if quiet >= self.stall {
+                            let secs = self.stall.as_secs();
+                            tracing::warn!(
+                                secs,
+                                "Code model stream went quiet; giving the step up"
+                            );
+                            return Err((
+                                format!("model stream stalled for {secs}s"),
+                                format!(
+                                    "The model stopped answering for {secs} seconds. Send the request again; if it keeps happening, pick another model under More."
+                                ),
+                            ));
+                        }
+                        last_preparing = Some(std::time::Instant::now());
+                        let _ = deltas.send(CodeDelta::Preparing).await;
+                        continue;
                     }
                 },
                 None => next.await,
@@ -500,12 +527,13 @@ impl CodeHelper {
                 break;
             };
             let event = item.map_err(|error| fail(&error))?;
-            if event.llm_response.content.as_ref().is_some_and(|content| {
+            let has_call = event.llm_response.content.as_ref().is_some_and(|content| {
                 content
                     .parts
                     .iter()
                     .any(|part| matches!(part, Part::FunctionCall { .. }))
-            }) {
+            });
+            if has_call {
                 self.state().used_tools = true;
             }
             if event.llm_response.turn_complete || event.llm_response.finish_reason.is_some() {
@@ -519,13 +547,27 @@ impl CodeHelper {
                 let used = u64::try_from(usage.total_token_count).unwrap_or(0);
                 self.state().used = used;
             }
+            let ends =
+                event.llm_response.turn_complete || event.llm_response.finish_reason.is_some();
             let (thinking, text) = extract_output(&accumulator.push(&event));
+            let silent = thinking.is_none() && text.is_none();
             if let Some(chunk) = thinking {
                 let _ = deltas.send(CodeDelta::Thinking(chunk)).await;
             }
             if let Some(chunk) = text {
                 reply.push_str(&chunk);
                 let _ = deltas.send(CodeDelta::Text(chunk)).await;
+            }
+            // An adapter that does yield events with nothing to show gets the same
+            // heartbeat, at most once a second.
+            if silent
+                && !has_call
+                && !ends
+                && last_preparing
+                    .is_none_or(|at: std::time::Instant| at.elapsed() >= PREPARING_EVERY)
+            {
+                last_preparing = Some(std::time::Instant::now());
+                let _ = deltas.send(CodeDelta::Preparing).await;
             }
         }
         if reply.trim().is_empty() {

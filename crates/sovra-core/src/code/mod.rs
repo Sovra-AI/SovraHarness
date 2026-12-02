@@ -473,6 +473,11 @@ pub enum CodeEvent {
         thinking: bool,
         text: String,
     },
+    /// The model is sending something that cannot be shown yet (a file change or
+    /// command being spelled out), so the helper is preparing a step, not stalled.
+    Preparing {
+        session_id: String,
+    },
     /// A tool call appeared or changed state.
     Call {
         session_id: String,
@@ -828,6 +833,7 @@ impl CodeState {
                 thinking,
                 text,
             } => self.transcript(session_id).delta(*thinking, text),
+            CodeEvent::Preparing { session_id } => self.transcript(session_id).preparing(),
             CodeEvent::Call { session_id, call } => self.transcript(session_id).call(call),
             CodeEvent::Todos { session_id, items } => {
                 self.transcript(session_id).todos.clone_from(items);

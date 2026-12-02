@@ -288,6 +288,12 @@ package version.
   often the whole reply, cut off before the tool call, so the helper looked like it had
   stopped for no reason. The limit is now the model's own, or an eighth of its window
   when the model doesn't say, on every service.
+- **Code: a long file no longer looks like a stall.** While the model spells out a
+  file change or command (tool-call arguments, which OpenAI-style services only hand
+  over when the step ends, so nothing arrives for a while), the status card says
+  "Preparing the next step…" with "Writing out a file change or a command to run"
+  once a second, instead of "Writing the reply… · waiting 1m 33s" for an 860-line
+  file.
 - **Code: a model that goes quiet is given up, not waited on forever.** If nothing
   arrives from the model for two minutes mid-step (an overloaded machine, a dropped
   connection), the turn ends with "The model stopped answering for 120 seconds. Send the

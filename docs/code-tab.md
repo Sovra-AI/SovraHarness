@@ -35,7 +35,8 @@ Developer words (diff, commit, subagent) are used on the Code tab only.
    name; click it to change the board or address.
 
 While the helper works, the status under the conversation says what it is doing in
-plain words ("Thinking…", "Now: Run the tests: cargo test", "Writing the reply…"), shows
+plain words ("Thinking…", "Preparing the next step…" while a file change or command is
+being spelled out, "Now: Run the tests: cargo test", "Writing the reply…"), shows
 the latest line of thought or of the running command's output, how long the turn has
 taken and what it has done so far; each step also appears as its own row as it starts.
 If the model ends a step without a word (some models do after a few tool calls), Sovra
