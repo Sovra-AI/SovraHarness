@@ -18,8 +18,8 @@ test-group = 'mesh-network'
 # - run every test after a failure, so one run names every broken test. Stopping at
 #   the first one left hundreds unrun and each later push found the next failure.
 # - stop a test five minutes in and report it by name. The slowest test takes about
-#   75 seconds on the macOS runner; without this a hung test held the runner until
-#   the job's three-hour limit and the log never said which test it was.
+#   75 seconds on the macOS runner. Without this a hung test would hold the runner
+#   until the job's three-hour limit and the log would not say which test it was.
 [profile.macos-ci]
 default-filter = 'not test(/same_room_join_by_code|showing_a_code_is_found_on_the_same_network/)'
 fail-fast = false
