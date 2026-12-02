@@ -25,7 +25,7 @@ const LIVE_OUTPUT_LINES: usize = 3;
 fn call_icon(call: &CodeCall) -> IconName {
     match call.state {
         CallState::Asking => IconName::CircleAlert,
-        CallState::Running => IconName::LoaderCircle,
+        CallState::Running | CallState::Background => IconName::LoaderCircle,
         CallState::Declined | CallState::Refused => IconName::CircleX,
         CallState::Failed => IconName::TriangleAlert,
         CallState::Done => match call.kind {
@@ -42,6 +42,7 @@ fn state_label(state: CallState) -> &'static str {
     match state {
         CallState::Asking => "Waiting for you",
         CallState::Running => "Running",
+        CallState::Background => "Running in background",
         CallState::Done => "Done",
         CallState::Declined => "Declined",
         CallState::Refused => "Blocked",

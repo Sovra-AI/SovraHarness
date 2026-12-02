@@ -46,7 +46,9 @@ mod working_context;
 
 pub use artifacts::ArtifactSaver;
 pub use code_retry::{RetryHooks, RetryNotice, RetrySleep};
-pub use code_session::{CODE_MAX_STEPS, CodeDelta, CodeHelper, CodeTurn};
+pub use code_session::{
+    CODE_MAX_STEPS, CodeDelta, CodeHelper, CodeHistory, CodeHistoryMark, CodeTurn,
+};
 pub use deep_research::{DeepResearchTurn, new_research_run_id};
 pub use github::GitHubTools;
 pub use google::GoogleTools;
@@ -58,8 +60,8 @@ pub use storage::StorageTools;
 pub use team::TeamTurn;
 pub use web_search::SearchClient;
 pub use web_search::{
-    FetchedPage, HttpWebFetch, WebFetchReply, WebFetchTransport, html_to_markdown, html_to_text,
-    web_fetch,
+    DnsLookup, FetchedPage, HttpWebFetch, WebFetchReply, WebFetchTransport, html_to_markdown,
+    html_to_text, web_fetch,
 };
 
 use std::collections::HashMap;

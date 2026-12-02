@@ -9,7 +9,9 @@
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+use rayon::prelude::*;
 
 use cap_std::fs::Dir;
 use regex::RegexBuilder;
@@ -93,8 +95,9 @@ impl ProjectFiles for LocalProjectFiles {
         visible: &(dyn Fn(&str) -> bool + Sync),
     ) -> Result<Found<String>, ProjectFileError> {
         let mut items = Vec::new();
-        let mut truncated = false;
-        for path in walk(root, relative)? {
+        let walked = walk(root, relative)?;
+        let mut truncated = walked.truncated;
+        for path in walked.items {
             if !patterns.is_empty() && !patterns.iter().any(|p| p.matches(&path)) {
                 continue;
             }
@@ -125,42 +128,57 @@ impl ProjectFiles for LocalProjectFiles {
             .map_err(|e| ProjectFileError::Pattern(e.to_string()))?;
         let dir = open_root(root)?;
         let mut items = Vec::new();
-        let mut truncated = false;
-        let candidates = walk(root, relative)?
+        let walked = walk(root, relative)?;
+        let truncated = walked.truncated;
+        let mut candidates = walked
+            .items
             .into_iter()
             .filter(|path| include.is_empty() || include.iter().any(|p| p.matches(path)))
             .filter(|path| visible(path));
-        for (searched, path) in candidates.enumerate() {
-            if searched == MAX_SEARCHED_FILES {
-                truncated = true;
-                break;
-            }
-            // Unreadable, binary or oversized files are skipped, as ripgrep does.
-            let Ok(bytes) = read_bounded(&dir, Path::new(&path), &path, MAX_TEXT_BYTES) else {
-                continue;
-            };
-            if bytes.iter().take(8192).any(|b| *b == 0) {
-                continue;
-            }
-            let Ok(text) = String::from_utf8(bytes) else {
-                continue;
-            };
-            for (index, line) in text.lines().enumerate() {
-                if !regex.is_match(line) {
-                    continue;
-                }
-                if items.len() == MAX_RESULTS {
-                    truncated = true;
-                    break;
-                }
-                items.push(GrepMatch {
-                    path: path.clone(),
-                    line: index + 1,
-                    text: line.chars().take(MAX_LINE_CHARS).collect(),
+        // Dense searches often reach the result limit in the first few files.
+        // Avoid scheduling speculative reads until that cheap prefix is exhausted.
+        let mut reader = SearchReader::new(&dir);
+        for path in candidates.by_ref().take(8) {
+            if append_matches(&mut items, reader.grep(&path, &regex)) {
+                return Ok(Found {
+                    items,
+                    truncated: true,
                 });
             }
-            if truncated {
+        }
+        loop {
+            let batch: Vec<_> = candidates.by_ref().take(64).collect();
+            if batch.is_empty() {
                 break;
+            }
+            let found: Vec<_> = match search_pool() {
+                Some(pool) => pool.install(|| {
+                    batch
+                        .par_chunks(16)
+                        .map(|paths| {
+                            let regex = regex.clone();
+                            let mut reader = SearchReader::new(&dir);
+                            paths
+                                .iter()
+                                .map(|path| reader.grep(path, &regex))
+                                .collect::<Vec<_>>()
+                        })
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .flatten()
+                        .collect()
+                }),
+                None => batch.iter().map(|path| reader.grep(path, &regex)).collect(),
+            };
+            // Indexed parallel iteration preserves walker order. Only four reads
+            // run at once, and each batch keeps at most 64 bounded result lists.
+            for matches in found {
+                if append_matches(&mut items, matches) {
+                    return Ok(Found {
+                        items,
+                        truncated: true,
+                    });
+                }
             }
         }
         Ok(Found { items, truncated })
@@ -192,6 +210,43 @@ impl ProjectFiles for LocalProjectFiles {
         write_project(root, relative, text.as_bytes())
     }
 
+    fn write_text_checked(
+        &self,
+        root: &str,
+        relative: &str,
+        expected: Option<&str>,
+        text: &str,
+        checkpoint: bool,
+    ) -> Result<Option<Before>, ProjectFileError> {
+        let _write = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
+        if u64::try_from(text.len()).unwrap_or(u64::MAX) > MAX_TEXT_BYTES {
+            return Err(ProjectFileError::TooLarge(relative.to_owned()));
+        }
+        let check = || {
+            let current = match self.read_text(root, relative) {
+                Ok(text) => Some(text),
+                Err(ProjectFileError::NotFound(_)) => None,
+                Err(error) => return Err(error),
+            };
+            if current.as_deref() != expected {
+                return Err(ProjectFileError::Io {
+                    path: relative.to_owned(),
+                    message: "Changed on disk since this change was prepared. Read the file again before editing.".into(),
+                });
+            }
+            Ok(())
+        };
+        check()?;
+        let before = checkpoint
+            .then(|| self.snapshot(root, relative))
+            .transpose()?;
+        // Snapshot IO can give an external editor time to save. Check again at
+        // the commit boundary; our own editor/helper writes share this lock.
+        check()?;
+        write_project(root, relative, text.as_bytes())?;
+        Ok(before)
+    }
+
     fn snapshot(&self, root: &str, relative: &str) -> Result<Before, ProjectFileError> {
         let dir = open_root(root)?;
         let path = inside(root, relative)?;
@@ -220,6 +275,53 @@ impl ProjectFiles for LocalProjectFiles {
     }
 
     fn restore(&self, root: &str, relative: &str, before: &Before) -> Result<(), ProjectFileError> {
+        let _write = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
+        self.put_back(root, relative, before)
+    }
+
+    fn restore_checked(
+        &self,
+        root: &str,
+        files: &[sovra_core::code::RestoreFile],
+    ) -> Result<(), ProjectFileError> {
+        let _write = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
+        // Nothing is written until every file still holds what the helper left.
+        // Taking the snapshot also keeps those bytes, so a failed restore can be
+        // put back.
+        for file in files {
+            if self.snapshot(root, &file.path)? != file.expected {
+                return Err(ProjectFileError::Io {
+                    path: file.path.clone(),
+                    message: "Changed since the helper's edit. Nothing was restored, so your newer edit is kept.".into(),
+                });
+            }
+        }
+        for (done, file) in files.iter().enumerate() {
+            if let Err(error) = self.put_back(root, &file.path, &file.before) {
+                for earlier in files[..done].iter().rev() {
+                    // Only undo our own write: an edit made meanwhile stays.
+                    if self
+                        .snapshot(root, &earlier.path)
+                        .is_ok_and(|now| now == earlier.before)
+                    {
+                        let _ = self.put_back(root, &earlier.path, &earlier.expected);
+                    }
+                }
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl LocalProjectFiles {
+    /// Returns one file to a stored state. The caller holds the write lock.
+    fn put_back(
+        &self,
+        root: &str,
+        relative: &str,
+        before: &Before,
+    ) -> Result<(), ProjectFileError> {
         match before {
             Before::Missing => {
                 let dir = open_root(root)?;
@@ -243,7 +345,7 @@ impl ProjectFiles for LocalProjectFiles {
                         message: "the rewind snapshot is damaged".to_owned(),
                     });
                 }
-                self.write(root, relative, &bytes)
+                write_project(root, relative, &bytes)
             }
         }
     }
@@ -286,9 +388,110 @@ fn read_bounded(
     Ok(bytes)
 }
 
+/// A process-wide bound prevents simultaneous Code searches from multiplying
+/// worker counts. Failure to create workers retains the serial implementation.
+fn search_pool() -> Option<&'static rayon::ThreadPool> {
+    static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let threads = std::thread::available_parallelism()
+            .map_or(1, std::num::NonZeroUsize::get)
+            .min(4);
+        if threads < 2 {
+            return None;
+        }
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|index| format!("sovra-search-{index}"))
+            .build()
+            .ok()
+    })
+    .as_ref()
+}
+
+struct SearchReader<'a> {
+    root: &'a Dir,
+    parent: Option<(PathBuf, Dir)>,
+}
+
+impl<'a> SearchReader<'a> {
+    fn new(root: &'a Dir) -> Self {
+        Self { root, parent: None }
+    }
+
+    fn grep(&mut self, path: &str, regex: &regex::Regex) -> Vec<GrepMatch> {
+        let full = Path::new(path);
+        // A short-lived child capability avoids reopening every ancestor for each
+        // sibling file. It can only narrow the project's authority. Never cache it
+        // across searches, and never open candidates before the visibility check.
+        let parent = full.parent().filter(|path| !path.as_os_str().is_empty());
+        if let Some(parent) = parent
+            && self.parent.as_ref().is_none_or(|(path, _)| path != parent)
+        {
+            self.parent = self
+                .root
+                .open_dir(parent)
+                .ok()
+                .map(|dir| (parent.to_owned(), dir));
+        }
+        let bytes = match (parent, self.parent.as_ref(), full.file_name()) {
+            (Some(parent), Some((cached, dir)), Some(name)) if parent == cached => {
+                read_bounded(dir, Path::new(name), path, MAX_TEXT_BYTES)
+            }
+            _ => read_bounded(self.root, full, path, MAX_TEXT_BYTES),
+        };
+        grep_bytes(bytes, path, regex)
+    }
+}
+
+#[cfg(test)]
+fn grep_file(dir: &Dir, path: &str, regex: &regex::Regex) -> Vec<GrepMatch> {
+    grep_bytes(
+        read_bounded(dir, Path::new(path), path, MAX_TEXT_BYTES),
+        path,
+        regex,
+    )
+}
+
+fn grep_bytes(
+    bytes: Result<Vec<u8>, ProjectFileError>,
+    path: &str,
+    regex: &regex::Regex,
+) -> Vec<GrepMatch> {
+    let Ok(bytes) = bytes else {
+        return Vec::new();
+    };
+    if bytes.iter().take(8192).any(|b| *b == 0) {
+        return Vec::new();
+    }
+    let Ok(text) = String::from_utf8(bytes) else {
+        return Vec::new();
+    };
+    text.lines()
+        .enumerate()
+        .filter(|(_, line)| regex.is_match(line))
+        .take(MAX_RESULTS + 1)
+        .map(|(index, line)| GrepMatch {
+            path: path.to_owned(),
+            line: index + 1,
+            text: line.chars().take(MAX_LINE_CHARS).collect(),
+        })
+        .collect()
+}
+
+/// The extra match proves truncation; exactly `MAX_RESULTS` alone does not.
+fn append_matches(items: &mut Vec<GrepMatch>, found: Vec<GrepMatch>) -> bool {
+    for found in found {
+        if items.len() == MAX_RESULTS {
+            return true;
+        }
+        items.push(found);
+    }
+    false
+}
+
 /// Project-relative paths of the regular files under `relative`, skipping `.git` and
 /// what git ignores. Symlinks are listed by `ignore` as links and skipped here.
-fn walk(root: &str, relative: &str) -> Result<Vec<String>, ProjectFileError> {
+fn walk(root: &str, relative: &str) -> Result<Found<String>, ProjectFileError> {
     let start_relative = inside(root, relative)?;
     let root_path = std::fs::canonicalize(root).map_err(|e| io_error(root, &e))?;
     let start = std::fs::canonicalize(root_path.join(&start_relative))
@@ -310,9 +513,18 @@ fn walk(root: &str, relative: &str) -> Result<Vec<String>, ProjectFileError> {
         .filter_entry(|entry| entry.file_name() != ".git")
         .build();
     let mut paths = Vec::new();
-    for entry in walker.flatten() {
+    let mut truncated = false;
+    for entry in walker {
+        let Ok(entry) = entry else {
+            truncated = true;
+            continue;
+        };
         if !entry.file_type().is_some_and(|kind| kind.is_file()) {
             continue;
+        }
+        if paths.len() == MAX_SEARCHED_FILES {
+            truncated = true;
+            break;
         }
         let Ok(path) = entry.path().strip_prefix(&root_path) else {
             continue;
@@ -322,11 +534,11 @@ fn walk(root: &str, relative: &str) -> Result<Vec<String>, ProjectFileError> {
             .map(|part| part.as_os_str().to_string_lossy())
             .collect();
         paths.push(parts.join("/"));
-        if paths.len() >= MAX_SEARCHED_FILES {
-            break;
-        }
     }
-    Ok(paths)
+    Ok(Found {
+        items: paths,
+        truncated,
+    })
 }
 
 fn join(folder: &str, name: &str) -> String {

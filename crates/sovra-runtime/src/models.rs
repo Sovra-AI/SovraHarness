@@ -62,10 +62,16 @@ pub(crate) struct FileModel {
 
 /// A request for a configured harness on a specific model (the Code tab's per-session
 /// model). Answered by the models actor, which owns connections and credentials.
-type HarnessRequest = (
-    ModelKey,
-    tokio::sync::oneshot::Sender<Result<AdkHarness, String>>,
-);
+enum HarnessRequest {
+    Model(
+        ModelKey,
+        tokio::sync::oneshot::Sender<Result<AdkHarness, String>>,
+    ),
+    ResolveCodeModel(
+        String,
+        tokio::sync::oneshot::Sender<Result<ModelKey, String>>,
+    ),
+}
 
 /// Hands out harnesses for the selected chat model or a chosen one.
 #[derive(Clone)]
@@ -89,7 +95,21 @@ impl HarnessSource {
         };
         let (reply, answer) = tokio::sync::oneshot::channel();
         self.requests
-            .send((key, reply))
+            .send(HarnessRequest::Model(key, reply))
+            .await
+            .map_err(|_| "Model settings are unavailable. Restart Sovra.".to_owned())?;
+        answer
+            .await
+            .map_err(|_| "Model settings are unavailable. Restart Sovra.".to_owned())?
+    }
+
+    pub(crate) async fn configured_code_model(
+        &self,
+        reference: String,
+    ) -> Result<ModelKey, String> {
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        self.requests
+            .send(HarnessRequest::ResolveCodeModel(reference, reply))
             .await
             .map_err(|_| "Model settings are unavailable. Restart Sovra.".to_owned())?;
         answer
@@ -333,13 +353,20 @@ impl ModelActor {
                     Ok(command) => if let Err(error) = self.command(command).await { self.emit(ModelEvent::Error(error.0)).await; },
                     Err(_) => break,
                 },
-                Ok((key, reply)) = harness_requests.recv() => {
-                    let harness = self
-                        .configure_model(&key, self.saved.preferences.tier_routing.chat_thinking)
-                        .await
-                        .map(|(harness, _, _)| harness)
-                        .map_err(|error| error.0);
-                    let _ = reply.send(harness);
+                Ok(request) = harness_requests.recv() => {
+                    match request {
+                        HarnessRequest::Model(key, reply) => {
+                            let harness = self
+                                .configure_model(&key, self.saved.preferences.tier_routing.chat_thinking)
+                                .await
+                                .map(|(harness, _, _)| harness)
+                                .map_err(|error| error.0);
+                            let _ = reply.send(harness);
+                        }
+                        HarnessRequest::ResolveCodeModel(reference, reply) => {
+                            let _ = reply.send(sovra_core::code::configured_model_key(&reference, &self.saved.connections));
+                        }
+                    }
                 }
                 progress = self.pull_progress.1.recv() => {
                     if let Ok((generation, message)) = progress

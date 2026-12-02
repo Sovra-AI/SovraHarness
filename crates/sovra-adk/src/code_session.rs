@@ -5,6 +5,9 @@
 //! runtime behind [`ProjectAccess`] checks each one against the permission mode and
 //! rules, asks the developer when needed, does the IO and records checkpoints.
 
+mod history;
+pub use history::{CodeHistory, CodeHistoryMark};
+
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, LazyLock};
@@ -141,7 +144,7 @@ pub struct CodeHelper {
 }
 
 /// Where the conversation stands after any compactions.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Compaction {
     /// Bumped by each compaction; the conversation id carries it.
     generation: u32,
@@ -150,6 +153,7 @@ struct Compaction {
     /// Tokens the last model call used (prompt and reply).
     used: u64,
     /// A compaction happened that the transcript hasn't been told about.
+    #[serde(skip)]
     notice: bool,
     used_tools: bool,
 }
@@ -179,6 +183,16 @@ impl AdkHarness {
 }
 
 impl CodeHelper {
+    /// Select another model without replacing the session, tool history or
+    /// compaction state. The runtime calls this only between owned turns.
+    #[must_use]
+    pub fn with_harness(&self, harness: AdkHarness) -> Self {
+        let mut next = self.clone();
+        next.context_window = harness.context_window;
+        next.harness = harness;
+        next
+    }
+
     /// The model's context window, when the catalogue knows it.
     #[must_use]
     pub fn with_context_window(mut self, window: Option<u64>) -> Self {
@@ -448,14 +462,13 @@ impl CodeHelper {
         for tool in connected_tools(&turn.remote_tools, &self.access) {
             builder = builder.tool(tool);
         }
-        // Read-only lookups; queries leave this computer only while web search is on.
-        for tool in turn
-            .search
-            .as_ref()
-            .map(crate::web_search::agent_tools)
-            .unwrap_or_default()
-        {
-            builder = builder.tool(tool);
+        if turn.search.is_some() {
+            for kind in [Kind::WebSearch, Kind::ReadPage] {
+                builder = builder.tool(Arc::new(CodeTool {
+                    kind,
+                    access: Arc::clone(&self.access),
+                }));
+            }
         }
         let agent = builder.build().map_err(crate::Error::AgentBuild)?;
         let existing = self
@@ -601,6 +614,8 @@ enum Kind {
     Run,
     Todos,
     Fetch,
+    WebSearch,
+    ReadPage,
     Skill,
     Knowledge,
     Question,
@@ -730,6 +745,8 @@ impl Tool for CodeTool {
             Kind::Run => "run_command",
             Kind::Todos => "update_todos",
             Kind::Fetch => "webfetch",
+            Kind::WebSearch => "web_search",
+            Kind::ReadPage => "read_web_page",
             Kind::Skill => "skill",
             Kind::Knowledge => "search_knowledge",
             Kind::Question => "question",
@@ -761,8 +778,11 @@ impl Tool for CodeTool {
             Kind::Todos => {
                 "Replace your todo list for this task. Send the whole list each time, with exactly one item in_progress."
             }
-            Kind::Fetch => {
+            Kind::Fetch | Kind::ReadPage => {
                 "Fetch content from an HTTP or HTTPS URL and return it as text, markdown, or HTML. Markdown is the default. Use a more targeted tool when one is available. This tool is read-only. Pages on this computer or the local network can't be fetched."
+            }
+            Kind::WebSearch => {
+                "Search public web indexes with one or more queries. Queries require permission. Open result URLs with webfetch or read_web_page; each page needs separate permission."
             }
             Kind::Skill => {
                 "Load a specialized skill's instructions and resources into the current conversation when the task at hand matches its description. The skill ID must match an available skill or a skill explicitly referenced by the user."
@@ -857,14 +877,17 @@ impl Tool for CodeTool {
                 },
                 "required": ["todos"]
             }),
-            Kind::Fetch => json!({
+            Kind::Fetch | Kind::ReadPage => json!({
                 "type": "object",
                 "properties": {
                     "url": path("The HTTP or HTTPS URL to fetch content from."),
                     "format": { "type": "string", "enum": ["text", "markdown", "html"], "description": "The format to return the content in. Defaults to markdown." },
-                    "timeout": { "type": "integer", "minimum": 1, "maximum": MAX_FETCH_TIMEOUT_SECS, "description": format!("Optional timeout in seconds (maximum: {MAX_FETCH_TIMEOUT_SECS}).") }
+                    "timeout": { "type": "number", "exclusiveMinimum": 0, "maximum": MAX_FETCH_TIMEOUT_SECS, "description": format!("Optional timeout in seconds (maximum: {MAX_FETCH_TIMEOUT_SECS}).") }
                 },
                 "required": ["url"]
+            }),
+            Kind::WebSearch => json!({
+                "type": "object", "properties": {"queries": {"type":"array", "minItems":1, "maxItems":6, "items":{"type":"string", "maxLength":300}}}, "required":["queries"]
             }),
             Kind::Skill => json!({
                 "type": "object",
@@ -928,7 +951,14 @@ impl Tool for CodeTool {
     fn is_read_only(&self) -> bool {
         matches!(
             self.kind,
-            Kind::Read | Kind::List | Kind::Find | Kind::Search | Kind::Fetch | Kind::Skill
+            Kind::Read
+                | Kind::List
+                | Kind::Find
+                | Kind::Search
+                | Kind::Fetch
+                | Kind::ReadPage
+                | Kind::WebSearch
+                | Kind::Skill
         )
     }
 
@@ -1027,16 +1057,22 @@ fn parse(kind: Kind, args: &Value) -> Result<CodeToolRequest, String> {
                 .collect::<Result<_, _>>()?;
             CodeToolRequest::Todo { items }
         }
-        Kind::Fetch => {
+        Kind::Fetch | Kind::ReadPage => {
             let format = match text("format") {
                 None => FetchFormat::default(),
                 Some(format) => {
                     FetchFormat::parse(format).ok_or("format must be text, markdown or html")?
                 }
             };
-            let timeout = args.get("timeout").and_then(Value::as_u64);
+            let timeout = args
+                .get("timeout")
+                .map(|value| value.as_f64().ok_or("timeout must be a number"))
+                .transpose()?;
             CodeToolRequest::WebFetch(WebFetchRequest::new(&required("url")?, format, timeout)?)
         }
+        Kind::WebSearch => CodeToolRequest::WebSearch {
+            queries: crate::web_search::queries_from_args(args)?,
+        },
         Kind::Skill => CodeToolRequest::Skill {
             id: required("id")?.trim().to_owned(),
         },

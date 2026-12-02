@@ -11,6 +11,7 @@ fn session(id: &str, mode: PermissionMode) -> CodeSessionSummary {
         archived: false,
         device: None,
         language: None,
+        worktree_root: None,
     }
 }
 
@@ -352,6 +353,68 @@ fn a_question_card_opens_closes_and_never_outlives_its_turn() {
         undoable: false,
     });
     assert!(!state.questions.contains_key("s1"));
+}
+
+#[test]
+fn manual_compaction_marks_busy_without_inventing_a_user_turn() {
+    let mut state = CodeState::default();
+    state.apply(&CodeEvent::TurnStarted {
+        session_id: "s1".into(),
+        prompt: "Original request".into(),
+    });
+    state.apply(&CodeEvent::TurnEnded {
+        session_id: "s1".into(),
+        error: None,
+        undoable: true,
+    });
+    state.apply(&CodeEvent::CompactionStarted {
+        session_id: "s1".into(),
+    });
+    let transcript = &state.transcripts["s1"];
+    assert!(transcript.running);
+    assert!(transcript.undoable);
+    assert_eq!(
+        transcript
+            .entries
+            .iter()
+            .filter(|entry| matches!(entry, crate::code::CodeEntry::Prompt(_)))
+            .count(),
+        1
+    );
+    state.apply(&CodeEvent::TurnEnded {
+        session_id: "s1".into(),
+        error: Some("Stopped.".into()),
+        undoable: true,
+    });
+    assert!(!state.transcripts["s1"].running);
+}
+
+#[test]
+fn background_continuation_keeps_the_original_request_and_undo_boundary() {
+    let mut state = CodeState::default();
+    state.apply(&CodeEvent::TurnStarted {
+        session_id: "s1".into(),
+        prompt: "Run the tests".into(),
+    });
+    state.apply(&CodeEvent::TurnEnded {
+        session_id: "s1".into(),
+        error: None,
+        undoable: true,
+    });
+    state.apply(&CodeEvent::ContinuationStarted {
+        session_id: "s1".into(),
+    });
+    let transcript = &state.transcripts["s1"];
+    assert!(transcript.running);
+    assert!(transcript.undoable);
+    assert_eq!(
+        transcript
+            .entries
+            .iter()
+            .filter(|entry| matches!(entry, crate::code::CodeEntry::Prompt(_)))
+            .count(),
+        1
+    );
 }
 
 #[test]

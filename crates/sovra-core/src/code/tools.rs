@@ -86,6 +86,9 @@ pub enum CodeToolRequest {
     },
     /// Fetches one web page (`OpenCode`'s `webfetch`).
     WebFetch(super::webfetch::WebFetchRequest),
+    /// Searches public indexes. Each query is authorized separately; opening a
+    /// result is a separate `WebFetch` request with its own permission check.
+    WebSearch { queries: Vec<String> },
     /// Loads one skill's instructions by id (`OpenCode`'s `skill`).
     Skill { id: String },
     /// Searches what Sovra remembers (facts, notes, gathered knowledge) by text.
@@ -101,15 +104,23 @@ pub enum CodeToolRequest {
 }
 
 impl CodeToolRequest {
-    /// The permission check this request needs, when it needs one. Searches check the
-    /// folder they start from; the adapter also hides each result a rule hides
-    /// (see [`readable`]).
+    /// The primary action permission. Search requests also require a readable
+    /// starting folder (see [`Self::actions`]) and filter every result with [`readable`].
     pub fn action(&self, root: &str) -> Option<ToolAction> {
         match self {
-            Self::Read { path, .. } | Self::List { path } | Self::Grep { path, .. } => {
+            Self::Read { path, .. } | Self::List { path } => {
                 Some(ToolAction::Read(resolve(root, path)))
             }
-            Self::Glob { .. } => Some(ToolAction::Read(ProjectPath::Inside(String::new()))),
+            Self::Glob { pattern, .. } => Some(ToolAction::Tool {
+                action: "glob".into(),
+                resource: pattern.clone(),
+                read_only: true,
+            }),
+            Self::Grep { pattern, .. } => Some(ToolAction::Tool {
+                action: "grep".into(),
+                resource: pattern.clone(),
+                read_only: true,
+            }),
             Self::Edit { path, .. } | Self::Write { path, .. } => {
                 Some(ToolAction::Edit(resolve(root, path)))
             }
@@ -125,7 +136,11 @@ impl CodeToolRequest {
                     directories,
                 })
             }
-            Self::Todo { .. } => None,
+            Self::Todo { .. } => Some(ToolAction::Tool {
+                action: "todowrite".into(),
+                resource: "*".into(),
+                read_only: true,
+            }),
             Self::WebFetch(fetch) => Some(ToolAction::Tool {
                 action: "webfetch".to_owned(),
                 resource: fetch.url.clone(),
@@ -133,6 +148,11 @@ impl CodeToolRequest {
             }),
             Self::Knowledge { query, .. } => Some(ToolAction::Tool {
                 action: "knowledge".to_owned(),
+                resource: query.clone(),
+                read_only: true,
+            }),
+            Self::WebSearch { queries } => queries.first().map(|query| ToolAction::Tool {
+                action: "websearch".into(),
                 resource: query.clone(),
                 read_only: true,
             }),
@@ -165,6 +185,28 @@ impl CodeToolRequest {
         }
     }
 
+    /// Every permission required by the call. A deny in any requirement wins;
+    /// allowing a tool does not also authorize its starting folder.
+    pub fn actions(&self, root: &str) -> Vec<ToolAction> {
+        if let Self::WebSearch { queries } = self {
+            return queries
+                .iter()
+                .map(|query| ToolAction::Tool {
+                    action: "websearch".into(),
+                    resource: query.clone(),
+                    read_only: true,
+                })
+                .collect();
+        }
+        let mut actions: Vec<_> = self.action(root).into_iter().collect();
+        match self {
+            Self::Glob { .. } => actions.push(ToolAction::Read(ProjectPath::Inside(String::new()))),
+            Self::Grep { path, .. } => actions.push(ToolAction::Read(resolve(root, path))),
+            _ => {}
+        }
+        actions
+    }
+
     /// A one-line label for the transcript and approval cards (`Edit src/lib.rs`).
     pub fn summary(&self) -> String {
         match self {
@@ -195,6 +237,7 @@ impl CodeToolRequest {
             }
             Self::Todo { items } => format!("Update todos ({})", items.len()),
             Self::WebFetch(fetch) => format!("Fetch {}", fetch.url),
+            Self::WebSearch { queries } => format!("Search the web: {}", queries.join("; ")),
             Self::Skill { id } => format!("Load the {id} skill"),
             Self::Knowledge { query, .. } => format!("Search memory for {query}"),
             Self::Question { questions } => match questions.as_slice() {
@@ -374,6 +417,18 @@ pub trait ProjectFiles: Send + Sync + fmt::Debug {
     ) -> Result<Found<GrepMatch>, ProjectFileError>;
     /// Writes atomically, creating parent folders.
     fn write(&self, root: &str, relative: &str, content: &[u8]) -> Result<(), ProjectFileError>;
+    /// Applies a prepared helper edit only if the file still matches `expected`
+    /// (`None` means it must not exist). Serialize comparison, snapshot and write
+    /// with other adapter writes. Return the undo snapshot only after success;
+    /// when `checkpoint` is false, retain no backup and return `None`.
+    fn write_text_checked(
+        &self,
+        root: &str,
+        relative: &str,
+        expected: Option<&str>,
+        text: &str,
+        checkpoint: bool,
+    ) -> Result<Option<Before>, ProjectFileError>;
     /// Saves an editor buffer only if the file still matches what the editor read.
     /// Adapters serialize this check with their other writes.
     fn save_text(
@@ -399,6 +454,19 @@ pub trait ProjectFiles: Send + Sync + fmt::Debug {
     fn snapshot(&self, root: &str, relative: &str) -> Result<Before, ProjectFileError>;
     /// Returns the file to a stored state (deleting it for [`Before::Missing`]).
     fn restore(&self, root: &str, relative: &str, before: &Before) -> Result<(), ProjectFileError>;
+    /// Checks every expected state before any write, serializes with adapter
+    /// writes, and preserves newer edits. Recover completed writes if a later IO
+    /// operation fails, without overwriting an external edit during recovery.
+    fn restore_checked(
+        &self,
+        root: &str,
+        files: &[super::RestoreFile],
+    ) -> Result<(), ProjectFileError> {
+        for file in files {
+            self.restore(root, &file.path, &file.before)?;
+        }
+        Ok(())
+    }
 }
 
 /// Why an edit didn't apply.
@@ -440,29 +508,42 @@ pub fn apply_edit(
     if old == new {
         return Err(EditError::NoChange);
     }
-    let crlf = content.contains("\r\n");
-    let (old, new) = if crlf {
+    let endings_only = old.replace("\r\n", "\n") == new.replace("\r\n", "\n");
+    let (old, new) = if endings_only {
+        (old.to_owned(), new.to_owned())
+    } else if content.contains("\r\n") {
         (to_crlf(old), to_crlf(new))
     } else {
         (old.replace("\r\n", "\n"), new.replace("\r\n", "\n"))
     };
-    let exact = content.matches(old.as_str()).count();
-    match exact {
-        1 => return Ok(content.replacen(old.as_str(), &new, 1)),
-        n if n > 1 && replace_all => return Ok(content.replace(old.as_str(), &new)),
-        n if n > 1 => return Err(EditError::Ambiguous(n)),
-        _ => {}
-    }
-    for spans in [
-        normalised_matches(content, &old),
-        trimmed_line_matches(content, &old),
-    ] {
-        match spans.as_slice() {
-            [] => {}
-            [only] => return Ok(splice(content, &[*only], &new)),
-            many if replace_all => return Ok(splice(content, many, &new)),
-            many => return Err(EditError::Ambiguous(many.len())),
+    let mut exact = content.match_indices(old.as_str());
+    if let Some((start, _)) = exact.next() {
+        let remaining = exact.count();
+        if remaining == 0 {
+            return Ok(splice(content, &[(start, start + old.len())], &new));
         }
+        if replace_all {
+            return Ok(content.replace(old.as_str(), &new));
+        }
+        return Err(EditError::Ambiguous(remaining + 1));
+    }
+    if endings_only {
+        return Err(EditError::NotFound { closest: None });
+    }
+    let normalised = normalised_matches(content, &old);
+    let (spans, replacement) = if normalised.is_empty() {
+        (
+            trimmed_line_matches(content, &old),
+            new.trim_matches(['\n', '\r']),
+        )
+    } else {
+        (normalised, new.as_str())
+    };
+    match spans.as_slice() {
+        [] => {}
+        [only] => return Ok(splice(content, &[*only], replacement)),
+        many if replace_all => return Ok(splice(content, many, replacement)),
+        many => return Err(EditError::Ambiguous(many.len())),
     }
     Err(EditError::NotFound {
         closest: closest_lines(content, &old),
@@ -584,7 +665,6 @@ fn trimmed_line_matches(content: &str, old: &str) -> Vec<(usize, usize)> {
 }
 
 fn splice(content: &str, spans: &[(usize, usize)], new: &str) -> String {
-    let new = new.trim_matches(['\n', '\r']);
     let mut out = String::with_capacity(content.len() + new.len());
     let mut at = 0;
     for (from, to) in spans {

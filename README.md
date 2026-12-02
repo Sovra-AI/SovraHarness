@@ -218,6 +218,19 @@ Continuing an active goal keeps its objective and progress intact. The Skills pa
 a failure, repeated stalls or 50 continuation rounds; your permission mode still applies.
 The chat-based builder described above remains available.
 
+Conversations, todos and undo checkpoints survive restarting Sovra in private local
+storage; invalid saved history is kept and reported. Changing models keeps the
+conversation. Code reads instruction files listed in `opencode.json(c)`, resolves
+`{env:NAME}` and `{file:~/path}` values, and refreshes project permissions and formatter
+settings before each turn; configuration errors stop new work and appear in Code. A
+session model takes precedence over the project's configured model, which takes
+precedence over the chat default, and `snapshots: false` turns off project captures and
+edit backups. The **Web search** switch controls Code web searches and page reads.
+Background command results continue the current task automatically; **Stop** holds
+them for the next request. The
+[implementation tracker](docs/opencode-implementation-progress.md) records the remaining
+OpenCode differences and reproducible performance measurements.
+
 When Sovra asks before an edit or a command, the card offers **Allow**, **Always allow
 this** (saves a rule for this project: a command's first words, a website, an outside
 folder) and **Not now**, where you can say what to do instead. Rules follow OpenCode:

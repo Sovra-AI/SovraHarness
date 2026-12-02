@@ -21,11 +21,21 @@ thiserror = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
+criterion = { workspace = true }
 divan = { workspace = true }
+cpu-time = { workspace = true }
 jsonschema = { workspace = true }
 
 [[bench]]
 name = "search"
+harness = false
+
+[[bench]]
+name = "code_hot_paths"
+harness = false
+
+[[bench]]
+name = "code_cpu_time"
 harness = false
 
 [lints]

@@ -78,6 +78,7 @@ fn session(id: &str) -> CodeSessionSummary {
         archived: false,
         device: None,
         language: None,
+        worktree_root: None,
     }
 }
 

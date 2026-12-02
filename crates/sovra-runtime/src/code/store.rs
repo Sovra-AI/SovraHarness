@@ -1,5 +1,8 @@
 //! A single-writer, versioned metadata book; failed reads never become empty saves.
 
+mod conversation;
+pub(super) use conversation::{Conversation, RewindPoint};
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{File, OpenOptions},
@@ -144,6 +147,9 @@ impl Book {
                     || s.model
                         .as_ref()
                         .is_some_and(|key| !sovra_core::code::valid_model_key(key))
+                    || s.worktree_root
+                        .as_ref()
+                        .is_some_and(|root| !sovra_core::code::valid_worktree_root(&s.folder, root))
             })
         {
             return Err(

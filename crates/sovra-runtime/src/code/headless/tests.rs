@@ -26,6 +26,7 @@ fn session() -> CodeSessionSummary {
         archived: false,
         device: None,
         language: None,
+        worktree_root: None,
     }
 }
 
@@ -165,6 +166,9 @@ fn a_request_runs_to_the_end_declining_approvals() {
         error: None,
         undoable: false,
     });
+    send(CodeEvent::SessionIdle {
+        session_id: "h1".into(),
+    });
     let (ok, output) = finished.recv().expect("the driver finishes");
     assert!(ok);
     let types: Vec<_> = lines(&output)
@@ -174,7 +178,14 @@ fn a_request_runs_to_the_end_declining_approvals() {
     // Asking is not printed; the call appears once it settles, as OpenCode prints it.
     assert_eq!(
         types,
-        ["session", "step_start", "text", "tool_use", "step_finish"]
+        [
+            "session",
+            "step_start",
+            "text",
+            "tool_use",
+            "step_finish",
+            "session_idle"
+        ]
     );
     let all = lines(&output);
     assert!(
@@ -259,9 +270,95 @@ fn continue_resumes_the_folders_session_and_auto_allows_cards() {
         error: None,
         undoable: true,
     });
+    send(CodeEvent::SessionIdle {
+        session_id: "h1".into(),
+    });
     let (ok, _) = finished.recv().unwrap();
     assert!(ok);
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn background_completion_waits_for_delivery_and_failure_changes_the_exit_status() {
+    for failed in [false, true] {
+        let (commands, events, finished) = start(HeadlessRequest {
+            folder: "/work/project".into(),
+            prompt: "Build".into(),
+            mode: PermissionMode::Manual,
+            auto: true,
+            continue_last: false,
+            files: Vec::new(),
+        });
+        next(&commands);
+        events
+            .send_blocking(Event::Models(ModelEvent::ActiveModelStatus {
+                problem: None,
+            }))
+            .unwrap();
+        next(&commands);
+        let send = |event| events.send_blocking(Event::Code(event)).unwrap();
+        send(CodeEvent::Loaded {
+            sessions: Vec::new(),
+            sandboxed: false,
+        });
+        next(&commands);
+        send(CodeEvent::Opened(session()));
+        next(&commands);
+        let call = |id: &str, state| CodeEvent::Call {
+            session_id: "h1".into(),
+            call: CodeCall {
+                call_id: id.into(),
+                kind: CallKind::Command,
+                summary: "Build".into(),
+                state,
+                note: None,
+                output: "Build result".into(),
+                change: None,
+            },
+        };
+        send(call("build", CallState::Background));
+        send(CodeEvent::TurnEnded {
+            session_id: "h1".into(),
+            error: None,
+            undoable: false,
+        });
+        // A later card proves the driver still consumes events after the first reply.
+        send(call("barrier", CallState::Asking));
+        assert!(
+            matches!(next(&commands), Command::Code(CodeCommand::Answer { call_id, .. }) if call_id == "barrier")
+        );
+        assert!(finished.try_recv().is_err());
+        send(call(
+            "build",
+            if failed {
+                CallState::Failed
+            } else {
+                CallState::Done
+            },
+        ));
+        send(CodeEvent::ContinuationStarted {
+            session_id: "h1".into(),
+        });
+        send(CodeEvent::Delta {
+            session_id: "h1".into(),
+            thinking: false,
+            text: "Checked the build result.".into(),
+        });
+        send(CodeEvent::TurnEnded {
+            session_id: "h1".into(),
+            error: None,
+            undoable: false,
+        });
+        send(CodeEvent::SessionIdle {
+            session_id: "h1".into(),
+        });
+        let (ok, output) = finished
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(ok, !failed);
+        assert!(output.contains("Checked the build result."));
+        assert_eq!(output.contains("A background command failed"), failed);
+    }
 }
 
 #[test]

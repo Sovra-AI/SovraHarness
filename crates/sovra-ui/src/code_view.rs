@@ -743,8 +743,13 @@ impl CodeView {
             | CodeEvent::BoardAccess { .. }
             | CodeEvent::DraftSaved { .. }
             | CodeEvent::DraftFailed { .. }
+            | CodeEvent::SessionIdle { .. }
+            | CodeEvent::ConversationRestored { .. }
             | CodeEvent::Undone { .. } => {}
-            CodeEvent::TurnStarted { session_id, .. } => {
+            // Summarising and carrying on after a background command are work too.
+            CodeEvent::TurnStarted { session_id, .. }
+            | CodeEvent::CompactionStarted { session_id }
+            | CodeEvent::ContinuationStarted { session_id } => {
                 // A session resumed mid-turn replays its start; keep the first time.
                 self.turn_started
                     .entry(session_id.clone())

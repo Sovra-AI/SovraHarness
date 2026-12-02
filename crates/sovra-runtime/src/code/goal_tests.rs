@@ -137,6 +137,7 @@ async fn model_client(root: &Path, server: &http::Server) -> crate::Client {
                 home: None,
                 skill_library: None,
                 agent_files: None,
+                variables: Arc::default(),
             }),
             models: Some(crate::ModelsConfig {
                 repository,

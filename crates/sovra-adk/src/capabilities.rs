@@ -152,7 +152,9 @@ mod tests {
 
     #[test]
     fn web_provider_equips_search_and_reading_and_routes_current_facts() {
-        let provider = WebSearchProvider::new(SearchClient::built_in(None).expect("offline build"));
+        let provider = WebSearchProvider::new(
+            SearchClient::built_in(None, web_search::test_dns()).expect("offline build"),
+        );
         assert_eq!(provider.capability(), Capability::WebSearch);
         let names: Vec<String> = provider
             .tools()

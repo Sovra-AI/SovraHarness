@@ -102,7 +102,10 @@ impl GitPanel {
             .sessions
             .iter()
             .find(|session| session.id == *id)
-            .is_some_and(|session| sovra_worktree(std::path::Path::new(&session.folder)).is_some())
+            .is_some_and(|session| {
+                session.worktree_root.is_some()
+                    || sovra_worktree(std::path::Path::new(&session.folder)).is_some()
+            })
     }
 
     fn remove_prompt(cx: &mut Context<Self>) -> AnyElement {
