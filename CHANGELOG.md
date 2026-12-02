@@ -14,6 +14,17 @@ package version.
 
 ## [Unreleased]
 
+- **A release waits for the tests.** A version is published only after the same
+  checks that run on every push pass on that revision. Version 0.9.0 was published
+  from a revision whose tests had failed. The checks also became steadier: a run left
+  without a macOS runner is rerun by itself (up to twice), a test that hangs is stopped
+  after five minutes and named, one run reports every failing test, the committed
+  `plugin.wasm` is checked against its source, and the workflow files are linted
+  (actionlint, zizmor). That check found that `plugin.wasm` came out differently on a
+  computer with the Rust `rust-src` component installed; it now builds to the same
+  bytes on macOS and Linux either way, and the committed file is rebuilt. Dependabot waits a week before proposing a new version and no
+  longer proposes SurrealDB 4.
+
 - **The guided tour steps aside once taken.** After someone finishes or skips the
   tour, the sidebar's **Take a guided tour** button, the setup bar's **Quick tour**
   button and the Models page's **Take a tour** button disappear.

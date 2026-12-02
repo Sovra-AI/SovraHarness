@@ -4,7 +4,13 @@
 //!
 //! The build is reproducible: dependencies are locked, and every absolute path
 //! (toolchain, Cargo home, this checkout) is rewritten, so the published module
-//! names no one's computer and the same source gives the same bytes anywhere.
+//! names no one's computer and the same source gives the same bytes on macOS
+//! and Linux, with or without the `rust-src` component installed.
+//!
+//! Windows is the exception: the paths rustc embeds for dependencies keep their
+//! backslashes after the rewrite (`/cargo\registry\…`), so a module built there
+//! differs in those bytes. `plugin-wasm` refuses to write one, and `check-plugin`
+//! there only proves the source still builds; CI compares the bytes on Linux.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -18,6 +24,11 @@ const PUBLISHED: &str = "plugin.wasm";
 
 /// `cargo xtask plugin-wasm`: rebuilds the module and writes it to the root.
 pub(crate) fn write(root: &Path) -> anyhow::Result<()> {
+    if cfg!(windows) {
+        bail!(
+            "{PUBLISHED} is built on macOS or Linux: a Windows build embeds backslash paths and would not match the published bytes."
+        );
+    }
     let built = build(root)?;
     std::fs::copy(&built, root.join(PUBLISHED)).context("write plugin.wasm")?;
     println!("wrote {PUBLISHED} from {SOURCE}");
@@ -27,6 +38,12 @@ pub(crate) fn write(root: &Path) -> anyhow::Result<()> {
 /// CI step: the committed module must match a fresh build of its source.
 pub(crate) fn check(root: &Path) -> anyhow::Result<()> {
     let built = std::fs::read(build(root)?).context("read the fresh build")?;
+    if cfg!(windows) {
+        println!(
+            "{SOURCE} builds. {PUBLISHED} is compared byte for byte on macOS and Linux only (see xtask/src/plugin.rs)."
+        );
+        return Ok(());
+    }
     let published = std::fs::read(root.join(PUBLISHED)).context("read plugin.wasm")?;
     if built != published {
         bail!(
@@ -49,9 +66,26 @@ fn build(root: &Path) -> anyhow::Result<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cargo")))
         .context("find the Cargo home folder")?;
-    // Unit separator, as Cargo expects in CARGO_ENCODED_RUSTFLAGS.
+    let version = output(Command::new("rustc").arg("-vV").current_dir(&source))?;
+    let commit = version
+        .lines()
+        .find_map(|line| line.strip_prefix("commit-hash: "))
+        .context("read the compiler's commit from `rustc -vV`")?
+        .trim();
+    let std_source: PathBuf = [sysroot.trim(), "lib", "rustlib", "src", "rust"]
+        .iter()
+        .collect();
+    // Unit separator, as Cargo expects in CARGO_ENCODED_RUSTFLAGS. When several
+    // prefixes match a path, rustc applies the last one given.
     let flags = [
         format!("--remap-path-prefix={}=/rust", sysroot.trim()),
+        // With the `rust-src` component installed, rustc names standard library
+        // files by their place in the toolchain; without it, by `/rustc/<commit>`.
+        // Use the second name either way, or the bytes depend on that component.
+        format!(
+            "--remap-path-prefix={}=/rustc/{commit}",
+            std_source.display()
+        ),
         format!("--remap-path-prefix={}=/cargo", cargo_home.display()),
         format!("--remap-path-prefix={}=/plugin", source.display()),
     ]
