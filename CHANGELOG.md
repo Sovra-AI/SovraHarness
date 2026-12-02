@@ -23,8 +23,10 @@ package version.
   can look people up themselves instead of asking you for a number Sovra already
   has.
 
-- **Timed feature texts read cleanly.** A feature looked up on the web no longer
-  carries feed leftovers such as `]]>` into the message sent to a person.
+- **Timed feature texts stay on topic and never repeat.** A feature looked up on
+  the web no longer carries feed leftovers such as `]]>` into the message, must
+  mention what was asked for (an "iPhone Duo" job never sends a page about Google
+  Duo or the first iPhone), and the same fact cut off differently is not sent twice.
 
 - **A timed WhatsApp to one saved person can look up a new fact each time.**
   Saying "text my dad every 10 minutes for 1 hour" about the iPhone Duo is still

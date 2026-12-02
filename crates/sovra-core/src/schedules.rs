@@ -712,15 +712,70 @@ pub fn create_research_in_book(
 ///
 /// The text is that finding alone. An empty lookup, a blank hit, or a finding
 /// already sent returns nothing, so the caller does not invent a message.
-pub fn one_fresh_feature(ranked: &RankedSearch, already: &[String]) -> Option<String> {
+pub fn one_fresh_feature(ranked: &RankedSearch, already: &[String], query: &str) -> Option<String> {
+    let topic = topic_words(query);
+    let seen: Vec<String> = already.iter().map(|text| feature_key(text)).collect();
     ranked.hits.iter().find_map(|hit| {
         let feature = feature_text(hit);
-        if feature.is_empty() || already.contains(&feature) {
+        let key = feature_key(&feature);
+        if feature.is_empty() || seen.iter().any(|sent| same_fact(sent, &key)) {
+            return None;
+        }
+        // "iPhone Duo features" must not send a page about Google Duo or the first iPhone.
+        let page = format!("{} {} {}", hit.title, hit.snippet, hit.url).to_lowercase();
+        if !topic.iter().all(|word| page.contains(word.as_str())) {
             return None;
         }
         validate_message(&feature).ok()?;
         Some(feature)
     })
+}
+
+/// Words a found page must mention to be about what was asked. Generic words such
+/// as "features" or "latest" say what kind of fact is wanted, not its subject.
+fn topic_words(query: &str) -> Vec<String> {
+    const GENERIC: [&str; 14] = [
+        "the",
+        "and",
+        "for",
+        "about",
+        "new",
+        "latest",
+        "news",
+        "feature",
+        "features",
+        "update",
+        "updates",
+        "info",
+        "information",
+        "facts",
+    ];
+    query
+        .split(|c: char| !c.is_alphanumeric())
+        .map(str::to_lowercase)
+        .filter(|word| word.chars().count() >= 2 && !GENERIC.contains(&word.as_str()))
+        .collect()
+}
+
+/// One key cut off where the other goes on is the same fact, once it is long
+/// enough to say something ("iPhone Duo features a 7.6-inch inner display …").
+fn same_fact(a: &str, b: &str) -> bool {
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    short == long
+        || (short.split(' ').count() >= 6
+            && long.starts_with(short)
+            && long[short.len()..].starts_with(' '))
+}
+
+/// The same fact with feed debris, other spacing or a cut-off ending is not new.
+fn feature_key(text: &str) -> String {
+    readable_line(text)
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .take(12)
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Records one new finding on the job when the lookup has something new to send.
@@ -729,14 +784,14 @@ pub fn take_fresh_feature(
     schedule_id: &str,
     ranked: &RankedSearch,
 ) -> Option<String> {
-    let already = book
+    let (already, query) = book
         .schedules
         .iter()
         .find(|item| item.id == schedule_id)
         .and_then(|item| item.research.as_ref())
-        .map(|research| research.sent.clone())
+        .map(|research| (research.sent.clone(), research.query.clone()))
         .unwrap_or_default();
-    let feature = one_fresh_feature(ranked, &already)?;
+    let feature = one_fresh_feature(ranked, &already, &query)?;
     let research = book
         .schedules
         .iter_mut()
@@ -1577,7 +1632,7 @@ mod tests {
     fn feature_hit(text: &str) -> RankedSearch {
         RankedSearch {
             hits: vec![SearchHit {
-                title: "Listing".into(),
+                title: "iPhone Duo listing".into(),
                 url: "https://example.com/duo".into(),
                 snippet: text.into(),
                 sources: Vec::new(),
@@ -1956,6 +2011,48 @@ mod tests {
         assert!(err.contains("which"), "{err}");
         assert!(!err.contains("+447"), "{err}");
         assert_eq!(ambiguous.schedules.len(), 0);
+    }
+
+    #[test]
+    fn a_feature_must_be_about_the_asked_subject_and_not_a_repeat() {
+        let hit = |title: &str, snippet: &str| SearchHit {
+            title: title.into(),
+            url: "https://example.com/page".into(),
+            snippet: snippet.into(),
+            sources: Vec::new(),
+        };
+        let ranked = RankedSearch {
+            hits: vec![
+                hit(
+                    "Google Duo",
+                    "Google Announces Four New Duo Features for calls",
+                ),
+                hit("iPhone", "The first iPhone features a Samsung S5L8900 chip"),
+                hit(
+                    "iPhone Duo review",
+                    "iPhone Duo features a 7.6-inch inner display …",
+                ),
+                hit("iPhone Duo on CNET", "The iPhone Duo passed 281,000 folds."),
+            ],
+            errors: Vec::new(),
+            pages: Vec::new(),
+        };
+        let query = "iPhone Duo features";
+        assert_eq!(
+            one_fresh_feature(&ranked, &[], query).as_deref(),
+            Some("iPhone Duo features a 7.6-inch inner display …")
+        );
+        // The same fact sent earlier with feed debris and a different cut-off is not new.
+        let already =
+            vec!["]]>iPhone Duo features a 7.6-inch inner display that provides".to_owned()];
+        assert_eq!(
+            one_fresh_feature(&ranked, &already, query).as_deref(),
+            Some("The iPhone Duo passed 281,000 folds.")
+        );
+        assert_eq!(
+            topic_words("investments in AI in the UAE"),
+            ["investments", "in", "ai", "in", "uae"]
+        );
     }
 
     #[test]

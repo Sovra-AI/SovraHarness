@@ -835,7 +835,7 @@ fn scripted_findings(
         let body = match next {
             Some(feature) => json!({
                 "results": [{
-                    "title": "Listing",
+                    "title": "iPhone Duo listing",
                     "url": format!("https://example.com/duo-{call}"),
                     "content": feature,
                 }]
