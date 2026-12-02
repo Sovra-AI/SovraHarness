@@ -219,6 +219,12 @@ pub struct AdkHarness {
     web_search_enabled: bool,
     tools_enabled: bool,
     memory_output: memory::OutputMode,
+    /// The thinking level this harness was built with; `ModelDefault` lets a Code
+    /// session ask for light reasoning on whatever service and model this is.
+    thinking: sovra_core::ai_tiers::ThinkingLevel,
+    /// The service and model behind `llm`, for request fields that depend on them.
+    provider_kind: ProviderKind,
+    model_info: ModelInfo,
     /// Model underneath automatic folder evidence, so a later call can remove it.
     file_model: Option<Arc<dyn Llm>>,
     /// The scoped folder reader, so a question the folders answer is not
@@ -542,6 +548,9 @@ impl AdkHarness {
             provider: connection.name.clone(),
         };
         harness.memory_output = memory::OutputMode::for_selected(connection.kind, model);
+        harness.thinking = thinking;
+        harness.provider_kind = connection.kind;
+        harness.model_info = model.clone();
         if !secret.0.is_empty() {
             harness.secrets.push(secret.clone());
         }
@@ -828,6 +837,9 @@ impl AdkHarness {
             file_reader: None,
             page_viewer: None,
             memory_output: memory::OutputMode::Prompt,
+            thinking: sovra_core::ai_tiers::ThinkingLevel::ModelDefault,
+            provider_kind: ProviderKind::OpenAiCompatible,
+            model_info: ModelInfo::default(),
             file_model: parent.and_then(|parent| parent.file_model.clone()),
             own_records: parent.and_then(|parent| parent.own_records.clone()),
             artifact_saver: None,

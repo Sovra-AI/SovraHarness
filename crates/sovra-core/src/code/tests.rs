@@ -1,7 +1,11 @@
-use super::{CodeEvent, CodeSessionSummary, CodeState, GitStatus, PermissionMode};
+use super::{
+    CODE_THINKING_LEVELS, CodeEvent, CodeSessionSummary, CodeState, GitStatus, PermissionMode,
+    code_thinking, code_thinking_label,
+};
 
 fn session(id: &str, mode: PermissionMode) -> CodeSessionSummary {
     CodeSessionSummary {
+        thinking: crate::ai_tiers::ThinkingLevel::default(),
         id: id.to_owned(),
         title: format!("Session {id}"),
         folder: format!("/work/{id}"),
@@ -22,6 +26,31 @@ fn loaded(sessions: Vec<CodeSessionSummary>, sandboxed: bool) -> CodeState {
         sandboxed,
     });
     state
+}
+
+#[test]
+fn a_project_thinking_level_is_kept_and_said_plainly() {
+    use crate::ai_tiers::ThinkingLevel;
+    let mut state = CodeState::default();
+    state.apply(&CodeEvent::Loaded {
+        sessions: vec![session("t", PermissionMode::Auto)],
+        sandboxed: false,
+    });
+    state.apply(&CodeEvent::ThinkingChanged {
+        session_id: "t".into(),
+        level: ThinkingLevel::High,
+    });
+    assert_eq!(state.sessions[0].thinking, ThinkingLevel::High);
+    assert_eq!(
+        code_thinking(ThinkingLevel::ModelDefault),
+        ThinkingLevel::Low
+    );
+    assert_eq!(
+        code_thinking_label(ThinkingLevel::ModelDefault),
+        "Think a little"
+    );
+    assert_eq!(code_thinking_label(ThinkingLevel::Max), "Think deeply");
+    assert_eq!(CODE_THINKING_LEVELS.len(), 5);
 }
 
 #[test]

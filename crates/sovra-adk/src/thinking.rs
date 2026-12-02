@@ -217,6 +217,29 @@ pub(crate) fn wrap(
     }
 }
 
+/// The level a Code session uses when the person left it at the model's default:
+/// light reasoning, on whatever service and model this is. Reasoning models' defaults
+/// think for tens of thousands of tokens before each file write (minutes of silence
+/// per step), while the light level makes the same tool calls in seconds; anyone who
+/// wants deeper thought picks a level, and that choice wins.
+pub(crate) fn code_level(level: ThinkingLevel) -> Option<ThinkingLevel> {
+    (level == ThinkingLevel::ModelDefault).then_some(ThinkingLevel::Low)
+}
+
+/// The Code session's reasoning default for this service and model, honouring a level
+/// the person chose and models or services without a reasoning setting.
+pub(crate) fn code_default(
+    inner: Arc<dyn Llm>,
+    kind: ProviderKind,
+    model: &ModelInfo,
+    level: ThinkingLevel,
+) -> Arc<dyn Llm> {
+    match code_level(level) {
+        Some(level) => wrap(inner, kind, model, level),
+        None => inner,
+    }
+}
+
 fn apply(request: &mut LlmRequest, namespace: &str, fields: &Map<String, Value>) {
     let config = request.config.get_or_insert_default();
     if config.response_schema.is_some() {
@@ -321,6 +344,17 @@ pub(crate) fn anthropic_config(
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_code_session_asks_for_light_reasoning_unless_a_level_was_chosen() {
+        use super::code_level;
+        assert_eq!(
+            code_level(ThinkingLevel::ModelDefault),
+            Some(ThinkingLevel::Low)
+        );
+        assert_eq!(code_level(ThinkingLevel::High), None);
+        assert_eq!(code_level(ThinkingLevel::Off), None);
+    }
+
     fn model(id: &str, params: &[&str]) -> ModelInfo {
         ModelInfo {
             id: id.into(),
@@ -334,6 +368,36 @@ mod tests {
         let mut request = LlmRequest::new("m", Vec::new());
         apply(&mut request, namespace, &fields);
         request.config?.extensions.get(namespace).cloned()
+    }
+
+    #[test]
+    fn a_code_session_default_reaches_every_service_the_same_way() {
+        use super::code_level;
+        // Not tied to any model or vendor: the light level goes out through each
+        // service's own setting, and a model or service without one gets nothing.
+        let level = code_level(ThinkingLevel::ModelDefault).expect("light by default");
+        let openrouter = model("some-vendor/some-model", &["reasoning", "tools"]);
+        assert_eq!(
+            sent(ProviderKind::OpenRouter, &openrouter, level),
+            Some(json!({ "reasoning": { "effort": "low" } }))
+        );
+        let local = model("qwen3:8b", &["reasoning"]);
+        assert_eq!(
+            sent(ProviderKind::Ollama, &local, level),
+            Some(json!({ "reasoning_effort": "low" }))
+        );
+        assert_eq!(
+            sent(ProviderKind::OpenAiCompatible, &local, level),
+            Some(json!({ "reasoning_effort": "low" }))
+        );
+        let plain = model("meta/llama-3", &["tools"]);
+        assert_eq!(sent(ProviderKind::OpenRouter, &plain, level), None);
+        assert_eq!(sent(ProviderKind::Ollama, &plain, level), None);
+        // Anthropic's level lives on its client, so the request carries nothing extra.
+        let claude = model("claude-opus-5-5", &["reasoning"]);
+        assert_eq!(sent(ProviderKind::Anthropic, &claude, level), None);
+        // A level the person chose is not overridden.
+        assert_eq!(code_level(ThinkingLevel::High), None);
     }
 
     #[test]

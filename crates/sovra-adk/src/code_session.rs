@@ -125,6 +125,29 @@ pub struct CodeTurn {
 pub enum CodeDelta {
     Thinking(String),
     Text(String),
+    /// The model ended its step early and was told to carry on (`attempt` of `of`),
+    /// with `open` plan items still to do.
+    Nudged {
+        attempt: usize,
+        of: usize,
+        open: usize,
+    },
+}
+
+/// How many times a turn that ends without a word is told to carry on before the
+/// conversation says it stopped. Gemini in particular returns an empty message after a
+/// few tool calls and waits; a person would type "continue", so Sovra does.
+const CONTINUE_NUDGES: usize = 3;
+
+/// What the model is told when it stops with work still open. Gemini narrates the
+/// next step ("I'm going to write styles.css now") and then ends without calling the
+/// tool; naming the tool and the open items gets it moving.
+const CONTINUE_PROMPT: &str = "You stopped before the work was done. Do the next step now by calling the tool (write_file, edit_file, run_command), without describing it first. Keep going until every item of your plan is completed or cancelled, then reply with a short summary of what changed and what you verified.";
+
+/// Whether a step that just ended earns another nudge: it said nothing, or it left
+/// items of its own plan open.
+fn should_nudge(reply: &str, plan_open: usize, nudges: usize) -> bool {
+    nudges < CONTINUE_NUDGES && (reply.trim().is_empty() || plan_open > 0)
 }
 
 /// A Code session's helper. Keeps the conversation across turns, so follow-ups like
@@ -141,7 +164,14 @@ pub struct CodeHelper {
     context_window: Option<u64>,
     /// Shared by every copy of this helper, so a compaction is seen by all.
     compaction: Arc<std::sync::Mutex<Compaction>>,
+    /// How long the model may go quiet mid-step before the step is given up.
+    stall: std::time::Duration,
 }
+
+/// How long a model stream may go without an event before the step is cut off: a
+/// request that never answers (an overloaded machine, a dropped connection) used to
+/// hold the turn open for an hour with nothing on screen.
+const MODEL_STALL: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Where the conversation stands after any compactions.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -180,6 +210,7 @@ impl AdkHarness {
             retries: None,
             context_window: self.context_window,
             compaction: Arc::new(std::sync::Mutex::new(Compaction::default())),
+            stall: MODEL_STALL,
         }
     }
 }
@@ -219,12 +250,15 @@ impl CodeHelper {
 
     /// The model, wrapped to retry when retries are on.
     fn model(&self) -> Arc<dyn adk_core::Llm> {
+        let llm = crate::thinking::code_default(
+            Arc::clone(&self.harness.llm),
+            self.harness.provider_kind,
+            &self.harness.model_info,
+            self.harness.thinking,
+        );
         match &self.retries {
-            Some(hooks) => Arc::new(crate::code_retry::RetryingLlm::new(
-                Arc::clone(&self.harness.llm),
-                hooks.clone(),
-            )),
-            None => Arc::clone(&self.harness.llm),
+            Some(hooks) => Arc::new(crate::code_retry::RetryingLlm::new(llm, hooks.clone())),
+            None => llm,
         }
     }
 
@@ -379,6 +413,13 @@ impl CodeHelper {
         self
     }
 
+    /// How long the model may go quiet mid-step (tests shorten it).
+    #[must_use]
+    pub fn with_stall(mut self, stall: std::time::Duration) -> Self {
+        self.stall = stall;
+        self
+    }
+
     /// Runs one turn to completion, streaming output to `deltas`, and returns the
     /// reply text. Errors are safe to show (no keys or raw provider bodies).
     pub async fn run_turn(
@@ -387,6 +428,32 @@ impl CodeHelper {
         deltas: &Sender<CodeDelta>,
     ) -> Result<String, String> {
         self.state().used_tools = false;
+        let mut reply = self.run_once(turn, deltas).await?;
+        let mut nudges = 0;
+        while should_nudge(&reply, self.access.plan_open(), nudges) {
+            nudges += 1;
+            let _ = deltas
+                .send(CodeDelta::Nudged {
+                    attempt: nudges,
+                    of: CONTINUE_NUDGES,
+                    open: self.access.plan_open(),
+                })
+                .await;
+            let follow = CodeTurn {
+                prompt: CONTINUE_PROMPT.to_owned(),
+                ..turn.clone()
+            };
+            reply = self.run_once(&follow, deltas).await?;
+        }
+        Ok(reply)
+    }
+
+    /// One turn, with the overflow recovery; the nudges above wrap it.
+    async fn run_once(
+        &self,
+        turn: &CodeTurn,
+        deltas: &Sender<CodeDelta>,
+    ) -> Result<String, String> {
         match self.attempt(turn, deltas).await {
             Ok(reply) => Ok(reply),
             // A request too long for the model: summarise the conversation and try
@@ -421,7 +488,33 @@ impl CodeHelper {
             .map_err(|error| fail(&error))?;
         let mut accumulator = EventTextDeltas::default();
         let mut reply = String::new();
-        while let Some(item) = stream.next().await {
+        let mut last_end: Option<(Option<adk_core::FinishReason>, Option<String>, bool)> = None;
+        // The runtime's timer (the retry hooks' sleep) bounds the wait for each event:
+        // no event for the bound means the request is dead, and a turn that waits
+        // forever shows nothing, which is worse than a plain error. Without hooks
+        // (unit tests of the loop) there is no bound.
+        let sleep = self.retries.as_ref().map(|hooks| hooks.sleep.clone());
+        loop {
+            let next = stream.next();
+            let item = match &sleep {
+                Some(sleep) => match futures::future::select(next, (sleep)(self.stall)).await {
+                    futures::future::Either::Left((item, _)) => item,
+                    futures::future::Either::Right(((), _)) => {
+                        let secs = self.stall.as_secs();
+                        tracing::warn!(secs, "Code model stream went quiet; giving the step up");
+                        return Err((
+                            format!("model stream stalled for {secs}s"),
+                            format!(
+                                "The model stopped answering for {secs} seconds. Send the request again; if it keeps happening, pick another model under More."
+                            ),
+                        ));
+                    }
+                },
+                None => next.await,
+            };
+            let Some(item) = item else {
+                break;
+            };
             let event = item.map_err(|error| fail(&error))?;
             if event.llm_response.content.as_ref().is_some_and(|content| {
                 content
@@ -430,6 +523,13 @@ impl CodeHelper {
                     .any(|part| matches!(part, Part::FunctionCall { .. }))
             }) {
                 self.state().used_tools = true;
+            }
+            if event.llm_response.turn_complete || event.llm_response.finish_reason.is_some() {
+                last_end = Some((
+                    event.llm_response.finish_reason,
+                    event.llm_response.error_message.clone(),
+                    event.llm_response.interrupted,
+                ));
             }
             if let Some(usage) = &event.llm_response.usage_metadata {
                 let used = u64::try_from(usage.total_token_count).unwrap_or(0);
@@ -443,6 +543,18 @@ impl CodeHelper {
                 reply.push_str(&chunk);
                 let _ = deltas.send(CodeDelta::Text(chunk)).await;
             }
+        }
+        if reply.trim().is_empty() {
+            // Why a step ended with nothing to show: the log is the only place to see
+            // whether the model was cut off, refused, or simply stopped.
+            let (finish, error, interrupted) = last_end.unwrap_or((None, None, false));
+            tracing::warn!(
+                ?finish,
+                error = error.as_deref().unwrap_or(""),
+                interrupted,
+                used_tools = self.state().used_tools,
+                "Code model ended its step with nothing visible"
+            );
         }
         Ok(reply)
     }

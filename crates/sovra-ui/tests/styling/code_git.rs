@@ -14,6 +14,7 @@ use sovra_ui::{Shell, design};
 
 fn session() -> CodeSessionSummary {
     CodeSessionSummary {
+        thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
         id: "g".into(),
         title: "Fix the calendar".into(),
         folder: "/projects/garden".into(),
@@ -84,7 +85,7 @@ fn git_strip_commits_and_starts_worktrees_at_every_size(cx: &mut TestAppContext)
                 },
                 cx,
             );
-            let pane = "code-workspace-scroll";
+            let pane = "code-strip-scroll";
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
                 super::code_workspace::open_more(window, cx);
@@ -193,7 +194,7 @@ fn removing_a_worktree_asks_first(cx: &mut TestAppContext) {
         },
         cx,
     );
-    let pane = "code-workspace-scroll";
+    let pane = "code-strip-scroll";
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         super::code_workspace::open_more(window, cx);

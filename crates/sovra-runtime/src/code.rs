@@ -297,7 +297,12 @@ struct Live {
     shared: Arc<turn::Shared>,
     access: Arc<turn::Access>,
     /// The helper and the model it was built for; rebuilt when the model changes.
-    helper: Option<(Option<ModelKey>, sovra_adk::CodeHelper)>,
+    /// The helper for this model and thinking level; either changing rebuilds it.
+    helper: Option<(
+        Option<ModelKey>,
+        sovra_core::ai_tiers::ThinkingLevel,
+        sovra_adk::CodeHelper,
+    )>,
     pending_history: Option<sovra_adk::CodeHistory>,
     run: Option<Running>,
     idle_reported: bool,
@@ -580,6 +585,14 @@ impl Actor {
                 })
                 .await;
             }
+            CodeCommand::SetThinking { session_id, level } => {
+                let index = self.index(&session_id)?;
+                let mut next = self.book.clone();
+                next.sessions[index].thinking = level;
+                self.save(next).await?;
+                self.emit(CodeEvent::ThinkingChanged { session_id, level })
+                    .await;
+            }
             CodeCommand::Archive { session_id } => self.archive(session_id).await?,
             CodeCommand::SetModel { session_id, model } => {
                 if model
@@ -744,17 +757,16 @@ impl Actor {
                 let model = self.request_model(&session, &loaded.config).await?;
                 if self.live.get(&session_id).is_some_and(|live| {
                     live.pending_history.is_some()
-                        || live
-                            .helper
-                            .as_ref()
-                            .is_some_and(|(current, _)| *current != model)
+                        || live.helper.as_ref().is_some_and(|(current, thinking, _)| {
+                            *current != model || *thinking != session.thinking
+                        })
                 }) {
                     let source = self
                         .services
                         .harnesses
                         .as_ref()
                         .ok_or("No AI model is set up yet. Add one in Models.")?;
-                    let harness = source.harness(model.clone()).await?;
+                    let harness = source.harness(model.clone(), session.thinking).await?;
                     let hooks = retry_hooks(&self.events, &session_id);
                     let live = self
                         .live
@@ -762,7 +774,7 @@ impl Actor {
                         .ok_or("This Code session is unavailable.")?;
                     live.access.set_harness(harness.clone());
                     let mut helper = match &live.helper {
-                        Some((_, previous)) => previous.with_harness(harness),
+                        Some((_, _, previous)) => previous.with_harness(harness),
                         None => harness.code_helper(&session_id, live.access.clone()),
                     }
                     .with_retries(hooks);
@@ -770,7 +782,7 @@ impl Actor {
                         helper = helper.with_history(history.clone()).await?;
                     }
                     live.pending_history = None;
-                    live.helper = Some((model, helper));
+                    live.helper = Some((model, session.thinking, helper));
                 }
                 let live = self
                     .live
@@ -779,7 +791,7 @@ impl Actor {
                 if live.run.is_some() {
                     return Err("Wait for the helper to finish, then try again.".into());
                 }
-                let (_, helper) = live
+                let (_, _, helper) = live
                     .helper
                     .clone()
                     .ok_or("There is nothing to summarise yet. Send a request first.")?;
@@ -1495,10 +1507,14 @@ impl Actor {
             live.shared.record_tree(tree);
         }
         let helper = match &live.helper {
-            Some((current, helper)) if *current == model => helper.clone(),
+            Some((current, thinking, helper))
+                if *current == model && *thinking == session.thinking =>
+            {
+                helper.clone()
+            }
             _ => {
                 let harness = match harnesses {
-                    Some(source) => source.harness(model.clone()).await,
+                    Some(source) => source.harness(model.clone(), session.thinking).await,
                     None => Err("No AI model is set up yet. Add one in Models.".to_owned()),
                 };
                 let harness = match harness {
@@ -1534,7 +1550,7 @@ impl Actor {
                 let access = Arc::clone(&live.access) as Arc<dyn sovra_core::code::ProjectAccess>;
                 live.access.set_harness(harness.clone());
                 let helper = match &live.helper {
-                    Some((_, previous)) => previous.with_harness(harness),
+                    Some((_, _, previous)) => previous.with_harness(harness),
                     None => harness.code_helper(&session_id, access),
                 }
                 .with_retries(hooks);
@@ -1543,7 +1559,7 @@ impl Actor {
                     None => helper,
                 };
                 live.pending_history = None;
-                live.helper = Some((model, helper.clone()));
+                live.helper = Some((model, session.thinking, helper.clone()));
                 helper
             }
         };
@@ -1639,6 +1655,27 @@ impl Actor {
                         let (thinking, text) = match delta {
                             sovra_adk::CodeDelta::Thinking(text) => (true, text),
                             sovra_adk::CodeDelta::Text(text) => (false, text),
+                            sovra_adk::CodeDelta::Nudged { attempt, of, open } => {
+                                // Said in the conversation, so a pause before the
+                                // helper carries on is never a mystery.
+                                let text = if open > 0 {
+                                    format!(
+                                        "The helper stopped with {open} plan {} still open; Sovra told it to carry on ({attempt} of {of}).",
+                                        if open == 1 { "item" } else { "items" }
+                                    )
+                                } else {
+                                    format!(
+                                        "The helper stopped without a word; Sovra told it to carry on ({attempt} of {of})."
+                                    )
+                                };
+                                let _ = events
+                                    .send(Event::Code(CodeEvent::Notice {
+                                        session_id: session_id.clone(),
+                                        text,
+                                    }))
+                                    .await;
+                                continue;
+                            }
                         };
                         let _ = events
                             .send(Event::Code(CodeEvent::Delta {
@@ -1778,7 +1815,7 @@ impl Actor {
             return Ok(());
         };
         let history = match &live.helper {
-            Some((_, helper)) => Some(helper.history().await?),
+            Some((_, _, helper)) => Some(helper.history().await?),
             None => live.pending_history.clone(),
         };
         let transcript = self.events.transcript(session_id, ending);
@@ -1977,7 +2014,7 @@ impl Actor {
         let original_transcript = self.events.transcript(session_id, None);
         let transcript = original_transcript.rewound(point.cursor, point.todos.clone())?;
         let original_history = match &live.helper {
-            Some((_, helper)) => helper.history().await?,
+            Some((_, _, helper)) => helper.history().await?,
             None => live
                 .pending_history
                 .clone()
@@ -1992,8 +2029,9 @@ impl Actor {
         // Construct a fresh helper before touching files; a restore failure cannot
         // leave the original model service partly truncated.
         let helper = match &live.helper {
-            Some((model, helper)) => Some((
+            Some((model, thinking, helper)) => Some((
                 model.clone(),
+                *thinking,
                 helper.clone().with_history(history.clone()).await?,
             )),
             None => None,
@@ -2192,6 +2230,7 @@ impl Actor {
                 .unwrap_or("Project"),
         );
         let mut session = CodeSessionSummary {
+            thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
             id: crate::private_storage::random_secret()?,
             title,
             folder: project.folder,

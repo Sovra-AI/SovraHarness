@@ -71,6 +71,51 @@ impl Llm for ScriptLlm {
 #[path = "code_goal_tests.rs"]
 mod goal;
 
+/// A model whose stream never yields: the request went out and nothing came back.
+#[derive(Debug)]
+struct SilentLlm;
+
+#[async_trait::async_trait]
+impl Llm for SilentLlm {
+    fn name(&self) -> &'static str {
+        "silent"
+    }
+
+    async fn generate_content(
+        &self,
+        _request: LlmRequest,
+        _stream: bool,
+    ) -> adk_core::Result<LlmResponseStream> {
+        Ok(Box::pin(futures::stream::pending()))
+    }
+}
+
+#[tokio::test]
+async fn a_model_that_goes_quiet_is_given_up_with_a_plain_error() {
+    let harness = AdkHarness::with_llm_and_tools(
+        &AgentConfig::default(),
+        Arc::new(SilentLlm) as Arc<dyn Llm>,
+        vec![],
+    )
+    .expect("harness");
+    let access = Arc::new(FakeAccess::default());
+    // The runtime's timer stands in for the bound; tests use a real short sleep.
+    let hooks = crate::code_retry::RetryHooks {
+        sleep: Arc::new(|delay| Box::pin(tokio::time::sleep(delay))),
+        on_retry: Arc::new(|_, _: &str| {}),
+    };
+    let helper = harness
+        .code_helper("code-quiet", Arc::clone(&access) as Arc<dyn ProjectAccess>)
+        .with_retries(hooks)
+        .with_stall(std::time::Duration::from_millis(50));
+    let (tx, _rx) = async_channel::unbounded();
+    let error = helper
+        .run_turn(&turn("hello", PermissionMode::Auto), &tx)
+        .await
+        .expect_err("a quiet model is an error, not a hang");
+    assert!(error.contains("stopped answering"), "{error}");
+}
+
 #[derive(Debug, Default)]
 struct FakeAccess {
     calls: Mutex<Vec<(String, CodeToolRequest)>>,
@@ -789,4 +834,16 @@ async fn a_summary_without_the_template_changes_nothing() {
         !helper.needs_compaction(),
         "no usage reported, so nothing to compact"
     );
+}
+
+#[test]
+fn an_empty_reply_is_nudged_a_bounded_number_of_times() {
+    use super::{CONTINUE_NUDGES, should_nudge};
+    assert!(should_nudge("", 0, 0));
+    assert!(should_nudge("  \n", 0, CONTINUE_NUDGES - 1));
+    assert!(!should_nudge("", 0, CONTINUE_NUDGES));
+    assert!(!should_nudge("Done: wrote App.tsx.", 0, 0));
+    // Narrating the next step and stopping, with plan items open, is a stall too.
+    assert!(should_nudge("I'm going to write styles.css now.", 4, 0));
+    assert!(!should_nudge("All done.", 0, 0));
 }

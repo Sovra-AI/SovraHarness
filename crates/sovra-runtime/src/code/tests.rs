@@ -1454,6 +1454,33 @@ async fn the_language_choice_is_saved_with_the_session() {
 }
 
 #[tokio::test]
+async fn a_project_remembers_how_much_the_helper_thinks() {
+    use sovra_core::ai_tiers::ThinkingLevel;
+    let temp = tempfile::tempdir().unwrap();
+    let client = client(&temp.path().join("code"));
+    let project = temp.path().join("think");
+    std::fs::create_dir_all(&project).unwrap();
+    let session = open(&client, &project).await;
+    send(
+        &client,
+        CodeCommand::SetThinking {
+            session_id: session.id.clone(),
+            level: ThinkingLevel::High,
+        },
+    );
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::ThinkingChanged {
+            level: ThinkingLevel::High,
+            ..
+        }
+    ));
+    let saved = load(&client).await;
+    assert_eq!(saved[0].thinking, ThinkingLevel::High);
+    stop(client).await;
+}
+
+#[tokio::test]
 async fn opening_a_folder_that_does_not_exist_yet_creates_it() {
     let temp = tempfile::tempdir().unwrap();
     let client = client(&temp.path().join("code"));
