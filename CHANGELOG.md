@@ -24,7 +24,7 @@ package version.
   computer with the Rust `rust-src` component installed; it now builds to the same
   bytes on macOS and Linux either way, and the committed file is rebuilt. Dependabot waits a week before proposing a new version and no
   longer proposes SurrealDB 4.
-||||||| parent of 370e13a (📝 docs(readme): show what Sovra is at a glance, with screenshots)
+
 - **A README you can take in at a glance.** The front page now opens with pictures of
   the app (Chat, Skills, Code, Training and Plugins), a short table of what Sovra does, and links to
   each guide. The Code workspace and File explorer details it used to carry moved to
