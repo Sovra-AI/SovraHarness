@@ -14,13 +14,18 @@ package version.
 
 ## [Unreleased]
 
+- **The guided tour steps aside once taken.** After someone finishes or skips the
+  tour, the sidebar's **Take a guided tour** button, the setup bar's **Quick tour**
+  button and the Models page's **Take a tour** button disappear.
+  **Settings → Take a tour** still starts it again, and the tour's last step now
+  points there.
+
 - **Every Raspberry Pi and Pico gets its own pins.** The Raspberry Pi and Pico panels on
   Plugins ask **Which model is it?** (optional, starting at **Not sure**) with all 39
   models from the catalogue. The chosen model goes with **Start developing**, so the
   helper sees that board's name and pin reference: the 26-pin header on an original
   Model A or B, a Compute Module's carrier-board warning, the Pico W's light. Not sure
   keeps the family's 40-pin or Pico reference as before.
-
 
 - **Supabase plugin, all on your own computer.** **Plugins → Made by Sovra** lists
   **Supabase** ([Sovra-AI/sovra-supabase](https://github.com/Sovra-AI/sovra-supabase)):

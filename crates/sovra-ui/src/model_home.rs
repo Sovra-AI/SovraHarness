@@ -7,6 +7,7 @@ use gpui_kit::component::{
 use gpui_kit::{
     App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
+    prelude::FluentBuilder as _,
 };
 use sovra_core::models::{ModelCommand, ModelInfo, ModelKey, RecommendedModelCard, SetupStage};
 
@@ -353,11 +354,19 @@ impl ModelsView {
                             .flex_wrap()
                             .justify_end()
                             .gap(t.space.compact)
-                            .child(
-                                design::button("models-start-tour", "Take a tour", cx)
-                                    .small()
-                                    .ghost()
-                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(StartSystemTour))),
+                            // Once taken (or skipped), the tour lives only in Settings.
+                            .when(
+                                self.state.loaded && !self.state.preferences.onboarding_completed,
+                                |row| {
+                                    row.child(
+                                        design::button("models-start-tour", "Take a tour", cx)
+                                            .small()
+                                            .ghost()
+                                            .on_click(
+                                                cx.listener(|_, _, _, cx| cx.emit(StartSystemTour)),
+                                            ),
+                                    )
+                                },
                             )
                             .child(
                                 design::button("models-browse-all", "Browse all models", cx)
