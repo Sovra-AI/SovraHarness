@@ -14,6 +14,18 @@ package version.
 
 ## [Unreleased]
 
+- **Contacts are found the way you say them.** A contact saved as exactly the
+  name you ask for wins over longer names, so "Dad" no longer stalls beside "Dad
+  Barney New 2025", in chat and when scheduling. "My dad", "father" or "mum" find
+  a card saved under the family word, emoji and punctuation in names are ignored,
+  and two cards with the very same name still ask which. Every match now carries
+  its phone numbers and email addresses. The scheduling and Google email helpers
+  can look people up themselves instead of asking you for a number Sovra already
+  has.
+
+- **Timed feature texts read cleanly.** A feature looked up on the web no longer
+  carries feed leftovers such as `]]>` into the message sent to a person.
+
 - **A timed WhatsApp to one saved person can look up a new fact each time.**
   Saying "text my dad every 10 minutes for 1 hour" about the iPhone Duo is still
   one job to that person. Each time it is due, Sovra looks up one feature and

@@ -161,6 +161,9 @@ pub struct FoundPerson {
     pub id: String,
     pub name: String,
     pub channels: Vec<&'static str>,
+    /// Real numbers as `+digits`. A hidden `WhatsApp` id is never shown as one.
+    pub phones: Vec<String>,
+    pub emails: Vec<String>,
 }
 
 /// What the helper may see. The full list is never returned for an empty question.
@@ -177,6 +180,8 @@ pub enum Lookup {
         id: String,
         name: String,
         channels: Vec<&'static str>,
+        phones: Vec<String>,
+        emails: Vec<String>,
     },
     Many {
         searched: usize,
@@ -348,21 +353,96 @@ impl PeopleBook {
     }
 
     /// Everyone `query` finds. An empty question finds nobody here (the People
-    /// page uses [`Self::search`] for that). Several words that match nobody
-    /// fall back to the longest word, so "my dad" still finds Dad.
+    /// page uses [`Self::search`] for that). A card saved under exactly the asked
+    /// name wins over cards that merely contain it, so "Dad" is one person beside
+    /// "Dad Barney New 2025". Several words that match nobody fall back to the
+    /// longest word, so "my dad" still finds Dad, and a family word that finds
+    /// nobody tries its everyday relatives ("father" finds a card saved as Dad).
     pub fn people_for(&self, query: &str) -> Vec<&Person> {
-        let direct = self.search(query);
-        if !direct.is_empty() || query.split_whitespace().count() < 2 {
+        // A card with no number, address or chat left cannot be reached, so it
+        // never makes a reachable namesake ambiguous.
+        let found = self.matching_people(query);
+        if found.iter().any(|person| !person.handles.is_empty()) {
+            found
+                .into_iter()
+                .filter(|person| !person.handles.is_empty())
+                .collect()
+        } else {
+            found
+        }
+    }
+
+    fn matching_people(&self, query: &str) -> Vec<&Person> {
+        let direct = self.named(query);
+        if !direct.is_empty() {
             return direct;
         }
-        let Some(word) = query
-            .split_whitespace()
-            .filter(|word| word.chars().count() >= 3)
-            .max_by_key(|word| word.chars().count())
-        else {
-            return direct;
+        let word = if query.split_whitespace().count() < 2 {
+            query.trim()
+        } else {
+            let Some(word) = query
+                .split_whitespace()
+                .filter(|word| word.chars().count() >= 3)
+                .max_by_key(|word| word.chars().count())
+            else {
+                return direct;
+            };
+            let found = self.named(word);
+            if !found.is_empty() {
+                return found;
+            }
+            word
         };
-        self.search(word)
+        self.relatives_of(word)
+    }
+
+    /// Cards saved under exactly `query` (ignoring case, spacing, punctuation and
+    /// emoji); otherwise every card that contains it.
+    fn named(&self, query: &str) -> Vec<&Person> {
+        let key = name_key(query);
+        let exact: Vec<&Person> = self
+            .people
+            .iter()
+            .filter(|person| !key.is_empty() && name_key(&person.name) == key)
+            .collect();
+        if exact.is_empty() {
+            self.search(query)
+        } else {
+            exact
+        }
+    }
+
+    /// Cards named with a relative of a family word. Whole words only, so "pa"
+    /// never finds "Pablo"; a card that is exactly the relative still wins.
+    fn relatives_of(&self, word: &str) -> Vec<&Person> {
+        let word = name_key(word);
+        let Some(family) = RELATIVES
+            .iter()
+            .find(|family| family.contains(&word.as_str()))
+        else {
+            return Vec::new();
+        };
+        let relatives: Vec<&str> = family
+            .iter()
+            .copied()
+            .filter(|relative| *relative != word)
+            .collect();
+        let exact: Vec<&Person> = self
+            .people
+            .iter()
+            .filter(|person| relatives.contains(&name_key(&person.name).as_str()))
+            .collect();
+        if !exact.is_empty() {
+            return exact;
+        }
+        self.people
+            .iter()
+            .filter(|person| {
+                name_key(&person.name)
+                    .split(' ')
+                    .any(|part| relatives.contains(&part))
+            })
+            .collect()
     }
 
     pub fn lookup(&self, query: &str) -> Lookup {
@@ -376,11 +456,16 @@ impl PeopleBook {
             [] => Lookup::None {
                 searched: self.people.len(),
             },
-            [person] => Lookup::One {
-                id: person.id.clone(),
-                name: person.title(),
-                channels: person.channel_labels(),
-            },
+            [person] => {
+                let found = found_person(person);
+                Lookup::One {
+                    id: found.id,
+                    name: found.name,
+                    channels: found.channels,
+                    phones: found.phones,
+                    emails: found.emails,
+                }
+            }
             many => Lookup::Many {
                 searched: self.people.len(),
                 total: many.len(),
@@ -543,11 +628,64 @@ impl PeopleBook {
 }
 
 fn found_person(person: &Person) -> FoundPerson {
+    let mut phones: Vec<String> = Vec::new();
+    let mut emails: Vec<String> = Vec::new();
+    for handle in &person.handles {
+        match handle.reach {
+            Reach::Phone | Reach::WhatsApp => {
+                if let Some(digits) = phone_digits(&handle.key) {
+                    let phone = format!("+{digits}");
+                    if !phones.contains(&phone) {
+                        phones.push(phone);
+                    }
+                }
+            }
+            Reach::Email => {
+                if !emails.contains(&handle.label) {
+                    emails.push(handle.label.clone());
+                }
+            }
+            Reach::Telegram => {}
+        }
+    }
     FoundPerson {
         id: person.id.clone(),
         name: person.title(),
         channels: person.channel_labels(),
+        phones,
+        emails,
     }
+}
+
+/// Everyday family words people save contacts under. A word only stands in for
+/// its relatives when the word itself finds nobody.
+const RELATIVES: [&[&str]; 8] = [
+    &["dad", "father", "papa", "daddy", "pops", "pa"],
+    &["mum", "mom", "mother", "mummy", "mommy", "mama", "ma"],
+    &["brother", "bro"],
+    &["sister", "sis"],
+    &[
+        "grandma",
+        "nan",
+        "nana",
+        "nanna",
+        "granny",
+        "gran",
+        "grandmother",
+    ],
+    &["grandad", "granddad", "grandpa", "grandfather", "gramps"],
+    &["wife", "wifey"],
+    &["husband", "hubby"],
+];
+
+/// A name compared by its words alone: case, spacing, punctuation and emoji
+/// do not matter ("Dad ❤️" is "dad").
+fn name_key(name: &str) -> String {
+    name.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 /// Digits with a country code, 7–15 long, no leading zero.
@@ -948,7 +1086,9 @@ mod tests {
             other => panic!("an empty question lists nobody, got {other:?}"),
         }
         book.observe_handle(Reach::WhatsApp, "+447700900333", "Dad Smith");
-        match book.lookup("dad") {
+        // The card saved as exactly "Dad" is who "dad" means; "Dad Smith" only contains it.
+        assert!(matches!(book.lookup("dad"), Lookup::One { id, .. } if id == "person-1"));
+        match book.lookup("da") {
             Lookup::Many {
                 total,
                 people,
@@ -958,7 +1098,7 @@ mod tests {
                 assert_eq!(total, 2);
                 assert_eq!(people.len(), 2);
             }
-            other => panic!("two dads must both be shown, got {other:?}"),
+            other => panic!("both cards containing da must be shown, got {other:?}"),
         }
         match book.lookup("nobody-here") {
             Lookup::None { searched } => assert_eq!(searched, 3),
@@ -1041,5 +1181,111 @@ mod tests {
             )
             .is_ok()
         );
+    }
+}
+
+#[cfg(test)]
+mod lookup_tests {
+    use super::*;
+    use crate::communications::resolve_recipient;
+    use crate::connections::ConnectionsState;
+
+    fn only(lookup: Lookup) -> (String, String, Vec<String>, Vec<String>) {
+        match lookup {
+            Lookup::One {
+                id,
+                name,
+                phones,
+                emails,
+                ..
+            } => (id, name, phones, emails),
+            other => panic!("expected one person, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_card_saved_as_exactly_dad_wins_over_cards_that_contain_dad() {
+        let mut book = PeopleBook::default();
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900111", "Dad Barney New 2025"));
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900222", "Dad"));
+
+        let (id, name, phones, emails) = only(book.lookup("Dad"));
+        assert_eq!(name, "Dad");
+        assert_eq!(phones, ["+447700900222"]);
+        assert_eq!(emails, Vec::<String>::new());
+        assert_eq!(book.resolve_name("dad"), NameMatch::One(id.clone()));
+        for asked in ["my dad", "  DAD ", "father", "Papa", "my father"] {
+            assert_eq!(only(book.lookup(asked)).0, id, "{asked}");
+        }
+        assert_eq!(
+            only(book.lookup("Dad Barney New 2025")).2,
+            ["+447700900111"]
+        );
+
+        let state = ConnectionsState {
+            people: book,
+            ..ConnectionsState::default()
+        };
+        let (jid, label) =
+            resolve_recipient(&state, ChannelKind::WhatsApp, "Dad", "me@s.whatsapp.net")
+                .expect("an exact name is one person");
+        assert_eq!(jid, "447700900222@s.whatsapp.net");
+        assert_eq!(label, "Dad");
+    }
+
+    #[test]
+    fn emoji_and_punctuation_do_not_stop_an_exact_name_and_emails_are_returned() {
+        let mut book = PeopleBook::default();
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900333", "Mum ❤️"));
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900444", "Mum's friend Jo"));
+        assert_eq!(only(book.lookup("mum")).2, ["+447700900333"]);
+        assert_eq!(only(book.lookup("my mom")).2, ["+447700900333"]);
+        assert!(book.observe_handle(Reach::Email, "Jo@Example.com", "Jo Bloggs"));
+        let (_, _, phones, emails) = only(book.lookup("jo bloggs"));
+        assert_eq!(emails, ["jo@example.com"]);
+        assert_eq!(phones, Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_ambiguous_name_lists_every_candidate_with_its_number() {
+        let mut book = PeopleBook::default();
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900111", "Dad Barney"));
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900222", "Dad Smith"));
+        let Lookup::Many { people, .. } = book.lookup("dad") else {
+            panic!("two cards contain dad and neither is exactly Dad");
+        };
+        assert_eq!(people.len(), 2);
+        assert_eq!(people[0].phones, ["+447700900111"]);
+        assert_eq!(people[1].phones, ["+447700900222"]);
+        assert_eq!(book.resolve_name("dad"), NameMatch::Many);
+
+        // Two cards saved under exactly the same name are still never collapsed.
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900555", "Dad"));
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900666", "dad"));
+        assert!(matches!(book.lookup("Dad"), Lookup::Many { total: 2, .. }));
+    }
+
+    #[test]
+    fn an_empty_leftover_card_does_not_make_a_reachable_namesake_ambiguous() {
+        let mut book = PeopleBook::default();
+        assert!(book.observe_handle(Reach::WhatsApp, "+66626937026", "Nit Noy Thai Ting"));
+        let leftover = book.people[0].id.clone();
+        assert!(book.drop_reach(&leftover, Reach::WhatsApp));
+        assert!(book.observe_handle(Reach::WhatsApp, "+66626937099", "Nit Noy Thai Ting"));
+        assert_eq!(book.people.len(), 2);
+        assert_eq!(only(book.lookup("Nit Noy")).2, ["+66626937099"]);
+        assert!(matches!(book.resolve_name("nit noy"), NameMatch::One(_)));
+    }
+
+    #[test]
+    fn a_family_word_only_stands_in_when_the_word_finds_nobody() {
+        let mut book = PeopleBook::default();
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900111", "Papa Kevin"));
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900222", "Father Ted"));
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900444", "Pablo Pastor"));
+        assert!(matches!(book.lookup("dad"), Lookup::Many { total: 2, .. }));
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900333", "Dad"));
+        assert_eq!(only(book.lookup("dad")).2, ["+447700900333"]);
+        assert!(matches!(book.lookup("uncle"), Lookup::None { .. }));
     }
 }

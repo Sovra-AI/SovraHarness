@@ -68,8 +68,10 @@ send_channel, send_recipient, and send_text. Call find_people first and look thr
 every saved person. send_recipient is person:<id> from that result when one person \
 matches, or the name when exactly one person matches. Also allowed: the international \
 phone number they typed (starting with +), me, an exact chat id, or a WhatsApp group \
-id or unique group name. If several people match, ask which one and do not create yet. \
-Never invent a number. That job SENDS at the scheduled time; \
+id or unique group name. A card saved under exactly the asked name (\"Dad\") is the one \
+match even beside longer names that contain it. Never ask them for a number the contacts \
+already hold. If several people match, show their names and numbers, ask which one and do \
+not create yet. Never invent a number. That job SENDS at the scheduled time; \
 they do not press Send then, and they need not be present. Do not offer only a draft \
 for them to Send, and do not create a reminder-only prompt such as \"remind them to send it\". \
 Live prepare_message still does not send until they press Send. \

@@ -102,9 +102,15 @@ fn people_lookup(book: &sovra_core::people::PeopleBook, query: &str) -> Value {
             "ambiguous": false,
             "note": format!("I looked through all {searched} saved people. Nobody matches that.")
         }),
-        sovra_core::people::Lookup::One { id, name, channels } => json!({
+        sovra_core::people::Lookup::One {
+            id,
+            name,
+            channels,
+            phones,
+            emails,
+        } => json!({
             "searched": book.people.len(),
-            "matches": [{"id": format!("person:{id}"), "name": name, "channels": channels}],
+            "matches": [{"id": format!("person:{id}"), "name": name, "channels": channels, "phones": phones, "emails": emails}],
             "ambiguous": false,
             "note": format!("Looked through all {} saved people. One matches. Use id person:{id}.", book.people.len())
         }),
@@ -131,6 +137,8 @@ fn people_lookup(book: &sovra_core::people::PeopleBook, query: &str) -> Value {
                     "id": format!("person:{}", person.id),
                     "name": person.name,
                     "channels": person.channels,
+                    "phones": person.phones,
+                    "emails": person.emails,
                 })).collect::<Vec<_>>(),
                 "note": note,
             })
@@ -992,6 +1000,44 @@ mod tests {
             recipient: "school gate".into(),
             text: text.into(),
         }
+    }
+
+    #[tokio::test]
+    async fn dad_beside_a_longer_dad_card_resolves_with_his_number() {
+        let session = Arc::new(Session::default());
+        let mut actor = actor(session);
+        let people = &mut actor.state.people;
+        people.observe_handle(
+            sovra_core::Reach::WhatsApp,
+            "+447700900111",
+            "Dad Barney New 2025",
+        );
+        people.observe_handle(sovra_core::Reach::WhatsApp, "+447700900222", "Dad");
+        let find = |query: &str| MessagingRequest::FindPeople {
+            query: query.into(),
+        };
+        for asked in ["Dad", "my dad"] {
+            let found = actor
+                .messaging_request("desktop", 1, find(asked))
+                .await
+                .unwrap();
+            assert_eq!(found["ambiguous"], false, "{asked}");
+            assert_eq!(found["matches"][0]["name"], "Dad");
+            assert_eq!(found["matches"][0]["phones"], json!(["+447700900222"]));
+            let recipient = found["matches"][0]["id"].as_str().unwrap();
+            assert!(recipient.starts_with("person:"));
+        }
+        let many = actor
+            .messaging_request("desktop", 1, find("da"))
+            .await
+            .unwrap();
+        assert_eq!(many["ambiguous"], true);
+        let matches = many["matches"].as_array().unwrap();
+        assert_eq!(matches.len(), 2);
+        assert!(matches.iter().all(|m| {
+            m["id"].as_str().is_some_and(|r| r.starts_with("person:"))
+                && m["phones"].as_array().is_some_and(|p| p.len() == 1)
+        }));
     }
 
     #[tokio::test]

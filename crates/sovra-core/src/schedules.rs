@@ -747,11 +747,20 @@ pub fn take_fresh_feature(
 }
 
 fn feature_text(hit: &SearchHit) -> String {
-    let snippet = plain_line(&hit.snippet);
+    let snippet = readable_line(&hit.snippet);
     if !snippet.is_empty() {
         return snippet;
     }
-    plain_line(&hit.title)
+    readable_line(&hit.title)
+}
+
+/// Search feeds can leak XML wrappers (`<![CDATA[`, `]]>`) into snippets; a text
+/// to a person must never start with that debris.
+fn readable_line(value: &str) -> String {
+    plain_line(&value.replace("<![CDATA[", " ").replace("]]>", " "))
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn bind_research_recipient(
@@ -1924,7 +1933,11 @@ mod tests {
         assert_eq!(book.schedules[0].status, ScheduleStatus::Paused);
         assert_eq!(book.schedules.len(), 1);
 
-        people.observe_handle(Reach::WhatsApp, "+447700900333", "Dad Smith");
+        // A card saved as exactly "Dad" is not ambiguous beside "Dad Smith"; two
+        // cards that only contain the word still are.
+        let mut two = PeopleBook::default();
+        two.observe_handle(Reach::WhatsApp, "+447700900111", "Dad Barney");
+        two.observe_handle(Reach::WhatsApp, "+447700900333", "Dad Smith");
         let mut ambiguous = ScheduleBook::default();
         let err = create_research_in_book(
             &mut ambiguous,
@@ -1932,7 +1945,7 @@ mod tests {
             cadence,
             "Look up one new iPhone Duo feature and text Dad",
             request("dad"),
-            &people,
+            &two,
             &[],
             Timestamp(0),
             0,
@@ -1943,6 +1956,20 @@ mod tests {
         assert!(err.contains("which"), "{err}");
         assert!(!err.contains("+447"), "{err}");
         assert_eq!(ambiguous.schedules.len(), 0);
+    }
+
+    #[test]
+    fn a_found_feature_never_carries_feed_debris_to_the_person() {
+        let hit = SearchHit {
+            title: "iPhone Duo".into(),
+            url: "https://example.com/duo".into(),
+            snippet: "]]>iPhone Duo features a 7.6-inch   inner display <![CDATA[".into(),
+            sources: Vec::new(),
+        };
+        assert_eq!(
+            feature_text(&hit),
+            "iPhone Duo features a 7.6-inch inner display"
+        );
     }
 
     #[test]
@@ -1975,8 +2002,22 @@ mod tests {
         .expect("one dad");
         assert_eq!(send.recipient, "person:person-1");
         people.observe_handle(Reach::WhatsApp, "+447700900333", "Dad Smith");
-        let ambiguous = bind_timed_recipient(
+        let exact = bind_timed_recipient(
             &people,
+            &[],
+            ScheduledSend {
+                channel: ChannelKind::WhatsApp,
+                recipient: "Dad".into(),
+                text: "On my way".into(),
+            },
+        )
+        .expect("the card saved as exactly Dad wins over Dad Smith");
+        assert_eq!(exact.recipient, "person:person-1");
+        let mut two = PeopleBook::default();
+        two.observe_handle(Reach::WhatsApp, "+447700900111", "Dad Barney");
+        two.observe_handle(Reach::WhatsApp, "+447700900333", "Dad Smith");
+        let ambiguous = bind_timed_recipient(
+            &two,
             &[],
             ScheduledSend {
                 channel: ChannelKind::WhatsApp,
