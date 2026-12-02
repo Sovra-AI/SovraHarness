@@ -38,6 +38,76 @@ mod decisions;
 mod reply_dependencies;
 
 #[tokio::test]
+async fn whatsapp_names_and_hidden_addresses_survive_storage_for_a_large_contact_book() {
+    use sovra_core::connections::{ChannelKind, ConnectionsState};
+    use sovra_core::people::{Found, Lookup, SyncedContact};
+
+    let store = open_store().await;
+    let mut state = ConnectionsState::default();
+    for index in 0..1025 {
+        state.people.apply_synced(&SyncedContact {
+            name: format!("Sync contact {index}"),
+            phone: format!("4477{index:09}"),
+            lid: None,
+            is_saved: true,
+            removed: false,
+        });
+    }
+    let mut contact = SyncedContact {
+        name: "Mira Hassan".into(),
+        phone: String::new(),
+        lid: Some("123456789012345@lid".into()),
+        is_saved: true,
+        removed: false,
+    };
+    state.people.apply_synced(&contact);
+    store.save_connections(&state).await.unwrap();
+    let mut loaded = store.load_connections().await.unwrap().expect("saved book");
+    assert_eq!(loaded.people, state.people);
+    assert_eq!(loaded.people.people.len(), 1026);
+    assert!(matches!(
+        loaded.people.lookup("Sync contact 1024"),
+        Lookup::One(_)
+    ));
+    let Lookup::One(Found { id, .. }) = loaded.people.lookup("Hassan") else {
+        panic!("saved surname must find the hidden-address contact");
+    };
+    assert_eq!(
+        loaded
+            .people
+            .messaging_address(&id, ChannelKind::WhatsApp)
+            .unwrap()
+            .0,
+        "123456789012345@lid"
+    );
+
+    // A later phone mapping must join the saved name, including after another load.
+    contact.phone = "447700900111".into();
+    contact.name = "Mira profile".into();
+    contact.is_saved = false;
+    loaded.people.apply_synced(&contact);
+    store.save_connections(&loaded).await.unwrap();
+    let mut loaded = store
+        .load_connections()
+        .await
+        .unwrap()
+        .expect("updated book");
+    contact.phone.clear();
+    loaded.people.apply_synced(&contact);
+    assert_eq!(loaded.people.people.len(), 1026);
+    assert!(
+        matches!(loaded.people.lookup("Hassan"), Lookup::One(Found { id: found, .. }) if found == id)
+    );
+    assert_eq!(
+        loaded
+            .people
+            .messaging_address(&id, ChannelKind::WhatsApp)
+            .unwrap(),
+        ("447700900111@s.whatsapp.net".into(), "Mira Hassan".into())
+    );
+}
+
+#[tokio::test]
 async fn memory_browsing_pages_without_duplicates_and_filters_before_limiting() {
     use sovra_core::MemoryListQuery;
     let store = open_store().await;

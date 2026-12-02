@@ -31,7 +31,7 @@ enum Input {
     /// The memory store, once the runtime has opened it.
     Store(Option<Arc<dyn MemoryStore>>),
     Command(ConnectionCommand),
-    Channel(ChannelKind, ChannelEvent),
+    Channel(ChannelKind, u64, ChannelEvent),
     Agent(Box<Event>),
     Messaging {
         session_id: String,
@@ -188,7 +188,8 @@ struct Link {
     kind: ChannelKind,
     channel: Option<Arc<dyn MessagingChannel>>,
     session: Option<Arc<dyn ChannelSession>>,
-    sink: ChannelSink,
+    inbox: async_channel::WeakSender<Input>,
+    generation: u64,
     sent_ids: VecDeque<String>,
 }
 
@@ -200,16 +201,12 @@ impl Link {
     ) -> Self {
         // Weak: the task owns the sink, so a strong sender would keep its own inbox open
         // and the task alive after the runtime drops its handle at shutdown.
-        let weak = inbox.downgrade();
         Self {
             kind,
             channel,
             session: None,
-            sink: Arc::new(move |event| {
-                if let Some(inbox) = weak.upgrade() {
-                    let _ = inbox.try_send(Input::Channel(kind, event));
-                }
-            }),
+            inbox: inbox.downgrade(),
+            generation: 0,
             sent_ids: VecDeque::new(),
         }
     }
@@ -221,12 +218,16 @@ impl Link {
     }
 
     async fn stop(&mut self) {
+        // Detached SDK callbacks may outlive shutdown. Invalidate their queued
+        // events before waiting, so a retired QR cannot replace the next code.
+        self.generation = self.generation.wrapping_add(1);
         if let Some(session) = self.session.take() {
             session.stop().await;
         }
     }
 
     async fn logout(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
         if let Some(session) = self.session.take() {
             session.logout().await;
         }
@@ -259,7 +260,22 @@ impl Link {
                 self.kind.label()
             )));
         };
-        let session = channel.start(options, self.sink.clone()).await?;
+        self.generation = self.generation.wrapping_add(1);
+        let generation = self.generation;
+        let kind = self.kind;
+        let weak = self.inbox.clone();
+        let sink: ChannelSink = Arc::new(move |event| {
+            if let Some(inbox) = weak.upgrade() {
+                let _ = inbox.try_send(Input::Channel(kind, generation, event));
+            }
+        });
+        let session = match channel.start(options, sink).await {
+            Ok(session) => session,
+            Err(error) => {
+                self.generation = self.generation.wrapping_add(1);
+                return Err(error);
+            }
+        };
         let poller = session.clone();
         drop(handle.spawn(async move {
             loop {
@@ -313,18 +329,23 @@ struct Actor {
 
 impl Actor {
     async fn run(mut self, inbox: Receiver<Input>) {
+        let mut pending = None;
         loop {
-            let input = tokio::select! {
-                input = inbox.recv() => {
-                    let Ok(input) = input else {
-                        self.stop_contact_pull();
-                        break;
-                    };
-                    input
-                },
-                result = self.messaging.sends.join_next(), if !self.messaging.sends.is_empty() => {
-                    if let Some(Ok((id, result))) = result { self.sent_message(&id, result).await; }
-                    continue;
+            let input = if let Some(input) = pending.take() {
+                input
+            } else {
+                tokio::select! {
+                    input = inbox.recv() => {
+                        let Ok(input) = input else {
+                            self.stop_contact_pull();
+                            break;
+                        };
+                        input
+                    },
+                    result = self.messaging.sends.join_next(), if !self.messaging.sends.is_empty() => {
+                        if let Some(Ok((id, result))) = result { self.sent_message(&id, result).await; }
+                        continue;
+                    }
                 }
             };
             match input {
@@ -334,8 +355,35 @@ impl Actor {
                     self.resume_saved_links().await;
                 }
                 Input::Command(command) => self.command(command).await,
-                Input::Channel(ChannelKind::WhatsApp, event) => self.whatsapp_event(event).await,
-                Input::Channel(ChannelKind::Telegram, event) => self.telegram_event(event).await,
+                Input::Channel(kind, generation, _) if generation != self.link(kind).generation => {
+                }
+                Input::Channel(
+                    ChannelKind::WhatsApp,
+                    generation,
+                    ChannelEvent::Contacts(mut contacts),
+                ) => {
+                    // App-state snapshots can deliver thousands of single rows.
+                    // Save queued rows together so lookup is not stuck behind one
+                    // full-database write and UI snapshot per contact. Preserve
+                    // the order of all other inputs, including disconnects.
+                    while contacts.len() < 4096 {
+                        match inbox.try_recv() {
+                            Ok(Input::Channel(
+                                ChannelKind::WhatsApp,
+                                next_generation,
+                                ChannelEvent::Contacts(next),
+                            )) if next_generation == generation => contacts.extend(next),
+                            Ok(other) => {
+                                pending = Some(other);
+                                break;
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    self.fold_contacts(contacts).await;
+                }
+                Input::Channel(ChannelKind::WhatsApp, _, event) => self.whatsapp_event(event).await,
+                Input::Channel(ChannelKind::Telegram, _, event) => self.telegram_event(event).await,
                 Input::Agent(event) => self.agent_event(*event).await,
                 Input::Messaging {
                     session_id,
@@ -593,8 +641,9 @@ impl Actor {
                 channel,
                 recipient,
                 text,
+                wire_id,
             } => {
-                self.send_scheduled(&session_id, channel, &recipient, text)
+                self.send_scheduled(&session_id, channel, &recipient, text, wire_id)
                     .await;
             }
             ConnectionCommand::AttachHandle {
@@ -656,6 +705,7 @@ impl Actor {
     }
 
     async fn start_whatsapp_pairing(&mut self, phone_number: Option<String>) {
+        self.stop_contact_pull();
         self.whatsapp.stop().await;
         // A new link always starts from fresh keys; stale ones make WhatsApp refuse.
         self.whatsapp.forget();
@@ -747,6 +797,15 @@ impl Actor {
                 self.set_whatsapp(status).await;
             }
             ChannelEvent::PairingCodeFailed { message } => {
+                self.pending_code = None;
+                if let WhatsAppStatus::AwaitingQrScan { ticket } = &self.state.whatsapp
+                    && ticket.pairing_code.is_some()
+                {
+                    let mut ticket = ticket.clone();
+                    ticket.pairing_code = None;
+                    self.set_whatsapp(WhatsAppStatus::AwaitingQrScan { ticket })
+                        .await;
+                }
                 self.emit(ConnectionEvent::Notice(message)).await;
             }
             ChannelEvent::Scanned { device_label } => {
@@ -817,6 +876,11 @@ impl Actor {
             ChannelEvent::Message(message) => self.whatsapp_message(message).await,
             ChannelEvent::Contacts(contacts) => self.fold_contacts(contacts).await,
             ChannelEvent::Groups(groups) => self.fold_groups(groups).await,
+            ChannelEvent::SendConfirmed { message_id } => self.send_answered(&message_id, Ok(())),
+            ChannelEvent::SendRejected { message_id, code } => {
+                self.send_answered(&message_id, Err(code));
+            }
+            ChannelEvent::Delivered { message_ids } => self.messages_delivered(message_ids).await,
         }
     }
 
@@ -853,7 +917,11 @@ impl Actor {
             | ChannelEvent::PairingCodeFailed { .. }
             | ChannelEvent::Scanned { .. }
             | ChannelEvent::Contacts(_)
-            | ChannelEvent::Groups(_) => {}
+            | ChannelEvent::Groups(_)
+            // The Bot API answers each send in the same call, so it reports none of these.
+            | ChannelEvent::SendConfirmed { .. }
+            | ChannelEvent::SendRejected { .. }
+            | ChannelEvent::Delivered { .. } => {}
             ChannelEvent::Connected { device } => {
                 let bot_username = device.phone_display.trim_start_matches('@').to_owned();
                 let status = match &self.state.telegram {
@@ -1179,9 +1247,20 @@ impl Actor {
         let generation = self.contact_generation;
         let inbox = self.inbox.clone();
         let task = self.handle.spawn(async move {
-            let pulled = channel.pull_contacts().await;
-            if let Some(inbox) = inbox.upgrade() {
-                let _ = inbox.try_send(Input::ContactsPulled { generation, pulled });
+            let mut delay = std::time::Duration::from_secs(3);
+            loop {
+                let pulled = tokio::time::timeout(
+                    std::time::Duration::from_secs(120), channel.pull_contacts(),
+                ).await.unwrap_or_else(|_| Err(ChannelError::Unavailable(
+                    "WhatsApp contacts are taking longer than usual. They will retry in the background.".into(),
+                )));
+                if let Some(inbox) = inbox.upgrade() {
+                    if inbox.try_send(Input::ContactsPulled { generation, pulled }).is_err() { break; }
+                } else { break; }
+                // Initial history and keys can arrive after Connected. Keep
+                // catching up without a page visit, then settle to five minutes.
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(std::time::Duration::from_secs(300));
             }
         });
         self.contact_task = Some(task.abort_handle());

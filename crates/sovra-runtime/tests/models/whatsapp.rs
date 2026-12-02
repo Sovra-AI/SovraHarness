@@ -27,6 +27,11 @@ struct ScriptedSession {
     stopped: AtomicBool,
     /// When set, the next `send_text` records the message and then waits.
     hold: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    /// When set, the session lets the sender choose each message's id and
+    /// answers it later, the way `WhatsApp` does.
+    confirms: AtomicBool,
+    /// Ids the messages went out under, in order, repeats included.
+    sent_as: Mutex<Vec<String>>,
 }
 
 #[async_trait::async_trait]
@@ -64,6 +69,26 @@ impl ChannelSession for ScriptedSession {
             let _ = hold.await;
         }
         Ok(format!("SENT{count}"))
+    }
+
+    fn new_message_id(&self) -> Option<String> {
+        self.confirms
+            .load(Ordering::SeqCst)
+            .then(|| format!("WIRE{}", self.sent_as.lock().unwrap().len() + 1))
+    }
+
+    async fn send_text_as(
+        &self,
+        chat_jid: &str,
+        text: &str,
+        message_id: &str,
+    ) -> Result<String, ChannelError> {
+        self.sent
+            .lock()
+            .unwrap()
+            .push((chat_jid.to_owned(), text.to_owned()));
+        self.sent_as.lock().unwrap().push(message_id.to_owned());
+        Ok(message_id.to_owned())
     }
 
     async fn logout(&self) {
@@ -329,6 +354,8 @@ async fn confirmed_timed_whatsapp_sends_on_tick_without_review() {
                 channel: ChannelKind::WhatsApp,
                 recipient: "+44 7347 529758".into(),
                 text: "wake up from sovra".into(),
+                alternatives: Vec::new(),
+                stop_after_last: false,
             }),
         }))
         .unwrap();
@@ -373,6 +400,237 @@ async fn confirmed_timed_whatsapp_sends_on_tick_without_review() {
         )]
     );
     stop(client).await;
+}
+
+/// A linked scripted `WhatsApp` plus one saved one-off text to a phone number.
+/// Returns the client and when the text is due.
+async fn linked_with_one_timed_text(
+    name: &str,
+    channel: &Arc<ScriptedChannel>,
+) -> (Client, sovra_core::Timestamp) {
+    use sovra_core::connections::ChannelKind;
+    use sovra_core::{ScheduleCommand, ScheduleEvent, ScheduledSend};
+
+    let client = sovra_runtime::start_with_channels(
+        name,
+        AgentConfig::default(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(channel.clone()),
+    )
+    .unwrap();
+    event(&client, |e| matches!(e, Event::Ready { .. })).await;
+    client
+        .send(Command::Connections(
+            ConnectionCommand::StartWhatsAppPairing,
+        ))
+        .unwrap();
+    status(&client, |s| matches!(s, WhatsAppStatus::Connecting { .. })).await;
+    // "Connecting" is published before the adapter has its event sink. The
+    // next reply is handled after the link has started.
+    client
+        .send(Command::Connections(ConnectionCommand::Load))
+        .unwrap();
+    event(&client, |e| {
+        matches!(e, Event::Connections(ConnectionEvent::Loaded(_)))
+    })
+    .await;
+    channel.emit(connected_event());
+    status(&client, WhatsAppStatus::is_connected).await;
+    client
+        .send(Command::Schedule(ScheduleCommand::Create {
+            name: "Note to Dad".into(),
+            cadence: "in 10 minutes".into(),
+            prompt: "Send Dad a note".into(),
+            send: Some(ScheduledSend {
+                channel: ChannelKind::WhatsApp,
+                recipient: "+44 7347 529758".into(),
+                text: "hello Dad".into(),
+                alternatives: Vec::new(),
+                stop_after_last: false,
+            }),
+        }))
+        .unwrap();
+    let created = event(&client, |e| {
+        matches!(
+            e,
+            Event::Schedule(ScheduleEvent::Snapshot { schedules, .. }) if schedules.len() == 1
+        )
+    })
+    .await;
+    let Event::Schedule(ScheduleEvent::Snapshot { schedules, .. }) = created else {
+        panic!("{created:?}")
+    };
+    (client, schedules[0].next_run_at)
+}
+
+fn connected_event() -> ChannelEvent {
+    ChannelEvent::Connected {
+        device: LinkedDevice {
+            phone_display: "+447700900123".into(),
+            device_jid: OWN_CHAT.into(),
+            companion_name: "fixture".into(),
+            linked_at: sovra_core::Timestamp(0),
+        },
+    }
+}
+
+/// Waits for the snapshot in which the only run matches `wanted`, and returns that run.
+async fn run_where(
+    client: &Client,
+    wanted: impl Fn(&sovra_core::ScheduleRun) -> bool,
+) -> sovra_core::ScheduleRun {
+    use sovra_core::ScheduleEvent;
+    let seen = event(client, |e| {
+        matches!(
+            e,
+            Event::Schedule(ScheduleEvent::Snapshot { runs, .. })
+                if runs.last().is_some_and(&wanted)
+        )
+    })
+    .await;
+    let Event::Schedule(ScheduleEvent::Snapshot { mut runs, .. }) = seen else {
+        unreachable!()
+    };
+    runs.pop().expect("run")
+}
+
+/// The reported failure: a text came due while the link was down, was marked
+/// failed, and was never sent. It must wait and go out once the link is back.
+#[tokio::test]
+async fn a_timed_text_due_while_the_link_is_down_goes_out_when_it_returns() {
+    use sovra_core::{RunOutcome, ScheduleCommand};
+
+    let channel = Arc::new(ScriptedChannel::default());
+    let (client, due) = linked_with_one_timed_text("timed-text-offline-test", &channel).await;
+    channel.emit(ChannelEvent::Offline {
+        reason: "stream ended".into(),
+    });
+    status(&client, |s| !s.is_connected()).await;
+
+    client
+        .send(Command::Schedule(ScheduleCommand::Tick { now: due }))
+        .unwrap();
+    let waiting = run_where(&client, |run| run.retry_at.is_some()).await;
+    assert_eq!((waiting.outcome, waiting.finished_at), (None, None));
+    assert!(
+        waiting
+            .error
+            .as_deref()
+            .is_some_and(|why| why.contains("not connected")),
+        "{waiting:?}"
+    );
+    assert_eq!(channel.session.sent.lock().unwrap().len(), 0);
+
+    channel.emit(connected_event());
+    status(&client, WhatsAppStatus::is_connected).await;
+    let retry_at = waiting.retry_at.expect("planned retry");
+    client
+        .send(Command::Schedule(ScheduleCommand::Tick { now: retry_at }))
+        .unwrap();
+    event(&client, |e| {
+        matches!(
+            e,
+            Event::Connections(ConnectionEvent::OutboundChanged(m))
+                if m.text == "hello Dad" && m.delivery.was_sent()
+        )
+    })
+    .await;
+    let done = run_where(&client, |run| run.outcome.is_some()).await;
+    assert_eq!(done.outcome, Some(RunOutcome::Succeeded));
+    assert_eq!(done.id, waiting.id, "the retry is the same run");
+    assert_eq!(done.attempt, 2);
+    // A later tick must not send it again.
+    client
+        .send(Command::Schedule(ScheduleCommand::Tick {
+            now: sovra_core::Timestamp(retry_at.0 + 3_600_000),
+        }))
+        .unwrap();
+    client
+        .send(Command::Schedule(ScheduleCommand::Load))
+        .unwrap();
+    run_where(&client, |run| run.outcome.is_some()).await;
+    assert_eq!(
+        channel.session.sent.lock().unwrap().as_slice(),
+        &[("447347529758@s.whatsapp.net".into(), "hello Dad".into())]
+    );
+    stop(client).await;
+}
+
+/// "Succeeded" used to mean the words were written to the socket. It now means
+/// the service answered for that message, and a refusal is a failure with its reason.
+#[tokio::test]
+async fn a_timed_text_succeeds_only_when_the_service_confirms_it() {
+    use sovra_core::communications::MessageDelivery;
+    use sovra_core::{RunOutcome, ScheduleCommand};
+
+    for refused in [false, true] {
+        let channel = Arc::new(ScriptedChannel::default());
+        channel.session.confirms.store(true, Ordering::SeqCst);
+        let (client, due) = linked_with_one_timed_text("timed-text-confirm-test", &channel).await;
+        client
+            .send(Command::Schedule(ScheduleCommand::Tick { now: due }))
+            .unwrap();
+        event(&client, |e| {
+            matches!(
+                e,
+                Event::Connections(ConnectionEvent::OutboundChanged(m))
+                    if m.delivery == MessageDelivery::Sending
+            )
+        })
+        .await;
+        // Handed to the link, not yet answered: the run is still open.
+        for _ in 0..200 {
+            if !channel.session.sent_as.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(
+            channel.session.sent_as.lock().unwrap().as_slice(),
+            ["WIRE1"]
+        );
+        client
+            .send(Command::Schedule(ScheduleCommand::Load))
+            .unwrap();
+        let open = run_where(&client, |_| true).await;
+        assert_eq!(open.outcome, None, "handed over is not sent");
+
+        if refused {
+            channel.emit(ChannelEvent::SendRejected {
+                message_id: "WIRE1".into(),
+                code: "463".into(),
+            });
+            let done = run_where(&client, |run| run.outcome.is_some()).await;
+            assert_eq!(done.outcome, Some(RunOutcome::Failed));
+            assert!(
+                done.error.as_deref().is_some_and(|why| why.contains("463")),
+                "{done:?}"
+            );
+        } else {
+            channel.emit(ChannelEvent::SendConfirmed {
+                message_id: "WIRE1".into(),
+            });
+            let done = run_where(&client, |run| run.outcome.is_some()).await;
+            assert_eq!(done.outcome, Some(RunOutcome::Succeeded));
+            channel.emit(ChannelEvent::Delivered {
+                message_ids: vec!["WIRE1".into()],
+            });
+            event(&client, |e| {
+                matches!(
+                    e,
+                    Event::Connections(ConnectionEvent::OutboundChanged(m))
+                        if matches!(&m.delivery, MessageDelivery::Delivered { message_id } if message_id == "WIRE1")
+                )
+            })
+            .await;
+        }
+        assert_eq!(channel.session.sent.lock().unwrap().len(), 1);
+        stop(client).await;
+    }
 }
 
 const GENTLEMEN_ID: &str = "120363419000000001@g.us";
@@ -451,6 +709,93 @@ async fn open_whatsapp(client: &Client, channel: &ScriptedChannel, connect: bool
         });
         status(client, WhatsAppStatus::is_connected).await;
     }
+}
+
+#[tokio::test]
+async fn scheduler_wakes_and_sends_without_a_manual_tick() {
+    use sovra_core::{RunOutcome, ScheduleCommand, ScheduleEvent, ScheduleStatus, ScheduledSend};
+    let channel = Arc::new(ScriptedChannel::default());
+    let client = research_client(channel.clone());
+    open_whatsapp(&client, &channel, true).await;
+    client
+        .send(Command::Schedule(ScheduleCommand::Create {
+            name: "Automatic send".into(),
+            cadence: "just once".into(),
+            prompt: "Send a love note".into(),
+            send: Some(ScheduledSend {
+                channel: sovra_core::connections::ChannelKind::WhatsApp,
+                recipient: "+447700900123".into(),
+                text: "รักเธอนะ".into(),
+                alternatives: Vec::new(),
+                stop_after_last: false,
+            }),
+        }))
+        .unwrap();
+    event(&client, |e| {
+        matches!(e,
+            Event::Schedule(ScheduleEvent::Snapshot { schedules, runs })
+                if runs.len() == 1 && runs[0].outcome == Some(RunOutcome::Succeeded)
+                    && schedules[0].status == ScheduleStatus::Paused
+        )
+    })
+    .await;
+    assert_eq!(
+        channel.session.sent.lock().unwrap().as_slice(),
+        &[(OWN_CHAT.into(), "รักเธอนะ".into())]
+    );
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn hourly_messages_rotate_through_the_real_scheduler_and_channel() {
+    use sovra_core::{RunOutcome, ScheduleCommand, ScheduleEvent, ScheduledSend};
+
+    let channel = Arc::new(ScriptedChannel::default());
+    let client = research_client(channel.clone());
+    open_whatsapp(&client, &channel, true).await;
+    client
+        .send(Command::Schedule(ScheduleCommand::Create {
+            name: "Thai love notes".into(),
+            cadence: "hourly".into(),
+            prompt: "Send a different Thai love note each hour".into(),
+            send: Some(ScheduledSend {
+                channel: sovra_core::connections::ChannelKind::WhatsApp,
+                recipient: "+447700900123".into(),
+                text: "รักเธอนะ".into(),
+                alternatives: vec!["รักเธอที่สุด".into()],
+                stop_after_last: false,
+            }),
+        }))
+        .unwrap();
+    let created = event(&client, |e| {
+        matches!(e, Event::Schedule(ScheduleEvent::Created { .. }))
+    })
+    .await;
+    let Event::Schedule(ScheduleEvent::Created { schedule }) = created else {
+        unreachable!()
+    };
+    assert_eq!(
+        schedule.cadence,
+        sovra_core::ScheduleCadence::EveryHours { hours: 1 }
+    );
+    assert_eq!(channel.session.sent.lock().unwrap().as_slice(), &[]);
+    for (index, expected) in ["รักเธอนะ", "รักเธอที่สุด", "รักเธอนะ"].iter().enumerate()
+    {
+        let now = sovra_core::Timestamp(
+            schedule.next_run_at.0 + i64::try_from(index).unwrap() * 3_600_000,
+        );
+        client
+            .send(Command::Schedule(ScheduleCommand::Tick { now }))
+            .unwrap();
+        event(&client, |e| matches!(e,
+            Event::Schedule(ScheduleEvent::Snapshot { runs, .. })
+                if runs.len() == index + 1 && runs.last().is_some_and(|run| run.outcome == Some(RunOutcome::Succeeded))
+        )).await;
+        let sent = channel.session.sent.lock().unwrap();
+        assert_eq!(sent.len(), index + 1);
+        assert_eq!(sent[index], (OWN_CHAT.into(), (*expected).into()));
+    }
+    stop(client).await;
 }
 
 async fn store_groups(
@@ -619,15 +964,30 @@ async fn confirmed_search_sends_one_summary_to_the_gentlemen_group() {
             now: due,
         }))
         .unwrap();
-    event(&offline_client, |e| {
-        matches!(
-            e,
-            Event::Schedule(ScheduleEvent::Snapshot { runs, .. })
-                if runs.iter().any(|run| run.outcome == Some(RunOutcome::Failed))
-        )
-    })
-    .await;
+    // A link that is down sends nothing, and the run waits to try again
+    // instead of being written off.
+    let waiting = run_where(&offline_client, |run| run.retry_at.is_some()).await;
+    assert_eq!(waiting.outcome, None);
+    assert!(
+        waiting
+            .error
+            .as_deref()
+            .is_some_and(|why| why.contains("not connected")),
+        "{waiting:?}"
+    );
     assert_eq!(offline.session.sent.lock().unwrap().as_slice(), &[]);
+    offline.emit(connected_event());
+    status(&offline_client, WhatsAppStatus::is_connected).await;
+    offline_client
+        .send(Command::Schedule(sovra_core::ScheduleCommand::Tick {
+            now: waiting.retry_at.expect("planned retry"),
+        }))
+        .unwrap();
+    let done = run_where(&offline_client, |run| run.outcome.is_some()).await;
+    assert_eq!(done.outcome, Some(RunOutcome::Succeeded));
+    let sent = offline.session.sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1, "the summary goes out once the link is back");
+    assert!(sent[0].1.contains(STUB_FINDING));
     stop(offline_client).await;
 }
 
@@ -641,6 +1001,103 @@ async fn status(client: &Client, matches: impl Fn(&WhatsAppStatus) -> bool) -> W
         Event::Connections(ConnectionEvent::StatusChanged(status)) => status,
         _ => unreachable!(),
     }
+}
+
+async fn loaded_whatsapp(client: &Client) -> WhatsAppStatus {
+    client
+        .send(Command::Connections(ConnectionCommand::Load))
+        .unwrap();
+    let Event::Connections(ConnectionEvent::Loaded(state)) = event(client, |event| {
+        matches!(event, Event::Connections(ConnectionEvent::Loaded(_)))
+    })
+    .await
+    else {
+        unreachable!()
+    };
+    state.whatsapp.clone()
+}
+
+fn pairing_qr(payload: &str) -> ChannelEvent {
+    ChannelEvent::QrCode {
+        payload: payload.into(),
+        matrix: vec![vec![true, false], vec![false, true]],
+        expires_in_secs: 60,
+    }
+}
+
+#[tokio::test]
+async fn stopped_pairing_sessions_cannot_replace_a_fresh_qr_or_reopen_cancelled_pairing() {
+    let channel = Arc::new(ScriptedChannel::default());
+    let client = sovra_runtime::start_with_channels(
+        "wa-stale-pairing-test",
+        AgentConfig::default(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(channel.clone()),
+    )
+    .unwrap();
+    event(&client, |event| matches!(event, Event::Ready { .. })).await;
+    client
+        .send(Command::Connections(
+            ConnectionCommand::StartWhatsAppPairing,
+        ))
+        .unwrap();
+    status(&client, |state| {
+        matches!(state, WhatsAppStatus::Connecting { .. })
+    })
+    .await;
+    loaded_whatsapp(&client).await;
+    let old_sink = channel.sink.lock().unwrap().clone().unwrap();
+    old_sink(pairing_qr("old-session"));
+    status(&client, |state| {
+        matches!(state, WhatsAppStatus::AwaitingQrScan { .. })
+    })
+    .await;
+
+    client
+        .send(Command::Connections(ConnectionCommand::RefreshWhatsAppQr))
+        .unwrap();
+    status(&client, |state| {
+        matches!(state, WhatsAppStatus::Connecting { .. })
+    })
+    .await;
+    loaded_whatsapp(&client).await;
+    channel.emit(pairing_qr("fresh-session"));
+    let fresh = status(&client, |state| {
+        matches!(state, WhatsAppStatus::AwaitingQrScan { .. })
+    })
+    .await;
+
+    // The SDK's detached QR rotation can publish after shutdown, including its
+    // final expiry error. Neither event belongs to the new connection.
+    old_sink(pairing_qr("expired-old-session"));
+    assert_eq!(loaded_whatsapp(&client).await, fresh);
+    old_sink(ChannelEvent::Failed {
+        message: "old codes exhausted".into(),
+    });
+    assert_eq!(loaded_whatsapp(&client).await, fresh);
+    assert_eq!(channel.starts.load(Ordering::SeqCst), 2);
+
+    channel.emit(pairing_qr("fresh-session-rotation"));
+    let rotated = loaded_whatsapp(&client).await;
+    assert!(
+        matches!(rotated, WhatsAppStatus::AwaitingQrScan { ticket } if ticket.qr_payload == "fresh-session-rotation")
+    );
+    let cancelled_sink = channel.sink.lock().unwrap().clone().unwrap();
+    client
+        .send(Command::Connections(ConnectionCommand::CancelPairing))
+        .unwrap();
+    assert_eq!(loaded_whatsapp(&client).await, WhatsAppStatus::Disconnected);
+    cancelled_sink(pairing_qr("cancelled-session"));
+    cancelled_sink(ChannelEvent::PairingCode {
+        code: "STALE123".into(),
+        expires_in_secs: 60,
+    });
+    assert_eq!(loaded_whatsapp(&client).await, WhatsAppStatus::Disconnected);
+    stop(client).await;
 }
 
 #[tokio::test]
@@ -712,6 +1169,62 @@ async fn whatsapp_link_pairs_answers_on_the_phone_and_unlinks() {
         2,
         "the code joins the QR, it does not replace it"
     );
+
+    channel.emit(ChannelEvent::PairingCodeFailed {
+        message: "WhatsApp needs a new linking code.".into(),
+    });
+    let cleared = status(
+        &client,
+        |s| matches!(s, WhatsAppStatus::AwaitingQrScan { ticket } if ticket.pairing_code.is_none()),
+    )
+    .await;
+    let WhatsAppStatus::AwaitingQrScan { ticket } = cleared else {
+        unreachable!()
+    };
+    assert_eq!(
+        ticket.qr_matrix.len(),
+        2,
+        "a rejected phone code keeps the QR option"
+    );
+    event(&client, |e| {
+        matches!(
+            e,
+            Event::Connections(ConnectionEvent::Notice(message))
+                if message == "WhatsApp needs a new linking code."
+        )
+    })
+    .await;
+    channel.emit(ChannelEvent::PairingCode {
+        code: "EFGH5678".into(),
+        expires_in_secs: 180,
+    });
+    status(&client, |s| {
+        matches!(
+            s,
+            WhatsAppStatus::AwaitingQrScan { ticket }
+                if ticket.pairing_code.as_deref() == Some("EFGH5678")
+        )
+    })
+    .await;
+    assert_eq!(channel.starts.load(Ordering::SeqCst), 1);
+    assert_eq!(channel.forgotten.load(Ordering::SeqCst), 1);
+
+    // QR rotation can finish while the separately issued phone code is valid.
+    channel.emit(ChannelEvent::QrCode {
+        payload: String::new(),
+        matrix: Vec::new(),
+        expires_in_secs: 0,
+    });
+    status(&client, |s| {
+        matches!(
+            s,
+            WhatsAppStatus::AwaitingQrScan { ticket }
+                if !ticket.has_qr() && ticket.pairing_code.as_deref() == Some("EFGH5678")
+        )
+    })
+    .await;
+    assert_eq!(channel.starts.load(Ordering::SeqCst), 1);
+    assert_eq!(channel.forgotten.load(Ordering::SeqCst), 1);
 
     channel.emit(ChannelEvent::Scanned {
         device_label: "Android".into(),
@@ -811,4 +1324,249 @@ async fn whatsapp_link_pairs_answers_on_the_phone_and_unlinks() {
     assert!(channel.session.logged_out.load(Ordering::SeqCst));
     assert_eq!(channel.forgotten.load(Ordering::SeqCst), 2);
     stop(client).await;
+}
+
+fn large_contact_book() -> Vec<sovra_core::people::SyncedContact> {
+    let mut contacts = Vec::new();
+    for index in 0..45 {
+        contacts.push(synced(
+            &format!("North {index}"),
+            &format!("+447700900{index:03}"),
+        ));
+    }
+    for (name, phone) in [
+        ("Dad Barney", "+447700900111"),
+        ("Dad Smith", "+447700900222"),
+        ("Quiet River", "+447700900333"),
+        ("Nora Ness", "+447700900555"),
+    ] {
+        contacts.push(synced(name, phone));
+    }
+    contacts.push(sovra_core::people::SyncedContact {
+        name: "Hidden Pat".into(),
+        phone: String::new(),
+        lid: Some("15550000001@lid".into()),
+        is_saved: true,
+        removed: false,
+    });
+    contacts
+}
+
+fn synced(name: &str, phone: &str) -> sovra_core::people::SyncedContact {
+    sovra_core::people::SyncedContact {
+        name: name.into(),
+        phone: phone.into(),
+        lid: None,
+        is_saved: true,
+        removed: false,
+    }
+}
+
+const DAD_JID: &str = "447700900111@s.whatsapp.net";
+
+#[tokio::test]
+async fn unique_dad_send_records_the_message_id_and_refuses_the_other_cases() {
+    use sovra_core::communications::MessageDelivery;
+    use sovra_core::connections::ChannelKind;
+    use sovra_core::people::{NameMatch, PEOPLE_PAGE};
+
+    let channel = Arc::new(ScriptedChannel::default());
+    let client = sovra_runtime::start_with_channels(
+        "dad-send-test",
+        AgentConfig::default(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(channel.clone()),
+    )
+    .expect("runtime");
+    open_whatsapp(&client, &channel, true).await;
+    channel.emit(ChannelEvent::Contacts(large_contact_book()));
+    let listed = event(&client, |event| {
+        matches!(
+            event,
+            Event::Connections(ConnectionEvent::PeopleChanged(book))
+                if book.contacts("").len() > PEOPLE_PAGE
+        )
+    })
+    .await;
+    let Event::Connections(ConnectionEvent::PeopleChanged(book)) = listed else {
+        panic!("{listed:?}");
+    };
+    assert!(book.contacts("").len() > PEOPLE_PAGE);
+    assert_eq!(book.contacts("dad").len(), 2);
+    assert_eq!(book.resolve_name("dad"), NameMatch::Many);
+    assert_eq!(book.contacts("900333").len(), 1);
+    assert_eq!(book.contacts("900333")[0].title(), "Quiet River");
+    let dads = book.contacts("Dad Barney");
+    assert_eq!(dads.len(), 1);
+    let dad_id = dads[0].id.clone();
+    let (dad_jid, dad_label) = book
+        .messaging_address(&dad_id, ChannelKind::WhatsApp)
+        .expect("one WhatsApp number");
+    assert_eq!(dad_jid, DAD_JID);
+    assert_eq!(dad_label, "Dad Barney");
+    let hidden = book.search("Hidden Pat");
+    assert_eq!(hidden.len(), 1);
+    let (hidden_jid, _) = book
+        .messaging_address(&hidden[0].id, ChannelKind::WhatsApp)
+        .expect("hidden id");
+    assert_eq!(hidden_jid, "15550000001@lid");
+    let nora_id = book.search("Nora Ness").first().expect("nora").id.clone();
+
+    channel.emit(ChannelEvent::Contacts(vec![synced_removed(
+        "Nora Ness",
+        "+447700900555",
+    )]));
+    let unnumbered = event(&client, |event| {
+        matches!(
+            event,
+            Event::Connections(ConnectionEvent::PeopleChanged(book))
+                if book.search("Nora Ness").first().is_some_and(|person| !person.has_phone_number())
+        )
+    })
+    .await;
+    let Event::Connections(ConnectionEvent::PeopleChanged(book)) = unnumbered else {
+        panic!("{unnumbered:?}");
+    };
+    assert!(
+        book.messaging_address(&nora_id, ChannelKind::WhatsApp)
+            .is_err()
+    );
+    assert!(!book.contacts("").iter().any(|person| person.id == nora_id));
+    assert!(book.contacts("").len() > PEOPLE_PAGE);
+
+    let note = "A short note for Dad.";
+    client
+        .send(Command::Connections(ConnectionCommand::SendScheduled {
+            session_id: "dad-send".into(),
+            channel: ChannelKind::WhatsApp,
+            recipient: format!("person:{dad_id}"),
+            text: note.into(),
+            wire_id: None,
+        }))
+        .expect("send");
+    let receipt = event(&client, |event| {
+        matches!(
+            event,
+            Event::Connections(ConnectionEvent::OutboundChanged(message))
+                if matches!(message.delivery, MessageDelivery::Accepted { ref message_id } if message_id == "SENT1")
+        )
+    })
+    .await;
+    let Event::Connections(ConnectionEvent::OutboundChanged(message)) = receipt else {
+        unreachable!();
+    };
+    assert_eq!(message.recipient, DAD_JID);
+    assert_eq!(message.text, note);
+    assert_eq!(
+        message.delivery,
+        MessageDelivery::Accepted {
+            message_id: "SENT1".into()
+        }
+    );
+    assert_eq!(
+        channel.session.sent.lock().expect("sent").as_slice(),
+        &[(DAD_JID.to_owned(), note.to_owned())]
+    );
+
+    client
+        .send(Command::Connections(ConnectionCommand::SendScheduled {
+            session_id: "dad-ambiguous".into(),
+            channel: ChannelKind::WhatsApp,
+            recipient: "dad".into(),
+            text: note.into(),
+            wire_id: None,
+        }))
+        .expect("ambiguous");
+    let ambiguous = event(&client, |event| {
+        matches!(
+            event,
+            Event::Connections(ConnectionEvent::Notice(message)) if message.contains("More than one")
+        )
+    })
+    .await;
+    assert!(matches!(
+        ambiguous,
+        Event::Connections(ConnectionEvent::Notice(message)) if message.contains("More than one")
+    ));
+    assert_eq!(channel.session.sent.lock().expect("sent").len(), 1);
+
+    client
+        .send(Command::Connections(ConnectionCommand::SendScheduled {
+            session_id: "dad-missing".into(),
+            channel: ChannelKind::WhatsApp,
+            recipient: format!("person:{nora_id}"),
+            text: note.into(),
+            wire_id: None,
+        }))
+        .expect("missing");
+    let missing = event(&client, |event| {
+        matches!(
+            event,
+            Event::Connections(ConnectionEvent::Notice(message)) if message.contains("not on WhatsApp")
+        )
+    })
+    .await;
+    assert!(matches!(
+        missing,
+        Event::Connections(ConnectionEvent::Notice(_))
+    ));
+    assert_eq!(channel.session.sent.lock().expect("sent").len(), 1);
+    stop(client).await;
+
+    let offline = Arc::new(ScriptedChannel::default());
+    let offline_client = sovra_runtime::start_with_channels(
+        "dad-offline-test",
+        AgentConfig::default(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(offline.clone()),
+    )
+    .expect("runtime");
+    open_whatsapp(&offline_client, &offline, false).await;
+    offline.emit(ChannelEvent::Contacts(vec![synced(
+        "Dad Barney",
+        "+447700900111",
+    )]));
+    event(&offline_client, |event| {
+        matches!(
+            event,
+            Event::Connections(ConnectionEvent::PeopleChanged(book))
+                if book.contacts("Dad Barney").len() == 1
+        )
+    })
+    .await;
+    offline_client
+        .send(Command::Connections(ConnectionCommand::SendScheduled {
+            session_id: "dad-offline".into(),
+            channel: ChannelKind::WhatsApp,
+            recipient: "person:person-1".into(),
+            text: note.into(),
+            wire_id: None,
+        }))
+        .expect("offline");
+    // The scheduler retries a link that is down, so this is not a notice. The
+    // next reply proves the send command was handled before the check.
+    offline_client
+        .send(Command::Connections(ConnectionCommand::Load))
+        .expect("load");
+    event(&offline_client, |event| {
+        matches!(event, Event::Connections(ConnectionEvent::Loaded(_)))
+    })
+    .await;
+    assert_eq!(offline.session.sent.lock().expect("sent").as_slice(), &[]);
+    stop(offline_client).await;
+}
+
+fn synced_removed(name: &str, phone: &str) -> sovra_core::people::SyncedContact {
+    sovra_core::people::SyncedContact {
+        removed: true,
+        ..synced(name, phone)
+    }
 }

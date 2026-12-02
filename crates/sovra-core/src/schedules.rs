@@ -15,6 +15,8 @@ const MINUTE_MS: i64 = 60_000;
 const HOUR_MS: i64 = 3_600_000;
 const DAY_MS: i64 = 86_400_000;
 const MAX_RUNS: usize = 200;
+const SERIES_DONE: &str =
+    "Every message in this set has already been sent. Create a new task to send more.";
 
 /// Operational state of a scheduled routine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +106,10 @@ pub enum ScheduleCadence {
     EveryHours {
         hours: u32,
     },
+    /// Shorter repeats ("every 10 minutes"). Never less than one minute.
+    EveryMinutes {
+        minutes: u32,
+    },
     /// A single fire `delay_ms` after next-run is computed. `0` means soon.
     Once {
         delay_ms: i64,
@@ -122,12 +128,26 @@ impl ScheduleCadence {
             } => format!("{} at {}", weekday.plural(), clock(hour, minute)),
             Self::EveryHours { hours: 1 } => "Every hour".to_owned(),
             Self::EveryHours { hours } => format!("Every {hours} hours"),
+            Self::EveryMinutes { minutes: 1 } => "Every minute".to_owned(),
+            Self::EveryMinutes { minutes } => format!("Every {minutes} minutes"),
             Self::Once { delay_ms } => once_label(delay_ms),
         }
     }
 
     fn is_one_shot(self) -> bool {
         matches!(self, Self::Once { .. })
+    }
+
+    /// Fixed gap between turns. `None` for clock times, which follow the calendar.
+    fn step_ms(self) -> Option<i64> {
+        match self {
+            Self::EveryHours { hours } => Some(i64::from(hours.max(1)) * HOUR_MS),
+            Self::EveryMinutes { minutes } => Some(i64::from(minutes.max(1)) * MINUTE_MS),
+            Self::Daily { .. }
+            | Self::Weekdays { .. }
+            | Self::Weekly { .. }
+            | Self::Once { .. } => None,
+        }
     }
 }
 
@@ -140,6 +160,23 @@ pub struct ScheduledSend {
     pub channel: ChannelKind,
     pub recipient: String,
     pub text: String,
+    /// Remaining confirmed texts, in order. Each dispatched attempt rotates the
+    /// next text into `text`, independently of the bounded run history.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternatives: Vec<String>,
+    /// A series: each text goes out once, in order, and the task stops after the
+    /// last. Without it the texts take turns for as long as the task is on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stop_after_last: bool,
+}
+
+impl ScheduledSend {
+    /// Messages of a series that have not gone out yet. `None` for texts that
+    /// repeat, which never run out.
+    pub fn remaining(&self) -> Option<usize> {
+        self.stop_after_last
+            .then(|| self.alternatives.len() + usize::from(!self.text.is_empty()))
+    }
 }
 
 /// A confirmed search whose short summary is sent when the job fires.
@@ -181,8 +218,15 @@ pub struct ScheduleItem {
 }
 
 impl ScheduleItem {
+    /// The cadence in plain words. A series also says how many messages are left.
     pub fn cadence_label(&self) -> String {
-        self.cadence.label()
+        let label = self.cadence.label();
+        match self.send.as_ref().and_then(ScheduledSend::remaining) {
+            None => label,
+            Some(0) => format!("{label} · all sent"),
+            Some(1) => format!("{label} · 1 message left"),
+            Some(left) => format!("{label} · {left} messages left"),
+        }
     }
 
     pub fn next_run_label(&self, now: Timestamp) -> String {
@@ -212,7 +256,11 @@ impl ScheduleItem {
             return "Never run".to_owned();
         };
         if run.finished_at.is_none() {
-            return "Running now".to_owned();
+            return match (run.retry_at, run.error.as_deref()) {
+                (Some(_), Some(reason)) => format!("Trying again soon · {reason}"),
+                (Some(_), None) => "Trying again soon".to_owned(),
+                (None, _) => "Running now".to_owned(),
+            };
         }
         let when = format_relative_time(run.finished_at.unwrap_or(run.started_at), now);
         let stamp = if when == "now" {
@@ -255,9 +303,28 @@ pub struct ScheduleRun {
     pub started_at: Timestamp,
     pub finished_at: Option<Timestamp>,
     pub outcome: Option<RunOutcome>,
-    /// Why a failed run didn't finish. Absent on older saved books.
+    /// Why a failed run didn't finish, or why a waiting one is trying again.
+    /// Absent on older saved books.
     #[serde(default)]
     pub error: Option<String>,
+    /// Attempts dispatched so far. `0` on books saved before retries existed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub attempt: u32,
+    /// When a failed attempt goes out again. The run stays unfinished until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_at: Option<Timestamp>,
+    /// The exact work of an unfinished timed send, kept so a retry or a restart
+    /// repeats the same words. Cleared when the run finishes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<Box<PendingDelivery>>,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes the field by reference"
+)]
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 /// Persisted jobs plus bounded run history.
@@ -358,6 +425,11 @@ pub struct DueFire {
     pub session_id: String,
     pub send: Option<ScheduledSend>,
     pub research: Option<ResearchSend>,
+    /// `1` for the first try of a run; higher when a failed send goes out again.
+    pub attempt: u32,
+    /// The message id an unconfirmed earlier attempt used. Repeating under the
+    /// same id cannot arrive twice.
+    pub wire_id: Option<String>,
 }
 
 /// Result of [`tick`]: due Active jobs to fire, plus skipped overlapping ones.
@@ -365,6 +437,8 @@ pub struct DueFire {
 pub struct TickEffect {
     pub fire: Vec<DueFire>,
     pub skipped: Vec<String>,
+    /// Series whose next message waits behind one still going out.
+    pub postponed: Vec<String>,
 }
 
 /// UI → runtime schedule requests.
@@ -401,11 +475,11 @@ pub enum ScheduleCommand {
     Tick {
         now: Timestamp,
     },
-    /// Runtime-only: close an in-flight run after a timed send finishes.
+    /// Runtime-only: report how a timed send's attempt ended. A failure that is
+    /// worth another try keeps the run open and schedules the retry.
     FinishRun {
         session_id: String,
-        succeeded: bool,
-        error: Option<String>,
+        outcome: AttemptOutcome,
     },
 }
 
@@ -435,6 +509,14 @@ pub enum ScheduleEvent {
 pub trait ScheduleStore: Send + Sync + std::fmt::Debug {
     fn load(&self) -> Result<ScheduleBook, ScheduleError>;
     fn save(&self, book: &ScheduleBook) -> Result<(), ScheduleError>;
+
+    /// Takes sole charge of these schedules for this running copy of the app,
+    /// until it exits. `false` means another copy already has them: this one
+    /// must not fire or save, or each task would run twice and the two copies
+    /// would overwrite each other's saved book.
+    fn claim(&self) -> Result<bool, ScheduleError> {
+        Ok(true)
+    }
 }
 
 /// Store or parse failure shown in plain words.
@@ -463,6 +545,11 @@ pub fn parse_cadence(input: &str) -> ScheduleCadence {
 
     if let Some(once) = parse_once_cadence(&compact) {
         return once;
+    }
+    if let Some(minutes) = parse_every_minutes(&compact) {
+        return ScheduleCadence::EveryMinutes {
+            minutes: minutes.clamp(1, 7 * 24 * 60),
+        };
     }
     if let Some(hours) = parse_every_hours(&compact) {
         return ScheduleCadence::EveryHours {
@@ -493,9 +580,8 @@ pub fn next_run_after(
     from: Timestamp,
 ) -> Timestamp {
     match cadence {
-        ScheduleCadence::EveryHours { hours } => {
-            let step = i64::from(hours.max(1)) * HOUR_MS;
-            Timestamp(from.0.saturating_add(step))
+        ScheduleCadence::EveryHours { .. } | ScheduleCadence::EveryMinutes { .. } => {
+            Timestamp(from.0.saturating_add(cadence.step_ms().unwrap_or(HOUR_MS)))
         }
         ScheduleCadence::Daily { hour, minute } => {
             next_civil_after(from, tz_offset_minutes, hour, minute, None, false)
@@ -523,6 +609,17 @@ pub fn tick(book: &mut ScheduleBook, now: Timestamp) -> TickEffect {
         .collect();
     for id in due {
         if book.in_flight(&id) {
+            // A series keeps its order and loses nothing: the next message
+            // waits a turn behind the one still going out.
+            if let Some(item) = book
+                .schedules
+                .iter_mut()
+                .find(|item| item.id == id && item.send.as_ref().is_some_and(|s| s.stop_after_last))
+            {
+                follow_on_after_run(item, now);
+                effect.postponed.push(id);
+                continue;
+            }
             let run_id = book.alloc_id("sched-run");
             book.push_run(ScheduleRun {
                 id: run_id,
@@ -532,6 +629,9 @@ pub fn tick(book: &mut ScheduleBook, now: Timestamp) -> TickEffect {
                 finished_at: Some(now),
                 outcome: Some(RunOutcome::Skipped),
                 error: None,
+                attempt: 0,
+                retry_at: None,
+                pending: None,
             });
             if let Some(item) = book.schedules.iter_mut().find(|item| item.id == id) {
                 follow_on_after_run(item, now);
@@ -545,8 +645,11 @@ pub fn tick(book: &mut ScheduleBook, now: Timestamp) -> TickEffect {
         let session_id = format!("{}-at-{}", item.id, now.0);
         let fire = due_fire(&item, session_id.clone());
         let run_id = book.alloc_id("sched-run");
+        let mut pending = None;
         if let Some(item) = book.schedules.iter_mut().find(|item| item.id == id) {
+            rotate_send(item);
             follow_on_after_run(item, now);
+            pending = PendingDelivery::for_fire(&fire, item, now).map(Box::new);
         }
         book.push_run(ScheduleRun {
             id: run_id,
@@ -556,6 +659,9 @@ pub fn tick(book: &mut ScheduleBook, now: Timestamp) -> TickEffect {
             finished_at: None,
             outcome: None,
             error: None,
+            attempt: 1,
+            retry_at: None,
+            pending,
         });
         effect.fire.push(fire);
     }
@@ -585,6 +691,15 @@ pub fn create_in_book(
         None => None,
     };
     let cadence = parse_cadence(cadence);
+    if cadence.is_one_shot()
+        && send
+            .as_ref()
+            .is_some_and(|send| send.stop_after_last && !send.alternatives.is_empty())
+    {
+        return Err(ScheduleError(
+            "Say how far apart the messages should go, such as every 10 minutes.".into(),
+        ));
+    }
     let id = book.alloc_id("sched");
     let item = ScheduleItem {
         id,
@@ -665,6 +780,7 @@ pub fn pause_in_book(book: &mut ScheduleBook, id: &str) -> Result<(), ScheduleEr
         .find(|item| item.id == id)
         .ok_or_else(|| ScheduleError("That repeating task is no longer here.".into()))?;
     item.status = ScheduleStatus::Paused;
+    retry::cancel_waiting(book, id);
     Ok(())
 }
 
@@ -678,6 +794,9 @@ pub fn resume_in_book(
         .iter_mut()
         .find(|item| item.id == id)
         .ok_or_else(|| ScheduleError("That repeating task is no longer here.".into()))?;
+    if item.send.as_ref().and_then(ScheduledSend::remaining) == Some(0) {
+        return Err(ScheduleError(SERIES_DONE.into()));
+    }
     item.status = ScheduleStatus::Active;
     item.next_run_at = next_run_after(item.cadence, item.tz_offset_minutes, now);
     Ok(())
@@ -686,6 +805,7 @@ pub fn resume_in_book(
 pub fn delete_in_book(book: &mut ScheduleBook, id: &str) -> bool {
     let before = book.schedules.len();
     book.schedules.retain(|item| item.id != id);
+    retry::cancel_waiting(book, id);
     book.schedules.len() < before
 }
 
@@ -705,24 +825,37 @@ pub fn run_now_in_book(
     if book.in_flight(&item.id) {
         return Ok(None);
     }
+    if item.send.as_ref().and_then(ScheduledSend::remaining) == Some(0) {
+        return Err(ScheduleError(SERIES_DONE.into()));
+    }
     let dispatch = session_id.is_none();
     let session_id = session_id.unwrap_or_else(|| format!("{}-now-{}", item.id, now.0));
     let fire = due_fire(&item, session_id.clone());
+    let mut pending = None;
+    if let Some(stored) = book.schedules.iter_mut().find(|row| row.id == item.id) {
+        if dispatch {
+            rotate_send(stored);
+        }
+        if item.cadence.is_one_shot() {
+            stored.status = ScheduleStatus::Paused;
+        }
+        if dispatch {
+            pending = PendingDelivery::for_fire(&fire, stored, now).map(Box::new);
+        }
+    }
     let run_id = book.alloc_id("sched-run");
     book.push_run(ScheduleRun {
         id: run_id,
-        schedule_id: item.id.clone(),
+        schedule_id: item.id,
         session_id,
         started_at: now,
         finished_at: None,
         outcome: None,
         error: None,
+        attempt: 1,
+        retry_at: None,
+        pending,
     });
-    if item.cadence.is_one_shot()
-        && let Some(stored) = book.schedules.iter_mut().find(|row| row.id == item.id)
-    {
-        stored.status = ScheduleStatus::Paused;
-    }
     if dispatch { Ok(Some(fire)) } else { Ok(None) }
 }
 
@@ -730,10 +863,35 @@ fn due_fire(item: &ScheduleItem, session_id: String) -> DueFire {
     DueFire {
         schedule_id: item.id.clone(),
         name: item.name.clone(),
-        prompt: format!("[Schedule: {}] {}", item.name, item.prompt),
+        prompt: fire_prompt(item),
         session_id,
         send: item.send.clone(),
         research: item.research.clone(),
+        attempt: 1,
+        wire_id: None,
+    }
+}
+
+fn fire_prompt(item: &ScheduleItem) -> String {
+    format!("[Schedule: {}] {}", item.name, item.prompt)
+}
+
+/// Moves a task's words on after one went out. Texts that take turns go to the
+/// back of the queue. A series drops the one just sent and stops after the last.
+fn rotate_send(item: &mut ScheduleItem) {
+    let Some(send) = &mut item.send else {
+        return;
+    };
+    if send.stop_after_last {
+        if send.alternatives.is_empty() {
+            send.text.clear();
+            item.status = ScheduleStatus::Paused;
+        } else {
+            send.text = send.alternatives.remove(0);
+        }
+    } else if !send.alternatives.is_empty() {
+        std::mem::swap(&mut send.text, &mut send.alternatives[0]);
+        send.alternatives.rotate_left(1);
     }
 }
 
@@ -800,10 +958,20 @@ fn validated_send(send: ScheduledSend) -> Result<ScheduledSend, ScheduleError> {
     concrete_scheduled_recipient(send.channel, recipient)
         .map_err(|error| ScheduleError(error.to_string()))?;
     validate_message(&send.text).map_err(|error| ScheduleError(error.to_string()))?;
+    if send.alternatives.len() >= 100 {
+        return Err(ScheduleError(
+            "Choose at most 100 messages to take turns sending.".into(),
+        ));
+    }
+    for text in &send.alternatives {
+        validate_message(text).map_err(|error| ScheduleError(error.to_string()))?;
+    }
     Ok(ScheduledSend {
         channel: send.channel,
         recipient: recipient.to_owned(),
         text: send.text,
+        alternatives: send.alternatives,
+        stop_after_last: send.stop_after_last,
     })
 }
 
@@ -814,19 +982,6 @@ fn follow_on_after_run(item: &mut ScheduleItem, now: Timestamp) {
         return;
     }
     item.next_run_at = next_run_after(item.cadence, item.tz_offset_minutes, now);
-}
-
-/// Marks unfinished runs as failed so a later tick can fire. Returns whether any changed.
-pub fn fail_stale_runs(book: &mut ScheduleBook, now: Timestamp) -> bool {
-    let mut changed = false;
-    for run in &mut book.runs {
-        if run.finished_at.is_none() {
-            run.finished_at = Some(now);
-            run.outcome = Some(RunOutcome::Failed);
-            changed = true;
-        }
-    }
-    changed
 }
 
 /// Returns whether a matching in-flight run was closed.
@@ -843,19 +998,15 @@ pub fn complete_run(
         .rev()
         .find(|run| run.session_id == session_id && run.finished_at.is_none())
     {
-        run.finished_at = Some(now);
-        run.outcome = Some(if succeeded {
+        let outcome = if succeeded {
             RunOutcome::Succeeded
         } else {
             RunOutcome::Failed
-        });
-        run.error = if succeeded {
-            None
-        } else {
-            error
-                .map(|reason| reason.trim().to_owned())
-                .filter(|reason| !reason.is_empty())
         };
+        let error = error
+            .map(|reason| reason.trim().to_owned())
+            .filter(|reason| !reason.is_empty());
+        retry::close(run, outcome, error, now);
         true
     } else {
         false
@@ -1062,6 +1213,9 @@ fn qty_unit_ms(qty: &str, unit: &str) -> Option<i64> {
 }
 
 fn parse_every_hours(s: &str) -> Option<u32> {
+    if s == "hourly" {
+        return Some(1);
+    }
     let rest = s.strip_prefix("every ")?;
     if rest == "hour" || rest == "hourly" {
         return Some(1);
@@ -1073,10 +1227,39 @@ fn parse_every_hours(s: &str) -> Option<u32> {
     if rest.is_empty() {
         return Some(1);
     }
+    if rest == "one" {
+        return Some(1);
+    }
     if rest == "four" {
         return Some(4);
     }
     rest.parse().ok()
+}
+
+/// "every 10 minutes", "every minute", "every half hour". Without this such
+/// words fell through to the clock parser and became a daily time.
+fn parse_every_minutes(s: &str) -> Option<u32> {
+    let rest = s.strip_prefix("every ")?;
+    if matches!(rest, "half hour" | "half an hour" | "half-hour") {
+        return Some(30);
+    }
+    if matches!(rest, "minute" | "min") {
+        return Some(1);
+    }
+    let rest = [" minutes", " minute", " mins", " min"]
+        .iter()
+        .find_map(|unit| rest.strip_suffix(unit))?
+        .trim();
+    match rest {
+        "one" | "a" => Some(1),
+        "two" => Some(2),
+        "five" => Some(5),
+        "ten" => Some(10),
+        "fifteen" => Some(15),
+        "twenty" => Some(20),
+        "thirty" => Some(30),
+        other => other.parse().ok(),
+    }
 }
 
 fn parse_weekday(s: &str) -> Option<Weekday> {
@@ -1238,6 +1421,19 @@ fn next_civil_after(
     }
     from_civil(start.days + 1, hour, minute, tz_offset_minutes)
 }
+
+mod retry;
+pub use retry::{
+    AttemptOutcome, AttemptVerdict, FailureKind, PendingDelivery, due_retries, finish_attempt,
+    next_retry_at, recover_runs,
+};
+#[cfg(test)]
+use retry::{RETRY_CAP_MS, RETRY_WINDOW_MS};
+
+#[cfg(test)]
+mod retry_tests;
+#[cfg(test)]
+mod rotation_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1461,6 +1657,8 @@ mod tests {
             channel: ChannelKind::WhatsApp,
             recipient: "+44 7347 529758".into(),
             text: "wake up from sovra".into(),
+            alternatives: Vec::new(),
+            stop_after_last: false,
         };
         let item = create_in_book(
             &mut book,
@@ -1500,6 +1698,8 @@ mod tests {
                     channel: ChannelKind::WhatsApp,
                     recipient: String::new(),
                     text: "hi".into(),
+                    alternatives: Vec::new(),
+                    stop_after_last: false,
                 }),
                 Timestamp(0),
                 0,
@@ -1515,6 +1715,8 @@ mod tests {
                 channel: ChannelKind::WhatsApp,
                 recipient: "Ryan".into(),
                 text: "wake up from sovra".into(),
+                alternatives: Vec::new(),
+                stop_after_last: false,
             }),
             Timestamp(0),
             0,
@@ -1532,6 +1734,8 @@ mod tests {
                 channel: ChannelKind::WhatsApp,
                 recipient: "+44 7347 529758".into(),
                 text: "wake up from sovra".into(),
+                alternatives: Vec::new(),
+                stop_after_last: false,
             }),
             Timestamp(0),
             0,
@@ -1672,7 +1876,7 @@ mod tests {
         assert_eq!(second.fire, Vec::new());
         assert_eq!(second.skipped, ["sched-1"]);
         let now = Timestamp(NINE + DAY_MS);
-        assert!(fail_stale_runs(&mut book, now));
+        assert!(recover_runs(&mut book, now));
         assert!(!book.in_flight("sched-1"));
         let next = book.schedules[0].next_run_at;
         let third = tick(&mut book, next);
@@ -1703,6 +1907,9 @@ mod tests {
                 finished_at: Some(Timestamp(NINE + 1)),
                 outcome: Some(RunOutcome::Succeeded),
                 error: None,
+                attempt: 0,
+                retry_at: None,
+                pending: None,
             },
             ScheduleRun {
                 id: "r2".into(),
@@ -1712,6 +1919,9 @@ mod tests {
                 finished_at: Some(Timestamp(NINE + HOUR_MS + 1)),
                 outcome: Some(RunOutcome::Succeeded),
                 error: None,
+                attempt: 0,
+                retry_at: None,
+                pending: None,
             },
             ScheduleRun {
                 id: "r3".into(),
@@ -1721,6 +1931,9 @@ mod tests {
                 finished_at: Some(Timestamp(NINE + 2 * HOUR_MS + 1)),
                 outcome: Some(RunOutcome::Failed),
                 error: None,
+                attempt: 0,
+                retry_at: None,
+                pending: None,
             },
         ];
         let stats = compute_stats(&book, Timestamp(NINE + 3 * HOUR_MS));

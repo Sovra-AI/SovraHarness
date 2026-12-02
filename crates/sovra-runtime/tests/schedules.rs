@@ -384,6 +384,8 @@ async fn timed_send_create_rejects_a_first_name() {
                 channel: ChannelKind::WhatsApp,
                 recipient: "Ryan".into(),
                 text: "wake up from sovra".into(),
+                alternatives: Vec::new(),
+                stop_after_last: false,
             }),
         },
     );
@@ -397,6 +399,66 @@ async fn timed_send_create_rejects_a_first_name() {
 #[derive(Debug, Default)]
 struct UnavailableStore {
     fail: std::sync::atomic::AtomicBool,
+}
+
+#[tokio::test]
+async fn failed_save_does_not_consume_the_next_rotating_message() {
+    let store = Arc::new(UnavailableStore::default());
+    let client = sovra_runtime::start_with_services(
+        "rotation-save-failure",
+        AgentConfig::default(),
+        RuntimeServices {
+            schedules: Some(store.clone()),
+            ..RuntimeServices::default()
+        },
+    )
+    .expect("runtime");
+    let events = client.events();
+    wait_ready(&events).await;
+    send(
+        &client,
+        ScheduleCommand::Create {
+            name: "Love notes".into(),
+            cadence: "every hour".into(),
+            prompt: "Send a love note".into(),
+            send: Some(ScheduledSend {
+                channel: ChannelKind::WhatsApp,
+                recipient: "+447700900123".into(),
+                text: "รักเธอนะ".into(),
+                alternatives: vec!["รักเธอที่สุด".into()],
+                stop_after_last: false,
+            }),
+        },
+    );
+    let (created, _) = wait_snapshot(&events, |items, _| items.len() == 1).await;
+    store.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    send(
+        &client,
+        ScheduleCommand::RunNow {
+            id: created[0].id.clone(),
+            session_id: None,
+        },
+    );
+    wait_until(&events, |e| {
+        matches!(e, Event::Schedule(ScheduleEvent::Error(_)))
+    })
+    .await;
+    let (unchanged, runs) = wait_snapshot(&events, |_, _| true).await;
+    assert_eq!(unchanged, created);
+    assert_eq!(runs, Vec::<sovra_core::ScheduleRun>::new());
+    store.fail.store(false, std::sync::atomic::Ordering::SeqCst);
+    send(
+        &client,
+        ScheduleCommand::RunNow {
+            id: created[0].id.clone(),
+            session_id: None,
+        },
+    );
+    let (advanced, _) = wait_snapshot(&events, |_, runs| runs.len() == 1).await;
+    let send = advanced[0].send.as_ref().expect("message");
+    assert_eq!(send.text, "รักเธอที่สุด");
+    assert_eq!(send.alternatives, ["รักเธอนะ"]);
+    client.shutdown_blocking().expect("shutdown");
 }
 
 impl sovra_core::ScheduleStore for UnavailableStore {
@@ -496,4 +558,70 @@ async fn failed_schedule_write_is_not_published_as_saved_and_can_be_retried() {
         }
     }
     client.shutdown_blocking().unwrap();
+}
+
+/// Two copies of the app on one data folder each fired every task and
+/// overwrote each other's saved book. The second copy now only shows the tasks.
+#[tokio::test]
+async fn a_second_window_shows_the_tasks_and_changes_nothing_until_the_first_closes() {
+    let fixture = Fixture::new();
+    let first = fixture.start();
+    let first_events = first.events();
+    wait_ready(&first_events).await;
+    let create = |name: &str| ScheduleCommand::Create {
+        name: name.into(),
+        cadence: "every hour".into(),
+        prompt: "Say hello".into(),
+        send: None,
+    };
+    send(&first, create("From the first window"));
+    wait_snapshot(&first_events, |items, _| items.len() == 1).await;
+
+    let second = fixture.start();
+    let second_events = second.events();
+    wait_ready(&second_events).await;
+    send(&second, ScheduleCommand::Load);
+    let (shown, _) = wait_snapshot(&second_events, |items, _| items.len() == 1).await;
+    assert_eq!(shown[0].name, "From the first window");
+    send(&second, create("From the second window"));
+    wait_until(&second_events, |event| {
+        matches!(
+            event,
+            Event::Schedule(ScheduleEvent::Error(message)) if message.contains("another Sovra window")
+        )
+    })
+    .await;
+    let saved: sovra_core::ScheduleBook = serde_json::from_slice(
+        &std::fs::read(fixture.dir.join("schedules.json")).expect("saved book"),
+    )
+    .expect("readable");
+    assert_eq!(saved.schedules.len(), 1, "the standby copy saved nothing");
+
+    first.shutdown_blocking().expect("shutdown");
+    // The standby copy checks for a free lock every few seconds.
+    let took_over = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            send(&second, create("From the second window"));
+            let outcome = wait_until(&second_events, |event| {
+                matches!(
+                    event,
+                    Event::Schedule(ScheduleEvent::Error(_) | ScheduleEvent::Created { .. })
+                )
+            })
+            .await;
+            if matches!(outcome, Event::Schedule(ScheduleEvent::Created { .. })) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    })
+    .await;
+    assert!(
+        took_over.is_ok(),
+        "the second window takes over the schedules"
+    );
+    send(&second, ScheduleCommand::Load);
+    let (now_owned, _) = wait_snapshot(&second_events, |items, _| items.len() == 2).await;
+    assert_eq!(now_owned[1].name, "From the second window");
+    second.shutdown_blocking().expect("shutdown");
 }

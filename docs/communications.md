@@ -7,9 +7,26 @@ who is answered and what stays private.
 
 For WhatsApp, open **Connections → Connect WhatsApp**. On your phone, open
 WhatsApp's **Linked devices → Link a device** and scan the QR code. If scanning
-is unavailable, use **Link with your phone number** and follow the displayed
-instructions. Wait for the desktop to show the linked account as online.
+is unavailable, enter your WhatsApp number including the country code and choose
+**Get a code**. The number field stays available when the QR expires or refreshes.
+On the phone's WhatsApp linking screen, choose **Link with phone number instead**
+and enter the code displayed on the computer. Wait for the desktop to show the
+linked account as online.
 This uses a WhatsApp Web client adapter, not the WhatsApp Business API.
+
+Use the code on the WhatsApp connection screen. The code under **Settings →
+Use Sovra from your phone** is a separate invitation for Sovra phone control.
+Choosing **New code** retires the previous WhatsApp attempt: late QR rotations
+and expiry events from that attempt cannot replace or close the current one.
+Phone-number validation and linking failures appear inside the pairing form.
+When WhatsApp rejects or retires a linking code, Sovra removes it from the display.
+An automatic replacement uses the same client and phone number; a manual-refresh
+request asks you to choose **Get a code**. This follows the SDK's
+[pairing-code refresh contract](https://docs.rs/whatsapp-rust/0.7.0/whatsapp_rust/bot/struct.BotBuilder.html#method.on_pair_code_refresh).
+QR rotation and phone-number codes have separate lifetimes: when the SDK reports
+that the QR expired but the connection remains open, Sovra removes the QR and
+keeps the phone code available. See the upstream
+[phone-code lifetime fix](https://github.com/oxidezap/whatsapp-rust/pull/1163).
 
 For Telegram, create a bot through `@BotFather` using `/newbot`, paste its token
 into the Telegram card, and choose **Connect Telegram**. Send the displayed
@@ -49,23 +66,36 @@ capability-provider registry, preserving that integration's draft-only email API
 
 `messaging_status`, `list_recent_chats`, and `read_recent_messages` inspect current
 connection state and the bounded local recent-message snapshot. This is not a
-complete phone-history API. `find_people` looks up saved people by name. An empty
+complete phone-history API. `find_people` looks up people by partial names, surnames,
+reordered name words, or phone numbers and returns a stable `person:<id>` recipient
+for a unique match. An empty
 question returns a count and does not list everyone. The same phone number or the
 same email joins one person. A shared first name never does. After `WhatsApp` is
 linked and online, the people list keeps every one-to-one contact and chat the
 phone names: saved address-book rows, chats that were never saved, the name
 shown on that chat, and chats that are pinned, archived, muted, or marked read.
-A hidden-id chat is kept when that same sync includes its phone number. A phone
-number is never invented when WhatsApp does not provide one. Groups the linked
+A hidden-id contact stays searchable and addressable even before WhatsApp shares
+its phone number. Phone mappings from separate history chunks and contact actions
+join the same person, including after restart; no phone number is invented.
+Saved WhatsApp contact names take precedence over profile names, including
+contacts saved only in WhatsApp rather than in the phone's address book. Groups the linked
 account is in stay on the group list, with a stable group id and subject, as
 soon as the live session can list them. A new link asks the phone for the full
 chat backfill (365 days, including chats it can fetch later) while Linked
-Devices still says "Sovra connection". A computer that was already linked asks
-again for its contact and chat lists the next time it connects. Saved versions
-of those lists are set back to the start so the lists are sent again, and the
-link itself is kept. Older message history is only offered when you unlink and
-connect again. Message bodies are
-not downloaded. There is no separate address-book download. An empty or failed
+Devices still says "Sovra connection". On app startup, the saved contact and chat
+collection versions are reset before the client starts so it can rebuild the
+lists without racing a live sync. The session credentials are kept. While online,
+an owned background task refreshes those collections and groups, retrying after
+three seconds and backing off to five minutes. Collection pagination stays with
+the client library. Going offline, unlinking, or stopping the runtime cancels the
+task. Queued contact events are saved in batches so a large import does not require
+a full state write per row. Knowledge → Names does not need to be open. This
+directory shares the persisted contact book with chat lookup, shows the WhatsApp
+connection state, and exposes refresh errors even when saved names are present.
+Its WhatsApp connection button opens the existing connection settings.
+Only contact and chat metadata from downloaded history is retained for the people
+list; this does not expose full message history to chat tools. A saved link does
+not request the pairing-time history backfill again. An empty or failed
 refresh does not invent people or groups and does not erase anyone already
 saved. Deleting a chat drops that chat only. Removing a contact on the phone
 drops that number. Status updates, broadcast lists, and newsletters are not
@@ -73,8 +103,8 @@ stored. A group is a chat, not a person: group participants are not turned into
 saved people.
 
 `prepare_message` accepts `me`, an exact recent chat id, an explicit international
-`WhatsApp` number, one saved person's full name, `person:<id>` from a card the
-person chose, a unique stored `WhatsApp` group subject, or that group's exact id
+`WhatsApp` number, a unique saved-person search, `person:<id>` from `find_people`
+or a card the person chose, a unique stored `WhatsApp` group subject, or that group's exact id
 (`…@g.us`). More than one matching person or group is refused so the helper asks.
 A phone number that is not a `WhatsApp` handle is not used as a `WhatsApp`
 recipient. Telegram still needs a chat that has already written to the bot, or a
@@ -103,7 +133,7 @@ sending. A cancelled, accepted, or expired review can be prepared again. The
 people list shows each phone number, email, and Telegram chat. Message on
 WhatsApp opens that chat so Send is on screen. The review shows
 the sender, recipient and exact text, and offers Send, Cancel and Save. Knowledge
-→ People lists stored `WhatsApp` groups separately from people; **Message this
+→ Names lists stored `WhatsApp` groups separately from people; **Message this
 group** opens the same review. No model tool can approve it or replace its
 content. Changing the message requires a new review. `message_receipt` is limited
 to the originating desktop conversation.
@@ -119,7 +149,7 @@ accepted message on that channel, keeps at most 50, and persists them in
 chat records Sending and transmits at once; its result carries
 `sent_without_review`, and the helper still checks `message_receipt`. A turn may
 skip review at most three times; later requests in that turn fall back to a normal
-review. Drafts the person opens from People always show the review. The same card
+review. Drafts the person opens from Names always show the review. The same card
 then offers **Ask me first next time**, and Settings → WhatsApp lists these chats
 under **Sends without asking** with **Ask first** on each.
 
@@ -147,6 +177,9 @@ Business API, bulk sending, media sending or arbitrary protocol access. A new
 link registers as **Sovra connection** under Linked Devices on the phone. An
 already-linked session keeps its previous label until you unlink and connect
 again.
+
+Upstream contracts: [WhatsApp client sync and identity APIs](https://docs.rs/whatsapp-rust/0.7.0/whatsapp_rust/client/struct.Client.html)
+and [contact action mapping tests](https://github.com/WhiskeySockets/Baileys/blob/master/src/__tests__/Utils/sync-action-utils.test.ts).
 
 Implementation: [core connection rules](../crates/sovra-core/src/connections.rs),
 [messaging runtime](../crates/sovra-runtime/src/connections/messaging.rs), and

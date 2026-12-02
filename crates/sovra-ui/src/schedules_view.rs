@@ -113,7 +113,12 @@ pub(crate) fn render_schedules_view(
         page = page.child(render_timeline(state, form.compact, form.range, cx));
     }
     if show_list {
-        page = page.child(render_schedule_list(state, form.can_share, cx));
+        page = page.child(render_schedule_list(
+            state,
+            form.can_share,
+            form.compact,
+            cx,
+        ));
     }
 
     v_flex()
@@ -154,7 +159,7 @@ fn render_header(
         .gap(t.space.medium)
         .items_center()
         .justify_between()
-        .child(title)
+        .child(div().w_full().min_w_0().flex_shrink_0().child(title))
         .child(
             h_flex()
                 .items_center()
@@ -213,6 +218,7 @@ fn render_schedule_form(
 fn render_schedule_list(
     state: &WorkspaceState,
     can_share: bool,
+    compact: bool,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
@@ -225,7 +231,7 @@ fn render_schedule_list(
                 .schedules
                 .iter()
                 .enumerate()
-                .map(|(idx, item)| render_schedule_row(state, item, idx, can_share, cx)),
+                .map(|(idx, item)| render_schedule_row(state, item, idx, can_share, compact, cx)),
         )
 }
 
@@ -387,16 +393,20 @@ fn render_timeline(
             })
             .collect(),
     };
+    // The drawing stays in normal flow at the plot's own height. An absolute
+    // full-size canvas was painted from the window and covered the task rows.
+    let mut plot_h = content_h;
+    if min_h.0 > plot_h.0 {
+        plot_h = min_h;
+    }
     let drawing = canvas(
         |_, _, _| (),
         move |bounds: Bounds<Pixels>, (), window, _| {
             paint_timeline(bounds, &scene, window);
         },
     )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full();
+    .w_full()
+    .h(plot_h);
 
     let pad = if compact {
         t.space.small
@@ -452,11 +462,12 @@ fn render_timeline(
     }
     chart = chart.child(
         div()
+            .id("schedules-timeline-plot")
+            .test_support()
             .relative()
             .w_full()
             .min_w_0()
-            .min_h(min_h)
-            .h(content_h)
+            .h(plot_h)
             .overflow_hidden()
             .rounded(t.radius.card)
             .border_1()
@@ -603,6 +614,7 @@ fn render_schedule_row(
     item: &ScheduleItem,
     idx: usize,
     can_share: bool,
+    compact: bool,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     // Schedules that send messages on someone's behalf are never shared.
@@ -642,81 +654,118 @@ fn render_schedule_row(
     let cadence = item.cadence_label();
     let next = item.next_run_label(state.now());
     let last = item.last_result_label(&state.schedule_runs, state.now());
+    let timing = format!("{cadence} · Next: {next} · {last}");
+    let action = if is_active { "Pause" } else { "Resume" };
+    let run_action = if item.send.is_some() || item.research.is_some() {
+        "Send now"
+    } else {
+        "Run in chat"
+    };
+    // A zero flex basis measures the timing at one character wide, so one task
+    // becomes taller than the page. The name and timing take the row's width,
+    // and each action keeps a capped height so the row can scroll fully into view.
+    let pad = if compact {
+        t.space.small
+    } else {
+        t.space.medium
+    };
+    let control = if compact {
+        t.layout.compact_control_height
+    } else {
+        t.layout.control_height
+    };
 
-    h_flex()
+    v_flex()
         .id(("schedule-row", idx))
         .test_support()
+        .aria_label(format!("{} · {timing}", item.name))
         .w_full()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .p(t.space.medium)
+        .min_w_0()
+        .gap(t.space.compact)
+        .p(pad)
         .sovra_surface(Surface::Matte, cx)
         .child(
-            v_flex()
-                .flex_1()
+            h_flex()
+                .w_full()
                 .min_w_0()
-                .gap(t.space.compact)
+                .items_center()
+                .gap(t.space.small)
                 .child(
-                    h_flex()
-                        .items_center()
-                        .gap(t.space.small)
-                        .child(
-                            div()
-                                .sovra_text(TextRole::SectionTitle, cx)
-                                .child(item.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .px(t.space.compact)
-                                .py(t.space.hair)
-                                .rounded(t.radius.pill)
-                                .bg(t.subtle)
-                                .sovra_text(TextRole::Caption, cx)
-                                .text_color(status_color)
-                                .child(item.status.label()),
-                        ),
+                    div()
+                        .id(("schedule-name", idx))
+                        .test_support()
+                        .aria_label(item.name.clone())
+                        .min_w_0()
+                        .flex_1()
+                        .sovra_text(TextRole::SectionTitle, cx)
+                        .truncate()
+                        .child(item.name.clone()),
                 )
                 .child(
                     div()
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .px(t.space.compact)
+                        .py(t.space.hair)
+                        .rounded(t.radius.pill)
+                        .bg(t.subtle)
                         .sovra_text(TextRole::Caption, cx)
-                        .text_color(t.text_secondary)
-                        .child(format!("{cadence} · Next: {next} · {last}")),
+                        .text_color(status_color)
+                        .child(item.status.label()),
                 ),
         )
         .child(
+            div()
+                .id(("schedule-when", idx))
+                .test_support()
+                .aria_label(timing.clone())
+                .w_full()
+                .min_w_0()
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(t.text_secondary)
+                .truncate()
+                .child(timing),
+        )
+        .child(
             h_flex()
+                .w_full()
+                .min_w_0()
                 .items_center()
                 .gap(t.space.small)
                 .flex_wrap()
                 .child(
-                    design::button(
-                        ("schedule-toggle", idx),
-                        if is_active { "Pause" } else { "Resume" },
-                        cx,
-                    )
-                    .accessibility_label("Toggle schedule status")
-                    .small()
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.toggle_schedule(&schedule_id_toggle, cx);
-                    })),
+                    design::button(("schedule-toggle", idx), action, cx)
+                        .accessibility_label(action)
+                        .small()
+                        .h(control)
+                        .min_h(control)
+                        .max_h(control)
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            shell.toggle_schedule(&schedule_id_toggle, cx);
+                        })),
                 )
                 .child(
-                    design::button(("schedule-run", idx), "Run in chat", cx)
-                        .accessibility_label("Run schedule now in chat")
+                    design::button(("schedule-run", idx), run_action, cx)
+                        .accessibility_label(run_action)
                         .icon(IconName::Play)
                         .small()
+                        .h(control)
+                        .min_h(control)
+                        .max_h(control)
                         .on_click(cx.listener(move |shell, _, window, cx| {
                             shell.run_schedule_in_chat(&schedule_id_run, window, cx);
                         })),
                 )
-                .children(shared)
+                .children(shared.map(|button| button.h(control).min_h(control).max_h(control)))
                 .child(
                     design::button(("schedule-delete", idx), "Delete", cx)
-                        .accessibility_label("Delete schedule")
+                        .accessibility_label("Delete")
                         .ghost()
                         .small()
                         .px(t.space.small)
+                        .h(control)
+                        .min_h(control)
+                        .max_h(control)
                         .on_click(cx.listener(move |shell, _, _, cx| {
                             shell.delete_schedule(&schedule_id_delete, cx);
                         })),

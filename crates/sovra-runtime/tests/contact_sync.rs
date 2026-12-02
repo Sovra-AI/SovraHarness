@@ -66,6 +66,8 @@ impl MessagingChannel for ScriptedWhatsApp {
             contacts: vec![SyncedContact {
                 name: "Sam Rivera".into(),
                 phone: "+447700900111".into(),
+                lid: None,
+                is_saved: true,
                 removed: false,
             }],
             groups: vec![SyncedGroup {
@@ -353,7 +355,7 @@ async fn synced_contact_can_be_prepared_before_they_write_and_a_stalled_pull_doe
         .send(Command::Connections(ConnectionCommand::PrepareMessage {
             session_id: "desktop".into(),
             channel: sovra_core::connections::ChannelKind::WhatsApp,
-            recipient: "Sam Rivera".into(),
+            recipient: "riv".into(),
             text: NOTE.into(),
         }))
         .expect("prepare");
@@ -400,6 +402,8 @@ async fn synced_contact_can_be_prepared_before_they_write_and_a_stalled_pull_doe
     whatsapp.emit(ChannelEvent::Contacts(vec![SyncedContact {
         name: "Sam Okonkwo".into(),
         phone: "+447700900222".into(),
+        lid: None,
+        is_saved: true,
         removed: false,
     }]));
     wait(&client, &mut seen, |event| {
@@ -520,6 +524,8 @@ fn address_book(count: usize) -> (Vec<SyncedContact>, String) {
                 format!("Person {index}")
             },
             phone: format!("4477{index:09}"),
+            lid: None,
+            is_saved: true,
             removed: false,
         })
         .collect();
@@ -625,9 +631,35 @@ async fn a_large_pull_and_a_later_event_keep_unsaved_chats_when_refresh_is_empty
     .await;
     reach(&whatsapp.finished, 1).await;
 
+    // A real app-state snapshot often arrives as one event per contact. A load
+    // queued after those events must see every row, including updated names.
+    for index in 1..count {
+        whatsapp.emit(ChannelEvent::Contacts(vec![SyncedContact {
+            name: format!("Updated Person {index}"),
+            phone: format!("4477{index:09}"),
+            lid: None,
+            is_saved: true,
+            removed: false,
+        }]));
+    }
+    client
+        .send(Command::Connections(ConnectionCommand::Load))
+        .expect("load after contact events");
+    let loaded = wait(&client, &mut seen, |event| {
+        matches!(event, Event::Connections(ConnectionEvent::Loaded(_)))
+    })
+    .await;
+    let Event::Connections(ConnectionEvent::Loaded(state)) = loaded else {
+        unreachable!()
+    };
+    assert_eq!(state.people.people.len(), count);
+    assert_eq!(state.people.search("Updated").len(), count - 1);
+
     whatsapp.emit(ChannelEvent::Contacts(vec![SyncedContact {
         name: "Ada Lovelace".into(),
-        phone: "447700900222".into(),
+        phone: String::new(),
+        lid: Some("123456789012345@lid".into()),
+        is_saved: true,
         removed: false,
     }]));
     wait(&client, &mut seen, |event| {
@@ -653,14 +685,7 @@ async fn a_large_pull_and_a_later_event_keep_unsaved_chats_when_refresh_is_empty
     })
     .await;
 
-    whatsapp.emit(ChannelEvent::Connected {
-        device: LinkedDevice {
-            phone_display: "+447700900123".into(),
-            device_jid: OWN_CHAT.into(),
-            companion_name: "fixture".into(),
-            linked_at: Timestamp(0),
-        },
-    });
+    // No reconnect or People-page visit: the background worker refreshes itself.
     reach(&whatsapp.started, 2).await;
     results_tx
         .send(Ok(AddressBookSnapshot::default()))

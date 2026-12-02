@@ -147,7 +147,7 @@ impl Skill {
                 "/knowledge ".to_owned(),
             ),
             "schedules" => (
-                "Opens Schedules so you can set a one-time or repeating task in plain words (in 1 minute, just once, or every morning at 6:15), including a WhatsApp or Telegram text that goes out at that time, or a web search whose short note goes to one WhatsApp group.".to_owned(),
+                "Opens Schedules so you can set a one-time or repeating task in plain words (in 1 minute, just once, or every morning at 6:15), including a WhatsApp or Telegram text that goes out at that time, different messages that take turns each run, a set number of messages spaced apart (ten notes, one every 10 minutes), or a web search whose short note goes to one WhatsApp group.".to_owned(),
                 "/schedules ".to_owned(),
             ),
             "agents" => (

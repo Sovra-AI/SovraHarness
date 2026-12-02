@@ -547,6 +547,9 @@ pub enum ConnectionCommand {
         channel: ChannelKind,
         recipient: String,
         text: String,
+        /// The id an unconfirmed earlier attempt went out under. The repeat
+        /// reuses it so the message cannot arrive twice.
+        wire_id: Option<String>,
     },
     /// Add a phone, email, `WhatsApp` number, or known Telegram chat to one person.
     AttachHandle {
@@ -723,10 +726,7 @@ impl ConnectionsState {
         let Some(sent) = self.outbound_messages.iter().rev().find(|message| {
             message.channel == channel
                 && message.recipient == recipient
-                && matches!(
-                    message.delivery,
-                    crate::communications::MessageDelivery::Accepted { .. }
-                )
+                && message.delivery.was_sent()
         }) else {
             return false;
         };
@@ -892,6 +892,19 @@ pub enum ChannelEvent {
     Contacts(Vec<crate::people::SyncedContact>),
     /// Groups the linked account participates in. An empty list is not a wipe.
     Groups(Vec<SyncedGroup>),
+    /// The service confirmed it took the message sent under this id.
+    SendConfirmed {
+        message_id: String,
+    },
+    /// The service refused the message sent under this id. Nothing was sent.
+    SendRejected {
+        message_id: String,
+        code: String,
+    },
+    /// The recipient's own device received these messages.
+    Delivered {
+        message_ids: Vec<String>,
+    },
 }
 
 /// Receives [`ChannelEvent`]s; adapters call it from their own tasks.
@@ -949,6 +962,25 @@ pub trait MessagingChannel: Send + Sync {
 pub trait ChannelSession: Send + Sync {
     /// Sends plain text and returns the message id `WhatsApp` assigned.
     async fn send_text(&self, chat_jid: &str, text: &str) -> Result<String, ChannelError>;
+
+    /// A fresh id for one outgoing message, on services that let the sender
+    /// choose it. A repeat under the same id cannot arrive twice, and the session
+    /// reports [`ChannelEvent::SendConfirmed`] or [`ChannelEvent::SendRejected`]
+    /// for it. `None` means `send_text` returning is all the confirmation there is.
+    fn new_message_id(&self) -> Option<String> {
+        None
+    }
+
+    /// Sends under an id from [`Self::new_message_id`].
+    async fn send_text_as(
+        &self,
+        chat_jid: &str,
+        text: &str,
+        message_id: &str,
+    ) -> Result<String, ChannelError> {
+        let _ = message_id;
+        self.send_text(chat_jid, text).await
+    }
 
     /// Removes this link from the phone and closes the connection.
     async fn logout(&self);

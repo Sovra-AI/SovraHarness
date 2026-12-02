@@ -68,6 +68,10 @@ pub enum MessageDelivery {
     Accepted {
         message_id: String,
     },
+    /// The other person's device reported that it has the message.
+    Delivered {
+        message_id: String,
+    },
     Cancelled,
     Expired,
     NotSent,
@@ -76,6 +80,11 @@ pub enum MessageDelivery {
 }
 
 impl MessageDelivery {
+    /// The messaging service took the message, whether or not it has arrived yet.
+    pub fn was_sent(&self) -> bool {
+        matches!(self, Self::Accepted { .. } | Self::Delivered { .. })
+    }
+
     pub fn label(&self) -> &'static str {
         match self {
             Self::Review => "Review before sending",
@@ -83,6 +92,7 @@ impl MessageDelivery {
             Self::Accepted { .. } => {
                 "Accepted by the messaging service. Delivery and reading are not confirmed."
             }
+            Self::Delivered { .. } => "Delivered to their device.",
             Self::Cancelled => "Cancelled — not sent",
             Self::Expired => "Review expired — ask for a new message",
             Self::NotSent => {
@@ -116,6 +126,9 @@ impl OutboundMessage {
         match self.channel {
             ChannelKind::WhatsApp if crate::connections::is_whatsapp_group_id(&self.recipient) => {
                 "WhatsApp group".into()
+            }
+            ChannelKind::WhatsApp if crate::people::whatsapp_lid(&self.recipient).is_some() => {
+                "WhatsApp contact".into()
             }
             ChannelKind::WhatsApp => self
                 .recipient
@@ -175,6 +188,10 @@ pub fn resolve_recipient(
         return state.people.messaging_address(person_id, channel);
     }
     match state.people.resolve_name(input) {
+        NameMatch::One(_) if channel == ChannelKind::WhatsApp
+            && !state.find_groups(input).is_empty() => Err(ChannelError::Failed(
+                "Both a saved person and a WhatsApp group match. Choose the person or group before preparing a message.".into(),
+            )),
         NameMatch::One(person_id) => state.people.messaging_address(&person_id, channel),
         NameMatch::Many => Err(ChannelError::Failed(
             "More than one saved person matches that name. Say the full name instead of guessing."
@@ -460,12 +477,38 @@ mod tests {
     #[test]
     fn a_group_receipt_shows_a_plain_name_not_a_raw_id() {
         assert_eq!(
+            sent("123456789012345@lid", MessageDelivery::Review).recipient_display(),
+            "WhatsApp contact"
+        );
+        assert_eq!(
             sent("120363111@g.us", MessageDelivery::Review).recipient_display(),
             "WhatsApp group"
         );
         assert_eq!(
             sent("447700900123@s.whatsapp.net", MessageDelivery::Review).recipient_display(),
             "+447700900123"
+        );
+    }
+
+    #[test]
+    fn a_partial_name_matching_a_person_and_group_needs_an_explicit_choice() {
+        let mut state = ConnectionsState::default();
+        state.people.observe_handle(
+            crate::people::Reach::WhatsApp,
+            "+447700900111",
+            "Sam Rivera",
+        );
+        state.upsert_groups(&[SyncedGroup {
+            id: "120363111@g.us".into(),
+            subject: "Rivera Family".into(),
+        }]);
+        assert!(resolve_recipient(&state, ChannelKind::WhatsApp, "Rivera", "me").is_err());
+        let id = format!("person:{}", state.people.people[0].id);
+        assert_eq!(
+            resolve_recipient(&state, ChannelKind::WhatsApp, &id, "me")
+                .unwrap()
+                .0,
+            "447700900111@s.whatsapp.net"
         );
     }
 

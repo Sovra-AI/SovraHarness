@@ -14,6 +14,51 @@ package version.
 
 ## [Unreleased]
 
+- **Timed messages are tried again instead of being dropped.** A WhatsApp or
+  Telegram text that came due while the link was down, including the first
+  seconds after the app starts, was marked failed and never sent. It now waits
+  and goes out with the same words when the link is back: waits grow from 5
+  seconds to 5 minutes for up to 2 hours, survive closing the app, and stop when
+  the task is paused or deleted. A message caught mid-send by a restart is not
+  sent twice.
+
+- **"Succeeded" means WhatsApp took the message.** A run used to succeed once the
+  words were written to the connection, which a dead connection accepts and
+  loses. Sovra now waits for WhatsApp's own answer for that message, fails the run
+  with the code when WhatsApp refuses it, and repeats an unanswered message under
+  the same id so it cannot arrive twice. The message card shows **Delivered to
+  their device** when the other person's phone reports it.
+
+- **A set number of messages is one task.** "Send Dad these 10 messages, one every
+  10 minutes" saves one task holding all ten. Each goes out once, in order, then
+  the task stops; a late message keeps its place. `every 10 minutes`, `every
+  minute` and `every half hour` are now real repeats. They used to be read as a
+  daily clock time.
+
+- **Schedules cannot run twice or be overwritten.** Only one running copy of Sovra
+  runs the schedules; a second window shows them and changes nothing. Saves are
+  flushed to disk, the previous save is kept as a backup, and an unreadable file
+  is set aside and never overwritten. Each fire, retry, confirmation and refusal
+  is written to the log.
+
+- **Contacts are found the way you say them.** A contact saved as exactly the
+  name you ask for wins over longer names, so "Dad" no longer stalls beside "Dad
+  Barney New 2025". "My dad", "father" or "mum" find a card saved under the family
+  word, emoji and punctuation in names are ignored, and two cards with the very
+  same name still ask which. Every match now carries its phone numbers, email
+  addresses and a recipient the helper can use straight away. When a name is
+  ambiguous, each candidate is listed with its number so your choice can be acted
+  on. The scheduling and Google email helpers can look people up themselves,
+  instead of asking you for a number Sovra already has.
+
+- **Hourly messages with varied wording.** The schedule helper can save a set of
+  messages that take turns, one per run, keeping the next text across restarts.
+  Each text is validated before saving; skipped overlaps and failed saves keep
+  the next text unchanged. “Hourly” and “every one hour” now mean every 60 minutes
+  instead of silently becoming daily tasks.
+  Timed messages now offer **Send now**, which dispatches the saved message through
+  the scheduler instead of asking a chat model to draft it again.
+
 - **The guided tour steps aside once taken.** After someone finishes or skips the
   tour, the sidebar's **Take a guided tour** button, the setup bar's **Quick tour**
   button and the Models page's **Take a tour** button disappear.

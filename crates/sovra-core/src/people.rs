@@ -82,6 +82,10 @@ impl Person {
     /// saved number or address, or an app name. Digits match a number however it
     /// was written, so "07398 923" and "+44 7398923" both find +447398923102.
     pub fn matches(&self, query: &str) -> bool {
+        self.matches_query(query, true)
+    }
+
+    fn matches_query(&self, query: &str, include_channel_labels: bool) -> bool {
         let words: Vec<_> = query
             .split_whitespace()
             .map(crate::text_search::Needle::new)
@@ -89,7 +93,7 @@ impl Person {
         if words.is_empty() {
             return true;
         }
-        let name = self.title();
+        let name = self.name.as_str();
         let numbers: Vec<String> = self
             .handles
             .iter()
@@ -106,15 +110,57 @@ impl Person {
         }
         let words_typed = query.split_whitespace();
         words.iter().zip(words_typed).all(|(word, typed)| {
-            word.found_in(&name)
+            word.found_in(name)
                 || self.handles.iter().any(|handle| {
-                    word.found_in(&handle.label) || word.found_in(handle.reach.label())
+                    // A hidden WhatsApp id is not something a person types or says.
+                    let address = include_channel_labels || whatsapp_lid(&handle.key).is_none();
+                    (address && word.found_in(&handle.label))
+                        || (include_channel_labels && word.found_in(handle.reach.label()))
                 })
                 || {
                     let digits = digits_only(typed);
                     digits.len() >= 3 && numbers.iter().any(|number| number.contains(&digits))
                 }
         })
+    }
+
+    /// A real phone number, not a hidden `WhatsApp` id.
+    pub fn has_phone_number(&self) -> bool {
+        self.handles.iter().any(|handle| {
+            matches!(handle.reach, Reach::Phone | Reach::WhatsApp)
+                && phone_digits(&handle.key).is_some()
+        })
+    }
+
+    /// What a lookup may tell the helper about this person.
+    pub fn found(&self) -> Found {
+        let mut phones: Vec<String> = Vec::new();
+        let mut emails: Vec<String> = Vec::new();
+        for handle in &self.handles {
+            match handle.reach {
+                Reach::Phone | Reach::WhatsApp => {
+                    if let Some(digits) = phone_digits(&handle.key) {
+                        let phone = format!("+{digits}");
+                        if !phones.contains(&phone) {
+                            phones.push(phone);
+                        }
+                    }
+                }
+                Reach::Email => {
+                    if !emails.contains(&handle.label) {
+                        emails.push(handle.label.clone());
+                    }
+                }
+                Reach::Telegram => {}
+            }
+        }
+        Found {
+            id: self.id.clone(),
+            name: self.title(),
+            channels: self.channel_labels(),
+            phones,
+            emails,
+        }
     }
 
     /// Channel words in a stable order, with no duplicates.
@@ -136,13 +182,22 @@ pub struct PeopleBook {
     pub next_id: u64,
     #[serde(default)]
     pub note: Option<String>,
+    /// Only pairs actually supplied by `WhatsApp` join hidden ids to phone numbers.
+    #[serde(default)]
+    whatsapp_phones: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    whatsapp_saved_names: std::collections::BTreeSet<String>,
 }
 
-/// A contact the linked `WhatsApp` account synced. Groups and hidden ids never appear here.
+/// A contact the linked `WhatsApp` account synced. A hidden id is addressable even
+/// when `WhatsApp` has not shared its phone number; it must never become a phone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncedContact {
     pub name: String,
     pub phone: String,
+    pub lid: Option<String>,
+    /// Address-book names take precedence over names from profile/history metadata.
+    pub is_saved: bool,
     pub removed: bool,
 }
 
@@ -154,21 +209,50 @@ pub enum NameMatch {
     Many,
 }
 
+/// One person a lookup found, with every way to reach them the helper may use.
+/// Each candidate carries its id so a choice the user makes can be acted on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub id: String,
+    pub name: String,
+    pub channels: Vec<&'static str>,
+    /// Real numbers as `+digits`. A hidden `WhatsApp` id is never shown as one.
+    pub phones: Vec<String>,
+    pub emails: Vec<String>,
+}
+
 /// What the helper may see. The full list is never returned for an empty question.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lookup {
-    Ask {
-        count: usize,
-    },
+    Ask { count: usize },
     None,
-    One {
-        name: String,
-        channels: Vec<&'static str>,
-    },
-    Many {
-        names: Vec<String>,
-    },
+    One(Found),
+    Many(Vec<Found>),
 }
+
+/// Everyday family words people save contacts under. A word only stands in for
+/// its relatives when the word itself finds nobody.
+const RELATIVES: [&[&str]; 8] = [
+    &["dad", "father", "papa", "daddy", "pops", "pa"],
+    &["mum", "mom", "mother", "mummy", "mommy", "mama", "ma"],
+    &["brother", "bro"],
+    &["sister", "sis"],
+    &[
+        "grandma",
+        "nan",
+        "nana",
+        "nanna",
+        "granny",
+        "gran",
+        "grandmother",
+    ],
+    &["grandad", "granddad", "grandpa", "grandfather", "gramps"],
+    &["wife", "wifey"],
+    &["husband", "hubby"],
+];
+
+/// Words in a request that are not part of anyone's name ("my dad" → "dad").
+const FILLER: [&str; 4] = ["my", "our", "the", "to"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum JoinClass {
@@ -177,8 +261,9 @@ enum JoinClass {
     Telegram,
 }
 
-/// People listed at once on the People page; "Show more" adds another page,
-/// so a phone book of hundreds stays quick to scroll and to read.
+/// How many rows the People page used to draw before "Show more".
+/// The list now scrolls every match. A book larger than this is the case a
+/// paged list would have hidden.
 pub const PEOPLE_PAGE: usize = 40;
 
 /// A name word on more cards than this is too common to suggest a duplicate.
@@ -202,6 +287,16 @@ impl PeopleBook {
         self.people
             .iter()
             .filter(|person| person.matches(query))
+            .collect()
+    }
+
+    /// Saved people who have a phone number and whom `query` finds, in list order.
+    /// An empty query returns every numbered person. There is no page cap.
+    /// A hidden `WhatsApp` id is not a phone number, so it is left out of this list.
+    pub fn contacts(&self, query: &str) -> Vec<&Person> {
+        self.search(query)
+            .into_iter()
+            .filter(|person| person.has_phone_number())
             .collect()
     }
 
@@ -269,20 +364,77 @@ impl PeopleBook {
 
     /// Record one synced `WhatsApp` contact. A removal drops only that `WhatsApp` number.
     pub fn apply_synced(&mut self, contact: &SyncedContact) {
+        let phone = phone_digits(&contact.phone);
+        let lid = contact.lid.as_deref().and_then(whatsapp_lid);
+        if let (Some(phone), Some(lid)) = (&phone, &lid) {
+            self.whatsapp_phones.insert(lid.clone(), phone.clone());
+            let saved_lid_name = if self.whatsapp_saved_names.contains(lid)
+                && !self.whatsapp_saved_names.contains(phone)
+            {
+                self.people
+                    .iter()
+                    .find(|person| {
+                        person
+                            .handles
+                            .iter()
+                            .any(|handle| handle.reach == Reach::WhatsApp && handle.key == *lid)
+                    })
+                    .map(|person| person.name.clone())
+            } else {
+                None
+            };
+            if self.whatsapp_saved_names.remove(lid) {
+                self.whatsapp_saved_names.insert(phone.clone());
+            }
+            // The pair is evidence, unlike a shared name. Keep the earlier card's id.
+            let owners = self.owner_ids(Reach::WhatsApp, lid);
+            for owner in owners {
+                let kept = self.insert(Reach::WhatsApp, phone.clone(), "", Some(&owner));
+                if let Some(person) = self.people.iter_mut().find(|person| person.id == kept) {
+                    person
+                        .handles
+                        .retain(|handle| !(handle.reach == Reach::WhatsApp && handle.key == *lid));
+                    if let Some(name) = &saved_lid_name {
+                        person.name.clone_from(name);
+                    }
+                }
+            }
+        }
+        let key =
+            phone.or_else(|| lid.map(|lid| self.whatsapp_phones.get(&lid).cloned().unwrap_or(lid)));
+        let Some(key) = key else {
+            return;
+        };
         if contact.removed {
-            let _ = self.forget_whatsapp_number(&contact.phone);
+            let _ = self.forget_whatsapp_number(&key);
+            self.whatsapp_saved_names.remove(&key);
             return;
         }
-        let _ = self.observe_handle(Reach::WhatsApp, &contact.phone, &contact.name);
+        let replace_name = contact.is_saved || !self.whatsapp_saved_names.contains(&key);
+        if contact.is_saved && !contact.name.trim().is_empty() {
+            self.whatsapp_saved_names.insert(key.clone());
+        }
+        let id = self.insert(Reach::WhatsApp, key, &contact.name, None);
+        if !contact.name.trim().is_empty()
+            && replace_name
+            && let Some(person) = self.people.iter_mut().find(|person| person.id == id)
+        {
+            person.name = clean_name(&contact.name);
+        }
     }
 
     /// Add a handle from something the person typed or a channel already reported.
     ///
     /// The same phone or email joins onto the person who already has it.
     pub fn observe_handle(&mut self, reach: Reach, value: &str, name: &str) -> bool {
-        let Some(key) = normalize(reach, value) else {
+        let Some(mut key) = normalize(reach, value) else {
             return false;
         };
+        if reach == Reach::WhatsApp
+            && let Some(phone) = self.whatsapp_phones.get(&key)
+        {
+            key.clone_from(phone);
+        }
         let _ = self.insert(reach, key, name, None);
         true
     }
@@ -341,20 +493,12 @@ impl PeopleBook {
         let indexes = self.matching(query);
         match indexes.as_slice() {
             [] => Lookup::None,
-            [index] => {
-                let person = &self.people[*index];
-                Lookup::One {
-                    name: person.title(),
-                    channels: person.channel_labels(),
-                }
-            }
-            many => Lookup::Many {
-                names: many
-                    .iter()
-                    .take(8)
-                    .map(|index| self.people[*index].title())
+            [index] => Lookup::One(self.people[*index].found()),
+            many => Lookup::Many(
+                many.iter()
+                    .map(|index| self.people[*index].found())
                     .collect(),
-            },
+            ),
         }
     }
 
@@ -381,7 +525,9 @@ impl PeopleBook {
             .collect();
         match (channel, handles.as_slice()) {
             (ChannelKind::WhatsApp, [handle]) => {
-                Ok((format!("{}@s.whatsapp.net", handle.key), label))
+                let address = whatsapp_lid(&handle.key)
+                    .unwrap_or_else(|| format!("{}@s.whatsapp.net", handle.key));
+                Ok((address, label))
             }
             (ChannelKind::WhatsApp, []) => Err(ChannelError::Failed(format!(
                 "{label} is saved, but not on WhatsApp yet. Add a WhatsApp number, or use a phone number starting with +."
@@ -478,7 +624,7 @@ impl PeopleBook {
     }
 
     fn forget_whatsapp_number(&mut self, phone: &str) -> bool {
-        let Some(key) = phone_digits(phone) else {
+        let Some(key) = normalize(Reach::WhatsApp, phone) else {
             return false;
         };
         let mut changed = false;
@@ -506,26 +652,90 @@ impl PeopleBook {
             .collect()
     }
 
+    /// A card saved under exactly the asked name wins over cards that merely
+    /// contain it, so "Dad" is not ambiguous beside "Dad Barney New 2025".
+    /// Two cards with the same exact name still stay ambiguous.
     fn matching(&self, query: &str) -> Vec<usize> {
         let query = normalized(query);
         if query.is_empty() {
             return Vec::new();
         }
-        let single = !query.contains(' ');
+        let found = self.matching_words(&query);
+        if !found.is_empty() {
+            return found;
+        }
+        let words: Vec<&str> = query
+            .split_whitespace()
+            .filter(|word| !FILLER.contains(word))
+            .collect();
+        let trimmed = words.join(" ");
+        if !trimmed.is_empty() && trimmed != query {
+            let found = self.matching_words(&trimmed);
+            if !found.is_empty() {
+                return found;
+            }
+        }
+        let [word] = words.as_slice() else {
+            return Vec::new();
+        };
+        let Some(family) = RELATIVES.iter().find(|family| family.contains(word)) else {
+            return Vec::new();
+        };
+        // Whole words only: "pa" must not find "Pablo". An exact card still wins.
+        let relatives: Vec<&str> = family
+            .iter()
+            .copied()
+            .filter(|relative| relative != word)
+            .collect();
+        let keys: Vec<String> = self
+            .people
+            .iter()
+            .map(|person| name_key(&person.name))
+            .collect();
+        let exact: Vec<usize> = (0..keys.len())
+            .filter(|index| relatives.contains(&keys[*index].as_str()))
+            .collect();
+        if !exact.is_empty() {
+            return exact;
+        }
+        (0..keys.len())
+            .filter(|index| {
+                keys[*index]
+                    .split(' ')
+                    .any(|part| relatives.contains(&part))
+            })
+            .collect()
+    }
+
+    fn matching_words(&self, query: &str) -> Vec<usize> {
+        let key = name_key(query);
+        let exact: Vec<usize> = self
+            .people
+            .iter()
+            .enumerate()
+            .filter(|(_, person)| !key.is_empty() && name_key(&person.name) == key)
+            .map(|(index, _)| index)
+            .collect();
+        if !exact.is_empty() {
+            return exact;
+        }
         self.people
             .iter()
             .enumerate()
-            .filter(|(_, person)| {
-                let title = normalized(&person.title());
-                title == query
-                    || (single
-                        && title
-                            .split_once(' ')
-                            .is_some_and(|(first, _)| first == query))
-            })
+            .filter(|(_, person)| person.matches_query(query, false))
             .map(|(index, _)| index)
             .collect()
     }
+}
+
+/// A name compared by its words alone: case, spacing, punctuation and emoji
+/// do not matter ("Dad ❤️" is "dad").
+fn name_key(name: &str) -> String {
+    name.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 /// Digits with a country code, 7–15 long, no leading zero.
@@ -557,10 +767,30 @@ pub fn phone_digits(input: &str) -> Option<String> {
 
 fn normalize(reach: Reach, value: &str) -> Option<String> {
     match reach {
-        Reach::Phone | Reach::WhatsApp => phone_digits(value),
+        Reach::Phone => phone_digits(value),
+        Reach::WhatsApp => phone_digits(value).or_else(|| whatsapp_lid(value)),
         Reach::Email => email_key(value),
         Reach::Telegram => telegram_key(value),
     }
+}
+
+/// Canonical hidden `WhatsApp` user id, never a phone number or a group.
+pub fn whatsapp_lid(input: &str) -> Option<String> {
+    let user = input.trim().strip_suffix("@lid")?;
+    let user = match user.split_once(':') {
+        Some((user, device))
+            if !device.is_empty() && device.chars().all(|c| c.is_ascii_digit()) =>
+        {
+            user
+        }
+        Some(_) => return None,
+        None => user,
+    };
+    (!user.is_empty()
+        && user.len() <= 20
+        && user.chars().all(|c| c.is_ascii_digit())
+        && user != "0")
+        .then(|| format!("{user}@lid"))
 }
 
 fn email_key(input: &str) -> Option<String> {
@@ -596,6 +826,7 @@ fn telegram_key(input: &str) -> Option<String> {
 
 fn handle(reach: Reach, key: String) -> Handle {
     let label = match reach {
+        Reach::WhatsApp if whatsapp_lid(&key).is_some() => "WhatsApp contact".into(),
         Reach::Phone | Reach::WhatsApp => format!("+{key}"),
         Reach::Email => key.clone(),
         Reach::Telegram => format!("Chat {key}"),
@@ -637,6 +868,116 @@ fn hint(reach: Reach) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_late_phone_pair_keeps_the_saved_name_when_the_phone_card_is_older() {
+        let mut book = PeopleBook::default();
+        book.observe_handle(Reach::WhatsApp, "+447700900111", "Sammy");
+        let mut contact = SyncedContact {
+            name: "Sam Rivera".into(),
+            phone: String::new(),
+            lid: Some("123456789012345@lid".into()),
+            is_saved: true,
+            removed: false,
+        };
+        book.apply_synced(&contact);
+        contact.phone = "447700900111".into();
+        contact.name = "Sammy".into();
+        contact.is_saved = false;
+        book.apply_synced(&contact);
+        assert_eq!(book.people.len(), 1);
+        assert_eq!(book.people[0].id, "person-1");
+        assert_eq!(book.people[0].name, "Sam Rivera");
+    }
+
+    #[test]
+    fn hidden_contact_is_searchable_and_later_phone_pair_joins_cards_after_restart() {
+        let mut book = PeopleBook::default();
+        let mut contact = SyncedContact {
+            name: "Sam Rivera".into(),
+            phone: String::new(),
+            lid: Some("123456789012345@lid".into()),
+            is_saved: true,
+            removed: false,
+        };
+        book.apply_synced(&contact);
+        let id = book.people[0].id.clone();
+        assert_eq!(
+            book.messaging_address(&id, ChannelKind::WhatsApp)
+                .unwrap()
+                .0,
+            "123456789012345@lid"
+        );
+        assert_eq!(book.people[0].handles[0].label, "WhatsApp contact");
+        book.observe_handle(Reach::Phone, "+447700900111", "Sam");
+        book = serde_json::from_str(&serde_json::to_string(&book).unwrap()).unwrap();
+        contact.phone = "447700900111".into();
+        book.apply_synced(&contact);
+        assert_eq!(book.people.len(), 1);
+        assert_eq!(book.people[0].id, id);
+        assert_eq!(
+            book.messaging_address(&id, ChannelKind::WhatsApp)
+                .unwrap()
+                .0,
+            "447700900111@s.whatsapp.net"
+        );
+        // An old history chunk must not resurrect another card or replace the saved name.
+        book = serde_json::from_str(&serde_json::to_string(&book).unwrap()).unwrap();
+        contact.phone.clear();
+        contact.name = "Sammy".into();
+        contact.is_saved = false;
+        book.apply_synced(&contact);
+        assert_eq!(book.people.len(), 1);
+        assert_eq!(book.people[0].name, "Sam Rivera");
+    }
+
+    #[test]
+    fn hidden_ids_are_normalized_without_becoming_phone_numbers() {
+        assert_eq!(whatsapp_lid("12345:7@lid").as_deref(), Some("12345@lid"));
+        for invalid in [
+            "12345@g.us",
+            "12345@s.whatsapp.net",
+            "12345",
+            "@lid",
+            "abc@lid",
+            "0@lid",
+            "12:x@lid",
+        ] {
+            assert!(whatsapp_lid(invalid).is_none(), "{invalid}");
+        }
+        assert!(phone_digits("123456789012345@lid").is_none());
+    }
+
+    #[test]
+    fn chat_lookup_finds_last_names_partial_names_and_reordered_words() {
+        let mut book = PeopleBook::default();
+        book.observe_handle(Reach::WhatsApp, "+447700900111", "Sam Rivera");
+        assert_eq!(
+            book.lookup("WhatsApp"),
+            Lookup::None,
+            "an app name is not a recipient"
+        );
+        for query in ["Rivera", "riv", "rivera sam", "+44 7700 900111"] {
+            assert!(matches!(book.lookup(query), Lookup::One { .. }), "{query}");
+        }
+        book.observe_handle(Reach::WhatsApp, "+447700900222", "Alex Rivera");
+        assert!(matches!(book.lookup("Rivera"), Lookup::Many { .. }));
+        assert_eq!(book.resolve_name("Rivera"), NameMatch::Many);
+    }
+
+    #[test]
+    fn a_synced_name_replaces_an_earlier_profile_name() {
+        let mut book = PeopleBook::default();
+        book.observe_handle(Reach::WhatsApp, "+447700900111", "Sammy");
+        book.apply_synced(&SyncedContact {
+            name: "Sam Rivera".into(),
+            phone: "+447700900111".into(),
+            lid: None,
+            is_saved: true,
+            removed: false,
+        });
+        assert!(matches!(book.lookup("Sam Rivera"), Lookup::One { .. }));
+    }
+
     #[test]
     fn search_finds_people_by_any_part_of_a_name_number_or_app() {
         let mut book = PeopleBook::default();
@@ -789,7 +1130,7 @@ mod tests {
             book.resolve_name("Sam Okonkwo"),
             NameMatch::One(_)
         ));
-        assert!(matches!(book.resolve_name("Rivera"), NameMatch::None));
+        assert!(matches!(book.resolve_name("Rivera"), NameMatch::One(_)));
     }
 
     #[test]
@@ -876,6 +1217,97 @@ mod tests {
     }
 
     #[test]
+    fn contact_search_returns_every_numbered_person_past_the_page_cap() {
+        let mut book = PeopleBook::default();
+        for index in 0..45 {
+            assert!(book.observe_handle(
+                Reach::WhatsApp,
+                &format!("+447700900{index:03}"),
+                &format!("North {index}"),
+            ));
+        }
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900111", "Dad Barney"));
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900222", "Dad Smith"));
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900333", "Quiet River"));
+        assert!(book.observe_handle(Reach::Phone, "+447700900444", "Pat Digits"));
+        assert!(book.observe_handle(Reach::Email, "nora@example.com", "Nora Ness"));
+        assert!(book.observe_handle(Reach::WhatsApp, "15550000001@lid", "Hidden Pat"));
+
+        let numbered = book.contacts("");
+        let everyone = book.search("");
+        assert!(numbered.len() > PEOPLE_PAGE);
+        assert_eq!(numbered.len(), everyone.len() - 2);
+        assert_eq!(everyone.len(), book.people.len());
+        assert!(numbered.iter().all(|person| person.has_phone_number()));
+        assert!(!numbered.iter().any(|person| person.title() == "Nora Ness"));
+        assert!(!numbered.iter().any(|person| person.title() == "Hidden Pat"));
+        for person in &numbered {
+            assert!(everyone.iter().any(|found| found.id == person.id));
+        }
+        let quiet = numbered
+            .iter()
+            .position(|person| person.title() == "Quiet River")
+            .expect("digits-only person");
+        assert!(quiet >= PEOPLE_PAGE);
+
+        let by_digits = book.contacts("900333");
+        assert_eq!(by_digits.len(), 1);
+        assert_eq!(by_digits[0].title(), "Quiet River");
+        let by_name = book.contacts("Quiet");
+        assert_eq!(by_name.len(), 1);
+        assert_eq!(by_name[0].id, by_digits[0].id);
+
+        let dads = book.contacts("dad");
+        assert_eq!(dads.len(), 2);
+        assert_eq!(book.resolve_name("dad"), NameMatch::Many);
+        let dad = book.contacts("Dad Barney");
+        assert_eq!(dad.len(), 1);
+        let (jid, label) = book
+            .messaging_address(&dad[0].id, ChannelKind::WhatsApp)
+            .expect("one WhatsApp number");
+        assert_eq!(jid, "447700900111@s.whatsapp.net");
+        assert_eq!(label, "Dad Barney");
+
+        let nora = book.search("Nora Ness");
+        assert_eq!(nora.len(), 1);
+        assert!(!nora[0].has_phone_number());
+        let missing = book
+            .messaging_address(&nora[0].id, ChannelKind::WhatsApp)
+            .expect_err("no WhatsApp number");
+        assert!(missing.to_string().contains("not on WhatsApp"), "{missing}");
+        let pat = book.contacts("Pat Digits");
+        assert_eq!(pat.len(), 1);
+        assert!(pat[0].has_phone_number());
+        assert!(
+            book.messaging_address(&pat[0].id, ChannelKind::WhatsApp)
+                .is_err()
+        );
+
+        let hidden = book.search("Hidden Pat");
+        assert_eq!(hidden.len(), 1);
+        assert!(!hidden[0].has_phone_number());
+        let (hidden_address, hidden_label) = book
+            .messaging_address(&hidden[0].id, ChannelKind::WhatsApp)
+            .expect("a hidden id stays addressable");
+        assert_eq!(hidden_address, "15550000001@lid");
+        assert_eq!(hidden_label, "Hidden Pat");
+
+        match book.lookup("North") {
+            Lookup::Many(names) => {
+                assert_eq!(names.len(), 45);
+                assert!(names.len() > PEOPLE_PAGE);
+                assert!(names.len() > 8);
+            }
+            other => panic!("every North match must be returned, got {other:?}"),
+        }
+        match book.lookup("dad") {
+            Lookup::Many(names) => assert_eq!(names.len(), 2),
+            other => panic!("both Dads must be named, got {other:?}"),
+        }
+        assert!(matches!(book.lookup(""), Lookup::Ask { .. }));
+    }
+
+    #[test]
     fn a_removed_whatsapp_number_leaves_the_other_channels() {
         let mut book = book_with_sam();
         book.attach("person-1", Reach::Email, "sam@example.com")
@@ -883,6 +1315,8 @@ mod tests {
         book.apply_synced(&SyncedContact {
             name: String::new(),
             phone: "+447700900111".into(),
+            lid: None,
+            is_saved: true,
             removed: true,
         });
         assert_eq!(book.people[0].channel_labels(), ["Email"]);
@@ -923,6 +1357,8 @@ mod tests {
         state.people.apply_synced(&SyncedContact {
             name: "Sam Rivera".into(),
             phone: "+447700900111".into(),
+            lid: None,
+            is_saved: true,
             removed: false,
         });
         assert!(state.upsert_groups(&[SyncedGroup {
@@ -980,5 +1416,94 @@ mod tests {
             )
             .is_ok()
         );
+    }
+}
+
+#[cfg(test)]
+mod lookup_tests {
+    use super::*;
+    use crate::communications::resolve_recipient;
+    use crate::connections::ConnectionsState;
+
+    fn only(lookup: Lookup) -> Found {
+        match lookup {
+            Lookup::One(found) => found,
+            other => panic!("expected one person, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_card_saved_as_exactly_dad_wins_over_cards_that_contain_dad() {
+        let mut book = PeopleBook::default();
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900111", "Dad Barney New 2025"));
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900222", "Dad"));
+
+        let dad = only(book.lookup("Dad"));
+        assert_eq!(dad.name, "Dad");
+        assert_eq!(dad.phones, ["+447700900222"]);
+        assert_eq!(dad.emails, [] as [String; 0]);
+        assert_eq!(book.resolve_name("dad"), NameMatch::One(dad.id.clone()));
+        for asked in ["my dad", "  DAD ", "father", "Papa", "my father"] {
+            assert_eq!(only(book.lookup(asked)).id, dad.id, "{asked}");
+        }
+        assert_eq!(
+            only(book.lookup("Dad Barney New 2025")).phones,
+            ["+447700900111"]
+        );
+
+        let state = ConnectionsState {
+            people: book,
+            ..ConnectionsState::default()
+        };
+        let (jid, label) =
+            resolve_recipient(&state, ChannelKind::WhatsApp, "Dad", "me@s.whatsapp.net")
+                .expect("an exact name is one person");
+        assert_eq!(jid, "447700900222@s.whatsapp.net");
+        assert_eq!(label, "Dad");
+    }
+
+    #[test]
+    fn emoji_and_punctuation_do_not_stop_an_exact_name() {
+        let mut book = PeopleBook::default();
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900333", "Mum ❤️"));
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900444", "Mum's friend Jo"));
+        assert_eq!(only(book.lookup("mum")).phones, ["+447700900333"]);
+        assert_eq!(only(book.lookup("my mom")).phones, ["+447700900333"]);
+        assert!(book.observe_handle(Reach::Email, "Jo@Example.com", "Jo Bloggs"));
+        let jo = only(book.lookup("jo bloggs"));
+        assert_eq!(jo.emails, ["jo@example.com"]);
+        assert_eq!(jo.phones, [] as [String; 0]);
+    }
+
+    #[test]
+    fn an_ambiguous_name_lists_every_candidate_with_a_usable_recipient() {
+        let mut book = PeopleBook::default();
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900111", "Dad Barney"));
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900222", "Dad Smith"));
+        let Lookup::Many(people) = book.lookup("dad") else {
+            panic!("two cards contain dad and neither is exactly Dad");
+        };
+        assert_eq!(people.len(), 2);
+        assert_eq!(people[0].phones, ["+447700900111"]);
+        assert_eq!(people[1].phones, ["+447700900222"]);
+        assert!(people.iter().all(|found| !found.id.is_empty()));
+        assert_eq!(book.resolve_name("dad"), NameMatch::Many);
+
+        // Two cards saved under exactly the same name are still never collapsed.
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900555", "Dad"));
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900666", "dad"));
+        assert!(matches!(book.lookup("Dad"), Lookup::Many(people) if people.len() == 2));
+    }
+
+    #[test]
+    fn a_family_word_only_stands_in_when_the_word_finds_nobody() {
+        let mut book = PeopleBook::default();
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900111", "Papa Kevin"));
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900222", "Father Ted"));
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900444", "Pablo Pastor"));
+        assert!(matches!(book.lookup("dad"), Lookup::Many(people) if people.len() == 2));
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900333", "Dad"));
+        assert_eq!(only(book.lookup("dad")).phones, ["+447700900333"]);
+        assert_eq!(book.lookup("uncle"), Lookup::None);
     }
 }
