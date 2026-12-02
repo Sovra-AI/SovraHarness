@@ -1,9 +1,11 @@
 //! What a Code session shows while the helper works: the conversation, each tool
 //! call with its approval state, changes and output, and the todo list. Folded from
-//! runtime events; the runtime never keeps a second copy for the UI.
+//! runtime events. Runtime persistence and the UI fold the same pure reducer
+//! independently; they never share mutable view state.
 
 use super::diff::FileChange;
 use super::tools::{TodoItem, TodoStatus};
+use serde::{Deserialize, Serialize};
 
 /// Entries one session keeps on screen; older ones scroll away for good.
 pub const MAX_ENTRIES: usize = 600;
@@ -28,7 +30,7 @@ pub enum CodeAnswer {
 }
 
 /// What kind of tool call a row shows; picks its icon and how it expands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CallKind {
     /// Reading, listing, finding or searching.
     Look,
@@ -40,11 +42,13 @@ pub enum CallKind {
     Service,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CallState {
     /// Waiting on the approval card.
     Asking,
     Running,
+    /// Owned by the session after the model's tool call has returned.
+    Background,
     Done,
     Declined,
     /// A rule or the mode refused it without asking.
@@ -54,12 +58,12 @@ pub enum CallState {
 
 impl CallState {
     pub fn settled(self) -> bool {
-        !matches!(self, Self::Asking | Self::Running)
+        !matches!(self, Self::Asking | Self::Running | Self::Background)
     }
 }
 
 /// One tool call as the transcript shows it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodeCall {
     pub call_id: String,
     pub kind: CallKind,
@@ -73,7 +77,7 @@ pub struct CodeCall {
     pub change: Option<FileChange>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CodeEntry {
     /// The developer's message.
     Prompt(String),
@@ -91,14 +95,19 @@ pub enum CodeEntry {
 }
 
 /// One session's live transcript.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodeTranscript {
     pub entries: Vec<CodeEntry>,
+    /// Absolute positions remain stable when the bounded visible prefix expires.
+    #[serde(default)]
+    pub removed_entries: usize,
     pub running: bool,
     pub todos: Vec<TodoItem>,
     /// Whether the latest turn changed files that Undo can restore.
     pub undoable: bool,
     /// What the model's stream was last doing, for the status while it works.
+    /// Never saved: a restored session is waiting, not mid-stream.
+    #[serde(skip)]
     pub live: Live,
 }
 
@@ -214,6 +223,7 @@ fn state_label_words(state: CallState) -> &'static str {
         CallState::Failed => "didn't work",
         CallState::Refused => "refused",
         CallState::Running => "running",
+        CallState::Background => "running in the background",
         CallState::Asking => "waiting for you",
     }
 }
@@ -252,7 +262,8 @@ impl CodeTranscript {
                     if call.kind == CallKind::Command {
                         commands_run += 1;
                     }
-                } else {
+                } else if call.state != CallState::Background {
+                    // A background command belongs to the session, not this step.
                     running = Some(call);
                 }
             }
@@ -303,6 +314,41 @@ impl CodeTranscript {
             files_changed: self.changes_this_turn().len(),
             commands_run,
             plan,
+        }
+    }
+
+    pub fn cursor(&self) -> usize {
+        self.removed_entries.saturating_add(self.entries.len())
+    }
+
+    /// Rewinds only a prefix still present in the bounded transcript. Older model
+    /// history remains durable, but a missing visible boundary must not be guessed.
+    pub fn rewound(&self, cursor: usize, todos: Vec<TodoItem>) -> Result<Self, String> {
+        let length = cursor
+            .checked_sub(self.removed_entries)
+            .filter(|length| *length <= self.entries.len())
+            .ok_or("That request is outside the retained transcript; its files were preserved.")?;
+        Ok(Self {
+            entries: self.entries[..length].to_vec(),
+            removed_entries: self.removed_entries,
+            todos,
+            running: false,
+            undoable: false,
+            live: Live::Deciding,
+        })
+    }
+
+    /// Processes and approval waiters are not durable. Preserve their visible
+    /// output while making interruption explicit when loading saved history.
+    pub fn recover(&mut self) {
+        self.running = false;
+        for entry in &mut self.entries {
+            if let CodeEntry::Call(call) = entry
+                && !call.state.settled()
+            {
+                call.state = CallState::Failed;
+                call.note = Some("Stopped when this session closed.".into());
+            }
         }
     }
 
@@ -377,7 +423,17 @@ impl CodeTranscript {
             _ => None,
         });
         match existing {
-            Some(existing) => existing.clone_from(call),
+            Some(existing) => {
+                if existing.state.settled() && !call.state.settled() {
+                    return;
+                }
+                let background =
+                    existing.state == CallState::Background && call.state == CallState::Running;
+                existing.clone_from(call);
+                if background {
+                    existing.state = CallState::Background;
+                }
+            }
             None => self.push(CodeEntry::Call(call.clone())),
         }
     }
@@ -416,10 +472,10 @@ impl CodeTranscript {
                 });
             }
         }
-        // A turn that ends leaves no card waiting and nothing running.
+        // Background commands belong to the session and have their own completion.
         for entry in &mut self.entries {
             if let CodeEntry::Call(call) = entry
-                && !call.state.settled()
+                && matches!(call.state, CallState::Asking | CallState::Running)
             {
                 call.state = CallState::Failed;
                 call.note
@@ -457,6 +513,7 @@ impl CodeTranscript {
     fn push(&mut self, entry: CodeEntry) {
         if self.entries.len() == MAX_ENTRIES {
             self.entries.remove(0);
+            self.removed_entries = self.removed_entries.saturating_add(1);
         }
         self.entries.push(entry);
     }
@@ -478,6 +535,33 @@ mod tests {
     use super::{CallKind, CallState, CodeCall, CodeEntry, CodeTranscript, MAX_ENTRIES};
     use crate::code::diff::FileChange;
     use crate::code::tools::{TodoItem, TodoStatus};
+
+    #[test]
+    fn rewind_uses_absolute_positions_and_refuses_expired_or_future_boundaries() {
+        let mut transcript = CodeTranscript::default();
+        transcript.start("keep");
+        transcript.delta(false, "kept reply");
+        let cursor = transcript.cursor();
+        transcript.start("discard");
+        transcript.delta(false, "discarded reply");
+        let rewound = transcript.rewound(cursor, Vec::new()).unwrap();
+        assert_eq!(rewound.entries.len(), 2);
+        assert!(!rewound.running);
+        assert!(transcript.rewound(99, Vec::new()).is_err());
+        for _ in 0..MAX_ENTRIES {
+            transcript.start("later");
+        }
+        assert!(transcript.removed_entries > cursor);
+        assert!(transcript.rewound(cursor, Vec::new()).is_err());
+        assert_eq!(
+            transcript
+                .rewound(transcript.cursor(), Vec::new())
+                .unwrap()
+                .entries
+                .len(),
+            MAX_ENTRIES
+        );
+    }
 
     fn call(id: &str, state: CallState) -> CodeCall {
         CodeCall {
@@ -712,6 +796,43 @@ mod tests {
             transcript.entries.last(),
             Some(CodeEntry::Notice { error: true, .. })
         ));
+    }
+
+    #[test]
+    fn ending_a_turn_keeps_background_jobs_alive_until_their_own_result() {
+        let mut transcript = CodeTranscript::default();
+        transcript.start("run it");
+        transcript.call(&call("background", CallState::Background));
+        transcript.end(None, false);
+        assert!(
+            matches!(&transcript.entries[1], CodeEntry::Call(call) if call.state == CallState::Background)
+        );
+        // A delayed output notification must not erase the ownership transfer.
+        transcript.call(&call("background", CallState::Running));
+        assert!(
+            matches!(&transcript.entries[1], CodeEntry::Call(call) if call.state == CallState::Background)
+        );
+        transcript.call(&call("background", CallState::Done));
+        // An immediate command can finish before its caller publishes transfer.
+        transcript.call(&call("background", CallState::Background));
+        assert!(
+            matches!(&transcript.entries[1], CodeEntry::Call(call) if call.state == CallState::Done)
+        );
+    }
+
+    #[test]
+    fn restoring_history_reports_jobs_that_cannot_survive_restart() {
+        let mut transcript = CodeTranscript::default();
+        transcript.call(&call("background", CallState::Background));
+        transcript.call(&call("finished", CallState::Done));
+        transcript.recover();
+        assert!(
+            matches!(&transcript.entries[0], CodeEntry::Call(call) if call.state == CallState::Failed)
+        );
+        assert!(
+            matches!(&transcript.entries[1], CodeEntry::Call(call) if call.state == CallState::Done)
+        );
+        assert!(!transcript.running);
     }
 
     #[test]

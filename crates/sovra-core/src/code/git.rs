@@ -246,6 +246,59 @@ pub fn worktree_folder(repository_root: &Path, branch: &str) -> std::path::PathB
         .join(branch.replace('/', "-"))
 }
 
+/// Resolves a configured worktree parent relative to the main repository or home.
+/// Git metadata is never a workspace destination, even through a relative path.
+pub fn configured_worktree_folder(
+    repository_root: &Path,
+    branch: &str,
+    directory: Option<&str>,
+    home: Option<&Path>,
+) -> Result<std::path::PathBuf, String> {
+    let branch = valid_branch_name(branch).ok_or("That isn't a valid branch name.")?;
+    let Some(directory) = directory else {
+        return Ok(worktree_folder(repository_root, &branch));
+    };
+    if directory.trim().is_empty()
+        || directory.len() > 16_384
+        || directory.chars().any(char::is_control)
+    {
+        return Err(
+            "worktree.directory must be a non-empty folder path without control characters.".into(),
+        );
+    }
+    let parent = if let Some(relative) = directory.strip_prefix("~/") {
+        home.ok_or("The home folder is unavailable for worktree.directory.")?
+            .join(relative)
+    } else {
+        repository_root.join(directory)
+    };
+    if parent
+        .components()
+        .any(|component| component.as_os_str().eq_ignore_ascii_case(".git"))
+    {
+        return Err("A worktree cannot be created inside Git metadata.".into());
+    }
+    Ok(parent.join(branch.replace('/', "-")))
+}
+
+/// Saved ownership must identify a real absolute subtree, never the filesystem
+/// root or a path containing unresolved traversal components.
+pub fn valid_worktree_root(folder: &str, root: &str) -> bool {
+    let path = Path::new(root);
+    !root.is_empty()
+        && root.len() <= 16_384
+        && !root.chars().any(char::is_control)
+        && path.is_absolute()
+        && path.file_name().is_some()
+        && !path.components().any(|part| {
+            matches!(
+                part,
+                std::path::Component::ParentDir | std::path::Component::CurDir
+            )
+        })
+        && Path::new(folder).starts_with(path)
+}
+
 /// The Sovra-made worktree containing `folder`, as `(main repository, worktree)`:
 /// the folder directly under [`WORKTREES_DIR`] and the repository that owns it.
 pub fn sovra_worktree(folder: &Path) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
@@ -271,6 +324,46 @@ pub fn valid_commit_message(message: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worktree_configuration_resolves_local_and_home_paths_without_git_metadata() {
+        let root = Path::new(if cfg!(windows) { "C:/repo" } else { "/repo" });
+        let home = Path::new(if cfg!(windows) { "C:/home" } else { "/home" });
+        assert_eq!(
+            configured_worktree_folder(root, "feat/a", Some("branches"), Some(home)).unwrap(),
+            root.join("branches/feat-a")
+        );
+        assert_eq!(
+            configured_worktree_folder(root, "feat/a", Some("~/branches"), Some(home)).unwrap(),
+            home.join("branches/feat-a")
+        );
+        assert_eq!(
+            configured_worktree_folder(root, "feat/a", Some(home.to_str().unwrap()), None).unwrap(),
+            home.join("feat-a")
+        );
+        assert!(configured_worktree_folder(root, "feat/a", Some("~/branches"), None).is_err());
+        for directory in [
+            "",
+            "branches\nother",
+            ".git/worktrees",
+            "x/../.git/worktrees",
+        ] {
+            assert!(
+                configured_worktree_folder(root, "feat/a", Some(directory), Some(home)).is_err()
+            );
+        }
+        let tree = root.join("branches/feat-a");
+        assert!(valid_worktree_root(
+            tree.join("src").to_str().unwrap(),
+            tree.to_str().unwrap()
+        ));
+        assert!(!valid_worktree_root(
+            root.to_str().unwrap(),
+            tree.to_str().unwrap()
+        ));
+        assert!(!valid_worktree_root("relative/tree", "relative"));
+        assert!(!valid_worktree_root("/repo/../tree/file", "/repo/../tree"));
+    }
 
     #[test]
     fn status_reads_branch_tracking_and_every_kind_of_change() {

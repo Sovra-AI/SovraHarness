@@ -4,10 +4,13 @@
 //! user, and are removed after seven days. The cut itself is
 //! `sovra_core::code::truncate`.
 
+use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use sha2::{Digest as _, Sha256};
 
 use sovra_core::code::truncate::{
     MAX_OUTPUT_BYTES, MAX_OUTPUT_LINES, OUTPUT_DIRECTORY, OUTPUT_RETENTION_DAYS, bounded, cut,
@@ -21,11 +24,28 @@ pub(super) struct ToolOutput {
 }
 
 impl ToolOutput {
-    pub(super) fn new(data_dir: &Path) -> Self {
+    pub(super) fn new(data_dir: &Path, session_id: &str) -> Self {
+        let mut scope = String::with_capacity(64);
+        for byte in Sha256::digest(session_id.as_bytes()) {
+            let _ = write!(scope, "{byte:02x}");
+        }
         Self {
-            directory: data_dir.join(OUTPUT_DIRECTORY),
+            directory: data_dir.join(OUTPUT_DIRECTORY).join(scope),
             counter: AtomicU64::new(0),
         }
+    }
+
+    /// Only this session's output namespace can become a read capability. The
+    /// existing project adapter still rejects escaping symlinks and bounds bytes.
+    pub(super) fn read_location(&self, path: &str) -> Option<(String, String)> {
+        let path = Path::new(path);
+        let name = path.file_name()?.to_str()?;
+        (path.parent()? == self.directory && is_output_file(name)).then(|| {
+            (
+                self.directory.to_string_lossy().into_owned(),
+                name.to_owned(),
+            )
+        })
     }
 
     /// `text` as the helper should read it: unchanged when it fits, otherwise the
@@ -76,7 +96,7 @@ impl ToolOutput {
 }
 
 fn save(directory: &Path, path: &Path, text: &str) -> Result<(), String> {
-    std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+    crate::private_storage::private_directory(directory)?;
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -120,7 +140,7 @@ mod tests {
     #[tokio::test]
     async fn long_output_is_cut_and_saved_whole() {
         let dir = tempfile::tempdir().expect("temp");
-        let output = ToolOutput::new(dir.path());
+        let output = ToolOutput::new(dir.path(), "s1");
         assert_eq!(output.bound("short".to_owned()).await, "short");
 
         let mut long = String::new();
@@ -137,6 +157,25 @@ mod tests {
             .trim_start_matches("[showing lines 1-2000 of 2500; full output saved to ")
             .trim_end_matches(']');
         assert_eq!(std::fs::read_to_string(path).expect("saved"), long);
+        assert!(output.read_location(path).is_some());
+        assert!(
+            ToolOutput::new(dir.path(), "s1")
+                .read_location(path)
+                .is_some(),
+            "resumed session retains access"
+        );
+        assert!(
+            ToolOutput::new(dir.path(), "s2")
+                .read_location(path)
+                .is_none(),
+            "other sessions cannot read this output"
+        );
+        assert!(output.read_location(&format!("{path}.txt")).is_none());
+        assert!(
+            output
+                .read_location(&format!("{}/../secrets", output.directory.display()))
+                .is_none()
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;

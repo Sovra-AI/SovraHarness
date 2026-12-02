@@ -1,0 +1,795 @@
+{
+  "upstream_commit": "314842df119544845441fe6f7a3dec0bba857624",
+  "source_hashes": {
+    "packages/core/src/permission/policy.ts": "ce7efc57e4d6b60de9348af976e3106a2e713fa9f316821df7a1d5cc5d8a3eec",
+    "packages/core/src/util/wildcard.ts": "154e0e4ebc6647c2f2a98139a26fda4f9774407787f257e7c3817e6c36847d55"
+  },
+  "cases": [
+    {
+      "name": "linux/file-stars-cross-folders",
+      "os": "linux",
+      "action": "read",
+      "resource": "private/nested/key",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "private/*",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "linux/later-rule-wins",
+      "os": "linux",
+      "action": "read",
+      "resource": "docs/public.md",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "docs/*",
+          "effect": "allow"
+        }
+      ],
+      "approvals": [],
+      "expected": "allow"
+    },
+    {
+      "name": "linux/later-deny-wins",
+      "os": "linux",
+      "action": "edit",
+      "resource": "src/lib.rs",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "src/*",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "linux/saved-approval-settles-ask",
+      "os": "linux",
+      "action": "webfetch",
+      "resource": "https://docs.rs/rust",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "webfetch",
+          "resource": "*",
+          "effect": "ask"
+        }
+      ],
+      "approvals": [
+        {
+          "action": "webfetch",
+          "resource": "https://docs.rs/*",
+          "effect": "allow"
+        }
+      ],
+      "expected": "allow"
+    },
+    {
+      "name": "linux/saved-approval-cannot-override-deny",
+      "os": "linux",
+      "action": "webfetch",
+      "resource": "https://docs.rs/rust",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "webfetch",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [
+        {
+          "action": "webfetch",
+          "resource": "*",
+          "effect": "allow"
+        }
+      ],
+      "expected": "deny"
+    },
+    {
+      "name": "linux/grep-action",
+      "os": "linux",
+      "action": "grep",
+      "resource": "secret",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "grep",
+          "resource": "sec*",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "linux/glob-action",
+      "os": "linux",
+      "action": "glob",
+      "resource": "**/*.rs",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "glob",
+          "resource": "**/*.rs",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "linux/todo-action",
+      "os": "linux",
+      "action": "todowrite",
+      "resource": "*",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "todowrite",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "linux/unicode-file-question",
+      "os": "linux",
+      "action": "read",
+      "resource": "notes/\u00e9.md",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "notes/?.md",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "linux/file-backslash-normalization",
+      "os": "linux",
+      "action": "read",
+      "resource": "private\\nested\\key",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "private/*",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "linux/optional-trailing-arguments",
+      "os": "linux",
+      "action": "websearch",
+      "resource": "rust",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "websearch",
+          "resource": "rust *",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "linux/shell-prefix",
+      "os": "linux",
+      "action": "shell",
+      "resource": "git push",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "git push *",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "macos/file-stars-cross-folders",
+      "os": "macos",
+      "action": "read",
+      "resource": "private/nested/key",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "private/*",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "macos/later-rule-wins",
+      "os": "macos",
+      "action": "read",
+      "resource": "docs/public.md",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "docs/*",
+          "effect": "allow"
+        }
+      ],
+      "approvals": [],
+      "expected": "allow"
+    },
+    {
+      "name": "macos/later-deny-wins",
+      "os": "macos",
+      "action": "edit",
+      "resource": "src/lib.rs",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "src/*",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "macos/saved-approval-settles-ask",
+      "os": "macos",
+      "action": "webfetch",
+      "resource": "https://docs.rs/rust",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "webfetch",
+          "resource": "*",
+          "effect": "ask"
+        }
+      ],
+      "approvals": [
+        {
+          "action": "webfetch",
+          "resource": "https://docs.rs/*",
+          "effect": "allow"
+        }
+      ],
+      "expected": "allow"
+    },
+    {
+      "name": "macos/saved-approval-cannot-override-deny",
+      "os": "macos",
+      "action": "webfetch",
+      "resource": "https://docs.rs/rust",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "webfetch",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [
+        {
+          "action": "webfetch",
+          "resource": "*",
+          "effect": "allow"
+        }
+      ],
+      "expected": "deny"
+    },
+    {
+      "name": "macos/grep-action",
+      "os": "macos",
+      "action": "grep",
+      "resource": "secret",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "grep",
+          "resource": "sec*",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "macos/glob-action",
+      "os": "macos",
+      "action": "glob",
+      "resource": "**/*.rs",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "glob",
+          "resource": "**/*.rs",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "macos/todo-action",
+      "os": "macos",
+      "action": "todowrite",
+      "resource": "*",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "todowrite",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "macos/unicode-file-question",
+      "os": "macos",
+      "action": "read",
+      "resource": "notes/\u00e9.md",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "notes/?.md",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "macos/file-backslash-normalization",
+      "os": "macos",
+      "action": "read",
+      "resource": "private\\nested\\key",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "private/*",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "macos/optional-trailing-arguments",
+      "os": "macos",
+      "action": "websearch",
+      "resource": "rust",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "websearch",
+          "resource": "rust *",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "macos/shell-prefix",
+      "os": "macos",
+      "action": "shell",
+      "resource": "git push",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "git push *",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "windows/file-stars-cross-folders",
+      "os": "windows",
+      "action": "read",
+      "resource": "private/nested/key",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "private/*",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "windows/later-rule-wins",
+      "os": "windows",
+      "action": "read",
+      "resource": "docs/public.md",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "docs/*",
+          "effect": "allow"
+        }
+      ],
+      "approvals": [],
+      "expected": "allow"
+    },
+    {
+      "name": "windows/later-deny-wins",
+      "os": "windows",
+      "action": "edit",
+      "resource": "src/lib.rs",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "src/*",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "windows/saved-approval-settles-ask",
+      "os": "windows",
+      "action": "webfetch",
+      "resource": "https://docs.rs/rust",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "webfetch",
+          "resource": "*",
+          "effect": "ask"
+        }
+      ],
+      "approvals": [
+        {
+          "action": "webfetch",
+          "resource": "https://docs.rs/*",
+          "effect": "allow"
+        }
+      ],
+      "expected": "allow"
+    },
+    {
+      "name": "windows/saved-approval-cannot-override-deny",
+      "os": "windows",
+      "action": "webfetch",
+      "resource": "https://docs.rs/rust",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "webfetch",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [
+        {
+          "action": "webfetch",
+          "resource": "*",
+          "effect": "allow"
+        }
+      ],
+      "expected": "deny"
+    },
+    {
+      "name": "windows/grep-action",
+      "os": "windows",
+      "action": "grep",
+      "resource": "secret",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "grep",
+          "resource": "sec*",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "windows/glob-action",
+      "os": "windows",
+      "action": "glob",
+      "resource": "**/*.rs",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "glob",
+          "resource": "**/*.rs",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "windows/todo-action",
+      "os": "windows",
+      "action": "todowrite",
+      "resource": "*",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "todowrite",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "windows/unicode-file-question",
+      "os": "windows",
+      "action": "read",
+      "resource": "notes/\u00e9.md",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "notes/?.md",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "windows/file-backslash-normalization",
+      "os": "windows",
+      "action": "read",
+      "resource": "private\\nested\\key",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "read",
+          "resource": "private/*",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "windows/optional-trailing-arguments",
+      "os": "windows",
+      "action": "websearch",
+      "resource": "rust",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "websearch",
+          "resource": "rust *",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    },
+    {
+      "name": "windows/shell-prefix",
+      "os": "windows",
+      "action": "shell",
+      "resource": "git push",
+      "rules": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "ask"
+        },
+        {
+          "action": "shell",
+          "resource": "git push *",
+          "effect": "deny"
+        }
+      ],
+      "approvals": [],
+      "expected": "deny"
+    }
+  ]
+}

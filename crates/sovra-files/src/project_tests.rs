@@ -42,6 +42,47 @@ fn all(_: &str) -> bool {
 }
 
 #[test]
+fn parallel_search_keeps_serial_order_visibility_and_result_limits() {
+    let p = project();
+    let root = std::path::Path::new(&p.root);
+    fs::create_dir(root.join("many")).unwrap();
+    for n in 0..96 {
+        fs::write(
+            root.join(format!("many/{n:03}.rs")),
+            format!("{}\nunique-{n}", "café needle\n".repeat(4)),
+        )
+        .unwrap();
+    }
+    fs::write(root.join("many/denied.rs"), "needle secret").unwrap();
+    fs::write(root.join("many/binary.rs"), b"needle\0binary").unwrap();
+    fs::write(root.join(".gitignore"), "many/ignored.rs\n").unwrap();
+    fs::write(root.join("many/ignored.rs"), "needle ignored").unwrap();
+    let visible = |path: &str| !path.ends_with("denied.rs");
+    for pattern in ["needle", "unique-95", "absent", "café"] {
+        let regex = regex::Regex::new(pattern).unwrap();
+        let walked = super::walk(&p.root, "many").unwrap();
+        let dir = super::open_root(&p.root).unwrap();
+        let mut expected = Vec::new();
+        let mut truncated = walked.truncated;
+        for path in walked.items.iter().filter(|path| visible(path)) {
+            if super::append_matches(&mut expected, super::grep_file(&dir, path, &regex)) {
+                truncated = true;
+                break;
+            }
+        }
+        let actual = p
+            .files
+            .grep(&p.root, "many", pattern, &[], &visible)
+            .unwrap();
+        assert_eq!(actual.items, expected, "{pattern}");
+        assert_eq!(actual.truncated, truncated, "{pattern}");
+        assert!(actual.items.iter().all(|m| !m.path.contains("denied")
+            && !m.path.contains("ignored")
+            && !m.path.contains("binary")));
+    }
+}
+
+#[test]
 fn editor_saves_preserve_newer_disk_changes_and_enforce_the_project_boundary() {
     let p = project();
     p.files
@@ -67,6 +108,124 @@ fn editor_saves_preserve_newer_disk_changes_and_enforce_the_project_boundary() {
         p.files
             .save_text(&p.root, "../outside.txt", "", "escape")
             .is_err()
+    );
+}
+
+#[test]
+fn helper_writes_compare_and_snapshot_existing_and_missing_files() {
+    let p = project();
+    let before = p
+        .files
+        .write_text_checked(&p.root, "README.md", Some("# App\n"), "updated\n", true)
+        .unwrap();
+    assert!(
+        p.files
+            .write_text_checked(&p.root, "README.md", Some("# App\n"), "stale\n", true)
+            .is_err()
+    );
+    assert_eq!(
+        p.files.read_text(&p.root, "README.md").unwrap(),
+        "updated\n"
+    );
+    p.files
+        .restore(&p.root, "README.md", before.as_ref().unwrap())
+        .unwrap();
+    assert_eq!(p.files.read_text(&p.root, "README.md").unwrap(), "# App\n");
+    assert_eq!(
+        p.files
+            .write_text_checked(&p.root, "new.txt", None, "first", true)
+            .unwrap(),
+        Some(Before::Missing)
+    );
+    assert!(
+        p.files
+            .write_text_checked(&p.root, "new.txt", None, "stale create", true)
+            .is_err()
+    );
+    assert!(
+        p.files
+            .write_text_checked(&p.root, "../outside.txt", None, "escape", true)
+            .is_err()
+    );
+}
+
+#[test]
+fn disabling_snapshots_keeps_checked_writes_without_retaining_file_bytes() {
+    let p = project();
+    assert_eq!(
+        p.files
+            .write_text_checked(&p.root, "README.md", Some("# App\n"), "changed\n", false)
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        p.files
+            .write_text_checked(&p.root, "new.txt", None, "created", false)
+            .unwrap(),
+        None
+    );
+    assert!(!p.files.snapshots.exists());
+    assert!(
+        p.files
+            .write_text_checked(&p.root, "README.md", Some("# App\n"), "stale", false)
+            .is_err()
+    );
+    assert_eq!(
+        p.files.read_text(&p.root, "README.md").unwrap(),
+        "changed\n"
+    );
+}
+
+#[test]
+fn concurrent_helper_writes_cannot_overwrite_a_successful_change() {
+    let p = project();
+    let successes = std::thread::scope(|scope| {
+        let jobs: Vec<_> = (0..8)
+            .map(|i| {
+                let p = &p;
+                scope.spawn(move || {
+                    p.files.write_text_checked(
+                        &p.root,
+                        "README.md",
+                        Some("# App\n"),
+                        &format!("writer {i}\n"),
+                        true,
+                    )
+                })
+            })
+            .collect();
+        jobs.into_iter().flat_map(|job| job.join().unwrap()).count()
+    });
+    assert_eq!(successes, 1);
+}
+
+#[test]
+fn sparse_searches_report_incomplete_traversal_of_a_large_project() {
+    let p = project();
+    let tree = std::path::Path::new(&p.root).join("many");
+    fs::create_dir_all(&tree).unwrap();
+    for i in 0..=super::MAX_SEARCHED_FILES {
+        fs::write(tree.join(format!("{i:05}.txt")), "ordinary line\n").unwrap();
+    }
+    let found = p
+        .files
+        .glob(
+            &p.root,
+            "many",
+            &[PathPattern::new("**/absent").unwrap()],
+            &all,
+        )
+        .unwrap();
+    assert_eq!(found.items, [] as [String; 0]);
+    assert!(
+        found.truncated,
+        "an unvisited part of the tree may contain a matching file"
+    );
+    let found = p.files.grep(&p.root, "many", "absent", &[], &all).unwrap();
+    assert_eq!(found.items, [] as [sovra_core::code::GrepMatch; 0]);
+    assert!(
+        found.truncated,
+        "no match in visited files is not a complete negative result"
     );
 }
 
@@ -263,4 +422,41 @@ fn snapshots_restore_content_and_missing_files() {
         hash: "../../etc/passwd".to_owned(),
     };
     assert!(p.files.restore(&p.root, "src/lib.rs", &bogus).is_err());
+}
+
+#[test]
+fn checked_restore_refuses_a_later_edit_before_restoring_any_file() {
+    use sovra_core::code::RestoreFile;
+    let p = project();
+    let before = p.files.snapshot(&p.root, "README.md").unwrap();
+    p.files.write(&p.root, "README.md", b"helper\n").unwrap();
+    p.files
+        .write(&p.root, "created.txt", b"helper-created\n")
+        .unwrap();
+    let restore = vec![
+        RestoreFile {
+            path: "created.txt".into(),
+            before: Before::Missing,
+            expected: Before::of(Some(b"helper-created\n")),
+        },
+        RestoreFile {
+            path: "README.md".into(),
+            before,
+            expected: Before::of(Some(b"helper\n")),
+        },
+    ];
+    fs::write(format!("{}/README.md", p.root), "editor\n").unwrap();
+    assert!(p.files.restore_checked(&p.root, &restore).is_err());
+    assert_eq!(p.files.read_text(&p.root, "README.md").unwrap(), "editor\n");
+    assert_eq!(
+        p.files.read_text(&p.root, "created.txt").unwrap(),
+        "helper-created\n"
+    );
+    fs::write(format!("{}/README.md", p.root), "helper\n").unwrap();
+    p.files.restore_checked(&p.root, &restore).unwrap();
+    assert_eq!(p.files.read_text(&p.root, "README.md").unwrap(), "# App\n");
+    assert!(matches!(
+        p.files.read_text(&p.root, "created.txt"),
+        Err(ProjectFileError::NotFound(_))
+    ));
 }

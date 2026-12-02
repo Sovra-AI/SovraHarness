@@ -1,6 +1,7 @@
 //! Drives one headless Code request through a started runtime's [`Client`]: the same
 //! commands and events the Code tab uses, printed as JSON lines.
 
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -8,9 +9,9 @@ use std::time::{Duration, SystemTime};
 use sovra_core::{
     Command, Event,
     code::{
-        CodeCommand, CodeEvent, HeadlessRequest, HeadlessStep, MAX_ATTACHED_FILE_BYTES,
-        PermissionMode, attach_files, continue_session, event_session, headless_line,
-        headless_step,
+        CallKind, CallState, CodeCommand, CodeEvent, HeadlessRequest, HeadlessStep,
+        MAX_ATTACHED_FILE_BYTES, PermissionMode, attach_files, continue_session, event_session,
+        headless_line, headless_step,
     },
     models::{ModelCommand, ModelEvent},
 };
@@ -173,6 +174,8 @@ async fn drive(
     }
     let turn = async {
         let mut goal_accepted = false;
+        let mut background = HashSet::new();
+        let mut failed_commands = HashSet::new();
         loop {
             let Ok(event) = events.recv().await else {
                 return fail(out, "Sovra stopped before the request finished.");
@@ -183,6 +186,23 @@ async fn drive(
             let ours = event_session(&event).is_none_or(|session| session == id);
             if !ours {
                 continue;
+            }
+            if let CodeEvent::Call { call, .. } = &event
+                && call.kind == CallKind::Command
+            {
+                match call.state {
+                    CallState::Background => {
+                        background.insert(call.call_id.clone());
+                    }
+                    CallState::Failed => {
+                        failed_commands.insert(call.call_id.clone());
+                    }
+                    CallState::Asking
+                    | CallState::Running
+                    | CallState::Done
+                    | CallState::Declined
+                    | CallState::Refused => {}
+                }
             }
             if let Some(line) = headless_line(&event, now_ms()) {
                 writeln!(out, "{line}")?;
@@ -228,7 +248,15 @@ async fn drive(
                         return fail(out, &message);
                     }
                 }
-                HeadlessStep::Finish(ok) => return Ok(ok),
+                HeadlessStep::Finish(ok) => {
+                    if ok && !background.is_disjoint(&failed_commands) {
+                        return fail(
+                            out,
+                            "A background command failed. Its output is included above.",
+                        );
+                    }
+                    return Ok(ok);
+                }
             }
         }
     };

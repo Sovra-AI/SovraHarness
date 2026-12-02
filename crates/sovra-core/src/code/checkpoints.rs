@@ -15,6 +15,23 @@ pub enum Before {
     Content { hash: String },
 }
 
+impl Before {
+    /// A stable fingerprint of bytes or an absent path. No file content is kept.
+    pub fn of(bytes: Option<&[u8]>) -> Self {
+        bytes.map_or(Self::Missing, |bytes| Self::Content {
+            hash: blake3::hash(bytes).to_hex().to_string(),
+        })
+    }
+}
+
+/// One checked restoration: replace only the exact state the helper left behind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoreFile {
+    pub path: String,
+    pub before: Before,
+    pub expected: Before,
+}
+
 /// Every file first changed during one turn, keyed by project-relative path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Checkpoint {

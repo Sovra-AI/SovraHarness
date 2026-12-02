@@ -46,8 +46,8 @@ pub enum RuleTarget {
     Outside {
         folder: String,
     },
-    /// Any other tool, by `OpenCode`'s action name (`webfetch`, `websearch`, `skill`,
-    /// `subagent`, `question`, `glob`, `grep`, …) and a `*`/`?` pattern on its resource.
+    /// An `OpenCode` action (`read`, `edit`, `webfetch`, `grep`, …) and its
+    /// cross-folder wildcard. Native `Read`/`Edit` rules retain path-glob semantics.
     Tool {
         action: String,
         pattern: String,
@@ -160,6 +160,7 @@ pub enum Decision {
 
 /// Decides whether `action` runs now, asks first, or is refused.
 pub fn decide(set: &PermissionSet, action: &ToolAction, context: CheckContext) -> Decision {
+    let mut outside_ask = false;
     if let ToolAction::Command { directories, .. } = action {
         // Leaving the project is judged first, with the outside-folder rules.
         for path in directories {
@@ -168,7 +169,7 @@ pub fn decide(set: &PermissionSet, action: &ToolAction, context: CheckContext) -
                 match decide(set, &outside, context) {
                     Decision::Allow => {}
                     Decision::Deny(_) => return Decision::Deny(DenyReason::Rule),
-                    Decision::Ask(_) => return Decision::Ask(AskReason::OutsideProject),
+                    Decision::Ask(_) => outside_ask = true,
                 }
             }
         }
@@ -185,13 +186,20 @@ pub fn decide(set: &PermissionSet, action: &ToolAction, context: CheckContext) -
         Some(RuleEffect::Allow) => Decision::Allow,
         None => baseline(action, context),
     };
-    match decision {
+    let decision = match decision {
         Decision::Ask(_)
             if configured(&set.approvals, action, context.os) == Some(RuleEffect::Allow) =>
         {
             Decision::Allow
         }
         other => other,
+    };
+    // All requirements must pass. An outside-folder prompt or a saved command
+    // approval must never hide a deny, or approve a separate folder requirement.
+    if outside_ask && !matches!(decision, Decision::Deny(_)) {
+        Decision::Ask(AskReason::OutsideProject)
+    } else {
+        decision
     }
 }
 
@@ -288,6 +296,20 @@ fn literal_effect(rule: &PermissionRule) -> Option<RuleEffect> {
 
 fn targets(target: &RuleTarget, action: &ToolAction, os: HostOs) -> bool {
     match (target, action) {
+        (
+            RuleTarget::Tool {
+                action: name,
+                pattern,
+            },
+            ToolAction::Read(path),
+        ) if name == "read" => file_wildcard(pattern, path, os),
+        (
+            RuleTarget::Tool {
+                action: name,
+                pattern,
+            },
+            ToolAction::Edit(path),
+        ) if name == "edit" => file_wildcard(pattern, path, os),
         (RuleTarget::Read(pattern), ToolAction::Read(ProjectPath::Inside(path)))
         | (RuleTarget::Edit(pattern), ToolAction::Edit(ProjectPath::Inside(path))) => {
             pattern.matches(path)
@@ -306,6 +328,19 @@ fn targets(target: &RuleTarget, action: &ToolAction, os: HostOs) -> bool {
                 service_id, tool, ..
             },
         ) => id == service_id && rule_tool.as_ref().is_none_or(|name| name == tool),
+        (
+            RuleTarget::Tool {
+                action: name,
+                pattern,
+            },
+            ToolAction::Connected {
+                service_id, tool, ..
+            },
+        ) => {
+            (name == &crate::mcp::tool_alias(service_id, tool)
+                || name == &format!("{service_id}_{tool}"))
+                && wildcard(pattern, "*")
+        }
         (RuleTarget::Network { host: rule_host }, ToolAction::Network { host }) => {
             rule_host == host
         }
@@ -321,6 +356,19 @@ fn targets(target: &RuleTarget, action: &ToolAction, os: HostOs) -> bool {
         (RuleTarget::Any, _) => true,
         _ => false,
     }
+}
+
+fn file_wildcard(pattern: &str, path: &ProjectPath, os: HostOs) -> bool {
+    let (ProjectPath::Inside(path) | ProjectPath::Outside(path)) = path;
+    let normalize = |text: &str| {
+        let text = text.replace('\\', "/");
+        if os == HostOs::Linux {
+            text
+        } else {
+            text.to_lowercase()
+        }
+    };
+    wildcard(&normalize(pattern), &normalize(path))
 }
 
 /// Whether `path` is `folder` or inside it. Windows and macOS file systems ignore case.
@@ -343,17 +391,12 @@ fn under(folder: &str, path: &str, os: HostOs) -> bool {
 
 /// `OpenCode`'s wildcard: `*` matches anything (across `/`), `?` one character.
 fn wildcard(pattern: &str, text: &str) -> bool {
-    fn go(pattern: &[char], text: &[char]) -> bool {
-        match pattern.split_first() {
-            None => text.is_empty(),
-            Some(('*', rest)) => (0..=text.len()).any(|skip| go(rest, &text[skip..])),
-            Some(('?', rest)) => !text.is_empty() && go(rest, &text[1..]),
-            Some((expected, rest)) => text.first() == Some(expected) && go(rest, &text[1..]),
-        }
-    }
-    let pattern: Vec<char> = pattern.chars().collect();
-    let text: Vec<char> = text.chars().collect();
-    go(&pattern, &text)
+    // OpenCode treats a final " *" as optional arguments, so "rust *" also
+    // matches "rust". This belongs to policy syntax, not filesystem glob syntax.
+    pattern
+        .strip_suffix(" *")
+        .is_some_and(|prefix| super::glob::wildcard(prefix, text))
+        || super::glob::wildcard(pattern, text)
 }
 
 /// Each sub-command takes the effect of the last command rule naming it; a blanket

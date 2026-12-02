@@ -71,7 +71,7 @@ static HEADING: LazyLock<Selector> =
 
 /// Client for page reads. Every redirect hop is checked against the same rules
 /// as the first URL.
-pub(super) fn page_client() -> Result<reqwest::Client, String> {
+pub(super) fn page_client(dns: super::DnsLookup) -> Result<reqwest::Client, String> {
     let policy = reqwest::redirect::Policy::custom(|attempt| {
         if attempt.previous().len() >= MAX_REDIRECTS {
             return attempt.error("too many redirects");
@@ -82,6 +82,9 @@ pub(super) fn page_client() -> Result<reqwest::Client, String> {
         }
     });
     reqwest::Client::builder()
+        .dns_resolver(std::sync::Arc::new(super::dns::PublicDns(dns)))
+        // A proxy can resolve the destination itself and bypass the address check.
+        .no_proxy()
         .user_agent(USER_AGENT)
         .timeout(PAGE_TIMEOUT)
         .redirect(policy)

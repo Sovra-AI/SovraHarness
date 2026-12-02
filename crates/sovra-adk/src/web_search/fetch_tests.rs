@@ -19,6 +19,7 @@ impl WebFetchTransport for FakeSite {
         url: &str,
         accept: &str,
         timeout: Duration,
+        _: &str,
     ) -> Result<WebFetchReply, String> {
         self.asked
             .lock()
@@ -34,6 +35,7 @@ impl WebFetchTransport for FakeSite {
 fn page(content_type: &str, body: &str) -> WebFetchReply {
     WebFetchReply {
         status: 200,
+        challenge: false,
         location: None,
         content_type: content_type.to_owned(),
         body: body.as_bytes().to_vec(),
@@ -43,6 +45,7 @@ fn page(content_type: &str, body: &str) -> WebFetchReply {
 fn moved(to: &str) -> WebFetchReply {
     WebFetchReply {
         status: 302,
+        challenge: false,
         location: Some(to.to_owned()),
         content_type: String::new(),
         body: Vec::new(),
@@ -69,6 +72,110 @@ fn allow_all(_: &str) -> Result<(), String> {
 }
 
 #[tokio::test]
+async fn a_public_hostname_resolving_to_loopback_never_connects() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let transport = super::HttpWebFetch::new(std::sync::Arc::new(move |_| {
+        Box::pin(async move { Ok(vec![address]) })
+    }))
+    .unwrap();
+    let result = transport
+        .get(
+            &format!("http://public.example:{}/", address.port()),
+            "text/plain",
+            Duration::from_secs(2),
+            "sovra-test",
+        )
+        .await;
+    assert!(
+        result.is_err(),
+        "private DNS response must fail before any HTTP request"
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), listener.accept())
+            .await
+            .is_err(),
+        "the private listener must not receive even a connection"
+    );
+}
+
+#[tokio::test]
+async fn challenge_retry_is_once_and_shares_the_original_deadline() {
+    struct Challenge {
+        agents: Mutex<Vec<(String, Duration)>>,
+        always: bool,
+    }
+    #[async_trait::async_trait]
+    impl WebFetchTransport for Challenge {
+        async fn get(
+            &self,
+            _: &str,
+            _: &str,
+            timeout: Duration,
+            agent: &str,
+        ) -> Result<WebFetchReply, String> {
+            self.agents.lock().unwrap().push((agent.into(), timeout));
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            let mut reply = page("text/plain", "readable");
+            if self.always || agent != "sovra" {
+                reply.status = 403;
+                reply.challenge = true;
+            }
+            Ok(reply)
+        }
+    }
+    for always in [false, true] {
+        let fake = Challenge {
+            agents: Mutex::new(Vec::new()),
+            always,
+        };
+        let result = web_fetch(
+            &fake,
+            &request("https://public.example/", FetchFormat::Text),
+            &allow_all,
+        )
+        .await;
+        assert_eq!(result.is_err(), always);
+        let attempts = fake.agents.lock().unwrap();
+        assert_eq!(attempts.len(), 2);
+        assert_ne!(attempts[0].0, "sovra");
+        assert_eq!(attempts[1].0, "sovra");
+        assert!(
+            attempts[1].1 < attempts[0].1,
+            "retry must use the remaining budget"
+        );
+    }
+}
+
+#[tokio::test]
+async fn redirects_use_the_remaining_timeout_instead_of_resetting_it() {
+    struct SlowRedirects(Mutex<Vec<Duration>>);
+    #[async_trait::async_trait]
+    impl WebFetchTransport for SlowRedirects {
+        async fn get(
+            &self,
+            _: &str,
+            _: &str,
+            timeout: Duration,
+            _: &str,
+        ) -> Result<WebFetchReply, String> {
+            self.0.lock().unwrap().push(timeout);
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            Ok(moved("/next"))
+        }
+    }
+    let fake = SlowRedirects(Mutex::new(Vec::new()));
+    let request =
+        WebFetchRequest::new("https://public.example/", FetchFormat::Text, Some(0.05)).unwrap();
+    let result = web_fetch(&fake, &request, &allow_all).await;
+    assert!(matches!(result, Err(message) if message == "Request timed out"));
+    let budgets = fake.0.lock().unwrap();
+    assert!(!budgets.is_empty());
+    assert!(budgets.len() <= 2);
+    assert!(budgets.windows(2).all(|pair| pair[1] < pair[0]));
+}
+
+#[tokio::test]
 async fn html_comes_back_as_markdown_with_the_format_accept_header() {
     let fake = site(vec![(
         "https://docs.example.com/guide",
@@ -91,7 +198,8 @@ async fn html_comes_back_as_markdown_with_the_format_accept_header() {
     let asked = fake.asked.lock().expect("lock");
     assert_eq!(asked[0].0, "https://docs.example.com/guide");
     assert!(asked[0].1.starts_with("text/markdown;q=1.0"));
-    assert_eq!(asked[0].2, Duration::from_secs(30));
+    assert!(asked[0].2 <= Duration::from_secs(30));
+    assert!(asked[0].2 > Duration::from_secs(29));
 }
 
 #[tokio::test]

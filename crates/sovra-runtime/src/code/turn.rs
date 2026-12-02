@@ -5,11 +5,11 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use async_channel::Sender;
+use super::Events;
 use sovra_core::Event;
 use sovra_core::code::agent_files::{self, AgentOverride};
 use sovra_core::code::question::{self, QuestionPrompt, QuestionReply};
@@ -72,21 +72,60 @@ pub(super) struct Shared {
     /// this" would save.
     pub(super) waiting: Mutex<HashMap<String, Waiting>>,
     pub(super) checkpoints: Mutex<CheckpointLog>,
+    pub(super) snapshots: AtomicBool,
     /// The turn now running (or last run); checkpoints are recorded under it.
     pub(super) turn: Mutex<u32>,
     /// Shadow snapshot trees taken before each turn, by turn number.
     pub(super) trees: Mutex<Vec<(u32, String)>>,
+    /// Completed states delimit the paths owned by each recorded turn.
+    after_trees: Mutex<Vec<(u32, String)>>,
+    rewind_points: Mutex<Vec<super::store::RewindPoint>>,
     /// Nested instruction files already shown to the helper this session, by
     /// project-relative path, so each is injected once.
     pub(super) shown_instructions: Mutex<std::collections::BTreeSet<String>>,
     /// Background commands still running, by call id. Owned tasks: aborting one
     /// stops its process tree.
     jobs: Mutex<Vec<(String, String, tokio::task::JoinHandle<()>)>>,
+    active_jobs: AtomicUsize,
     /// Results of finished background commands the helper hasn't been told yet.
     notices: Mutex<Vec<String>>,
+    /// Wakes the owning actor; delivery never directly starts model work.
+    wake: Mutex<Option<async_channel::Sender<String>>>,
 }
 
 impl Shared {
+    pub(super) fn saved(
+        &self,
+        history: Option<sovra_adk::CodeHistory>,
+        transcript: sovra_core::code::CodeTranscript,
+    ) -> super::store::Conversation {
+        super::store::Conversation {
+            version: 1,
+            session_id: self.session_id.clone(),
+            folder: self.root.clone(),
+            transcript,
+            history,
+            checkpoints: lock(&self.checkpoints).clone(),
+            turn: *lock(&self.turn),
+            next_call: 1,
+            trees: lock(&self.trees).clone(),
+            after_trees: lock(&self.after_trees).clone(),
+            rewind_points: lock(&self.rewind_points).clone(),
+            shown_instructions: lock(&self.shown_instructions).clone(),
+            notices: lock(&self.notices).clone(),
+        }
+    }
+
+    pub(super) fn restore(&self, saved: &super::store::Conversation) {
+        *lock(&self.checkpoints) = saved.checkpoints.clone();
+        *lock(&self.turn) = saved.turn;
+        lock(&self.trees).clone_from(&saved.trees);
+        lock(&self.after_trees).clone_from(&saved.after_trees);
+        lock(&self.rewind_points).clone_from(&saved.rewind_points);
+        lock(&self.shown_instructions).clone_from(&saved.shown_instructions);
+        lock(&self.notices).clone_from(&saved.notices);
+    }
+
     pub(super) fn new(session_id: &str, root: &str, mode: PermissionMode) -> Self {
         Self {
             session_id: session_id.to_owned(),
@@ -102,11 +141,16 @@ impl Shared {
             questions: Mutex::new(HashMap::new()),
             waiting: Mutex::new(HashMap::new()),
             checkpoints: Mutex::new(CheckpointLog::default()),
+            snapshots: AtomicBool::new(true),
             turn: Mutex::new(0),
             trees: Mutex::new(Vec::new()),
+            after_trees: Mutex::new(Vec::new()),
+            rewind_points: Mutex::new(Vec::new()),
             shown_instructions: Mutex::new(std::collections::BTreeSet::new()),
             jobs: Mutex::new(Vec::new()),
+            active_jobs: AtomicUsize::new(0),
             notices: Mutex::new(Vec::new()),
+            wake: Mutex::new(None),
         }
     }
 
@@ -130,6 +174,66 @@ impl Shared {
     /// the folder no longer reached.
     pub(super) fn forget_trees_from(&self, turn: u32) {
         lock(&self.trees).retain(|(t, _)| *t < turn);
+        lock(&self.after_trees).retain(|(t, _)| *t < turn);
+    }
+
+    pub(super) fn remember_rewind(
+        &self,
+        history: sovra_adk::CodeHistoryMark,
+        transcript: &sovra_core::code::CodeTranscript,
+    ) {
+        let turn = *lock(&self.turn);
+        let mut points = lock(&self.rewind_points);
+        points.retain(|point| point.turn < turn && point.cursor >= transcript.removed_entries);
+        points.push(super::store::RewindPoint {
+            turn,
+            history,
+            cursor: transcript.cursor(),
+            todos: transcript.todos.clone(),
+            shown_instructions: lock(&self.shown_instructions).clone(),
+        });
+    }
+
+    pub(super) fn rewind_point(&self, turn: u32) -> Option<super::store::RewindPoint> {
+        lock(&self.rewind_points)
+            .iter()
+            .find(|point| point.turn == turn)
+            .cloned()
+    }
+
+    pub(super) fn finish_rewind(&self, point: &super::store::RewindPoint) {
+        self.forget_trees_from(point.turn);
+        lock(&self.checkpoints).truncate(point.turn);
+        lock(&self.rewind_points).retain(|p| p.turn < point.turn);
+        lock(&self.shown_instructions).clone_from(&point.shown_instructions);
+        *lock(&self.turn) = point.turn - 1;
+        lock(&self.notices).clear();
+    }
+
+    pub(super) fn record_completed_tree(&self, tree: Option<String>) {
+        let turn = *lock(&self.turn);
+        let mut completed = lock(&self.after_trees);
+        completed.retain(|(t, _)| *t != turn);
+        if let Some(tree) = tree {
+            completed.push((turn, tree));
+        }
+    }
+
+    pub(super) fn restore_spans(&self, from: u32) -> Result<Vec<(String, String)>, String> {
+        let turn = *lock(&self.turn);
+        let trees = lock(&self.trees);
+        let completed = lock(&self.after_trees);
+        if from == 0 || from > turn {
+            return Err("No completed snapshot was kept for that request.".into());
+        }
+        (from..=turn).map(|number| {
+            let before = trees.iter().find(|(t, _)| *t == number);
+            let after = completed.iter().find(|(t, _)| *t == number);
+            match (before, after) {
+                (Some((_, before)), Some((_, after))) => Ok((before.clone(), after.clone())),
+                _ => Err("That request has no complete before-and-after snapshot. Its files were preserved.".into()),
+            }
+        }).collect()
     }
 
     pub(super) fn set_mode(&self, mode: PermissionMode) {
@@ -251,17 +355,39 @@ impl Shared {
         }
     }
 
+    /// File/worktree restoration waits until process owners have actually dropped.
+    pub(super) async fn cancel_jobs(&self) {
+        let jobs: Vec<_> = lock(&self.jobs).drain(..).collect();
+        for (_, _, task) in &jobs {
+            task.abort();
+        }
+        for (_, _, task) in jobs {
+            let _ = task.await;
+        }
+    }
+
     /// How many background commands are still running.
-    #[cfg(test)]
     pub(super) fn running_jobs(&self) -> usize {
-        lock(&self.jobs)
-            .iter()
-            .filter(|(_, _, task)| !task.is_finished())
-            .count()
+        self.active_jobs.load(Ordering::Acquire)
     }
 
     fn push_notice(&self, notice: String) {
         lock(&self.notices).push(notice);
+        self.wake();
+    }
+
+    fn wake(&self) {
+        if let Some(wake) = lock(&self.wake).as_ref() {
+            let _ = wake.try_send(self.session_id.clone());
+        }
+    }
+
+    pub(super) fn set_wake(&self, wake: async_channel::Sender<String>) {
+        *lock(&self.wake) = Some(wake);
+    }
+
+    pub(super) fn has_notices(&self) -> bool {
+        !lock(&self.notices).is_empty()
     }
 
     /// The finished-job notices queued since the last turn, oldest first.
@@ -319,13 +445,16 @@ pub(super) struct Access {
     pub(super) shared: Arc<Shared>,
     pub(super) files: Arc<dyn ProjectFiles>,
     pub(super) commands: Option<CommandHost>,
-    pub(super) events: Sender<Event>,
+    pub(super) events: Events,
     pub(super) serial: Arc<AtomicU64>,
     /// The skills found for the current turn (see `skills::discover`).
     pub(super) skills: Mutex<Vec<CodeSkill>>,
     pub(super) skill_files: Option<Arc<dyn SkillFiles>>,
     /// How `webfetch` reaches the web; `None` where no HTTP client could be built.
     pub(super) web: Option<Arc<dyn sovra_adk::WebFetchTransport>>,
+    pub(super) search: Option<sovra_adk::SearchClient>,
+    /// The app's web switch governs Code search and page-reading aliases alike.
+    pub(super) web_enabled: Arc<AtomicBool>,
     /// The project's formatter setting; runs after each edit or write when on.
     pub(super) formatters: Arc<super::formatter::Formatters>,
     /// Saves long results whole and gives the helper the start; `None` in tests.
@@ -370,6 +499,18 @@ enum Wait {
     Until(Duration),
     /// Wait until the command ends (it is stopped at its own limit).
     ToTheEnd,
+}
+
+/// Foreground commands belong to the waiting tool future. Dropping that future
+/// (Stop, model cancellation, subagent cancellation) must also drop the process.
+struct ForegroundCommand(Option<tokio::task::AbortHandle>);
+
+impl Drop for ForegroundCommand {
+    fn drop(&mut self) {
+        if let Some(task) = &self.0 {
+            task.abort();
+        }
+    }
 }
 
 /// Where one command runs and how long it may take.
@@ -440,6 +581,7 @@ fn kind(request: &CodeToolRequest) -> CallKind {
         | CodeToolRequest::Glob { .. }
         | CodeToolRequest::Grep { .. }
         | CodeToolRequest::WebFetch(_)
+        | CodeToolRequest::WebSearch { .. }
         | CodeToolRequest::Skill { .. }
         | CodeToolRequest::Knowledge { .. }
         | CodeToolRequest::Question { .. }
@@ -515,6 +657,8 @@ async fn read_missing(
     path: String,
     offset: usize,
     limit: usize,
+    rules: PermissionSet,
+    context: CheckContext,
 ) -> Result<String, String> {
     let (folder, name) = match path.rsplit_once('/') {
         Some((folder, name)) => (folder.to_owned(), name.to_owned()),
@@ -524,9 +668,14 @@ async fn read_missing(
         let (files, root, folder) = (Arc::clone(&files), root.clone(), folder.clone());
         blocking_typed(move || files.list(&root, &folder)).await?
     };
-    let Ok(found) = listed else {
+    let Ok(mut found) = listed else {
         return Err(not_found_message(&path, &[]));
     };
+    // A corrected spelling is a different resource, not an extension of the
+    // original approval. Hide denied/ask-only names from suggestions as well.
+    found
+        .items
+        .retain(|entry| readable(&rules, context, &entry.path));
     let names: Vec<&str> = found
         .items
         .iter()
@@ -592,6 +741,8 @@ impl Access {
             skills: Mutex::new(Vec::new()),
             skill_files: None,
             web: self.web.clone(),
+            search: self.search.clone(),
+            web_enabled: Arc::clone(&self.web_enabled),
             formatters: Arc::clone(&self.formatters),
             output: self.output.clone(),
             // Subagents work on the project only; connected services stay with the
@@ -693,12 +844,34 @@ impl Access {
         })
         .await?;
         let content = match (request, edit) {
-            (CodeToolRequest::Write { content, .. }, _) => content.clone(),
+            (CodeToolRequest::Write { content, .. }, _) => {
+                if before
+                    .as_deref()
+                    .is_some_and(|text| text.starts_with('\u{feff}'))
+                    && !content.starts_with('\u{feff}')
+                {
+                    format!("\u{feff}{content}")
+                } else {
+                    content.clone()
+                }
+            }
             (_, Some((old, new, replace_all))) => {
                 let current = before
                     .as_deref()
                     .ok_or_else(|| format!("{path} doesn't exist. Use write_file to create it."))?;
-                apply_edit(current, &old, &new, replace_all).map_err(|error| error.to_string())?
+                apply_edit(current, &old, &new, replace_all).map_err(|error| {
+                    let can_read = sovra_core::code::decide(
+                        &self.rules(),
+                        &ToolAction::Read(sovra_core::code::resolve(&self.shared.root, &path)),
+                        self.context(),
+                    ) == Decision::Allow;
+                    match error {
+                        sovra_core::code::EditError::NotFound { .. } if !can_read => {
+                            sovra_core::code::EditError::NotFound { closest: None }.to_string()
+                        }
+                        other => other.to_string(),
+                    }
+                })?
             }
             _ => return Ok(None),
         };
@@ -743,6 +916,15 @@ impl Access {
                 offset,
                 limit,
             } => {
+                if let Some((output_root, output_name)) = self
+                    .output
+                    .as_ref()
+                    .and_then(|output| output.read_location(&path))
+                {
+                    let text =
+                        blocking(move || files.read_text(&output_root, &output_name)).await?;
+                    return Ok(number_lines(&text, offset, limit));
+                }
                 let read = {
                     let (files, root, path) = (Arc::clone(&files), root.clone(), path.clone());
                     blocking_typed(move || files.read_text(&root, &path)).await?
@@ -755,26 +937,28 @@ impl Access {
                     }
                     // Reading a folder lists it, paged like a file.
                     Err(ProjectFileError::IsFolder(_)) => {
-                        let listed = {
+                        let mut listed = {
                             let (files, root, path) =
                                 (Arc::clone(&files), root.clone(), path.clone());
                             blocking(move || files.list(&root, &path)).await?
                         };
+                        listed.items.retain(|entry| visible(&entry.path));
                         let mut out = format_listing(&listed, offset, limit);
                         out.push_str(&self.nested_instructions(&path).await);
                         Ok(out)
                     }
                     Err(ProjectFileError::NotFound(_)) => {
-                        read_missing(files, root, path, offset, limit).await
+                        read_missing(files, root, path, offset, limit, self.rules(), context).await
                     }
                     Err(error) => Err(error.to_string()),
                 }
             }
             CodeToolRequest::List { path } => {
-                let listed = {
+                let mut listed = {
                     let (files, root, path) = (Arc::clone(&files), root.clone(), path.clone());
                     blocking(move || files.list(&root, &path)).await?
                 };
+                listed.items.retain(|entry| visible(&entry.path));
                 let mut out = format_listing(&listed, 1, DEFAULT_READ_LINES);
                 out.push_str(&self.nested_instructions(&path).await);
                 Ok(out)
@@ -802,15 +986,27 @@ impl Access {
             CodeToolRequest::Edit { .. } | CodeToolRequest::Write { .. } => {
                 let prepared = prepared.ok_or("The change could not be prepared.")?;
                 let turn = *lock(&self.shared.turn);
-                let (relative, snapshot_files) = (prepared.path.clone(), Arc::clone(&files));
-                let snapshot_root = root.clone();
-                let before =
-                    blocking(move || snapshot_files.snapshot(&snapshot_root, &relative)).await?;
-                lock(&self.shared.checkpoints).record(turn, &prepared.path, before);
-                let (relative, content) = (prepared.path.clone(), prepared.content);
-                {
+                let checkpoint = self.shared.snapshots.load(Ordering::Relaxed);
+                let (relative, content, expected) = (
+                    prepared.path.clone(),
+                    prepared.content,
+                    prepared.before.clone(),
+                );
+                let before = {
                     let (files, root) = (Arc::clone(&files), root.clone());
-                    blocking(move || files.write(&root, &relative, content.as_bytes())).await?;
+                    blocking(move || {
+                        files.write_text_checked(
+                            &root,
+                            &relative,
+                            expected.as_deref(),
+                            &content,
+                            checkpoint,
+                        )
+                    })
+                    .await?
+                };
+                if let Some(before) = before {
+                    lock(&self.shared.checkpoints).record(turn, &prepared.path, before);
                 }
                 let mut change = prepared.change;
                 // OpenCode formats the file right after writing it; the change the
@@ -856,6 +1052,13 @@ impl Access {
             }
             CodeToolRequest::Subagent(task) => self.subagent(&task).await,
             CodeToolRequest::WebFetch(fetch) => self.fetch(&fetch).await,
+            CodeToolRequest::WebSearch { queries } => {
+                self.check_web_enabled()?;
+                let search = self.search.as_ref().ok_or("Web search is unavailable.")?;
+                let report = search.search_only(queries).await?;
+                serde_json::to_string(&report)
+                    .map_err(|error| format!("Could not format search results: {error}"))
+            }
             CodeToolRequest::Skill { id } => self.skill(&id).await,
             CodeToolRequest::Knowledge { query, limit } => self.knowledge(&query, limit).await,
             CodeToolRequest::Connected {
@@ -989,27 +1192,37 @@ impl Access {
     /// Fetches a page. Each redirect target is checked against the rules first; a
     /// rule that asks doesn't stop a redirect, only one that denies, as `OpenCode`.
     async fn fetch(&self, fetch: &WebFetchRequest) -> Result<String, String> {
+        self.check_web_enabled()?;
         let web = self
             .web
             .clone()
             .ok_or("Web pages can't be fetched on this computer.")?;
-        let rules = self.rules();
-        let context = self.context();
-        let allowed = move |next: &str| {
+        let allowed = |next: &str| {
+            self.check_web_enabled()?;
             let action = ToolAction::Tool {
                 action: "webfetch".to_owned(),
                 resource: next.to_owned(),
                 read_only: true,
             };
-            match sovra_core::code::decide(&rules, &action, context) {
+            match sovra_core::code::decide(&self.rules(), &action, self.context()) {
                 Decision::Deny(_) => Err(format!("A rule blocks fetching {next}.")),
                 Decision::Allow | Decision::Ask(_) => Ok(()),
             }
         };
-        let page = sovra_adk::web_fetch(&*web, fetch, &allowed)
-            .await
-            .map_err(|error| format!("Unable to fetch {}: {error}", fetch.url))?;
+        let page =
+            tokio::time::timeout(fetch.timeout, sovra_adk::web_fetch(&*web, fetch, &allowed))
+                .await
+                .map_err(|_| format!("Unable to fetch {}: Request timed out", fetch.url))?
+                .map_err(|error| format!("Unable to fetch {}: {error}", fetch.url))?;
         Ok(page.output)
+    }
+
+    fn check_web_enabled(&self) -> Result<(), String> {
+        if self.web_enabled.load(Ordering::Relaxed) {
+            Ok(())
+        } else {
+            Err("Web access is off. Turn on Web search to search or read web pages in Code.".into())
+        }
     }
 
     /// A skill's instructions, its folder and a sample of its files.
@@ -1078,22 +1291,40 @@ impl Access {
         let plan = CommandPlan::new(background, self.agent.is_some(), timeout_secs);
         let background = plan.background;
         let (done_tx, done_rx) = oneshot::channel::<(CallStatus, String)>();
+        // Close before spawning an immediate background command, so a very fast
+        // result always takes the background completion path.
+        let done_rx = if matches!(plan.wait, Wait::Not) {
+            drop(done_rx);
+            None
+        } else {
+            Some(done_rx)
+        };
+        let in_background = Arc::new(AtomicBool::new(background));
         let job = Job {
             host,
             command: command.to_owned(),
             dir,
             limit: plan.limit,
+            background: Arc::clone(&in_background),
             row: call.clone(),
             events: self.events.clone(),
             shared: Arc::clone(&self.shared),
         };
-        let task = self.spawner.spawn(job.run(done_tx));
+        self.shared.active_jobs.fetch_add(1, Ordering::AcqRel);
+        // Captured before spawn so cancellation before the first poll also releases
+        // ownership. Wake only after output and background notices are published.
+        let completion = JobCompletion(Arc::clone(&self.shared));
+        let task = self.spawner.spawn(async move {
+            let _completion = completion;
+            job.run(done_tx).await;
+        });
+        let mut foreground = ForegroundCommand((!background).then(|| task.abort_handle()));
         self.shared
             .add_job(call.call_id.clone(), command.to_owned(), task);
-        let waited = match plan.wait {
-            Wait::Not => None,
-            Wait::Until(limit) => tokio::time::timeout(limit, done_rx).await.ok(),
-            Wait::ToTheEnd => Some(done_rx.await),
+        let waited = match (plan.wait, done_rx) {
+            (Wait::Not, _) | (_, None) => None,
+            (Wait::Until(limit), Some(done_rx)) => tokio::time::timeout(limit, done_rx).await.ok(),
+            (Wait::ToTheEnd, Some(done_rx)) => Some(done_rx.await),
         };
         match waited {
             Some(Ok((status, output))) => {
@@ -1102,6 +1333,10 @@ impl Access {
             }
             Some(Err(_)) => Err("The command stopped before it reported.".to_owned()),
             None => {
+                // This is the explicit ownership transfer to the session. It is
+                // reached only for requested background work or a wait timeout.
+                foreground.0 = None;
+                in_background.store(true, Ordering::Relaxed);
                 lock(&self.in_background).insert(call.call_id.clone());
                 call.note = Some(if background {
                     "Running in the background.".to_owned()
@@ -1169,9 +1404,19 @@ struct Job {
     command: String,
     dir: PathBuf,
     limit: Duration,
+    background: Arc<AtomicBool>,
     row: CodeCall,
-    events: Sender<Event>,
+    events: Events,
     shared: Arc<Shared>,
+}
+
+struct JobCompletion(Arc<Shared>);
+
+impl Drop for JobCompletion {
+    fn drop(&mut self) {
+        self.0.active_jobs.fetch_sub(1, Ordering::AcqRel);
+        self.0.wake();
+    }
 }
 
 impl Job {
@@ -1183,6 +1428,7 @@ impl Job {
             let mut row = self.row.clone();
             let events = self.events.clone();
             let session_id = session_id.clone();
+            let background = Arc::clone(&self.background);
             async move {
                 let mut text = String::new();
                 while let Ok(event) = output_rx.recv().await {
@@ -1194,6 +1440,11 @@ impl Job {
                         let mut shown = text.clone();
                         shown.push_str(&partial);
                         row.output = output_tail(&shown);
+                        row.state = if background.load(Ordering::Relaxed) {
+                            CallState::Background
+                        } else {
+                            CallState::Running
+                        };
                         let _ = events.try_send(Event::Code(CodeEvent::Call {
                             session_id: session_id.clone(),
                             call: row.clone(),
@@ -1297,33 +1548,23 @@ impl ProjectAccess for Access {
             output: String::new(),
             change: None,
         };
-        if let CodeToolRequest::Todo { items } = &request {
-            return match validate_todos(items) {
-                Ok(()) => {
-                    let open = items
-                        .iter()
-                        .filter(|item| {
-                            matches!(
-                                item.status,
-                                sovra_core::code::TodoStatus::Pending
-                                    | sovra_core::code::TodoStatus::InProgress
-                            )
-                        })
-                        .count();
-                    self.shared.plan_open.store(open, Ordering::Relaxed);
-                    self.emit(CodeEvent::Todos {
-                        session_id: self.shared.session_id.clone(),
-                        items: items.clone(),
-                    });
-                    CodeToolOutcome::Done("Todo list updated.".to_owned())
+        let actions = request.actions(&self.shared.root);
+        let check = || {
+            let rules = self.rules();
+            let context = self.context();
+            let mut result = (None, Decision::Allow);
+            for action in &actions {
+                let decision = sovra_core::code::decide(&rules, action, context);
+                if matches!(decision, Decision::Deny(_)) {
+                    return (Some(action), decision);
                 }
-                Err(message) => CodeToolOutcome::Failed(message),
-            };
-        }
-        let action = request.action(&self.shared.root);
-        let decision = action.as_ref().map_or(Decision::Allow, |action| {
-            sovra_core::code::decide(&self.rules(), action, self.context())
-        });
+                if matches!(result.1, Decision::Allow) && matches!(decision, Decision::Ask(_)) {
+                    result = (Some(action), decision);
+                }
+            }
+            result
+        };
+        let (action, decision) = check();
         if let Decision::Deny(reason) = decision {
             call.state = CallState::Refused;
             call.note = Some(deny_note(reason).to_owned());
@@ -1343,10 +1584,7 @@ impl ProjectAccess for Access {
             }
         };
         if let Some(prepared) = &prepared {
-            if prepared.change.added == 0
-                && prepared.change.removed == 0
-                && !prepared.change.created
-            {
+            if prepared.before.as_deref() == Some(prepared.content.as_str()) {
                 call.state = CallState::Done;
                 "No change: the file already has this content.".clone_into(&mut call.output);
                 self.show(&call);
@@ -1357,7 +1595,7 @@ impl ProjectAccess for Access {
         if let Decision::Ask(reason) = decision {
             call.state = CallState::Asking;
             call.note = Some(ask_note(reason).to_owned());
-            let proposal = action.as_ref().and_then(sovra_core::code::proposal);
+            let proposal = action.and_then(sovra_core::code::proposal);
             match self.wait_for_answer(&mut call, proposal).await {
                 CodeAnswer::Decline => {
                     call.state = CallState::Declined;
@@ -1376,12 +1614,51 @@ impl ProjectAccess for Access {
                 }
             }
         }
+        // The policy may have changed while the card was open. A one-time
+        // approval settles an ask, but can never override a newly configured deny.
+        if let (_, Decision::Deny(reason)) = check() {
+            call.state = CallState::Refused;
+            call.note = Some(deny_note(reason).to_owned());
+            self.show(&call);
+            return CodeToolOutcome::Refused(deny_note(reason).to_owned());
+        }
+        if let CodeToolRequest::Todo { items } = &request {
+            let outcome = match validate_todos(items) {
+                Ok(()) => {
+                    let open = items
+                        .iter()
+                        .filter(|item| {
+                            matches!(
+                                item.status,
+                                sovra_core::code::TodoStatus::Pending
+                                    | sovra_core::code::TodoStatus::InProgress
+                            )
+                        })
+                        .count();
+                    self.shared.plan_open.store(open, Ordering::Relaxed);
+                    self.emit(CodeEvent::Todos {
+                        session_id: self.shared.session_id.clone(),
+                        items: items.clone(),
+                    });
+                    call.state = CallState::Done;
+                    "Todo list updated.".clone_into(&mut call.output);
+                    CodeToolOutcome::Done("Todo list updated.".to_owned())
+                }
+                Err(message) => {
+                    call.state = CallState::Failed;
+                    call.note = Some(message.clone());
+                    CodeToolOutcome::Failed(message)
+                }
+            };
+            self.show(&call);
+            return outcome;
+        }
         call.state = CallState::Running;
         self.show(&call);
         let outcome = match self.run(request, &mut call, prepared).await {
             Ok(report) => {
                 call.state = if lock(&self.in_background).remove(&call.call_id) {
-                    CallState::Running
+                    CallState::Background
                 } else {
                     CallState::Done
                 };

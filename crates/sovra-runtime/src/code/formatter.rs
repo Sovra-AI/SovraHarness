@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sovra_core::code::{Detection, Formatter, FormatterConfig, command_line, formatters_for};
@@ -31,6 +31,11 @@ enum Resolved {
 /// One session's formatter setting and what its probes found.
 #[derive(Debug)]
 pub(super) struct Formatters {
+    current: Mutex<Arc<Settings>>,
+}
+
+#[derive(Debug)]
+struct Settings {
     config: FormatterConfig,
     resolved: Mutex<HashMap<String, Resolved>>,
 }
@@ -38,15 +43,36 @@ pub(super) struct Formatters {
 impl Formatters {
     pub(super) fn new(config: FormatterConfig) -> Self {
         Self {
-            config,
-            resolved: Mutex::new(HashMap::new()),
+            current: Mutex::new(Arc::new(Settings {
+                config,
+                resolved: Mutex::new(HashMap::new()),
+            })),
+        }
+    }
+
+    /// Swap settings at a turn boundary. An already running formatter finishes
+    /// with its own snapshot; its probe results cannot pollute the new cache.
+    pub(super) fn replace(&self, config: FormatterConfig) {
+        let mut current = lock(&self.current);
+        if current.config != config {
+            *current = Arc::new(Settings {
+                config,
+                resolved: Mutex::new(HashMap::new()),
+            });
         }
     }
 
     pub(super) fn enabled(&self) -> bool {
-        self.config.enabled
+        lock(&self.current).config.enabled
     }
 
+    pub(super) async fn format(&self, root: &Path, relative: &str) -> bool {
+        let settings = Arc::clone(&lock(&self.current));
+        settings.format(root, relative).await
+    }
+}
+
+impl Settings {
     /// Formats `relative` (under `root`) with the first applicable formatter. Returns
     /// whether one ran successfully, so the caller re-reads the file.
     pub(super) async fn format(&self, root: &Path, relative: &str) -> bool {
@@ -437,7 +463,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let formatters = Formatters::new(config);
+        let formatters = Formatters::new(config.clone());
         assert!(formatters.format(&root, "src/a.txt").await);
         assert_eq!(
             std::fs::read_to_string(root.join("src/a.txt"))
@@ -457,6 +483,17 @@ mod tests {
         );
         let off = Formatters::new(FormatterConfig::default());
         assert!(!off.format(&root, "src/a.txt").await);
+        formatters.replace(FormatterConfig::default());
+        std::fs::write(root.join("src/a.txt"), "unformatted").unwrap();
+        assert!(!formatters.enabled());
+        assert!(!formatters.format(&root, "src/a.txt").await);
+        assert_eq!(
+            std::fs::read_to_string(root.join("src/a.txt")).unwrap(),
+            "unformatted"
+        );
+        formatters.replace(config);
+        assert!(formatters.enabled());
+        assert!(formatters.format(&root, "src/a.txt").await);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

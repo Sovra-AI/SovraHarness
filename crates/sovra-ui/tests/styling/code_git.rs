@@ -24,6 +24,7 @@ fn session() -> CodeSessionSummary {
         archived: false,
         device: None,
         language: None,
+        worktree_root: None,
     }
 }
 
@@ -172,7 +173,8 @@ fn removing_a_worktree_asks_first(cx: &mut TestAppContext) {
         Root::new(shell, window, cx)
     });
     let mut side = session();
-    side.folder = "/projects/garden/.sovra/worktrees/feat-side".into();
+    side.folder = "/custom/workspaces/feat-side".into();
+    side.worktree_root = Some(side.folder.clone());
     assert_eq!(take(&commands), CodeCommand::Load);
     deliver(
         &events,

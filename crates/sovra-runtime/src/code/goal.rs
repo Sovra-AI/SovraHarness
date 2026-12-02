@@ -523,17 +523,21 @@ mod tests {
                 home: None,
                 skill_library: None,
                 agent_files: None,
+                variables: Arc::default(),
             }),
             services: CodeServices::default(),
             store: None,
             approvals: None,
             book: Book::default(),
-            events: async_channel::unbounded().0,
+            events: async_channel::unbounded().0.into(),
             live: HashMap::new(),
             slash: HashMap::new(),
             git: HashMap::new(),
             browse: HashMap::new(),
             finished: async_channel::unbounded().0,
+            background: async_channel::unbounded().0,
+            pending_background: std::collections::HashSet::new(),
+            paused_background: std::collections::HashSet::new(),
             titled: async_channel::unbounded().0,
             named: std::collections::HashSet::new(),
             generation: 0,
@@ -552,6 +556,7 @@ mod tests {
             archived: false,
             device: None,
             language: None,
+            worktree_root: None,
         };
         actor.book.sessions.push(session.clone());
         actor.book.goal_serial = 1;
@@ -559,7 +564,10 @@ mod tests {
             session.id.clone(),
             GoalState::new(1, "Wait for tests".into()).unwrap(),
         );
-        actor.live(&session).await.unwrap();
+        actor
+            .live(&session, &sovra_core::code::ProjectConfig::default())
+            .await
+            .unwrap();
         actor
     }
 

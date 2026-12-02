@@ -51,18 +51,26 @@ pub struct WebFetchRequest {
     /// Already through [`fetch_url`]: http(s), no credentials, no fragment.
     pub url: String,
     pub format: FetchFormat,
-    pub timeout_secs: u64,
+    pub timeout: std::time::Duration,
 }
 
 impl WebFetchRequest {
     /// Validates the helper's arguments, applying the default and maximum timeout.
-    pub fn new(url: &str, format: FetchFormat, timeout_secs: Option<u64>) -> Result<Self, String> {
+    pub fn new(url: &str, format: FetchFormat, timeout_secs: Option<f64>) -> Result<Self, String> {
+        let timeout = match timeout_secs {
+            Some(seconds) => std::time::Duration::try_from_secs_f64(seconds)
+                .map_err(|_| "timeout must be a finite positive number")?,
+            None => std::time::Duration::from_secs(DEFAULT_FETCH_TIMEOUT_SECS),
+        };
+        if timeout.is_zero() || timeout > std::time::Duration::from_secs(MAX_FETCH_TIMEOUT_SECS) {
+            return Err(format!(
+                "timeout must be greater than zero and no more than {MAX_FETCH_TIMEOUT_SECS} seconds"
+            ));
+        }
         Ok(Self {
             url: fetch_url(url)?,
             format,
-            timeout_secs: timeout_secs
-                .unwrap_or(DEFAULT_FETCH_TIMEOUT_SECS)
-                .clamp(1, MAX_FETCH_TIMEOUT_SECS),
+            timeout,
         })
     }
 }
@@ -161,8 +169,8 @@ pub fn is_textual(mime: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        FetchFormat, MAX_FETCH_TIMEOUT_SECS, WebFetchRequest, fetch_url, is_textual, mime_of,
-        redirect_target, site_patterns,
+        FetchFormat, WebFetchRequest, fetch_url, is_textual, mime_of, redirect_target,
+        site_patterns,
     };
 
     #[test]
@@ -214,12 +222,18 @@ mod tests {
 
     #[test]
     fn requests_bound_the_timeout() {
-        let request = WebFetchRequest::new("https://example.com", FetchFormat::Text, Some(9_999))
-            .expect("ok");
-        assert_eq!(request.timeout_secs, MAX_FETCH_TIMEOUT_SECS);
+        for timeout in [0.0, -1.0, 120.01, f64::INFINITY, f64::NAN] {
+            assert!(
+                WebFetchRequest::new("https://example.com", FetchFormat::Text, Some(timeout))
+                    .is_err()
+            );
+        }
+        let request = WebFetchRequest::new("https://example.com", FetchFormat::Text, Some(0.125))
+            .expect("fractional timeout");
+        assert_eq!(request.timeout, std::time::Duration::from_millis(125));
         let default =
             WebFetchRequest::new("https://example.com", FetchFormat::default(), None).expect("ok");
-        assert_eq!(default.timeout_secs, 30);
+        assert_eq!(default.timeout, std::time::Duration::from_secs(30));
         assert_eq!(default.format, FetchFormat::Markdown);
         assert_eq!(FetchFormat::parse("html"), Some(FetchFormat::Html));
         assert_eq!(FetchFormat::parse("pdf"), None);

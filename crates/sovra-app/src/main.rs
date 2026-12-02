@@ -182,6 +182,13 @@ fn main() -> anyhow::Result<ExitCode> {
             code: Some(sovra_runtime::CodeConfig {
                 directory: data_dir.as_path().join("code"),
                 global_instructions: global_instruction_files(),
+                variables: Arc::new(sovra_core::code::ConfigVariables::new(
+                    std::env::vars_os()
+                        .filter_map(|(name, value)| {
+                            Some((name.into_string().ok()?, value.into_string().ok()?))
+                        })
+                        .collect(),
+                )),
                 global_config: directories::UserDirs::new()
                     .map(|dirs| dirs.home_dir().join(".config").join("opencode")),
                 global_commands: directories::UserDirs::new().map(|dirs| {
