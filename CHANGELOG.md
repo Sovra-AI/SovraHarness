@@ -26,7 +26,7 @@ package version.
   longer proposes SurrealDB 4.
 ||||||| parent of 370e13a (📝 docs(readme): show what Sovra is at a glance, with screenshots)
 - **A README you can take in at a glance.** The front page now opens with pictures of
-  the app (Skills, Training and Plugins), a short table of what Sovra does, and links to
+  the app (Chat, Skills, Code, Training and Plugins), a short table of what Sovra does, and links to
   each guide. The Code workspace and File explorer details it used to carry moved to
   [Code tab](docs/code-tab.md) and [Files](docs/files.md).
 

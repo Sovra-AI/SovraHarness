@@ -24,7 +24,7 @@ Private, on your own computers, in one native app for macOS, Windows and Linux.<
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-<img src="docs/images/readme/skills.png" alt="Sovra's Skills page: a searchable list of everything Sovra can help with, each with an example to try" width="900">
+<img src="docs/images/readme/chat.png" alt="The Sovra app: a sidebar with Chat, Code, Skills, Plugins, Team, Artifacts, Schedules and Groups, and a chat box asking what is on your mind" width="900">
 
 </div>
 
@@ -56,6 +56,17 @@ small AI models from your own text, with the computers in your group helping.
   </tr>
 </table>
 
+<table>
+  <tr>
+    <td width="50%" valign="top"><a href="docs/images/readme/skills.png"><img src="docs/images/readme/skills.png" alt="The Skills page: a searchable list of everything Sovra can help with, each with an example to try"></a><br><sub><b>Skills.</b> Everything Sovra can do, each with an example to try.</sub></td>
+    <td width="50%" valign="top"><a href="docs/images/readme/code.png"><img src="docs/images/readme/code.png" alt="The Code workspace: a project's files, an open Python file, and a box to ask for a change with Ask first, Edits allowed, Plan only and Auto modes"></a><br><sub><b>Code.</b> Open a folder, ask for a change, approve each edit.</sub></td>
+  </tr>
+  <tr>
+    <td valign="top"><a href="docs/images/readme/training.png"><img src="docs/images/readme/training.png" alt="A finished training run: a loss chart, rounds, speed, and a sample of what the model writes"></a><br><sub><b>Training.</b> A live chart and a sample of what your model writes.</sub></td>
+    <td valign="top"><a href="docs/images/readme/plugins.png"><img src="docs/images/readme/plugins.png" alt="The Plugins page with the Raspberry Pi and BeagleBone plugins made by Sovra"></a><br><sub><b>Plugins.</b> One click installs a plugin made by Sovra.</sub></td>
+  </tr>
+</table>
+
 The interface has a guided tour, a language picker, Arabic right-to-left layout and
 adjustable text size.
 
@@ -65,7 +76,7 @@ Pick some text, press **Start training**, and watch a model learn to write like 
 training engine is inside the app: no cloud account, no Python, no model download.
 
 <p align="center">
-  <img src="docs/images/readme/training.png" alt="The Training page: this computer's processor, memory and graphics card, and a choice of text to learn from" width="860">
+  <img src="docs/images/readme/training.png" alt="A finished training run: a loss chart, rounds, speed, and a sample of what the model writes" width="860">
 </p>
 
 - **Your group's computers help**, and everyone receives the finished model.
@@ -98,10 +109,6 @@ sequenceDiagram
 
 **Plugins → Made by Sovra** lists the plugins the Sovra team publishes. One click installs
 a plugin and turns it on, then offers its first steps as buttons.
-
-<p align="center">
-  <img src="docs/images/readme/plugins.png" alt="The Plugins page with the Raspberry Pi and BeagleBone plugins made by Sovra" width="860">
-</p>
 
 <table>
   <tr>
