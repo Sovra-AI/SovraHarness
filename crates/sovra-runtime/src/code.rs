@@ -1771,7 +1771,7 @@ impl Actor {
                 .unwrap_or("Project"),
         );
         let mut session = CodeSessionSummary {
-            thinking: Default::default(),
+            thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
             id: crate::private_storage::random_secret()?,
             title,
             folder: project.folder,

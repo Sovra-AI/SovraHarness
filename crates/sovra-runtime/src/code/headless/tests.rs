@@ -17,7 +17,7 @@ use crate::Client;
 
 fn session() -> CodeSessionSummary {
     CodeSessionSummary {
-        thinking: Default::default(),
+        thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
         id: "h1".into(),
         title: "Project".into(),
         folder: "/work/project".into(),

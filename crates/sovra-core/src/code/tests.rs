@@ -5,7 +5,7 @@ use super::{
 
 fn session(id: &str, mode: PermissionMode) -> CodeSessionSummary {
     CodeSessionSummary {
-        thinking: Default::default(),
+        thinking: crate::ai_tiers::ThinkingLevel::default(),
         id: id.to_owned(),
         title: format!("Session {id}"),
         folder: format!("/work/{id}"),

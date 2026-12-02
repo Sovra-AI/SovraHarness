@@ -63,7 +63,7 @@ pub(super) fn deliver(
 
 fn session(id: &str) -> CodeSessionSummary {
     CodeSessionSummary {
-        thinking: Default::default(),
+        thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
         id: id.into(),
         title: format!(
             "Improve the website for our community garden · {}",

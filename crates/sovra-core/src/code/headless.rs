@@ -436,7 +436,7 @@ mod tests {
     #[test]
     fn continue_picks_the_folders_latest_session() {
         let session = |id: &str, folder: &str, archived: bool| CodeSessionSummary {
-            thinking: Default::default(),
+            thinking: crate::ai_tiers::ThinkingLevel::default(),
             id: id.into(),
             title: id.into(),
             folder: folder.into(),
