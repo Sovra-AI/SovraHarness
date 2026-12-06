@@ -43,6 +43,7 @@ mod my_ais_view;
 mod native_surface;
 mod onboarding_bar;
 mod plugin_browser;
+mod pool_card;
 mod raspberry_pi_gpio_view;
 mod raspberry_pi_pairing_view;
 mod raspberry_pi_view;

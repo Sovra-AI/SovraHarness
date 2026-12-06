@@ -749,6 +749,8 @@ package version.
 
 - **Work log clock.** A second report of a step that is already on the log leaves the clock where it was.
 
+- **Computer pool cards in chat.** Setting up a pool, adding a computer, checking the pool, and running a job each show a card on the reply. The card lists the setup steps, every computer and what it offers, or the job, where it was placed, and the files brought back. A computer that stopped responding is shown as lost. Helpers draw the card with the new **Show a computer pool card** skill, which the Computer pool plugin's instructions use, and anything that looks like the pool's join secret is left off it.
+
 ## [0.9.0] — 2026-11-24
 
 - **Continue as guest.** The sign-in screen lets you open Sovra without a name, email, or password. The visit is remembered until you sign out. Creating an account or signing in takes its place. A guest cannot accept or end a company decision.

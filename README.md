@@ -146,7 +146,8 @@ has the first run, group steps, every setting, privacy details and limits.
   **What you can do next** then offers its first steps as buttons. The first is **Computer pool**
   ([Sovra-AI/sovra-compute-pool](https://github.com/Sovra-AI/sovra-compute-pool)):
   join your Linux computers into one pool and run big jobs, such as AI training, on
-  their processors and graphics cards.
+  their processors and graphics cards. Chat shows a card for setup, for the computers,
+  and for a job.
   **Supabase** ([Sovra-AI/sovra-supabase](https://github.com/Sovra-AI/sovra-supabase))
   runs Supabase on your own computer in Docker, with nothing in the cloud: install,
   press **Set it up here** (Sovra installs Docker and the Supabase tool and starts it,

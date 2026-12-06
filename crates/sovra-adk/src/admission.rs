@@ -15,6 +15,7 @@ pub(crate) const ERROR_CODE: &str = "model.sovra.context_budget";
 /// request would not otherwise fit. Reading files, findings, saved details and
 /// helpers are never on this list.
 const OPTIONAL_TOOLS: &[&str] = &[
+    sovra_core::pool::SHOW_POOL_CARD_TOOL_NAME,
     "render_progress",
     "render_alert",
     "render_confirm",

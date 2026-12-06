@@ -51,9 +51,13 @@ only turned on; nothing is downloaded. The card then says **Installed · On** an
 lists **What you can do next**. For Computer pool these are **Set up the pool**,
 **Add another computer**, **Run a job** and **Check on the pool**. Each one opens
 chat with that skill and a request ready to send, so there is always an obvious
-next step after setup. The card also says that the pool is separate from the
-**Training** page: Training teaches Sovra's own small models with your group, and
-the pool runs programs you choose on your computers. It also appears under **Your plugins** with its everyday name,
+next step after setup. While that work is going, the reply shows a card: the
+setup steps, each computer and what it is busy with, or the job and the files
+it brought back. A computer that has stopped responding is shown as lost. The
+plugin card also says that the pool is separate from the **Training** page:
+Training teaches Sovra's own small models with your group, and the pool runs
+programs you choose on your computers. It also appears under **Your plugins**
+with its everyday name,
 where **Turn off**, **Check for update** and **Remove** work as for any plugin.
 
 An official plugin that works through a service names it
