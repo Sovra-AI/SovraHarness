@@ -745,6 +745,8 @@ package version.
   Helpers are now told to quote only wording that appears in a passage and to
   describe a table row instead; the same model then answered plainly.
 
+- **Work log clock.** A second report of a step that is already on the log leaves the clock where it was.
+
 ## [0.9.0] — 2026-11-24
 
 - **Continue as guest.** The sign-in screen lets you open Sovra without a name, email, or password. The visit is remembered until you sign out. Creating an account or signing in takes its place. A guest cannot accept or end a company decision.
