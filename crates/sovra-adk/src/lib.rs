@@ -958,6 +958,8 @@ impl AdkHarness {
                     }
                     let message = if err.is_model() && err.is_unauthorized() {
                         rejected_key_message(&self.response_model.provider)
+                    } else if let Some(credits) = credits_block_reply(&err) {
+                        credits
                     } else if sovra_core::work::is_step_limit_error(&err.to_string()) {
                         sovra_core::work::STEP_LIMIT_MESSAGE.to_owned()
                     } else {
@@ -1146,6 +1148,32 @@ async fn forward_adk_event(
     true
 }
 
+/// Page that adds the credits this refusal is about.
+const OPENROUTER_CREDITS_URL: &str = "https://openrouter.ai/settings/credits";
+
+/// Machine code for that refusal. The visible prefix is still `model.forbidden`.
+const OPENROUTER_INSUFFICIENT_CREDITS: &str = "model.openrouter.insufficient_credits";
+
+/// The model message for a turn that would pass the credit limit while other
+/// requests are still running. Matched exactly, so a different refusal does not
+/// send someone to the credits page.
+const CREDITS_BLOCK_MESSAGE: &str = "This request would exceed your available credits given your current in-flight requests. Retry after in-flight requests settle, or add credits.";
+
+/// Plain wording for that credits block. `None` for every other model failure.
+fn credits_block_reply(err: &adk_core::AdkError) -> Option<String> {
+    let credits_block = err.is_model()
+        && err.category == adk_core::ErrorCategory::Forbidden
+        && err.code == OPENROUTER_INSUFFICIENT_CREDITS
+        && err.message == CREDITS_BLOCK_MESSAGE;
+    if credits_block {
+        Some(format!(
+            "This reply stopped because it would use more credits than you have while other work is still running. You can wait for that work to finish, or add credits at {OPENROUTER_CREDITS_URL}."
+        ))
+    } else {
+        None
+    }
+}
+
 /// Says what to do instead of showing the raw `model.unauthorized` code: the reply
 /// failed because the service refused the saved key, which only a new key fixes.
 fn rejected_key_message(provider: &str) -> String {
@@ -1319,6 +1347,113 @@ mod tests {
             );
             assert!(!error.contains("unauthorized"), "{error}");
         });
+    }
+
+    struct CreditsBlockLlm;
+
+    #[async_trait::async_trait]
+    impl Llm for CreditsBlockLlm {
+        fn name(&self) -> &'static str {
+            "credits-block"
+        }
+
+        async fn generate_content(
+            &self,
+            _request: LlmRequest,
+            _stream: bool,
+        ) -> adk_core::Result<LlmResponseStream> {
+            Err(adk_core::AdkError::new(
+                adk_core::ErrorComponent::Model,
+                adk_core::ErrorCategory::Forbidden,
+                OPENROUTER_INSUFFICIENT_CREDITS,
+                CREDITS_BLOCK_MESSAGE,
+            ))
+        }
+    }
+
+    struct OtherForbiddenLlm;
+
+    #[async_trait::async_trait]
+    impl Llm for OtherForbiddenLlm {
+        fn name(&self) -> &'static str {
+            "other-forbidden"
+        }
+
+        async fn generate_content(
+            &self,
+            _request: LlmRequest,
+            _stream: bool,
+        ) -> adk_core::Result<LlmResponseStream> {
+            Err(adk_core::AdkError::new(
+                adk_core::ErrorComponent::Model,
+                adk_core::ErrorCategory::Forbidden,
+                OPENROUTER_INSUFFICIENT_CREDITS,
+                "This model is not enabled for your team.",
+            ))
+        }
+    }
+
+    /// Runs one turn and folds every event onto the conversation, the way a live reply does.
+    fn saved_reply(llm: Arc<dyn Llm>, seed: u128) -> String {
+        futures::executor::block_on(async move {
+            let mut state = sovra_core::WorkspaceState::new(seed);
+            let session = state.session_id.clone();
+            let harness =
+                AdkHarness::with_llm_and_tools(&AgentConfig::default(), llm, vec![]).expect("turn");
+            let (tx, rx) = async_channel::unbounded();
+            harness.run_prompt(&session, "Hi", &tx).await;
+            while let Ok(event) = rx.try_recv() {
+                state.apply_event(&event);
+            }
+            state
+                .threads
+                .iter()
+                .find(|thread| thread.id == session)
+                .and_then(|thread| {
+                    thread.messages.iter().rev().find(|message| {
+                        message.role == sovra_core::MessageRole::Assistant
+                            && !message.text.is_empty()
+                    })
+                })
+                .map(|message| message.text.clone())
+                .expect("saved reply")
+        })
+    }
+
+    #[test]
+    fn a_credits_block_gives_the_billing_url_and_other_failures_do_not() {
+        let credits = saved_reply(Arc::new(CreditsBlockLlm), 3);
+        assert!(
+            credits.contains("https://openrouter.ai/settings/credits"),
+            "{credits}"
+        );
+        assert!(!credits.contains("console.x.ai"), "{credits}");
+        assert!(credits.to_ascii_lowercase().contains("wait"), "{credits}");
+        assert!(
+            credits.to_ascii_lowercase().contains("add credits"),
+            "{credits}"
+        );
+        assert!(
+            credits.contains("You can wait for that work to finish, or add credits at"),
+            "{credits}"
+        );
+
+        let refused = saved_reply(Arc::new(RejectedKeyLlm), 4);
+        assert!(
+            !refused.contains("https://openrouter.ai/settings/credits"),
+            "{refused}"
+        );
+        assert!(refused.contains("didn't accept your key"), "{refused}");
+
+        let other = saved_reply(Arc::new(OtherForbiddenLlm), 5);
+        assert!(
+            !other.contains("https://openrouter.ai/settings/credits"),
+            "{other}"
+        );
+        assert!(
+            other.contains("This model is not enabled for your team."),
+            "{other}"
+        );
     }
 
     struct StreamingLlm;

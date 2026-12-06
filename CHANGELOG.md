@@ -673,6 +673,8 @@ package version.
 
 - Hover over a Knowledge map point or its label to highlight its direct connections. The rest of the map turns grey until the pointer moves away.
 
+- **Out of credits.** When a reply stops because it would use more credits than you have while other work is still running, the note says you can wait or add credits at https://openrouter.ai/settings/credits.
+
 - The Knowledge map fills the desktop workspace. Scroll over any point or label to zoom around the pointer. Search and filters open on demand.
 
 - **Explore all your knowledge on one map.** Open the map from Knowledge, show the collections you want and follow a relationship back to the wording behind it. Folder and finding counts cover the index, and you can draw more records as you explore.
