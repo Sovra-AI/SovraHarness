@@ -29,6 +29,7 @@ sovra-ui = { workspace = true }
 # `gpu`: the shipped app trains on a working graphics card when the computer has
 # one, and on the processor otherwise. The engine opens and checks the card itself.
 sovra-train = { workspace = true, features = ["gpu"] }
+sovra-tune = { workspace = true }
 sovra-telegram = { workspace = true }
 sovra-whatsapp = { workspace = true }
 sovra-laya = { workspace = true }

@@ -42,6 +42,7 @@ impl Trainer {
                 engine: engine.clone(),
                 directory: directory.clone(),
                 outlets: None,
+                tuner: None,
             }),
         );
         Self {

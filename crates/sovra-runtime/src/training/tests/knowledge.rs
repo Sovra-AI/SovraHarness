@@ -396,6 +396,7 @@ async fn marks_set_from_the_page_decide_what_trains_and_what_the_pool_gets() {
                 engine: Arc::new(Engine::new(2)),
                 directory: root.clone(),
                 outlets: None,
+                tuner: None,
             }),
             memory: Some(factory),
             index: Some(folders.clone()),

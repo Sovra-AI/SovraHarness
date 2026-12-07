@@ -211,6 +211,7 @@ fn main() -> anyhow::Result<ExitCode> {
                 engine: Arc::new(sovra_train::BurnTrainingEngine::default()),
                 directory: data_dir.as_path().join("training"),
                 outlets: Some(model_outlets),
+                tuner: Some(Arc::new(sovra_tune::CandleTuneEngine::new())),
             }),
             memory: Some(memory),
             memory_extraction_slots: read_memory_extraction_slots(),

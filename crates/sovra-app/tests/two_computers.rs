@@ -117,6 +117,7 @@ impl Computer {
                     engine: Arc::new(sovra_train::BurnTrainingEngine::processor()),
                     directory: dir.join("training"),
                     outlets: None,
+                    tuner: None,
                 }),
                 memory,
                 groups: Some(GroupServices {

@@ -86,35 +86,41 @@ pub(crate) async fn write_private_bytes_owned<T: Send + 'static>(
     let root = directory.to_owned();
     let name = name.to_owned();
     tokio::task::spawn_blocking(move || {
-        use std::io::Write as _;
         let _owner = owner;
-        private_directory(&root)?;
-        let temporary = root.join(format!(".{}", random_secret()?));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(0o600);
-        }
-        let result = (|| {
-            let mut file = options.open(&temporary).map_err(|error| io_error(&error))?;
-            file.write_all(&bytes).map_err(|error| io_error(&error))?;
-            file.sync_all().map_err(|error| io_error(&error))?;
-            std::fs::rename(&temporary, root.join(name)).map_err(|error| io_error(&error))?;
-            #[cfg(unix)]
-            File::open(&root)
-                .and_then(|directory| directory.sync_all())
-                .map_err(|error| io_error(&error))?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = std::fs::remove_file(temporary);
-        }
-        result
+        write_private_now(&root, &name, &bytes)
     })
     .await
     .map_err(|_| "Private file task failed.".to_owned())?
+}
+
+/// Replaces `root/name` with `bytes` as an owner-only file, whole or not at
+/// all: written beside it, synced, then renamed over it. Blocking.
+pub(crate) fn write_private_now(root: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write as _;
+    private_directory(root)?;
+    let temporary = root.join(format!(".{}", random_secret()?));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let result = (|| {
+        let mut file = options.open(&temporary).map_err(|error| io_error(&error))?;
+        file.write_all(bytes).map_err(|error| io_error(&error))?;
+        file.sync_all().map_err(|error| io_error(&error))?;
+        std::fs::rename(&temporary, root.join(name)).map_err(|error| io_error(&error))?;
+        #[cfg(unix)]
+        File::open(root)
+            .and_then(|directory| directory.sync_all())
+            .map_err(|error| io_error(&error))?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(temporary);
+    }
+    result
 }
 
 pub(crate) async fn read_private(directory: &Path, name: &str) -> Result<Vec<u8>, String> {

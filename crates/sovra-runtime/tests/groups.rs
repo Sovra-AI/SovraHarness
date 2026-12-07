@@ -2198,6 +2198,7 @@ impl TrainedFamily {
                 engine: engine.clone(),
                 directory: dir.path().join("training"),
                 outlets: None,
+                tuner: None,
             }),
         );
         mum.send(GroupCommand::Create {
