@@ -15,32 +15,48 @@ pub trait CredentialStore: Send + Sync {
     fn delete(&self, id: &str) -> Result<(), ModelError>;
 }
 
+mod split;
+
+const KEYCHAIN_SERVICE: &str = "com.Sovra.SovraHarness.models";
+
+/// The operating system's keychain. A value too long for one entry (Windows
+/// Credential Manager allows 1280 characters) is kept across several: see `split`.
 #[derive(Debug, Default)]
 pub struct OsCredentialStore;
 
-impl CredentialStore for OsCredentialStore {
-    fn get(&self, id: &str) -> Result<ModelSecret, ModelError> {
-        let entry = keyring::Entry::new("com.Sovra.SovraHarness.models", id)
-            .map_err(|_| credential_error())?;
+impl split::Entries for OsCredentialStore {
+    fn read(&self, id: &str) -> Result<Option<String>, ModelError> {
+        let entry = keyring::Entry::new(KEYCHAIN_SERVICE, id).map_err(|_| credential_error())?;
         match entry.get_password() {
-            Ok(secret) => Ok(ModelSecret(secret)),
-            Err(keyring::Error::NoEntry) => Ok(ModelSecret::default()),
+            Ok(secret) => Ok(Some(secret)),
+            Err(keyring::Error::NoEntry) => Ok(None),
             Err(_) => Err(credential_error()),
         }
     }
-    fn set(&self, id: &str, secret: &ModelSecret) -> Result<(), ModelError> {
-        keyring::Entry::new("com.Sovra.SovraHarness.models", id)
+    fn write(&self, id: &str, value: &str) -> Result<(), ModelError> {
+        keyring::Entry::new(KEYCHAIN_SERVICE, id)
             .map_err(|_| credential_error())?
-            .set_password(&secret.0)
+            .set_password(value)
             .map_err(|_| credential_error())
     }
-    fn delete(&self, id: &str) -> Result<(), ModelError> {
-        let entry = keyring::Entry::new("com.Sovra.SovraHarness.models", id)
-            .map_err(|_| credential_error())?;
+    fn remove(&self, id: &str) -> Result<(), ModelError> {
+        let entry = keyring::Entry::new(KEYCHAIN_SERVICE, id).map_err(|_| credential_error())?;
         match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(_) => Err(credential_error()),
         }
+    }
+}
+
+impl CredentialStore for OsCredentialStore {
+    fn get(&self, id: &str) -> Result<ModelSecret, ModelError> {
+        split::get(self, id).map(ModelSecret)
+    }
+    fn set(&self, id: &str, secret: &ModelSecret) -> Result<(), ModelError> {
+        split::set(self, id, &secret.0, split::ENTRY_UNITS)
+    }
+    fn delete(&self, id: &str) -> Result<(), ModelError> {
+        split::delete(self, id)
     }
 }
 
@@ -147,7 +163,15 @@ pub struct ModelRepository {
     directory: PathBuf,
     credentials: Arc<dyn CredentialStore>,
     environment_keys: BTreeMap<String, ModelSecret>,
+    /// One HTTP client per request time limit, shared by every clone of this
+    /// repository, so repeated requests reuse an open connection instead of
+    /// paying for a new one (and a new TLS handshake) each time.
+    clients: Arc<std::sync::Mutex<BTreeMap<u64, reqwest::Client>>>,
 }
+
+/// Time limits are a setting, so the cache is bounded: past this many distinct
+/// limits it starts again.
+const MAX_CACHED_CLIENTS: usize = 8;
 
 impl std::fmt::Debug for ModelRepository {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -167,7 +191,29 @@ impl ModelRepository {
             directory,
             credentials,
             environment_keys,
+            clients: Arc::default(),
         }
+    }
+
+    /// The shared HTTP client for `connection`'s time limit.
+    pub(crate) fn http_client(
+        &self,
+        connection: &ModelConnection,
+    ) -> Result<reqwest::Client, ModelError> {
+        // A panic while holding the lock leaves a plain map, never a broken invariant.
+        let mut clients = self
+            .clients
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(client) = clients.get(&connection.timeout_seconds) {
+            return Ok(client.clone());
+        }
+        let client = crate::connection::client(connection)?;
+        if clients.len() >= MAX_CACHED_CLIENTS {
+            clients.clear();
+        }
+        clients.insert(connection.timeout_seconds, client.clone());
+        Ok(client)
     }
 
     pub fn load(&self) -> Result<SavedModels, ModelError> {
@@ -292,6 +338,20 @@ fn atomic_json(path: &Path, value: &impl Serialize) -> Result<(), ModelError> {
 mod tests {
     use super::*;
 
+    /// Windows Credential Manager refuses one value this long; it must still save.
+    /// CI only type-checks on Windows, so this runs on a Windows developer machine.
+    #[cfg(windows)]
+    #[test]
+    fn a_value_longer_than_one_windows_entry_is_saved_and_read_back() {
+        let id = format!("sovra-test-long-value-{}", std::process::id());
+        let long = "k".repeat(3000);
+        let store = OsCredentialStore;
+        store.set(&id, &ModelSecret(long.clone())).unwrap();
+        assert_eq!(store.get(&id).unwrap().0, long);
+        store.delete(&id).unwrap();
+        assert_eq!(store.get(&id).unwrap().0, "");
+    }
+
     #[test]
     fn dev_credentials_roundtrip_without_exposing_values_or_accepting_paths() {
         let path = std::env::temp_dir().join(format!("sovra-dev-key-test-{}", std::process::id()));
@@ -399,6 +459,31 @@ mod tests {
             Ok(())
         }
     }
+    #[test]
+    fn requests_with_the_same_time_limit_share_one_http_client() {
+        let repository = ModelRepository::new(
+            std::env::temp_dir(),
+            Arc::new(MemoryCredentials::default()),
+            BTreeMap::new(),
+        );
+        let mut connection = ModelConnection::new("ollama", ProviderKind::Ollama);
+        let cached = |repository: &ModelRepository| repository.clients.lock().unwrap().len();
+        repository.http_client(&connection).unwrap();
+        repository.http_client(&connection).unwrap();
+        // A clone (the runtime hands clones to its tasks) shares the same clients.
+        let handed_to_a_task = repository.clone();
+        handed_to_a_task.http_client(&connection).unwrap();
+        assert_eq!(cached(&repository), 1);
+        connection.timeout_seconds += 1;
+        repository.http_client(&connection).unwrap();
+        assert_eq!(cached(&repository), 2);
+        for extra in 0..20 {
+            connection.timeout_seconds += 1 + extra;
+            repository.http_client(&connection).unwrap();
+        }
+        assert!(cached(&repository) <= MAX_CACHED_CLIENTS);
+    }
+
     #[test]
     fn environment_credentials_are_bound_to_protocol_id_and_endpoint() {
         let repo = ModelRepository::new(

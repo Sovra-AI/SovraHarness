@@ -55,6 +55,33 @@ impl HttpStorage {
             .as_ref()
             .map_err(|message| StorageError::Failed(message.clone()))
     }
+
+    /// Whether a file is already at `path`, without downloading it. A refusal
+    /// (wrong sign-in, no permission) is an error, never "not there": a caller
+    /// choosing a free name must not take a refusal as permission to overwrite.
+    pub async fn exists(
+        &self,
+        place: &StoragePlace,
+        secret: &StorageSecret,
+        path: &str,
+    ) -> Result<bool, StorageError> {
+        let http = self.http()?;
+        match place.protocol() {
+            StorageProtocol::S3 => s3::exists(http, place, secret, path).await,
+            StorageProtocol::WebDav => webdav::exists(http, place, secret, path).await,
+            StorageProtocol::AzureBlob => azure::exists(http, place, secret, path).await,
+        }
+    }
+}
+
+/// What the answer to a `HEAD` for a file says: there, not there, or (`None`) a
+/// refusal that says neither.
+fn found(status: u16) -> Option<bool> {
+    match status {
+        200..=299 => Some(true),
+        404 => Some(false),
+        _ => None,
+    }
 }
 
 /// What Sovra was doing when a service said no, for the words of the answer.

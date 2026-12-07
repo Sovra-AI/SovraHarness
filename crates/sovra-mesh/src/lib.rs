@@ -184,6 +184,11 @@ struct Limits {
     /// Bytes of requests that may be held, still arriving or being unpacked,
     /// across every connection at once.
     max_reading_bytes: usize,
+    /// The largest request taken from a computer the handler does not know
+    /// (see [`PeerHandler::knows`]), on the wire and unpacked. Such a computer
+    /// can only ask to join, which is a few kilobytes; its requests are also
+    /// read one at a time.
+    max_unknown_bytes: usize,
 }
 
 impl Default for Limits {
@@ -193,6 +198,7 @@ impl Default for Limits {
             read_per_mib: std::time::Duration::from_secs(60),
             max_incoming: 256,
             max_reading_bytes: 16 * MAX_PEER_MESSAGE_BYTES,
+            max_unknown_bytes: 64 * 1024,
         }
     }
 }
@@ -755,17 +761,26 @@ fn unframe<T: serde::de::DeserializeOwned>(
     bytes: &[u8],
     deflated: bool,
 ) -> Result<T, TransportError> {
+    unframe_within(bytes, deflated, MAX_PEER_MESSAGE_BYTES)
+}
+
+/// [`unframe`] with a smaller ceiling, for a computer that is not known yet.
+fn unframe_within<T: serde::de::DeserializeOwned>(
+    bytes: &[u8],
+    deflated: bool,
+    max_bytes: usize,
+) -> Result<T, TransportError> {
     use std::io::Read as _;
     if !deflated {
         return decode(bytes);
     }
-    let limit = u64::try_from(MAX_PEER_MESSAGE_BYTES).unwrap_or(u64::MAX);
+    let limit = u64::try_from(max_bytes).unwrap_or(u64::MAX);
     let mut json = Vec::new();
     flate2::read::DeflateDecoder::new(bytes)
         .take(limit.saturating_add(1))
         .read_to_end(&mut json)
         .map_err(|error| TransportError::Protocol(error.to_string()))?;
-    if json.len() > MAX_PEER_MESSAGE_BYTES {
+    if json.len() > max_bytes {
         return Err(TransportError::Protocol("message too large".into()));
     }
     decode(&json)
@@ -875,15 +890,33 @@ async fn serve_requests(
     deflated: bool,
     link: Link,
 ) {
-    while let Ok((send, recv)) = connection.accept_bi().await {
+    while let Ok((mut send, mut recv)) = connection.accept_bi().await {
+        let travelling = Travelling::start(&link.busy);
+        let arrived = if handler.knows(from).await {
+            Arrived::Unread
+        } else {
+            // A computer nobody here knows: its request is read here, before
+            // the next of its streams is taken, and only up to a small size.
+            // So one stranger holds one small request at a time, not sixteen
+            // large ones. Answering still happens on its own task.
+            let max = link.intake.limits.max_unknown_bytes;
+            match read_request(&mut recv, &link.intake, max).await {
+                Ok((bytes, held)) => Arrived::Read(bytes, held, max),
+                Err(why) => {
+                    refuse_stream(&mut send, &mut recv, &why);
+                    continue;
+                }
+            }
+        };
         spawn(Box::pin(serve_request(
             send,
             recv,
             handler.clone(),
             from,
             deflated,
-            Travelling::start(&link.busy),
+            travelling,
             link.intake.clone(),
+            arrived,
         )));
     }
     if let Some(pool) = &link.pool {
@@ -913,6 +946,7 @@ enum Unread {
 async fn read_request(
     recv: &mut iroh::endpoint::RecvStream,
     intake: &Arc<Intake>,
+    max_bytes: usize,
 ) -> Result<(Vec<u8>, Reading), Unread> {
     const CHUNK: usize = 64 * 1024;
     const MIB: usize = 1024 * 1024;
@@ -938,7 +972,7 @@ async fn read_request(
             Ok(Ok(None)) => return Ok((bytes, held)),
             Ok(Ok(Some(chunk))) => chunk,
         };
-        if bytes.len().saturating_add(chunk.len()) > MAX_PEER_MESSAGE_BYTES {
+        if bytes.len().saturating_add(chunk.len()) > max_bytes {
             return Err(Unread::TooLarge);
         }
         if !intake.reserve(&mut held, chunk.len()) {
@@ -948,7 +982,31 @@ async fn read_request(
     }
 }
 
+/// How much of a request is here when its task starts.
+enum Arrived {
+    /// Nothing yet: a known computer's request is read on its own task.
+    Unread,
+    /// All of it, read before the task started, with the ceiling it was held to.
+    Read(Vec<u8>, Reading, usize),
+}
+
+/// Lets go of a stream whose request was not read to its end, so the sender
+/// stops sending and nothing more of it is held here.
+fn refuse_stream(
+    send: &mut iroh::endpoint::SendStream,
+    recv: &mut iroh::endpoint::RecvStream,
+    why: &Unread,
+) {
+    tracing::debug!(?why, "group request could not be read");
+    let _ = recv.stop(REFUSED_STREAM.into());
+    let _ = send.reset(REFUSED_STREAM.into());
+}
+
 /// Answers one request on its own stream.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one task's whole input; a struct would only be built to be taken apart"
+)]
 async fn serve_request(
     mut send: iroh::endpoint::SendStream,
     mut recv: iroh::endpoint::RecvStream,
@@ -957,16 +1015,19 @@ async fn serve_request(
     deflated: bool,
     _travelling: Travelling,
     intake: Arc<Intake>,
+    arrived: Arrived,
 ) {
-    let request = match read_request(&mut recv, &intake).await {
+    let read = match arrived {
+        Arrived::Read(bytes, held, max) => Ok((bytes, held, max)),
+        Arrived::Unread => read_request(&mut recv, &intake, MAX_PEER_MESSAGE_BYTES)
+            .await
+            .map(|(bytes, held)| (bytes, held, MAX_PEER_MESSAGE_BYTES)),
+    };
+    let request = match read {
         // The bytes stay counted until the request is unpacked from them.
-        Ok((bytes, _held)) => unframe::<PeerRequest>(&bytes, deflated),
+        Ok((bytes, _held, max)) => unframe_within::<PeerRequest>(&bytes, deflated, max),
         Err(why) => {
-            tracing::debug!(?why, "group request could not be read");
-            // Let go of the stream at once, so the sender stops sending and
-            // nothing more of it is held here.
-            let _ = recv.stop(REFUSED_STREAM.into());
-            let _ = send.reset(REFUSED_STREAM.into());
+            refuse_stream(&mut send, &mut recv, &why);
             return;
         }
     };

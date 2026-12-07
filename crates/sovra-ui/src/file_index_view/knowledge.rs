@@ -872,16 +872,18 @@ fn evidence(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> 
                         .as_ref()
                         .map(|note| div().child(note.clone())),
                 )
-                .child(
+                .child({
+                    // One shared string for the label and the words: one copy per draw, not two.
+                    let passage = gpui_kit::SharedString::from(&evidence.passage.text);
                     div()
                         .id("knowledge-evidence-text")
                         .test_support()
-                        .aria_label(evidence.passage.text.clone())
+                        .aria_label(passage.clone())
                         .w_full()
                         .min_w_0()
                         .sovra_text(TextRole::Reading, cx)
-                        .child(evidence.passage.text.clone()),
-                );
+                        .child(passage)
+                });
     }
     panel
 }

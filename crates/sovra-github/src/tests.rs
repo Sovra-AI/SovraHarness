@@ -165,6 +165,59 @@ fn issues_show_only_the_latest_comments() {
 }
 
 #[test]
+fn a_long_issue_shows_its_newest_comments_not_its_first_hundred() {
+    // 350 comments, oldest first, 100 to a page: the newest are on page 4.
+    assert_eq!(api::latest_comment_pages(350), [4]);
+    // A short last page is topped up from the page before it.
+    assert_eq!(api::latest_comment_pages(305), [3, 4]);
+    assert_eq!(api::latest_comment_pages(101), [1, 2]);
+    assert_eq!(api::latest_comment_pages(120), [2]);
+    assert_eq!(api::latest_comment_pages(100), [1]);
+    assert_eq!(api::latest_comment_pages(7), [1]);
+    assert_eq!(api::latest_comment_pages(0), Vec::<u64>::new());
+
+    // Page 4 of 350 holds comments 300 to 349.
+    let last_page: Vec<_> = (300..350)
+        .map(|n| json!({ "user": { "login": "mona" }, "body": format!("comment {n}") }))
+        .collect();
+    let issue = json!({ "number": 3, "title": "Help", "comments": 350, "body": "" });
+    let shaped = api::issue_with_comments(&repo(), &issue, &Value::Array(last_page));
+    assert_eq!(shaped["comments"].as_array().map(Vec::len), Some(20));
+    assert_eq!(shaped["comments"][0]["text"], "comment 330");
+    assert_eq!(shaped["comments"][19]["text"], "comment 349");
+    assert_eq!(shaped["comment_count"], 350);
+    assert_eq!(shaped["earlier_comments_not_shown"], 330);
+}
+
+#[test]
+fn a_repository_not_found_among_the_newest_hundred_is_not_called_missing() {
+    let many: Vec<_> = (0..100)
+        .map(|n| json!({ "full_name": format!("sam/project-{n}") }))
+        .collect();
+    let many = Value::Array(many);
+    let missed = api::repositories(&many, Some("old-recipes"), 10);
+    assert_eq!(missed["repositories"].as_array().map(Vec::len), Some(0));
+    assert!(
+        missed["note"]
+            .as_str()
+            .is_some_and(|note| note.contains("100 most recently changed"))
+    );
+    // Enough matches, no name asked for, or a short list: nothing to add.
+    assert!(
+        api::repositories(&many, Some("project"), 10)
+            .get("note")
+            .is_none()
+    );
+    assert!(api::repositories(&many, None, 10).get("note").is_none());
+    let few = json!([{ "full_name": "sam/recipes" }]);
+    assert!(
+        api::repositories(&few, Some("old"), 10)
+            .get("note")
+            .is_none()
+    );
+}
+
+#[test]
 fn checks_are_counted_and_failures_named() {
     let checks = json!({ "check_runs": [
         { "name": "build", "status": "completed", "conclusion": "success" },

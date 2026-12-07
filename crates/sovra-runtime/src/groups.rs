@@ -837,6 +837,23 @@ impl PeerHandler for Router {
             },
         }
     }
+
+    /// A computer in the roster of any group here. Anyone else may only ask
+    /// to join, which is a small request.
+    async fn knows(&self, from: DeviceId) -> bool {
+        let groups = self.0.state.lock().await.groups.clone();
+        for groups in groups {
+            let inner = groups.inner.lock().await;
+            if inner
+                .roster
+                .as_ref()
+                .is_some_and(|roster| roster.admits(&from))
+            {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 impl GroupRuntime {
@@ -3744,7 +3761,17 @@ impl Groups {
             address.addrs,
         )
         .with_backups(backups)
-        .encode();
+        .encode_fitting();
+        let Ok(link) = link else {
+            // Only very long group and person names get here. A link nobody
+            // can paste is worse than none.
+            self.emit(GroupEvent::Problem(GroupProblem::Other(
+                "This invite link came out too long to use. Shorten the group's name or your own name, then try again."
+                    .into(),
+            )))
+            .await;
+            return;
+        };
         let qr = self
             .qr
             .as_ref()

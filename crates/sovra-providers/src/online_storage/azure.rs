@@ -150,6 +150,25 @@ pub(super) async fn read(
     read_capped(response, max_bytes).await
 }
 
+/// Whether a blob is at `path`, asked with `HEAD` so nothing is downloaded.
+pub(super) async fn exists(
+    http: &reqwest::Client,
+    place: &StoragePlace,
+    secret: &StorageSecret,
+    path: &str,
+) -> Result<bool, StorageError> {
+    let response = http
+        .head(address(place, &place.full_path(path), &[], secret))
+        .header("x-ms-version", VERSION)
+        .send()
+        .await
+        .map_err(|_| unreachable())?;
+    match super::found(response.status().as_u16()) {
+        Some(found) => Ok(found),
+        None => Err(refused(place, Doing::Reading, response).await),
+    }
+}
+
 pub(super) async fn write(
     http: &reqwest::Client,
     place: &StoragePlace,

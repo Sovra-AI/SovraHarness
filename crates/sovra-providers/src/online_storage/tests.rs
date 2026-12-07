@@ -156,3 +156,41 @@ fn percent_escapes_are_decoded_and_bad_ones_kept() {
     assert_eq!(percent_decode("100%"), "100%");
     assert_eq!(percent_decode("%zz%4"), "%zz%4");
 }
+
+#[test]
+fn webdav_saves_send_the_file_first_and_make_folders_only_when_one_is_missing() {
+    // Saving `c/d.txt` into a place whose folder is `a/b`: every level, outermost
+    // first, is what gets made when the first try finds a folder missing.
+    assert_eq!(
+        webdav::folders_on_the_way(&place(StorageService::Nextcloud, "a/b"), "c/d.txt"),
+        ["a", "a/b", "a/b/c"]
+    );
+    assert_eq!(
+        webdav::folders_on_the_way(&place(StorageService::Nextcloud, "/a//b/"), "d.txt"),
+        ["a", "a/b"]
+    );
+    // A file at the top of the storage address has no folder that could be missing.
+    assert_eq!(
+        webdav::folders_on_the_way(&place(StorageService::Nextcloud, ""), "d.txt"),
+        Vec::<String>::new()
+    );
+    for status in [403, 404, 409] {
+        assert!(webdav::folder_may_be_missing(status));
+    }
+    // A refusal that making folders cannot cure is reported at once, with no
+    // second upload.
+    for status in [201, 204, 401, 405, 413, 500, 507] {
+        assert!(!webdav::folder_may_be_missing(status));
+    }
+}
+
+#[test]
+fn only_a_plain_not_found_means_a_name_is_free() {
+    assert_eq!(found(200), Some(true));
+    assert_eq!(found(204), Some(true));
+    assert_eq!(found(404), Some(false));
+    // A refusal or a fault is neither: it must surface, not allow an overwrite.
+    for status in [301, 400, 401, 403, 405, 429, 500, 503] {
+        assert_eq!(found(status), None);
+    }
+}

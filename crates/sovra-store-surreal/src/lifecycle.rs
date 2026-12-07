@@ -112,10 +112,15 @@ impl SurrealStore {
             None
         };
         let chats = self.fact_chats(&found).await?;
+        let overview = if query.with_overview {
+            Some(self.memory_overview().await?)
+        } else {
+            None
+        };
         Ok(MemoryPage {
             facts: found,
             next,
-            overview: Some(self.memory_overview().await?),
+            overview,
             chats,
         })
     }
@@ -476,6 +481,21 @@ mod tests {
             assert!(found.len() <= 3, "cursor must make forward progress");
         }
         assert_eq!(found, expected);
+        // 13.3: the totals are counted only when asked for.
+        let with = store
+            .list_memories(MemoryListQuery::default())
+            .await
+            .unwrap();
+        assert!(with.overview.is_some());
+        let without = store
+            .list_memories(MemoryListQuery {
+                with_overview: false,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(without.overview.is_none());
+        assert_eq!(without.facts, with.facts);
     }
 
     #[tokio::test]

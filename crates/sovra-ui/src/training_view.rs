@@ -48,6 +48,10 @@ pub(crate) struct TrainingView {
     unknown_hardware: HardwareInfo,
     /// A command is on its way; cleared by the next snapshot. Stops double sends.
     pending: bool,
+    /// A problem found on this page before anything was sent. Kept here, not in
+    /// the reducer's state, because every progress snapshot replaces that.
+    local_error: Option<String>,
+    local_tune_error: Option<String>,
     stale: Stale,
     width_class: WidthClass,
     advanced_open: bool,
@@ -219,6 +223,8 @@ impl TrainingView {
             form,
             unknown_hardware,
             pending: false,
+            local_error: None,
+            local_tune_error: None,
             stale: Stale::default(),
             width_class: WidthClass::Compact,
             advanced_open: false,
@@ -249,6 +255,7 @@ impl TrainingView {
         let before = self.form.base;
         self.state.apply(event);
         self.pending = false;
+        self.settle_bucket();
         if self
             .form
             .follow_hardware(facts(&self.state, &self.unknown_hardware, self.pasted))
@@ -291,8 +298,9 @@ impl TrainingView {
             Ok(()) => {
                 self.pending = true;
                 self.state.error = None;
+                self.local_error = None;
             }
-            Err(error) => self.state.error = Some(error.to_string()),
+            Err(error) => self.local_error = Some(error.to_string()),
         }
         cx.notify();
     }
@@ -450,7 +458,7 @@ impl TrainingView {
         match plan {
             Ok(plan) => self.send(TrainingCommand::Start(Box::new(plan)), cx),
             Err(problem) => {
-                self.state.error = Some(problem);
+                self.local_error = Some(problem);
                 cx.notify();
             }
         }
@@ -468,7 +476,7 @@ impl TrainingView {
         match command.validate() {
             Ok(()) => self.send(command, cx),
             Err(error) => {
-                self.state.error = Some(error.to_string());
+                self.local_error = Some(error.to_string());
                 cx.notify();
             }
         }
@@ -555,7 +563,8 @@ impl Render for TrainingView {
         if let Some(notice) = &self.state.notice {
             column = column.child(parts::status("training-notice", notice.clone(), cx));
         }
-        if let Some(error) = &self.state.error {
+        // A problem found on this page is said until the next thing is sent.
+        if let Some(error) = self.local_error.as_ref().or(self.state.error.as_ref()) {
             column = column.child(parts::alert("training-error", error.clone(), cx));
         }
         if self.state.phase == TrainingPhase::Unavailable {

@@ -467,6 +467,7 @@ async fn download(
     let mut response = client
         .get(item_url)
         .bearer_auth(access)
+        .timeout(http::DOWNLOAD_TIMEOUT)
         .send()
         .await
         .map_err(|_| http::offline())?;
@@ -489,6 +490,7 @@ async fn download(
             })?;
         response = client
             .get(location)
+            .timeout(http::DOWNLOAD_TIMEOUT)
             .send()
             .await
             .map_err(|_| http::offline())?;

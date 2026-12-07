@@ -491,7 +491,12 @@ impl DecisionsView {
                         design::button(("decision-remove-evidence", index), "Remove passage", cx)
                             .disabled(self.pending || editor.evidence.len() == 1)
                             .on_click(cx.listener(move |view, _, _, cx| {
-                                if let Some(editor) = &mut view.editor {
+                                // The row may already be gone when two presses land
+                                // on the same drawn page; at least one passage stays.
+                                if let Some(editor) = &mut view.editor
+                                    && editor.evidence.len() > 1
+                                    && index < editor.evidence.len()
+                                {
                                     editor.evidence.remove(index);
                                 }
                                 cx.notify();
@@ -523,8 +528,9 @@ impl DecisionsView {
                             .checked(stop.cleared(cx))
                             .disabled(self.pending)
                             .on_click(cx.listener(move |view, checked: &bool, _, cx| {
-                                if let Some(editor) = &mut view.editor {
-                                    let stop = &mut editor.stops[index];
+                                if let Some(editor) = &mut view.editor
+                                    && let Some(stop) = editor.stops.get_mut(index)
+                                {
                                     stop.cleared_wording = checked
                                         .then(|| stop.condition.read(cx).value().to_string());
                                 }
@@ -535,7 +541,9 @@ impl DecisionsView {
                         design::button(("decision-remove-stop", index), "Remove hard stop", cx)
                             .disabled(self.pending)
                             .on_click(cx.listener(move |view, _, _, cx| {
-                                if let Some(editor) = &mut view.editor {
+                                if let Some(editor) = &mut view.editor
+                                    && index < editor.stops.len()
+                                {
                                     editor.stops.remove(index);
                                 }
                                 cx.notify();
@@ -594,9 +602,7 @@ impl DecisionsView {
                     .map(|error| error.to_string())
             },
         );
-        let edit = record.clone();
-        let copy = record.clone();
-        let zone = self.zone.clone();
+        // The buttons read the open record when pressed: drawing copies nothing.
         let mut detail = v_flex()
             .w_full()
             .min_w_0()
@@ -617,7 +623,10 @@ impl DecisionsView {
                     .child(
                         design::button("decision-edit", "Save a new version", cx)
                             .disabled(self.pending)
-                            .on_click(cx.listener(move |view, _, window, cx| {
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                let Some(edit) = view.book(cx).open else {
+                                    return;
+                                };
                                 if let Ok(current) = edit.current() {
                                     view.editor = Some(Editor::new(
                                         Some(edit.id.clone()),
@@ -636,11 +645,13 @@ impl DecisionsView {
                     )
                     .child(
                         design::button("decision-copy", "Copy record and history", cx).on_click(
-                            move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                    copy.text(now(), &zone),
-                                ));
-                            },
+                            cx.listener(|view, _, _, cx| {
+                                if let Some(record) = view.book(cx).open {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        record.text(now(), &view.zone),
+                                    ));
+                                }
+                            }),
                         ),
                     )
                     .child(

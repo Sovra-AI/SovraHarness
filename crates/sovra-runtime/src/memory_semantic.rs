@@ -171,6 +171,8 @@ impl SemanticMemory {
                 limit: MEMORY_EMBEDDING_BATCH,
                 before: cursor,
                 include_history: true,
+                // Only the ids are used; the totals would be counted per page.
+                with_overview: false,
                 ..Default::default()
             })
             .await?;

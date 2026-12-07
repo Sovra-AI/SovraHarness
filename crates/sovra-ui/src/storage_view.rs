@@ -238,13 +238,48 @@ impl ModelsView {
 
     /// Called by the shell after each storage event: a finished save closes the form.
     pub(crate) fn storage_changed(&mut self) {
+        let saved = self.storage.saved.take().is_some();
+        let refused = self.storage.refused.is_some();
+        if (saved || refused) && self.storage_cancelled_saves > 0 {
+            // The answer to a save whose form was cancelled. It says nothing about
+            // the form open now, which keeps what is typed in it.
+            self.storage_cancelled_saves -= 1;
+            if refused {
+                self.storage.refused = None;
+            }
+            return;
+        }
         if let Some(form) = &mut self.storage_form {
-            if self.storage.saved.take().is_some() {
+            if saved {
                 self.storage_form = None;
-            } else if self.storage.refused.is_some() {
+            } else if refused {
                 form.pending = false;
             }
         }
+    }
+
+    /// Closes the storage form. A save still being checked answers later; that
+    /// answer is then not taken for whichever form is open by then.
+    pub(crate) fn drop_storage_form(&mut self) {
+        if self.storage_form.take().is_some_and(|form| form.pending) {
+            self.storage_cancelled_saves += 1;
+        }
+        self.storage.refused = None;
+    }
+
+    /// Whether closing the storage form would lose something typed, or a save
+    /// that is still being checked.
+    pub(crate) fn storage_form_has_typing(&self, cx: &gpui_kit::App) -> bool {
+        self.storage_form.as_ref().is_some_and(|form| {
+            let typed = |input: &Entity<InputState>| !input.read(cx).value().trim().is_empty();
+            // A saved place opens with its own details filled in; only a new
+            // secret is something the person typed.
+            form.pending
+                || typed(&form.secret)
+                || (form.editing.is_none()
+                    && form.service.is_some()
+                    && (typed(&form.name) || typed(&form.bucket) || typed(&form.user)))
+        })
     }
 
     pub(crate) fn render_storage_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -332,8 +367,7 @@ impl ModelsView {
                     ),
             );
         } else {
-            let places = self.storage.places.clone();
-            for (idx, view) in places.iter().enumerate() {
+            for (idx, view) in self.storage.places.iter().enumerate() {
                 body = body.child(self.render_place_row(idx, view, cx));
             }
         }
@@ -528,7 +562,7 @@ impl ModelsView {
 
     fn render_browser(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
-        let Some(browsing) = self.storage.browsing.clone() else {
+        let Some(browsing) = self.storage.browsing.as_ref() else {
             return div().into_any_element();
         };
         let name = self
@@ -899,6 +933,7 @@ impl ModelsView {
                     .children((!editing).then(|| {
                         design::button("storage-form-other", "Choose another service", cx)
                             .ghost()
+                            .disabled(pending)
                             .on_click(cx.listener(|view, _, window, cx| {
                                 view.open_storage_form(None, None, window, cx);
                             }))
@@ -907,8 +942,7 @@ impl ModelsView {
                         design::button("storage-form-cancel", "Cancel", cx)
                             .ghost()
                             .on_click(cx.listener(|view, _, _, cx| {
-                                view.storage_form = None;
-                                view.storage.refused = None;
+                                view.drop_storage_form();
                                 cx.notify();
                             })),
                     ),
@@ -989,7 +1023,7 @@ impl ModelsView {
                 design::button("storage-form-cancel", "Cancel", cx)
                     .ghost()
                     .on_click(cx.listener(|view, _, _, cx| {
-                        view.storage_form = None;
+                        view.drop_storage_form();
                         cx.notify();
                     })),
             )

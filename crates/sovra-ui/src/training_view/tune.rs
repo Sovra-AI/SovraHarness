@@ -75,6 +75,7 @@ impl TrainingView {
 
     fn send_tune(&mut self, command: TuneCommand, cx: &mut Context<Self>) {
         self.state.tune.error = None;
+        self.local_tune_error = None;
         self.send(TrainingCommand::Tune(command), cx);
     }
 
@@ -92,7 +93,7 @@ impl TrainingView {
         }
         let facts = facts(&self.state, &self.unknown_hardware, self.pasted);
         if let Some(problem) = self.form.source_problem(facts) {
-            self.state.tune.error = Some(problem);
+            self.local_tune_error = Some(problem);
             cx.notify();
             return;
         }
@@ -100,7 +101,7 @@ impl TrainingView {
         let source = match self.form.source(|| text.read(cx).value().to_string()) {
             Ok(source) => source,
             Err(problem) => {
-                self.state.tune.error = Some(problem);
+                self.local_tune_error = Some(problem);
                 cx.notify();
                 return;
             }
@@ -115,7 +116,7 @@ impl TrainingView {
         match command.validate() {
             Ok(()) => self.send_tune(command, cx),
             Err(error) => {
-                self.state.tune.error = Some(error.to_string());
+                self.local_tune_error = Some(error.to_string());
                 cx.notify();
             }
         }
@@ -143,7 +144,7 @@ impl TrainingView {
                 self.send_tune(command, cx);
             }
             Err(error) => {
-                self.state.tune.error = Some(error.to_string());
+                self.local_tune_error = Some(error.to_string());
                 cx.notify();
             }
         }
@@ -357,7 +358,7 @@ impl TrainingView {
         if let Some(notice) = &tune.notice {
             card = card.child(parts::status("tune-notice", notice.clone(), cx));
         }
-        if let Some(error) = &tune.error {
+        if let Some(error) = self.local_tune_error.as_ref().or(tune.error.as_ref()) {
             card = card.child(parts::alert("tune-error", error.clone(), cx));
         }
         let facts = facts(&self.state, &self.unknown_hardware, self.pasted);

@@ -53,10 +53,7 @@ pub fn html_to_text(html: &str) -> String {
             .collect();
         rest = &after[end + 1..];
         if !tag.starts_with('/') && matches!(name.as_str(), "script" | "style" | "head") {
-            let close = format!("</{name}");
-            rest = rest
-                .to_ascii_lowercase()
-                .find(&close)
+            rest = find_closing_tag(rest, &name)
                 .and_then(|at| rest[at..].find('>').map(|gt| &rest[at + gt + 1..]))
                 .unwrap_or("");
             continue;
@@ -70,6 +67,23 @@ pub fn html_to_text(html: &str) -> String {
     }
     out.push_str(&decode_entities(rest));
     collapse_blank_lines(&out)
+}
+
+/// Where `</name` starts in `text`, whatever its letter case. Looks at the
+/// bytes in place: lowercasing a copy of the rest of the email for every
+/// style or script block copied a long newsletter many times over.
+fn find_closing_tag(text: &str, name: &str) -> Option<usize> {
+    let (bytes, name) = (text.as_bytes(), name.as_bytes());
+    let mut from = 0;
+    while let Some(found) = text.get(from..)?.find("</") {
+        let at = from + found;
+        let rest = &bytes[at + 2..];
+        if rest.len() >= name.len() && rest[..name.len()].eq_ignore_ascii_case(name) {
+            return Some(at);
+        }
+        from = at + 2;
+    }
+    None
 }
 
 /// Named character codes mail programs write, sorted by name for the lookup. An empty
@@ -198,6 +212,21 @@ fn collapse_blank_lines(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pins 4.17: the closing tag is found in any letter case, past other
+    /// closing tags and non-English text, and an unclosed block hides the rest.
+    #[test]
+    fn style_and_script_blocks_are_dropped_whatever_the_case_of_the_closing_tag() {
+        assert_eq!(
+            html_to_text("Héllo<STYLE>p{}</b></sTyLe >wörld<script>x</SCRIPT>!"),
+            "Héllowörld!"
+        );
+        assert_eq!(html_to_text("a<style>é</styl>b"), "a");
+        assert_eq!(find_closing_tag("é</P></Style>", "style"), Some(6));
+        assert_eq!(find_closing_tag("</sty", "style"), None);
+        let newsletter = "<style>a{}</STYLE>word ".repeat(2_000);
+        assert_eq!(html_to_text(&newsletter).matches("word").count(), 2_000);
+    }
 
     #[test]
     fn entity_names_are_sorted_for_the_lookup() {

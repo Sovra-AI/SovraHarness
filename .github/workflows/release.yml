@@ -4,7 +4,15 @@
 # it passes.
 # The package version comes from Cargo.toml. It is never the branch name.
 # Update feeds are produced; in-app update checks are not implemented yet.
-# A version already published is not published again.
+# A version already published is not published again. A push that leaves the
+# version alone builds it only when its release is missing or incomplete (an
+# earlier run for it failed) and no earlier run is still working on it.
+#
+# Optional repository settings for sign-in (Settings → Secrets and variables →
+# Actions). The build bakes in whichever are set; none is required:
+#   variable SOVRA_GITHUB_CLIENT_ID      public client id of the GitHub OAuth App
+#   variable SOVRA_GOOGLE_CLIENT_ID      Google "Desktop app" OAuth client id
+#   secret   SOVRA_GOOGLE_CLIENT_SECRET  that desktop client's secret
 #
 # Required secrets (set before the first release; jobs skip signing when absent):
 #   macOS:   BUILD_CERTIFICATE_BASE64, INSTALLER_CERTIFICATE_BASE64, P12_PASSWORD,
@@ -33,12 +41,25 @@ env:
   CARGO_INCREMENTAL: 0
   CARGO_TERM_COLOR: always
   PACK_ID: SovraHarness
+  # Every file a complete release carries; @VERSION@ stands for the package
+  # version. Asset names are unique: macOS and Linux both build `sovra`, so the
+  # release lists them as sovra-macos and sovra-linux. Windows is sovra.exe.
+  RELEASE_ASSETS: >-
+    sovra-macos sovra.exe sovra-linux
+    SovraHarness-osx-Setup.pkg SovraHarness-win-Setup.exe SovraHarness.AppImage
+    releases.osx.json releases.win.json releases.linux.json
+    SovraHarness-@VERSION@-osx-full.nupkg SovraHarness-@VERSION@-full.nupkg
+    SovraHarness-@VERSION@-linux-full.nupkg
+    SovraHarness-osx-Portable.zip SovraHarness-win-Portable.zip RELEASES
 
 jobs:
   prepare:
     name: Select release version
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read # the checkout, and whether this version's release is complete
+      actions: read # whether an earlier Release run is still working
     outputs:
       version: ${{ steps.release.outputs.version }}
       build: ${{ steps.release.outputs.build }}
@@ -50,6 +71,7 @@ jobs:
       - id: release
         env:
           BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           package_version() {
             awk '
@@ -70,7 +92,49 @@ jobs:
           build=true
           if [[ "$GITHUB_REF_TYPE" == "branch" && "$BEFORE" != "0000000000000000000000000000000000000000" ]]; then
             previous=$(git show "$BEFORE:Cargo.toml" | package_version)
-            if [[ "$previous" == "$version" ]]; then build=false; fi
+            if [[ "$previous" == "$version" ]]; then
+              # This push did not change the version. Comparing with the previous
+              # push alone would mean a version whose first Release run failed is
+              # never built again, so ask whether it was really published.
+              build=false
+              tag="v$version"
+              read -r -a required <<< "${RELEASE_ASSETS//@VERSION@/$version}"
+              # A draft is not returned here: an unfinished release counts as missing.
+              if assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" \
+                  --jq '.assets[] | select(.state == "uploaded" and .size > 0) | .name' 2> lookup.err); then
+                incomplete=false
+                for name in "${required[@]}"; do
+                  if ! grep -Fxq -- "$name" <<< "$assets"; then
+                    echo "$tag is missing $name"
+                    incomplete=true
+                  fi
+                done
+              elif grep -q 'HTTP 404' lookup.err; then
+                echo "$tag has no published release"
+                incomplete=true
+              else
+                # Not knowing is not a reason to build: keep the old answer.
+                echo "::warning::Could not ask whether $tag is published; not building it from this push."
+                cat lookup.err
+                incomplete=false
+              fi
+              if [[ "$incomplete" == "true" ]]; then
+                # The push that changed the version may still be building it (that
+                # takes hours). Only an earlier run counts, so two later pushes
+                # cannot each wait for the other.
+                if earlier=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?per_page=50" \
+                    --jq '[.workflow_runs[] | select(.status != "completed" and .run_number < (env.GITHUB_RUN_NUMBER | tonumber))] | length'); then
+                  if [[ "$earlier" == "0" ]]; then
+                    echo "$tag is not fully published and no earlier run is working on it: building it now."
+                    build=true
+                  else
+                    echo "$tag is not fully published yet, but an earlier Release run is still working. A later push tries again if that run fails."
+                  fi
+                else
+                  echo "::warning::Could not list Release runs; not building $tag from this push."
+                fi
+              fi
+            fi
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "build=$build" >> "$GITHUB_OUTPUT"
@@ -152,7 +216,24 @@ jobs:
 
       - name: Build
         shell: bash
+        env:
+          # crates/sovra-app/build.rs bakes these into the executable; an empty
+          # value is the same as none. The ids are public. Without the GitHub id
+          # Connect GitHub offers only the paste-a-key way in; without the Google
+          # pair Google starts by asking for a desktop client id.
+          SOVRA_GITHUB_CLIENT_ID: ${{ vars.SOVRA_GITHUB_CLIENT_ID }}
+          SOVRA_GOOGLE_CLIENT_ID: ${{ vars.SOVRA_GOOGLE_CLIENT_ID }}
+          SOVRA_GOOGLE_CLIENT_SECRET: ${{ secrets.SOVRA_GOOGLE_CLIENT_SECRET }}
         run: |
+          # Says which are set, never their values, so a release built without
+          # one is visible on the run page instead of found by its users.
+          for name in SOVRA_GITHUB_CLIENT_ID SOVRA_GOOGLE_CLIENT_ID SOVRA_GOOGLE_CLIENT_SECRET; do
+            if [[ -n "${!name}" ]]; then
+              echo "$name is set and will be built in."
+            else
+              echo "::warning title=Sign-in setup::$name is not set for this repository, so this build ships without it."
+            fi
+          done
           cargo build --release --locked --package sovra-app
           mkdir -p target/pack
           cp "target/release/$EXE" target/pack/
@@ -261,14 +342,9 @@ jobs:
           else
             gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$sha"
           fi
-          # Asset names are unique. macOS and Linux both build `sovra`, so the
-          # release lists them as sovra-macos and sovra-linux. Windows is sovra.exe.
+          # The same list the prepare job checks (RELEASE_ASSETS at the top).
           # A tag with no assets, or with only some of these, is not updated yet.
-          required=(sovra-macos sovra.exe sovra-linux)
-          required+=(SovraHarness-osx-Setup.pkg SovraHarness-win-Setup.exe SovraHarness.AppImage)
-          required+=(releases.osx.json releases.win.json releases.linux.json)
-          required+=("$PACK_ID-$version-osx-full.nupkg" "$PACK_ID-$version-full.nupkg" "$PACK_ID-$version-linux-full.nupkg")
-          required+=(SovraHarness-osx-Portable.zip SovraHarness-win-Portable.zip RELEASES)
+          read -r -a required <<< "${RELEASE_ASSETS//@VERSION@/$version}"
           uploaded_assets() {
             gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets \
               --jq '.assets[] | select(.state == "uploaded" and .size > 0) | .name'

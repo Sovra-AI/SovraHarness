@@ -347,7 +347,7 @@ pub fn memory_graph(
 /// [`memory_graph`] without placing anything (`points` is empty). Placing is
 /// most of the work, so a view that lays the picture out for its own shape,
 /// and keeps that, should build from this and not pay for a layout it discards.
-pub(crate) fn memory_graph_links(
+pub fn memory_graph_links(
     records: &[MemoryGraphRecord],
     versions: &[MemoryStatementPair],
 ) -> MemoryGraph {

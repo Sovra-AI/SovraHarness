@@ -78,7 +78,7 @@ pub(crate) fn render_agui_widget(
         }
         // The chat draws the log at the top of its reply; this is only a fallback.
         AgUiWidget::WorkLog(work) => {
-            crate::work_log::render(work, index, false, cx).into_any_element()
+            crate::work_log::render(work, index, None, cx).into_any_element()
         }
         AgUiWidget::ArtifactSaved {
             artifact_id,
@@ -90,6 +90,26 @@ pub(crate) fn render_agui_widget(
                 .into_any_element()
         }
         AgUiWidget::Pool(card) => crate::pool_card::render(card, index, cx).into_any_element(),
+    }
+}
+
+/// A team or research board that its turn left unfinished (the turn failed or
+/// was stopped), as it should now read: stopped, with nobody still "answering".
+/// `None` for every other widget.
+pub(crate) fn stopped_board(widget: &AgUiWidget) -> Option<AgUiWidget> {
+    const STOPPED: &str = "Stopped";
+    match widget {
+        AgUiWidget::TeamActivity(activity) if !activity.finished => {
+            let mut activity = activity.clone();
+            activity.finish(STOPPED);
+            Some(AgUiWidget::TeamActivity(activity))
+        }
+        AgUiWidget::ResearchBoard(board) if !board.finished => {
+            let mut board = board.clone();
+            board.finish(STOPPED);
+            Some(AgUiWidget::ResearchBoard(board))
+        }
+        _ => None,
     }
 }
 
@@ -1050,4 +1070,26 @@ fn render_surface_card(
                     summary,
                 )),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stopped_board;
+    use sovra_core::AgUiWidget;
+    use sovra_core::teams::{TeamActivity, default_team};
+
+    #[test]
+    fn a_board_left_unfinished_reads_as_stopped() {
+        let members = default_team();
+        let speaker = members[1].id.clone();
+        let live = AgUiWidget::TeamActivity(TeamActivity::new(1, &members, &[speaker]));
+        let Some(AgUiWidget::TeamActivity(stopped)) = stopped_board(&live) else {
+            panic!("an unfinished team board is shown as stopped");
+        };
+        assert!(stopped.finished);
+        assert_eq!(stopped.status, "Stopped");
+        assert_eq!(stopped.speaking_count(), 0);
+        // A finished board, and any other widget, is drawn as it is.
+        assert!(stopped_board(&AgUiWidget::TeamActivity(stopped)).is_none());
+    }
 }

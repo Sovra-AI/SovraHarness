@@ -36,7 +36,6 @@ ignore = [
 [licenses]
 confidence-threshold = 0.9
 allow = [
-  "BUSL-1.1", # only the clarified surrealdb-* crates carry this; see note above exceptions
   "MIT",
   "MIT-0",
   "Apache-2.0",
@@ -53,6 +52,42 @@ allow = [
   "Unlicense", # public-domain dedication (ext-sort)
   "Zlib",
   "0BSD",
+]
+
+# BUSL-1.1 is allowed for the SurrealDB crates only, one by one. It used to sit in
+# `allow` above, which accepts a licence for every crate in the graph: any future
+# dependency under BUSL-1.1 (with its own change date and use grant) would have
+# passed unseen. The reasons are in the note above the clarify entries below; keep
+# this list and that one in step when the SurrealDB tree grows.
+exceptions = [
+  { allow = ["BUSL-1.1"], crate = "surrealdb" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-catalog" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-cnf" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-collections" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-common" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-core" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-datastore" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-engine-api" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-engine-local" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-expr" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-iam" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-idx" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-keyspace-macro" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-kvs" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-kvs-any" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-kvs-mem" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-kvs-surrealkv" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-observe" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-parse-common" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-rpc" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-runtime" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-sql" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-strand" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-syn" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-types" },
+  { allow = ["BUSL-1.1"], crate = "surrealdb-types-derive" },
+  # Names BUSL-1.1 in its own manifest, so it needs no clarify entry below.
+  { allow = ["BUSL-1.1"], crate = "surrealdb-protocol" },
 ]
 
 # finl_unicode 1.5.0's manifest still names Unicode-DFS-2016, but its bundled
@@ -223,6 +258,11 @@ allow-wildcard-paths = true
 # `cargo xtask check-deps`; this list is for crates banned outright.
 deny = [
   { crate = "openssl", reason = "use rustls; native OpenSSL complicates cross-platform distribution" },
+  # The same rule for the two ways OpenSSL arrives without the `openssl` crate:
+  # the raw bindings (through curl-sys, libgit2-sys, libssh2-sys and the like) and
+  # native-tls, which links the system library on Linux.
+  { crate = "openssl-sys", reason = "use rustls; this links the system OpenSSL, which the single small binary must not need" },
+  { crate = "native-tls", reason = "use rustls; native-tls links the system OpenSSL on Linux" },
 ]
 
 [bans.workspace-dependencies]

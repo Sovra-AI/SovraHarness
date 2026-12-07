@@ -389,7 +389,9 @@ struct Actor {
     reply_sends: tokio::task::JoinSet<SentReply>,
     /// Since when the address book has changes the screen and the store have
     /// not been told about. A burst of contact events is published once.
-    people_burst: Option<(tokio::time::Instant, sovra_core::people::PeopleBook)>,
+    /// When the current burst of contact events began, and whether any of
+    /// them changed the book.
+    people_burst: Option<(tokio::time::Instant, bool)>,
     /// Automatic replies being sent right now: service, chat and text.
     replies_leaving: Vec<(ChannelKind, String, String)>,
     /// The next try, and how many were made, for a saved link that failed to
@@ -1580,23 +1582,23 @@ impl Actor {
         if contacts.is_empty() {
             return;
         }
-        // One copy of the book per burst, not per contact: a phone's address
-        // book arrives one contact at a time, and the screen and the store are
-        // told once when the burst is over (see `run`).
-        if self.people_burst.is_none() {
-            self.people_burst = Some((tokio::time::Instant::now(), self.state.people.clone()));
-        }
+        // A phone's address book arrives one contact at a time, mostly ones
+        // already here. The screen and the store are told once when the burst
+        // is over (see `run`), and only if a contact changed something.
+        let mut changed = false;
         for contact in contacts {
-            self.state.people.apply_synced(contact);
+            changed |= self.state.people.apply_synced_changed(contact);
         }
+        let (_, burst_changed) = self
+            .people_burst
+            .get_or_insert((tokio::time::Instant::now(), false));
+        *burst_changed |= changed;
     }
 
     /// Tells the screen and the store about a finished burst of contact events,
     /// when it changed anything.
     async fn end_people_burst(&mut self) {
-        if let Some((_, before)) = self.people_burst.take()
-            && self.state.people != before
-        {
+        if let Some((_, true)) = self.people_burst.take() {
             self.publish_people().await;
         }
     }

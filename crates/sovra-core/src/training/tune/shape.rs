@@ -101,7 +101,15 @@ impl DecoderShape {
         } else {
             0
         };
-        let attention = hidden * query + 2 * hidden * key_value + query * hidden + bias;
+        // A Llama-style model with the switch on also carries an offset on the
+        // layer that joins the heads back together; Qwen2 does not.
+        let joined_bias = if self.attention_bias && self.family == ModelFamily::Llama {
+            hidden
+        } else {
+            0
+        };
+        let attention =
+            hidden * query + 2 * hidden * key_value + query * hidden + bias + joined_bias;
         let feed_forward = 3 * hidden * wide;
         let norms = 2 * hidden;
         let layer = attention + feed_forward + norms;

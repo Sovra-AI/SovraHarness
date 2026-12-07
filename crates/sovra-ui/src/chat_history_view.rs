@@ -236,6 +236,12 @@ fn render_rename_row(
         .p(t.space.compact)
         .items_center()
         .gap(t.space.compact)
+        // Enter saves (the input's own event); Escape backs out.
+        .capture_action(
+            cx.listener(|shell, _: &gpui_kit::component::input::Escape, _, cx| {
+                shell.cancel_rename_thread(cx);
+            }),
+        )
         .child(
             div().flex_1().min_w_0().child(
                 Input::new(rename_thread_input)
@@ -438,16 +444,33 @@ fn render_thread_actions(
                 shell.begin_rename_thread(&id_ren, window, cx);
             })),
         )
-        .child(
-            action_btn(
-                ("chat-thread-delete", idx),
-                IconName::Trash,
-                "Delete conversation",
-                "Delete conversation",
-                cx,
+        .child({
+            // Deleting asks twice: the first click only arms the button.
+            let armed =
+                crate::shell::PendingDelete::is(cx, &crate::shell::PendingDelete::thread(&id_del));
+            let button = if armed {
+                design::button(("chat-thread-delete", idx), "Delete?", cx)
+                    .icon(IconName::Trash)
+                    .tooltip("Click again to delete this conversation")
+                    .accessibility_label("Click again to delete this conversation")
+                    .ghost()
+                    .xsmall()
+                    .min_h(t.layout.compact_control_height)
+                    .px(t.space.compact)
+                    .text_color(cx.theme().danger)
+            } else {
+                action_btn(
+                    ("chat-thread-delete", idx),
+                    IconName::Trash,
+                    "Delete conversation",
+                    "Delete conversation",
+                    cx,
+                )
+            };
+            button.on_click(
+                cx.listener(move |shell, _, _, cx| shell.request_delete_thread(&id_del, cx)),
             )
-            .on_click(cx.listener(move |shell, _, _, cx| shell.delete_thread(&id_del, cx))),
-        )
+        })
 }
 
 fn render_empty_chats_hint(cx: &Context<Shell>) -> impl IntoElement + use<> {

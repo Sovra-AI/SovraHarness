@@ -3,8 +3,10 @@
 //! waits for the provider to send the browser back.
 //!
 //! Blocking by design: the runtime runs [`NativeSignIn::wait`] on a blocking
-//! worker. Cancelling sets a flag and connects to the listener, which wakes the
-//! blocked `accept` without polling or sleeping.
+//! worker. Cancelling sets a flag and connects to the listener, which the wait
+//! notices at once. The wait also looks at the flag and at its own deadline a
+//! few times a second, so it ends even if that wake-up connection never arrives
+//! and no caller can hold a worker for ever.
 
 use std::io::{Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -37,7 +39,18 @@ impl RedirectHost {
 /// Browsers open speculative connections that never send a request; don't let
 /// one of those hold up the real redirect.
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
+/// The longest request line read. The line carries the code and `state` only.
 const MAX_REQUEST: usize = 16 * 1024;
+/// The most header bytes read past the request line before answering anyway.
+/// A browser sends every cookie any local site ever set for `localhost`.
+const MAX_HEADERS: usize = 256 * 1024;
+/// After the page is written, how long to let the browser finish before closing.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+/// The longest one sign-in waits for the browser. The runtime gives up sooner
+/// (five minutes) and cancels; this is the listener's own last line of defence.
+const WAIT_LIMIT: Duration = Duration::from_mins(15);
+/// How often a quiet wait looks at the cancel flag and the deadline.
+const WAIT_STEP: Duration = Duration::from_millis(100);
 
 pub struct LoopbackSignIn {
     url: String,
@@ -47,6 +60,9 @@ pub struct LoopbackSignIn {
     verifier: String,
     redirect_uri: String,
     cancelled: Arc<AtomicBool>,
+    /// Rung by the canceller so a wait between checks ends at once.
+    wake: Arc<(std::sync::Mutex<()>, std::sync::Condvar)>,
+    wait_limit: Duration,
 }
 
 impl std::fmt::Debug for LoopbackSignIn {
@@ -92,7 +108,58 @@ impl LoopbackSignIn {
             verifier,
             redirect_uri,
             cancelled: Arc::new(AtomicBool::new(false)),
+            wake: Arc::default(),
+            wait_limit: WAIT_LIMIT,
         })
+    }
+
+    /// Waits for the canceller's bell or one step, whichever comes first.
+    ///
+    /// std has no accept timeout, so the listener is checked in steps; waiting
+    /// on the bell (not sleeping) means Cancel and quit never wait out a step.
+    fn rest(&self) {
+        let (lock, bell) = &*self.wake;
+        // A poisoned lock only means another waiter panicked; the wait itself is still sound.
+        let guard = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.cancelled.load(Ordering::SeqCst) {
+            return;
+        }
+        drop(
+            bell.wait_timeout(guard, WAIT_STEP)
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+    }
+
+    /// The next browser connection, or why the wait is over.
+    fn next_connection(&self, deadline: Instant) -> Result<TcpStream, OAuthError> {
+        let stopped = || {
+            OAuthError::Failed("Sovra stopped waiting for your browser. Please try again.".into())
+        };
+        loop {
+            if self.cancelled.load(Ordering::SeqCst) {
+                return Err(OAuthError::Cancelled);
+            }
+            match self.listener.accept() {
+                Ok((stream, _)) => {
+                    if self.cancelled.load(Ordering::SeqCst) {
+                        return Err(OAuthError::Cancelled);
+                    }
+                    // Some systems hand the listener's non-blocking mode on.
+                    stream.set_nonblocking(false).map_err(|_| stopped())?;
+                    return Ok(stream);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    if Instant::now() >= deadline {
+                        return Err(stopped());
+                    }
+                    self.rest();
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return Err(stopped()),
+            }
+        }
     }
 }
 
@@ -103,24 +170,32 @@ impl NativeSignIn for LoopbackSignIn {
 
     fn canceller(&self) -> SignInCanceller {
         let cancelled = self.cancelled.clone();
+        let wake = self.wake.clone();
         let address = self.address;
         Arc::new(move || {
-            cancelled.store(true, Ordering::SeqCst);
+            {
+                // Under the lock, so a waiter cannot miss the bell between its check and its wait.
+                let _held = wake
+                    .0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                cancelled.store(true, Ordering::SeqCst);
+            }
+            wake.1.notify_all();
             // Wake the blocked accept; failure means it already returned.
             let _ = TcpStream::connect_timeout(&address, Duration::from_secs(1));
         })
     }
 
     fn wait(self: Box<Self>) -> Result<AuthorizationGrant, OAuthError> {
+        let deadline = Instant::now() + self.wait_limit;
+        // Without this a listener that never hears from the browser (or from the
+        // canceller) would block its worker for the life of the app.
+        self.listener.set_nonblocking(true).map_err(|_| {
+            OAuthError::Failed("Sovra stopped waiting for your browser. Please try again.".into())
+        })?;
         loop {
-            let (mut stream, _) = self.listener.accept().map_err(|_| {
-                OAuthError::Failed(
-                    "Sovra stopped waiting for your browser. Please try again.".into(),
-                )
-            })?;
-            if self.cancelled.load(Ordering::SeqCst) {
-                return Err(OAuthError::Cancelled);
-            }
+            let mut stream = self.next_connection(deadline)?;
             let Some(target) = read_request_target(&mut stream) else {
                 continue;
             };
@@ -144,25 +219,43 @@ impl NativeSignIn for LoopbackSignIn {
 }
 
 /// The request target of a `GET` (e.g. `/?code=…&state=…`), if one arrives in time.
+///
+/// The whole request is read, not only its first line: closing a socket that
+/// still holds unread bytes resets the connection, and the browser can then
+/// throw away the page it was being sent.
 fn read_request_target(stream: &mut TcpStream) -> Option<String> {
-    stream.set_read_timeout(Some(READ_TIMEOUT)).ok()?;
     let deadline = Instant::now() + READ_TIMEOUT;
     let mut buffer = Vec::new();
-    let mut chunk = [0_u8; 2048];
-    while !buffer.windows(2).any(|w| w == b"\r\n") && buffer.len() < MAX_REQUEST {
-        let remaining = deadline.checked_duration_since(Instant::now())?;
-        stream.set_read_timeout(Some(remaining)).ok()?;
-        let read = stream.read(&mut chunk).ok()?;
-        if read == 0 {
-            break;
+    let mut chunk = [0_u8; 4096];
+    let mut line_end = None;
+    loop {
+        line_end = line_end.or_else(|| buffer.windows(2).position(|w| w == b"\r\n"));
+        match line_end {
+            // Headers are only read to empty the socket, so their size is no
+            // reason to refuse a sign-in: past the limit, answer anyway.
+            Some(end) => {
+                if buffer[end..].windows(4).any(|w| w == b"\r\n\r\n") || buffer.len() >= MAX_HEADERS
+                {
+                    break;
+                }
+            }
+            None if buffer.len() >= MAX_REQUEST => return None,
+            None => {}
         }
-        buffer.extend_from_slice(&chunk[..read]);
+        let Some(remaining) = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero())
+        else {
+            break;
+        };
+        stream.set_read_timeout(Some(remaining)).ok()?;
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => buffer.extend_from_slice(&chunk[..read]),
+        }
     }
-    if buffer.len() >= MAX_REQUEST {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&buffer);
-    let mut parts = text.lines().next()?.split_whitespace();
+    let line = String::from_utf8_lossy(&buffer[..line_end?]).into_owned();
+    let mut parts = line.split_whitespace();
     (parts.next()? == "GET").then(|| parts.next().map(str::to_owned))?
 }
 
@@ -213,6 +306,22 @@ fn respond(stream: &mut TcpStream, status: &str, body: &str) {
     );
     let _ = stream.write_all(response.as_bytes());
     let _ = stream.flush();
+    // Say "that is all" and let the browser close first: dropping the socket
+    // while it is still sending would reset the connection under the page.
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let deadline = Instant::now() + CLOSE_TIMEOUT;
+    let mut rest = [0_u8; 4096];
+    let mut drained = 0;
+    while drained < MAX_HEADERS
+        && let Some(remaining) = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero())
+        && stream.set_read_timeout(Some(remaining)).is_ok()
+        && let Ok(read) = stream.read(&mut rest)
+        && read > 0
+    {
+        drained += read;
+    }
 }
 
 /// Self-contained pages: no scripts, fonts or remote assets.
@@ -305,5 +414,80 @@ mod tests {
         }).expect("bind loopback");
         pending.canceller()();
         assert_eq!(Box::new(pending).wait(), Err(OAuthError::Cancelled));
+    }
+
+    fn open() -> (LoopbackSignIn, String) {
+        let pending = LoopbackSignIn::open(RedirectHost::Localhost, |_, state, _| {
+            format!("https://example.test/authorize?state={state}")
+        })
+        .expect("bind loopback");
+        let state = pending.url.rsplit('=').next().expect("state").to_owned();
+        (pending, state)
+    }
+
+    #[test]
+    fn a_request_with_many_cookies_still_gets_the_whole_page() {
+        // `localhost` collects cookies from every local site; 8 KB spans several
+        // reads and 40 KB is past the request-line limit. Both must be read to
+        // the end before the page is sent, or closing resets the connection.
+        for cookie_bytes in [8 * 1024, 40 * 1024] {
+            let (pending, state) = open();
+            let address = pending.address;
+            let browser = std::thread::spawn(move || {
+                let mut browser = TcpStream::connect(address).expect("connect");
+                write!(
+                    browser,
+                    "GET /?code=abc&state={state} HTTP/1.1\r\nHost: localhost\r\nCookie: session={}\r\n\r\n",
+                    "c".repeat(cookie_bytes)
+                )
+                .expect("send");
+                let mut page = String::new();
+                browser
+                    .read_to_string(&mut page)
+                    .expect("page, not a reset");
+                page
+            });
+            let grant = Box::new(pending).wait().expect("grant");
+            assert_eq!(grant.code, "abc");
+            let page = browser.join().expect("browser");
+            assert!(page.starts_with("HTTP/1.1 200 OK"));
+            assert!(page.ends_with("</html>"), "the page arrived in full");
+        }
+    }
+
+    #[test]
+    fn an_endless_request_line_is_ignored_and_the_real_one_still_counts() {
+        let (pending, state) = open();
+        let address = pending.address;
+        let mut junk = TcpStream::connect(address).expect("connect");
+        write!(junk, "GET /?{}", "x".repeat(MAX_REQUEST + 1)).expect("send");
+        let mut browser = TcpStream::connect(address).expect("connect");
+        write!(browser, "GET /?code=abc&state={state} HTTP/1.1\r\n\r\n").expect("send");
+        assert_eq!(Box::new(pending).wait().expect("grant").code, "abc");
+    }
+
+    #[test]
+    fn a_wait_nobody_answers_or_cancels_ends_on_its_own() {
+        let (mut pending, _) = open();
+        pending.wait_limit = Duration::from_millis(250);
+        let started = Instant::now();
+        assert!(matches!(
+            Box::new(pending).wait(),
+            Err(OAuthError::Failed(_))
+        ));
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn cancelling_ends_the_wait_even_when_the_wake_up_connection_never_arrives() {
+        let (pending, _) = open();
+        // Only the flag is set: no connection is made to wake the listener.
+        pending.cancelled.store(true, Ordering::SeqCst);
+        assert_eq!(Box::new(pending).wait(), Err(OAuthError::Cancelled));
+        let (pending, _) = open();
+        let cancelled = pending.cancelled.clone();
+        let waiting = std::thread::spawn(move || Box::new(pending).wait());
+        cancelled.store(true, Ordering::SeqCst);
+        assert_eq!(waiting.join().expect("wait"), Err(OAuthError::Cancelled));
     }
 }

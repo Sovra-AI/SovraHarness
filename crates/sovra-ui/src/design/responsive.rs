@@ -97,14 +97,28 @@ pub fn width_probe<V: 'static>(
     canvas(
         move |bounds: Bounds<Pixels>, window, cx| {
             let measured = WidthClass::of(bounds.size.width, window);
-            view.update(cx, |view, cx| {
-                let current = class(view);
-                if *current != measured {
-                    *current = measured;
-                    cx.notify();
-                }
-            })
-            .ok();
+            let changed = view
+                .update(cx, |view, cx| {
+                    let current = class(view);
+                    let changed = *current != measured;
+                    if changed {
+                        // Written at once so the next render reads it.
+                        *current = measured;
+                        cx.notify();
+                    }
+                    changed
+                })
+                .unwrap_or(false);
+            if changed {
+                // A notify during a draw marks the view but does not ask for
+                // another frame, so after a one-step resize (maximise, a tiling
+                // window manager) the page kept its old layout until something
+                // else redrew the window. Ask for the frame explicitly.
+                let view = view.clone();
+                window.on_next_frame(move |_, cx| {
+                    view.update(cx, |_, cx| cx.notify()).ok();
+                });
+            }
         },
         |_, (), _, _| {},
     )

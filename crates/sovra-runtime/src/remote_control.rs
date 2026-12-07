@@ -377,12 +377,20 @@ impl Actor {
             .as_ref()
             .ok_or("Start remote control first.")?;
         let secret = InvitationSecret(nonce()?.0);
+        let mut address = endpoint.address();
+        // A computer with many network cards or containers reports more
+        // addresses than a pairing code holds; keep the ones a phone can reach.
+        PairingTicket::fit_addresses(&mut address.addrs);
         let ticket = PairingTicket {
             version: PROTOCOL_VERSION,
-            address: endpoint.address(),
+            address,
             secret,
         };
-        let link = ticket.encode().map_err(|error| error.to_string())?;
+        // Not the "invalid invitation" wording: nothing was scanned yet.
+        let link = ticket.encode().map_err(|_| {
+            "Couldn't make a pairing code for this computer's network. Check its network connection and try again."
+                .to_owned()
+        })?;
         let config = self
             .config
             .as_ref()

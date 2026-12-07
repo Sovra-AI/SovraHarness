@@ -19,6 +19,33 @@ pub(crate) const SEGMENT_BYTES: usize = 1536;
 /// A plain paragraph longer than this is split between sentences.
 pub(crate) const SOFT_SPLIT_BYTES: usize = 3072;
 
+/// The openings of the hidden reference tokens (`sovra_core::memory::citations`).
+const CITATION_PREFIXES: [&str; 2] = ["[memory:", "[source:"];
+
+/// Cuts a trailing, still-arriving start of a `[memory:…]` / `[source:…]` token
+/// (`[`, `[mem`, `[source`) off text that is still streaming.
+///
+/// The transcript feeds Markdown by appending, so text on screen must only grow.
+/// Core hides a token once its whole opening has arrived; before that the opening
+/// would be shown and then vanish from the middle of the reply. Holding it back
+/// keeps the visible text append-only: if it turns out to be ordinary words it is
+/// released by a later, longer text.
+pub(crate) fn hold_back_partial_citation(text: &str) -> &str {
+    let bytes = text.as_bytes();
+    let longest = CITATION_PREFIXES[0].len() - 1;
+    for held in (1..=longest.min(bytes.len())).rev() {
+        let tail = &bytes[bytes.len() - held..];
+        if CITATION_PREFIXES
+            .iter()
+            .any(|prefix| prefix.as_bytes().starts_with(tail))
+        {
+            // `tail` is ASCII, so the cut is on a character boundary.
+            return &text[..text.len() - held];
+        }
+    }
+    text
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Segmenter {
     /// Byte offsets where segments after the first begin.
@@ -117,7 +144,13 @@ impl Segmenter {
         let Some(mut markers) = self.plain else {
             return;
         };
-        for (offset, c) in text[from..end].char_indices() {
+        // A caller that replaced earlier text instead of extending it must never
+        // panic the UI thread: a bad range is skipped, not sliced.
+        let Some(line) = text.get(from..end) else {
+            self.line_scanned = end;
+            return;
+        };
+        for (offset, c) in line.char_indices() {
             let at = from + offset;
             markers.count(c);
             if c.is_uppercase()
@@ -211,6 +244,41 @@ mod tests {
         starts.extend_from_slice(segmenter.boundaries());
         starts.push(text.len());
         starts.windows(2).map(|w| &text[w[0]..w[1]]).collect()
+    }
+
+    #[test]
+    fn a_partial_citation_opening_is_held_back_at_every_split_point() {
+        let reply = "Às you said [memory:fact:m1]. Then [source:ep-2] and [mem is a word [";
+        let mut shown = String::new();
+        for end in (0..=reply.len()).filter(|end| reply.is_char_boundary(*end)) {
+            let hidden = sovra_core::hide_memory_citation_tokens(&reply[..end]);
+            let visible = hold_back_partial_citation(&hidden);
+            assert!(
+                visible.starts_with(shown.as_str()),
+                "text on screen was rewritten at byte {end}: {shown:?} -> {visible:?}"
+            );
+            assert!(!visible.ends_with('['));
+            shown = visible.to_owned();
+        }
+        // Once the reply is complete nothing is held back any more.
+        assert_eq!(
+            sovra_core::hide_memory_citation_tokens(reply),
+            "Às you said . Then  and [mem is a word ["
+        );
+        assert_eq!(hold_back_partial_citation("plain"), "plain");
+        assert_eq!(hold_back_partial_citation("a [memory"), "a ");
+        assert_eq!(hold_back_partial_citation("a [sou"), "a ");
+        assert_eq!(hold_back_partial_citation("a [memory:"), "a [memory:");
+        assert_eq!(hold_back_partial_citation("a [x"), "a [x");
+    }
+
+    #[test]
+    fn a_replaced_text_never_panics_the_sentence_scan() {
+        let mut segmenter = Segmenter::default();
+        segmenter.advance("As you said [memo");
+        // Shorter up to the first newline than what was already scanned.
+        segmenter.advance("As you said .\n\nNext paragraph here.");
+        segmenter.advance("É");
     }
 
     #[test]

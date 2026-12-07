@@ -29,6 +29,61 @@ use crate::sidebar::render_sidebar;
 /// How long the UI waits to coalesce streamed tokens into one update.
 const FRAME_BUDGET: std::time::Duration = std::time::Duration::from_millis(8);
 
+/// How long a first "delete" click waits for the second one.
+const DELETE_CONFIRM_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The delete button that was clicked once and is waiting for its second click.
+/// A window-wide note (not view state) so the rows that draw the buttons, which
+/// only receive the workspace state, can show "click again".
+#[derive(Default)]
+pub(crate) struct PendingDelete(Option<String>);
+
+impl gpui_kit::Global for PendingDelete {}
+
+impl PendingDelete {
+    pub(crate) fn thread(session_id: &str) -> String {
+        format!("thread:{session_id}")
+    }
+
+    pub(crate) fn schedule(schedule_id: &str) -> String {
+        format!("schedule:{schedule_id}")
+    }
+
+    pub(crate) fn is(cx: &App, key: &str) -> bool {
+        cx.try_global::<Self>()
+            .is_some_and(|pending| pending.0.as_deref() == Some(key))
+    }
+}
+
+/// Whether a sign-in address handed over by a connected service may be opened in
+/// the browser: a secure page, or a plain one on this computer only.
+fn sign_in_url_is_safe(url: &str) -> bool {
+    let Some((scheme, rest)) = url.trim().split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    // `user@host` could dress another site up as a local one.
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let host = authority
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once(']'))
+        .map_or_else(
+            || {
+                authority
+                    .rsplit_once(':')
+                    .map_or(authority, |(host, _)| host)
+            },
+            |(host, _)| host,
+        );
+    match scheme.to_ascii_lowercase().as_str() {
+        "https" => true,
+        "http" => host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1",
+        _ => false,
+    }
+}
+
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent view flags; a state enum would be artificial"
@@ -44,6 +99,14 @@ pub struct Shell {
     pub(crate) short_window: bool,
     code_panel_open: bool,
     pub(crate) composer_input: Entity<TextareaState>,
+    /// What was typed but not sent in conversations other than the open one, so
+    /// starting or opening another chat never throws words away.
+    text_drafts: std::collections::HashMap<String, String>,
+    /// Text to put into the message box on the next frame (a restored draft).
+    pending_composer_text: Option<String>,
+    /// Lets a first "delete" click expire if it is not followed by a second.
+    delete_confirm_timer: Option<Task<()>>,
+    _rename_events: Subscription,
     /// Once a draft has been started, don't restart its introductory animation.
     pub(crate) started_chat_drafts: std::collections::HashSet<String>,
     pub(crate) skills: sovra_core::skills::SkillCatalog,
@@ -197,6 +260,14 @@ impl Shell {
         );
         let rename_thread_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Conversation title"));
+        let rename_events =
+            cx.subscribe_in(&rename_thread_input, window, |shell, _, event, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. })
+                    && let Some(id) = shell.state.renaming_thread_id.clone()
+                {
+                    shell.commit_rename_thread(&id, cx);
+                }
+            });
         let schedule_name_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Morning Market Check"));
         let schedule_cadence_input = cx.new(|cx| {
@@ -579,7 +650,13 @@ impl Shell {
                         }
                         if let sovra_core::Event::Mcp(event) = &event {
                             if let sovra_core::mcp::McpEvent::OpenSignIn { url, .. } = event {
-                                cx.open_url(url);
+                                // The address comes from a service: only a secure
+                                // page, or one on this computer, is ever opened.
+                                if sign_in_url_is_safe(url) {
+                                    cx.open_url(url);
+                                } else {
+                                    tracing::warn!("refused to open a sign-in page that is not secure");
+                                }
                             }
                             shell.models.update(cx, |models, cx| {
                                 models.services.apply(event);
@@ -611,6 +688,23 @@ impl Shell {
                                         service_id: service.id.clone(),
                                         setup,
                                     });
+                                }
+                                // "Open a chat when it connects" belongs to one attempt:
+                                // a failed, switched-off or removed service ends it.
+                                let pending = &mut models.services_screen.pi.pending_chat;
+                                match event {
+                                    sovra_core::mcp::McpEvent::Upsert(service)
+                                        if (service.phase == sovra_core::mcp::McpPhase::Failed
+                                            || !service.enabled)
+                                            && sovra_core::raspberry_pi::service_setup(service)
+                                                .as_ref()
+                                                .is_some_and(|setup| pending.as_ref() == Some(setup)) =>
+                                    {
+                                        *pending = None;
+                                    }
+                                    sovra_core::mcp::McpEvent::Removed { .. }
+                                    | sovra_core::mcp::McpEvent::Loaded(_) => *pending = None,
+                                    _ => {}
                                 }
                                 models.services_screen.pi.results.apply(event);
                                 let services = &models.services;
@@ -755,6 +849,15 @@ impl Shell {
                             shell
                                 .artifacts_view
                                 .update(cx, |view, cx| view.group_event(event, cx));
+                            shell
+                                .team_view
+                                .update(cx, |view, cx| view.group_event(event, cx));
+                            shell.skill_library.group_event(event);
+                        }
+                        if let sovra_core::Event::Teams(event) = &event {
+                            shell
+                                .team_view
+                                .update(cx, |view, cx| view.team_event(event, cx));
                         }
                         if let sovra_core::Event::Auth(
                             sovra_core::AuthEvent::GoogleSignInStarted { auth_url },
@@ -1019,6 +1122,10 @@ impl Shell {
             short_window: design::is_short_window(window),
             code_panel_open: true,
             composer_input,
+            text_drafts: std::collections::HashMap::new(),
+            pending_composer_text: None,
+            delete_confirm_timer: None,
+            _rename_events: rename_events,
             started_chat_drafts: std::collections::HashSet::new(),
             skills: sovra_core::skills::SkillCatalog::default(),
             skill_menu: crate::skill_menu::MenuState::default(),
@@ -1715,6 +1822,28 @@ impl Shell {
         self.refresh(cx);
     }
 
+    /// Starts a slash command in the message box without losing what is typed:
+    /// an empty box gets the command, typed words get it in front, and a box
+    /// that already starts with a command is only focused.
+    pub fn start_composer_command(
+        &mut self,
+        command: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let typed = self.composer_input.read(cx).value().to_string();
+        if typed.trim().is_empty() {
+            self.fill_composer_draft(command, window, cx);
+        } else if !typed.trim_start().starts_with('/') {
+            let draft = format!("{}{}", command, typed.trim_start());
+            self.fill_composer_draft(&draft, window, cx);
+        }
+        self.composer_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+    }
+
     pub fn send_prompt_text(&mut self, prompt: &str, _window: &mut Window, cx: &mut Context<Self>) {
         self.state.observe_time(wall_time());
         if !prompt.trim().is_empty() {
@@ -1733,6 +1862,10 @@ impl Shell {
         self.history_overlay_open = false;
         let previous = self.state.session_id.clone();
         let _ = self.state.start_new_chat();
+        self.keep_text_draft(&previous, cx);
+        self.text_drafts.remove(&self.state.session_id);
+        self.pending_composer_text = None;
+        self.forget_pending_delete(cx);
         // Core may reuse an empty thread; New chat still starts a fresh introduction.
         self.started_chat_drafts.remove(&self.state.session_id);
         self.persist_thread(&previous, cx);
@@ -1742,7 +1875,17 @@ impl Shell {
 
     pub fn select_thread(&mut self, session_id: &str, cx: &mut Context<Self>) {
         let previous = self.state.session_id.clone();
+        self.forget_pending_delete(cx);
         if self.state.select_thread(session_id) {
+            // Each conversation keeps its own unsent words.
+            if previous != self.state.session_id {
+                self.keep_text_draft(&previous, cx);
+                self.pending_composer_text = Some(
+                    self.text_drafts
+                        .remove(&self.state.session_id)
+                        .unwrap_or_default(),
+                );
+            }
             self.file_explorer.close();
             self.persist_thread(&previous, cx);
             if let Some(command) = self.state.resume_ready_prompt() {
@@ -1753,6 +1896,89 @@ impl Shell {
             self.chat.follow_latest();
         }
         self.refresh(cx);
+    }
+
+    /// Remembers the unsent text of `session_id` (the conversation being left).
+    fn keep_text_draft(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        if session_id == self.state.session_id {
+            return;
+        }
+        // A draft restored for this conversation but not yet drawn is its text.
+        let text = self
+            .pending_composer_text
+            .take()
+            .unwrap_or_else(|| self.composer_input.read(cx).value().to_string());
+        if text.trim().is_empty() {
+            self.text_drafts.remove(session_id);
+        } else {
+            self.text_drafts.insert(session_id.to_owned(), text);
+        }
+    }
+
+    /// Deletes ask twice: the first click on a delete button only arms it (and
+    /// returns `false`); a second click on the same button within a few seconds
+    /// carries it out. Anything else in between disarms it.
+    fn confirm_delete(&mut self, key: String, cx: &mut Context<Self>) -> bool {
+        if PendingDelete::is(cx, &key) {
+            self.forget_pending_delete(cx);
+            return true;
+        }
+        cx.set_global(PendingDelete(Some(key)));
+        self.delete_confirm_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DELETE_CONFIRM_WINDOW).await;
+            let _ = this.update(cx, |shell, cx| {
+                cx.set_global(PendingDelete(None));
+                shell.delete_confirm_timer = None;
+                shell.refresh(cx);
+            });
+        }));
+        self.refresh(cx);
+        false
+    }
+
+    fn forget_pending_delete(&mut self, cx: &mut Context<Self>) {
+        self.delete_confirm_timer = None;
+        if cx
+            .try_global::<PendingDelete>()
+            .is_some_and(|pending| pending.0.is_some())
+        {
+            cx.set_global(PendingDelete(None));
+        }
+    }
+
+    /// The conversation's trash button: asks twice before deleting.
+    pub fn request_delete_thread(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        if self.confirm_delete(PendingDelete::thread(session_id), cx) {
+            self.delete_thread(session_id, cx);
+        }
+    }
+
+    /// A scheduled task's Delete button: asks twice before deleting.
+    pub fn request_delete_schedule(&mut self, schedule_id: &str, cx: &mut Context<Self>) {
+        if self.confirm_delete(PendingDelete::schedule(schedule_id), cx) {
+            self.delete_schedule(schedule_id, cx);
+        }
+    }
+
+    pub fn cancel_rename_thread(&mut self, cx: &mut Context<Self>) {
+        self.state.cancel_rename_thread();
+        self.refresh(cx);
+    }
+
+    /// Stop, from the message box. Stopping must not send what was waiting, but
+    /// it must not lose it either: the waiting messages go back into the box.
+    pub fn stop_generating(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let waiting = self.state.queued_prompts.clone();
+        self.interrupt_active_session(cx);
+        if waiting.is_empty() {
+            return;
+        }
+        let typed = self.composer_input.read(cx).value().to_string();
+        let mut parts = waiting;
+        if !typed.trim().is_empty() {
+            parts.push(typed);
+        }
+        self.fill_composer_draft(&parts.join("\n\n"), window, cx);
     }
 
     pub fn set_history_filter(&mut self, filter: ChatHistoryFilter, cx: &mut Context<Self>) {
@@ -1791,6 +2017,11 @@ impl Shell {
             self.rename_thread_input.update(cx, |input, cx| {
                 input.set_value(current_title, window, cx);
             });
+            // Ready to type: no extra click into the field.
+            self.rename_thread_input
+                .read(cx)
+                .focus_handle(cx)
+                .focus(window, cx);
         }
         self.refresh(cx);
     }
@@ -1811,6 +2042,7 @@ impl Shell {
     pub fn delete_thread(&mut self, session_id: &str, cx: &mut Context<Self>) {
         self.state.observe_time(wall_time());
         let owned = session_id.to_owned();
+        self.text_drafts.remove(&owned);
         if self.state.delete_thread(&owned) {
             let _ = cx
                 .global::<RuntimeClient>()
@@ -2217,6 +2449,15 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(text) = self.pending_composer_text.take() {
+            let end = text.len();
+            self.skill_menu = crate::skill_menu::MenuState::default();
+            self.composer_input.update(cx, |input, cx| {
+                input.set_value(text, window, cx);
+                input.set_selected_range(end..end, cx);
+            });
+            self.annotate_skill(window, cx);
+        }
         let compact = Self::sidebar_rail(window);
         self.inspector_docked = design::WidthClass::of_window(window).fits_side_pane();
         self.short_window = design::is_short_window(window);
@@ -2415,6 +2656,10 @@ impl Shell {
                 let running = this.update(cx, |shell, cx| {
                     if shell.state.is_generating {
                         shell.refresh_transcript(cx);
+                    } else {
+                        // Free the slot now: a turn that starts before the next
+                        // render must get a ticker of its own.
+                        shell.turn_ticker = None;
                     }
                     shell.state.is_generating
                 });
@@ -2667,4 +2912,35 @@ fn same_timing(expected: sovra_core::ScheduleCadence, saved: sovra_core::Schedul
         (expected, saved),
         (Once { .. }, Once { .. }) | (OnceAt { .. }, OnceAt { .. })
     ) || expected == saved
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sign_in_url_is_safe;
+
+    #[test]
+    fn only_secure_or_local_sign_in_pages_are_opened() {
+        for safe in [
+            "https://accounts.example.com/authorize?x=1",
+            "HTTPS://example.com",
+            "http://127.0.0.1:8765/callback",
+            "http://localhost/cb",
+            "http://[::1]:9000/cb",
+        ] {
+            assert!(sign_in_url_is_safe(safe), "{safe}");
+        }
+        for unsafe_url in [
+            "http://example.com/login",
+            "http://localhost.evil.example/login",
+            "http://127.0.0.1.evil.example/",
+            "http://localhost@evil.example/",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "ftp://127.0.0.1/",
+            "https://",
+            "",
+        ] {
+            assert!(!sign_in_url_is_safe(unsafe_url), "{unsafe_url}");
+        }
+    }
 }

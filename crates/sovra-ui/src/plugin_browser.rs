@@ -698,6 +698,10 @@ fn official_card(
 }
 
 fn matches(entry: &PluginEntry, query: &str) -> bool {
+    // An empty search box keeps everything and reads nothing.
+    if query.is_empty() {
+        return true;
+    }
     [&entry.title, &entry.description, &entry.id]
         .iter()
         .any(|text| text.to_lowercase().contains(query))
@@ -1733,12 +1737,14 @@ fn catalog_section(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
             "Adding a plugin downloads it switched off. Turn it on in Your plugins.",
             cx,
         ));
+    let mine: std::collections::HashMap<&str, _> = state
+        .library
+        .installed
+        .iter()
+        .map(|plugin| (plugin.entry.id.as_str(), plugin))
+        .collect();
     for (index, entry) in entries.into_iter().enumerate() {
-        let installed = state
-            .library
-            .installed
-            .iter()
-            .find(|plugin| plugin.entry.id == entry.id);
+        let installed = mine.get(entry.id.as_str()).copied();
         let same = installed.is_some_and(|plugin| plugin.entry.sha256 == entry.sha256);
         let compatible = entry.api_version == 1;
         let id = entry.id.clone();

@@ -21,6 +21,10 @@ pub struct MemoryListQuery {
     pub include_history: bool,
     pub before: Option<MemoryCursor>,
     pub limit: usize,
+    /// Whether the page should carry the totals ([`MemoryPage::overview`]).
+    /// Counting them reads every saved detail, so a caller that walks all the
+    /// pages and never shows the totals switches this off.
+    pub with_overview: bool,
 }
 
 impl Default for MemoryListQuery {
@@ -32,6 +36,7 @@ impl Default for MemoryListQuery {
             include_history: false,
             before: None,
             limit: 20,
+            with_overview: true,
         }
     }
 }

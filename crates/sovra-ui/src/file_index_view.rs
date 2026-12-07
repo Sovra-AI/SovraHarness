@@ -244,12 +244,12 @@ impl Shell {
                         result: Err(sovra_core::file_index::IndexError(error.to_string())),
                     });
             }
+            // Through the view, not the reducer alone: nothing was sent, so a
+            // folder must not stay on "Removing…" and no unconfirmed tick stays shown.
             self.file_index
-                .state
                 .apply(&sovra_core::file_index::IndexEvent::Error(
                     error.to_string(),
                 ));
-            self.file_index.options.clear();
         }
         cx.notify();
     }

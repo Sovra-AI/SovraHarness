@@ -64,14 +64,23 @@ pub fn set_ui_language(language: UiLanguage, cx: &mut App) {
     cx.set_global(UiLanguageState(language));
 }
 
+/// Reads the current language in place. Chrome text is looked up for almost
+/// every label on every frame, so the lookups must not copy the language first.
+fn with_ui_language<T>(cx: &App, read: impl FnOnce(&UiLanguage) -> T) -> T {
+    match cx.try_global::<UiLanguageState>() {
+        Some(state) => read(&state.0),
+        None => read(&UiLanguage::default()),
+    }
+}
+
 #[must_use]
 pub fn chrome(cx: &App, key: ChromeKey) -> &'static str {
-    sovra_core::models::chrome(&ui_language(cx), key)
+    with_ui_language(cx, |language| sovra_core::models::chrome(language, key))
 }
 
 #[must_use]
 pub fn is_rtl(cx: &App) -> bool {
-    ui_language(cx).is_rtl()
+    with_ui_language(cx, UiLanguage::is_rtl)
 }
 
 pub(crate) fn init(cx: &mut App) {

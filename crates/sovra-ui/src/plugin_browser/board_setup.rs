@@ -40,6 +40,10 @@ impl Shell {
     ) {
         if self.plugins.board == Some(model.id) {
             self.plugins.board = None;
+            // A password typed and not sent does not outlive the panel.
+            self.plugins
+                .board_password
+                .update(cx, |input, cx| input.set_value("", window, cx));
         } else {
             self.plugins.board = Some(model.id);
             self.plugins.key_tried = None;
@@ -354,8 +358,12 @@ pub(super) fn panel(
                         "Start developing: open the Code workspace with a new {name} project"
                     ))
                     .disabled(!ready)
-                    .on_click(cx.listener(move |shell, _, _, cx| {
+                    .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.plugins.board = None;
+                        shell
+                            .plugins
+                            .board_password
+                            .update(cx, |input, cx| input.set_value("", window, cx));
                         let exact = shell.plugins.board_exact.clone();
                         shell.code_for_board(model.id, start_address.clone(), exact, cx);
                     })),

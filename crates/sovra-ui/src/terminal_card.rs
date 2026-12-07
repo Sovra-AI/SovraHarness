@@ -34,6 +34,7 @@ pub(crate) fn render(
     view: &CallView,
     index: usize,
     expanded: bool,
+    scroll: Option<&gpui_kit::ScrollHandle>,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
@@ -92,7 +93,7 @@ pub(crate) fn render(
                 .child(call.description.clone()),
         );
     }
-    card = card.child(terminal_pane(view, index, expanded, cx));
+    card = card.child(terminal_pane(view, index, expanded, scroll, cx));
 
     if !call.prompt.risks.is_empty() && call.status == CallStatus::AwaitingApproval {
         card = card.child(
@@ -175,6 +176,7 @@ fn terminal_pane(
     view: &CallView,
     index: usize,
     expanded: bool,
+    scroll: Option<&gpui_kit::ScrollHandle>,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
@@ -261,9 +263,24 @@ fn terminal_pane(
             .text_color(cx.theme().foreground.alpha(0.85))
             .child(output);
         pane = pane.child(if expanded {
-            body.max_h(t.chat.terminal_output_max_height)
-                .overflow_y_scroll()
-                .into_any_element()
+            let body = body
+                .max_h(t.chat.terminal_output_max_height)
+                .overflow_y_scroll();
+            match scroll {
+                Some(scroll) => {
+                    // "Show all output" on a running command keeps showing its
+                    // newest lines, as the collapsed card does, unless the reader
+                    // scrolled up inside the box. (The offsets are last frame's,
+                    // so "at the end" means before this update arrived.)
+                    if call.status == CallStatus::Running
+                        && scroll.offset().y <= -scroll.max_offset().y
+                    {
+                        scroll.scroll_to_bottom();
+                    }
+                    body.track_scroll(scroll).into_any_element()
+                }
+                None => body.into_any_element(),
+            }
         } else {
             body.into_any_element()
         });
@@ -290,8 +307,14 @@ fn terminal_pane(
                 IconName::ChevronRight
             })
             .on_click(cx.listener(move |shell, _, _, cx| {
-                if !shell.chat.terminal_expanded.remove(&call_id) {
+                if shell.chat.terminal_expanded.remove(&call_id) {
+                    shell.chat.terminal_scroll.remove(&call_id);
+                } else {
                     shell.chat.terminal_expanded.insert(call_id.clone());
+                    shell
+                        .chat
+                        .terminal_scroll
+                        .insert(call_id.clone(), gpui_kit::ScrollHandle::new());
                 }
                 shell.chat.remeasure_terminal();
                 shell.refresh_transcript(cx);

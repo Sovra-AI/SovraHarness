@@ -26,7 +26,9 @@ pub(crate) struct MenuState {
 }
 
 impl Shell {
-    pub(crate) fn skill_matches(&self, cx: &gpui_kit::App) -> Option<Vec<Skill>> {
+    /// The skills the slash menu offers, borrowed from the catalogue: this runs on
+    /// every key press and every frame, so nothing is copied.
+    pub(crate) fn skill_matches(&self, cx: &gpui_kit::App) -> Option<Vec<&Skill>> {
         if self.skill_menu.dismissed {
             return None;
         }
@@ -41,7 +43,7 @@ impl Shell {
         }
         let text = input.value();
         let query = slash_query(&text, input.cursor())?;
-        Some(self.skills.search(query).into_iter().cloned().collect())
+        Some(self.skills.search(query))
     }
 
     pub(crate) fn accept_skill_suggestion(
@@ -52,14 +54,17 @@ impl Shell {
         let Some(matches) = self.skill_matches(cx) else {
             return false;
         };
-        let Some(skill) = matches.get(
-            self.skill_menu
-                .selected
-                .min(matches.len().saturating_sub(1)),
-        ) else {
+        let Some(name) = matches
+            .get(
+                self.skill_menu
+                    .selected
+                    .min(matches.len().saturating_sub(1)),
+            )
+            .map(|skill| skill.name.clone())
+        else {
             return false;
         };
-        self.choose_skill(&skill.name, window, cx);
+        self.choose_skill(&name, window, cx);
         true
     }
 
@@ -297,7 +302,7 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl Into
                     .child(crate::widgets::skill_pill::pill(
                         ("menu-skill-pill", index),
                         &skill.title,
-                        crate::skill_library::skill_icon(&skill),
+                        crate::skill_library::skill_icon(skill),
                         cx,
                     ))
                     .child(format!("/{}", skill.name))

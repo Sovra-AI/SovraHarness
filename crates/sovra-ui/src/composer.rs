@@ -133,8 +133,10 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 .sovra_text(TextRole::Caption, cx)
                 .text_color(t.text_secondary)
                 .child(match state.queued_prompts.len() {
-                    1 => "1 message waiting to send".to_owned(),
-                    count => format!("{count} messages waiting to send"),
+                    1 => "1 message waiting to send. Stop puts it back in the box.".to_owned(),
+                    count => {
+                        format!("{count} messages waiting to send. Stop puts them back in the box.")
+                    }
                 })
         }))
         .children(files.filter(|draft| !draft.files.is_empty()).map(|draft| {
@@ -294,7 +296,7 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                     .accessibility_label(design::chrome(cx, ChromeKey::ChatStop))
                     .bg(cx.theme().danger)
                     .text_color(cx.theme().danger_foreground)
-                    .on_click(cx.listener(|shell, _, _, cx| shell.interrupt_active_session(cx)))
+                    .on_click(cx.listener(|shell, _, window, cx| shell.stop_generating(window, cx)))
             }))
             .child(send),
         )
@@ -357,6 +359,9 @@ fn render_hint(shell: &Shell, has_files: bool, cx: &Context<Shell>) -> Option<An
     )
 }
 
+/// The typed letters change every 0.4 s; ten checks a second is plenty.
+const HELP_HINT_FPS: f32 = 10.;
+
 fn render_help_hint(session_id: &str, cx: &Context<Shell>) -> impl IntoElement + use<> {
     let hint = design::chrome(cx, ChromeKey::ChatWelcomeHelpHint);
     let motion = design::tokens(cx).motion;
@@ -388,11 +393,20 @@ fn render_help_hint(session_id: &str, cx: &Context<Shell>) -> impl IntoElement +
             div()
                 .relative()
                 .child(div().opacity(0.).child("help▏"))
-                .child(div().absolute().top_0().left_0().with_animation(
-                    gpui_kit::SharedString::from(format!("help-hint-{session_id}")),
-                    Animation::new(motion.help_hint).repeat(),
-                    move |text, progress| text.child(design::help_hint_command(progress)),
-                )),
+                .child(
+                    div().absolute().top_0().left_0().with_animation(
+                        gpui_kit::SharedString::from(format!("help-hint-{session_id}")),
+                        // The composer is drawn inside `Shell::render`, so an animation
+                        // here redraws the whole window each time it advances. Unthrottled
+                        // that is every display frame while the app sits idle, for a hint
+                        // with six pictures in four seconds. Keep any animation placed in
+                        // a Shell-rendered function throttled like this one.
+                        Animation::new(motion.help_hint)
+                            .repeat()
+                            .with_max_fps(HELP_HINT_FPS),
+                        move |text, progress| text.child(design::help_hint_command(progress)),
+                    ),
+                ),
         );
     label
         .child(

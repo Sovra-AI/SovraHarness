@@ -336,16 +336,18 @@ impl MemoryView {
                     .sovra_text(TextRole::Caption, cx)
                     .child("Original wording · may contain earlier claims, questions or plans"),
             )
-            .child(
+            .child({
+                // One shared string for the label and the words: one copy per draw, not two.
+                let content = gpui_kit::SharedString::from(&source.content);
                 div()
                     .id("memory-source")
                     .test_support()
-                    .aria_label(source.content.clone())
+                    .aria_label(content.clone())
                     .w_full()
                     .min_w_0()
                     .sovra_text(TextRole::Reading, cx)
-                    .child(source.content.clone()),
-            )
+                    .child(content)
+            })
     }
 }
 

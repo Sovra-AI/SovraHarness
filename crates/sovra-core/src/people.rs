@@ -269,11 +269,23 @@ impl PeopleBook {
 
     /// Record one synced `WhatsApp` contact. A removal drops only that `WhatsApp` number.
     pub fn apply_synced(&mut self, contact: &SyncedContact) {
+        let _ = self.apply_synced_changed(contact);
+    }
+
+    /// [`Self::apply_synced`], saying whether the book is any different
+    /// afterwards. A phone replays its whole address book on every link, mostly
+    /// contacts already here; this lets the caller skip the screen update and
+    /// the save without keeping a copy of the book to compare against.
+    pub fn apply_synced_changed(&mut self, contact: &SyncedContact) -> bool {
         if contact.removed {
-            let _ = self.forget_whatsapp_number(&contact.phone);
-            return;
+            return self.forget_whatsapp_number(&contact.phone);
         }
-        let _ = self.observe_handle(Reach::WhatsApp, &contact.phone, &contact.name);
+        let Some(key) = normalize(Reach::WhatsApp, &contact.phone) else {
+            return false;
+        };
+        let mut changed = false;
+        let _ = self.insert_noting(Reach::WhatsApp, key, &contact.name, None, &mut changed);
+        changed
     }
 
     /// Add a handle from something the person typed or a channel already reported.
@@ -400,6 +412,19 @@ impl PeopleBook {
     }
 
     fn insert(&mut self, reach: Reach, key: String, name: &str, prefer: Option<&str>) -> String {
+        self.insert_noting(reach, key, name, prefer, &mut false)
+    }
+
+    /// [`Self::insert`], setting `changed` when anything in the book moved.
+    fn insert_noting(
+        &mut self,
+        reach: Reach,
+        key: String,
+        name: &str,
+        prefer: Option<&str>,
+        changed: &mut bool,
+    ) -> String {
+        *changed |= self.note.is_some();
         if let Some(person_id) = prefer
             && let Some(person) = self.people.iter_mut().find(|person| person.id == person_id)
             && !person
@@ -408,9 +433,11 @@ impl PeopleBook {
                 .any(|handle| handle.reach == reach && handle.key == key)
         {
             person.handles.push(handle(reach, key.clone()));
+            *changed = true;
         }
         let owners = self.owner_ids(reach, &key);
         if owners.is_empty() {
+            *changed = true;
             self.next_id = self.next_id.saturating_add(1);
             let id = format!("person-{}", self.next_id);
             self.people.push(Person {
@@ -421,7 +448,10 @@ impl PeopleBook {
             self.note = None;
             return id;
         }
+        let people_before = self.people.len();
         let keep = self.collapse(&owners);
+        // Two records that shared the handle were joined into one.
+        *changed |= self.people.len() != people_before;
         if let Some(person) = self.people.iter_mut().find(|person| person.id == keep) {
             if !person
                 .handles
@@ -429,9 +459,12 @@ impl PeopleBook {
                 .any(|existing| existing.reach == reach && existing.key == key)
             {
                 person.handles.push(handle(reach, key));
+                *changed = true;
             }
             if person.name.trim().is_empty() {
-                person.name = clean_name(name);
+                let name = clean_name(name);
+                *changed |= name != person.name;
+                person.name = name;
             }
         }
         self.note = None;
@@ -889,6 +922,40 @@ mod tests {
         book.note_pull_failed();
         assert!(book.note.as_deref().unwrap().contains("already saved"));
         assert_eq!(book.people.len(), 1);
+    }
+
+    /// 7.4: a replayed address book must report "nothing changed" exactly
+    /// when the book is equal to what it was, so no copy is needed to tell.
+    #[test]
+    fn applying_a_synced_contact_says_whether_the_book_changed() {
+        let sam = |name: &str, phone: &str, removed: bool| SyncedContact {
+            name: name.into(),
+            phone: phone.into(),
+            removed,
+        };
+        let mut book = PeopleBook::default();
+        let steps = [
+            (sam("Sam Rivera", "+447700900111", false), true),
+            (sam("Sam Rivera", "+447700900111", false), false),
+            (sam("Sam R", "+44 7700 900111", false), false),
+            (sam("", "+447700900222", false), true),
+            (sam("Ada", "+447700900222", false), true),
+            (sam("Ada", "+447700900222", false), false),
+            (sam("", "not a number", false), false),
+            (sam("", "+447700900333", true), false),
+            (sam("", "+447700900222", true), true),
+            (sam("", "+447700900222", true), false),
+        ];
+        for (contact, expected) in steps {
+            let before = book.clone();
+            let changed = book.apply_synced_changed(&contact);
+            assert_eq!(changed, book != before, "{contact:?}");
+            assert_eq!(changed, expected, "{contact:?}");
+        }
+        // A waiting note is cleared by a contact that is already here.
+        book.note_pull_failed();
+        assert!(book.apply_synced_changed(&sam("Sam Rivera", "+447700900111", false)));
+        assert!(book.note.is_none());
     }
 
     #[test]

@@ -39,6 +39,23 @@ pub(crate) struct ConnectionForm {
     authentication: Entity<Selector>,
     clear_key: bool,
     more_options: bool,
+    /// The service type last chosen in the picker, to tell a real change from
+    /// confirming the one already selected.
+    kind: ProviderKind,
+}
+
+impl ConnectionForm {
+    /// Whether closing the form would lose a key the person typed.
+    pub(crate) fn has_typing(&self, cx: &App) -> bool {
+        !self.key.read(cx).value().trim().is_empty()
+    }
+}
+
+impl ManualModelForm {
+    /// Whether closing the form would lose a model the person described.
+    pub(crate) fn has_typing(&self, cx: &App) -> bool {
+        !self.id.read(cx).value().trim().is_empty() || !self.name.read(cx).value().trim().is_empty()
+    }
 }
 
 pub(crate) struct ManualModelForm {
@@ -131,6 +148,7 @@ impl ConnectionForm {
             .timeout
             .read(cx)
             .value()
+            .trim()
             .parse()
             .map_err(|_| ModelError("Enter a timeout in seconds, between 5 and 600.".into()))?;
         self.organization
@@ -276,6 +294,7 @@ impl ModelsView {
             ),
             protocol: protocol.clone(),
             authentication,
+            kind: connection.kind,
             original: connection,
             clear_key: false,
             more_options: false,
@@ -304,16 +323,42 @@ impl ModelsView {
                     return;
                 };
                 let kind = read_protocol(value);
-                if let Some(form) = &view.connection_form {
-                    form.url
-                        .update(cx, |s, cx| s.set_value(kind.default_url(), window, cx));
-                    let auth = ModelConnection::new("draft", kind).authentication;
-                    form.timeout.update(cx, |s, cx| {
-                        s.set_value(kind.default_timeout_seconds().to_string(), window, cx);
-                    });
-                    form.authentication.update(cx, |s, cx| {
-                        s.set_selected_value(&auth_value(auth).to_owned(), window, cx);
-                    });
+                if let Some(form) = &mut view.connection_form {
+                    let previous = form.kind;
+                    if kind == previous {
+                        // Confirming the type already chosen changes nothing.
+                        return;
+                    }
+                    form.kind = kind;
+                    // A new type brings its usual address, wait time and key mode,
+                    // but only over the old type's usual ones: an address or number
+                    // the person set, on a saved connection or a new one, stays.
+                    let untouched =
+                        |typed: &str, usual: &str| typed.trim().is_empty() || typed.trim() == usual;
+                    if untouched(form.url.read(cx).value().as_ref(), previous.default_url()) {
+                        form.url
+                            .update(cx, |s, cx| s.set_value(kind.default_url(), window, cx));
+                    }
+                    if untouched(
+                        form.timeout.read(cx).value().as_ref(),
+                        &previous.default_timeout_seconds().to_string(),
+                    ) {
+                        form.timeout.update(cx, |s, cx| {
+                            s.set_value(kind.default_timeout_seconds().to_string(), window, cx);
+                        });
+                    }
+                    let usual_auth =
+                        |kind| auth_value(ModelConnection::new("draft", kind).authentication);
+                    let auth_untouched = form
+                        .authentication
+                        .read(cx)
+                        .selected_value()
+                        .is_none_or(|chosen| chosen == usual_auth(previous));
+                    if auth_untouched {
+                        form.authentication.update(cx, |s, cx| {
+                            s.set_selected_value(&usual_auth(kind).to_owned(), window, cx);
+                        });
+                    }
                 }
                 cx.notify();
             },
@@ -335,7 +380,8 @@ impl ModelsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(form) = &self.connection_form {
+        if let Some(form) = &mut self.connection_form {
+            form.kind = kind;
             form.protocol.update(cx, |s, cx| {
                 s.set_selected_value(&protocol_value(kind).to_owned(), window, cx);
             });

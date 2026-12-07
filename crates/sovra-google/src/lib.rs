@@ -98,6 +98,9 @@ pub struct GoogleAdapter {
     vault: Arc<dyn SecretVault>,
     http: reqwest::Client,
     session: Mutex<Option<Session>>,
+    /// Held across a token refresh so calls that arrive together share one
+    /// request to Google instead of each making their own.
+    refreshing: futures::lock::Mutex<()>,
 }
 
 impl std::fmt::Debug for GoogleAdapter {
@@ -112,7 +115,10 @@ impl std::fmt::Debug for GoogleAdapter {
 impl GoogleAdapter {
     pub fn new(sources: ClientSources, vault: Arc<dyn SecretVault>) -> Result<Self, GoogleError> {
         let http = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(30))
+            // The whole-exchange limit for the small JSON calls. A file download
+            // sets its own longer limit; `read_timeout` still ends a stalled one.
+            .timeout(http::REQUEST_TIMEOUT)
+            .read_timeout(http::REQUEST_TIMEOUT)
             .connect_timeout(std::time::Duration::from_secs(10))
             .user_agent(concat!("Sovra/", env!("CARGO_PKG_VERSION")))
             .build()
@@ -125,6 +131,7 @@ impl GoogleAdapter {
             vault,
             http,
             session: Mutex::new(None),
+            refreshing: futures::lock::Mutex::new(()),
         })
     }
 
@@ -165,17 +172,30 @@ impl GoogleAdapter {
 
     /// A valid access token, refreshing it when it is missing or about to expire.
     async fn access_token(&self) -> Result<String, GoogleError> {
-        let current = self.session().clone().ok_or_else(signed_out)?;
-        if let Some(token) = current.access.as_ref().filter(|t| t.is_fresh()) {
-            return Ok(token.secret.clone());
+        if let Some(secret) = self.fresh_access()? {
+            return Ok(secret);
         }
+        let _one_at_a_time = self.refreshing.lock().await;
+        // Whoever held the lock before may already have refreshed it.
+        if let Some(secret) = self.fresh_access()? {
+            return Ok(secret);
+        }
+        let current = self.session().clone().ok_or_else(signed_out)?;
         let config = self.client_config()?;
         let refreshed = oauth::refresh(&self.http, &config, &current.refresh_token).await?;
         let secret = refreshed.secret.clone();
-        if let Some(session) = self.session().as_mut() {
-            session.access = Some(refreshed);
-        }
+        keep_refreshed(&mut self.session(), &current.refresh_token, refreshed);
         Ok(secret)
+    }
+
+    fn fresh_access(&self) -> Result<Option<String>, GoogleError> {
+        let session = self.session();
+        let session = session.as_ref().ok_or_else(signed_out)?;
+        Ok(session
+            .access
+            .as_ref()
+            .filter(|token| token.is_fresh())
+            .map(|token| token.secret.clone()))
     }
 
     /// Forgets the cached access token so the next call refreshes it.
@@ -189,6 +209,17 @@ impl GoogleAdapter {
         self.session()
             .as_mut()
             .is_some_and(|session| !std::mem::replace(&mut session.contacts_warmed, true))
+    }
+}
+
+/// Keeps a refreshed access token only for the sign-in it was refreshed for. A
+/// refresh can take many seconds; if the person signed in as someone else (or
+/// out) meanwhile, the token belongs to the old account and is dropped.
+fn keep_refreshed(session: &mut Option<Session>, refreshed_for: &str, token: oauth::AccessToken) {
+    if let Some(session) = session.as_mut()
+        && session.refresh_token == refreshed_for
+    {
+        session.access = Some(token);
     }
 }
 

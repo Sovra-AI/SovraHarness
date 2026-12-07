@@ -119,12 +119,39 @@ pub struct ModelsView {
     pub(crate) storage_form: Option<crate::storage_view::StorageForm>,
     /// The place whose Unlink was pressed once; a second press unlinks it.
     pub(crate) storage_remove_confirm: Option<String>,
+    /// Saves whose form was closed before the runtime answered. Their answers
+    /// are not taken for whichever storage form is open when they arrive.
+    pub(crate) storage_cancelled_saves: u32,
+    /// "All connections" was pressed over a half-filled form; a second press
+    /// throws the typing away.
+    pub(crate) discard_confirm: bool,
     pub(crate) connection_form: Option<ConnectionForm>,
     pub(crate) manual_form: Option<ManualModelForm>,
     pub(crate) form_subscriptions: Vec<Subscription>,
     pub(crate) pending_save: Option<String>,
     pub(crate) saved_form_refresh: Option<String>,
     pub(crate) pending_context_sync: Option<String>,
+    /// The saved instructions last written into their box. A draft typed over them
+    /// is only replaced when the saved text itself changes.
+    context_shown: Option<String>,
+    /// Goes up whenever the services or their model lists change, so lists made
+    /// from them are rebuilt then and not on every draw.
+    catalog_revision: u64,
+    /// Goes up with every model error, so a view that sent a change can tell
+    /// that it may have been refused.
+    error_count: u64,
+    pub(crate) listed_chat:
+        std::cell::RefCell<Option<(u64, std::rc::Rc<Vec<crate::model_home::ListedChatModel>>)>>,
+    pub(crate) recommended: std::cell::RefCell<
+        Option<(
+            u64,
+            std::rc::Rc<Vec<sovra_core::models::RecommendedModelCard>>,
+        )>,
+    >,
+    /// How many other models "Change model" lists before "Show more".
+    pub(crate) change_shown: usize,
+    #[cfg(test)]
+    pub(crate) chat_list_builds: std::cell::Cell<usize>,
     pub(crate) last_saved_previews: std::collections::BTreeMap<String, String>,
     pub(crate) always_context_input: Entity<InputState>,
     pub(crate) delete_confirmation: Option<String>,
@@ -249,11 +276,17 @@ impl ModelsView {
                     view.read_filters(cx);
                 }
             }),
-            cx.subscribe_in(&change_search, window, |_, _, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::Change) {
-                    cx.notify();
-                }
-            }),
+            cx.subscribe_in(
+                &change_search,
+                window,
+                |view, _, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        // A new search starts from the first page again.
+                        view.change_shown = crate::model_home::CHANGE_PAGE;
+                        cx.notify();
+                    }
+                },
+            ),
             cx.subscribe_in(
                 &service_address,
                 window,
@@ -330,6 +363,8 @@ impl ModelsView {
             storage: sovra_core::storage::StorageBook::default(),
             storage_form: None,
             storage_remove_confirm: None,
+            storage_cancelled_saves: 0,
+            discard_confirm: false,
             microsoft: sovra_core::microsoft::MicrosoftConnection::default(),
             connection_form: None,
             manual_form: None,
@@ -337,6 +372,14 @@ impl ModelsView {
             pending_save: None,
             saved_form_refresh: None,
             pending_context_sync: None,
+            context_shown: None,
+            catalog_revision: 0,
+            error_count: 0,
+            listed_chat: std::cell::RefCell::new(None),
+            recommended: std::cell::RefCell::new(None),
+            change_shown: crate::model_home::CHANGE_PAGE,
+            #[cfg(test)]
+            chat_list_builds: std::cell::Cell::new(0),
             last_saved_previews: std::collections::BTreeMap::new(),
             always_context_input,
             delete_confirmation: None,
@@ -373,6 +416,16 @@ impl ModelsView {
     pub fn state(&self) -> &ModelsState {
         &self.state
     }
+
+    /// See the field: changes when the services or their model lists do.
+    pub(crate) fn catalog_revision(&self) -> u64 {
+        self.catalog_revision
+    }
+
+    /// See the field: how many model errors have been shown so far.
+    pub(crate) fn error_count(&self) -> u64 {
+        self.error_count
+    }
     pub fn visible_models(&self) -> &[ModelKey] {
         &self.rows
     }
@@ -398,7 +451,34 @@ impl ModelsView {
     pub(crate) fn apply(&mut self, event: &ModelEvent, cx: &mut Context<Self>) {
         // Captured before apply, because a confirmed switch replaces the active model.
         let was_ready = self.state.has_active_llm();
+        // Only favourites and per-purpose choices can change which models are listed;
+        // zoom, appearance, language and the rest leave the list as it is.
+        let rows_stale = match event {
+            ModelEvent::PreferencesChanged(preferences) => {
+                preferences.favorites != self.state.preferences.favorites
+                    || preferences.purposes != self.state.preferences.purposes
+            }
+            ModelEvent::Loaded { .. }
+            | ModelEvent::CatalogLoaded { .. }
+            | ModelEvent::DetailsLoaded { .. }
+            | ModelEvent::ConnectionDeleted { .. } => true,
+            _ => false,
+        };
         self.state.apply(event);
+        if matches!(
+            event,
+            ModelEvent::Loaded { .. }
+                | ModelEvent::CatalogLoading { .. }
+                | ModelEvent::CatalogLoaded { .. }
+                | ModelEvent::CatalogFailed { .. }
+                | ModelEvent::DetailsLoaded { .. }
+                | ModelEvent::ConnectionDeleted { .. }
+        ) {
+            self.catalog_revision += 1;
+        }
+        if matches!(event, ModelEvent::Error(_)) {
+            self.error_count += 1;
+        }
         if let (Some(purpose), Some(key)) =
             (self.choosing_purpose, self.pending_activation.as_ref())
             && matches!(event, ModelEvent::PreferencesChanged(preferences) if preferences.purposes.get(&purpose) == Some(key))
@@ -479,7 +559,14 @@ impl ModelsView {
         if let ModelEvent::Loaded { preferences, .. }
         | ModelEvent::PreferencesChanged(preferences) = event
         {
-            self.pending_context_sync = Some(preferences.agent_settings.always_context.clone());
+            // Appearance, language, zoom and every other preference arrive here too.
+            // The instructions box is a draft with its own Save button, so it is
+            // rewritten only when the saved instructions changed.
+            let saved = &preferences.agent_settings.always_context;
+            if self.context_shown.as_ref() != Some(saved) {
+                self.context_shown = Some(saved.clone());
+                self.pending_context_sync = Some(saved.clone());
+            }
             let mode = match preferences.appearance {
                 Appearance::Dark => ThemeMode::Dark,
                 Appearance::Light => ThemeMode::Light,
@@ -490,14 +577,7 @@ impl ModelsView {
             design::set_interface_scale(preferences.interface_scale, cx);
             design::set_ui_language(preferences.language.clone(), cx);
         }
-        if matches!(
-            event,
-            ModelEvent::Loaded { .. }
-                | ModelEvent::CatalogLoaded { .. }
-                | ModelEvent::DetailsLoaded { .. }
-                | ModelEvent::ConnectionDeleted { .. }
-                | ModelEvent::PreferencesChanged(_)
-        ) {
+        if rows_stale {
             self.controls_dirty = true;
             self.rebuild_rows();
         }
@@ -511,6 +591,11 @@ impl ModelsView {
             .send(Command::Models(command))
         {
             self.state.apply(&ModelEvent::Error(error.to_string()));
+            self.error_count += 1;
+            // Nothing was sent, so nothing will answer: Save and the model
+            // buttons must not stay waiting.
+            self.pending_save = None;
+            self.pending_activation = None;
         }
         cx.notify();
     }
@@ -575,7 +660,11 @@ impl ModelsView {
             kind: Some(ModelKind::Chat),
             ..ModelFilter::default()
         };
-        self.set_search("", window, cx);
+        // The pickers must say what the list shows, or the next keystroke in the
+        // search box would bring an old price or sort choice back.
+        self.reset_controls(window, cx);
+        self.rebuild_rows();
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.controls_dirty = true;
         cx.notify();
     }
@@ -704,6 +793,14 @@ impl ModelsView {
             sort: ModelSort::Newest,
             ..ModelFilter::default()
         };
+        self.reset_controls(window, cx);
+        self.rebuild_rows();
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        cx.notify();
+    }
+
+    /// Puts the search box and every picker back to "anything", chat models.
+    fn reset_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search
             .update(cx, |input, cx| input.set_value("", window, cx));
         for control in [
@@ -719,9 +816,6 @@ impl ModelsView {
         self.kind.update(cx, |select, cx| {
             select.set_selected_value(&ModelKind::Chat.value().to_owned(), window, cx);
         });
-        self.rebuild_rows();
-        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
-        cx.notify();
     }
 
     pub(crate) fn select_model(&mut self, key: ModelKey, cx: &mut Context<Self>) {
@@ -1519,7 +1613,10 @@ impl ModelsView {
             self.state.notice = notice;
             self.state.error = error;
         }
+        self.settle_client_details(window, cx);
+        self.settle_closed_add_panel(window, cx);
         if self.groups_page {
+            self.settle_group_inputs(window, cx);
             return self.render_groups_page(cx);
         }
         if self.connections_page {

@@ -476,6 +476,36 @@ fn the_page_knows_when_a_download_or_run_is_busy() {
         run.phase = TunePhase::Running;
     }
     assert!(state.busy());
+    // Regression (7.13): a run waiting for a download nobody is running
+    // (paused here) is not work, so it must not hold other training up.
+    if let Some(run) = state.run.as_mut() {
+        run.phase = TunePhase::Downloading;
+        run.model = Some(ModelKey::QwenHalf);
+    }
+    assert!(!state.busy());
+    state.downloads[0].status = DownloadStatus::Checking;
+    assert!(state.busy());
+}
+
+/// Regression (17.5): the count left out the offset on the joining layer that
+/// a Llama-style model with `attention_bias` carries, one value per hidden
+/// unit in every layer.
+#[test]
+fn a_llama_shape_with_offsets_counts_the_joining_layers_offset_too() {
+    let plain = tiny_shape();
+    let llama = DecoderShape {
+        attention_bias: true,
+        ..tiny_shape()
+    };
+    let qwen = DecoderShape {
+        family: ModelFamily::Qwen2,
+        attention_bias: true,
+        ..tiny_shape()
+    };
+    // Query (2 heads x 4) plus key and value (1 head x 4 each), per layer.
+    let query_key_value = 2 * (8 + 4 + 4);
+    assert_eq!(qwen.parameters(), plain.parameters() + query_key_value);
+    assert_eq!(llama.parameters(), qwen.parameters() + 2 * 8);
 }
 
 #[test]

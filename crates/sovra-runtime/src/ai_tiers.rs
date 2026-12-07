@@ -48,6 +48,9 @@ const MARKER: &str = "verified";
 pub(crate) struct Laya {
     setup: Option<LayaSetup>,
     judge: Mutex<Option<Arc<dyn DifficultyJudge>>>,
+    /// Held across "is it loaded?" and the load, so several callers at once
+    /// (a few quick clicks in settings) read the model one time, not each.
+    loading: Mutex<()>,
 }
 
 impl Laya {
@@ -55,6 +58,7 @@ impl Laya {
         Self {
             setup,
             judge: Mutex::new(None),
+            loading: Mutex::new(()),
         }
     }
 
@@ -99,6 +103,10 @@ impl Laya {
 
     /// Loads the model (about two seconds). Blocking: call through `spawn_blocking`.
     pub(crate) fn load_blocking(&self) -> Result<(), String> {
+        let _loading = self
+            .loading
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if self.is_loaded() {
             return Ok(());
         }
@@ -456,6 +464,40 @@ mod tests {
         laya.forget();
         uninstall(&dir).await.expect("uninstalls");
         assert_eq!(laya.status(), LayaStatus::NotInstalled);
+    }
+
+    /// Takes a while to load and counts how often it was asked to.
+    struct CountingLoader(std::sync::atomic::AtomicUsize);
+    impl LayaLoader for CountingLoader {
+        fn load(&self, _: &Path) -> Result<Arc<dyn DifficultyJudge>, String> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            // A real pause, in a test thread: the other callers must arrive
+            // while this load is still going.
+            std::thread::park_timeout(Duration::from_millis(100));
+            Ok(Arc::new(Fixed(LayaJudgement {
+                difficulty: 1.0,
+                confidence: 1.0,
+            })))
+        }
+    }
+
+    /// Regression (7.37): callers arriving during a load each read the model again.
+    #[test]
+    fn several_loads_at_once_read_the_model_one_time() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        fake_install(temp.path());
+        let loader = Arc::new(CountingLoader(std::sync::atomic::AtomicUsize::new(0)));
+        let laya = Laya::new(Some(LayaSetup {
+            dir: temp.path().to_owned(),
+            loader: loader.clone(),
+        }));
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| laya.load_blocking().expect("loads"));
+            }
+        });
+        assert!(laya.is_loaded());
+        assert_eq!(loader.0.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

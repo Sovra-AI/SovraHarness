@@ -925,7 +925,7 @@ async fn serve(
                     .unwrap_or(base);
                 let storage_tools = storage.tools().await;
                 let base = base.with_storage(storage_tools.as_ref()).unwrap_or(base);
-                let schedule_tools = schedules.tools();
+                let schedule_tools = schedules.tools_for(&session_id);
                 let base = base.with_schedules(Some(&schedule_tools)).unwrap_or(base);
                 if let Some(previous) = runs.remove(&session_id) {
                     previous.interrupt(&session_id);
@@ -1104,6 +1104,8 @@ async fn serve(
             }
             Command::DeleteChatThread { session_id } => {
                 session_files.remove(&session_id);
+                // The chat's Raspberry Pi choice goes with it.
+                mcp.forget_session(&session_id);
                 chat_history.delete(session_id);
             }
             Command::UpdateRouting {
@@ -1256,7 +1258,7 @@ async fn serve(
                         Some(access) => base.with_terminal(access).unwrap_or(base),
                         None => base,
                     };
-                    let schedule_tools = schedules.tools();
+                    let schedule_tools = schedules.tools_for(&session_id);
                     let base = base.with_schedules(Some(&schedule_tools)).unwrap_or(base);
                     base.with_reply_input_observer(inputs.clone())
                         .unwrap_or(base)

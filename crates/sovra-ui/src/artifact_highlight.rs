@@ -8,6 +8,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use gpui_kit::HighlightStyle;
@@ -29,14 +30,77 @@ pub struct SavedWorkHighlight {
     pub styles: Vec<(Range<usize>, HighlightStyle)>,
 }
 
+/// The last piece coloured. The words are shared with the parse kept for them,
+/// so recording a draw copies no source.
+struct Recorded {
+    language: Rc<str>,
+    code: Rc<str>,
+    styles: Vec<(Range<usize>, HighlightStyle)>,
+}
+
+/// One parsed piece of source. Parsing is the slow part and does not depend on
+/// the theme, so it is kept and only the colours are worked out per draw.
+struct Parsed {
+    language: Rc<str>,
+    code: Rc<str>,
+    /// `None` when the language is blank or not one this highlighter knows.
+    spans: Option<Spans>,
+}
+
+/// The coloured ranges of one piece: where, and which kind of word.
+type Spans = Rc<[(Range<usize>, &'static str)]>;
+
+/// How many parsed pieces are kept: the open piece plus the cards on screen.
+const KEPT_PARSES: usize = 24;
+
 thread_local! {
-    static LAST: RefCell<Option<SavedWorkHighlight>> = const { RefCell::new(None) };
+    static LAST: RefCell<Option<Recorded>> = const { RefCell::new(None) };
     static CALLS: Cell<u32> = const { Cell::new(0) };
+    /// Most recently used first.
+    static PARSED: RefCell<Vec<Parsed>> = const { RefCell::new(Vec::new()) };
+    static PARSES: Cell<u32> = const { Cell::new(0) };
 }
 
 /// Takes the highlight the preview or a source card produced, if it named a language.
 pub fn take_saved_work_highlight() -> Option<SavedWorkHighlight> {
     LAST.with(|slot| slot.borrow_mut().take())
+        .map(|last| SavedWorkHighlight {
+            language: last.language.as_ref().to_owned(),
+            code: last.code.as_ref().to_owned(),
+            styles: last.styles,
+        })
+}
+
+/// The parse of `code`, done once and then reused while the piece stays on screen.
+fn parsed(language: &str, code: &str) -> Parsed {
+    PARSED.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        let found = kept
+            .iter()
+            .position(|item| &*item.language == language && &*item.code == code);
+        let item = if let Some(index) = found {
+            kept.remove(index)
+        } else {
+            PARSES.with(|parses| parses.set(parses.get().saturating_add(1)));
+            // A blank or unknown language stays uncoloured.
+            let spans = find_syntax(language)
+                .filter(|_| !language.is_empty())
+                .map(|syntax| parse(syntax, code).into());
+            Parsed {
+                language: language.into(),
+                code: code.into(),
+                spans,
+            }
+        };
+        let shared = Parsed {
+            language: item.language.clone(),
+            code: item.code.clone(),
+            spans: item.spans.clone(),
+        };
+        kept.insert(0, item);
+        kept.truncate(KEPT_PARSES);
+        shared
+    })
 }
 
 /// How many times the saved-work highlighter has run on this thread.
@@ -51,17 +115,21 @@ pub(crate) fn highlight_code(
     theme: &HighlightTheme,
 ) -> Vec<(Range<usize>, HighlightStyle)> {
     CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
+    // This runs on every draw of a source piece. The parse is kept between
+    // draws; only the theme's colours are applied again, so a theme change shows.
+    let parsed = parsed(language, code);
     // A blank or unknown language stays uncoloured, but the call is still
     // recorded so a test can tell a code block with no language from a block
     // that never reached the highlighter.
-    let styles = find_syntax(language)
-        .filter(|_| !language.is_empty())
-        .map(|syntax| resolve_styles(&parse(syntax, code), &(0..code.len()), theme))
+    let styles = parsed
+        .spans
+        .as_ref()
+        .map(|spans| resolve_styles(spans, &(0..code.len()), theme))
         .unwrap_or_default();
     LAST.with(|slot| {
-        *slot.borrow_mut() = Some(SavedWorkHighlight {
-            language: language.to_owned(),
-            code: code.to_owned(),
+        *slot.borrow_mut() = Some(Recorded {
+            language: parsed.language,
+            code: parsed.code,
             styles: styles.clone(),
         });
     });
@@ -368,6 +436,29 @@ mod tests {
                 .expect("string role")
         );
         assert_ne!(dark_keyword, light_keyword);
+        // Both themes coloured the same source: it was parsed once.
+        let parses = PARSES.with(Cell::get);
+        let again = highlight_code("rust", code, dark.as_ref());
+        assert_eq!(again, dark_styles);
+        assert_eq!(
+            PARSES.with(Cell::get),
+            parses,
+            "a redraw does not parse again"
+        );
+        let recorded = take_saved_work_highlight().expect("recorded");
+        assert_eq!(recorded.code, code);
+        assert_eq!(recorded.language, "rust");
+        assert_eq!(recorded.styles, dark_styles);
+        // Other source is other work, and old pieces drop off the end.
+        for index in 0..=KEPT_PARSES {
+            let _ = highlight_code("rust", &format!("fn f{index}() {{}}"), dark.as_ref());
+        }
+        assert_eq!(PARSED.with(|kept| kept.borrow().len()), KEPT_PARSES);
+        let _ = highlight_code("rust", code, dark.as_ref());
+        assert_eq!(
+            PARSES.with(Cell::get),
+            parses + u32::try_from(KEPT_PARSES).expect("small") + 2
+        );
         let unknown = highlight_code("notes", code, dark.as_ref());
         let unnamed = highlight_code("", code, dark.as_ref());
         assert_eq!(

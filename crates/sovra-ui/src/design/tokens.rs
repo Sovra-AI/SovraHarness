@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::{ActiveTheme as _, ThemeMode};
 use gpui_kit::{App, Background, BoxShadow, Hsla, Pixels, Rems, point, px};
 
 use super::palette::{
@@ -312,8 +312,41 @@ fn rem(reference_px: f32) -> Rems {
     Rems(reference_px / 16.)
 }
 
+/// Everything the tokens are derived from: theme mode, text size, reduced motion.
+type TokenInputs = (ThemeMode, bool, u32, bool);
+
+thread_local! {
+    /// The tokens last built and what they were built from. Views ask for the
+    /// tokens several times per element; they change only with the theme mode,
+    /// the text size or the reduced-motion setting, so they are built once and
+    /// copied out (plain numbers and colours) until one of those changes.
+    static BUILT: std::cell::RefCell<Option<(TokenInputs, SovraTokens)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Derive from the current GPUI mode, avoiding a second mutable theme global.
 pub fn tokens(cx: &App) -> SovraTokens {
+    let theme = cx.theme();
+    let inputs: TokenInputs = (
+        theme.mode,
+        theme.is_dark(),
+        f32::from(theme.font_size).to_bits(),
+        cx.reduce_motion(),
+    );
+    BUILT.with(|built| {
+        let mut built = built.borrow_mut();
+        match built.as_ref() {
+            Some((from, tokens)) if *from == inputs => tokens.clone(),
+            _ => {
+                let tokens = build_tokens(cx);
+                *built = Some((inputs, tokens.clone()));
+                tokens
+            }
+        }
+    })
+}
+
+fn build_tokens(cx: &App) -> SovraTokens {
     let p = palette::palette(cx.theme().mode);
     let dark = cx.theme().is_dark();
     let canvas = colour(p.canvas);

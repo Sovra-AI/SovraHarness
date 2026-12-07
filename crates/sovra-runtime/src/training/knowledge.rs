@@ -172,6 +172,8 @@ impl MarkedKnowledge {
         let mut bytes = 0usize;
         let mut query = MemoryListQuery {
             limit: MAX_MEMORY_PAGE,
+            // Only the text is used; the totals would be counted per page.
+            with_overview: false,
             ..MemoryListQuery::default()
         };
         loop {

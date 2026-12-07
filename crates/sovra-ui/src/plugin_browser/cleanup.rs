@@ -55,9 +55,6 @@ pub(super) fn review(
     let t = design::tokens(cx);
     let title = super::display_title(plugin);
     let guide = plan(plugin, package);
-    let request = format!(
-        "Help me undo the changes I made using this plugin. Use the guide below as reference. First identify the changes on each computer with me. Ask before stopping services or deleting anything, preserve shared resources and my work, and verify each change.\n\n{guide}"
-    );
     let busy = shell.plugins.state.busy;
     let has_draft = !shell.composer_input.read(cx).value().is_empty();
     let actions = h_flex()
@@ -80,13 +77,20 @@ pub(super) fn review(
                 .small()
                 .disabled(busy || has_draft)
                 .accessibility_label(format!("Draft a cleanup request for {title}"))
-                .on_click(cx.listener(move |shell, _, window, cx| {
+                .on_click(cx.listener({
+                    let guide = guide.clone();
+                    move |shell, _, window, cx| {
+                    // Written when pressed, not on every draw of the question.
+                    let request = format!(
+                        "Help me undo the changes I made using this plugin. Use the guide below as reference. First identify the changes on each computer with me. Ask before stopping services or deleting anything, preserve shared resources and my work, and verify each change.\n\n{guide}"
+                    );
                     shell.plugins.confirm_remove = None;
                     shell
                         .state
                         .set_room(sovra_core::teams::TeamRoom::ordinary());
                     shell.select_tab(sovra_core::NavTab::Chat, cx);
                     shell.fill_composer_draft(&request, window, cx);
+                    }
                 })),
         )
         .child(

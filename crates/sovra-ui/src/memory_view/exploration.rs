@@ -129,16 +129,18 @@ impl MemoryView {
                         .child(format!("· Saved {}", date(fact.created_at, &self.zone))),
                 ),
         )
-        .child(
+        .child({
+            // One shared string for the label and the words: one copy per draw, not two.
+            let words = gpui_kit::SharedString::from(&fact.content);
             div()
                 .id(("memory-card-text", index))
                 .test_support()
-                .aria_label(fact.content.clone())
+                .aria_label(words.clone())
                 .min_w_0()
                 .flex_1()
                 .sovra_text(TextRole::Reading, cx)
-                .child(fact.content.clone()),
-        )
+                .child(words)
+        })
         .child(self.subject_buttons(fact, &format!("memory-card-subject-{index}"), cx))
         .child(
             design::button(("memory-open", index), "Explore detail", cx)

@@ -114,7 +114,10 @@ jobs:
       - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
         with:
           tool: cargo-nextest@0.9.149
-      - run: cargo nextest run --locked --package sovra-app --package sovra-mesh --profile nearby
+      # The profile runs two tests: one in sovra-mesh's unit tests (`--lib`) and one
+      # in sovra-app's two_computers. Naming those targets keeps cargo from linking
+      # the eight other whole-application test executables only to run nothing in them.
+      - run: cargo nextest run --locked --package sovra-app --package sovra-mesh --lib --test two_computers --profile nearby
 
   compile:
     name: Compile (${{ matrix.os }})
@@ -181,7 +184,11 @@ jobs:
 
   CI:
     name: CI
-    if: always() && !cancelled()
+    # `always()` on its own, so this job also runs when the run was cancelled or a
+    # job never got a runner. It then fails below, because a cancelled job's result
+    # is not `success`. With `!cancelled()` it was skipped instead, and a skipped
+    # required check counts as passing: the pull request could merge untested.
+    if: always()
     needs: [lint, test, nearby, compile, workflows, changelog]
     runs-on: ubuntu-24.04
     timeout-minutes: 5

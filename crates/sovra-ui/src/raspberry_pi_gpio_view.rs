@@ -246,7 +246,11 @@ pub(crate) fn render_chat_card(
     card = card.child(
         design::primary_button(("pi-chat-build", index), "Build a project", cx).on_click(
             cx.listener(|shell, _, window, cx| {
-                shell.fill_composer_draft("/coding ", window, cx);
+                // What is already typed is what they want to build: keep it.
+                let typed = shell.composer_input.read(cx).value().to_string();
+                if let Some(draft) = build_draft(&typed) {
+                    shell.fill_composer_draft(&draft, window, cx);
+                }
                 shell
                     .composer_input
                     .read(cx)
@@ -273,4 +277,30 @@ pub(crate) fn render_chat_card(
         ));
     }
     card.into_any_element()
+}
+
+/// The message box after "Build a project": the coding command in front of what
+/// is typed. `None` leaves the box alone, when it already starts with a command.
+fn build_draft(typed: &str) -> Option<String> {
+    let words = typed.trim_start();
+    if words.starts_with('/') {
+        return None;
+    }
+    Some(format!("/coding {words}"))
+}
+
+#[cfg(test)]
+mod build_draft_tests {
+    use super::build_draft;
+
+    #[test]
+    fn build_a_project_keeps_what_is_typed() {
+        assert_eq!(build_draft("").as_deref(), Some("/coding "));
+        assert_eq!(
+            build_draft("a blinking light on pin 17").as_deref(),
+            Some("/coding a blinking light on pin 17")
+        );
+        assert_eq!(build_draft("/research how relays work"), None);
+        assert_eq!(build_draft("/coding a clock"), None);
+    }
 }

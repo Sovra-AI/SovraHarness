@@ -619,6 +619,19 @@ impl Actor {
                     .into(),
             );
         }
+        // Not busy, but still a run: starting another would throw it away unasked.
+        if self
+            .state
+            .tune
+            .run
+            .as_ref()
+            .is_some_and(|run| run.phase == TunePhase::Downloading)
+        {
+            return Err(
+                "A teaching run is waiting for its model to download. Continue the download, or cancel it, before starting another."
+                    .into(),
+            );
+        }
         if self
             .state
             .tune

@@ -158,3 +158,62 @@ async fn slow_initialization_can_outlast_one_health_probe() {
         .unwrap();
     assert_eq!(servers.children.lock().await.len(), 1);
 }
+
+/// A stand-in server that answers the version question after `delay` and
+/// counts how often it was asked.
+async fn counting_server(
+    delay: Duration,
+) -> (
+    ModelConnection,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    tokio::task::JoinSet<()>,
+) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut connection = ModelConnection::new("test", sovra_core::models::ProviderKind::Ollama);
+    connection.base_url = format!("http://{}", listener.local_addr().unwrap());
+    let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = hits.clone();
+    let mut server = tokio::task::JoinSet::new();
+    server.spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            let mut input = [0; 4096];
+            if stream.read(&mut input).await.unwrap_or(0) == 0 {
+                continue;
+            }
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            sleep(delay).await;
+            let body = r#"{"version":"test"}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(response.as_bytes()).await;
+        }
+    });
+    (connection, hits, server)
+}
+
+/// Regression (8.9): every model call asked the server again, one at a time.
+#[tokio::test]
+async fn a_server_that_just_answered_is_not_asked_before_every_call() {
+    let (connection, hits, _server) = counting_server(Duration::ZERO).await;
+    let servers = LocalModelServers::new(vec![]);
+    for _ in 0..20 {
+        servers.ensure_ready(&connection).await.unwrap();
+    }
+    let asked = hits.load(std::sync::atomic::Ordering::SeqCst);
+    assert!((1..=2).contains(&asked), "asked {asked} times");
+}
+
+/// A server someone else runs that does not answer in time is still reported.
+#[tokio::test]
+async fn a_server_sovra_did_not_start_that_does_not_answer_is_reported() {
+    let (connection, _hits, _server) = counting_server(Duration::from_secs(30)).await;
+    let servers = LocalModelServers::new(vec![]);
+    let error = servers.ensure_ready(&connection).await.unwrap_err();
+    assert!(error.0.contains("not responding"), "{error:?}");
+}

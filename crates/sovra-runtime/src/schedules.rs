@@ -244,6 +244,9 @@ pub(crate) struct SchedulesRuntime {
     events: Sender<Event>,
     task: tokio::task::JoinHandle<()>,
     tap: tokio::task::JoinHandle<()>,
+    /// Runs the worker started by itself and that have not ended. Nobody is
+    /// watching those, so their helper may read the tasks but not change them.
+    unattended: OpenSessions,
 }
 
 impl SchedulesRuntime {
@@ -264,8 +267,10 @@ impl SchedulesRuntime {
         let (messages, inbox) = async_channel::bounded(64);
         let (tapped_tx, tapped_rx) = async_channel::unbounded();
         let open_sessions = OpenSessions::default();
+        let unattended = OpenSessions::default();
         let worker = Worker {
             open_sessions: open_sessions.clone(),
+            unattended: unattended.clone(),
             store,
             book: ScheduleBook::default(),
             events: events.clone(),
@@ -295,6 +300,7 @@ impl SchedulesRuntime {
                 events: tapped_tx.clone(),
                 task,
                 tap,
+                unattended,
             },
             tapped_tx,
         )
@@ -321,6 +327,22 @@ impl SchedulesRuntime {
             let _ = self.events.try_send(Event::Schedule(ScheduleEvent::Error(
                 "Too many schedule updates are pending. Wait briefly and try again.".into(),
             )));
+        }
+    }
+
+    /// The schedule tools for the turn in `session_id`. A run a task started by
+    /// itself may only read the list: it cannot add, start, pause or resume
+    /// tasks, so one task can never grow into many while nobody is looking.
+    pub(crate) fn tools_for(&self, session_id: &str) -> ScheduleTools {
+        let unattended = self
+            .unattended
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(session_id);
+        if unattended {
+            self.tools().listing_only()
+        } else {
+            self.tools()
         }
     }
 
@@ -458,6 +480,9 @@ struct Worker {
     /// Shared with the event tap; refreshed whenever the book is saved, which
     /// always happens before a run's work is started.
     open_sessions: OpenSessions,
+    /// Shared with [`SchedulesRuntime::tools_for`]: runs this worker started
+    /// that ask the AI and have not ended.
+    unattended: OpenSessions,
 }
 
 impl Worker {
@@ -536,6 +561,10 @@ impl Worker {
                 succeeded,
                 error,
             } => {
+                self.unattended
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&session_id);
                 if complete_run(&mut self.book, &session_id, succeeded, error, now())
                     && let Err(error) = self.persist_and_snapshot().await
                 {
@@ -545,6 +574,23 @@ impl Worker {
                 }
             }
             Message::Command { command, reply } => {
+                // Only the helper tools wait for a reply; the page does not.
+                // A helper may not switch a paused message task back on.
+                let refused = match (&reply, &command) {
+                    (Some(_), ScheduleCommand::Resume { id }) => {
+                        if !self.loaded {
+                            self.load().await;
+                        }
+                        sovra_core::check_helper_may_resume(&self.book, id).err()
+                    }
+                    _ => None,
+                };
+                if let Some(error) = refused {
+                    if let Some(reply) = reply {
+                        let _ = reply.send(Err(error.to_string()));
+                    }
+                    return;
+                }
                 let result = self.apply_command(command).await;
                 if let Some(reply) = reply {
                     let _ = reply.send(result.map(|book| (book, self.zone())));
@@ -768,6 +814,13 @@ impl Worker {
                 }
             });
             return;
+        }
+        if fire.send.is_none() {
+            // Marked before the run is started, so its first tool list is already the short one.
+            self.unattended
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(fire.session_id.clone());
         }
         let command = match fire.send {
             Some(send) => Command::Connections(ConnectionCommand::SendScheduled {
@@ -1548,5 +1601,81 @@ mod tests {
                 .as_millis(),
         )
         .expect("fits")
+    }
+
+    /// Regression (12.1): a task that ran by itself could add or start more
+    /// tasks, and a helper could switch a paused message task back on.
+    #[tokio::test]
+    async fn an_unattended_run_only_lists_and_a_helper_cannot_resume_a_message_task() {
+        const HOUR: i64 = 3_600_000;
+        let mut book = ScheduleBook::default();
+        create_in_book(
+            &mut book,
+            "Plain",
+            "every hour",
+            "Say hi",
+            None,
+            Timestamp(0),
+            &LocalZone::utc(),
+        )
+        .expect("plain");
+        let send = create_in_book(
+            &mut book,
+            "Text Mum",
+            "every hour",
+            "Text Mum",
+            Some(sovra_core::ScheduledSend {
+                channel: sovra_core::connections::ChannelKind::WhatsApp,
+                recipient: "me".into(),
+                text: "on my way".into(),
+            }),
+            Timestamp(0),
+            &LocalZone::utc(),
+        )
+        .expect("send");
+        pause_in_book(&mut book, &send.id).expect("pause");
+        let store = Arc::new(MemoryScheduleStore::default());
+        store.save(&book).expect("seed");
+
+        let (events_tx, _events) = async_channel::unbounded();
+        let (commands_tx, commands) = async_channel::unbounded();
+        let search = SearchClient::from_fn(|_| std::future::pending());
+        let (runtime, _tapped) = SchedulesRuntime::start(
+            Some(store.clone()),
+            events_tx,
+            commands_tx,
+            &tokio::runtime::Handle::current(),
+            surroundings(Arc::new(|| Some(LocalZone::utc())), search),
+        );
+        assert!(!runtime.tools_for("a-chat").is_listing_only());
+
+        runtime.send(ScheduleCommand::Tick {
+            now: Timestamp(HOUR),
+        });
+        let dispatched = tokio::time::timeout(Duration::from_secs(5), commands.recv())
+            .await
+            .expect("the plain task fires")
+            .expect("command");
+        let Command::RunPrompt { session_id, .. } = dispatched else {
+            panic!("{dispatched:?}");
+        };
+        assert!(
+            runtime.tools_for(&session_id).is_listing_only(),
+            "a run nobody is watching may only read the list"
+        );
+        assert!(!runtime.tools_for("a-chat").is_listing_only());
+
+        let refused = runtime
+            .tools()
+            .call(ScheduleCommand::Resume {
+                id: send.id.clone(),
+            })
+            .await
+            .expect_err("a helper may not switch a message task back on");
+        assert!(refused.contains("only the person"), "{refused}");
+        assert_eq!(
+            store.load().expect("book").schedules[1].status,
+            sovra_core::ScheduleStatus::Paused
+        );
     }
 }

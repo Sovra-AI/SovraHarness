@@ -220,6 +220,34 @@ const EXTERNAL_OWNERS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// External crates no workspace crate may depend on directly, tests included.
+/// AGENTS.md: GPUI is imported through `gpui_kit` only. Until this list existed
+/// (code review finding 15.19) any crate, `sovra-ui` included, could add these
+/// and `check-deps` still passed, because only `gpui-kit` itself was named above.
+const FORBIDDEN_EXTERNAL: &[(&str, &str)] = &[
+    ("gpui", "import GPUI through gpui-kit (`gpui_kit::*`)"),
+    ("gpui-pre", "import GPUI through gpui-kit (`gpui_kit::*`)"),
+    (
+        "gpui-component",
+        "import components through gpui-kit (`gpui_kit::component`)",
+    ),
+];
+
+fn forbidden_everywhere(dependency: &str) -> Option<&'static str> {
+    FORBIDDEN_EXTERNAL
+        .iter()
+        .find(|(name, _)| *name == dependency)
+        .map(|(_, reason)| *reason)
+}
+
+/// Whether a manifest has `[lints]` followed by `workspace = true`. Line endings
+/// are normalised first: a checkout with CRLF endings holds the same rule.
+fn inherits_workspace_lints(manifest: &str) -> bool {
+    manifest
+        .replace("\r\n", "\n")
+        .contains("[lints]\nworkspace = true")
+}
+
 /// External crates `sovra-core` may use: pure, no IO, no async runtime, no GUI.
 /// `serde_json` parses search source JSON (Mwmbl, Wikipedia, `SearXNG`) for ranking. It performs no IO.
 /// `url` and `sha2` are pure: web-address checks and the PKCE S256 challenge. They open nothing.
@@ -325,6 +353,10 @@ pub(crate) fn check(root: &Path) -> anyhow::Result<()> {
                         "`{name}` must not depend on `{dep_name}` (allowed: {allowed:?})"
                     ));
                 }
+            } else if let Some(reason) = forbidden_everywhere(dep_name) {
+                violations.push(format!(
+                    "`{name}` must not depend on `{dep_name}` directly: {reason}"
+                ));
             } else if let Some((_, owner, reason)) = EXTERNAL_OWNERS
                 .iter()
                 .find(|(krate, owner, _)| *krate == dep_name && *owner != name && !is_dev)
@@ -342,7 +374,7 @@ pub(crate) fn check(root: &Path) -> anyhow::Result<()> {
         }
         if let Some(manifest) = package["manifest_path"].as_str() {
             let text = std::fs::read_to_string(manifest)?;
-            if !text.contains("[lints]\nworkspace = true") {
+            if !inherits_workspace_lints(&text) {
                 violations.push(format!(
                     "`{name}` must inherit workspace lints: add `[lints]\\nworkspace = true`"
                 ));
@@ -362,5 +394,39 @@ pub(crate) fn check(root: &Path) -> anyhow::Result<()> {
         Ok(())
     } else {
         bail!("layering violations:\n  - {}", violations.join("\n  - "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gpui_itself_is_forbidden_everywhere_and_the_kit_is_not() {
+        for name in ["gpui", "gpui-pre", "gpui-component"] {
+            assert!(forbidden_everywhere(name).is_some(), "{name}");
+        }
+        // `gpui-kit` has an owner (sovra-ui) in EXTERNAL_OWNERS instead.
+        assert!(forbidden_everywhere("gpui-kit").is_none());
+        assert!(forbidden_everywhere("serde").is_none());
+        assert!(
+            EXTERNAL_OWNERS
+                .iter()
+                .any(|(name, owner, _)| *name == "gpui-kit" && *owner == "sovra-ui")
+        );
+    }
+
+    #[test]
+    fn lint_inheritance_is_found_with_either_line_ending() {
+        assert!(inherits_workspace_lints(
+            "[package]\nname = \"x\"\n\n[lints]\nworkspace = true\n"
+        ));
+        assert!(inherits_workspace_lints(
+            "[package]\r\nname = \"x\"\r\n\r\n[lints]\r\nworkspace = true\r\n"
+        ));
+        assert!(!inherits_workspace_lints("[package]\nname = \"x\"\n"));
+        assert!(!inherits_workspace_lints(
+            "[lints]\nrust.unsafe_code = \"forbid\"\n"
+        ));
     }
 }

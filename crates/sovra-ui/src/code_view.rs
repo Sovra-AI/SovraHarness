@@ -199,6 +199,14 @@ struct ControlRefresh {
     selection: bool,
 }
 
+/// The conversation copy a frame renders from; see `CodeView::session_transcript`.
+struct TranscriptCache {
+    session_id: String,
+    /// Code revision, entry count, entries dropped from the front, running.
+    stamp: (u64, usize, usize, bool),
+    transcript: std::rc::Rc<CodeTranscript>,
+}
+
 pub(crate) struct CodeView {
     shell: WeakEntity<Shell>,
     width_class: design::WidthClass,
@@ -238,6 +246,14 @@ pub(crate) struct CodeView {
     scroll: gpui_kit::ScrollHandle,
     /// Transcript length and last entry size last rendered, to follow new output.
     follow: (usize, usize),
+    /// Bumped by every Code event. What a frame derives from the Code state (the
+    /// conversation, the files pane) is reused until this moves, so typing and
+    /// the once-a-second timer do not copy the whole session again.
+    /// The session and saved board address last put into the address box.
+    written_address: Option<(Option<String>, String)>,
+    code_revision: u64,
+    transcript_cache: Option<TranscriptCache>,
+    files_cache: std::cell::RefCell<Option<(String, u64, std::rc::Rc<files::FilesView>)>>,
     /// A request carried over from chat, placed in the next open session's composer.
     carried: Option<String>,
     git: Entity<git::GitPanel>,
@@ -490,6 +506,10 @@ impl CodeView {
             show_thinking: false,
             scroll: gpui_kit::ScrollHandle::new(),
             follow: (0, 0),
+            written_address: None,
+            code_revision: 0,
+            transcript_cache: None,
+            files_cache: std::cell::RefCell::new(None),
             carried: None,
             git,
             files_open: None,
@@ -615,6 +635,7 @@ impl CodeView {
         state: &CodeState,
         cx: &mut Context<Self>,
     ) {
+        self.code_revision = self.code_revision.wrapping_add(1);
         if self
             .pending
             .as_ref()
@@ -655,6 +676,10 @@ impl CodeView {
                 self.panels.rename = false;
                 self.refresh.selection = true;
                 self.refresh_folders(&session.id, state, cx);
+            }
+            CodeEvent::Committed { session_id, .. } => {
+                self.git
+                    .update(cx, |panel, cx| panel.committed(session_id, cx));
             }
             CodeEvent::FileOpened { .. } => {
                 // The editor is rebuilt with the fresh text on the next frame.
@@ -753,7 +778,6 @@ impl CodeView {
             | CodeEvent::FilesFound { .. }
             | CodeEvent::FileFailed { .. }
             | CodeEvent::Git { .. }
-            | CodeEvent::Committed { .. }
             | CodeEvent::GitFailed { .. }
             | CodeEvent::ApprovalSaved { .. }
             | CodeEvent::ApprovalsCleared { .. }
@@ -1090,13 +1114,18 @@ impl CodeView {
 
     fn sync_controls(&mut self, snapshot: &Snapshot, window: &mut Window, cx: &mut Context<Self>) {
         if self.refresh.models {
-            self.choices = self
+            let choices = self
                 .shell
                 .upgrade()
                 .map(|s| s.read(cx).code_model_choices(cx))
                 .unwrap_or_default();
             self.refresh.models = false;
-            self.refresh.selection = true;
+            // Download progress and status events arrive constantly; the pickers
+            // are only rebuilt when the list of models really changed.
+            if choices != self.choices {
+                self.choices = choices;
+                self.refresh.selection = true;
+            }
         }
         let selected = snapshot.active.as_ref().map(|s| s.id.clone());
         if selected != self.selected {
@@ -1208,9 +1237,15 @@ impl CodeView {
                 .to_owned();
             select.set_selected_value(&value, window, cx);
         });
+        // The address box is only written when the session or its saved address
+        // changed: an unrelated event must not undo what is being typed.
         let address = current.map(|d| d.address).unwrap_or_default();
-        self.address
-            .update(cx, |input, cx| input.set_value(address, window, cx));
+        let written = (self.selected.clone(), address.clone());
+        if self.written_address.as_ref() != Some(&written) {
+            self.written_address = Some(written);
+            self.address
+                .update(cx, |input, cx| input.set_value(address, window, cx));
+        }
     }
 
     fn draft(
@@ -1518,25 +1553,28 @@ impl CodeView {
         else {
             return self.welcome(snapshot, cx);
         };
-        let transcript = self.shell.upgrade().and_then(|shell| {
-            shell
-                .read(cx)
-                .state
-                .code
-                .transcripts
-                .get(&session.id)
-                .cloned()
-        });
-        let entries = transcript.as_ref().map_or(0, |t| t.entries.len());
+        let transcript = self.session_transcript(&session.id, cx);
+        let transcript = transcript.as_deref();
+        let entries = transcript.map_or(0, |t| t.entries.len());
         let tail = transcript
-            .as_ref()
             .and_then(|t| t.entries.last())
             .map(entry_size)
             .unwrap_or_default();
         if (entries, tail) != self.follow {
-            // New output keeps the newest line in view, as a terminal does.
+            // New output keeps the newest line in view, as a terminal does, but
+            // only for a reader who is at the end: someone who scrolled up to read
+            // a diff is left where they are. Their own new message always shows.
+            let asked = entries != self.follow.0
+                && transcript
+                    .and_then(|t| t.entries.last())
+                    .is_some_and(|entry| matches!(entry, sovra_core::code::CodeEntry::Prompt(_)));
+            let at_end = self.scroll.offset().y
+                <= -(self.scroll.max_offset().y
+                    - t.layout.control_height.to_pixels(window.rem_size()));
             self.follow = (entries, tail);
-            self.scroll.scroll_to_bottom();
+            if asked || at_end {
+                self.scroll.scroll_to_bottom();
+            }
         }
         // More and the board panel sit above the conversation in their own bounded
         // scroll: inside the conversation's scroll they were pushed off the top as soon
@@ -1574,7 +1612,7 @@ impl CodeView {
             .min_w_0()
             .gap(t.space.large)
             .p(t.space.large)
-            .child(self.transcript(&session.id, session.mode, transcript.as_ref(), cx));
+            .child(self.transcript(&session.id, session.mode, transcript, cx));
         v_flex()
             .size_full()
             .min_w_0()
@@ -1591,8 +1629,43 @@ impl CodeView {
                     .track_scroll(&self.scroll)
                     .child(h_flex().w_full().min_w_0().justify_center().child(column)),
             )
-            .child(self.composer(&session, snapshot, transcript.as_ref(), window, cx))
+            .child(self.composer(&session, snapshot, transcript, window, cx))
             .into_any_element()
+    }
+
+    /// The session's conversation for this frame. The shell owns it and cannot be
+    /// borrowed across the calls that build the page, so a copy is kept and made
+    /// again only after a Code event (or when it visibly differs).
+    fn session_transcript(
+        &mut self,
+        session_id: &str,
+        cx: &App,
+    ) -> Option<std::rc::Rc<CodeTranscript>> {
+        let shell = self.shell.upgrade()?;
+        let live = shell.read(cx).state.code.transcripts.get(session_id);
+        let Some(live) = live else {
+            self.transcript_cache = None;
+            return None;
+        };
+        let stamp = (
+            self.code_revision,
+            live.entries.len(),
+            live.removed_entries,
+            live.running,
+        );
+        if let Some(cache) = &self.transcript_cache
+            && cache.session_id == session_id
+            && cache.stamp == stamp
+        {
+            return Some(cache.transcript.clone());
+        }
+        let transcript = std::rc::Rc::new(live.clone());
+        self.transcript_cache = Some(TranscriptCache {
+            session_id: session_id.to_owned(),
+            stamp,
+            transcript: transcript.clone(),
+        });
+        Some(transcript)
     }
 
     /// Where the project runs. With a session it changes that session's target; on

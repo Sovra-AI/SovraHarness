@@ -51,7 +51,13 @@ struct Segment {
 struct SegmentedText {
     segmenter: Segmenter,
     segments: Vec<Segment>,
+    /// The last bytes already fed. Text that no longer ends with them at the same
+    /// place was replaced, not extended, and is rendered again from the start.
+    tail: Vec<u8>,
 }
+
+/// How many fed bytes are remembered to notice a replaced text.
+const FED_TAIL_BYTES: usize = 16;
 
 struct MarkdownMessage {
     /// The message this state was built for; a different message at the same
@@ -94,15 +100,20 @@ pub(crate) struct ChatPresentation {
     /// duplicate message ids from older builds.
     markdown: HashMap<usize, MarkdownMessage>,
     rows: Vec<Row>,
-    /// Reasoning disclosures the reader opened (or closed while streaming).
-    pub(crate) thinking_toggled: HashSet<usize>,
-    /// Work logs whose steps the reader opened (or folded while still working).
-    pub(crate) work_toggled: HashSet<usize>,
+    /// Reasoning disclosures the reader opened or closed by hand. The choice is
+    /// kept as it was made, so it does not flip when the reply finishes.
+    pub(crate) thinking_open: HashMap<usize, bool>,
+    /// Work logs whose steps the reader opened or folded by hand.
+    pub(crate) work_open: HashMap<usize, bool>,
     /// Terminal cards showing all their output, by call id.
     pub(crate) terminal_expanded: HashSet<String>,
+    /// Where each expanded card's output is scrolled to, so a running command
+    /// can keep its newest lines in view.
+    pub(crate) terminal_scroll: HashMap<String, ScrollHandle>,
     session_id: String,
-    /// When the current turn started, for the "Thinking… 12s" timer.
-    pub(crate) turn_started: Option<Instant>,
+    /// When each conversation's running turn started, for the "Thinking… 12s"
+    /// timer. By conversation: a turn keeps running while another chat is open.
+    pub(crate) turn_started: HashMap<String, Instant>,
     was_generating: bool,
     pub(crate) composer_focused: bool,
     /// "Share with group" on messages.
@@ -143,6 +154,7 @@ impl SegmentedText {
         Self {
             segmenter: Segmenter::default(),
             segments: Vec::new(),
+            tail: Vec::new(),
         }
     }
 
@@ -157,10 +169,13 @@ impl SegmentedText {
         cx: &mut Context<Shell>,
     ) -> bool {
         let fed = self.segments.last().map_or(0, |segment| segment.fed);
-        if !self.segments.is_empty() && text.len() == fed {
+        let replaced = text.len() < fed
+            || !text.is_char_boundary(fed)
+            || !text.as_bytes()[..fed].ends_with(&self.tail);
+        if !self.segments.is_empty() && text.len() == fed && !replaced {
             return false;
         }
-        if text.len() < fed || !text.is_char_boundary(fed) {
+        if replaced {
             // Replaced rather than streamed: start over.
             self.segmenter = Segmenter::default();
             self.segments.clear();
@@ -197,6 +212,10 @@ impl SegmentedText {
         let last = self.segments.last_mut().expect("segments are never empty");
         push(&last.state, &text[last.fed..], cx);
         last.fed = text.len();
+        let bytes = text.as_bytes();
+        self.tail.clear();
+        self.tail
+            .extend_from_slice(&bytes[bytes.len().saturating_sub(FED_TAIL_BYTES)..]);
         true
     }
 }
@@ -221,7 +240,7 @@ impl ThinkingView {
 }
 
 impl MarkdownMessage {
-    fn new(message: &ChatMessage, index: usize, cx: &mut Context<Shell>) -> Self {
+    fn new(message: &ChatMessage, index: usize, streaming: bool, cx: &mut Context<Shell>) -> Self {
         let mut markdown = Self {
             id: message.id.clone(),
             answer: SegmentedText::new(),
@@ -229,14 +248,27 @@ impl MarkdownMessage {
             model: message.model.clone(),
             thinking: None,
         };
-        markdown.feed(message, index, cx);
+        markdown.feed(message, index, streaming, cx);
         markdown
     }
 
     /// Feeds new answer and reasoning bytes; returns whether either changed.
-    fn feed(&mut self, message: &ChatMessage, index: usize, cx: &mut Context<Shell>) -> bool {
+    /// While the reply is still `streaming`, the start of a reference token that
+    /// has not fully arrived is held back, so the text on screen only ever grows.
+    fn feed(
+        &mut self,
+        message: &ChatMessage,
+        index: usize,
+        streaming: bool,
+        cx: &mut Context<Shell>,
+    ) -> bool {
         let visible = sovra_core::hide_memory_citation_tokens(&message.text);
-        let mut changed = self.answer.feed(&visible, index, own_row, cx);
+        let visible = if streaming {
+            crate::markdown_segments::hold_back_partial_citation(&visible)
+        } else {
+            &visible
+        };
+        let mut changed = self.answer.feed(visible, index, own_row, cx);
         if !message.thinking.is_empty() {
             changed |= self
                 .thinking
@@ -259,17 +291,19 @@ impl ChatPresentation {
         // Rows carry their own spacing so segments of one reply sit flush.
         let list = ListState::new(0, ListAlignment::Top, px(0.));
         list.set_follow_mode(FollowMode::Tail);
-        list.set_scroll_handler(cx.listener(|shell, _, _, cx| shell.refresh(cx)));
+        // Only the conversation depends on the scroll position.
+        list.set_scroll_handler(cx.listener(|shell, _, _, cx| shell.refresh_transcript(cx)));
         Self {
             list,
             markdown: HashMap::new(),
             rows: Vec::new(),
-            thinking_toggled: HashSet::new(),
-            work_toggled: HashSet::new(),
+            thinking_open: HashMap::new(),
+            work_open: HashMap::new(),
             terminal_expanded: HashSet::new(),
+            terminal_scroll: HashMap::new(),
             pi: crate::raspberry_pi_gpio_view::PiChatPresentation::default(),
             session_id: String::new(),
-            turn_started: None,
+            turn_started: HashMap::new(),
             was_generating: false,
             composer_focused: false,
             share: crate::chat_share::ChatShare::default(),
@@ -299,36 +333,46 @@ impl ChatPresentation {
             self.markdown.clear();
             self.pi = crate::raspberry_pi_gpio_view::PiChatPresentation::default();
             self.rows.clear();
-            self.thinking_toggled.clear();
-            self.work_toggled.clear();
+            self.thinking_open.clear();
+            self.work_open.clear();
+            self.terminal_scroll.clear();
+            self.terminal_expanded.clear();
             self.list.reset(0);
             self.follow_latest();
         }
+        if state.is_generating {
+            self.turn_started
+                .entry(state.session_id.clone())
+                .or_insert_with(Instant::now);
+        } else {
+            self.turn_started.remove(&state.session_id);
+        }
         if state.is_generating != self.was_generating {
             self.was_generating = state.is_generating;
-            self.turn_started = state.is_generating.then(Instant::now);
             // The streaming row gains/loses its live line and action row.
             let last = self.list.item_count();
             self.list.remeasure_items(last.saturating_sub(1)..last);
         }
         let mut changed = Vec::new();
+        let last_message = state.messages.len().saturating_sub(1);
         for (index, message) in state.messages.iter().enumerate() {
             if message.role != MessageRole::Assistant {
                 continue;
             }
+            let streaming = state.is_generating && index == last_message;
             if let Some(markdown) = self
                 .markdown
                 .get_mut(&index)
                 .filter(|markdown| markdown.id == message.id)
             {
-                let dirty = markdown.feed(message, index, cx);
+                let dirty = markdown.feed(message, index, streaming, cx);
                 if dirty || markdown.widgets != message.widgets || markdown.model != message.model {
                     markdown.model.clone_from(&message.model);
                     markdown.widgets.clone_from(&message.widgets);
                     changed.push((index, markdown.answer.segments.len()));
                 }
             } else {
-                let markdown = MarkdownMessage::new(message, index, cx);
+                let markdown = MarkdownMessage::new(message, index, streaming, cx);
                 changed.push((index, markdown.answer.segments.len()));
                 self.markdown.insert(index, markdown);
             }
@@ -850,6 +894,7 @@ fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl Into
                     view,
                     index,
                     chat.terminal_expanded.contains(&view.call.call_id),
+                    chat.terminal_scroll.get(&view.call.call_id),
                     cx,
                 )
                 .into_any_element(),
@@ -1032,9 +1077,12 @@ fn assistant_avatar(active: bool, cx: &Context<Shell>) -> impl IntoElement + use
 }
 
 fn turn_elapsed(chat: &ChatPresentation) -> String {
-    let ms = chat.turn_started.map_or(0, |started| {
-        u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
-    });
+    let ms = chat
+        .turn_started
+        .get(&chat.session_id)
+        .map_or(0, |started| {
+            u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+        });
     elapsed_label(ms)
 }
 
@@ -1091,7 +1139,7 @@ fn render_thinking(
     let t = design::tokens(cx);
     // Open while the model is reasoning, folded once the answer starts — unless the
     // reader chose otherwise.
-    let open = live != chat.thinking_toggled.contains(&index);
+    let open = chat.thinking_open.get(&index).copied().unwrap_or(live);
     let label = if live {
         format!("Thinking… {}", turn_elapsed(chat))
     } else {
@@ -1136,11 +1184,10 @@ fn render_thinking(
                             }),
                     )
                     .on_click(cx.listener(move |shell, _, _, cx| {
-                        if !shell.chat.thinking_toggled.remove(&index) {
-                            shell.chat.thinking_toggled.insert(index);
-                        }
-                        shell.chat.list.remeasure_items(index..index + 1);
-                        cx.notify();
+                        shell.chat.thinking_open.insert(index, !open);
+                        // The list is indexed by row, not by message.
+                        shell.chat.remeasure_message(index);
+                        shell.refresh_transcript(cx);
                     })),
             ),
         );
@@ -1209,6 +1256,12 @@ fn render_assistant_segment(
     let first = segment == 0;
     let last = segment + 1 == markdown.answer.segments.len();
     let answering = !msg.text.is_empty();
+    // Replies before the person's latest message belong to turns that are over.
+    let earlier_turns = state
+        .messages
+        .iter()
+        .rposition(|message| message.role == MessageRole::User)
+        .unwrap_or(0);
     let mut content = v_flex().flex_1().min_w_0().gap(t.space.small);
     if first && let Some(speaker) = &msg.speaker {
         content = content.child(
@@ -1240,7 +1293,7 @@ fn render_assistant_segment(
                 content = content.child(crate::work_log::render(
                     work,
                     index,
-                    chat.work_toggled.contains(&index),
+                    chat.work_open.get(&index).copied(),
                     cx,
                 ));
             }
@@ -1345,8 +1398,15 @@ fn render_assistant_segment(
                     )
                 })
                 .map(|(widget_index, widget)| {
+                    // A board whose turn failed or was stopped never got its last
+                    // update; once the turn is over it must not read "in progress".
+                    // Only for earlier turns (the person has written since): the
+                    // newest reply may belong to a turn that is still being set up.
+                    let stopped = (index < earlier_turns)
+                        .then(|| crate::agui_widgets::stopped_board(widget))
+                        .flatten();
                     render_agui_widget(
-                        widget,
+                        stopped.as_ref().unwrap_or(widget),
                         index * 10 + widget_index,
                         &state.artifacts.deployments,
                         &chat.pi,
@@ -1364,7 +1424,10 @@ fn render_assistant_segment(
                     &citations, index, cx,
                 ));
             }
-            let copy_text = sovra_core::hide_memory_citation_tokens(&msg.text).into_owned();
+            // One copy of the reply per frame, shared by every button below.
+            let copy_text = gpui_kit::SharedString::from(
+                sovra_core::hide_memory_citation_tokens(&msg.text).into_owned(),
+            );
             let saved = state
                 .artifacts
                 .artifacts
@@ -1372,14 +1435,8 @@ fn render_assistant_segment(
                 .any(|artifact| artifact.source.message_id == msg.id);
             let save_text = copy_text.clone();
             let share_text = copy_text.clone();
-            let decision_draft = sovra_core::decisions::DecisionDraft {
-                decision: copy_text.clone(),
-                chat: Some(sovra_core::decisions::DecisionEvidence {
-                    reference: format!("Chat {} / reply {}", state.session_id, msg.id),
-                    passage: copy_text.clone(),
-                }),
-                ..Default::default()
-            };
+            let decision_text = copy_text.clone();
+            let decision_reference = format!("Chat {} / reply {}", state.session_id, msg.id);
             let source = sovra_core::artifacts::ArtifactSource {
                 session_id: state.session_id.clone(),
                 message_id: msg.id.clone(),
@@ -1410,7 +1467,9 @@ fn render_assistant_segment(
                             .px(t.space.compact)
                             .accessibility_label("Copy response")
                             .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    copy_text.to_string(),
+                                ));
                             })
                     }))
                     .children(answering.then(|| {
@@ -1461,7 +1520,16 @@ fn render_assistant_segment(
                             .ghost()
                             .xsmall()
                             .on_click(cx.listener(move |shell, _, window, cx| {
-                                shell.record_decision(decision_draft.clone(), window, cx);
+                                // Built when asked for, not on every frame.
+                                let draft = sovra_core::decisions::DecisionDraft {
+                                    decision: decision_text.to_string(),
+                                    chat: Some(sovra_core::decisions::DecisionEvidence {
+                                        reference: decision_reference.clone(),
+                                        passage: decision_text.to_string(),
+                                    }),
+                                    ..Default::default()
+                                };
+                                shell.record_decision(draft, window, cx);
                             }))
                     })),
             );
@@ -1936,6 +2004,156 @@ mod tests {
             let rendered = shell.chat.rendered_answer(1, cx);
             assert_eq!(rendered.matches("input.len()").count(), 40);
         });
+    }
+
+    /// Streams `chunks` as one reply, drawing a frame after each, and returns the
+    /// text the transcript ended up showing.
+    fn streamed_reply(chunks: &[&str], finish: bool, cx: &mut TestAppContext) -> String {
+        let (client, _commands, events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut shell = None;
+        let window = cx.open_window(size(px(1100.), px(720.)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.unwrap();
+        let session = shell.read_with(cx, |shell, _| shell.state.session_id.clone());
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.send_prompt_text("Recall", window, cx));
+        })
+        .unwrap();
+        let frame = |cx: &mut TestAppContext| {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                let _ = window.draw(cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        };
+        for chunk in chunks {
+            events
+                .send_blocking(Event::AgentChunk {
+                    session_id: session.clone(),
+                    text: (*chunk).to_owned(),
+                })
+                .unwrap();
+            frame(cx);
+        }
+        if finish {
+            events
+                .send_blocking(Event::AgentCompleted {
+                    session_id: session,
+                })
+                .unwrap();
+            frame(cx);
+        }
+        shell.read_with(cx, |shell, cx| shell.chat.rendered_answer(1, cx))
+    }
+
+    #[gpui_kit::test]
+    fn a_memory_reference_split_across_chunks_streams_without_panic_or_scramble(
+        cx: &mut TestAppContext,
+    ) {
+        // The batch boundary falls inside `[memory:`; the next batch brings the rest
+        // of the token and a newline that lands before the bytes already scanned.
+        let shown = streamed_reply(
+            &["As you said [memo", "ry:m1].\n\nNext paragraph here."],
+            false,
+            cx,
+        );
+        assert!(!shown.contains('['), "{shown:?}");
+        assert!(shown.starts_with("As you said ."), "{shown:?}");
+        assert!(
+            shown.trim_end().ends_with("Next paragraph here."),
+            "{shown:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_memory_reference_before_non_english_text_streams_cleanly(cx: &mut TestAppContext) {
+        let shown = streamed_reply(
+            &["Tu as dit [memory", ":m1] é\n\nÀ bientôt, très chère amie."],
+            false,
+            cx,
+        );
+        assert!(!shown.contains('['), "{shown:?}");
+        assert!(
+            shown.trim_end().ends_with("À bientôt, très chère amie."),
+            "{shown:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_bracket_that_is_not_a_reference_is_shown_once_the_reply_ends(cx: &mut TestAppContext) {
+        let shown = streamed_reply(&["See the list [", "a] and then ["], true, cx);
+        assert_eq!(shown.trim_end(), "See the list [a] and then [");
+    }
+
+    #[gpui_kit::test]
+    fn text_replaced_under_the_feeder_is_rendered_again_from_the_start(cx: &mut TestAppContext) {
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut shell = None;
+        let _window = cx.open_window(size(px(1100.), px(720.)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.unwrap();
+        // The exact sequence that sliced backwards: earlier bytes vanish and the new
+        // text is longer than what was fed, with a newline before the old end.
+        let mut text = SegmentedText::new();
+        shell.update(cx, |_, cx| {
+            assert!(text.feed("As you said [memo", 0, own_row, cx));
+            assert!(text.feed("As you said .\n\nNext paragraph here.", 0, own_row, cx));
+        });
+        cx.run_until_parked();
+        let rendered: String = shell.read_with(cx, |_, cx| {
+            text.segments
+                .iter()
+                .map(|segment| segment.state.read(cx).rendered_text().as_str().to_owned())
+                .collect()
+        });
+        assert!(!rendered.contains("[memo"), "{rendered:?}");
+        assert!(
+            rendered.trim_end().ends_with("Next paragraph here."),
+            "{rendered:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_idle_welcome_hint_does_not_ask_for_every_display_frame(cx: &mut TestAppContext) {
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let window = cx.open_window(size(px(1100.), px(720.)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            Root::new(view, window, cx)
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            // Let first-frame work (measuring, focus) finish.
+            for _ in 0..4 {
+                window.render_frame(cx);
+                window.simulate_next_frame(cx);
+            }
+            window.render_frame(cx);
+            assert!(window.find("chat-welcome-help-hint").visible());
+            // Every draw of the whole window redraws the shell, so the resting
+            // screen must not ask for a new frame each time it is drawn. With no
+            // time passing, the hint's throttled animation asks for none.
+            let mut asked = 0;
+            for _ in 0..10 {
+                asked += window.simulate_next_frame(cx);
+                let _ = window.draw(cx);
+            }
+            assert_eq!(
+                asked, 0,
+                "the idle chat asked for {asked} frames in 10 draws"
+            );
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

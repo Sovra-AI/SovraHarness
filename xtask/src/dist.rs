@@ -249,9 +249,18 @@ mod tests {
             !workflow.contains("is already published. The same version is not published again."),
             "tag existence alone must not skip publishing"
         );
+        // One list of what a complete release carries, read by the job that decides
+        // whether to build and by the job that publishes, so they cannot disagree.
         let required = workflow
-            .find("required=(sovra-macos sovra.exe sovra-linux)")
+            .find("RELEASE_ASSETS: >-\n    sovra-macos sovra.exe sovra-linux\n")
             .expect("the release lists macOS sovra, Windows sovra.exe, and Linux sovra");
+        assert_eq!(
+            workflow
+                .matches("read -r -a required <<< \"${RELEASE_ASSETS//@VERSION@/$version}\"")
+                .count(),
+            2,
+            "prepare and publish both read the one asset list"
+        );
         let assets_check = workflow
             .find("--json assets")
             .expect("publishing looks at release assets");
@@ -298,5 +307,50 @@ mod tests {
             assert!(workflow[required..assets_check].contains(asset));
         }
         assert!(workflow[missing..].contains("publish_draft"));
+    }
+
+    /// A push that leaves the version alone must still build it when its release
+    /// never finished, and must not start a second build beside one in progress.
+    #[test]
+    fn an_unfinished_release_is_built_again_by_a_later_push() {
+        let (_, workflow) = shipped_release_sources();
+        let prepare = &workflow[workflow.find("  prepare:").expect("prepare job")
+            ..workflow.find("  verify:").expect("verify job")];
+        let unchanged = prepare
+            .find("if [[ \"$previous\" == \"$version\" ]]; then")
+            .expect("the version is compared with the previous push");
+        let published = prepare
+            .find("releases/tags/$tag")
+            .expect("prepare asks whether the version was really published");
+        let in_progress = prepare
+            .find("actions/workflows/release.yml/runs")
+            .expect("prepare looks for an earlier Release run still working");
+        let build = prepare[in_progress..]
+            .find("build=true")
+            .expect("an unfinished release with nobody working on it is built");
+        assert!(unchanged < published && published < in_progress && build > 0);
+        // Not knowing is never a reason to build or to fail the push.
+        assert!(prepare.contains("Could not ask whether $tag is published"));
+        assert!(prepare.contains("Could not list Release runs"));
+        assert!(prepare.contains("actions: read"));
+        assert!(
+            !prepare.contains("contents: write"),
+            "deciding needs no write access"
+        );
+    }
+
+    /// Sign-in ids reach the release build from repository settings, never from
+    /// a value written in the workflow.
+    #[test]
+    fn release_builds_take_sign_in_ids_from_repository_settings() {
+        let (_, workflow) = shipped_release_sources();
+        for line in [
+            "SOVRA_GITHUB_CLIENT_ID: ${{ vars.SOVRA_GITHUB_CLIENT_ID }}",
+            "SOVRA_GOOGLE_CLIENT_ID: ${{ vars.SOVRA_GOOGLE_CLIENT_ID }}",
+            "SOVRA_GOOGLE_CLIENT_SECRET: ${{ secrets.SOVRA_GOOGLE_CLIENT_SECRET }}",
+        ] {
+            assert!(workflow.contains(line), "missing {line}");
+        }
+        assert!(!workflow.contains(".apps.googleusercontent.com"));
     }
 }

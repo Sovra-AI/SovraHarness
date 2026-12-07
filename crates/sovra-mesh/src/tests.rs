@@ -1552,3 +1552,65 @@ async fn saving_a_group_record_leaves_no_unfinished_files_behind() {
     assert_eq!(names, vec!["group.json".to_owned()]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Knows nobody, like a computer asked by one outside all its groups.
+struct Stranger(Arc<Recorder>);
+
+#[async_trait::async_trait]
+impl PeerHandler for Stranger {
+    async fn handle(&self, from: DeviceId, request: PeerRequest) -> PeerResponse {
+        self.0.handle(from, request).await
+    }
+
+    async fn knows(&self, _from: DeviceId) -> bool {
+        false
+    }
+}
+
+/// Regression (14.2): a computer outside every group could make this one hold
+/// sixteen 8 MiB requests per connection. It now gets one small request at a time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_computer_nobody_knows_may_only_send_a_small_request() {
+    let a = Mesh::bind([71; 32], Reach::LocalOnly).await.expect("binds");
+    let b = Mesh::bind([72; 32], Reach::LocalOnly).await.expect("binds");
+    let seen = recorder();
+    let mut server = serve(&b, Arc::new(Stranger(seen.clone())));
+
+    let refused = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        a.request(&b.address(), big_question(400_000)),
+    )
+    .await
+    .expect("refused at once, not left waiting");
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(seen.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(b.intake.reading.load(Ordering::SeqCst), 0, "given back");
+
+    // What a stranger may send (a request to join is this small) still arrives.
+    a.request(&b.address(), sync_request(&a))
+        .await
+        .expect("delivered");
+    assert_eq!(seen.calls.load(Ordering::SeqCst), 1);
+
+    // The same large request from a computer that is known goes through.
+    let c = Mesh::bind([73; 32], Reach::LocalOnly).await.expect("binds");
+    let known = recorder();
+    let mut c_server = serve(&c, known.clone());
+    a.request(&c.address(), big_question(400_000))
+        .await
+        .expect("a known computer keeps the full allowance");
+    assert_eq!(known.calls.load(Ordering::SeqCst), 1);
+
+    a.close().await;
+    b.close().await;
+    c.close().await;
+    while server.join_next().await.is_some() {}
+    while c_server.join_next().await.is_some() {}
+}
+
+#[test]
+fn a_small_frame_for_a_stranger_is_never_unpacked_past_its_own_limit() {
+    let packed = frame(&big_question(400_000), true);
+    assert!(unframe_within::<PeerRequest>(&packed, true, 64 * 1024).is_err());
+    assert!(unframe_within::<PeerRequest>(&packed, true, MAX_PEER_MESSAGE_BYTES).is_ok());
+}

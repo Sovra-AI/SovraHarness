@@ -14,6 +14,40 @@ package version.
 
 ## [Unreleased]
 
+- **A reply that mentions a saved memory no longer crashes or scrambles while it is
+  being written.**
+- **Deleting asks first.** Removing a conversation, a scheduled task or a helper now
+  takes a second click, and "Restore original" on a helper asks too.
+- **What you typed is kept.** Typed "Personal instructions" are no longer wiped by an
+  unrelated settings change. "Add server", saving an online storage place, asking a
+  group and "+ New chat" keep your words until the action really succeeds. Stop gives
+  back the messages that were waiting to send.
+- **Groups page: smaller fixes.** Double-clicking "Start the group" no longer makes
+  two groups. A "Leave this group?" question no longer carries over to a different
+  group. A circle keeps the name you typed, in any language. The short join code
+  counts down by itself.
+- **Microsoft stays connected after your laptop sleeps.** One "not signed in" answer
+  used to mark the whole connection as needing sign-in. Sovra now renews the sign-in
+  and tries once more first. On Windows, a long Microsoft sign-in is saved in several
+  parts so it fits.
+- **"Run in chat" is hidden for message and research tasks,** where it could not do
+  what it said. A helper can add at most 100 tasks, with a name of up to 120
+  characters. A task that runs by itself can read your task list but not change it.
+- **Sovra does less when nothing is happening.** The welcome hint no longer redraws
+  the window many times a second. The memory map is no longer laid out again on
+  every pointer move, and its labels appear the first time it is shown. The Models
+  page, the Skills menu, saved work and several lists do less repeated work.
+- **Local AI answers start sooner.** Calls to a local model reuse one connection
+  instead of checking the server from scratch each time.
+- **GitHub issues with more than 100 comments show the right comments,** large file
+  downloads are no longer cut off at 30 seconds, and old log files are cleared.
+- **Released apps can carry their sign-in ids.** The release build reads the GitHub
+  and Google client ids from the repository's settings when they are set there.
+- **Build checks are stricter.** A cancelled check run now counts as failed, a
+  release that failed can be tried again by a later push, the business-source
+  licence is allowed only for the database crates that use it, and a direct
+  dependency on GPUI is refused.
+
 - **A saved group that cannot be read is kept, not deleted.** If a group's file could
   not be opened at start, Sovra removed it or saved an empty group over it. The file
   is now left alone, Sovra tells you there is a problem, and opening Groups or

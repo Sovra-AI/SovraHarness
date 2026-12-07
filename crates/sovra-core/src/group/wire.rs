@@ -344,6 +344,13 @@ pub enum TransportError {
 #[async_trait::async_trait]
 pub trait PeerHandler: Send + Sync {
     async fn handle(&self, from: DeviceId, request: PeerRequest) -> PeerResponse;
+    /// Whether `from` is a computer this one already knows (in one of its
+    /// groups). The transport holds far less for a computer that is not: the
+    /// only thing a stranger may send is a small request to join. The default
+    /// knows everyone, which keeps the full allowance.
+    async fn knows(&self, _from: DeviceId) -> bool {
+        true
+    }
 }
 
 /// Receives broadcasts on a topic. Broadcasts carry no trusted sender: handlers

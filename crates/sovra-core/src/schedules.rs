@@ -848,6 +848,56 @@ pub fn tick(book: &mut ScheduleBook, now: Timestamp, zone: &LocalZone) -> TickEf
     effect
 }
 
+/// The most saved tasks a book holds. Every task is a timer the worker walks,
+/// and a helper can add them, so the list is bounded for both paths.
+pub const MAX_SCHEDULES: usize = 100;
+/// Longest task name, in characters.
+pub const MAX_SCHEDULE_NAME_CHARS: usize = 120;
+/// Longest task instruction, in characters. It is sent to the AI on every run.
+pub const MAX_SCHEDULE_PROMPT_CHARS: usize = 4_000;
+
+/// The checks every new task passes, whoever made it: the page or a helper.
+fn check_new_task(book: &ScheduleBook, name: &str, prompt: &str) -> Result<(), ScheduleError> {
+    if name.is_empty() || prompt.is_empty() {
+        return Err(ScheduleError(
+            "Give the task a name and say what Sovra should do.".into(),
+        ));
+    }
+    if name.chars().count() > MAX_SCHEDULE_NAME_CHARS {
+        return Err(ScheduleError(format!(
+            "That name is too long. Keep it under {MAX_SCHEDULE_NAME_CHARS} characters."
+        )));
+    }
+    if prompt.chars().count() > MAX_SCHEDULE_PROMPT_CHARS {
+        return Err(ScheduleError(format!(
+            "That instruction is too long. Keep it under {MAX_SCHEDULE_PROMPT_CHARS} characters."
+        )));
+    }
+    if book.schedules.len() >= MAX_SCHEDULES {
+        return Err(ScheduleError(format!(
+            "You already have {MAX_SCHEDULES} tasks. Delete one you no longer need first."
+        )));
+    }
+    Ok(())
+}
+
+/// Whether a helper may switch task `id` back on by itself. A task that sends
+/// a message was paused by the person; only they turn it on again, from
+/// Schedules. An unknown id is left to [`resume_in_book`] to report.
+pub fn check_helper_may_resume(book: &ScheduleBook, id: &str) -> Result<(), ScheduleError> {
+    let sends = book
+        .schedules
+        .iter()
+        .any(|item| item.id == id && (item.send.is_some() || item.research.is_some()));
+    if sends {
+        return Err(ScheduleError(
+            "This task sends a message, so only the person can switch it back on, from Schedules."
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Adds a schedule. Empty name or prompt is rejected. A timed send must name
 /// a recipient and have sendable text.
 pub fn create_in_book(
@@ -861,11 +911,7 @@ pub fn create_in_book(
 ) -> Result<ScheduleItem, ScheduleError> {
     let name = name.trim();
     let prompt = prompt.trim();
-    if name.is_empty() || prompt.is_empty() {
-        return Err(ScheduleError(
-            "Give the task a name and say what Sovra should do.".into(),
-        ));
-    }
+    check_new_task(book, name, prompt)?;
     let send = match send {
         Some(send) => Some(validated_send(send)?),
         None => None,
@@ -913,11 +959,7 @@ pub fn create_research_in_book(
     } = request;
     let name = name.trim();
     let prompt = prompt.trim();
-    if name.is_empty() || prompt.is_empty() {
-        return Err(ScheduleError(
-            "Give the task a name and say what Sovra should do.".into(),
-        ));
-    }
+    check_new_task(book, name, prompt)?;
     let query = query.trim();
     if query.is_empty() {
         return Err(ScheduleError("Say what to search for.".into()));
@@ -1285,7 +1327,7 @@ pub fn compute_stats(book: &ScheduleBook, now: Timestamp, zone: &LocalZone) -> S
 
 /// [`compute_stats`] over borrowed lists, so a page that redraws often does
 /// not have to build a book first.
-pub(crate) fn compute_stats_for(
+pub fn compute_stats_for(
     schedules: &[ScheduleItem],
     runs: &[ScheduleRun],
     now: Timestamp,
@@ -3859,5 +3901,59 @@ mod tests {
             "a date already gone this year is next year's"
         );
         assert!(parse_cadence("on 31 Apr", now, &zone).is_err());
+    }
+
+    /// Regression (12.1): the page path had no limits; only the helper tool did.
+    #[test]
+    fn a_book_refuses_more_tasks_than_its_limit_and_overlong_text() {
+        let mut book = ScheduleBook::default();
+        let now = Timestamp(0);
+        for index in 0..MAX_SCHEDULES {
+            create_in_book(
+                &mut book,
+                &format!("Task {index}"),
+                "daily",
+                "Hi",
+                None,
+                now,
+                &utc(),
+            )
+            .expect("under the limit");
+        }
+        let full = create_in_book(&mut book, "One more", "daily", "Hi", None, now, &utc())
+            .expect_err("the book is full");
+        assert!(full.to_string().contains("100 tasks"), "{full}");
+        assert_eq!(book.schedules.len(), MAX_SCHEDULES);
+
+        let mut book = ScheduleBook::default();
+        let long_name = "n".repeat(MAX_SCHEDULE_NAME_CHARS + 1);
+        assert!(create_in_book(&mut book, &long_name, "daily", "Hi", None, now, &utc()).is_err());
+        let long_prompt = "p".repeat(MAX_SCHEDULE_PROMPT_CHARS + 1);
+        assert!(create_in_book(&mut book, "Ok", "daily", &long_prompt, None, now, &utc()).is_err());
+        let widest = "é".repeat(MAX_SCHEDULE_NAME_CHARS);
+        create_in_book(&mut book, &widest, "daily", "Hi", None, now, &utc())
+            .expect("the limit counts characters, not bytes");
+        assert_eq!(book.schedules.len(), 1);
+    }
+
+    /// Regression (12.1): a helper could switch a paused message task back on.
+    #[test]
+    fn a_helper_may_not_resume_a_task_that_sends_a_message() {
+        let mut book = ScheduleBook::default();
+        let now = Timestamp(0);
+        let send = one_off_send(&mut book, "in 2 hours", now);
+        let plain = create_in_book(
+            &mut book,
+            "News",
+            "daily",
+            "Tell me the news",
+            None,
+            now,
+            &utc(),
+        )
+        .expect("create");
+        assert!(check_helper_may_resume(&book, &send.id).is_err());
+        assert!(check_helper_may_resume(&book, &plain.id).is_ok());
+        assert!(check_helper_may_resume(&book, "gone").is_ok());
     }
 }

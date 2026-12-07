@@ -45,6 +45,17 @@ impl ScheduleTools {
         self.listing_only = true;
         self
     }
+
+    /// Whether these tools only read the list.
+    #[must_use]
+    pub fn is_listing_only(&self) -> bool {
+        self.listing_only
+    }
+
+    /// Passes one command to the schedule book, as a tool call would.
+    pub async fn call(&self, command: ScheduleCommand) -> Result<Value, String> {
+        (self.call)(command).await
+    }
 }
 
 /// Most tasks the helper may add to; past this it asks the person to tidy up.

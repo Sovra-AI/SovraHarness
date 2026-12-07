@@ -10,7 +10,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::GoogleAdapter;
-use crate::http::{CallError, FILE_LIMIT, read_bytes, read_json};
+use crate::http::{CallError, DOWNLOAD_TIMEOUT, FILE_LIMIT, read_bytes, read_json};
 use crate::mail;
 
 const GMAIL: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
@@ -100,8 +100,11 @@ fn text(value: &Value) -> String {
 /// Path segments the model supplies (ids) may only be Google id characters.
 fn safe_id(id: &str) -> Result<&str> {
     let id = id.trim();
+    // An id made only of dots (`.`, `..`) is a path step, not an id: the URL
+    // parser would walk it to a different endpoint. Real ids never start with one.
     if !id.is_empty()
         && id.len() <= 256
+        && !id.starts_with('.')
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
@@ -457,7 +460,7 @@ impl Api<'_> {
                 }));
             }
         };
-        let (bytes, _) = read_bytes(request, FILE_LIMIT).await?;
+        let (bytes, _) = read_bytes(request.timeout(DOWNLOAD_TIMEOUT), FILE_LIMIT).await?;
         Ok(json!({
             "name": meta["name"],
             "kind": kind_of(&mime),
@@ -591,6 +594,10 @@ mod tests {
     fn ids_from_the_model_cannot_escape_the_path() {
         assert_eq!(safe_id(" 18c2f_a-B.9 ").ok(), Some("18c2f_a-B.9"));
         assert!(safe_id("../drafts").is_err());
+        assert!(safe_id(".").is_err());
+        assert!(safe_id("..").is_err());
+        assert!(safe_id(" .. ").is_err());
+        assert!(safe_id(".hidden").is_err());
         assert!(safe_id("abc?alt=media").is_err());
         assert!(safe_id("").is_err());
     }

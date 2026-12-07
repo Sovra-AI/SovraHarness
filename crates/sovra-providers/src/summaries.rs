@@ -12,7 +12,7 @@ use sovra_core::file_index::{
 };
 use sovra_core::models::{ModelDestination, ModelInfo, ModelWork};
 
-use crate::connection::{authorize, client, endpoint};
+use crate::connection::{authorize, endpoint};
 use crate::transport::read_json;
 use crate::{ModelRepository, ResolvedModel};
 
@@ -21,6 +21,8 @@ pub struct HttpSummarizer {
     resolved: ResolvedModel,
     target: ModelDestination,
     used: AtomicBool,
+    /// The repository's shared client, so each summary reuses an open connection.
+    http: reqwest::Client,
 }
 
 impl HttpSummarizer {
@@ -33,7 +35,11 @@ impl HttpSummarizer {
         let resolved = repository
             .resolve_destination(target, ModelWork::Summaries)
             .map_err(|e| IndexError(e.to_string()))?;
+        let http = repository
+            .http_client(&resolved.connection)
+            .map_err(|e| IndexError(e.to_string()))?;
         Ok(Self {
+            http,
             resolved,
             target: target.clone(),
             used: AtomicBool::new(false),
@@ -52,9 +58,8 @@ impl TextSummarizer for HttpSummarizer {
         }
         let (suffix, body) = protocol::request(&self.resolved.model, &self.target, prepared)?;
         let connection = &self.resolved.connection;
-        let http = client(connection).map_err(|e| IndexError(e.to_string()))?;
         let request = authorize(
-            http.post(endpoint(connection, suffix)).json(&body),
+            self.http.post(endpoint(connection, suffix)).json(&body),
             connection,
             &self.resolved.secret,
         );

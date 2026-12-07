@@ -213,3 +213,31 @@ fn debug_output_never_contains_secrets() {
     let shown = format!("{grant:?}");
     assert!(!shown.contains("code-secret") && !shown.contains("verifier-secret"));
 }
+
+#[test]
+fn a_refresh_that_finishes_after_another_sign_in_is_not_kept() {
+    let token =
+        || oauth::AccessToken::new("access-for-a".into(), std::time::Duration::from_secs(3600));
+    let session = |refresh: &str| {
+        Some(Session {
+            refresh_token: refresh.into(),
+            scope: "openid".into(),
+            ..Session::default()
+        })
+    };
+    // Same sign-in: the refreshed token is kept.
+    let mut same = session("refresh-a");
+    keep_refreshed(&mut same, "refresh-a", token());
+    assert_eq!(
+        same.and_then(|s| s.access).map(|t| t.secret).as_deref(),
+        Some("access-for-a")
+    );
+    // The person signed in as account B while A's refresh was on its way.
+    let mut other = session("refresh-b");
+    keep_refreshed(&mut other, "refresh-a", token());
+    assert!(other.and_then(|s| s.access).is_none());
+    // Signed out meanwhile: nothing is brought back.
+    let mut signed_out = None;
+    keep_refreshed(&mut signed_out, "refresh-a", token());
+    assert!(signed_out.is_none());
+}

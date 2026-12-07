@@ -152,6 +152,67 @@ pub(super) async fn read(
     read_capped(response, max_bytes).await
 }
 
+/// Whether a file is at `path`, asked with `HEAD` so nothing is downloaded.
+pub(super) async fn exists(
+    http: &reqwest::Client,
+    place: &StoragePlace,
+    secret: &StorageSecret,
+    path: &str,
+) -> Result<bool, StorageError> {
+    let response = sign_in(http.head(address(place, path, false)), place, secret)
+        .send()
+        .await
+        .map_err(|_| unreachable())?;
+    let status = response.status().as_u16();
+    match super::found(status) {
+        Some(found) => Ok(found),
+        None => Err(explain(place, Doing::Reading, status, "", None)),
+    }
+}
+
+/// Every folder on the way to `path`, outermost first, each as the full path
+/// from the storage address: the place's own folder, then the file's folders.
+pub(super) fn folders_on_the_way(place: &StoragePlace, path: &str) -> Vec<String> {
+    let inner: Vec<&str> = path.split('/').collect();
+    let parts = place
+        .folder
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .chain(inner.iter().take(inner.len().saturating_sub(1)).copied());
+    let mut made = String::new();
+    parts
+        .map(|part| {
+            if !made.is_empty() {
+                made.push('/');
+            }
+            made.push_str(part);
+            made.clone()
+        })
+        .collect()
+}
+
+/// How a server says "the folder this file goes in is not there": 409 by the
+/// standard, 404 or 403 from some servers.
+pub(super) fn folder_may_be_missing(status: u16) -> bool {
+    matches!(status, 403 | 404 | 409)
+}
+
+async fn put(
+    http: &reqwest::Client,
+    place: &StoragePlace,
+    secret: &StorageSecret,
+    path: &str,
+    bytes: Vec<u8>,
+    content_type: &str,
+) -> Result<reqwest::Response, StorageError> {
+    sign_in(http.put(address(place, path, false)), place, secret)
+        .header("content-type", content_type)
+        .body(bytes)
+        .send()
+        .await
+        .map_err(|_| unreachable())
+}
+
 pub(super) async fn write(
     http: &reqwest::Client,
     place: &StoragePlace,
@@ -160,37 +221,34 @@ pub(super) async fn write(
     bytes: Vec<u8>,
     content_type: &str,
 ) -> Result<(), StorageError> {
-    // WebDAV does not make folders on its own, so each one on the way is made
-    // first. One that is already there answers 405, which is fine.
-    let mkcol = reqwest::Method::from_bytes(b"MKCOL").map_err(|_| unreachable())?;
-    let mut folders: Vec<&str> = place.folder.split('/').filter(|p| !p.is_empty()).collect();
-    let inner: Vec<&str> = path.split('/').collect();
-    let mut made = String::new();
-    folders.extend(inner.iter().take(inner.len().saturating_sub(1)));
-    for part in folders {
-        if !made.is_empty() {
-            made.push('/');
+    // The folders are nearly always there already, so the file is sent first:
+    // one request instead of one per folder level before it. The bytes are kept
+    // only when there is a folder that could turn out to be missing.
+    let folders = folders_on_the_way(place, path);
+    let again = (!folders.is_empty()).then(|| bytes.clone());
+    let mut response = put(http, place, secret, path, bytes, content_type).await?;
+    if let Some(bytes) = again
+        && folder_may_be_missing(response.status().as_u16())
+    {
+        // WebDAV does not make folders on its own, so each one on the way is
+        // made. One that is already there answers 405, which is fine.
+        let mkcol = reqwest::Method::from_bytes(b"MKCOL").map_err(|_| unreachable())?;
+        for made in folders {
+            let mut url = place.endpoint.clone();
+            url.push_str(&uri_encode(&made, true));
+            url.push('/');
+            let response = sign_in(http.request(mkcol.clone(), url), place, secret)
+                .send()
+                .await
+                .map_err(|_| unreachable())?;
+            let status = response.status().as_u16();
+            if !(response.status().is_success() || status == 405) {
+                let body = crate::sigv4::error_text(response).await;
+                return Err(explain(place, Doing::Saving, status, &body, None));
+            }
         }
-        made.push_str(part);
-        let mut url = place.endpoint.clone();
-        url.push_str(&uri_encode(&made, true));
-        url.push('/');
-        let response = sign_in(http.request(mkcol.clone(), url), place, secret)
-            .send()
-            .await
-            .map_err(|_| unreachable())?;
-        let status = response.status().as_u16();
-        if !(response.status().is_success() || status == 405) {
-            let body = crate::sigv4::error_text(response).await;
-            return Err(explain(place, Doing::Saving, status, &body, None));
-        }
+        response = put(http, place, secret, path, bytes, content_type).await?;
     }
-    let response = sign_in(http.put(address(place, path, false)), place, secret)
-        .header("content-type", content_type)
-        .body(bytes)
-        .send()
-        .await
-        .map_err(|_| unreachable())?;
     if !response.status().is_success() {
         let status = response.status().as_u16();
         let body = crate::sigv4::error_text(response).await;

@@ -76,20 +76,6 @@ pub fn channel_of_session(session_id: &str) -> Option<ChannelKind> {
     }
 }
 
-/// Six digits derived from the moment the link started.
-///
-/// Predictable from the clock, so it must not guard ownership: new links use
-/// [`telegram_link_code_from_random`] with [`TelegramLinkGuard`]. Kept only so existing
-/// callers still build.
-pub fn telegram_link_code(seed_ms: i64) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in seed_ms.to_le_bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    format!("{:06}", hash % 1_000_000)
-}
-
 /// How many digits a link code from [`telegram_link_code_from_random`] has.
 pub const TELEGRAM_LINK_CODE_DIGITS: usize = 8;
 
@@ -1368,10 +1354,6 @@ mod tests {
             Some(ChannelKind::WhatsApp)
         );
         assert_eq!(channel_of_session("chat-1"), None);
-        let code = telegram_link_code(1_793_080_000_000);
-        assert_eq!(code.len(), 6);
-        assert!(code.chars().all(|c| c.is_ascii_digit()));
-        assert_ne!(code, telegram_link_code(1_793_080_000_001));
     }
 
     fn waiting_for(code: &str) -> TelegramStatus {

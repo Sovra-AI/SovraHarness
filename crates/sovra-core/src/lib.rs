@@ -97,8 +97,7 @@ pub use connections::{
     ConnectionsState, GroupMatch, IncomingMessage, LinkedDevice, MessagingChannel, PollOutcome,
     SyncedGroup, TelegramAction, TelegramSettings, TelegramStatus, WhatsAppQrTicket,
     WhatsAppSettings, WhatsAppStatus, channel_of_session, is_whatsapp_group_id,
-    is_whatsapp_session, telegram_action, telegram_link_code, telegram_session_id,
-    whatsapp_session_id,
+    is_whatsapp_session, telegram_action, telegram_session_id, whatsapp_session_id,
 };
 pub use context_budget::{
     ContextAllowance, ContextBudget, ContextLimitError, ContextTrim, media_input_units,
@@ -140,9 +139,10 @@ pub use memory::{
     TeamMemoryCapture, Timestamp, attach_conversation_sources, check_memory_duplicates,
     confirm_memory_duplicate, consolidation_context, fuse_memory_sources, fuse_rrf,
     hide_memory_citation_tokens, is_about_person, is_self_label, layout_memory_graph,
-    memory_chunk_end, memory_citation_refs, memory_citations, memory_graph, memory_neighborhood,
-    memory_source_citations, parse_memory_candidates, rank_profile, statement_key,
-    stored_version_link, validate_memory_batch, validate_memory_searches, validate_memory_vectors,
+    memory_chunk_end, memory_citation_refs, memory_citations, memory_graph, memory_graph_links,
+    memory_neighborhood, memory_source_citations, parse_memory_candidates, rank_profile,
+    statement_key, stored_version_link, validate_memory_batch, validate_memory_searches,
+    validate_memory_vectors,
 };
 pub use people::{
     EMPTY_PEOPLE_NOTE, Handle, Lookup, NameMatch, PEOPLE_PAGE, PEOPLE_PULL_FAILED_NOTE, PeopleBook,
@@ -165,13 +165,14 @@ pub use routing_tree::{
     default_sovra_srx_tree,
 };
 pub use schedules::{
-    DueFire, ResearchRequest, ResearchSend, RunOutcome, ScheduleBook, ScheduleCadence,
-    ScheduleCommand, ScheduleError, ScheduleEvent, ScheduleItem, ScheduleRun, ScheduleStats,
-    ScheduleStatus, ScheduleStore, ScheduledSend, TickEffect, TimelineMark, TimelineMarkKind,
-    TimelineRange, Weekday, check_scheduled_skill, complete_run, compute_stats, create_in_book,
-    create_research_in_book, default_schedules, delete_in_book, fail_stale_runs, fire_prompt,
-    next_run_after, parse_cadence, pause_in_book, research_digest, resume_in_book, run_now_in_book,
-    snapshot_event, tick, timeline_marks,
+    DueFire, MAX_SCHEDULE_NAME_CHARS, MAX_SCHEDULE_PROMPT_CHARS, MAX_SCHEDULES, ResearchRequest,
+    ResearchSend, RunOutcome, ScheduleBook, ScheduleCadence, ScheduleCommand, ScheduleError,
+    ScheduleEvent, ScheduleItem, ScheduleRun, ScheduleStats, ScheduleStatus, ScheduleStore,
+    ScheduledSend, TickEffect, TimelineMark, TimelineMarkKind, TimelineRange, Weekday,
+    check_helper_may_resume, check_scheduled_skill, complete_run, compute_stats, compute_stats_for,
+    create_in_book, create_research_in_book, default_schedules, delete_in_book, fail_stale_runs,
+    fire_prompt, next_run_after, parse_cadence, pause_in_book, research_digest, resume_in_book,
+    run_now_in_book, snapshot_event, tick, timeline_marks,
 };
 pub use specialists::{SpecialistAgentSpec, default_sovra_srx_agents, specialist_id_for_route_key};
 pub use status::RuntimeStatus;

@@ -342,7 +342,7 @@ impl ModelsView {
         } else {
             format!(
                 "Active in every chat ({} characters saved)",
-                saved_context.len()
+                saved_context.chars().count()
             )
         };
         settings_section(

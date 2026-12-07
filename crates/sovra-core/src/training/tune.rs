@@ -280,12 +280,17 @@ impl TuneState {
             .unwrap_or_default()
     }
 
-    /// A download or a run is going: another cannot start.
+    /// A download or a run is going: another cannot start. A run that only
+    /// waits for a download nobody is running (paused, failed, or not started
+    /// since the app opened) is not work: it holds nothing up.
     pub fn busy(&self) -> bool {
         self.downloads
             .iter()
             .any(|download| download.status.active())
-            || self.run.as_ref().is_some_and(|run| run.phase.busy())
+            || self
+                .run
+                .as_ref()
+                .is_some_and(|run| run.phase.busy() && run.phase != TunePhase::Downloading)
     }
 
     pub fn taught(&self, id: TunedId) -> Option<&TaughtModel> {

@@ -76,7 +76,7 @@ just clear-cache [--dry-run] [--cargo-home]
   status     Report the effective Cargo target size against the budget
              (default 30 GiB / SOVRA_TARGET_BUDGET_GIB). No deletion.
   reclaim    Remove reclaimable workspace build artifacts (cargo clean
-             --profile dev, then --release). Explicit reclaim always cleans
+             --profile release, then dev). Explicit reclaim always cleans
              those profiles. Refuses while cargo xtask dev holds
              target/dev/watch.lock. Prefer `just clear-cache` for the same
              path.
@@ -84,6 +84,8 @@ just clear-cache [--dry-run] [--cargo-home]
   --cargo-home
              Also delete recreatable ~/.cargo registry/src, registry/cache
              and git checkouts. Never touches bin, config or credentials.
+             Use it only while no other cargo build is running anywhere on
+             this computer; the dev lock covers this checkout alone.
 
 There is no auto-reload watcher. Reclaim only when no `cargo xtask dev` session
 is running; do not wipe the cache after every build.
@@ -150,7 +152,8 @@ fn reclaim(root: &Path, dry_run: bool, cargo_home: bool) -> anyhow::Result<()> {
                     println!("dry-run: would run `cargo clean --profile {profile}`");
                 }
                 ReclaimStep::PruneCargoHome => {
-                    let home = cargo_home_dir().context("CARGO_HOME / ~/.cargo is unavailable")?;
+                    let home = cargo_home_dir()
+                        .context("CARGO_HOME, HOME and USERPROFILE are all unset: no Cargo home")?;
                     for rel in CARGO_HOME_CACHE_DIRS {
                         let path = home.join(rel);
                         if path.exists() {
@@ -187,14 +190,32 @@ fn reclaim(root: &Path, dry_run: bool, cargo_home: bool) -> anyhow::Result<()> {
         match step {
             ReclaimStep::CleanProfile { profile } => {
                 println!("Running `cargo clean --profile {profile}`…");
-                crate::run(
+                let cleaned = crate::run(
                     Command::new(env!("CARGO"))
                         .args(["clean", "--profile", profile])
                         .current_dir(root),
-                )?;
+                );
+                if let Err(error) = cleaned {
+                    if !running_program_blocks_clean(profile, cfg!(windows)) {
+                        return Err(error);
+                    }
+                    // `cargo xtask` runs from target/debug, and Windows will not
+                    // delete a program that is running. Everything else in the
+                    // folder is gone by then; the next steps must still run.
+                    println!(
+                        "`cargo clean --profile {profile}` stopped early: Windows keeps the \
+                         running xtask program. The rest of that folder was cleaned."
+                    );
+                }
             }
             ReclaimStep::PruneCargoHome => {
-                let home = cargo_home_dir().context("CARGO_HOME / ~/.cargo is unavailable")?;
+                let home = cargo_home_dir()
+                    .context("CARGO_HOME, HOME and USERPROFILE are all unset: no Cargo home")?;
+                // The watch lock only covers this checkout's `cargo xtask dev`.
+                println!(
+                    "Clearing Cargo's download caches. Do this only while no other \
+                     cargo build is running on this computer: one in progress can fail."
+                );
                 prune_cargo_home_caches(&home)?;
             }
         }
@@ -228,10 +249,14 @@ enum ReclaimStep {
 ///
 /// Explicit reclaim always cleans reclaimable profiles: the user asked to clear
 /// the build cache. Optional `--cargo-home` adds recreatable registry/git dirs.
+///
+/// Release goes first. `cargo xtask` itself runs from the dev profile's folder,
+/// and on Windows cleaning that folder ends in an error because the running
+/// program cannot be deleted; nothing that matters may wait behind it.
 fn reclaim_steps(cargo_home: bool) -> Vec<ReclaimStep> {
     let mut steps = vec![
-        ReclaimStep::CleanProfile { profile: "dev" },
         ReclaimStep::CleanProfile { profile: "release" },
+        ReclaimStep::CleanProfile { profile: "dev" },
     ];
     if cargo_home {
         steps.push(ReclaimStep::PruneCargoHome);
@@ -239,11 +264,26 @@ fn reclaim_steps(cargo_home: bool) -> Vec<ReclaimStep> {
     steps
 }
 
+/// Whether a failed clean of `profile` is the expected Windows refusal to delete
+/// the xtask program that is doing the cleaning (it lives in the dev profile).
+fn running_program_blocks_clean(profile: &str, windows: bool) -> bool {
+    windows && profile == "dev"
+}
+
 fn cargo_home_dir() -> Option<PathBuf> {
-    if let Some(home) = std::env::var_os("CARGO_HOME") {
+    cargo_home_from(|name| std::env::var_os(name))
+}
+
+/// Cargo's home: `CARGO_HOME`, else `.cargo` in the home folder. Windows names
+/// the home folder `USERPROFILE` and usually has no `HOME`.
+fn cargo_home_from(variable: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let set = |name: &str| variable(name).filter(|value| !value.is_empty());
+    if let Some(home) = set("CARGO_HOME") {
         return Some(PathBuf::from(home));
     }
-    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cargo"))
+    set("HOME")
+        .or_else(|| set("USERPROFILE"))
+        .map(|home| PathBuf::from(home).join(".cargo"))
 }
 
 fn prune_cargo_home_caches(home: &Path) -> anyhow::Result<()> {
@@ -295,21 +335,65 @@ mod tests {
     }
 
     #[test]
+    fn cargo_home_is_found_on_windows_where_home_is_not_set() {
+        let lookup = |set: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                set.iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| std::ffi::OsString::from(value))
+            }
+        };
+        assert_eq!(
+            cargo_home_from(lookup(&[("USERPROFILE", "C:/Users/sam")])),
+            Some(PathBuf::from("C:/Users/sam").join(".cargo"))
+        );
+        assert_eq!(
+            cargo_home_from(lookup(&[("HOME", "/home/sam"), ("USERPROFILE", "ignored")])),
+            Some(PathBuf::from("/home/sam/.cargo"))
+        );
+        assert_eq!(
+            cargo_home_from(lookup(&[
+                ("CARGO_HOME", "/opt/cargo"),
+                ("HOME", "/home/sam")
+            ])),
+            Some(PathBuf::from("/opt/cargo"))
+        );
+        // Set but empty is the same as not set.
+        assert_eq!(
+            cargo_home_from(lookup(&[("HOME", ""), ("USERPROFILE", "C:/Users/sam")])),
+            Some(PathBuf::from("C:/Users/sam").join(".cargo"))
+        );
+        assert_eq!(cargo_home_from(lookup(&[])), None);
+    }
+
+    #[test]
+    fn only_the_dev_clean_on_windows_may_stop_early() {
+        assert!(running_program_blocks_clean("dev", true));
+        assert!(!running_program_blocks_clean("release", true));
+        assert!(!running_program_blocks_clean("dev", false));
+        // Release is cleaned before the step that can stop early.
+        assert_eq!(
+            reclaim_steps(false).first(),
+            Some(&ReclaimStep::CleanProfile { profile: "release" })
+        );
+    }
+
+    #[test]
     fn reclaim_steps_always_clean_profiles_when_asked() {
         let profiles = reclaim_steps(false);
         assert_eq!(
             profiles,
             vec![
-                ReclaimStep::CleanProfile { profile: "dev" },
                 ReclaimStep::CleanProfile { profile: "release" },
+                ReclaimStep::CleanProfile { profile: "dev" },
             ]
         );
         let with_home = reclaim_steps(true);
         assert_eq!(
             with_home,
             vec![
-                ReclaimStep::CleanProfile { profile: "dev" },
                 ReclaimStep::CleanProfile { profile: "release" },
+                ReclaimStep::CleanProfile { profile: "dev" },
                 ReclaimStep::PruneCargoHome,
             ]
         );

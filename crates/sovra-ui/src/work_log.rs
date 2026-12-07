@@ -25,14 +25,16 @@ const LIVE_STEPS: usize = 6;
 pub(crate) fn render(
     work: &WorkActivity,
     index: usize,
-    toggled: bool,
+    chosen: Option<bool>,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let theme = cx.theme();
     let (primary, success, danger) = (theme.primary, theme.success, theme.danger);
     let live = !work.finished;
-    let open = live != toggled;
+    // Open while working and folded when done, unless the reader chose: their
+    // choice is kept as made, so hiding the steps mid-task keeps them hidden.
+    let open = chosen.unwrap_or(live);
     let (icon, accent) = match (live, work.stopped) {
         (true, _) => (IconName::LoaderCircle, primary),
         (false, false) => (IconName::CircleCheck, success),
@@ -92,11 +94,9 @@ pub(crate) fn render(
                     IconName::ChevronRight
                 })
                 .on_click(cx.listener(move |shell, _, _, cx| {
-                    if !shell.chat.work_toggled.remove(&index) {
-                        shell.chat.work_toggled.insert(index);
-                    }
+                    shell.chat.work_open.insert(index, !open);
                     shell.chat.remeasure_message(index);
-                    cx.notify();
+                    shell.refresh_transcript(cx);
                 })),
         );
     }

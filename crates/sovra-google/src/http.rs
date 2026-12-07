@@ -8,6 +8,13 @@ use sovra_core::google::{GoogleError, GoogleRequest, service_info};
 pub(crate) const JSON_LIMIT: usize = 4 * 1024 * 1024;
 pub(crate) const FILE_LIMIT: usize = 10 * 1024 * 1024;
 
+/// The whole exchange for a small JSON call, and the longest silence allowed
+/// while a file is arriving.
+pub(crate) const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// A 10 MB file on a slow link needs far longer than a JSON call: this allows
+/// about 270 kbit/s. A stalled download still ends after `REQUEST_TIMEOUT`.
+pub(crate) const DOWNLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
 #[derive(Debug)]
 pub(crate) enum CallError {
     /// 401: the access token was rejected.

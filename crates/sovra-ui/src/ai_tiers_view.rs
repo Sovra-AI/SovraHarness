@@ -100,6 +100,15 @@ pub(crate) struct AiTiersView {
     test_input: Entity<InputState>,
     /// What the pickers last showed, to refresh them only when it changes.
     synced: Option<(TierRouting, Vec<(ModelKey, String)>)>,
+    /// The model lists the pickers were last filled from (see
+    /// `ModelsView::catalog_revision`), checked before anything is built.
+    synced_revision: Option<u64>,
+    /// A change was sent when this many model errors had been shown. One more
+    /// while it waits means it may have been refused: the pickers go back to
+    /// what is saved.
+    awaiting: Option<u64>,
+    /// Why the last change was not kept, said on this page.
+    problem: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -186,6 +195,9 @@ impl AiTiersView {
             tier_thinking,
             test_input,
             synced: None,
+            synced_revision: None,
+            awaiting: None,
+            problem: None,
             _subscriptions: subscriptions,
         };
         view.sync(window, cx);
@@ -233,6 +245,9 @@ impl AiTiersView {
         let mut routing = self.routing(cx);
         change(&mut routing);
         if routing != self.routing(cx) {
+            self.problem = None;
+            // Read before sending: a send that fails counts as an error at once.
+            self.awaiting = Some(self.models.read(cx).error_count());
             self.send(ModelCommand::SetTierRouting { routing }, cx);
         }
     }
@@ -247,15 +262,37 @@ impl AiTiersView {
     /// Refreshes picker items and selections from the latest saved routing.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let routing = self.routing(cx);
-        let ready: Vec<(ModelKey, String)> = self
-            .models
-            .read(cx)
+        let models = self.models.read(cx);
+        let revision = models.catalog_revision();
+        // The pickers show the choice as soon as it is made. When the runtime
+        // refuses it the saved routing does not change, so nothing else would
+        // put them back.
+        let refused = self
+            .awaiting
+            .is_some_and(|errors| models.error_count() != errors);
+        let saved = self
+            .synced
+            .as_ref()
+            .is_some_and(|(before, _)| *before == routing);
+        // This runs for every change of the models view (each download progress
+        // line, each incoming message), so the cheap checks come first.
+        if !refused && saved && self.synced_revision == Some(revision) {
+            return;
+        }
+        if refused {
+            self.problem = models.state().error.clone();
+        }
+        if refused || !saved {
+            self.awaiting = None;
+        }
+        self.synced_revision = Some(revision);
+        let ready: Vec<(ModelKey, String)> = models
             .switchable_chat_models()
-            .into_iter()
-            .map(|model| (model.key, model.name))
+            .iter()
+            .map(|model| (model.key.clone(), model.name.clone()))
             .collect();
         let snapshot = (routing.clone(), ready.clone());
-        if self.synced.as_ref() == Some(&snapshot) {
+        if self.synced.as_ref() == Some(&snapshot) && !refused {
             return;
         }
         let items_changed = self
@@ -565,6 +602,16 @@ impl Render for AiTiersView {
             .w_full()
             .min_w_0()
             .gap(t.space.large)
+            .children(self.problem.clone().map(|problem| {
+                let line = format!("That change was not kept. {problem}");
+                caption(line.clone(), cx)
+                    .id("ai-tiers-problem")
+                    .role(gpui_kit::Role::Status)
+                    .aria_label(line)
+                    .test_support()
+                    .whitespace_normal()
+                    .text_color(cx.theme().danger)
+            }))
             .child(
                 v_flex()
                     .id("chat-thinking")

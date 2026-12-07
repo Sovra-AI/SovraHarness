@@ -1707,3 +1707,109 @@ fn completed_artifact_save_does_not_hide_newer_typing(cx: &mut TestAppContext) {
         Command::Artifacts(ArtifactCommand::Edit {title, ..}) if title.contains("Newer")
     )));
 }
+
+#[gpui_kit::test]
+fn removing_a_helper_asks_twice(cx: &mut TestAppContext) {
+    let (window, shell, commands, events) = open(cx, 1280., 820.);
+    let mut members = default_team();
+    let mut own = members[1].clone();
+    own.id = "gardener".into();
+    own.name = "Gardener".into();
+    own.builtin = false;
+    own.conductor = false;
+    members.push(own);
+    let index = members.len() - 1;
+    events
+        .send_blocking(Event::Teams(TeamEvent::Loaded { members }))
+        .expect("headless test fixture is available");
+    settle(cx);
+    drain(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Team, cx));
+        window.render_frame(cx);
+        click_on_team_page(window, ("team-member", index), cx);
+        window.render_frame(cx);
+        click_on_team_page(window, ("team-member-remove", index), cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find(("team-member-remove", index)).label(),
+            Some("Click again to remove")
+        );
+    })
+    .unwrap();
+    assert!(
+        !drain(&commands)
+            .iter()
+            .any(|command| matches!(command, Command::Teams(TeamCommand::RemoveMember { .. }))),
+        "one click must not remove a helper"
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        click_on_team_page(window, ("team-member-remove", index), cx);
+    })
+    .unwrap();
+    assert!(drain(&commands).iter().any(|command| matches!(
+        command,
+        Command::Teams(TeamCommand::RemoveMember { id }) if id == "gardener"
+    )));
+}
+
+#[gpui_kit::test]
+fn a_team_turn_that_failed_does_not_dock_its_board_over_later_answers(cx: &mut TestAppContext) {
+    let (window, shell, commands, events) = open(cx, 1280., 820.);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.send_prompt_text("@priya is coffee healthy?", window, cx);
+        });
+    })
+    .unwrap();
+    let session = shell.read_with(cx, |shell, _| shell.workspace().session_id.clone());
+    let members = default_team();
+    let mut activity = TeamActivity::new(1, &members, &["priya".into()]);
+    activity.set("priya", SpeakerState::Speaking);
+    let send = |event: AgUiEvent, cx: &mut TestAppContext| {
+        events
+            .send_blocking(Event::AgUi {
+                session_id: session.clone(),
+                event,
+            })
+            .unwrap();
+        settle(cx);
+    };
+    send(AgUiEvent::RunStarted { run_id: "r".into() }, cx);
+    send(
+        AgUiEvent::ActivitySnapshot {
+            message_id: "r-team".into(),
+            activity: LiveActivity::Team(activity),
+        },
+        cx,
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("team-dock").is_some(),
+            "the live board docks above the message box while the team works"
+        );
+    })
+    .unwrap();
+    // The turn fails: no closing snapshot ever marks the board finished.
+    send(
+        AgUiEvent::RunError {
+            message: "Your team couldn't answer.".into(),
+        },
+        cx,
+    );
+    assert!(!shell.read_with(cx, |shell, _| shell.workspace().is_generating));
+    drain(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.send_prompt_text("And what about tea?", window, cx);
+        });
+        window.render_frame(cx);
+        assert!(shell.read(cx).workspace().is_generating);
+        assert!(
+            window.try_find("team-dock").is_none(),
+            "a board from an earlier, failed turn must not dock over this answer"
+        );
+    })
+    .unwrap();
+}

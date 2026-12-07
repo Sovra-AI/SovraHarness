@@ -14,36 +14,122 @@ use tokio::{
 pub struct LocalModelServers {
     programs: Vec<PathBuf>,
     children: Mutex<BTreeMap<String, Child>>,
+    /// One client for every check: building one per model call set up a new
+    /// connection pool each time. `None` only if it could not be built.
+    client: Option<reqwest::Client>,
+    /// Until when each address counts as answering without being asked again.
+    /// Every model call checks readiness first; a turn with ten steps would
+    /// otherwise ask the server ten times, one caller at a time.
+    ready_until: std::sync::Mutex<BTreeMap<String, Instant>>,
 }
+
+/// How long an answer from the server is trusted before it is asked again.
+const READY_FOR: Duration = Duration::from_secs(10);
+
+/// What one check of a local address found.
+#[derive(Debug, PartialEq, Eq)]
+enum Probe {
+    Up,
+    /// Nothing is listening there.
+    Down,
+    /// Something is there but did not answer in time.
+    Busy,
+}
+
+const NOT_RESPONDING: &str =
+    "Ollama is not responding. Check the running server and available memory, then retry.";
 
 impl LocalModelServers {
     pub fn new(ollama_programs: Vec<PathBuf>) -> Self {
         Self {
             programs: ollama_programs,
             children: Mutex::new(BTreeMap::new()),
+            client: reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(2))
+                .build()
+                .ok(),
+            ready_until: std::sync::Mutex::new(BTreeMap::new()),
         }
     }
 
+    fn recently_ready(&self, address: &str) -> bool {
+        self.ready_until
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(address)
+            .is_some_and(|until| *until > Instant::now())
+    }
+
+    fn mark_ready(&self, address: &str) {
+        self.ready_until
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(address.to_owned(), Instant::now() + READY_FOR);
+    }
+
+    fn forget_ready(&self, address: &str) {
+        self.ready_until
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(address);
+    }
+
+    /// Whether a server Sovra started at `address` has exited. `false` when
+    /// Sovra started none, or when a start is in progress right now.
+    fn owned_server_exited(&self, address: &str) -> bool {
+        self.children.try_lock().is_ok_and(|mut children| {
+            children
+                .get_mut(address)
+                .is_some_and(|child| !matches!(child.try_wait(), Ok(None)))
+        })
+    }
+
     async fn probe(client: &reqwest::Client, address: &str) -> Result<bool, ModelError> {
-        match client.get(format!("http://{address}/api/version")).send().await {
+        match Self::probe_state(client, address).await? {
+            Probe::Up => Ok(true),
+            Probe::Down => Ok(false),
+            Probe::Busy => Err(ModelError(NOT_RESPONDING.into())),
+        }
+    }
+
+    async fn probe_state(client: &reqwest::Client, address: &str) -> Result<Probe, ModelError> {
+        match client
+            .get(format!("http://{address}/api/version"))
+            .send()
+            .await
+        {
             Ok(mut response) if response.status().is_success() => {
                 let mut body = Vec::new();
-                while let Some(chunk) = response.chunk().await.map_err(|_| ModelError("Could not read Ollama server status.".into()))? {
+                while let Some(chunk) = response
+                    .chunk()
+                    .await
+                    .map_err(|_| ModelError("Could not read Ollama server status.".into()))?
+                {
                     if body.len() + chunk.len() > 4096 {
                         return Err(ModelError("The local address did not return an Ollama server status. Check the port.".into()));
                     }
                     body.extend_from_slice(&chunk);
                 }
-                if serde_json::from_slice::<serde_json::Value>(&body).ok()
-                    .and_then(|value| value["version"].as_str().map(str::to_owned)).is_some() {
-                    Ok(true)
+                if serde_json::from_slice::<serde_json::Value>(&body)
+                    .ok()
+                    .and_then(|value| value["version"].as_str().map(str::to_owned))
+                    .is_some()
+                {
+                    Ok(Probe::Up)
                 } else {
-                    Err(ModelError("The local address is not an Ollama server. Check the port.".into()))
+                    Err(ModelError(
+                        "The local address is not an Ollama server. Check the port.".into(),
+                    ))
                 }
-            },
-            Ok(response) => Err(ModelError(format!("The local Ollama address returned HTTP {}. Check its port and authentication settings.", response.status().as_u16()))),
-            Err(error) if error.is_connect() && !error.is_timeout() => Ok(false),
-            Err(_) => Err(ModelError("Ollama is not responding. Check the running server and available memory, then retry.".into())),
+            }
+            Ok(response) => Err(ModelError(format!(
+                "The local Ollama address returned HTTP {}. Check its port and authentication settings.",
+                response.status().as_u16()
+            ))),
+            Err(error) if error.is_connect() && !error.is_timeout() => Ok(Probe::Down),
+            Err(_) => Ok(Probe::Busy),
         }
     }
 
@@ -75,15 +161,42 @@ impl ModelReadiness for LocalModelServers {
         let Some(address) = sovra_providers::ollama_bind_address(connection) else {
             return Ok(());
         };
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
-            .build()
-            .map_err(|_| ModelError("Could not check the local Ollama server.".into()))?;
+        let client = self
+            .client
+            .as_ref()
+            .ok_or_else(|| ModelError("Could not check the local Ollama server.".into()))?;
+        // It answered a moment ago. A server Sovra started that has since
+        // exited is not trusted: it is started again below.
+        if self.recently_ready(&address) && !self.owned_server_exited(&address) {
+            return Ok(());
+        }
+        self.forget_ready(&address);
+        // Asked without the gate, so helpers do not queue behind each other's checks.
+        match Self::probe_state(client, &address).await? {
+            Probe::Up => {
+                self.mark_ready(&address);
+                return Ok(());
+            }
+            Probe::Busy => {
+                // A server Sovra started that is still running is busy with a
+                // model, not broken: let the call through to wait its turn.
+                let mut children = self.children.lock().await;
+                let alive = children
+                    .get_mut(&address)
+                    .is_some_and(|child| matches!(child.try_wait(), Ok(None)));
+                return if alive {
+                    Ok(())
+                } else {
+                    Err(ModelError(NOT_RESPONDING.into()))
+                };
+            }
+            Probe::Down => {}
+        }
         // Hold the gate through startup so simultaneous helpers cannot spawn duplicates.
         let mut children = self.children.lock().await;
-        if Self::probe(&client, &address).await? {
+        // Another helper may have started it while this one waited for the gate.
+        if Self::probe(client, &address).await? {
+            self.mark_ready(&address);
             return Ok(());
         }
         if let Some(child) = children.get_mut(&address) {
@@ -98,12 +211,13 @@ impl ModelReadiness for LocalModelServers {
         loop {
             // A newly bound listener can still be initializing. A short probe
             // timeout must not kill a healthy process before the startup deadline.
-            if tokio::time::timeout_at(deadline, Self::probe(&client, &address))
+            if tokio::time::timeout_at(deadline, Self::probe(client, &address))
                 .await
                 .is_ok_and(|result| result == Ok(true))
             {
                 tracing::info!(%address, "local Ollama server is ready");
                 // Another service may have won the bind race; an exited child owns nothing.
+                self.mark_ready(&address);
                 if child.try_wait().ok().flatten().is_none() {
                     children.insert(address, child);
                 }

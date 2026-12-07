@@ -292,10 +292,6 @@ impl McpRuntime {
 
     /// Forgets which Raspberry Pi a chat picked, for when that chat is deleted.
     /// Without it the list gains an entry per chat for as long as the app runs.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "called when the runtime deletes a chat")
-    )]
     pub(crate) fn forget_session(&self, session_id: &str) {
         self.board
             .pi_sessions

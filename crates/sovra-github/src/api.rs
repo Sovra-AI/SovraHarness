@@ -15,6 +15,8 @@ const FILE_CHARS: usize = 30_000;
 const PATCH_CHARS: usize = 1_500;
 /// The latest comments shown with an issue; earlier ones are counted, not shown.
 const COMMENTS_SHOWN: usize = 20;
+/// GitHub's largest page, used for comments and for the repository list.
+const PAGE: u64 = 100;
 const FILES_SHOWN: usize = 60;
 const PATCHES_SHOWN: usize = 15;
 const FOLDER_ENTRIES: usize = 300;
@@ -75,7 +77,7 @@ pub(crate) async fn call(
                     api.url(&["user", "repos"])?,
                     &[
                         ("sort", "pushed".into()),
-                        ("per_page", "100".into()),
+                        ("per_page", PAGE.to_string()),
                         (
                             "affiliation",
                             "owner,collaborator,organization_member".into(),
@@ -103,16 +105,20 @@ pub(crate) async fn call(
             let issue = api
                 .get(api.repo_url(&repo, &["issues", &number])?, &[])
                 .await?;
-            let comments = if issue["comments"].as_u64().unwrap_or(0) > 0 {
-                api.get(
-                    api.repo_url(&repo, &["issues", &number, "comments"])?,
-                    &[("per_page", "100".into())],
-                )
-                .await?
-            } else {
-                Value::Array(Vec::new())
-            };
-            Ok(issue_with_comments(&repo, &issue, &comments))
+            // GitHub lists comments oldest first, so the newest are on the last
+            // page. Asking with no page returned the oldest hundred, and an issue
+            // with more showed old comments as its latest.
+            let mut comments = Vec::new();
+            for page in latest_comment_pages(issue["comments"].as_u64().unwrap_or(0)) {
+                let found = api
+                    .get(
+                        api.repo_url(&repo, &["issues", &number, "comments"])?,
+                        &[("per_page", PAGE.to_string()), ("page", page.to_string())],
+                    )
+                    .await?;
+                comments.extend(found.as_array().cloned().unwrap_or_default());
+            }
+            Ok(issue_with_comments(&repo, &issue, &Value::Array(comments)))
         }
         GitHubRequest::ReadPullRequest { repo, number } => {
             let number = number.to_string();
@@ -210,12 +216,26 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Which pages of an issue's comments (oldest first, [`PAGE`] to a page) hold its
+/// newest [`COMMENTS_SHOWN`]: the last page, and the one before it when the last
+/// page alone is too short.
+pub(crate) fn latest_comment_pages(count: u64) -> Vec<u64> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let last = count.div_ceil(PAGE);
+    let on_last = count - (last - 1) * PAGE;
+    if last > 1 && on_last < COMMENTS_SHOWN as u64 {
+        vec![last - 1, last]
+    } else {
+        vec![last]
+    }
+}
+
 pub(crate) fn repositories(repos: &Value, query: Option<&str>, limit: usize) -> Value {
     let needle = query.map(str::to_lowercase).unwrap_or_default();
-    let items: Vec<Value> = repos
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default()
+    let listed = repos.as_array().map(Vec::as_slice).unwrap_or_default();
+    let items: Vec<Value> = listed
         .iter()
         .filter(|repo| {
             needle.is_empty()
@@ -237,7 +257,19 @@ pub(crate) fn repositories(repos: &Value, query: Option<&str>, limit: usize) -> 
             })
         })
         .collect();
-    json!({ "ok": true, "untrusted": UNTRUSTED, "repositories": items })
+    let mut result = json!({ "ok": true, "untrusted": UNTRUSTED, "repositories": items });
+    // Only one page is read. A name looked for among them and not found (or found
+    // fewer times than asked) may be an older repository, not a missing one.
+    if !needle.is_empty() && listed.len() as u64 >= PAGE && items_len(&result) < limit {
+        result["note"] = json!(
+            "Only the 100 most recently changed repositories were looked through. An older one may exist: ask for it by its full owner/name."
+        );
+    }
+    result
+}
+
+fn items_len(result: &Value) -> usize {
+    result["repositories"].as_array().map_or(0, Vec::len)
 }
 
 /// `https://api.github.com/repos/owner/name` → `owner/name`.
@@ -280,6 +312,10 @@ pub(crate) fn search_results(found: &Value, kind: SearchKind) -> Value {
 
 pub(crate) fn issue_with_comments(repo: &RepoName, issue: &Value, comments: &Value) -> Value {
     let all = comments.as_array().map(Vec::as_slice).unwrap_or_default();
+    // The issue's own count, not how many were fetched: only the last page or two are.
+    let count = usize::try_from(issue["comments"].as_u64().unwrap_or(0))
+        .unwrap_or(usize::MAX)
+        .max(all.len());
     let shown: Vec<Value> = all
         .iter()
         .skip(all.len().saturating_sub(COMMENTS_SHOWN))
@@ -312,7 +348,7 @@ pub(crate) fn issue_with_comments(repo: &RepoName, issue: &Value, comments: &Val
         "untrusted": UNTRUSTED,
         "text": clip_text(text(&issue["body"]), BODY_CHARS),
         "comment_count": issue["comments"],
-        "earlier_comments_not_shown": all.len().saturating_sub(COMMENTS_SHOWN),
+        "earlier_comments_not_shown": count.saturating_sub(shown.len()),
         "comments": shown,
     })
 }
