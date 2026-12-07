@@ -14,6 +14,8 @@ use sovra_core::{
 
 use crate::private_storage::{read_private_bounded, write_private};
 
+mod knowledge;
+
 const DEADLINE: Duration = Duration::from_secs(20);
 
 /// A stand-in learner: each round takes `round` and counts one. Its checkpoint

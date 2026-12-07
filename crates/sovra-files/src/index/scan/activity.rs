@@ -194,6 +194,7 @@ mod tests {
             completed_at: None,
             auto_refresh: true,
             scan_options: ScanOptions::default(),
+            train_ok: false,
         };
         let (tx, rx) = mpsc::channel();
         let observe = Observe(tx);

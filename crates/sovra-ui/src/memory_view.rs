@@ -1431,6 +1431,17 @@ mod tests {
                     command,
                     Command::Models(sovra_core::models::ModelCommand::SetAgentSettings { settings }) if !settings.memory_enabled
                 )));
+                // About you's training mark starts off and is one switch.
+                assert_eq!(
+                    window.find("knowledge-personal-train-ok").label(),
+                    Some(crate::widgets::train_mark::LABEL)
+                );
+                click(window, "knowledge-personal-train-ok", height, cx);
+                assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                    command,
+                    Command::Models(sovra_core::models::ModelCommand::SetAgentSettings { settings })
+                        if settings.personal_train_ok && !settings.memory_enabled
+                )));
                 click(window, ("memory-open", 0usize), height, cx);
             })
             .unwrap();

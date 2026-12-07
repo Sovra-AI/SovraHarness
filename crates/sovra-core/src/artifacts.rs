@@ -47,6 +47,9 @@ pub struct KindInfo {
     pub mime: &'static str,
     /// Whether "Open" shows it in the web browser (it renders there, not here).
     pub opens_in_browser: bool,
+    /// Whether it is written text a model can learn from, so it may be marked
+    /// OK to train on. Markup, pictures, data and projects are not.
+    pub trainable: bool,
 }
 
 /// One row per kind, in the order the library's filters show them.
@@ -60,6 +63,7 @@ pub const KINDS: [KindInfo; 10] = [
         extension: "md",
         mime: "text/markdown",
         opens_in_browser: false,
+        trainable: true,
     },
     KindInfo {
         kind: ArtifactKind::Checklist,
@@ -70,6 +74,7 @@ pub const KINDS: [KindInfo; 10] = [
         extension: "md",
         mime: "text/markdown",
         opens_in_browser: false,
+        trainable: true,
     },
     KindInfo {
         kind: ArtifactKind::Table,
@@ -80,6 +85,7 @@ pub const KINDS: [KindInfo; 10] = [
         extension: "csv",
         mime: "text/csv",
         opens_in_browser: false,
+        trainable: true,
     },
     KindInfo {
         kind: ArtifactKind::Code,
@@ -90,6 +96,7 @@ pub const KINDS: [KindInfo; 10] = [
         extension: "txt",
         mime: "text/plain",
         opens_in_browser: false,
+        trainable: true,
     },
     KindInfo {
         kind: ArtifactKind::Diagram,
@@ -100,6 +107,7 @@ pub const KINDS: [KindInfo; 10] = [
         extension: "mmd",
         mime: "text/vnd.mermaid",
         opens_in_browser: true,
+        trainable: false,
     },
     KindInfo {
         kind: ArtifactKind::Webpage,
@@ -110,6 +118,7 @@ pub const KINDS: [KindInfo; 10] = [
         extension: "html",
         mime: "text/html",
         opens_in_browser: true,
+        trainable: false,
     },
     KindInfo {
         kind: ArtifactKind::Picture,
@@ -120,6 +129,7 @@ pub const KINDS: [KindInfo; 10] = [
         extension: "svg",
         mime: "image/svg+xml",
         opens_in_browser: true,
+        trainable: false,
     },
     KindInfo {
         kind: ArtifactKind::Data,
@@ -130,6 +140,7 @@ pub const KINDS: [KindInfo; 10] = [
         extension: "json",
         mime: "application/json",
         opens_in_browser: false,
+        trainable: false,
     },
     KindInfo {
         kind: ArtifactKind::Note,
@@ -140,6 +151,7 @@ pub const KINDS: [KindInfo; 10] = [
         extension: "txt",
         mime: "text/plain",
         opens_in_browser: false,
+        trainable: true,
     },
     KindInfo {
         kind: ArtifactKind::Project,
@@ -150,6 +162,7 @@ pub const KINDS: [KindInfo; 10] = [
         extension: "json",
         mime: "application/json",
         opens_in_browser: true,
+        trainable: false,
     },
 ];
 
@@ -172,6 +185,11 @@ impl ArtifactKind {
 
     pub fn label(self) -> &'static str {
         self.info().label
+    }
+
+    /// Whether this kind can be marked OK to train on.
+    pub fn trainable(self) -> bool {
+        self.info().trainable
     }
 
     /// A library card shows this kind as source lines. The app does not run it.
@@ -276,6 +294,10 @@ pub struct Artifact {
     /// Earlier contents, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub versions: Vec<ArtifactVersion>,
+    /// The person marked it OK to train on. Off until they do; only kinds that
+    /// are written text can carry it ([`ArtifactKind::trainable`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub train_ok: bool,
 }
 
 impl Artifact {
@@ -292,6 +314,7 @@ impl Artifact {
             created_at: at,
             updated_at: at,
             versions: Vec::new(),
+            train_ok: false,
         }
     }
 
@@ -877,6 +900,11 @@ pub enum ArtifactCommand {
         id: String,
         collection: String,
         pinned: bool,
+    },
+    /// Mark it OK to train on, or take the mark away.
+    SetTrainOk {
+        id: String,
+        enabled: bool,
     },
     RunProject {
         id: String,

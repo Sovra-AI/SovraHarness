@@ -1433,6 +1433,7 @@ impl ArtifactsView {
         );
         let organize = artifact.clone();
         let favorite = artifact.clone();
+        let train_id = artifact.id.clone();
         let folder_name = if artifact.collection.is_empty() {
             "Unfiled"
         } else {
@@ -1449,6 +1450,22 @@ impl ArtifactsView {
                     .whitespace_normal()
                     .child(design::paragraph(format!("Folder: {folder_name}"))),
             )
+            // Only written work can teach a model; pictures, pages and data
+            // do not get the switch at all.
+            .when(artifact.kind.trainable(), |column| {
+                column.child(
+                    crate::widgets::train_mark::checkbox("artifact-train-ok", artifact.train_ok)
+                        .on_click(cx.listener(move |_, checked, _, cx| {
+                            Self::send(
+                                ArtifactCommand::SetTrainOk {
+                                    id: train_id.clone(),
+                                    enabled: *checked,
+                                },
+                                cx,
+                            );
+                        })),
+                )
+            })
             .child(
                 h_flex()
                     .w_full()
@@ -2210,8 +2227,13 @@ fn artifact_card(
             cx,
         ))
         .child(div().sovra_text(TextRole::Caption, cx).child(format!(
-            "{}{}",
+            "{}{}{}",
             if artifact.pinned { "Favorite · " } else { "" },
+            if artifact.train_ok && artifact.kind.trainable() {
+                "OK to train on · "
+            } else {
+                ""
+            },
             folder
         )))
         .child(

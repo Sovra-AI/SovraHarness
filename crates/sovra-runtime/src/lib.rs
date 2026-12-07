@@ -671,6 +671,14 @@ async fn serve(
         std::env::temp_dir().join("sovra-artifact-views"),
         terminal.project_access(),
     );
+    training.attach_knowledge(training::MarkedKnowledge {
+        index: index.clone(),
+        artifacts: artifact_library.clone(),
+        memory: memory.clone(),
+        personal: models
+            .as_ref()
+            .map(|models| models.personal_train_ok.clone()),
+    });
     let mut explorer = knowledge_analysis::Explorer::new(
         knowledge_analysis::Sources {
             groups: groups.knowledge.clone(),

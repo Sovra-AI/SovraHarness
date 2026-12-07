@@ -514,6 +514,7 @@ mod tests {
             completed_at: Some(1),
             auto_refresh: false,
             scan_options: crate::file_index::ScanOptions::default(),
+            train_ok: false,
         }]));
         let proposal = KnowledgeProposal {
             id: 1,

@@ -92,6 +92,7 @@ fn facts<'a>(state: &'a TrainingState, unknown: &'a HardwareInfo, pasted: Pasted
         pasted_bytes: pasted.bytes,
         pasted_blank: pasted.blank,
         in_group: state.group.is_some(),
+        knowledge: state.knowledge.as_ref(),
     }
 }
 
@@ -289,6 +290,11 @@ impl TrainingView {
             facts(&self.state, &self.unknown_hardware, self.pasted),
         ) {
             self.stale.knobs = true;
+        }
+        // Read what is marked each time it is chosen, so marks changed in
+        // Knowledge since the last look show here.
+        if source == SourceChoice::Knowledge && !self.state.knowledge_busy {
+            self.send(TrainingCommand::CheckKnowledge, cx);
         }
         cx.notify();
     }

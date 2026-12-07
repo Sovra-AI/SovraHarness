@@ -136,6 +136,7 @@ fn library(count: i64) -> ArtifactLibrary {
             language: String::new(),
             content: PROSE.repeat(16),
             source: ArtifactSource::default(),
+            train_ok: false,
             collection: if i % 3 == 0 {
                 "Home".into()
             } else {

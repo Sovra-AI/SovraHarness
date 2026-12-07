@@ -174,6 +174,7 @@ mod tests {
             completed_at: Some(1),
             auto_refresh: false,
             scan_options: ScanOptions::default(),
+            train_ok: false,
         };
         let page = CatalogPage {
             revision: 1,

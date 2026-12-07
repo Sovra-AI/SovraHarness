@@ -1008,6 +1008,20 @@ fn render_memory_status(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElem
                         });
                         cx.notify();
                     })))
+                .child(crate::widgets::train_mark::checkbox(
+                    "knowledge-personal-train-ok",
+                    shell.models().read(cx).state.preferences.agent_settings.personal_train_ok,
+                )
+                    .disabled(!shell.models().read(cx).state.loaded)
+                    .on_click(cx.listener(|shell, checked, _, cx| {
+                        shell.models().update(cx, |models, cx| {
+                            let mut settings = models.state.preferences.agent_settings.clone();
+                            settings.personal_train_ok = *checked;
+                            models.save_agent_settings(settings, cx);
+                        });
+                        cx.notify();
+                    })))
+                .child(div().sovra_text(TextRole::Caption, cx).child("Lets Training learn from your saved details. Nothing here is used for training until you switch this on."))
 }
 
 fn render_intro(story: &MemoryExplanation, cx: &mut Context<Shell>) -> impl IntoElement + use<> {

@@ -387,6 +387,7 @@ mod tests {
             completed_at: None,
             auto_refresh: false,
             scan_options: sovra_core::file_index::ScanOptions::default(),
+            train_ok: false,
         });
         assert_eq!(summary["id"], "scope");
         assert_eq!(summary["issues"].as_array().unwrap().len(), 3);

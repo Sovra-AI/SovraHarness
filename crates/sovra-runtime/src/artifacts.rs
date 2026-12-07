@@ -165,6 +165,32 @@ impl ArtifactRuntime {
                     None => missing(),
                 }
             }
+            ArtifactCommand::SetTrainOk { id, enabled } => {
+                let mut library = self.library().await;
+                match library.as_ref().and_then(|library| library.get(&id)) {
+                    Some(existing) if enabled && !existing.kind.trainable() => {
+                        ArtifactEvent::Error(format!(
+                            "{} can't be marked OK to train on. Only written work can.",
+                            existing.kind.label()
+                        ))
+                    }
+                    Some(existing) => {
+                        let mut edited = existing.clone();
+                        edited.train_ok = enabled;
+                        match self.persist(&edited).await {
+                            Ok(()) => {
+                                library
+                                    .as_mut()
+                                    .expect("loaded library")
+                                    .put(edited.clone());
+                                ArtifactEvent::Saved(Box::new(edited))
+                            }
+                            Err(message) => ArtifactEvent::Error(message),
+                        }
+                    }
+                    None => missing(),
+                }
+            }
             ArtifactCommand::Deploy { id } => self.deploy(&id).await,
             ArtifactCommand::StopDeployment { id } => {
                 if let Some(website) = self.inner.websites.lock().await.remove(&id) {
@@ -375,6 +401,31 @@ impl ArtifactRuntime {
         })
         .await
         .map_err(|_| "The artifact search was interrupted.".to_owned())
+    }
+
+    /// Saved work marked OK to train on, as title and text, oldest first so
+    /// the same library always gives the same order. Only kinds that are
+    /// written text count, even if an older copy carries the mark.
+    pub(crate) async fn marked_for_training(&self) -> Vec<(String, String)> {
+        let library = self.library().await;
+        let mut marked: Vec<&Artifact> = library
+            .as_ref()
+            .map(|library| {
+                library
+                    .values()
+                    .filter(|artifact| artifact.train_ok && artifact.kind.trainable())
+                    .collect()
+            })
+            .unwrap_or_default();
+        marked.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        marked
+            .into_iter()
+            .map(|artifact| (artifact.title.clone(), artifact.content.clone()))
+            .collect()
     }
 
     async fn get(&self, id: &str) -> Option<Artifact> {

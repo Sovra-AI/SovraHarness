@@ -131,6 +131,8 @@ pub(crate) struct ModelsRuntime {
     pub(crate) file_models: Arc<RwLock<BTreeMap<ModelPurpose, FileModel>>>,
     pub(crate) memory_enabled: Arc<std::sync::atomic::AtomicBool>,
     pub(crate) web_search_enabled: Arc<std::sync::atomic::AtomicBool>,
+    /// The About you details are marked OK to train on.
+    pub(crate) personal_train_ok: Arc<std::sync::atomic::AtomicBool>,
     tiers: Arc<RwLock<TierState>>,
     laya: Arc<Laya>,
     task: tokio::task::JoinHandle<()>,
@@ -151,6 +153,7 @@ impl ModelsRuntime {
         let file_models = Arc::new(RwLock::new(BTreeMap::new()));
         let memory_enabled = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let web_search_enabled = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let personal_train_ok = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let tiers = Arc::new(RwLock::new(TierState::default()));
         let laya = Arc::new(Laya::new(config.laya));
         let actor = ModelActor {
@@ -180,6 +183,7 @@ impl ModelsRuntime {
             file_models: file_models.clone(),
             memory_enabled: memory_enabled.clone(),
             web_search_enabled: web_search_enabled.clone(),
+            personal_train_ok: personal_train_ok.clone(),
             events,
         };
         Self {
@@ -190,6 +194,7 @@ impl ModelsRuntime {
             file_models,
             memory_enabled,
             web_search_enabled,
+            personal_train_ok,
             tiers,
             laya,
             // sovra-runtime owns the executor; this actor is the sanctioned spawn point
@@ -290,6 +295,7 @@ struct ModelActor {
     file_models: Arc<RwLock<BTreeMap<ModelPurpose, FileModel>>>,
     memory_enabled: Arc<std::sync::atomic::AtomicBool>,
     web_search_enabled: Arc<std::sync::atomic::AtomicBool>,
+    personal_train_ok: Arc<std::sync::atomic::AtomicBool>,
     tiers: Arc<RwLock<TierState>>,
     laya: Arc<Laya>,
     laya_install: Option<AbortHandle>,
@@ -410,6 +416,10 @@ impl ModelActor {
         );
         self.web_search_enabled.store(
             self.saved.preferences.agent_settings.web_search_enabled,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        self.personal_train_ok.store(
+            self.saved.preferences.agent_settings.personal_train_ok,
             std::sync::atomic::Ordering::Relaxed,
         );
         for index in 0..self.saved.connections.len() {
@@ -823,6 +833,10 @@ impl ModelActor {
                 );
                 self.web_search_enabled.store(
                     self.saved.preferences.agent_settings.web_search_enabled,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+                self.personal_train_ok.store(
+                    self.saved.preferences.agent_settings.personal_train_ok,
                     std::sync::atomic::Ordering::Relaxed,
                 );
                 self.publish_memory().await;

@@ -93,9 +93,15 @@ sequenceDiagram
   the processor.
 - **See what this computer has.** Processor, cores, memory, the engine in use
   and which model sizes it is comfortable with.
+- **Train from what you marked.** Switch on **OK to train on** for a folder,
+  a piece of saved work or the details under **About you**, then choose
+  **Use what I marked**. Every switch starts off. Each marked place gets a fair
+  share and repeats are used once. **Make ready for a computer pool** writes the
+  same text as numbered parts with a manifest, ready for the Computer pool
+  plugin or a Kubernetes job.
 - **Private by default.** Only the text you choose is used, and it leaves this
-  computer only when you start a run with your group. Chats, memories and
-  files are never added.
+  computer only when you start a run with your group. Chats are never added,
+  and memories and files only where you switched on **OK to train on**.
 
 What to expect: these are small models that continue text in the style
 you taught them. They do not replace the AI that answers chat, pretrained

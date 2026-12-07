@@ -25,6 +25,7 @@ impl Skill {
             "code" => "Work on a software project",
             "goal" => "Keep working toward a coding goal",
             "training" => "Teach your own AI model with your group",
+            "train-on-marked" => "Teach an AI only from what you marked",
             "files" => "Attach files or photos",
             "file-explorer" => "Browse folders and read files",
             "index-folder" => "Connect folders on your computer",
@@ -120,6 +121,7 @@ impl Skill {
             "goal" => ("Make the opening times on my garden club website easy to read on a phone, and check that the tests pass.".into(), "/goal Make the opening times easy to read on a phone, and check that the tests pass.".into()),
             "code" => ("Open the folder for my garden club website and make the opening times easier to read.".into(), "/code".into()),
             "training" => ("Open Training and press Start training to try the garden sample, or paste your family's recipes or choose a text file first. Watch the chart as it learns, then press Try it to see what it writes. Leave Train with my group on and everyone in your group gets the finished model. Turn on Add finished models to Ollama to run it with ollama run.".to_owned(), "/training".to_owned()),
+            "train-on-marked" => ("In Knowledge, switch on OK to train on for your Recipes folder. Then open Training, choose Use what I marked and press Start training. Or press Make ready for a computer pool and ask Sovra to train on your pool.".to_owned(), "/train-on-marked".to_owned()),
             "files" => (
                 "Opens your computer's file picker so you can attach documents or pictures."
                     .to_owned(),
@@ -480,6 +482,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Teach a small AI model from your own writing, on your own computers. Watch it learn live, let your group's computers help, and everyone in the group gets the finished model. Finished models can be added to Ollama on this computer and backed up to your own storage bucket by themselves. It writes in the style you taught it and does not replace your chat AI.",
             SkillAction::Training,
             &[],
+        ),
+        action(
+            "train-on-marked",
+            "Teach an AI only from what you marked",
+            "Switch on OK to train on for a folder, a piece of saved work or the details under About you. Every switch starts off. Training can then learn from only those, or make them ready as a folder your computer pool or Kubernetes cluster can use.",
+            SkillAction::Training,
+            &["ok-to-train"],
         ),
         action(
             "explore-knowledge",

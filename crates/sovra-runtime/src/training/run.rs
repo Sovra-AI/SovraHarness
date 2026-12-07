@@ -207,12 +207,19 @@ impl Actor {
         let text = if let Some(text) = plan.source.text().map_err(|error| error.to_string())? {
             text.to_owned()
         } else {
-            let TrainingSource::File(path) = plan.source.clone() else {
-                return Err(TrainingError::InvalidInput.to_string());
-            };
-            tokio::task::spawn_blocking(move || storage::read_text_file(&path))
-                .await
-                .map_err(|_| "Sovra could not read that file.".to_owned())??
+            match plan.source.clone() {
+                TrainingSource::File(path) => {
+                    tokio::task::spawn_blocking(move || storage::read_text_file(&path))
+                        .await
+                        .map_err(|_| "Sovra could not read that file.".to_owned())??
+                }
+                // Read as it is now, so a mark switched off a moment ago is
+                // never used.
+                TrainingSource::Knowledge => self.knowledge_text().await?,
+                TrainingSource::Sample | TrainingSource::Text(_) => {
+                    return Err(TrainingError::InvalidInput.to_string());
+                }
+            }
         };
         // The person's own training comes before help Sovra started by itself.
         self.yield_auto_help();

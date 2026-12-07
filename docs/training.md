@@ -36,7 +36,63 @@ AI. See [Limits](#limits) for exactly what is and is not supported.
 To teach it your own writing, choose **Use my text** and paste, or
 **Use a text file** and pick a file. Text must be 32 bytes to 4 MiB of plain
 UTF-8. A file must end in `.txt` or `.md`. Sovra uses only the text you choose
-on this page: chats, memories, indexed folders and shared notes are never added.
+on this page: chats and shared notes are never added, and your knowledge only
+where you marked it, as the next section explains.
+
+## Train from what you marked
+
+Folders, saved work and the details under **About you** each have an
+**OK to train on** switch. Every switch starts off, so nothing is used for
+training until you turn it on.
+
+| Where | The switch |
+| --- | --- |
+| **Knowledge → Files** | On each folder's card. The folder's current files are used, not older versions or removed files. |
+| **Saved work** | On an open piece of written work: documents, checklists, tables, code and notes. Pictures, web pages, diagrams, data and projects do not have it. A marked piece shows **OK to train on** on its card. |
+| **Knowledge → About you** | One switch for all your current saved details. Stopped or replaced details are never used. |
+
+Then, under **What should it learn?**, choose **Use what I marked**. The page
+reads the marks and shows how many places are marked, how much text that is and
+the largest ones. It reads them again each time you open Training, or when you
+press **Check again**. **Start training** reads the marks once more, so a switch
+turned off a moment ago is never used.
+
+One run uses up to 4 MiB. When more is marked, each place gets an even share
+and a small place's unused share goes to the larger ones, so one big folder
+cannot crowd out a letter or your About you details. Text that appears twice,
+such as the same file in two folders, is used once. Places take turns, so the
+part a run keeps back to check itself comes from all of them. Line endings,
+stray control characters and runs of blank lines are tidied first. The same
+marks always give the same text.
+
+### Make it ready for a computer pool
+
+**Make ready for a computer pool** writes the marked text, up to 64 MiB, to the
+`knowledge-set` folder inside `training/` in the
+[app data directory](configuration.md#data-location). The page shows the full
+path.
+
+| File | Contents |
+| --- | --- |
+| `part-0001.txt`, `part-0002.txt`, … | The text, plain UTF-8, at most 960 KiB each, split between passages |
+| `manifest.json` | Format `sovra-training-set/1`; each part's size and BLAKE3 hash; the marked places it came from |
+| `README.txt` | How to use it on a pool, in plain words |
+
+The folder is built beside the old one and swapped in whole, so a pool never
+sees half of it, and it is made again each time you press the button. It holds
+only what you marked.
+
+- **Sovra Compute Pool (`dist-alloc`).** Ask Sovra to run a training job on
+  your computer pool. The plugin's **Run a job on my computer pool** skill finds
+  this folder, makes it a dataset with
+  `dist-alloc dataset create sovra-knowledge part-*.txt`, and gives each copy of
+  the job its parts with `--dataset sovra-knowledge --partition`. The pool
+  names each file by its BLAKE3 hash, the same hash as in the manifest, so a
+  part that did not change is not sent again.
+- **Kubernetes (the plugin's K3s pool).** Each part fits in one ConfigMap,
+  which Kubernetes keeps under 1 MiB, for example
+  `kubectl create configmap sovra-knowledge-0001 --from-file=part-0001.txt`. For
+  many parts, copy the folder to a volume the job mounts.
 
 Training gives way to chat. While Sovra's chat AI is answering, training waits
 and carries on afterwards. This is not operating-system idle detection, and
@@ -513,6 +569,11 @@ from different places in the text for Small and Medium. Over a long run,
 helpers are sent effectively all of the text the model learns from, one piece
 at a time. The part kept back for the check loss is not sent.
 **Use text you are willing for the people in your group to read.**
+Text from **Use what I marked** is chosen text like any other: with
+**Train with my group** on, its pieces travel the same way. The
+`knowledge-set/` folder stays on this computer until you, or Sovra at your
+request, copy it to a computer pool; everyone with access to that pool can read
+it.
 
 - **The connection is encrypted, the receiver can read it.** Training traffic
   uses the group's authenticated, encrypted connection between two computers,
@@ -609,6 +670,7 @@ temporary file and a rename, so a crash leaves the previous file intact.
 | `models/<id>.json` | That model's name, origin, group, and which computers have received it |
 | `outlets.json` | Your bucket's address, region, bucket, folder and access key ID, the two switches, where each model was copied, and each model's privacy check. The secret key is not here: it is in the keychain. |
 | `owner.lock` | Stops a second Sovra window from using the same folder |
+| `knowledge-set/` | The marked text made ready for a computer pool, with its manifest and note. Replaced whole each time; see [Make it ready for a computer pool](#make-it-ready-for-a-computer-pool). |
 
 A run is saved when it is paused, stopped, finished and when Sovra closes, and
 every few seconds to a minute while it runs, depending on how long a save takes.
@@ -620,7 +682,8 @@ open, as a **Starter** run.
 
 Keep backups private: run files contain your text and are not encrypted by
 Sovra. Close Sovra before copying the folder. Sovra never deletes anything in
-it; remove files yourself, with Sovra closed, if you need the space.
+it except the previous `knowledge-set/` when it makes a new one; remove other
+files yourself, with Sovra closed, if you need the space.
 
 ## One executable, every operating system
 
@@ -776,6 +839,8 @@ an independent calculation from the model file (log-probabilities within
 | Part | Source |
 | --- | --- |
 | Plans, presets, settings and their ranges | [plan.rs](../crates/sovra-core/src/training/plan.rs) |
+| Marked knowledge: fair shares, repeats, order, the pool folder's parts and manifest | [knowledge.rs](../crates/sovra-core/src/training/knowledge.rs) |
+| Reading marked folders, saved work and About you; writing the pool folder | [runtime knowledge.rs](../crates/sovra-runtime/src/training/knowledge.rs) |
 | Starting points, model shape and the model file | [models.rs](../crates/sovra-core/src/training/models.rs) |
 | Chart history, loss wording and time left | [metrics.rs](../crates/sovra-core/src/training/metrics.rs) |
 | Hardware facts and recommendations | [core hardware.rs](../crates/sovra-core/src/training/hardware.rs), [engine probe](../crates/sovra-train/src/hardware.rs) |
