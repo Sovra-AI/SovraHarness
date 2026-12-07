@@ -15,6 +15,7 @@ use sovra_core::{
 use crate::private_storage::{read_private_bounded, write_private};
 
 mod knowledge;
+mod tune;
 
 const DEADLINE: Duration = Duration::from_secs(20);
 
@@ -235,6 +236,7 @@ fn client_with(root: &std::path::Path, engine: Engine) -> crate::Client {
                 engine: Arc::new(engine),
                 directory: root.into(),
                 outlets: None,
+                tuner: None,
             }),
             ..crate::RuntimeServices::default()
         },

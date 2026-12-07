@@ -12,6 +12,7 @@ mod live;
 mod outlets;
 mod parts;
 mod setup;
+mod tune;
 mod words;
 
 use std::path::PathBuf;
@@ -36,6 +37,7 @@ use sovra_core::{
     training::{
         HardwareInfo, LocalOptimizer, LrSchedule, ModelId, TrainingBase, TrainingCommand,
         TrainingEvent, TrainingPhase, TrainingPreset, TrainingSource, TrainingState,
+        tune::{ModelKey, TunedId},
     },
 };
 
@@ -63,8 +65,26 @@ pub(crate) struct TrainingView {
     /// The library model whose Try it panel is open.
     trying: Option<ModelId>,
     file_notice: Option<String>,
+    /// The message box for talking to a taught model.
+    talk_input: Entity<InputState>,
+    tune: TuneUi,
     picker: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// What the Teach a real AI model section remembers between frames.
+#[derive(Default)]
+struct TuneUi {
+    /// The taught model whose talk panel is open.
+    talking: Option<TunedId>,
+    /// Also ask the original AI model, to compare.
+    compare: bool,
+    /// The message was sent: empty the box on the next frame.
+    clear_talk: bool,
+    /// The model whose Remove download asks for a second press.
+    confirm_remove: Option<ModelKey>,
+    /// The last finished teaching run seen, so a new one opens its talk panel.
+    seen_result: Option<TunedId>,
 }
 
 /// Input controls whose text the form's choices have moved on from.
@@ -172,6 +192,17 @@ impl TrainingView {
                 }
             },
         ));
+        let talk_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Ask about what it learned"));
+        subscriptions.push(cx.subscribe_in(
+            &talk_input,
+            window,
+            |view, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    view.send_talk(cx);
+                }
+            },
+        ));
         let bucket_fields = outlets::BUCKET_FIELDS
             .iter()
             .map(|(id, _, hint)| {
@@ -204,6 +235,11 @@ impl TrainingView {
             bucket: outlets::BucketForm::new(bucket_fields),
             trying: None,
             file_notice: None,
+            talk_input,
+            tune: TuneUi {
+                compare: true,
+                ..TuneUi::default()
+            },
             picker: None,
             _subscriptions: subscriptions,
         }
@@ -227,6 +263,21 @@ impl TrainingView {
             .is_some_and(|model| self.state.model(model).is_none())
         {
             self.trying = None;
+        }
+        if self
+            .tune
+            .talking
+            .is_some_and(|model| self.state.tune.taught(model).is_none())
+        {
+            self.tune.talking = None;
+        }
+        // A run that just finished opens its talk panel.
+        let result = self.state.tune.run.as_ref().and_then(|run| run.result);
+        if result.is_some() && result != self.tune.seen_result {
+            if self.tune.seen_result.is_some() || self.tune.talking.is_none() {
+                self.tune.talking = result;
+            }
+            self.tune.seen_result = result;
         }
         cx.notify();
     }
@@ -447,6 +498,10 @@ impl TrainingView {
         {
             secret.update(cx, |input, cx| input.set_value("", window, cx));
         }
+        if std::mem::take(&mut self.tune.clear_talk) {
+            self.talk_input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
         if self.stale.knobs {
             self.stale.knobs = false;
             for knob in Knob::ALL {
@@ -490,11 +545,11 @@ impl Render for TrainingView {
             }))
             .child(design::page_header(
                 "Training",
-                "Teach your own small AI model from text you choose, on your own computers.",
+                "Teach an AI model from text you choose, on your own computers.",
                 cx,
             ))
             .child(parts::body(
-                "A model learns the style of the text you give it and then writes more in that style. These are small models you teach yourself. They do not replace your chat AI, and large ready-made models cannot be brought in yet. Nothing is downloaded, and a finished model leaves your computers only if you send it to your own bucket.",
+                "Teach a small model of your own from scratch, or teach a real AI model from a short list of open ones. Either way it learns from text you choose, on your own computers. A real AI model is downloaded only when you press its button, and a finished model leaves your computers only if you send it to your own bucket.",
                 cx,
             ));
         if let Some(notice) = &self.state.notice {
@@ -515,6 +570,16 @@ impl Render for TrainingView {
         if has_run && running {
             column = column.child(self.live_card(cx));
         }
+        // Teaching a real model in progress also comes first.
+        let teaching = self
+            .state
+            .tune
+            .run
+            .as_ref()
+            .is_some_and(|run| run.phase != sovra_core::training::tune::TunePhase::Complete);
+        if teaching {
+            column = column.children(self.tune_run_card(cx));
+        }
         column = column
             .child(self.hardware_card(cx))
             .child(self.source_card(cx))
@@ -522,6 +587,13 @@ impl Render for TrainingView {
             .child(self.preset_card(cx))
             .child(self.start_card(cx))
             .child(self.advanced_card(cx));
+        if self.state.tune.available {
+            column = column.child(self.tune_card(cx));
+            if !teaching {
+                column = column.children(self.tune_run_card(cx));
+            }
+            column = column.child(self.taught_card(cx));
+        }
         if has_run && !running {
             column = column.child(self.live_card(cx));
         }

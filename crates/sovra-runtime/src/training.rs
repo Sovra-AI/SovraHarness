@@ -13,6 +13,7 @@
 //! - `outlets`: copies of finished models in a storage bucket and in Ollama.
 //! - `storage`: file names and bounded readers.
 //! - `knowledge`: reading what is marked OK to train on, and the pool folder.
+//! - `tune`: downloading real AI models, teaching them, and talking to them.
 use std::{
     collections::{BTreeMap, VecDeque},
     path::PathBuf,
@@ -26,7 +27,7 @@ use sovra_core::{
     group::DeviceId,
     training::{
         HardwareInfo, ModelId, ModelOutlets, TrainingCommand, TrainingEngine, TrainingEvent,
-        TrainingPhase, TrainingSession, TrainingState,
+        TrainingPhase, TrainingSession, TrainingState, tune::TuneEngine,
     },
 };
 use tokio::task::{JoinError, JoinHandle, JoinSet};
@@ -39,6 +40,7 @@ mod library;
 mod outlets;
 mod run;
 mod storage;
+mod tune;
 pub(crate) use grid::PeerInbox;
 pub(crate) use knowledge::MarkedKnowledge;
 
@@ -54,6 +56,9 @@ pub struct TrainingConfig {
     /// Sends finished models to a storage bucket and to Ollama when the person
     /// asks. `None` leaves both switched off and unavailable.
     pub outlets: Option<Arc<dyn ModelOutlets>>,
+    /// Teaches real AI models downloaded from the curated list. `None` hides
+    /// that part of the page.
+    pub tuner: Option<Arc<dyn TuneEngine>>,
 }
 
 impl std::fmt::Debug for TrainingConfig {
@@ -207,6 +212,8 @@ struct Actor {
     knowledge: Arc<std::sync::OnceLock<MarkedKnowledge>>,
     /// Reading the marked knowledge, or writing it out for a pool.
     knowledge_task: Option<JoinHandle<Result<knowledge::Done, String>>>,
+    /// Teaching real AI models.
+    tune: tune::Tuner,
 }
 
 /// Waits for an owned task if there is one, and forgets it once it is done.
@@ -228,6 +235,7 @@ impl Actor {
         events: Sender<Event>,
         groups: crate::groups::GroupTraining,
     ) -> Self {
+        let tuner = config.as_ref().and_then(|config| config.tuner.clone());
         Self {
             config,
             events,
@@ -274,6 +282,7 @@ impl Actor {
             outlet_tasks: JoinSet::new(),
             knowledge: Arc::new(std::sync::OnceLock::new()),
             knowledge_task: None,
+            tune: tune::Tuner::new(tuner),
         }
     }
 
@@ -366,6 +375,7 @@ impl Actor {
                         self.publish().await;
                     }
                 }
+                event = self.tune.next_event() => self.tune_event(event).await,
                 _ = tick.tick() => self.tick().await,
             }
         }
@@ -403,11 +413,13 @@ impl Actor {
         // where it was sent, and a run that finishes before the page is
         // opened follows the saved switches.
         self.load_outlets().await;
+        self.load_tune().await;
     }
 
     /// Hands every owned task back and saves the run before the app goes away.
     /// No new round is started.
     async fn close(&mut self) {
+        self.close_tune().await;
         self.halt.store(true, std::sync::atomic::Ordering::SeqCst);
         if let Some(slice) = self.slice.take()
             && let Ok(slice) = slice.await
@@ -500,6 +512,7 @@ impl Actor {
         if self.tick_delivery().await {
             changed = true;
         }
+        self.tick_tune();
         if changed {
             self.publish().await;
         }
@@ -542,6 +555,17 @@ impl Actor {
     }
 
     async fn handle(&mut self, command: TrainingCommand) -> Result<(), String> {
+        if let TrainingCommand::Tune(command) = command {
+            // Teaching real models shows its own messages in its own section.
+            let result = match command.validate() {
+                Ok(()) => self.tune_command(command).await,
+                Err(error) => Err(error.to_string()),
+            };
+            if let Err(error) = result {
+                self.state.tune.error = Some(error);
+            }
+            return Ok(());
+        }
         command.validate().map_err(|error| error.to_string())?;
         match command {
             TrainingCommand::Load => self.reload().await,
@@ -570,6 +594,7 @@ impl Actor {
             TrainingCommand::AddToOllama(model) => self.add_to_ollama(model),
             TrainingCommand::CheckKnowledge => self.read_knowledge(knowledge::Job::Check),
             TrainingCommand::PrepareForPool => self.read_knowledge(knowledge::Job::Prepare),
+            TrainingCommand::Tune(_) => Ok(()),
         }
     }
 
@@ -587,6 +612,7 @@ impl Actor {
         }
         self.load_library().await?;
         self.load_outlets().await;
+        self.load_tune().await;
         self.export_if_owed().await;
         // Marks may have changed in Knowledge since the page last looked.
         // Before knowledge is attached there is nothing to read yet.

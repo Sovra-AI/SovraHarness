@@ -14,6 +14,27 @@ package version.
 
 ## [Unreleased]
 
+- **Training: teach a real AI model.** A new **Teach a real AI model** section
+  on Training lists three open chat models (SmolLM2 135M Instruct, SmolLM2
+  360M Instruct and Qwen2.5 0.5B Instruct, all Apache 2.0), each with its
+  download size, a time estimate for this computer, its licence in plain words
+  and whether it fits this computer's memory. Nothing is preselected. One
+  button downloads the model, checks every file against a pinned revision,
+  size and SHA-256, and teaches a small helper on top of it from the text
+  chosen above (the sample, pasted text, a file or what you marked OK to train
+  on), on this computer's processor with the model itself left unchanged. The
+  download shows progress and speed, can be paused, cancelled and continued
+  after an interruption (only the rest of a file is fetched), and checks free
+  disk space first. Teaching shows a chart and how surprised the model is by
+  text it never learned from, before and now; it gives way to chat, saves every
+  minute, and Pause, a crash or quitting keep everything up to the last save.
+  **Finish now** keeps what it learned. Finished models appear under **Your
+  taught AI models** with **Talk to it**, which streams replies and can show
+  the original model's answer to the same message beside it. **Remove
+  download** frees the disk space and keeps taught models. The engine is the new
+  `sovra-tune` crate on candle, which Laya already compiles in, so the
+  executable grows by only the new code; model weights are never in it.
+  Registered on the Skills page as **Teach a real AI model your own words**.
 - **Groups: choose what each person can do.** Under each person on **People**,
   an admin picks **Member**, **Viewer** (can read, can't add, agree or correct),
   **Contributor** (can add, can't read the group's notes) or **Admin**, with one
@@ -811,6 +832,8 @@ package version.
   describe a table row instead; the same model then answered plainly.
 
 - **Safer spreadsheet reading.** A damaged or deliberately crafted .xls, .xlsb or .ods attachment can no longer crash Sovra or use up its memory (spreadsheet reader updated for RUSTSEC-2026-0628).
+
+- **Safer JSON reading.** `serde_json` 1.0.154 → 1.0.157 for RUSTSEC-2026-0649 (a raw JSON value read from a map could hold more than one value) and RUSTSEC-2026-0650 (crafted input could overflow the stack past the nesting limit).
 
 - **Work log clock.** A second report of a step that is already on the log leaves the clock where it was.
 
