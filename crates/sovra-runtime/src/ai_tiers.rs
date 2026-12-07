@@ -197,9 +197,13 @@ pub(crate) async fn install(
             .map_err(|_| "Could not save Laya's files. Check free disk space.".to_owned())?;
         let mut hasher = Sha256::new();
         let mut written: u64 = 0;
-        while let Some(chunk) = response
-            .chunk()
+        // A connection that goes quiet must not leave the download waiting forever.
+        while let Some(chunk) = tokio::time::timeout(STALL_LIMIT, response.chunk())
             .await
+            .map_err(|_| {
+                "The Laya download stopped arriving. Check your internet connection and try again."
+                    .to_owned()
+            })?
             .map_err(|_| "The Laya download was interrupted. Try again.".to_owned())?
         {
             written += chunk.len() as u64;
@@ -220,6 +224,11 @@ pub(crate) async fn install(
         out.flush()
             .await
             .map_err(|_| "Could not save Laya's files. Check free disk space.".to_owned())?;
+        // On disk before the marker says "installed": a power cut must not
+        // leave right-sized but empty files behind a valid marker.
+        out.sync_all()
+            .await
+            .map_err(|_| "Could not save Laya's files. Check free disk space.".to_owned())?;
         if written != file.bytes || hex(&hasher.finalize()) != file.sha256 {
             let _ = tokio::fs::remove_dir_all(&staging).await;
             return Err(
@@ -227,19 +236,65 @@ pub(crate) async fn install(
             );
         }
     }
-    tokio::fs::write(staging.join(MARKER), LAYA_REVISION)
-        .await
-        .map_err(|_| "Could not save Laya's files. Check free disk space.".to_owned())?;
-    let _ = tokio::fs::remove_dir_all(&dir).await;
-    tokio::fs::rename(&staging, &dir)
-        .await
-        .map_err(|_| "Could not finish installing Laya.".to_owned())?;
+    tokio::task::spawn_blocking(move || {
+        write_marker(&staging)
+            .map_err(|_| "Could not save Laya's files. Check free disk space.".to_owned())?;
+        swap_into_place(&staging, &dir).map_err(|_| "Could not finish installing Laya.".to_owned())
+    })
+    .await
+    .map_err(|_| "Could not finish installing Laya.".to_owned())?
+}
+
+/// How long the download may deliver nothing before it is given up.
+const STALL_LIMIT: Duration = Duration::from_mins(1);
+
+fn write_marker(staging: &Path) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut marker = std::fs::File::create(staging.join(MARKER))?;
+    marker.write_all(LAYA_REVISION.as_bytes())?;
+    marker.sync_all()?;
+    sync_folder(staging);
+    Ok(())
+}
+
+/// Best effort: makes a rename inside `folder` survive a power cut. Folders
+/// cannot be opened this way on Windows, which records renames itself.
+fn sync_folder(folder: &Path) {
+    if let Ok(handle) = std::fs::File::open(folder) {
+        let _ = handle.sync_all();
+    }
+}
+
+/// Puts the finished download where Laya is loaded from. An earlier install
+/// is moved aside first and put back if the new one cannot take its place, so
+/// a failure never leaves a half-deleted Laya. Blocking.
+fn swap_into_place(staging: &Path, dir: &Path) -> std::io::Result<()> {
+    let aside = dir.with_extension("old");
+    let _ = std::fs::remove_dir_all(&aside);
+    let had_old = match std::fs::rename(dir, &aside) {
+        Ok(()) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error),
+    };
+    if let Err(error) = std::fs::rename(staging, dir) {
+        if had_old {
+            let _ = std::fs::rename(&aside, dir);
+        }
+        return Err(error);
+    }
+    if let Some(parent) = dir.parent() {
+        sync_folder(parent);
+    }
+    if had_old {
+        let _ = std::fs::remove_dir_all(&aside);
+    }
     Ok(())
 }
 
 /// Deletes Laya's files and any partial download.
 pub(crate) async fn uninstall(dir: &Path) -> Result<(), String> {
     let _ = tokio::fs::remove_dir_all(staging(dir)).await;
+    let _ = tokio::fs::remove_dir_all(dir.with_extension("old")).await;
     match tokio::fs::remove_dir_all(dir).await {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -428,6 +483,45 @@ mod tests {
         fake_install(temp.path());
         std::fs::write(temp.path().join(LAYA_FILES[0].local), "x").expect("truncate");
         assert!(!installed_at(temp.path()));
+    }
+
+    #[test]
+    fn a_new_download_replaces_the_old_one_or_leaves_it_whole() {
+        let temp = tempfile::tempdir().expect("temp");
+        let dir = temp.path().join("laya");
+        let staging = staging(&dir);
+
+        // First install: nothing there yet.
+        std::fs::create_dir_all(&staging).expect("staging");
+        std::fs::write(staging.join("model"), "one").expect("file");
+        write_marker(&staging).expect("marker");
+        swap_into_place(&staging, &dir).expect("installed");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("model")).expect("model"),
+            "one"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join(MARKER)).expect("marker"),
+            LAYA_REVISION
+        );
+
+        // A later download takes its place and leaves nothing behind.
+        std::fs::create_dir_all(&staging).expect("staging");
+        std::fs::write(staging.join("model"), "two").expect("file");
+        swap_into_place(&staging, &dir).expect("replaced");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("model")).expect("model"),
+            "two"
+        );
+        assert!(!staging.exists());
+        assert!(!dir.with_extension("old").exists());
+
+        // A download that cannot be moved in leaves the working install alone.
+        swap_into_place(&staging, &dir).expect_err("nothing to move in");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("model")).expect("model"),
+            "two"
+        );
     }
 
     #[test]

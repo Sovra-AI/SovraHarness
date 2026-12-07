@@ -63,6 +63,9 @@ struct Network {
     /// While set, pushes of shared items wait here, like a large document
     /// crawling through a relay.
     slow_pushes: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
+    /// While set, the next "you are in" answer to a join is lost on the way:
+    /// the inviting computer has let the joiner in, and the joiner never hears.
+    lose_next_joined: std::sync::atomic::AtomicBool,
 }
 
 /// Recipient, topic and content hash, matching content-based gossip suppression.
@@ -287,6 +290,14 @@ impl GroupTransport for LoopTransport {
         );
         let request: PeerRequest = serde_json::from_slice(&encoded).expect("decodes");
         let mut response = handler.handle(self.me, request).await;
+        if matches!(response, PeerResponse::Joined { .. })
+            && self
+                .net
+                .lose_next_joined
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(TransportError::Unreachable("the answer was lost".into()));
+        }
         if let PeerResponse::AuditEntries { entries } = &mut response
             && let Some(prefix) = *self.net.audit_visible_prefix.lock().expect("not poisoned")
         {
@@ -306,11 +317,26 @@ impl GroupTransport for LoopTransport {
 }
 
 #[derive(Default)]
-struct MemoryStore(Mutex<GroupRecord>, std::sync::atomic::AtomicBool);
+struct MemoryStore(
+    Mutex<GroupRecord>,
+    std::sync::atomic::AtomicBool,
+    StoreFaults,
+);
+
+/// Makes a test store's record unreadable, and counts what was done to it.
+#[derive(Default)]
+struct StoreFaults {
+    unreadable: std::sync::atomic::AtomicBool,
+    saves: std::sync::atomic::AtomicUsize,
+    removes: std::sync::atomic::AtomicUsize,
+}
 
 #[async_trait::async_trait]
 impl GroupStore for MemoryStore {
     async fn load(&self) -> Result<GroupRecord, GroupStoreError> {
+        if self.2.unreadable.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(GroupStoreError::Read("test file is damaged".into()));
+        }
         Ok(self.0.lock().expect("not poisoned").clone())
     }
 
@@ -318,7 +344,18 @@ impl GroupStore for MemoryStore {
         if self.1.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(GroupStoreError::Write("test disk is full".into()));
         }
+        self.2
+            .saves
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         record.clone_into(&mut self.0.lock().expect("not poisoned"));
+        Ok(())
+    }
+
+    async fn remove(&self) -> Result<(), GroupStoreError> {
+        self.2
+            .removes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        *self.0.lock().expect("not poisoned") = GroupRecord::default();
         Ok(())
     }
 }
@@ -456,6 +493,12 @@ impl Computer {
         self.client
             .send(Command::Group(command))
             .expect("runtime accepts commands");
+    }
+
+    /// Forgets every event already waiting, so the next wait only sees what
+    /// happens from now on.
+    fn forget_events_so_far(&self) {
+        while self.events.try_recv().is_ok() {}
     }
 
     /// Waits for a group event matching `pred` and returns what it extracted.
@@ -3451,6 +3494,11 @@ async fn another_admin_lets_someone_in_while_the_inviting_computer_is_off() {
 
     // Mum's computer is switched off; Dad's notices on its next catch-up.
     net.off.lock().expect("not poisoned").insert(mum.device);
+    // Dad's screen still has events queued from joining and from the catch-up
+    // that followed it, which ran while Mum was on. Only a catch-up that starts
+    // from here on can have missed her; one is never run beside another, so
+    // the next "checking" is one that began after she was switched off.
+    dad.forget_events_so_far();
     dad.send(GroupCommand::CheckNow);
     // This catch-up starting, then ending: only then has Mum missed it.
     dad.wait(|event| match event {
@@ -3693,4 +3741,121 @@ async fn your_own_relay_is_checked_kept_and_used_from_the_next_start() {
         .expect("accepted");
     assert_eq!(next_group(&events, relay_of).await, GroupEvent::Relay(None));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_saved_group_that_cannot_be_read_is_kept_and_said_and_read_again_later() {
+    let net = Arc::new(Network::default());
+    let store = {
+        let mum = founded(&net, 71).await;
+        mum.store.clone()
+    };
+    let saved = store.0.lock().expect("not poisoned").clone();
+    assert!(saved.group.is_some());
+    let saves = store.2.saves.load(std::sync::atomic::Ordering::SeqCst);
+
+    // The file is there but cannot be read on this start.
+    store
+        .2
+        .unreadable
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let mum = Computer::restart(&net, 71, store.clone());
+    let unreadable = |problem: &sovra_core::group::GroupProblem| matches!(problem, sovra_core::group::GroupProblem::Other(text) if text.contains("couldn't be read"));
+    assert!(unreadable(&mum.problem().await), "the person is told");
+    // Nothing may be built on top of it either.
+    mum.send(GroupCommand::InviteComputer);
+    assert!(unreadable(&mum.problem().await));
+    mum.send(GroupCommand::SetFederated(
+        sovra_core::group::FederatedSettings::default(),
+    ));
+    assert!(unreadable(&mum.problem().await));
+    assert_eq!(
+        *store.0.lock().expect("not poisoned"),
+        saved,
+        "what was saved is untouched"
+    );
+    assert_eq!(
+        store.2.saves.load(std::sync::atomic::Ordering::SeqCst),
+        saves,
+        "nothing was written over it"
+    );
+    assert_eq!(store.2.removes.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    // The disk answers again: opening Groups reads the group back.
+    store
+        .2
+        .unreadable
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    mum.send(GroupCommand::Load);
+    mum.roster(|state| state.name == "Family").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_unreadable_group_among_several_is_never_tidied_away() {
+    let net = Arc::new(Network::default());
+    let (store, more) = {
+        let dad = founded(&net, 72).await;
+        dad.send(GroupCommand::StartAnother);
+        dad.send(GroupCommand::Create {
+            name: "Work".into(),
+            your_name: "David".into(),
+            computer_name: "Office PC".into(),
+        });
+        dad.groups(|groups| groups.len() == 2).await;
+        (dad.store.clone(), dad.more.clone())
+    };
+    let work = more.0.lock().expect("not poisoned")[0].clone();
+    let saved = work.0.lock().expect("not poisoned").clone();
+    assert!(saved.group.is_some());
+    work.2
+        .unreadable
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+
+    let dad = Computer::restart_all(&net, 72, store, more);
+    // The readable group is shown; the other is not listed, and not given up.
+    assert_eq!(
+        names(&dad.groups(|groups| !groups.is_empty()).await),
+        [("Family", true)]
+    );
+    dad.send(GroupCommand::CheckNow);
+    dad.wait(|event| match event {
+        GroupEvent::Network(network) if network.checked_at.is_some() => Some(()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(work.2.removes.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(*work.0.lock().expect("not poisoned"), saved);
+
+    // Once it can be read again, opening Groups brings it back.
+    work.2
+        .unreadable
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    dad.send(GroupCommand::Load);
+    dad.groups(|groups| groups.len() == 2).await;
+    assert_eq!(work.2.removes.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_join_whose_answer_was_lost_still_gets_in_on_the_next_try() {
+    let net = Arc::new(Network::default());
+    let mum = founded(&net, 73).await;
+    mum.send(invite_as("Grandad", Role::Viewer));
+    let link = mum.link().await;
+    net.lose_next_joined
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    // Mum's computer lets Grandad in, but its answer never reaches him. His
+    // computer asks again with the same link and is told the same thing,
+    // instead of "that invite was already used" for ever.
+    let grandad = joined(&net, 74, link, 2).await;
+    let roster = mum.roster(|state| state.people.len() == 2).await;
+    assert_eq!(roster.role_of(&grandad.device), Some(Role::Viewer));
+    assert_eq!(
+        roster
+            .people
+            .values()
+            .map(|member| member.devices.len())
+            .sum::<usize>(),
+        2,
+        "one Grandad, not two"
+    );
 }

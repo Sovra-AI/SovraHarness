@@ -519,3 +519,103 @@ async fn only_the_chat_with_an_open_card_counts_as_waiting_on_the_person() {
     );
     assert!(!ApprovalWatch::default().waiting_on_person("chat-1"));
 }
+
+/// A command that was allowed must end as "not run" or "stopped at once", and its
+/// side effect must never appear.
+#[cfg(unix)]
+async fn assert_never_ran(
+    fixture: &Fixture,
+    task: tokio::task::JoinHandle<TerminalOutcome>,
+    marker: &str,
+) {
+    match outcome(task).await {
+        TerminalOutcome::NotRun(CallStatus::Disabled | CallStatus::Stopped { .. })
+        | TerminalOutcome::Ran {
+            status: CallStatus::Stopped { .. },
+            ..
+        } => {}
+        other => panic!("the command was not held back: {other:?}"),
+    }
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(!fixture.dir.join(marker).exists(), "{marker} was made");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn switching_off_right_after_always_allow_still_wins() {
+    let fixture = fixture("allow-then-off").await;
+    let task = fixture.spawn("sleep 1 && touch raced.txt", 10);
+    let card = fixture.awaiting().await;
+    // Both arrive before the waiting call has done anything with the answer
+    // (it still has the new rule to save).
+    fixture.decide(&card, TerminalDecision::AlwaysAllow);
+    fixture.runtime.handle(TerminalCommand::SetEnabled(false));
+    assert_never_ran(&fixture, task, "raced.txt").await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_pressed_right_after_allowing_is_not_lost() {
+    let fixture = fixture("allow-then-stop").await;
+    let task = fixture.spawn("sleep 1 && touch stopped.txt", 10);
+    let card = fixture.awaiting().await;
+    fixture.decide(&card, TerminalDecision::AlwaysAllow);
+    fixture.runtime.handle(TerminalCommand::Stop {
+        call_id: card.call_id.clone(),
+    });
+    assert_never_ran(&fixture, task, "stopped.txt").await;
+    let shared = fixture.runtime.shared.clone().expect("shared");
+    assert!(lock(&shared.running).is_empty(), "nothing is left listed");
+    assert!(lock(&shared.waiting).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_that_cannot_be_read_are_kept_aside_not_overwritten() {
+    for (name, contents) in [
+        ("damaged", "{ damaged".to_owned()),
+        (
+            "newer",
+            format!(
+                r#"{{"version":{},"policy":{{"enabled":true,"rules":[]}}}}"#,
+                SETTINGS_VERSION + 1
+            ),
+        ),
+    ] {
+        let dir = std::env::temp_dir().join(format!(
+            "sovra-terminal-unreadable-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("settings")).expect("temp dir");
+        std::fs::write(dir.join("settings/terminal.json"), &contents).expect("settings");
+        let fixture = fixture_in(dir).await;
+        // The next save writes a fresh file; the old one is still there beside it.
+        let enabled = lock(&fixture.runtime.shared.as_ref().expect("shared").policy).enabled;
+        fixture
+            .runtime
+            .handle(TerminalCommand::SetEnabled(!enabled));
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !fixture.dir.join("settings/terminal.json").exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("saved again");
+        let kept: Vec<_> = std::fs::read_dir(fixture.dir.join("settings"))
+            .expect("folder")
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("terminal.json.unreadable-")
+            })
+            .collect();
+        assert_eq!(kept.len(), 1, "{name}");
+        assert_eq!(
+            std::fs::read_to_string(kept[0].path()).expect("kept"),
+            contents,
+            "{name}"
+        );
+    }
+}

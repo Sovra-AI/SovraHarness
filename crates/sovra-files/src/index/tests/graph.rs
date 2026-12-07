@@ -713,3 +713,93 @@ fn domain_relationships_reopen_with_their_types_direction_hierarchy_and_evidence
     store.remove(&root.id).unwrap();
     assert!(store.query(&parents).is_err());
 }
+
+#[test]
+fn knowledge_search_ignores_letter_case_in_every_alphabet() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "authors.txt",
+        "Émile Zola wrote about Österreich and about Ελλάδα.",
+    );
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    let mut draft = draft(search(&store, "Zola")[0].reference.clone());
+    draft.entities[0].label = "Émile Zola".into();
+    draft.relations[0].statement = "This source is about Österreich and Ελλάδα.".into();
+    let proposal = store.propose(&draft, &origin()).unwrap();
+    store.decide(proposal.id, true).unwrap();
+    for text in [
+        "émile",
+        "ÉMILE",
+        "ZOLA",
+        "österreich",
+        "ÖSTERREICH",
+        "ελλάδα",
+    ] {
+        let page = store
+            .query(&GraphQuery {
+                text: Some(text.into()),
+                ..GraphQuery::default()
+            })
+            .unwrap();
+        assert_eq!(page.relations.len(), 1, "{text}");
+    }
+    let none = store
+        .query(&GraphQuery {
+            text: Some("balzac".into()),
+            ..GraphQuery::default()
+        })
+        .unwrap();
+    assert_eq!(none.relations, Vec::<GraphRelation>::new());
+}
+
+#[test]
+fn current_relationships_are_found_behind_ones_left_by_an_earlier_version() {
+    let (fixture, store, root, draft) = setup();
+    let old = store.propose(&draft, &origin()).unwrap();
+    store.decide(old.id, true).unwrap();
+    let entity = store.query(&GraphQuery::default()).unwrap().entities[0]
+        .id
+        .clone();
+    fixture.write(
+        "brief.txt",
+        "Orchid project brief, second edition: the garden is approved.",
+    );
+    store.scan(&root.id, &Observer::default()).unwrap();
+    let mut current = self::draft(search(&store, "Orchid")[0].reference.clone());
+    current.title = "Map the second edition".into();
+    current.entities[0].local_id = "second".into();
+    current.entities[0].label = "Orchid second edition".into();
+    current.relations[0].subject = DraftEndpoint::New("second".into());
+    current.relations[0].statement = "This source represents the second edition.".into();
+    let proposal = store.propose(&current, &origin()).unwrap();
+    store.decide(proposal.id, true).unwrap();
+
+    let shown = store.query(&GraphQuery::default()).unwrap();
+    assert_eq!(shown.relations.len(), 1, "{shown:?}");
+    assert!(shown.relations[0].sources_current);
+    assert!(shown.relations[0].statement.contains("second edition"));
+    assert_eq!(shown.entities.len(), 1);
+    assert!(shown.sources.iter().all(|source| source.current));
+    assert!(!shown.truncated);
+
+    let everything = store
+        .query(&GraphQuery {
+            include_stale: true,
+            ..GraphQuery::default()
+        })
+        .unwrap();
+    assert_eq!(everything.relations.len(), 2);
+    assert_eq!(everything.entities.len(), 2);
+    // Walking out from an entity never returns a relationship twice.
+    let walked = store
+        .query(&GraphQuery {
+            entity_id: Some(entity),
+            include_stale: true,
+            hops: 3,
+            ..GraphQuery::default()
+        })
+        .unwrap();
+    assert_eq!(walked.relations.len(), 1);
+}

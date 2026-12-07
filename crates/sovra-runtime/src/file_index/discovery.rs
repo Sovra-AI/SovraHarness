@@ -6,10 +6,36 @@ use std::{
 };
 use tokio::task::JoinHandle;
 
+/// How the worker learns there may be something new to analyse.
+pub(super) struct Wake {
+    /// Notified by the scan actor when a folder's saved content may have changed.
+    pub(super) content: Arc<tokio::sync::Notify>,
+    pub(super) controls: super::SharedControls,
+}
+
+impl Wake {
+    /// A scan is queued or running, so new content keeps arriving.
+    fn scanning(&self) -> bool {
+        !self
+            .controls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .cancellations
+            .is_empty()
+    }
+}
+
+/// While a scan runs, how often to pick up what it has saved so far.
+const WHILE_SCANNING: Duration = Duration::from_secs(2);
+/// With nothing announced, a slow look for work that depends only on the
+/// date, such as a reading that has moved into a new day.
+const RESTING: Duration = Duration::from_mins(1);
+
 pub(super) fn start(
     store: Arc<dyn FileIndex>,
     events: Sender<Event>,
     handle: &tokio::runtime::Handle,
+    wake: Wake,
 ) -> JoinHandle<()> {
     handle.spawn(async move {
         let mut revision = None;
@@ -66,12 +92,21 @@ pub(super) fn start(
                     false
                 }
             };
-            tokio::time::sleep(if more {
-                Duration::from_millis(15)
+            if more {
+                tokio::time::sleep(Duration::from_millis(15)).await;
+                continue;
+            }
+            // Nothing left to do: rest until the scan actor says content
+            // changed, rather than asking the index every two seconds.
+            let pause = if wake.scanning() {
+                WHILE_SCANNING
             } else {
-                Duration::from_secs(2)
-            })
-            .await;
+                RESTING
+            };
+            tokio::select! {
+                () = wake.content.notified() => {}
+                () = tokio::time::sleep(pause) => {}
+            }
         }
     })
 }

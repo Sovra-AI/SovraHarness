@@ -33,6 +33,9 @@ pub struct TeamTurn {
     pub room: TeamRoom,
 }
 
+/// What the board says when every helper passed: a valid outcome, with a working AI.
+const NOBODY_SPOKE: &str = "Nobody on your team had something to add";
+
 fn signatures_of(replies: &[Reply]) -> Vec<BTreeSet<String>> {
     replies
         .iter()
@@ -133,6 +136,7 @@ impl AdkHarness {
         let moderated = conductor.is_some();
         let mut speakers = speakers;
         let mut spoke_any = false;
+        let mut failed_any = false;
         let mut closing = "Your team is done";
         let mut previous_round: Vec<BTreeSet<String>> = Vec::new();
         for round in 1..=MAX_ROUNDS {
@@ -150,6 +154,7 @@ impl AdkHarness {
                 return;
             };
             spoke_any |= replies.iter().any(|reply| matches!(reply, Reply::Spoke(_)));
+            failed_any |= replies.iter().any(|reply| matches!(reply, Reply::Failed));
             let Some(lead) = &conductor else {
                 break;
             };
@@ -169,7 +174,11 @@ impl AdkHarness {
                     let parsed = teams::parse_conductor_reply(&text);
                     (Some(text), parsed.1)
                 }
-                Reply::Passed | Reply::Failed => break,
+                Reply::Passed => break,
+                Reply::Failed => {
+                    failed_any = true;
+                    break;
+                }
             };
             let mut current_round = signatures_of(&replies);
             if let Some(text) = lead_text.as_deref() {
@@ -202,7 +211,10 @@ impl AdkHarness {
                 Verdict::Continue | Verdict::YieldToUser => break,
             }
         }
-        if !spoke_any {
+        // Everyone passing is a valid outcome, not a broken connection.
+        if !spoke_any && !failed_any {
+            closing = NOBODY_SPOKE;
+        } else if !spoke_any {
             state
                 .send(AgUiEvent::RunError {
                     message: "Your team couldn't answer. Check your AI connection in Models and try again.".into(),
@@ -642,6 +654,71 @@ mod tests {
             }
             events
         })
+    }
+
+    /// Every helper passes; `fail` makes every request an error instead.
+    struct QuietLlm {
+        fail: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl Llm for QuietLlm {
+        fn name(&self) -> &'static str {
+            "quiet-team"
+        }
+
+        async fn generate_content(
+            &self,
+            _request: LlmRequest,
+            _stream: bool,
+        ) -> adk_core::Result<LlmResponseStream> {
+            if self.fail {
+                return Err(adk_core::AdkError::model("key rejected"));
+            }
+            Ok(Box::pin(futures::stream::iter(vec![Ok(LlmResponse {
+                content: Some(Content::new("model").with_text("<pass/>")),
+                partial: true,
+                ..LlmResponse::default()
+            })])))
+        }
+    }
+
+    /// Regression: a team where everyone passed was told to check the AI connection.
+    #[test]
+    fn a_team_where_everyone_passes_finishes_without_blaming_the_connection() {
+        let events = run_with(
+            "@jamie anything to add?",
+            default_team(),
+            TeamRoom::all_helpers(),
+            Arc::new(QuietLlm { fail: false }),
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, AgUiEvent::RunError { .. })),
+            "{events:?}"
+        );
+        assert!(matches!(events.last(), Some(AgUiEvent::RunFinished { .. })));
+        let said_so = events.iter().any(|event| {
+            matches!(event, AgUiEvent::ActivitySnapshot {
+                activity: sovra_core::LiveActivity::Team(card), ..
+            } if card.finished && card.status == super::NOBODY_SPOKE)
+        });
+        assert!(said_so, "{events:?}");
+
+        let failed = run_with(
+            "@jamie anything to add?",
+            default_team(),
+            TeamRoom::all_helpers(),
+            Arc::new(QuietLlm { fail: true }),
+        );
+        assert!(
+            failed
+                .iter()
+                .any(|event| matches!(event, AgUiEvent::RunError { message }
+                if message.contains("Check your AI connection"))),
+            "{failed:?}"
+        );
     }
 
     fn text_of(events: &[AgUiEvent], message: &str) -> String {

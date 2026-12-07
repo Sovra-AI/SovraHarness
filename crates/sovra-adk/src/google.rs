@@ -195,7 +195,7 @@ impl Kind {
         let optional = |key: &str| Some(text(key)).filter(|v| !v.is_empty());
         let required = |key: &str| optional(key).ok_or_else(|| format!("`{key}` is required."));
         let limit = result_limit(args.get("limit").and_then(Value::as_u64));
-        Ok(match self {
+        let request = match self {
             Self::SearchMail => GoogleRequest::SearchMail {
                 query: required("query")?,
                 limit,
@@ -208,9 +208,13 @@ impl Kind {
                     Some(Value::Array(items)) => items
                         .iter()
                         .filter_map(Value::as_str)
-                        .map(str::to_owned)
+                        .map(|address| address.trim().to_owned())
+                        .filter(|address| !address.is_empty())
                         .collect(),
-                    Some(Value::String(one)) => vec![one.clone()],
+                    Some(Value::String(one)) => Some(one.trim().to_owned())
+                        .filter(|address| !address.is_empty())
+                        .into_iter()
+                        .collect(),
                     _ => Vec::new(),
                 },
                 subject: text("subject"),
@@ -247,7 +251,87 @@ impl Kind {
                 notes: optional("notes"),
                 due: optional("due"),
             },
-        })
+        };
+        check_sizes(&request)?;
+        Ok(request)
+    }
+}
+
+/// Longest subject, title or place, in bytes.
+const MAX_LINE_BYTES: usize = 512;
+/// Longest email body, in bytes.
+const MAX_BODY_BYTES: usize = 20_000;
+/// Longest event description or to-do note, in bytes.
+const MAX_NOTES_BYTES: usize = 8_000;
+/// Most people one draft may be addressed to.
+const MAX_RECIPIENTS: usize = 20;
+
+/// Bounds what the model may write into the person's Google account, so a
+/// looping or misled model cannot create huge drafts, events and to-dos or
+/// address a draft to hundreds of people. Mirrors the Microsoft limits.
+fn check_sizes(request: &GoogleRequest) -> Result<(), String> {
+    let line = |name: &str, value: &str| {
+        if value.len() > MAX_LINE_BYTES {
+            Err(format!(
+                "Keep the {name} to {MAX_LINE_BYTES} characters or fewer."
+            ))
+        } else if value.chars().any(char::is_control) {
+            Err(format!("The {name} must be a single line."))
+        } else {
+            Ok(())
+        }
+    };
+    let block = |name: &str, value: &str, most: usize| {
+        if value.len() > most {
+            Err(format!("Keep the {name} to {most} characters or fewer."))
+        } else {
+            Ok(())
+        }
+    };
+    match request {
+        GoogleRequest::DraftMail {
+            to, subject, body, ..
+        } => {
+            if to.len() > MAX_RECIPIENTS {
+                return Err(format!(
+                    "A draft can go to at most {MAX_RECIPIENTS} people."
+                ));
+            }
+            for address in to {
+                line("address", address)?;
+            }
+            line("subject", subject)?;
+            block("email text", body, MAX_BODY_BYTES)
+        }
+        GoogleRequest::CreateEvent {
+            title,
+            location,
+            description,
+            ..
+        } => {
+            line("title", title)?;
+            line("place", location.as_deref().unwrap_or_default())?;
+            block(
+                "description",
+                description.as_deref().unwrap_or_default(),
+                MAX_NOTES_BYTES,
+            )
+        }
+        GoogleRequest::AddTask { title, notes, .. } => {
+            line("title", title)?;
+            block(
+                "notes",
+                notes.as_deref().unwrap_or_default(),
+                MAX_NOTES_BYTES,
+            )
+        }
+        GoogleRequest::SearchMail { .. }
+        | GoogleRequest::ReadMail { .. }
+        | GoogleRequest::ListEvents { .. }
+        | GoogleRequest::SearchFiles { .. }
+        | GoogleRequest::ReadFile { .. }
+        | GoogleRequest::SearchContacts { .. }
+        | GoogleRequest::ListTasks { .. } => Ok(()),
     }
 }
 
@@ -403,5 +487,47 @@ mod tests {
             })
         );
         assert!(Kind::ReadMail.request(&json!({})).is_err());
+    }
+
+    /// Regression: nothing bounded what the model wrote into a draft, an event
+    /// or a to-do, or how many people a draft was addressed to.
+    #[test]
+    fn writes_into_the_account_have_size_limits() {
+        let draft = |extra: Value| {
+            let mut args = json!({ "to": ["anna@example.com"], "subject": "Hi", "body": "Hello" });
+            for (key, value) in extra.as_object().expect("object") {
+                args[key] = value.clone();
+            }
+            Kind::DraftMail.request(&args)
+        };
+        assert!(draft(json!({})).is_ok());
+        assert!(draft(json!({ "body": "b".repeat(MAX_BODY_BYTES) })).is_ok());
+        assert!(draft(json!({ "body": "b".repeat(MAX_BODY_BYTES + 1) })).is_err());
+        assert!(draft(json!({ "subject": "s".repeat(MAX_LINE_BYTES + 1) })).is_err());
+        assert!(draft(json!({ "subject": "Hi\nBcc: x@example.com" })).is_err());
+        let crowd: Vec<String> = (0..=MAX_RECIPIENTS)
+            .map(|n| format!("p{n}@example.com"))
+            .collect();
+        assert!(draft(json!({ "to": crowd })).is_err());
+        // Addresses are trimmed and blanks dropped.
+        assert!(matches!(
+            draft(json!({ "to": [" anna@example.com ", " "] })),
+            Ok(GoogleRequest::DraftMail { to, .. }) if to == ["anna@example.com"]
+        ));
+
+        let event = |description: String| {
+            Kind::CreateEvent.request(&json!({
+                "title": "Lunch", "start": "2026-05-01T12:00:00", "end": "2026-05-01T13:00:00",
+                "description": description,
+            }))
+        };
+        assert!(event("d".repeat(MAX_NOTES_BYTES)).is_ok());
+        assert!(event("d".repeat(MAX_NOTES_BYTES + 1)).is_err());
+        let task = |title: String, notes: String| {
+            Kind::AddTask.request(&json!({ "title": title, "notes": notes }))
+        };
+        assert!(task("Buy milk".into(), "n".repeat(MAX_NOTES_BYTES)).is_ok());
+        assert!(task("t".repeat(MAX_LINE_BYTES + 1), String::new()).is_err());
+        assert!(task("Buy milk".into(), "n".repeat(MAX_NOTES_BYTES + 1)).is_err());
     }
 }

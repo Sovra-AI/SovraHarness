@@ -23,6 +23,8 @@ enum Step {
     /// Three events with nothing visible (tool-call arguments on the wire), then text.
     Quiet(&'static str),
     Fail(&'static str),
+    /// The service says it is busy, before replying.
+    Busy,
 }
 
 #[async_trait::async_trait]
@@ -65,6 +67,14 @@ impl Llm for ScriptLlm {
                 Part::Text { text: text.into() }
             }
             Step::Fail(message) => return Err(adk_core::AdkError::model(message)),
+            Step::Busy => {
+                return Err(adk_core::AdkError::new(
+                    adk_core::ErrorComponent::Model,
+                    adk_core::ErrorCategory::RateLimited,
+                    "test.busy",
+                    "slow down",
+                ));
+            }
         };
         let response = LlmResponse {
             content: Some(adk_core::Content {
@@ -220,6 +230,10 @@ async fn a_model_that_goes_quiet_is_given_up_with_a_plain_error() {
 #[derive(Debug, Default)]
 struct FakeAccess {
     calls: Mutex<Vec<(String, CodeToolRequest)>>,
+    /// Items the helper's plan still has open.
+    plan_open: usize,
+    /// How long every call takes (a long command, an unanswered approval card).
+    takes: Option<std::time::Duration>,
 }
 
 #[async_trait::async_trait]
@@ -228,7 +242,14 @@ impl ProjectAccess for FakeAccess {
         "/work/app"
     }
 
+    fn plan_open(&self) -> usize {
+        self.plan_open
+    }
+
     async fn call(&self, call_id: &str, request: CodeToolRequest) -> CodeToolOutcome {
+        if let Some(takes) = self.takes {
+            tokio::time::sleep(takes).await;
+        }
         let outcome = match &request {
             CodeToolRequest::Read { .. } => CodeToolOutcome::Done("1\tpub fn add() {}".into()),
             CodeToolRequest::Command { .. } => CodeToolOutcome::Declined,
@@ -947,4 +968,199 @@ fn an_empty_reply_is_nudged_a_bounded_number_of_times() {
     // Narrating the next step and stopping, with plan items open, is a stall too.
     assert!(should_nudge("I'm going to write styles.css now.", 4, 0));
     assert!(!should_nudge("All done.", 0, 0));
+}
+
+/// Runs one turn with a 60 ms stall bound, the given access, and waits capped at
+/// 250 ms (so a retry pause outlasts the bound without slowing the test).
+async fn run_with_short_stall(
+    steps: Vec<Step>,
+    access: FakeAccess,
+    mode: PermissionMode,
+) -> (Result<String, String>, Vec<CodeDelta>) {
+    let llm = Arc::new(ScriptLlm {
+        steps,
+        requests: Mutex::new(Vec::new()),
+    });
+    let harness =
+        AdkHarness::with_llm_and_tools(&AgentConfig::default(), llm as Arc<dyn Llm>, vec![])
+            .expect("harness");
+    let hooks = crate::code_retry::RetryHooks {
+        sleep: Arc::new(|delay| {
+            Box::pin(tokio::time::sleep(
+                delay.min(std::time::Duration::from_millis(250)),
+            ))
+        }),
+        on_retry: Arc::new(|_, _: &str| {}),
+    };
+    let helper = harness
+        .code_helper("code-waits", Arc::new(access) as Arc<dyn ProjectAccess>)
+        .with_retries(hooks)
+        .with_stall(std::time::Duration::from_millis(60));
+    let (tx, rx) = async_channel::unbounded();
+    let outcome = helper.run_turn(&turn("go", mode), &tx).await;
+    drop(tx);
+    let mut deltas = Vec::new();
+    while let Ok(delta) = rx.recv().await {
+        deltas.push(delta);
+    }
+    (outcome, deltas)
+}
+
+/// Regression: the stall bound counted any silence, so a command, approval card,
+/// question or subagent that took longer than the bound ended the turn with "The
+/// model stopped answering".
+#[tokio::test]
+async fn a_tool_that_outlasts_the_stall_bound_does_not_end_the_turn() {
+    let access = FakeAccess {
+        takes: Some(std::time::Duration::from_millis(400)),
+        ..FakeAccess::default()
+    };
+    let (outcome, deltas) = run_with_short_stall(
+        vec![
+            Step::Call(
+                "run_command",
+                json!({ "command": "cargo build", "description": "Build" }),
+            ),
+            Step::Say("Built."),
+        ],
+        access,
+        PermissionMode::Auto,
+    )
+    .await;
+    assert_eq!(outcome.as_deref(), Ok("Built."));
+    // One heartbeat follows the tool's result (the model is then preparing its
+    // next step); none tick while the tool itself runs.
+    let preparing = deltas
+        .iter()
+        .filter(|delta| **delta == CodeDelta::Preparing)
+        .count();
+    assert!(
+        preparing <= 1,
+        "a running tool is not the model preparing a step: {deltas:?}"
+    );
+}
+
+/// Regression: the wait before a retry was counted as a silent model too.
+#[tokio::test]
+async fn a_retry_wait_that_outlasts_the_stall_bound_does_not_end_the_turn() {
+    let (outcome, _) = run_with_short_stall(
+        vec![Step::Busy, Step::Busy, Step::Say("Here.")],
+        FakeAccess::default(),
+        PermissionMode::Auto,
+    )
+    .await;
+    assert_eq!(outcome.as_deref(), Ok("Here."));
+}
+
+fn nudges(deltas: &[CodeDelta]) -> usize {
+    deltas
+        .iter()
+        .filter(|delta| matches!(delta, CodeDelta::Nudged { .. }))
+        .count()
+}
+
+async fn run_with_open_plan(steps: Vec<Step>, mode: PermissionMode) -> Vec<CodeDelta> {
+    let llm = Arc::new(ScriptLlm {
+        steps,
+        requests: Mutex::new(Vec::new()),
+    });
+    let harness =
+        AdkHarness::with_llm_and_tools(&AgentConfig::default(), llm as Arc<dyn Llm>, vec![])
+            .expect("harness");
+    let access = FakeAccess {
+        plan_open: 2,
+        ..FakeAccess::default()
+    };
+    let helper = harness.code_helper("code-plan", Arc::new(access) as Arc<dyn ProjectAccess>);
+    let (tx, rx) = async_channel::unbounded();
+    helper
+        .run_turn(&turn("a quick question", mode), &tx)
+        .await
+        .expect("turn");
+    drop(tx);
+    let mut deltas = Vec::new();
+    while let Ok(delta) = rx.recv().await {
+        deltas.push(delta);
+    }
+    deltas
+}
+
+fn todos_call() -> Step {
+    Step::Call(
+        "update_todos",
+        json!({ "todos": [
+            { "content": "Write the page", "status": "in_progress" },
+            { "content": "Write the styles", "status": "pending" },
+        ] }),
+    )
+}
+
+/// Regression: todos left open by an earlier turn made every later turn "carry
+/// on" unasked, up to three times, even after an unrelated quick answer.
+#[tokio::test]
+async fn open_todos_from_an_earlier_turn_do_not_make_this_turn_carry_on() {
+    let deltas = run_with_open_plan(
+        vec![Step::Say("It is in src/lib.rs.")],
+        PermissionMode::Auto,
+    )
+    .await;
+    assert_eq!(nudges(&deltas), 0, "{deltas:?}");
+}
+
+#[tokio::test]
+async fn a_plan_written_this_turn_and_left_open_is_still_nudged() {
+    let deltas = run_with_open_plan(
+        vec![todos_call(), Step::Say("I'm going to write the page now.")],
+        PermissionMode::Auto,
+    )
+    .await;
+    assert_eq!(nudges(&deltas), super::CONTINUE_NUDGES, "{deltas:?}");
+}
+
+#[tokio::test]
+async fn plan_mode_is_never_told_to_carry_on_with_open_todos() {
+    let deltas = run_with_open_plan(
+        vec![todos_call(), Step::Say("Here is the plan. Shall I start?")],
+        PermissionMode::Plan,
+    )
+    .await;
+    assert_eq!(nudges(&deltas), 0, "{deltas:?}");
+}
+
+#[tokio::test]
+async fn a_declined_step_or_a_question_leaves_the_next_move_with_the_developer() {
+    // `FakeAccess` declines every command.
+    let declined = run_with_open_plan(
+        vec![
+            todos_call(),
+            Step::Call(
+                "run_command",
+                json!({ "command": "rm -rf build", "description": "Clean" }),
+            ),
+            Step::Say("You declined that. What would you like instead?"),
+        ],
+        PermissionMode::Manual,
+    )
+    .await;
+    assert_eq!(nudges(&declined), 0, "{declined:?}");
+    let asked = run_with_open_plan(
+        vec![
+            todos_call(),
+            Step::Call(
+                "question",
+                json!({ "questions": [{
+                    "question": "Which framework?",
+                    "header": "Framework",
+                    "options": [
+                        { "label": "React", "description": "Use React" },
+                        { "label": "Vue", "description": "Use Vue" },
+                    ],
+                }] }),
+            ),
+            Step::Say("Thanks. Which should I start with?"),
+        ],
+        PermissionMode::Manual,
+    )
+    .await;
+    assert_eq!(nudges(&asked), 0, "{asked:?}");
 }

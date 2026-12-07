@@ -36,9 +36,11 @@ struct Inner {
     /// Parent location for disposable project build directories.
     view_dir: PathBuf,
     terminal: Option<Arc<dyn sovra_core::terminal::TerminalAccess>>,
-    building: Mutex<std::collections::BTreeSet<String>>,
+    /// Plain locks, never held across an await: a cancelled build releases its
+    /// entries from `Drop`, where nothing can be awaited.
+    building: std::sync::Mutex<std::collections::BTreeSet<String>>,
     tasks: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
-    build_dirs: Mutex<Vec<PathBuf>>,
+    build_dirs: std::sync::Mutex<Vec<PathBuf>>,
 }
 
 impl ArtifactRuntime {
@@ -57,9 +59,9 @@ impl ArtifactRuntime {
                 events,
                 view_dir,
                 terminal,
-                building: Mutex::new(std::collections::BTreeSet::new()),
+                building: std::sync::Mutex::new(std::collections::BTreeSet::new()),
                 tasks: std::sync::Mutex::new(Vec::new()),
-                build_dirs: Mutex::new(Vec::new()),
+                build_dirs: std::sync::Mutex::new(Vec::new()),
             }),
         }
     }
@@ -136,6 +138,19 @@ impl ArtifactRuntime {
     }
 
     async fn run(&self, command: ArtifactCommand) {
+        // Saved work that could not be read is not "no saved work": say so,
+        // instead of showing an empty library or "no longer in your library".
+        let needs_library = !matches!(command, ArtifactCommand::StopDeployment { .. });
+        if needs_library && self.library().await.is_none() {
+            let _ = self
+                .inner
+                .events
+                .send(Event::Artifacts(ArtifactEvent::Error(
+                    COULD_NOT_OPEN.into(),
+                )))
+                .await;
+            return;
+        }
         let event = match command {
             ArtifactCommand::RunProject { id, session_id } => {
                 self.run_project(&id, &session_id).await
@@ -334,7 +349,14 @@ impl ArtifactRuntime {
         for task in tasks {
             let _ = task.await;
         }
-        for path in std::mem::take(&mut *self.inner.build_dirs.lock().await) {
+        let build_dirs = std::mem::take(
+            &mut *self
+                .inner
+                .build_dirs
+                .lock()
+                .expect("build folder list is not poisoned"),
+        );
+        for path in build_dirs {
             let _ = tokio::fs::remove_dir_all(path).await;
         }
         let websites = std::mem::take(&mut *self.inner.websites.lock().await);
@@ -351,10 +373,11 @@ impl ArtifactRuntime {
         let sequence = self.inner.sequence.fetch_add(1, Ordering::Relaxed);
         let artifact = Artifact::from_draft(artifact_id(at, sequence), draft, at);
         self.persist(&artifact).await?;
-        self.library()
-            .await
-            .get_or_insert_with(search::Library::default)
-            .put(artifact.clone());
+        // An unread library is left unread: the store has this artifact now,
+        // and the next successful read brings it back with everything else.
+        if let Some(library) = self.library().await.as_mut() {
+            library.put(artifact.clone());
+        }
         let _ = self
             .inner
             .events
@@ -393,10 +416,13 @@ impl ArtifactRuntime {
             return Ok(hits);
         }
         let mut library = self.library().await;
+        if library.is_none() {
+            return Err(COULD_NOT_OPEN.to_owned());
+        }
         tokio::task::spawn_blocking(move || {
             library
                 .as_mut()
-                .expect("loaded library")
+                .expect("checked above")
                 .excerpts(&query, language)
         })
         .await
@@ -435,14 +461,19 @@ impl ArtifactRuntime {
             .and_then(|l| l.get(id).cloned())
     }
 
+    /// The library, read from the store once. Left `None` when the read
+    /// failed, so the next call tries again rather than showing an empty one.
     async fn library(&self) -> tokio::sync::OwnedMutexGuard<Option<search::Library>> {
         let mut library = self.inner.library.clone().lock_owned().await;
         if library.is_none() {
             let loaded = match &self.inner.store {
-                Some(store) => store.list_artifacts().await.unwrap_or_else(|error| {
-                    tracing::warn!(%error, "failed to load artifacts");
-                    Vec::new()
-                }),
+                Some(store) => match store.list_artifacts().await {
+                    Ok(loaded) => loaded,
+                    Err(error) => {
+                        tracing::warn!(%error, "failed to load artifacts");
+                        return library;
+                    }
+                },
                 None => Vec::new(),
             };
             *library = Some(search::Library::loaded(loaded));
@@ -450,6 +481,8 @@ impl ArtifactRuntime {
         library
     }
 }
+
+const COULD_NOT_OPEN: &str = "Your saved work could not be opened. Try again.";
 
 fn missing() -> ArtifactEvent {
     ArtifactEvent::Error("That artifact is no longer in your library.".into())

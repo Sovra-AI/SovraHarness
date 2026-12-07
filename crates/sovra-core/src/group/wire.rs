@@ -464,6 +464,16 @@ pub struct GroupRecord {
     /// Other computers' signed word for this computer's history, re-checked on start.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub audit_witnesses: Vec<crate::swarm::audit::WitnessMark>,
+    /// Computers caught rewriting their audit history from a signed checkpoint
+    /// alone, which leaves no entry behind as proof. Saved so the warning is
+    /// still shown after a restart.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub audit_forked: BTreeSet<DeviceId>,
+    /// The keys to the group's shared items that this computer holds, each
+    /// sealed to this computer's own device key, by key id. Kept so a restart
+    /// does not depend on opening the copies in the history again.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub lane_keys: std::collections::BTreeMap<OpHash, super::Bytes>,
 }
 
 /// Why the group record could not be read or written.

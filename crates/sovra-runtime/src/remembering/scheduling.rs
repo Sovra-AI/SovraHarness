@@ -14,6 +14,7 @@ struct Store {
     claimed: Sender<Instant>,
     release: Receiver<()>,
     attempts: AtomicU64,
+    failed: AtomicU64,
 }
 
 #[async_trait::async_trait]
@@ -53,6 +54,7 @@ impl MemoryStore for Store {
         Ok(Vec::new())
     }
     async fn fail_memory(&self, _: &MemoryClaim, _: &str, _: Timestamp) -> Result<(), MemoryError> {
+        self.failed.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
     async fn memory_job(&self, id: &EpisodeId) -> Result<MemoryJob, MemoryError> {
@@ -147,6 +149,7 @@ impl Fixture {
         let store = Arc::new(Store {
             pending: SyncMutex::new(claims(count)),
             attempts: AtomicU64::new(0),
+            failed: AtomicU64::new(0),
             claimed,
             release: held,
         });
@@ -285,5 +288,63 @@ async fn new_evidence_wakes_an_empty_queue_without_busy_polling() {
         fixture.store.attempts.load(Ordering::SeqCst) <= idle_attempts + 2,
         "missed recovery ticks must be skipped, not replayed as a burst"
     );
+    // Idle, the store is asked for work about once per retry delay, not four
+    // times a second.
+    let before = fixture.store.attempts.load(Ordering::SeqCst);
+    for _ in 0..60 {
+        tokio::time::advance(Duration::from_secs(1)).await;
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+    }
+    let polls = fixture.store.attempts.load(Ordering::SeqCst) - before;
+    assert!(polls <= 13, "{polls} looks for work in an idle minute");
+    assert!(polls >= 6, "delayed retries are still picked up ({polls})");
     fixture.stop().await;
+}
+
+/// A job that only stood in line behind a long chat turn gives its work back
+/// for a retry, but that is not shown to the person as a failure.
+#[tokio::test(start_paused = true)]
+async fn a_job_that_only_waited_for_the_chat_is_not_reported_as_failed() {
+    let fixture = Fixture::with_pending(1);
+    fixture.claim().await;
+    // The next message arrives while the job is at work; its turn runs long.
+    let interactive = crate::model_priority::interactive();
+    fixture.release.send(()).await.unwrap();
+    for _ in 0..130 {
+        tokio::time::advance(Duration::from_secs(1)).await;
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+    }
+    assert_eq!(
+        fixture.store.failed.load(Ordering::SeqCst),
+        1,
+        "the job is given back before its claim runs out"
+    );
+    while let Ok(event) = fixture.events.try_recv() {
+        assert!(
+            !matches!(
+                &event,
+                Event::Memory(MemoryEvent::Status(MemoryStatus::Failed(_)))
+            ),
+            "{event:?}"
+        );
+    }
+    drop(interactive);
+    fixture.stop().await;
+}
+
+#[test]
+fn a_job_never_outlives_its_claim() {
+    let mut claim = claims(1).pop_front().unwrap();
+    // A far-off claim still ends inside the usual one.
+    assert_eq!(job_limit(&claim, Timestamp(0)), Duration::from_secs(115));
+    claim.lease_until = Timestamp(60_000);
+    assert_eq!(
+        job_limit(&claim, Timestamp(10_000)),
+        Duration::from_secs(45)
+    );
+    assert_eq!(job_limit(&claim, Timestamp(70_000)), Duration::ZERO);
 }

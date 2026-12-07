@@ -598,3 +598,90 @@ fn a_repository_check_names_what_sovra_would_leave_out() {
     );
     assert!(check_repository(&repository, "not a repository").is_err());
 }
+
+fn named(name: &str) -> String {
+    SOURCE.replace("name: weekly-review", &format!("name: {name}"))
+}
+
+/// Regression: hidden entries counted toward the 256-entry limit, so a full
+/// library plus a `.DS_Store` or a leftover staging folder failed to list at all.
+#[test]
+fn hidden_entries_do_not_count_toward_the_skills_limit() {
+    let fixture = Fixture::new();
+    for number in 0..MAX_SKILLS {
+        let name = format!("skill-{number:03}");
+        fixture.package(&name, &named(&name));
+    }
+    fs::write(fixture.0.join(".DS_Store"), b"x").unwrap();
+    fs::create_dir(fixture.0.join(".import-1-0")).unwrap();
+    let store = LocalSkillStore::new(fixture.0.clone());
+    let listing = store.list().expect("a full library still lists");
+    // Built-in skills share the limit, so the last few folders are reported, not lost.
+    let builtin = sovra_core::skills::builtin_skills().len();
+    assert_eq!(listing.skills.len(), MAX_SKILLS - builtin);
+    assert_eq!(listing.issues.len(), builtin);
+    assert!(
+        listing.issues[0].contains("At most"),
+        "{}",
+        listing.issues[0]
+    );
+
+    // One real entry too many is still refused.
+    fixture.package("one-too-many", &named("one-too-many"));
+    assert!(store.list().is_err());
+}
+
+/// The listing checks each folder against the commands already taken, with the
+/// same answers a whole-catalogue check gives.
+#[test]
+fn a_listing_reports_a_command_that_is_already_taken() {
+    let first = format::decode(&named("alpha"), "alpha").unwrap();
+    let mut second = format::decode(&named("beta"), "beta").unwrap();
+    second.aliases = vec!["alpha".into()];
+    let mut taken = Taken::built_in();
+    taken.admit(&first).expect("a new command");
+    let clash = taken.admit(&second).expect_err("alias already in use");
+    let mut whole = sovra_core::skills::builtin_skills();
+    whole.extend([first.clone(), second.clone()]);
+    assert_eq!(clash, SkillCatalog::new(whole).expect_err("same rule"));
+    // A refused skill claims nothing.
+    second.aliases.clear();
+    taken.admit(&second).expect("beta itself is free");
+    let builtin = sovra_core::skills::builtin_skills().remove(0);
+    let mut shadow = first;
+    shadow.name = "gamma".into();
+    shadow.aliases = vec![builtin.name];
+    assert!(
+        taken.admit(&shadow).is_err(),
+        "built-in commands stay taken"
+    );
+}
+
+/// Regression: a crash mid-import or mid-save left its staging entry forever.
+#[test]
+fn staging_left_by_another_process_is_cleared_and_live_staging_is_kept() {
+    let fixture = Fixture::new();
+    let skill = fixture.package("weekly-review", SOURCE);
+    let other = std::process::id().wrapping_add(1);
+    let mine = std::process::id();
+    let stale_import = fixture.0.join(format!(".import-{other}-0"));
+    fs::create_dir_all(stale_import.join("nested")).unwrap();
+    let stale_write = skill.join(format!(".write-{other}-3"));
+    fs::write(&stale_write, b"half").unwrap();
+    let live_import = fixture.0.join(format!(".import-{mine}-9"));
+    fs::create_dir(&live_import).unwrap();
+    let unrelated = fixture.0.join(".DS_Store");
+    fs::write(&unrelated, b"x").unwrap();
+
+    let store = LocalSkillStore::new(fixture.0.clone());
+    // Young leftovers may belong to another running copy and are left alone.
+    LocalSkillStore::sweep(&fixture.0, Duration::from_secs(3600));
+    assert!(stale_import.exists() && stale_write.exists());
+    LocalSkillStore::sweep(&fixture.0, Duration::ZERO);
+    assert!(!stale_import.exists());
+    assert!(!stale_write.exists());
+    assert!(live_import.exists(), "this process's own staging is in use");
+    assert!(unrelated.exists());
+    assert!(skill.join("SKILL.md").exists());
+    assert_eq!(store.list().unwrap().skills.len(), 1);
+}

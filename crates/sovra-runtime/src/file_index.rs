@@ -18,6 +18,8 @@ mod discovery;
 mod monitor;
 mod semantic;
 
+const QUEUE_FULL: &str = "Too many indexing operations are queued. Wait briefly and retry.";
+
 #[derive(Default)]
 struct Controls {
     cancellations: BTreeMap<String, Arc<AtomicBool>>,
@@ -55,10 +57,21 @@ impl IndexRuntime {
             .map(|(store, repository)| {
                 semantic::Runtime::start(store.clone(), repository, events.clone(), handle)
             });
-        let discovery = store
-            .as_ref()
-            .filter(|s| s.automatic().is_some())
-            .map(|s| discovery::start(s.clone(), events.clone(), handle));
+        let controls = Arc::new(Mutex::new(Controls::default()));
+        // Told whenever a folder's saved content may have changed, so the
+        // analysis worker can rest in between instead of asking on a timer.
+        let content = Arc::new(Notify::new());
+        let discovery = store.as_ref().filter(|s| s.automatic().is_some()).map(|s| {
+            discovery::start(
+                s.clone(),
+                events.clone(),
+                handle,
+                discovery::Wake {
+                    content: Arc::clone(&content),
+                    controls: controls.clone(),
+                },
+            )
+        });
         let reader = store.as_ref().map(|store| {
             Arc::new(Reader(
                 store.clone(),
@@ -67,7 +80,6 @@ impl IndexRuntime {
             )) as Arc<dyn sovra_core::file_index::IndexedFiles>
         });
         let (commands, receiver) = async_channel::bounded(16);
-        let controls = Arc::new(Mutex::new(Controls::default()));
         let wake = Arc::new(Notify::new());
         let stopped = Arc::new(AtomicBool::new(false));
         let actor = handle.spawn({
@@ -80,7 +92,7 @@ impl IndexRuntime {
                 let Some(store) = store else {
                     return;
                 };
-                run_actor(store, receiver, events, controls, wake, stopped).await;
+                run_actor(store, receiver, events, controls, wake, stopped, content).await;
             }
         });
         Self {
@@ -107,6 +119,18 @@ impl IndexRuntime {
             )));
             return;
         };
+        // These two change things at once and are then queued. With no room in
+        // the queue they are refused before anything changes: a scan stopped,
+        // or a folder marked as being set up, for a request that never runs
+        // would stay that way.
+        if matches!(
+            command,
+            IndexCommand::SetScanOptions { .. } | IndexCommand::Remove { .. }
+        ) && self.commands.is_full()
+        {
+            self.error(QUEUE_FULL);
+            return;
+        }
         match &command {
             IndexCommand::SetScanOptions { root_id, .. } => {
                 let mut controls = self
@@ -362,7 +386,7 @@ impl IndexRuntime {
                     .cancellations
                     .remove(&root_id);
             }
-            self.error("Too many indexing operations are queued. Wait briefly and retry.");
+            self.error(QUEUE_FULL);
         }
     }
 
@@ -380,6 +404,7 @@ async fn run_actor(
     controls: SharedControls,
     wake: Arc<Notify>,
     stopped: Arc<AtomicBool>,
+    content: Arc<Notify>,
 ) {
     let mut monitors = monitor::Monitors::new(events.clone());
     let initial = store.clone();
@@ -442,6 +467,14 @@ async fn run_actor(
             let result = tokio::task::spawn_blocking(move || {
                 for (id, enabled) in preferences {
                     if let Err(error) = work_store.set_auto_refresh(&id, enabled) {
+                        // Removing a folder also pauses it. Once it is gone
+                        // there is no preference left to save, and no error.
+                        let gone = work_store
+                            .list()
+                            .is_ok_and(|roots| roots.iter().all(|root| root.id != id));
+                        if gone {
+                            continue;
+                        }
                         let message = if enabled { error.to_string() } else {
                             format!("Automatic updates are paused for this session, but the preference could not be saved for reopening: {error}")
                         };
@@ -488,6 +521,9 @@ async fn run_actor(
         let work_events = events.clone();
         let work_stopped = stopped.clone();
         let work_handle = tokio::runtime::Handle::current();
+        // Before, so analysis keeps pace with a long scan; after, so it sees
+        // the finished result.
+        content.notify_one();
         let result = tokio::task::spawn_blocking(move || {
             mutate(
                 &work_store,
@@ -499,6 +535,7 @@ async fn run_actor(
             )
         })
         .await;
+        content.notify_one();
         match result {
             Ok(Ok((roots, scanned))) => {
                 let _ = events.try_send(Event::FileIndex(IndexEvent::Roots(roots.clone())));

@@ -1,7 +1,10 @@
-//! Versioned, idempotent schema. Applied on every open.
+//! Versioned, idempotent schema. Checked on every open, applied when it changed.
 //!
 //! Every statement uses `OVERWRITE` so re-applying converges on the current definition
-//! (`IF NOT EXISTS` silently keeps a stale definition — never use it here). Tables are
+//! (`IF NOT EXISTS` silently keeps a stale definition — never use it here). In the pinned
+//! engine an `OVERWRITE` of an existing index retires it and rebuilds it over every stored
+//! row, so the statements run only when their text differs from the fingerprint saved
+//! beside the schema version ([`fingerprint`]). Tables are
 //! SCHEMALESS because memory records evolve as we iterate; constraints we rely on
 //! (uniqueness, indexes) are explicit. Data-shape changes bump `SCHEMA_VERSION` and get a
 //! migration arm in [`super::SurrealStore::open`].
@@ -50,7 +53,7 @@ DEFINE TABLE OVERWRITE repeats TYPE RELATION IN fact OUT fact;
 DEFINE ANALYZER OVERWRITE memory_text TOKENIZERS blank,class FILTERS lowercase,snowball(english);
 DEFINE INDEX OVERWRITE fact_text ON fact FIELDS content FULLTEXT ANALYZER memory_text BM25;
 DEFINE INDEX OVERWRITE episode_text ON episode FIELDS content FULLTEXT ANALYZER memory_text BM25;
-DEFINE INDEX IF NOT EXISTS artifact_text ON artifact FIELDS searchable FULLTEXT ANALYZER memory_text BM25;
+DEFINE INDEX OVERWRITE artifact_text ON artifact FIELDS searchable FULLTEXT ANALYZER memory_text BM25;
 ";
 
 /// The HNSW index depends on the configured embedding dimension, so it is rendered.
@@ -59,6 +62,48 @@ pub(crate) fn hnsw_index(dimension: usize) -> String {
     format!(
         "DEFINE INDEX OVERWRITE fact_embedding ON fact FIELDS embedding \
          HNSW DIMENSION {dimension} DIST COSINE EFC 150 M 12;"
+    )
+}
+
+/// Identifies one exact set of definitions. Saved after they are applied, so an open
+/// that finds the same value skips them and an open that finds another re-applies them.
+pub(crate) fn fingerprint(definitions: &[&str]) -> String {
+    use sha2::{Digest as _, Sha256};
+    use std::fmt::Write as _;
+
+    let mut hash = Sha256::new();
+    for part in definitions {
+        hash.update(part.len().to_le_bytes());
+        hash.update(part.as_bytes());
+    }
+    hash.finalize()
+        .iter()
+        .fold(String::with_capacity(64), |mut text, byte| {
+            let _ = write!(text, "{byte:02x}");
+            text
+        })
+}
+
+/// The definitions every store carries, for one embedding dimension.
+pub(crate) fn static_fingerprint(dimension: usize) -> String {
+    fingerprint(&[STATIC_SCHEMA, &hnsw_index(dimension)])
+}
+
+/// The search helper's table and index for one selection. `None` for the dimension
+/// means the vector index does not exist yet.
+pub(crate) fn semantic_definitions(generation: u64, dimension: Option<usize>) -> String {
+    let mut statements = semantic_table(generation);
+    if let Some(dimension) = dimension {
+        statements.push_str(&semantic_index(generation, dimension));
+    }
+    statements
+}
+
+/// A word-stem index for one language other than English, with the analyzer it needs.
+pub(crate) fn language_index(index: &str, table: &str, field: &str, lang: &str) -> String {
+    format!(
+        "DEFINE ANALYZER OVERWRITE words_{lang} TOKENIZERS blank,class FILTERS lowercase,snowball({lang}); \
+         DEFINE INDEX OVERWRITE {index} ON {table} FIELDS {field} FULLTEXT ANALYZER words_{lang} BM25;"
     )
 }
 

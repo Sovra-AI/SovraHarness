@@ -129,6 +129,26 @@ struct Pending {
     /// What to go back to if this attempt does not finish.
     before: GoogleState,
     adding: Option<GoogleService>,
+    /// The task waiting for the browser.
+    task: tokio::task::JoinHandle<()>,
+}
+
+/// However an attempt ends (finished, replaced, or the worker stopped at quit),
+/// its browser wait must end too: a blocked wait would keep the process alive.
+impl Drop for Pending {
+    fn drop(&mut self) {
+        (self.canceller)();
+        self.task.abort();
+    }
+}
+
+/// Wakes the blocked browser wait when the task that owns it goes away.
+struct WakeOnDrop(SignInCanceller);
+
+impl Drop for WakeOnDrop {
+    fn drop(&mut self) {
+        (self.0)();
+    }
 }
 
 struct Worker {
@@ -261,8 +281,7 @@ impl Worker {
             GoogleCommand::Cancel => self.cancel_pending(),
             GoogleCommand::Disconnect => {
                 // Drop the attempt outright so its late result can't restore anything.
-                if let Some(pending) = self.pending.take() {
-                    (pending.canceller)();
+                if self.pending.take().is_some() {
                     self.attempt += 1;
                 }
                 if let Err(error) = connector.revoke().await {
@@ -328,10 +347,7 @@ impl Worker {
     ) {
         // A second press replaces the first attempt, keeping what it would restore.
         let before = match self.pending.take() {
-            Some(previous) => {
-                (previous.canceller)();
-                previous.before
-            }
+            Some(previous) => previous.before.clone(),
             None => self.state.read().await.clone(),
         };
         let begun = blocking({
@@ -351,11 +367,6 @@ impl Worker {
         let attempt = self.attempt;
         let url = sign_in.url().to_owned();
         let canceller = sign_in.canceller();
-        self.pending = Some(Pending {
-            canceller: canceller.clone(),
-            before,
-            adding,
-        });
         self.publish(GoogleState::Connecting {
             url: url.clone(),
             adding,
@@ -367,7 +378,11 @@ impl Worker {
             .await;
         let connector = connector.clone();
         let messages = self.messages.clone();
-        drop(self.handle.spawn(async move {
+        let wake = WakeOnDrop(canceller.clone());
+        let pending_canceller = canceller.clone();
+        let task = self.handle.spawn(async move {
+            // Dropped at quit, this unblocks the wait so the runtime can stop.
+            let _wake = wake;
             let waiting = tokio::task::spawn_blocking(move || sign_in.wait());
             let grant = match tokio::time::timeout(SIGN_IN_TIMEOUT, waiting).await {
                 Ok(Ok(grant)) => grant,
@@ -386,7 +401,13 @@ impl Worker {
                 Err(error) => Err(error),
             };
             let _ = messages.send(Message::SignedIn { attempt, result }).await;
-        }));
+        });
+        self.pending = Some(Pending {
+            canceller: pending_canceller,
+            before,
+            adding,
+            task,
+        });
     }
 
     async fn signed_in(&mut self, result: Result<GoogleAccount, GoogleError>) {
@@ -418,7 +439,7 @@ impl Worker {
                 self.save_and_publish(&connector, account).await;
             }
             Err(error) => {
-                self.publish(pending.before).await;
+                self.publish(pending.before.clone()).await;
                 if error != GoogleError::Cancelled {
                     self.notice(error.to_string()).await;
                 }

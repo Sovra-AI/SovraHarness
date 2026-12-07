@@ -2,9 +2,9 @@
 
 use sovra_core::MemoryError;
 use sovra_core::decisions::{DECISION_PAGE_SIZE, DecisionRecord, DecisionSummary};
-use surrealdb::types::{RecordId, SurrealValue};
+use surrealdb::types::SurrealValue;
 
-use crate::{SurrealStore, backend, entity_key};
+use crate::{SurrealStore, backend};
 
 #[derive(SurrealValue)]
 struct DecisionRow {
@@ -36,10 +36,11 @@ impl SurrealStore {
         &self,
         id: &str,
     ) -> Result<Option<DecisionRecord>, MemoryError> {
+        let record = self.record_key("decision", "decision_id", id).await?;
         let json: Option<String> = self
             .query(
                 "SELECT VALUE record_json FROM ONLY $record;",
-                ("record", RecordId::new("decision", entity_key(id))),
+                ("record", record),
             )
             .await?
             .take(0)
@@ -78,13 +79,16 @@ impl SurrealStore {
             record_json: serde_json::to_string(record)
                 .map_err(|error| MemoryError::Backend(format!("Save decision: {error}")))?,
         };
+        let key = self
+            .record_key("decision", "decision_id", &record.id)
+            .await?;
         self.query(
             "BEGIN TRANSACTION;
              LET $current = (SELECT VALUE revision FROM ONLY $record);
              IF ($expected = 0 AND $current != NONE) OR ($expected > 0 AND $current != $expected) { THROW 'This decision changed. Reopen it before trying again.'; };
              UPSERT $record CONTENT $data;
              COMMIT TRANSACTION;",
-            ("record", RecordId::new("decision", entity_key(&record.id)), "expected", i64::try_from(expected).map_err(|_| invalid("Decision revision is too large.".into()))?, "data", row),
+            ("record", key, "expected", i64::try_from(expected).map_err(|_| invalid("Decision revision is too large.".into()))?, "data", row),
         ).await?;
         Ok(())
     }

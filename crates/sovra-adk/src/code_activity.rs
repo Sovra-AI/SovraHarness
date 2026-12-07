@@ -13,7 +13,16 @@ pub(crate) struct CodeActivity {
     completed: Vec<ArtifactDraft>,
     overflowed: bool,
     project_saved: bool,
+    /// A code fence has appeared in `text`; a reply without one is never parsed.
+    fenced: bool,
+    /// Bytes added to `text` since the preview was last worked out.
+    unparsed: usize,
+    #[cfg(test)]
+    parses: usize,
 }
+
+/// A line of source this long is previewed before it ends.
+const PREVIEW_EVERY_BYTES: usize = 512;
 
 impl CodeActivity {
     fn collect_completed(&mut self, session_id: &str) {
@@ -122,6 +131,8 @@ impl CodeActivity {
             self.author.clone_from(&event.author);
             self.text.clear();
             self.overflowed = false;
+            self.fenced = false;
+            self.unparsed = 0;
         }
         // Bound the accumulated visible answer as well as the displayed source.
         if self.overflowed {
@@ -133,7 +144,31 @@ impl CodeActivity {
             self.overflowed = true;
             return;
         }
-        self.text.push_str(&text);
+        // A fence can arrive split across chunks, so look a little before this one.
+        if self.fenced {
+            self.text.push_str(&text);
+        } else {
+            let from = self
+                .text
+                .floor_char_boundary(self.text.len().saturating_sub(2));
+            self.text.push_str(&text);
+            self.fenced = self.text[from..].contains("```");
+        }
+        if !self.fenced {
+            return;
+        }
+        // Working out the preview reads the whole reply and sends the block again.
+        // Doing that for every few characters of a long reply is most of the cost
+        // of streaming it, so the preview moves a line at a time.
+        self.unparsed += text.len();
+        if !text.contains('\n') && self.unparsed < PREVIEW_EVERY_BYTES {
+            return;
+        }
+        self.unparsed = 0;
+        #[cfg(test)]
+        {
+            self.parses += 1;
+        }
         let Some(piece) = find_pieces(&self.text)
             .into_iter()
             .rev()
@@ -258,6 +293,56 @@ mod tests {
                 "never save source with a missing chunk"
             );
         });
+    }
+
+    /// Every streamed chunk used to re-read the whole reply and resend the block.
+    #[test]
+    fn a_long_streamed_reply_is_parsed_per_line_not_per_chunk() {
+        {
+            let (tx, rx) = async_channel::unbounded();
+            let mut event = adk_core::Event::new("test");
+            let mut push = |activity: &mut CodeActivity, text: &str| {
+                event.set_content(Content::new("model").with_text(text));
+                futures::executor::block_on(activity.push("chat", &event, &tx));
+            };
+            // Prose only: nothing is parsed at all.
+            let mut prose = CodeActivity::default();
+            for _ in 0..2_000 {
+                push(&mut prose, "words and\nmore words ");
+            }
+            assert_eq!(prose.parses, 0);
+            assert!(rx.is_empty());
+
+            // 10,000 small chunks making 200 lines of source.
+            let mut code = CodeActivity::default();
+            push(&mut code, "Here it is:\n``");
+            push(&mut code, "`rust\n");
+            for line in 0..200 {
+                for _ in 0..49 {
+                    push(&mut code, "x");
+                }
+                push(&mut code, &format!(" // {line}\n"));
+            }
+            assert!(code.parses <= 202, "{}", code.parses);
+            let mut snapshots = 0;
+            let mut last = String::new();
+            while let Ok(event) = rx.try_recv() {
+                if let Event::AgUi {
+                    event:
+                        AgUiEvent::ActivitySnapshot {
+                            activity: LiveActivity::CodeWriting { content, .. },
+                            ..
+                        },
+                    ..
+                } = event
+                {
+                    snapshots += 1;
+                    last = content;
+                }
+            }
+            assert_eq!(snapshots, 200, "one per finished line");
+            assert!(last.ends_with("// 199"), "the preview ends up complete");
+        }
     }
 
     #[test]

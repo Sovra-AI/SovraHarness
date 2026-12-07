@@ -60,6 +60,7 @@ impl AdkHarness {
     /// members) is told the person's local date, time and zone as of `now`.
     pub fn with_local_time(&self, zone: &LocalZone, now: Timestamp) -> Result<Self, Error> {
         let mut base = self.clone();
+        base.keep_plain_model();
         base.llm = Arc::new(LocalTimeModel {
             inner: self.llm.clone(),
             line: zone.now_for_ai(now),

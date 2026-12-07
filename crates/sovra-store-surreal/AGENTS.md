@@ -9,7 +9,10 @@ SurrealQL, row types. The only crate that may name `surrealdb`.
   is not enabled by the workspace feature set. Deployment choices belong in the
   composition root and `StoreLocation`.
 - Schema lives in `src/schema.rs`: every statement uses `DEFINE ... OVERWRITE` so re-applying
-  converges. **Never `IF NOT EXISTS`** — it silently keeps a stale definition. Data-shape
+  converges. **Never `IF NOT EXISTS`** — it silently keeps a stale definition. `OVERWRITE`
+  rebuilds an existing index over every row, so `open` runs the statements only when their
+  text differs from the fingerprint saved in `meta:schema` (`schema::fingerprint`); anything
+  defined outside `STATIC_SCHEMA` records its own fingerprint the same way. Data-shape
   changes bump `SCHEMA_VERSION` and get a migration arm in `open`.
 - Facts are bi-temporal and never deleted: supersession sets `invalid_at`/`expired_at` and
   links `supersedes`. Don't add DELETE paths.

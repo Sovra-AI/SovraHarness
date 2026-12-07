@@ -237,3 +237,51 @@ fn resume_reconciles_and_native_failure_falls_back_then_pause_and_remove_revoke_
     assert_eq!(store.list().unwrap(), [] as [IndexedRoot; 0]);
     client.send(Command::Shutdown).unwrap();
 }
+
+/// Regression: removing a folder also pauses it, and saving that pause for a
+/// folder that was just removed reported an error although the removal worked.
+#[test]
+fn removing_a_folder_reports_no_error() {
+    let store = Arc::new(MonitorStore {
+        root: Mutex::new(Some(IndexedRoot {
+            id: "root".into(),
+            path: "/selected".into(),
+            status: IndexStatus::Ready,
+            progress: IndexProgress::default(),
+            issues: vec![],
+            completed_at: None,
+            auto_refresh: false,
+            scan_options: sovra_core::file_index::ScanOptions::default(),
+            train_ok: false,
+        })),
+        ..MonitorStore::default()
+    });
+    let client = sovra_runtime::start_with_file_index(
+        "test",
+        AgentConfig::default(),
+        None,
+        None,
+        None,
+        None,
+        Some(store),
+    )
+    .unwrap();
+    monitoring(&client, MonitorMode::Paused);
+    client
+        .send(Command::FileIndex(IndexCommand::Remove {
+            root_id: "root".into(),
+        }))
+        .unwrap();
+    // The list is sent once for the removal and once after the pause is applied.
+    let mut emptied = 0;
+    while emptied < 2 {
+        match client.events().recv_blocking().unwrap() {
+            Event::FileIndex(IndexEvent::Roots(roots)) if roots.is_empty() => emptied += 1,
+            Event::FileIndex(IndexEvent::Error(message)) => {
+                panic!("removing a folder reported: {message}")
+            }
+            _ => {}
+        }
+    }
+    client.send(Command::Shutdown).unwrap();
+}

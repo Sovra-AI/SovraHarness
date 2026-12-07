@@ -90,6 +90,7 @@ impl StorageRuntime {
             messages: messages.clone(),
             tasks: tokio::task::JoinSet::new(),
             now_ms,
+            loaded: false,
         };
         let task = Some(handle.spawn(worker.run(inbox)));
         Self {
@@ -340,6 +341,14 @@ async fn save_for_tool(
             place.name
         )));
     }
+    // The service showed only part of the folder, so "not in the list" does
+    // not mean "not there". Saving unasked could replace a file out of sight.
+    if !taken && existing.more && !replace {
+        return Err(StorageError::Invalid(format!(
+            "That folder in {} holds too many files to check whether {path} already exists. Ask the user whether a file with that name may be replaced, then call again with replace set to true, or save into another folder.",
+            place.name
+        )));
+    }
     let size = text.len();
     shared
         .connector
@@ -367,7 +376,13 @@ struct Worker {
     messages: Sender<Message>,
     tasks: tokio::task::JoinSet<()>,
     now_ms: fn() -> i64,
+    /// The saved list is in memory (or there was none). Until then nothing is
+    /// written: an unread list is not an empty one.
+    loaded: bool,
 }
+
+const LIST_UNREADABLE: &str =
+    "Sovra could not open your saved storage places, so nothing was changed. Try again.";
 
 impl Worker {
     async fn run(mut self, inbox: Receiver<Message>) {
@@ -411,6 +426,9 @@ impl Worker {
     }
 
     async fn persist(&self) -> Result<(), String> {
+        if !self.loaded {
+            return Err(LIST_UNREADABLE.to_owned());
+        }
         let places: Vec<StoragePlace> = self
             .shared
             .places
@@ -446,17 +464,66 @@ impl Worker {
         }
     }
 
-    async fn load(&mut self) {
-        let saved = match read_private_bounded(&self.directory, PLACES_FILE, MAX_PLACES_BYTES).await
-        {
-            Ok(bytes) => {
-                serde_json::from_slice::<Vec<StoragePlace>>(&bytes).unwrap_or_else(|error| {
-                    tracing::warn!(%error, "storage places file unreadable; starting empty");
-                    Vec::new()
-                })
+    /// The saved list, or `None` when it could not be read. A missing file is
+    /// an empty list; a file that is there but not readable is not.
+    async fn read_saved(&self) -> Option<Vec<StoragePlace>> {
+        let path = self.directory.join(PLACES_FILE);
+        match tokio::fs::try_exists(&path).await {
+            Ok(false) => return Some(Vec::new()),
+            Ok(true) => {}
+            Err(error) => {
+                tracing::warn!(%error, "storage places file could not be looked up");
+                return None;
             }
-            Err(_) => Vec::new(),
+        }
+        let bytes = match read_private_bounded(&self.directory, PLACES_FILE, MAX_PLACES_BYTES).await
+        {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                tracing::warn!(%error, "storage places file could not be read");
+                return None;
+            }
         };
+        match serde_json::from_slice::<Vec<StoragePlace>>(&bytes) {
+            Ok(saved) => Some(saved),
+            Err(error) => {
+                // Kept beside the list, so the next save cannot destroy it.
+                let aside = self
+                    .directory
+                    .join(format!("{PLACES_FILE}.unreadable-{}", (self.now_ms)()));
+                tracing::warn!(%error, "storage places file is damaged; keeping a copy");
+                if let Err(error) = tokio::fs::rename(&path, &aside).await {
+                    tracing::warn!(%error, "damaged storage places file could not be kept");
+                    return None;
+                }
+                self.emit(StorageEvent::Notice(
+                    "Your saved storage places could not be read, so the list starts empty. \
+                     The old file was kept on this computer."
+                        .into(),
+                ))
+                .await;
+                Some(Vec::new())
+            }
+        }
+    }
+
+    /// Whether the saved list is known, reading it again after a failure.
+    async fn ensure_loaded(&mut self) -> bool {
+        if !self.loaded {
+            self.load().await;
+        }
+        self.loaded
+    }
+
+    async fn load(&mut self) {
+        let Some(saved) = self.read_saved().await else {
+            // Keep what is shown; a passing read error must not empty the list.
+            self.emit(StorageEvent::Notice(LIST_UNREADABLE.into()))
+                .await;
+            self.publish().await;
+            return;
+        };
+        self.loaded = true;
         let mut views = Vec::new();
         for place in saved.into_iter().take(MAX_PLACES) {
             let connector = self.shared.connector.clone();
@@ -498,6 +565,11 @@ impl Worker {
     }
 
     async fn save(&mut self, place: StoragePlace, secret: Option<StorageSecret>) {
+        if !self.ensure_loaded().await {
+            self.emit(StorageEvent::SaveRefused(LIST_UNREADABLE.into()))
+                .await;
+            return;
+        }
         let mut place = place.tidied();
         let existing = if place.id.is_empty() {
             None
@@ -626,6 +698,10 @@ impl Worker {
     }
 
     async fn remove(&mut self, id: &str) {
+        if !self.ensure_loaded().await {
+            // `load` already said why.
+            return;
+        }
         let Some(view) = self.find(id).await else {
             return;
         };

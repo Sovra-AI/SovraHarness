@@ -185,7 +185,7 @@ impl Actor {
     }
 
     pub(super) async fn start(&mut self, plan: TrainingPlan) -> Result<(), String> {
-        if self.state.tune.busy() {
+        if self.tune_working() {
             return Err(
                 "This computer is teaching a real AI model. Pause it before starting another training."
                     .into(),
@@ -512,7 +512,7 @@ impl Actor {
         if self.state.phase != TrainingPhase::Paused {
             return Ok(());
         }
-        if self.state.tune.busy() {
+        if self.tune_working() {
             return Err(
                 "This computer is teaching a real AI model. Pause it before resuming this training."
                     .into(),

@@ -60,7 +60,22 @@ impl AutomaticIndex for LocalFileIndex {
             .map_err(|e| db_error(&e))?;
         let worked = !jobs.is_empty();
         for job in jobs {
-            process(&mut db, &job, zone)?;
+            match process(&mut db, &job, zone) {
+                Ok(()) => {}
+                // The database itself is in trouble (busy, full): stop and try the
+                // whole pass again later.
+                Err(error) if super::is_db_error(&error) => return Err(error),
+                // This file cannot be analysed and never will be. Left pending, it
+                // would be picked first on every pass and nothing queued behind it
+                // would ever be reached, so it is marked finished instead.
+                Err(_) => {
+                    db.execute(
+                        "UPDATE index_auto_files SET next_ordinal=NULL WHERE file_id=?1 AND next_ordinal=?2 AND byte_offset=?3",
+                        params![job.file, job.ordinal, job.offset],
+                    )
+                    .map_err(|e| db_error(&e))?;
+                }
+            }
         }
         Ok(worked || backfilling)
     }

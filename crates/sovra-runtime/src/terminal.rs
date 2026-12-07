@@ -2,9 +2,11 @@
 //! and running commands. The rules themselves are pure, in
 //! `sovra_core::terminal`; this module does the waiting, the processes and the file.
 
+mod durable;
 mod host;
 mod process;
 
+pub(crate) use durable::{replace_file, set_file_aside};
 pub(crate) use process::{GroupGuard, own_group as own_process_group};
 
 use std::collections::HashMap;
@@ -205,9 +207,12 @@ impl TerminalRuntime {
                 }
             }
             TerminalCommand::Stop { call_id } => {
+                // A call is in `running` from the moment it is made, so a Stop
+                // pressed between the approval and the process starting is kept.
                 if let Some(stop) = lock(&shared.running).remove(&call_id) {
                     let _ = stop.send(());
-                } else if let Some(waiting) = lock(&shared.waiting).remove(&call_id) {
+                }
+                if let Some(waiting) = lock(&shared.waiting).remove(&call_id) {
                     let _ = waiting.answer.send(TerminalDecision::Deny);
                 }
             }
@@ -298,15 +303,19 @@ async fn load_policy(path: &Path) -> TerminalPolicy {
     match tokio::fs::read(path).await {
         Ok(bytes) => match serde_json::from_slice::<SettingsFile>(&bytes) {
             Ok(file) if file.version == SETTINGS_VERSION => file.policy,
+            // The next save replaces the file. Rules written by a newer Sovra, or
+            // a damaged file, are moved aside first so they are not lost for good.
             Ok(file) => {
                 tracing::warn!(
                     version = file.version,
-                    "unknown terminal settings version; using defaults"
+                    "unknown terminal settings version; kept aside, using defaults"
                 );
+                keep_aside(path).await;
                 TerminalPolicy::default()
             }
             Err(error) => {
-                tracing::warn!(%error, "unreadable terminal settings; using defaults");
+                tracing::warn!(%error, "unreadable terminal settings; kept aside, using defaults");
+                keep_aside(path).await;
                 TerminalPolicy::default()
             }
         },
@@ -318,15 +327,17 @@ async fn load_policy(path: &Path) -> TerminalPolicy {
     }
 }
 
+async fn keep_aside(path: &Path) {
+    let path = path.to_owned();
+    let _ = tokio::task::spawn_blocking(move || set_file_aside(&path)).await;
+}
+
 async fn write_settings(path: &Path, file: &SettingsFile) -> std::io::Result<()> {
     let json = serde_json::to_vec_pretty(file).map_err(std::io::Error::other)?;
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent).await?;
-    }
-    // Write-then-rename so a crash never leaves half a file.
-    let temporary = path.with_extension("json.tmp");
-    tokio::fs::write(&temporary, json).await?;
-    tokio::fs::rename(&temporary, path).await
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || replace_file(&path, &json))
+        .await
+        .map_err(std::io::Error::other)?
 }
 
 /// A handle on the cached login-shell environment (see [`TerminalRuntime::environment`]).
@@ -361,6 +372,14 @@ pub(crate) struct CommandHost {
 impl CommandHost {
     pub(crate) fn os(&self) -> sovra_core::terminal::HostOs {
         self.shared.host.os
+    }
+
+    /// The login-shell environment these commands run with, for helpers that
+    /// start a program themselves (formatters) and must find the same tools.
+    pub(crate) fn environment(&self) -> LoginEnvironment {
+        LoginEnvironment {
+            shared: Arc::clone(&self.shared),
+        }
     }
 
     /// Runs `command` in `dir` until it exits, times out or `stop` fires. Output
@@ -441,6 +460,19 @@ impl Drop for RunGuard {
             };
             self.shared.emit(TerminalEvent::Call(call));
         }
+    }
+}
+
+/// Keeps a call's stop button in `running` from the moment the call is made
+/// until it settles, so Stop and switching the terminal off always find it.
+struct StopSlot<'a> {
+    shared: &'a Shared,
+    call_id: String,
+}
+
+impl Drop for StopSlot<'_> {
+    fn drop(&mut self) {
+        lock(&self.shared.running).remove(&self.call_id);
     }
 }
 
@@ -549,6 +581,15 @@ async fn execute_owned(
     needs_approval: bool,
     mut parent_dead: oneshot::Receiver<()>,
 ) -> Option<TerminalOutcome> {
+    // Findable by Stop and by the off switch before anything else happens: there
+    // is no moment between the approval and the process when the call is in
+    // neither map.
+    let (stop, mut stopped) = oneshot::channel();
+    lock(&shared.running).insert(call.call_id.clone(), stop);
+    let _slot = StopSlot {
+        shared: &shared,
+        call_id: call.call_id.clone(),
+    };
     if needs_approval {
         let (answer, decision) = oneshot::channel();
         lock(&shared.waiting).insert(
@@ -602,9 +643,21 @@ async fn execute_owned(
         Err(oneshot::error::TryRecvError::Empty)
     );
 
+    // The person may have switched the terminal off, or pressed Stop, since the
+    // policy was read or the card was answered (saving "always allow" takes a
+    // moment). Nothing starts then.
+    if !lock(&shared.policy).enabled {
+        return Some(settle(&shared, call, CallStatus::Disabled));
+    }
+    if stopped.try_recv().is_ok() {
+        return Some(settle(
+            &shared,
+            call,
+            CallStatus::Stopped { duration_ms: 0 },
+        ));
+    }
+
     call.status = CallStatus::Running;
-    let (stop, stopped) = oneshot::channel();
-    lock(&shared.running).insert(call.call_id.clone(), stop);
     shared.emit(TerminalEvent::Call(call.clone()));
     let mut guard = RunGuard {
         shared: Arc::clone(&shared),

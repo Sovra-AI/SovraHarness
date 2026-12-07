@@ -38,6 +38,15 @@ impl Events {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if let Event::Code(event) = &event {
             state.apply(event);
+            // This copy exists for the transcripts alone. Opened files and
+            // folder listings belong to the screen; kept here they would pile
+            // up for every session opened in this run.
+            state.files.clear();
+            // An archived session's history is saved; opening it again restores
+            // it from there, exactly as after a restart.
+            if let CodeEvent::Archived { session_id } = event {
+                state.transcripts.remove(session_id);
+            }
         }
         // Keep reducer and delivery order identical across concurrent tool tasks.
         self.outgoing.try_send(event).map_err(|_| SendError(()))

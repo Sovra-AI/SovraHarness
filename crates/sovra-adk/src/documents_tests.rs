@@ -73,6 +73,8 @@ struct BatchLlm {
     peak: AtomicUsize,
     calls: AtomicUsize,
     fail_containing: Option<&'static str>,
+    /// Sections holding this come back with no text at all.
+    silent_containing: Option<&'static str>,
     requests: Mutex<Vec<LlmRequest>>,
 }
 
@@ -118,6 +120,17 @@ impl Llm for BatchLlm {
             && document.contains(marker)
         {
             return Err(adk_core::AdkError::model("provider unavailable"));
+        }
+        if let Some(marker) = self.silent_containing
+            && document.contains(marker)
+        {
+            // Only a finish reason, as when thinking used the whole answer.
+            let empty = LlmResponse {
+                finish_reason: Some(FinishReason::MaxTokens),
+                turn_complete: true,
+                ..LlmResponse::default()
+            };
+            return Ok(Box::pin(stream::once(async move { Ok(empty) })));
         }
         // A vision double: it "sees" media and reports the labels it was given.
         let reply = if has_media {
@@ -341,6 +354,29 @@ fn a_failed_batch_is_reported_and_the_read_is_not_called_complete() {
             .as_str()
             .expect("guidance")
             .contains("Not everything")
+    );
+}
+
+/// Regression: a batch that came back empty counted as "read, nothing
+/// relevant", and the result said every section was read.
+#[test]
+fn an_empty_batch_reply_is_unread_not_nothing_relevant() {
+    let llm = Arc::new(BatchLlm {
+        silent_containing: Some("termination"),
+        ..BatchLlm::default()
+    });
+    let tool = whole(
+        &llm,
+        vec![file("a", "a.txt", long_text(8, 2, "termination clause"))],
+    );
+    let result = drive(tool.read(&json!({"question":"termination"})));
+    assert_eq!(result["complete"], false, "{result}");
+    let unreadable = result["unreadable_sections"].as_array().expect("failures");
+    assert_eq!(unreadable.len(), 1, "{result}");
+    assert_eq!(unreadable[0]["sections"], "1–4");
+    assert_eq!(
+        unreadable[0]["reason"],
+        "The AI returned nothing for this part."
     );
 }
 

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sovra_core::code::{PermissionRule, RuleEffect, RuleTarget};
 
-use crate::private_storage::{io_error, private_directory, private_file};
+use crate::private_storage::{io_error, private_directory, write_private_now};
 
 const FILE: &str = "approvals.json";
 /// Per project; a runaway "always" loop must not grow the file without end.
@@ -90,21 +90,17 @@ impl Approvals {
         Ok(())
     }
 
-    /// Whole-file replace through a sibling temp file, so a crash leaves the old
-    /// file intact.
+    /// Whole-file replace through a uniquely named sibling that is synced to disk
+    /// before it takes the file's place, so a crash or a power cut leaves either
+    /// the old approvals or the new ones, never an empty file.
     fn write(&self) -> Result<(), String> {
         let bytes = serde_json::to_vec_pretty(&self.saved)
             .map_err(|_| "Could not encode the saved approvals.".to_owned())?;
-        let temp = self.path.with_extension("json.tmp");
-        std::fs::write(&temp, bytes).map_err(|error| io_error(&error))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600))
-                .map_err(|error| io_error(&error))?;
-        }
-        private_file(&temp)?;
-        std::fs::rename(&temp, &self.path).map_err(|error| io_error(&error))
+        let directory = self
+            .path
+            .parent()
+            .ok_or("The saved approvals have no folder.")?;
+        write_private_now(directory, FILE, &bytes)
     }
 }
 
@@ -143,7 +139,11 @@ mod tests {
         assert_eq!(reloaded.for_project("/work/a"), vec![saved]);
         assert_eq!(reloaded.for_project("/work/b").len(), 1);
         assert_eq!(reloaded.for_project("/work/c"), [] as [PermissionRule; 0]);
-        assert!(!directory.join("approvals.json.tmp").exists());
+        let left: Vec<_> = std::fs::read_dir(&directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left, [FILE], "no temporary file is left behind");
 
         let mut reloaded = reloaded;
         reloaded.clear("/work/a").unwrap();

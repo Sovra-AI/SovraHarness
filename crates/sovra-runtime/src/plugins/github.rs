@@ -3,6 +3,7 @@
 //! File contents come from the commit-pinned raw address, so a branch moving during
 //! the download cannot mix two versions.
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use futures::{StreamExt as _, TryStreamExt as _};
@@ -41,6 +42,25 @@ pub(super) struct Snapshot {
 }
 
 /// An error sentence as a clause: "The skill name…." becomes "the skill name…".
+/// One client for every GitHub read (see `super::downloader` for why).
+fn client() -> Result<reqwest::Client, SkillError> {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    // Redirects are refused so a moved repository is reported, not silently followed.
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(10))
+        // A large listing on a slow connection keeps going while data arrives.
+        .read_timeout(super::DOWNLOAD_IDLE)
+        .timeout(super::DOWNLOAD_LONGEST)
+        .user_agent("Sovra")
+        .build()
+        .map_err(|_| SkillError("The GitHub reader could not start.".into()))?;
+    Ok(CLIENT.get_or_init(|| client).clone())
+}
+
 pub(super) struct Reader {
     client: reqwest::Client,
     hosts: GitHubHosts,
@@ -48,16 +68,8 @@ pub(super) struct Reader {
 
 impl Reader {
     pub(super) fn new(hosts: &GitHubHosts) -> Result<Self, SkillError> {
-        // Redirects are refused so a moved repository is reported, not silently followed.
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(20))
-            .connect_timeout(Duration::from_secs(10))
-            .user_agent("Sovra")
-            .build()
-            .map_err(|_| SkillError("The GitHub reader could not start.".into()))?;
         Ok(Self {
-            client,
+            client: client()?,
             hosts: hosts.clone(),
         })
     }

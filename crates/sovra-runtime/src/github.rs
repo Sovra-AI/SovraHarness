@@ -118,6 +118,14 @@ struct Pending {
     before: GitHubState,
 }
 
+/// The wait ends with its attempt, including when the worker is stopped at quit;
+/// a wait left running would hold up closing the app.
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
 struct Worker {
     connector: Option<Arc<dyn GitHubConnector>>,
     state: Arc<RwLock<GitHubState>>,
@@ -228,7 +236,7 @@ impl Worker {
                 if let Some(pending) = self.pending.take() {
                     pending.task.abort();
                     self.attempt += 1;
-                    self.publish(pending.before).await;
+                    self.publish(pending.before.clone()).await;
                 }
             }
             GitHubCommand::Disconnect => {
@@ -252,10 +260,7 @@ impl Worker {
     /// Replaces any attempt in progress, keeping what it would go back to.
     async fn begin_attempt(&mut self) -> (u64, GitHubState) {
         let before = match self.pending.take() {
-            Some(previous) => {
-                previous.task.abort();
-                previous.before
-            }
+            Some(previous) => previous.before.clone(),
             None => self.state.read().await.clone(),
         };
         self.attempt += 1;
@@ -335,7 +340,7 @@ impl Worker {
                 }
             }
             Err(error) => {
-                self.publish(pending.before).await;
+                self.publish(pending.before.clone()).await;
                 self.notice(error.to_string()).await;
             }
         }

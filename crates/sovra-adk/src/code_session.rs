@@ -24,9 +24,9 @@ use sovra_core::code::question::{QuestionOption, QuestionPrompt};
 use sovra_core::code::subagent::SubagentRequest;
 use sovra_core::code::webfetch::{FetchFormat, MAX_FETCH_TIMEOUT_SECS, WebFetchRequest};
 use sovra_core::code::{
-    CodeToolRequest, DEFAULT_KNOWLEDGE_LIMIT, DEFAULT_READ_LINES, DEFAULT_SEARCH_LIMIT,
-    MAX_KNOWLEDGE_LIMIT, MAX_RESULTS, PermissionMode, ProjectAccess, ProjectInstruction, TodoItem,
-    TodoStatus,
+    CodeToolOutcome, CodeToolRequest, DEFAULT_KNOWLEDGE_LIMIT, DEFAULT_READ_LINES,
+    DEFAULT_SEARCH_LIMIT, MAX_KNOWLEDGE_LIMIT, MAX_RESULTS, PermissionMode, ProjectAccess,
+    ProjectInstruction, TodoItem, TodoStatus,
 };
 use sovra_core::terminal::{DEFAULT_TIMEOUT_SECS, MAX_TIMEOUT_SECS};
 
@@ -197,6 +197,73 @@ struct Compaction {
     /// Whether this turn called a tool; reset each turn, so never saved.
     #[serde(skip)]
     used_tools: bool,
+    /// What this turn did with its plan; reset each turn, so never saved.
+    #[serde(skip)]
+    plan: PlanThisTurn,
+}
+
+/// What the nudge rule needs to know about the current turn.
+#[derive(Debug, Clone, Copy, Default)]
+struct PlanThisTurn {
+    /// The turn wrote its todo list. Open items left by an earlier turn are not
+    /// this turn's unfinished work.
+    touched: bool,
+    /// The latest tool step asked the developer something or was declined, so the
+    /// next move is theirs.
+    waiting_on_person: bool,
+}
+
+/// Counts what the turn is waiting on other than the model: a running tool (a
+/// command, an approval card, a question, a subagent) or the pause before a retry.
+/// The model is not expected to say anything meanwhile.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct OtherWaits(Arc<std::sync::atomic::AtomicUsize>);
+
+impl OtherWaits {
+    /// Counted until the returned guard drops, also when the wait is abandoned.
+    pub(crate) fn begin(&self) -> OtherWait {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        OtherWait(Arc::clone(&self.0))
+    }
+
+    fn any(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst) > 0
+    }
+}
+
+pub(crate) struct OtherWait(Arc<std::sync::atomic::AtomicUsize>);
+
+impl Drop for OtherWait {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Project access that reports each call as a wait on something other than the model.
+#[derive(Debug)]
+struct WaitingAccess {
+    inner: Arc<dyn ProjectAccess>,
+    waits: OtherWaits,
+}
+
+#[async_trait::async_trait]
+impl ProjectAccess for WaitingAccess {
+    fn root(&self) -> &str {
+        self.inner.root()
+    }
+
+    fn offers_subagents(&self) -> bool {
+        self.inner.offers_subagents()
+    }
+
+    fn plan_open(&self) -> usize {
+        self.inner.plan_open()
+    }
+
+    async fn call(&self, call_id: &str, request: CodeToolRequest) -> CodeToolOutcome {
+        let _wait = self.waits.begin();
+        self.inner.call(call_id, request).await
+    }
 }
 
 impl std::fmt::Debug for CodeHelper {
@@ -257,8 +324,9 @@ impl CodeHelper {
         }
     }
 
-    /// The model, wrapped to retry when retries are on.
-    fn model(&self) -> Arc<dyn adk_core::Llm> {
+    /// The model, wrapped to retry when retries are on. A retry pause is reported
+    /// to `waits`, so the stall bound does not count it as a silent model.
+    fn model(&self, waits: Option<&OtherWaits>) -> Arc<dyn adk_core::Llm> {
         let llm = crate::thinking::code_default(
             Arc::clone(&self.harness.llm),
             self.harness.provider_kind,
@@ -266,7 +334,13 @@ impl CodeHelper {
             self.harness.thinking,
         );
         match &self.retries {
-            Some(hooks) => Arc::new(crate::code_retry::RetryingLlm::new(llm, hooks.clone())),
+            Some(hooks) => {
+                let retrying = crate::code_retry::RetryingLlm::new(llm, hooks.clone());
+                Arc::new(match waits {
+                    Some(waits) => retrying.reporting_waits(waits.clone()),
+                    None => retrying,
+                })
+            }
             None => llm,
         }
     }
@@ -320,7 +394,7 @@ impl CodeHelper {
         let agent = LlmAgentBuilder::new("Summary")
             .description("Summarises a Code session so it can continue.")
             .instruction(compaction::summary_instruction(previous.is_some()))
-            .model(self.model())
+            .model(self.model(None))
             .build()
             .map_err(|error| harness.safe_error(&error))?;
         let summaries = Arc::new(InMemorySessionService::new());
@@ -436,10 +510,14 @@ impl CodeHelper {
         turn: &CodeTurn,
         deltas: &Sender<CodeDelta>,
     ) -> Result<String, String> {
-        self.state().used_tools = false;
+        {
+            let mut state = self.state();
+            state.used_tools = false;
+            state.plan = PlanThisTurn::default();
+        }
         let mut reply = self.run_once(turn, deltas).await?;
         let mut nudges = 0;
-        while should_nudge(&reply, self.access.plan_open(), nudges) {
+        while should_nudge(&reply, self.unfinished_plan_items(turn), nudges) {
             nudges += 1;
             let _ = deltas
                 .send(CodeDelta::Nudged {
@@ -455,6 +533,21 @@ impl CodeHelper {
             reply = self.run_once(&follow, deltas).await?;
         }
         Ok(reply)
+    }
+
+    /// Open plan items this turn may be told to carry on with. None when the plan
+    /// is left over from an earlier turn (the developer may have asked something
+    /// unrelated), in Plan mode (the helper must stop and wait), or when the last
+    /// step was declined or asked the developer a question.
+    fn unfinished_plan_items(&self, turn: &CodeTurn) -> usize {
+        let (touched, waiting) = {
+            let state = self.state();
+            (state.plan.touched, state.plan.waiting_on_person)
+        };
+        if turn.mode == PermissionMode::Plan || !touched || waiting {
+            return 0;
+        }
+        self.access.plan_open()
     }
 
     /// One turn, with the overflow recovery; the nudges above wrap it.
@@ -486,7 +579,11 @@ impl CodeHelper {
     ) -> Result<String, (String, String)> {
         let harness = &self.harness;
         let fail = |error: &dyn std::fmt::Display| (error.to_string(), harness.safe_error(&error));
-        let runner = self.runner(turn).await.map_err(|error| fail(&error))?;
+        let waits = OtherWaits::default();
+        let runner = self
+            .runner(turn, &waits)
+            .await
+            .map_err(|error| fail(&error))?;
         let mut stream = runner
             .run_str(
                 DEFAULT_USER_ID,
@@ -500,12 +597,14 @@ impl CodeHelper {
         let mut last_end: Option<(Option<adk_core::FinishReason>, Option<String>, bool)> = None;
         let mut last_preparing: Option<std::time::Instant> = None;
         // The runtime's timer (the retry hooks' sleep) ticks while the stream is
-        // silent. The response headers are back by now, so silence means the body is
-        // streaming something with nothing to show (tool-call arguments, which
+        // silent. While the model is the one being waited for, silence means the body
+        // is streaming something with nothing to show (tool-call arguments, which
         // OpenAI-style adapters hand over only when the step ends): each tick says the
         // step is being prepared. Silence for the whole bound means the request is
-        // dead, and a plain error beats a turn that waits forever. Without hooks (unit
-        // tests of the loop) there is neither.
+        // dead, and a plain error beats a turn that waits forever. The stream is just
+        // as silent while a tool runs (a long command, an approval card, a question,
+        // a subagent) or a retry waits; that is not the model's silence and is never
+        // counted. Without hooks (unit tests of the loop) there is neither.
         let sleep = self.retries.as_ref().map(|hooks| hooks.sleep.clone());
         let tick = PREPARING_EVERY.min(self.stall);
         let mut quiet = std::time::Duration::ZERO;
@@ -518,6 +617,10 @@ impl CodeHelper {
                         item
                     }
                     futures::future::Either::Right(((), _)) => {
+                        if waits.any() {
+                            quiet = std::time::Duration::ZERO;
+                            continue;
+                        }
                         quiet += tick;
                         if quiet >= self.stall {
                             let secs = self.stall.as_secs();
@@ -552,6 +655,7 @@ impl CodeHelper {
             if has_call {
                 self.state().used_tools = true;
             }
+            self.note_tool_step(&event);
             if event.llm_response.turn_complete || event.llm_response.finish_reason.is_some() {
                 last_end = Some((
                     event.llm_response.finish_reason,
@@ -601,28 +705,62 @@ impl CodeHelper {
         Ok(reply)
     }
 
-    async fn runner(&self, turn: &CodeTurn) -> Result<Runner, crate::Error> {
+    /// Keeps what the nudge rule needs to know about the turn's tool steps.
+    fn note_tool_step(&self, event: &adk_core::Event) {
+        let Some(content) = &event.llm_response.content else {
+            return;
+        };
+        let mut state = self.state();
+        for part in &content.parts {
+            match part {
+                Part::FunctionCall { name, .. } => {
+                    if name == TODOS_TOOL {
+                        state.plan.touched = true;
+                    }
+                    // A new step: only a question leaves the next move with the developer.
+                    state.plan.waiting_on_person = name == QUESTION_TOOL;
+                }
+                Part::FunctionResponse {
+                    function_response, ..
+                } if function_response
+                    .response
+                    .get("status")
+                    .and_then(Value::as_str)
+                    == Some("declined") =>
+                {
+                    state.plan.waiting_on_person = true;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    async fn runner(&self, turn: &CodeTurn, waits: &OtherWaits) -> Result<Runner, crate::Error> {
         let harness = &self.harness;
+        let access: Arc<dyn ProjectAccess> = Arc::new(WaitingAccess {
+            inner: Arc::clone(&self.access),
+            waits: waits.clone(),
+        });
         let mut builder = crate::work_log::harden(
             LlmAgentBuilder::new("Code")
                 .description("Reads, edits and verifies code in the developer's project folder.")
                 .instruction(self.instruction_with_summary(turn))
-                .model(self.model()),
+                .model(self.model(Some(waits))),
             CODE_MAX_STEPS,
         )
         // An edit or command can wait on the developer's approval card.
         .tool_timeout(crate::terminal::TERMINAL_TOOL_TIMEOUT);
-        for tool in tools(&self.access) {
+        for tool in tools(&access) {
             builder = builder.tool(tool);
         }
-        for tool in connected_tools(&turn.remote_tools, &self.access) {
+        for tool in connected_tools(&turn.remote_tools, &access) {
             builder = builder.tool(tool);
         }
         if turn.search.is_some() {
             for kind in [Kind::WebSearch, Kind::ReadPage] {
                 builder = builder.tool(Arc::new(CodeTool {
                     kind,
-                    access: Arc::clone(&self.access),
+                    access: Arc::clone(&access),
                 }));
             }
         }
@@ -869,6 +1007,9 @@ impl Tool for ConnectedCodeTool {
     }
 }
 
+const TODOS_TOOL: &str = "update_todos";
+const QUESTION_TOOL: &str = "question";
+
 fn tools(access: &Arc<dyn ProjectAccess>) -> Vec<Arc<dyn Tool>> {
     Kind::ALL
         .into_iter()
@@ -899,13 +1040,13 @@ impl Tool for CodeTool {
             Kind::Edit => "edit_file",
             Kind::Write => "write_file",
             Kind::Run => "run_command",
-            Kind::Todos => "update_todos",
+            Kind::Todos => TODOS_TOOL,
             Kind::Fetch => "webfetch",
             Kind::WebSearch => "web_search",
             Kind::ReadPage => "read_web_page",
             Kind::Skill => "skill",
             Kind::Knowledge => "search_knowledge",
-            Kind::Question => "question",
+            Kind::Question => QUESTION_TOOL,
             Kind::Subagent => "subagent",
         }
     }

@@ -35,8 +35,15 @@ enum Input {
     Command(AuthCommand),
     Decision(sovra_core::decisions::DecisionCommand),
     /// What the Google browser hand-off produced.
-    GoogleOutcome(Box<Result<GoogleIdentity, String>>),
+    GoogleOutcome {
+        /// Which browser hand-off this answers; an older one is ignored.
+        attempt: u64,
+        outcome: Box<Result<GoogleIdentity, String>>,
+    },
 }
+
+const RECORDS_UNREADABLE: &str =
+    "Your saved sign-in details could not be opened, so nothing was changed. Try again.";
 
 /// Handle the runtime loop uses to hand work to the auth task.
 pub(crate) struct AuthRuntime {
@@ -62,7 +69,9 @@ impl AuthRuntime {
             events,
             records: AuthRecords::default(),
             pending_load: false,
+            loaded: true,
             browser_wait: None,
+            attempt: 0,
             inbox: inbox.clone(),
         };
         let task = handle.spawn(actor.run(rx));
@@ -106,6 +115,12 @@ struct Actor {
     records: AuthRecords,
     /// A `Load` arrived before the store did; answer once records exist.
     pending_load: bool,
+    /// The saved records are in `records` (or there is no store). While false,
+    /// nothing is saved: an unread list of accounts is not an empty one.
+    loaded: bool,
+    /// Counts browser hand-offs, so a late answer from a cancelled or replaced
+    /// one cannot sign anyone in.
+    attempt: u64,
     /// The task awaiting the loopback redirect; aborted on cancel/retry.
     browser_wait: Option<tokio::task::JoinHandle<()>>,
     inbox: Sender<Input>,
@@ -138,22 +153,62 @@ impl Actor {
                     .await;
                     let _ = self.events.send(Event::Decisions(event)).await;
                 }
-                Input::GoogleOutcome(outcome) => self.google_outcome(*outcome).await,
+                Input::GoogleOutcome { attempt, outcome } if attempt == self.attempt => {
+                    self.google_outcome(*outcome).await;
+                }
+                Input::GoogleOutcome { .. } => {}
             }
         }
         self.stop_browser_wait();
     }
 
     async fn load(&mut self) {
-        let Some(store) = &self.store else { return };
+        let Some(store) = &self.store else {
+            self.loaded = true;
+            return;
+        };
         match store.load_auth().await {
-            Ok(Some(saved)) => self.records = saved,
-            Ok(None) => {}
-            Err(error) => tracing::warn!(%error, "saved sign-in records unreadable"),
+            Ok(saved) => {
+                if let Some(saved) = saved {
+                    self.records = saved;
+                }
+                self.loaded = true;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "saved sign-in records unreadable");
+                self.loaded = false;
+            }
         }
     }
 
+    /// Tries the read again after a failure. Returns whether the saved
+    /// accounts are known, so the caller may change and save them.
+    async fn ensure_loaded(&mut self) -> bool {
+        if !self.loaded {
+            self.load().await;
+        }
+        self.loaded
+    }
+
     async fn command(&mut self, command: AuthCommand) {
+        let known = self.ensure_loaded().await;
+        // These read or add to the saved accounts. Acting on an unread list
+        // would turn people away or save a new list over the real one.
+        let needs_accounts = match &command {
+            AuthCommand::CreateAccount { .. }
+            | AuthCommand::SignIn { .. }
+            | AuthCommand::ContinueLocalProfile { .. }
+            | AuthCommand::StartGoogleSignIn => true,
+            AuthCommand::Load
+            | AuthCommand::ContinueAsGuest
+            | AuthCommand::CancelGoogleSignIn
+            | AuthCommand::SignOut => false,
+        };
+        if needs_accounts && !known {
+            return self
+                .fail(AuthField::General, RECORDS_UNREADABLE.into())
+                .await;
+        }
         match command {
             AuthCommand::Load => {
                 if self.store.is_none() {
@@ -344,6 +399,7 @@ impl Actor {
                 .await;
         };
         self.stop_browser_wait();
+        let attempt = self.attempt;
         // RFC 8252 §7.3: an OS-assigned ephemeral port on the IPv4 loopback.
         // The redirect URI uses the literal `127.0.0.1`, so one listener is enough.
         let listener = match TcpListener::bind(("127.0.0.1", 0)).await {
@@ -380,7 +436,10 @@ impl Actor {
         let inbox = self.inbox.clone();
         self.browser_wait = Some(self.handle.spawn(async move {
             let outcome = await_google(listener, flow).await;
-            let _ = inbox.try_send(Input::GoogleOutcome(Box::new(outcome)));
+            let _ = inbox.try_send(Input::GoogleOutcome {
+                attempt,
+                outcome: Box::new(outcome),
+            });
         }));
     }
 
@@ -390,6 +449,11 @@ impl Actor {
             Ok(identity) => identity,
             Err(message) => return self.fail(AuthField::General, message).await,
         };
+        if !self.ensure_loaded().await {
+            return self
+                .fail(AuthField::General, RECORDS_UNREADABLE.into())
+                .await;
+        }
         let new_account = self.records.account_by_email(&identity.email).is_none();
         let account = if new_account {
             let account = AuthAccount {
@@ -471,6 +535,8 @@ impl Actor {
     }
 
     fn stop_browser_wait(&mut self) {
+        // An answer already on its way from the stopped wait no longer counts.
+        self.attempt += 1;
         if let Some(task) = self.browser_wait.take() {
             task.abort();
         }
@@ -485,6 +551,12 @@ impl Actor {
     }
 
     async fn save(&self) {
+        if !self.loaded {
+            // A guest visit or sign-out still works for this session, but it
+            // must not replace accounts that were never read.
+            tracing::warn!("sign-in records not saved: the saved ones were never read");
+            return;
+        }
         if let Some(store) = &self.store
             && let Err(error) = store.save_auth(&self.records).await
         {
@@ -559,5 +631,59 @@ fn denied_message(reason: &str) -> String {
         "Sign-in was cancelled in the browser. Nothing was changed.".to_owned()
     } else {
         format!("Google could not finish the sign-in ({reason}). Try again.")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression: a browser answer that was already queued when the person
+    /// pressed Cancel still signed them in.
+    #[tokio::test]
+    async fn a_google_answer_from_a_cancelled_attempt_signs_nobody_in() {
+        let (events_tx, events) = async_channel::unbounded();
+        let runtime = AuthRuntime::start(
+            None,
+            None,
+            None,
+            events_tx,
+            &tokio::runtime::Handle::current(),
+        );
+        runtime.attach_store(None);
+        let answer = |attempt| Input::GoogleOutcome {
+            attempt,
+            outcome: Box::new(Ok(GoogleIdentity {
+                email: "sam@example.com".into(),
+                full_name: "Sam".into(),
+                refresh_token: None,
+            })),
+        };
+        // The wait that produced this answer was attempt 0; Cancel ends it.
+        runtime.handle(AuthCommand::CancelGoogleSignIn);
+        runtime.inbox.try_send(answer(0)).expect("queued");
+        runtime.handle(AuthCommand::Load);
+        loop {
+            match events.recv().await.expect("event") {
+                Event::Auth(AuthEvent::SignedIn { .. }) => {
+                    panic!("a cancelled attempt must not sign in")
+                }
+                Event::Auth(AuthEvent::Loaded { session, .. }) => {
+                    assert_eq!(session, None);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        // The current attempt's answer still works.
+        runtime.inbox.try_send(answer(1)).expect("queued");
+        loop {
+            if let Event::Auth(AuthEvent::SignedIn { session, .. }) =
+                events.recv().await.expect("event")
+            {
+                assert_eq!(session.email, "sam@example.com");
+                break;
+            }
+        }
     }
 }

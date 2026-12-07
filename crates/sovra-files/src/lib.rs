@@ -72,6 +72,7 @@ impl LocalFileStore {
         let staging = self
             .directory
             .join(format!(".{}-preparing", content.attachment.id));
+        clear_stale_staging(&self.directory);
         fs::create_dir(&staging).map_err(storage_error)?;
         let result = (|| {
             set_directory_permissions(&staging)?;
@@ -102,7 +103,12 @@ impl LocalFileStore {
             if destination.exists() {
                 return Err(FileError("This file has already been added.".into()));
             }
-            fs::rename(&staging, destination).map_err(storage_error)
+            // The files are on disk before the folder gets its real name, so a power
+            // loss cannot leave a named attachment with empty files in it.
+            sync_directory(&staging);
+            fs::rename(&staging, destination).map_err(storage_error)?;
+            sync_directory(&self.directory);
+            Ok(())
         })();
         if result.is_err() {
             let _ = fs::remove_dir_all(&staging);
@@ -462,7 +468,12 @@ fn prepare_for(
         });
         String::new()
     } else {
-        let Some(document) = extract_document(name, &mime, bytes, mode, observer, &mut warnings)?
+        // The decoder above has already said this is not text, unless it was skipped
+        // for a format that is read another way. It scans the whole file several
+        // times, so the readers below are told instead of asking again.
+        let not_text = mime != "application/pdf" && !detection::formatted_text(&mime, bytes);
+        let Some(document) =
+            extract_document(name, &mime, bytes, mode, observer, &mut warnings, not_text)?
         else {
             return Ok(prepared(inspected(attachment, bytes, mode), warnings));
         };
@@ -559,6 +570,7 @@ fn extract_document(
     mode: ReadMode,
     observer: Option<&dyn sovra_core::file_index::ScanObserver>,
     warnings: &mut Vec<String>,
+    not_text: bool,
 ) -> Result<Option<String>, FileError> {
     if archives::is_archive(mime) {
         return archives::extract(name, mime, bytes, mode, observer, warnings);
@@ -572,7 +584,7 @@ fn extract_document(
     {
         return archives::extract(name, "application/zip", bytes, mode, observer, warnings);
     }
-    extract_single_document(name, mime, bytes, mode, observer, warnings)
+    read_single_document(name, mime, bytes, mode, observer, warnings, not_text)
 }
 
 fn extract_single_document(
@@ -583,6 +595,22 @@ fn extract_single_document(
     observer: Option<&dyn sovra_core::file_index::ScanObserver>,
     warnings: &mut Vec<String>,
 ) -> Result<Option<String>, FileError> {
+    read_single_document(name, mime, bytes, mode, observer, warnings, false)
+}
+
+/// `not_text`: the caller has already run the strict text decoder over these bytes
+/// and it found no text, so it is not run again here.
+fn read_single_document(
+    name: &str,
+    mime: &str,
+    bytes: &[u8],
+    mode: ReadMode,
+    observer: Option<&dyn sovra_core::file_index::ScanObserver>,
+    warnings: &mut Vec<String>,
+    not_text: bool,
+) -> Result<Option<String>, FileError> {
+    // `Some(true)` once the bytes are known not to decode as text.
+    let mut undecodable = not_text.then_some(true);
     if bytes.starts_with(b"bplist00") {
         return property_list::extract(bytes, mode, observer);
     }
@@ -605,11 +633,11 @@ fn extract_single_document(
             }
         });
     }
-    if mime != "application/pdf"
-        && !detection::formatted_text(mime, bytes)
-        && let Some(text) = text::decode_with_limit(bytes, mode.text_bytes())?
-    {
-        return Ok(Some(text.content.into_owned()));
+    if !not_text && mime != "application/pdf" && !detection::formatted_text(mime, bytes) {
+        if let Some(text) = text::decode_with_limit(bytes, mode.text_bytes())? {
+            return Ok(Some(text.content.into_owned()));
+        }
+        undecodable = Some(true);
     }
     let cancel_token = observer.map(|_| xberg::cancellation::CancellationToken::new());
     // Runtime owns the watcher; its guard limits registration to this decode.
@@ -671,7 +699,7 @@ fn extract_single_document(
             if mode.indexed() {
                 warnings.push("If the reader reports a size limit, choose a larger Document reading budget in Folder settings. Other reading problems may require repairing or converting the original file.".into());
             }
-            if mime == "application/pdf" {
+            if mime == "application/pdf" || undecodable == Some(true) {
                 return Ok(None);
             }
             return text::decode_with_limit(bytes, mode.text_bytes())
@@ -685,8 +713,13 @@ fn extract_single_document(
         if matches!(
             document.metadata.format,
             Some(xberg::types::FormatMetadata::Text(_))
-        ) && text::decode_with_limit(bytes, mode.text_bytes())?.is_none()
-        {
+        ) && if let Some(known) = undecodable {
+            known
+        } else {
+            let known = text::decode_with_limit(bytes, mode.text_bytes())?.is_none();
+            undecodable = Some(known);
+            known
+        } {
             warnings.push(format!("{name}: The file could not be decoded as text. Readable byte fragments are not treated as document content."));
             continue;
         }
@@ -821,7 +854,47 @@ fn private_write(path: &Path, bytes: &[u8]) -> Result<(), FileError> {
         options.mode(0o600);
     }
     let mut file = options.open(path).map_err(storage_error)?;
-    file.write_all(bytes).map_err(storage_error)
+    file.write_all(bytes).map_err(storage_error)?;
+    file.sync_all().map_err(storage_error)
+}
+
+/// Makes a folder's entries durable where the system can sync a folder. Best effort:
+/// the save itself has already succeeded.
+fn sync_directory(path: &Path) {
+    #[cfg(not(unix))]
+    let _ = path;
+    #[cfg(unix)]
+    if let Ok(folder) = File::open(path) {
+        let _ = folder.sync_all();
+    }
+}
+
+/// How long a staging folder must sit untouched before it counts as left over from
+/// an upload that was interrupted, not one that is still being written.
+const STALE_STAGING: std::time::Duration = std::time::Duration::from_hours(1);
+
+/// Removes staging folders that an interrupted upload left behind. Nothing reads
+/// them, and each can hold a whole upload.
+fn clear_stale_staging(directory: &Path) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !(name.starts_with('.') && name.ends_with("-preparing")) {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age >= STALE_STAGING);
+        if old && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -890,6 +963,38 @@ mod tests {
         store.discard(&attachment.id).unwrap();
         assert!(store.load(&attachment.id).is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staging_folders_left_by_an_interrupted_upload_are_cleared_by_the_next_save() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source.txt");
+        fs::write(&source, "Keep this evidence.").unwrap();
+        let managed = root.path().join("managed");
+        fs::create_dir_all(&managed).unwrap();
+        let stale = managed.join(".interrupted-preparing");
+        let fresh = managed.join(".uploading-preparing");
+        for folder in [&stale, &fresh] {
+            fs::create_dir(folder).unwrap();
+            fs::write(folder.join("text.txt"), "partial").unwrap();
+        }
+        File::open(&stale)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - 2 * STALE_STAGING)
+            .unwrap();
+
+        let store = LocalFileStore::new(managed);
+        let attachment = store.prepare("new-file", &source).unwrap();
+        assert!(!stale.exists(), "the leftover folder is still there");
+        assert!(fresh.exists(), "an upload still in progress was removed");
+        assert!(
+            store
+                .load(&attachment.id)
+                .unwrap()
+                .text
+                .contains("Keep this")
+        );
     }
 }
 

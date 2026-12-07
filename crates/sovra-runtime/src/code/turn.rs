@@ -759,7 +759,8 @@ impl Access {
         let child_session = format!("{}-{}-{number}", self.shared.session_id, task.agent.id());
         let helper = harness.code_helper(&child_session, child as Arc<dyn ProjectAccess>);
         // The child's own words aren't streamed; the parent reads its final report.
-        let (sink, _unread) = async_channel::unbounded();
+        // They are read and dropped as they come, so a long child holds none of them.
+        let (sink, unread) = async_channel::bounded(64);
         let turn = sovra_adk::CodeTurn {
             goal: None,
             prompt: task.prompt.clone(),
@@ -771,7 +772,13 @@ impl Access {
             skills: None,
             remote_tools: Vec::new(),
         };
-        let report = helper.run_turn(&turn, &sink).await?;
+        let run = helper.run_turn(&turn, &sink);
+        tokio::pin!(run);
+        let report = tokio::select! {
+            report = &mut run => report,
+            // Never finishes first: `sink` stays open until the turn ends.
+            () = async { while unread.recv().await.is_ok() {} } => run.await,
+        }?;
         Ok(subagent::result_text(task, &report))
     }
 
@@ -1396,6 +1403,31 @@ fn finished_report(
     }
 }
 
+/// What a running command's row shows. Only the end of the output is kept,
+/// however much the command prints and however long it runs (a background
+/// command may log for an hour).
+#[derive(Debug, Default)]
+struct LiveOutput {
+    tail: sovra_core::code::OutputTail,
+}
+
+impl LiveOutput {
+    /// Adds finished `lines` and returns the row text, ending in the unfinished
+    /// `partial` line. `partial` is not kept: the next update repeats or ends it.
+    fn update(&mut self, lines: &[String], partial: &str) -> String {
+        for line in lines {
+            self.tail.push(line);
+            self.tail.push("\n");
+        }
+        if partial.is_empty() {
+            return self.tail.shown();
+        }
+        let mut with_partial = self.tail.clone();
+        with_partial.push(partial);
+        with_partial.shown()
+    }
+}
+
 /// One command run as an owned task: streams output to its transcript row, settles
 /// the row when it ends, hands the result to a waiting foreground call, and queues a
 /// notice for the helper's next turn when nobody was waiting.
@@ -1430,16 +1462,10 @@ impl Job {
             let session_id = session_id.clone();
             let background = Arc::clone(&self.background);
             async move {
-                let mut text = String::new();
+                let mut shown = LiveOutput::default();
                 while let Ok(event) = output_rx.recv().await {
                     if let Event::Terminal(TerminalEvent::Output { lines, partial, .. }) = event {
-                        for line in lines {
-                            text.push_str(&line);
-                            text.push('\n');
-                        }
-                        let mut shown = text.clone();
-                        shown.push_str(&partial);
-                        row.output = output_tail(&shown);
+                        row.output = shown.update(&lines, &partial);
                         row.state = if background.load(Ordering::Relaxed) {
                             CallState::Background
                         } else {

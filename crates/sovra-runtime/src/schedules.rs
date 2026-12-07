@@ -263,7 +263,9 @@ impl SchedulesRuntime {
         let store = store.unwrap_or_else(|| Arc::new(MemoryScheduleStore::default()));
         let (messages, inbox) = async_channel::bounded(64);
         let (tapped_tx, tapped_rx) = async_channel::unbounded();
+        let open_sessions = OpenSessions::default();
         let worker = Worker {
+            open_sessions: open_sessions.clone(),
             store,
             book: ScheduleBook::default(),
             events: events.clone(),
@@ -281,7 +283,12 @@ impl SchedulesRuntime {
         };
         let task = handle.spawn(worker.run(inbox));
         let tap_inbox = messages.clone();
-        let tap = handle.spawn(tap_agent_lifecycle(tapped_rx, events, tap_inbox));
+        let tap = handle.spawn(tap_agent_lifecycle(
+            tapped_rx,
+            events,
+            tap_inbox,
+            open_sessions,
+        ));
         (
             Self {
                 messages,
@@ -369,10 +376,16 @@ impl Drop for SchedulesRuntime {
     }
 }
 
+/// Sessions of scheduled runs that have not ended, kept by the worker. Every
+/// event of every chat passes the tap below; this lets an ordinary chat's
+/// ending go straight through instead of waiting on the worker's queue.
+type OpenSessions = Arc<std::sync::Mutex<std::collections::HashSet<String>>>;
+
 async fn tap_agent_lifecycle(
     incoming: Receiver<Event>,
     outgoing: Sender<Event>,
     inbox: Sender<Message>,
+    open_sessions: OpenSessions,
 ) {
     while let Ok(event) = incoming.recv().await {
         // Ordinary chat ends with the Agent events; deep research, coding and
@@ -394,7 +407,13 @@ async fn tap_agent_lifecycle(
             } => Some((session_id, Some(message))),
             _ => None,
         };
-        if let Some((session_id, error)) = ending {
+        let scheduled = ending.filter(|(session_id, _)| {
+            open_sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(session_id.as_str())
+        });
+        if let Some((session_id, error)) = scheduled {
             let _ = inbox
                 .send(Message::RunFinished {
                     session_id: session_id.clone(),
@@ -436,6 +455,9 @@ struct Worker {
     /// Searches for due research tasks. They run beside the worker so one slow
     /// search never holds up other tasks; dropping the worker cancels them.
     searches: tokio::task::JoinSet<()>,
+    /// Shared with the event tap; refreshed whenever the book is saved, which
+    /// always happens before a run's work is started.
+    open_sessions: OpenSessions,
 }
 
 impl Worker {
@@ -463,6 +485,7 @@ impl Worker {
         self.loaded = true;
         self.last_load_error = None;
         let closed = fail_stale_runs(&mut self.book, now());
+        self.note_open_sessions();
         // Place every task in this computer's zone: a move since the last
         // session, or a book saved before zones were kept. 9:00 stays 9:00.
         let zone = self.zone();
@@ -602,9 +625,18 @@ impl Worker {
                     .map_err(|error| error.to_string())?;
             }
             ScheduleCommand::Delete { id } => {
+                // A deleted task's open run would never be closed or stopped.
+                let open = self.open_prompt_runs(&id);
                 let _ = delete_in_book(&mut self.book, &id);
+                self.persist_and_snapshot().await?;
+                self.stop_runs(open).await;
+                return Ok(self.book.clone());
             }
             ScheduleCommand::RunNow { id, session_id } => {
+                if self.book.is_running(&id) {
+                    // Said out loud: a second press would otherwise do nothing, silently.
+                    return Err("That task is already running.".to_owned());
+                }
                 match run_now_in_book(&mut self.book, &id, session_id, at) {
                     Ok(Some(fire)) => {
                         self.persist_and_snapshot().await?;
@@ -658,10 +690,41 @@ impl Worker {
             self.detected_zone = previous_zone;
             return Err(error);
         }
+        // Marking a run failed does not end its work: stop it, or it keeps its
+        // tools, its open question and its place in the queue for the AI.
+        self.stop_runs(effect.timed_out).await;
         for fire in effect.fire {
             self.dispatch_fire(fire).await;
         }
         Ok(())
+    }
+
+    /// Sessions of runs of task `id` that asked the AI and have not ended.
+    /// Message and search runs are left out: they end through the messaging path.
+    fn open_prompt_runs(&self, id: &str) -> Vec<String> {
+        let asks_the_ai = self
+            .book
+            .schedules
+            .iter()
+            .any(|item| item.id == id && item.send.is_none() && item.research.is_none());
+        if !asks_the_ai {
+            return Vec::new();
+        }
+        self.book
+            .runs
+            .iter()
+            .filter(|run| run.schedule_id == id && run.finished_at.is_none())
+            .map(|run| run.session_id.clone())
+            .collect()
+    }
+
+    async fn stop_runs(&self, sessions: Vec<String>) {
+        for session_id in sessions {
+            let _ = self
+                .commands_tx
+                .send(Command::InterruptSession { session_id })
+                .await;
+        }
     }
 
     async fn dispatch_fire(&mut self, fire: DueFire) {
@@ -771,7 +834,24 @@ impl Worker {
         })
     }
 
+    /// Tells the event tap which runs are open. Called before anything is
+    /// dispatched, so a run's ending is never mistaken for an ordinary chat's.
+    fn note_open_sessions(&self) {
+        let open = self
+            .book
+            .runs
+            .iter()
+            .filter(|run| run.finished_at.is_none())
+            .map(|run| run.session_id.clone())
+            .collect();
+        *self
+            .open_sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = open;
+    }
+
     async fn persist(&self) -> Result<(), String> {
+        self.note_open_sessions();
         let store = self.store.clone();
         let book = self.book.clone();
         tokio::task::spawn_blocking(move || store.save(&book))
@@ -1371,6 +1451,93 @@ mod tests {
         };
         assert_eq!(prompt, "plan this week's meals");
         assert_eq!(room, &sovra_core::teams::TeamRoom::ordinary());
+    }
+
+    /// Regression: a run given up on after two hours was only marked failed.
+    /// Its work kept going, so it must be told to stop. The same goes for the
+    /// open run of a deleted task, and a second "run now" must say why it did nothing.
+    #[tokio::test]
+    async fn a_run_that_is_given_up_on_or_deleted_is_told_to_stop() {
+        const HOUR: i64 = 3_600_000;
+        let (events_tx, events) = async_channel::unbounded();
+        let (commands_tx, commands) = async_channel::unbounded();
+        let (runtime, _tapped) = SchedulesRuntime::start(
+            Some(Arc::new(MemoryScheduleStore::default())),
+            events_tx,
+            commands_tx,
+            &tokio::runtime::Handle::current(),
+            surroundings(
+                Arc::new(|| Some(LocalZone::utc())),
+                SearchClient::from_fn(|_| std::future::pending()),
+            ),
+        );
+        let next = || async {
+            tokio::time::timeout(Duration::from_secs(5), commands.recv())
+                .await
+                .expect("a command arrives")
+                .expect("command")
+        };
+        runtime.send(ScheduleCommand::Create {
+            name: "Stuck".into(),
+            cadence: "every hour".into(),
+            prompt: "Wait for an answer nobody gives".into(),
+            send: None,
+        });
+        let first_tick = now_ms() + 2 * HOUR;
+        runtime.send(ScheduleCommand::Tick {
+            now: Timestamp(first_tick),
+        });
+        let Command::RunPrompt {
+            session_id: stuck, ..
+        } = next().await
+        else {
+            panic!("the task fires");
+        };
+
+        runtime.send(ScheduleCommand::Tick {
+            now: Timestamp(first_tick + 3 * HOUR),
+        });
+        assert_eq!(
+            next().await,
+            Command::InterruptSession {
+                session_id: stuck.clone()
+            },
+            "the run that was given up on is stopped"
+        );
+        let Command::RunPrompt {
+            session_id: second, ..
+        } = next().await
+        else {
+            panic!("the task runs again");
+        };
+        assert_ne!(second, stuck);
+
+        let id = stuck
+            .split("-at-")
+            .next()
+            .expect("the session names its task")
+            .to_owned();
+        runtime.send(ScheduleCommand::RunNow {
+            id: id.clone(),
+            session_id: None,
+        });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while let Ok(event) = events.recv().await {
+                if let Event::Schedule(ScheduleEvent::Error(message)) = event {
+                    assert_eq!(message, "That task is already running.");
+                    return;
+                }
+            }
+        })
+        .await
+        .expect("a second run-now says the task is already running");
+
+        runtime.send(ScheduleCommand::Delete { id });
+        assert_eq!(
+            next().await,
+            Command::InterruptSession { session_id: second },
+            "a deleted task's open run is stopped"
+        );
     }
 
     fn now_ms() -> i64 {

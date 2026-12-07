@@ -15,13 +15,15 @@ pub use repository::{RepositoryCheck, check_repository};
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{
     Mutex,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
+use std::time::Duration;
 
 use sovra_core::skills::{
     MAX_SKILL_BYTES, MAX_SKILLS, Skill, SkillCatalog, SkillError, SkillListing, SkillStore,
@@ -32,11 +34,103 @@ const MAX_RESOURCE_BYTES: usize = 128 * 1024;
 const MAX_PACKAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PACKAGE_FILES: usize = 128;
 static NEXT_WRITE: AtomicU64 = AtomicU64::new(0);
+/// A staging entry from another process is only a leftover once it is this old;
+/// a second running copy of the app may still be writing a younger one.
+const STALE_STAGING: Duration = Duration::from_secs(600);
 
 #[derive(Debug)]
 pub struct LocalSkillStore {
     directory: PathBuf,
     writes: Mutex<()>,
+    /// Leftover staging entries are looked for once per store.
+    swept: AtomicBool,
+}
+
+/// The commands already taken while a listing is built, so each folder is
+/// checked against them without rebuilding and copying the whole catalogue.
+/// Applies the same rules as [`SkillCatalog::new`].
+struct Taken {
+    names: BTreeSet<String>,
+    skills: usize,
+}
+
+impl Taken {
+    fn built_in() -> Self {
+        let builtin = sovra_core::skills::builtin_skills();
+        Self {
+            names: builtin
+                .iter()
+                .flat_map(|skill| std::iter::once(&skill.name).chain(&skill.aliases))
+                .cloned()
+                .collect(),
+            skills: builtin.len(),
+        }
+    }
+
+    /// Accepts `skill` and claims its commands, or says why it cannot join.
+    fn admit(&mut self, skill: &Skill) -> Result<(), SkillError> {
+        if self.skills >= MAX_SKILLS {
+            return Err(SkillError(format!(
+                "At most {MAX_SKILLS} skills can be installed."
+            )));
+        }
+        skill.validate()?;
+        let mut own = BTreeSet::new();
+        for name in std::iter::once(&skill.name).chain(&skill.aliases) {
+            if self.names.contains(name) || !own.insert(name) {
+                return Err(SkillError(format!(
+                    "The command /{name} is already in use."
+                )));
+            }
+        }
+        self.names.extend(own.into_iter().cloned());
+        self.skills += 1;
+        Ok(())
+    }
+}
+
+/// Removes `.import-<pid>-<n>` and `.write-<pid>-<n>` entries in `directory`
+/// that another process left behind (a crash or kill mid-write) at least
+/// `older_than` ago. This process's own entries are in use and never touched.
+/// Best effort: a leftover that cannot be removed is tried again next start.
+pub(crate) fn remove_stale_staging(directory: &Path, older_than: Duration) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(rest) = name
+            .strip_prefix(".import-")
+            .or_else(|| name.strip_prefix(".write-"))
+        else {
+            continue;
+        };
+        let pid = rest
+            .split('-')
+            .next()
+            .and_then(|pid| pid.parse::<u32>().ok());
+        if pid.is_none_or(|pid| pid == std::process::id()) {
+            continue;
+        }
+        let Ok(metadata) = entry.path().symlink_metadata() else {
+            continue;
+        };
+        let old_enough = metadata
+            .modified()
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age >= older_than);
+        if !old_enough {
+            continue;
+        }
+        let removed = if metadata.is_dir() {
+            fs::remove_dir_all(entry.path())
+        } else {
+            fs::remove_file(entry.path())
+        };
+        // Best effort: whatever could not be removed is tried again next start.
+        let _ = removed;
+    }
 }
 
 impl LocalSkillStore {
@@ -44,6 +138,22 @@ impl LocalSkillStore {
         Self {
             directory,
             writes: Mutex::new(()),
+            swept: AtomicBool::new(false),
+        }
+    }
+
+    /// Clears staging leftovers in the skills folder and in each skill's folder.
+    fn sweep(root: &Path, older_than: Duration) {
+        remove_stale_staging(root, older_than);
+        let Ok(entries) = fs::read_dir(root) else {
+            return;
+        };
+        for entry in entries.flatten().take(MAX_SKILLS) {
+            if !entry.file_name().to_string_lossy().starts_with('.')
+                && entry.file_type().is_ok_and(|kind| kind.is_dir())
+            {
+                remove_stale_staging(&entry.path(), older_than);
+            }
         }
     }
 
@@ -74,31 +184,37 @@ impl LocalSkillStore {
 impl SkillStore for LocalSkillStore {
     fn list(&self) -> Result<SkillListing, SkillError> {
         let root = self.root()?;
-        let mut result = SkillListing::default();
-        let mut entries = fs::read_dir(&root)
-            .map_err(|error| io_error(&error))?
-            .take(MAX_SKILLS + 1)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| io_error(&error))?;
-        if entries.len() > MAX_SKILLS {
-            return Err(SkillError(format!(
-                "The skills folder exceeds {MAX_SKILLS} entries."
-            )));
+        if !self.swept.swap(true, Ordering::Relaxed) {
+            Self::sweep(&root, STALE_STAGING);
         }
-        entries.sort_by_key(fs::DirEntry::file_name);
-        for entry in entries {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') {
+        let mut result = SkillListing::default();
+        // Hidden entries (staging leftovers, `.DS_Store`) are not skills and do
+        // not count toward the limit. The scan itself stays bounded.
+        let mut entries = Vec::new();
+        for entry in fs::read_dir(&root)
+            .map_err(|error| io_error(&error))?
+            .take(MAX_SKILLS * 4)
+        {
+            let entry = entry.map_err(|error| io_error(&error))?;
+            if entry.file_name().to_string_lossy().starts_with('.') {
                 continue;
             }
+            entries.push(entry);
+            if entries.len() > MAX_SKILLS {
+                return Err(SkillError(format!(
+                    "The skills folder exceeds {MAX_SKILLS} entries."
+                )));
+            }
+        }
+        entries.sort_by_key(fs::DirEntry::file_name);
+        let mut taken = Taken::built_in();
+        for entry in entries {
+            let name = entry.file_name().to_string_lossy().into_owned();
             let loaded = (|| {
                 let directory = self.location(&name)?;
                 let content = read_text(&directory.join("SKILL.md"), MAX_SKILL_BYTES)?;
                 let skill = format::decode(&content, &name)?;
-                let mut candidates = sovra_core::skills::builtin_skills();
-                candidates.extend(result.skills.clone());
-                candidates.push(skill.clone());
-                SkillCatalog::new(candidates)?;
+                taken.admit(&skill)?;
                 Ok::<_, SkillError>(skill)
             })();
             match loaded {

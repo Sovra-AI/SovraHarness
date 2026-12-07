@@ -200,7 +200,8 @@ impl SurrealStore {
         } else {
             let lang = language.name();
             let index = format!("episode_stems_{lang}");
-            self.query(&format!("DEFINE ANALYZER IF NOT EXISTS words_{lang} TOKENIZERS blank,class FILTERS lowercase,snowball({lang}); DEFINE INDEX IF NOT EXISTS {index} ON episode FIELDS content FULLTEXT ANALYZER words_{lang} BM25;"),surrealdb::types::Object::default()).await?;
+            self.language_index(&index, "episode", "content", lang)
+                .await?;
             index
         };
         let mut bindings = surrealdb::types::Object::default();

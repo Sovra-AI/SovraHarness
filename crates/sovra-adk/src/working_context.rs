@@ -106,6 +106,7 @@ impl AdkHarness {
         };
         let mut base = self.clone();
         base.sessions = Arc::new(InMemorySessionService::new());
+        base.keep_plain_model();
         base.llm = Arc::new(ContextModel {
             inner: self.llm.clone(),
             context: context.clone(),

@@ -11,6 +11,8 @@ use tokio::sync::Mutex;
 
 use crate::ActiveRun;
 
+const COULD_NOT_OPEN: &str = "Your helpers could not be opened. Try again.";
+
 /// One team turn the command loop is ready to start.
 pub(crate) struct TeamRunRequest {
     pub session_id: String,
@@ -55,7 +57,12 @@ impl TeamRuntime {
 
     async fn apply(&self, command: TeamCommand) -> TeamEvent {
         let mut guard = self.load().await;
-        let members = guard.get_or_insert_with(teams::default_team);
+        // A team that could not be read is not an empty team: saving now would
+        // put the starting helpers over the person's own.
+        let Some(members) = guard.as_mut() else {
+            return TeamEvent::Error(COULD_NOT_OPEN.into());
+        };
+        let before = members.clone();
         let event = match command {
             TeamCommand::Load => {
                 return TeamEvent::Loaded {
@@ -95,31 +102,40 @@ impl TeamRuntime {
             && let Err(error) = store.save_team(members).await
         {
             tracing::warn!(%error, "failed to save team");
+            // Never show a change as saved when it was not.
+            *members = before;
+            return TeamEvent::Error("Your change could not be saved. Try again.".into());
         }
         event
     }
 
+    /// The team, read from the store once. Left `None` when the read failed, so
+    /// the next call tries again and nothing is saved over the unread team.
     async fn load(&self) -> tokio::sync::MutexGuard<'_, Option<Vec<TeamMember>>> {
         let mut members = self.members.lock().await;
-        if members.is_none()
-            && let Some(store) = &self.store
-        {
-            match store.load_team().await {
-                Ok(Some(saved)) => {
-                    let before = saved.len();
-                    let merged = teams::merge_shipped(saved);
-                    let added = merged.len() != before;
-                    *members = Some(merged);
-                    if added
-                        && let Some(current) = members.as_ref()
-                        && let Err(error) = store.save_team(current).await
-                    {
-                        tracing::warn!(%error, "failed to save team");
-                    }
+        if members.is_some() {
+            return members;
+        }
+        let Some(store) = &self.store else {
+            *members = Some(teams::default_team());
+            return members;
+        };
+        match store.load_team().await {
+            Ok(Some(saved)) => {
+                let before = saved.len();
+                let merged = teams::merge_shipped(saved);
+                let added = merged.len() != before;
+                *members = Some(merged);
+                if added
+                    && let Some(current) = members.as_ref()
+                    && let Err(error) = store.save_team(current).await
+                {
+                    tracing::warn!(%error, "failed to save team");
                 }
-                Ok(None) => {}
-                Err(error) => tracing::warn!(%error, "failed to load team"),
             }
+            // Nothing saved yet: the starting helpers are the team.
+            Ok(None) => *members = Some(teams::default_team()),
+            Err(error) => tracing::warn!(%error, "failed to load team"),
         }
         members
     }
@@ -143,11 +159,13 @@ impl TeamRuntime {
         let interactive = crate::model_priority::interactive();
         let task = handle.spawn(async move {
             let _interactive = interactive;
+            // An unreadable team still gets a turn from the starting helpers, but
+            // they are not kept: the next call reads the saved team again.
             let members = runtime
                 .load()
                 .await
-                .get_or_insert_with(teams::default_team)
-                .clone();
+                .clone()
+                .unwrap_or_else(teams::default_team);
             let turn = TeamTurn {
                 run_id: format!("team-{}", crate::remembering::source_key()),
                 session_id: session_id.clone(),

@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use sovra_core::code::{
-    GitStatus, GitWorktree, configured_worktree_folder, sovra_worktree, valid_branch_name,
-    valid_commit_message,
+    GitStatus, GitWorktree, alternative_worktree_folder, configured_worktree_folder,
+    sovra_worktree, valid_branch_name, valid_commit_message,
 };
-use tokio::io::AsyncReadExt as _;
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _};
 
 /// Reading status and listing worktrees.
 const QUICK: Duration = Duration::from_secs(30);
@@ -19,6 +19,12 @@ const SLOW: Duration = Duration::from_secs(120);
 const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 /// Error text shown to the developer.
 const MAX_ERROR_CHARS: usize = 600;
+/// Longest single record (one path) taken from a streamed listing.
+const MAX_RECORD_BYTES: u64 = 16 * 1024;
+/// Said when git printed more than [`MAX_OUTPUT_BYTES`]. Cutting the list short
+/// would look like a complete answer, so the call fails and says why.
+const TOO_MUCH_OUTPUT: &str =
+    "git listed more than Sovra can read at once (this folder has a great many files).";
 
 struct Output {
     stdout: String,
@@ -43,12 +49,74 @@ async fn git(dir: &Path, args: &[&str], timeout: Duration) -> Result<Output, Str
     git_with(dir, &[], args, timeout).await
 }
 
-async fn git_with(
+/// Runs `git -C dir args…` whose output is a NUL-separated list of any length,
+/// sending the records to `batches` (up to `batch` at a time) as they arrive
+/// instead of holding the list. A folder's first snapshot lists every file in
+/// it, which no fixed bound fits. Returns `(success, stderr)`.
+pub(super) async fn git_env_records(
     dir: &Path,
     env: &[(&str, &str)],
     args: &[&str],
     timeout: Duration,
-) -> Result<Output, String> {
+    batch: usize,
+    batches: tokio::sync::mpsc::Sender<Vec<String>>,
+) -> Result<(bool, String), String> {
+    let mut child = spawn(dir, env, args)?;
+    let _group = crate::terminal::GroupGuard::new(child.id());
+    let stdout = child.stdout.take().ok_or("Could not read git's output.")?;
+    let stderr = child.stderr.take().ok_or("Could not read git's output.")?;
+    let run = async {
+        let records = async {
+            let mut reader = tokio::io::BufReader::new(stdout);
+            let mut record = Vec::new();
+            let mut pending = Vec::with_capacity(batch);
+            loop {
+                record.clear();
+                let read = (&mut reader)
+                    .take(MAX_RECORD_BYTES)
+                    .read_until(0, &mut record)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                if read == 0 {
+                    if !pending.is_empty() {
+                        let _ = batches.send(pending).await;
+                    }
+                    return Ok::<_, String>(());
+                }
+                if record.last() == Some(&0) {
+                    record.pop();
+                } else if u64::try_from(record.len()).unwrap_or(u64::MAX) >= MAX_RECORD_BYTES {
+                    return Err("git listed a path too long to read.".to_owned());
+                }
+                if !record.is_empty() {
+                    pending.push(String::from_utf8_lossy(&record).into_owned());
+                }
+                if pending.len() >= batch {
+                    let full = std::mem::replace(&mut pending, Vec::with_capacity(batch));
+                    // The reader is gone: nobody wants the rest of the list.
+                    if batches.send(full).await.is_err() {
+                        return Err("The file list was no longer wanted.".to_owned());
+                    }
+                }
+            }
+        };
+        let errors = async {
+            let mut err = Vec::new();
+            let mut stderr = stderr.take(MAX_OUTPUT_BYTES);
+            stderr.read_to_end(&mut err).await.map(|_| err)
+        };
+        let (records, errors) = tokio::join!(records, errors);
+        records?;
+        let err = errors.map_err(|error| error.to_string())?;
+        let status = child.wait().await.map_err(|error| error.to_string())?;
+        Ok::<_, String>((status.success(), String::from_utf8_lossy(&err).into_owned()))
+    };
+    tokio::time::timeout(timeout, run)
+        .await
+        .map_err(|_| format!("git {} took too long and was stopped.", args[0]))?
+}
+
+fn spawn(dir: &Path, env: &[(&str, &str)], args: &[&str]) -> Result<tokio::process::Child, String> {
     let mut command = tokio::process::Command::new("git");
     command
         .arg("-C")
@@ -67,13 +135,22 @@ async fn git_with(
         .env("LC_ALL", "C")
         .kill_on_drop(true);
     crate::terminal::own_process_group(&mut command);
-    let mut child = command.spawn().map_err(|error| {
+    command.spawn().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             "Git isn't installed, or isn't on this computer's PATH.".to_owned()
         } else {
             format!("Could not start git: {error}")
         }
-    })?;
+    })
+}
+
+async fn git_with(
+    dir: &Path,
+    env: &[(&str, &str)],
+    args: &[&str],
+    timeout: Duration,
+) -> Result<Output, String> {
+    let mut child = spawn(dir, env, args)?;
     // Ends git and anything it started (hooks) if this future is dropped or times out.
     let _group = crate::terminal::GroupGuard::new(child.id());
     let stdout = child.stdout.take().ok_or("Could not read git's output.")?;
@@ -89,6 +166,11 @@ async fn git_with(
         // Close the pipes first so git can't block writing past the bound.
         drop(stdout);
         drop(stderr);
+        // At the bound git was still writing: it is stopped by the closed pipe,
+        // and what was read is not the whole answer.
+        if u64::try_from(out.len()).unwrap_or(u64::MAX) >= MAX_OUTPUT_BYTES {
+            return Err(TOO_MUCH_OUTPUT.to_owned());
+        }
         let status = child.wait().await.map_err(|error| error.to_string())?;
         Ok::<_, String>(Output {
             stdout: String::from_utf8_lossy(&out).into_owned(),
@@ -218,9 +300,15 @@ pub(super) async fn new_worktree_at(
     let main = worktrees
         .first()
         .map_or_else(|| root.clone(), |tree| PathBuf::from(&tree.path));
-    let folder = configured_worktree_folder(&main, &branch, directory, home)?;
+    let mut folder = configured_worktree_folder(&main, &branch, directory, home)?;
     if tokio::fs::try_exists(&folder).await.unwrap_or(true) {
-        return Err(format!("{} already exists.", folder.display()));
+        // `feat/login` and `feat-login` flatten to one folder name. The branch
+        // itself is free (checked above), so it gets a second folder of its own.
+        let taken = folder;
+        folder = alternative_worktree_folder(&taken, &branch);
+        if tokio::fs::try_exists(&folder).await.unwrap_or(true) {
+            return Err(format!("{} already exists.", taken.display()));
+        }
     }
     if directory.is_none() {
         ignore_sovra_folder(&main).await?;

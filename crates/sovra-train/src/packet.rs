@@ -131,22 +131,37 @@ impl Compute {
 /// A panic on the card calls `retire` first. Work the card refuses as invalid is
 /// refused outright, since it is invalid on any engine; any other failure on
 /// the card (a result that is not a number, say) is left to the processor to
-/// decide.
+/// decide. When the processor then does the same work without trouble, the card
+/// was wrong and is retired too: left in use, a card that keeps failing would
+/// make every step of the run happen twice, slower than the processor alone.
 fn card_first<T>(
     card: Option<&Engine>,
     work: &impl Fn(&Engine) -> Result<T, TrainingError>,
     retire: impl FnOnce(),
     on_processor: impl FnOnce() -> Result<T, TrainingError>,
 ) -> Result<T, TrainingError> {
+    let mut failed_on_card = false;
+    let mut retire = Some(retire);
     if let Some(card) = card {
         match catch_unwind(AssertUnwindSafe(|| work(card))) {
             Ok(Ok(done)) => return Ok(done),
             Ok(Err(TrainingError::InvalidWork)) => return Err(TrainingError::InvalidWork),
-            Ok(Err(_)) => {}
-            Err(_) => retire(),
+            Ok(Err(_)) => failed_on_card = true,
+            Err(_) => {
+                if let Some(retire) = retire.take() {
+                    retire();
+                }
+            }
         }
     }
-    on_processor()
+    let done = on_processor();
+    if failed_on_card
+        && done.is_ok()
+        && let Some(retire) = retire.take()
+    {
+        retire();
+    }
+    done
 }
 
 /// The windows step `step` reads. The Starter table reads the whole packet as
@@ -265,6 +280,14 @@ mod tests {
     /// Runs one step with a pretend card and reports the answer, whether the
     /// card was retired, and whether the processor was asked.
     fn step(card: Option<Card>) -> (Result<&'static str, TrainingError>, bool, bool) {
+        step_with(card, Ok("processor"))
+    }
+
+    /// [`step`], with what the processor answers when it is asked.
+    fn step_with(
+        card: Option<Card>,
+        processor: Result<&'static str, TrainingError>,
+    ) -> (Result<&'static str, TrainingError>, bool, bool) {
         let engine = Engine::processor();
         let retired = Cell::new(false);
         let asked = Cell::new(false);
@@ -279,7 +302,7 @@ mod tests {
             || retired.set(true),
             || {
                 asked.set(true);
-                Ok("processor")
+                processor
             },
         );
         (answer, retired.get(), asked.get())
@@ -296,8 +319,16 @@ mod tests {
             step(Some(Card::Refuses)),
             (Err(TrainingError::InvalidWork), false, false)
         );
-        // Any other failure is the processor's to decide; the card stays.
-        assert_eq!(step(Some(Card::Fails)), (Ok("processor"), false, true));
+        // Any other failure is the processor's to decide. When the processor
+        // manages the same step, the card was wrong: it is retired, so the rest
+        // of the run does not do every step twice.
+        assert_eq!(step(Some(Card::Fails)), (Ok("processor"), true, true));
+        // When the processor fails on it too, the work was at fault, not the
+        // card: the card stays.
+        assert_eq!(
+            step_with(Some(Card::Fails), Err(TrainingError::Step)),
+            (Err(TrainingError::Step), false, true)
+        );
     }
 
     #[test]

@@ -95,7 +95,8 @@ pub(super) struct Stepped {
     report: StepReport,
     check: Option<Measured>,
     millis: u64,
-    saved: bool,
+    /// Whether a checkpoint was due, and how writing it went.
+    saved: Option<Result<(), String>>,
 }
 
 /// A piece of a reply as it is written.
@@ -492,7 +493,16 @@ impl Actor {
                 let waiting = self.state.tune.run.as_ref().is_some_and(|run| {
                     run.phase == TunePhase::Downloading && run.model == Some(key)
                 });
-                if teach_after && waiting {
+                if teach_after && waiting && (self.state.phase.busy() || self.held_by_help()) {
+                    // Other training was started while this download waited:
+                    // two all-cores jobs side by side would only slow both.
+                    self.set_phase(TunePhase::Paused);
+                    self.state.tune.notice = Some(format!(
+                        "{} is downloaded and checked. Press Continue once this computer's other training is paused.",
+                        key.info().title
+                    ));
+                } else if teach_after && waiting {
+                    self.yield_auto_help();
                     self.prepare_tune(Next::Continue);
                 } else {
                     self.state.tune.notice =
@@ -534,12 +544,12 @@ impl Actor {
     }
 
     async fn cancel_download(&mut self) -> Result<(), String> {
-        let waiting_run = self
-            .state
-            .tune
-            .run
-            .as_ref()
-            .is_some_and(|run| run.phase == TunePhase::Downloading);
+        // A run waiting for its model goes with that model's download, not with
+        // the download of some other model.
+        let running = self.tune.download.as_ref().map(|download| download.key);
+        let waiting_run = self.state.tune.run.as_ref().is_some_and(|run| {
+            run.phase == TunePhase::Downloading && running.is_none_or(|key| run.model == Some(key))
+        });
         if waiting_run {
             // The run never started learning: nothing of it is lost.
             self.forget_run().await;
@@ -621,7 +631,9 @@ impl Actor {
                     .into(),
             );
         }
-        if self.state.phase.busy() || self.help_task.is_some() {
+        // Only help the person chose holds teaching up; help Sovra started by
+        // itself gives way (below), whether or not a packet is out right now.
+        if self.state.phase.busy() || self.held_by_help() {
             return Err(
                 "This computer is already training another model. Pause it or stop helping first."
                     .into(),
@@ -777,17 +789,21 @@ impl Actor {
                 }
             }
             TunePhase::Paused | TunePhase::Pausing => {
-                if self.state.phase.busy() || self.help_task.is_some() {
+                if self.state.phase.busy() || self.held_by_help() {
                     return Err(
                         "This computer is already training another model. Pause it or stop helping first."
                             .into(),
                     );
                 }
+                // Teaching comes before help Sovra started by itself.
+                self.yield_auto_help();
                 if !self.state.tune.download(key).ready() {
-                    self.set_phase(TunePhase::Downloading);
+                    // The phase only says "downloading" once a download is
+                    // really under way.
                     if self.tune.download.is_none() {
                         self.start_download(key, true).await?;
                     }
+                    self.set_phase(TunePhase::Downloading);
                 } else if self.tune.session.is_some() || self.tune.job.is_some() {
                     self.tune.next = Next::Continue;
                     self.set_phase(TunePhase::Running);
@@ -915,7 +931,7 @@ impl Actor {
                 } else {
                     None
                 };
-                let saved = save && save_now(&*session, &root, notes.as_mut()).is_ok();
+                let saved = save.then(|| save_now(&*session, &root, notes.as_mut()));
                 Ok(Stepped {
                     report,
                     check,
@@ -994,6 +1010,12 @@ impl Actor {
                     if prepared.restarted {
                         run.chart.clear();
                         run.elapsed_ms = 0;
+                        // Nothing of the attempt that was set aside counts
+                        // towards this one's speed or its last result.
+                        self.tune.tokens = 0;
+                        run.loss_milli = None;
+                        run.tokens_per_second = 0;
+                        run.eta_ms = None;
                         self.state.tune.notice = Some(
                             "The saved progress could not be used, so teaching started over. The old file was set aside.".into(),
                         );
@@ -1059,9 +1081,20 @@ impl Actor {
                     self.tune.model = None;
                     self.tune.lessons = None;
                     self.tune.next = Next::Continue;
-                    self.state.tune.talk = Some(Talk::new(id));
-                    self.state.tune.notice =
-                        Some("Your taught model is ready. Talk to it below.".into());
+                    // A reply still being written keeps its conversation: the
+                    // new model is in the list and can be chosen once it ends.
+                    let replying = self.tune.talk_task.is_some()
+                        || self.state.tune.talk.as_ref().is_some_and(Talk::busy);
+                    if replying {
+                        self.state.tune.notice = Some(
+                            "Your taught model is ready. Pick it from the list when this reply is done."
+                                .into(),
+                        );
+                    } else {
+                        self.state.tune.talk = Some(Talk::new(id));
+                        self.state.tune.notice =
+                            Some("Your taught model is ready. Talk to it below.".into());
+                    }
                 }
                 Err(error) => {
                     self.tune.session = Some(session);
@@ -1109,8 +1142,17 @@ impl Actor {
             let left = u64::from(run.total_steps.saturating_sub(run.step));
             run.eta_ms = Some(run.elapsed_ms / u64::from(run.step) * left);
         }
-        if stepped.saved {
-            self.tune.saved_ms = now;
+        match &stepped.saved {
+            Some(Ok(())) => self.tune.saved_ms = now,
+            Some(Err(error)) => {
+                // Said on the page, and tried again at the next save time: not
+                // silently on every step, each paying for a whole checkpoint.
+                self.tune.saved_ms = now;
+                self.state.tune.error = Some(format!(
+                    "Teaching goes on, but its progress could not be saved: {error} If Sovra closes now, the steps since the last save are lost."
+                ));
+            }
+            None => {}
         }
         if let Some(file) = &mut self.tune.file {
             file.update(run, self.tune.tokens);
@@ -1128,10 +1170,25 @@ impl Actor {
         self.state.tune.error = Some(error);
     }
 
+    /// Whether teaching or a model download is really at work right now. A run
+    /// that only waits for a download nobody is running (paused, failed, or
+    /// not started since the app opened) holds nothing up.
+    pub(super) fn tune_working(&self) -> bool {
+        let waiting = self
+            .state
+            .tune
+            .run
+            .as_ref()
+            .is_some_and(|run| run.phase == TunePhase::Downloading);
+        self.tune.download.is_some()
+            || self.tune.job.is_some()
+            || (self.state.tune.busy() && !waiting)
+    }
+
     // ---- talking ------------------------------------------------------------
 
     fn talk(&mut self, id: TunedId, message: &str, compare: bool) -> Result<(), String> {
-        if self.state.tune.talk.as_ref().is_some_and(Talk::busy) {
+        if self.state.tune.talk.as_ref().is_some_and(Talk::busy) || self.tune.talk_task.is_some() {
             return Err("Wait for the reply to finish, or press Stop.".into());
         }
         let Some(taught) = self.state.tune.taught(id).cloned() else {
@@ -1296,23 +1353,39 @@ impl Actor {
         if let Some(task) = self.tune.talk_task.take() {
             let _ = task.await;
         }
+        let mut finished = false;
         if let Some(job) = self.tune.job.take()
             && let Ok(done) = job.await
         {
             match done {
-                Done::Stepped { session, .. }
+                // The finishing job wrote the taught model and the run's final
+                // notes, and removed the run's working files. The page has not
+                // heard yet (its phase still says "Finishing"), so saving from
+                // it now would write an unfinished run over the finished one
+                // and leave it stuck for good.
+                Done::Finished { result: Ok(_), .. } => finished = true,
+                Done::Stepped {
+                    session,
+                    result: Ok(_),
+                }
                 | Done::Saved { session, .. }
-                | Done::Finished { session, .. } => self.tune.session = Some(session),
+                | Done::Finished {
+                    session,
+                    result: Err(_),
+                } => self.tune.session = Some(session),
+                // A step that failed may have left the add-on in memory half
+                // changed: the last good checkpoint on disk stays as it is.
+                Done::Stepped { result: Err(_), .. } | Done::Prepared(Err(_)) => {}
                 Done::Prepared(Ok(prepared)) => self.tune.session = Some(prepared.session),
-                Done::Prepared(Err(_)) => {}
             }
         }
-        let completed = self
-            .state
-            .tune
-            .run
-            .as_ref()
-            .is_some_and(|run| run.phase == TunePhase::Complete);
+        let completed = finished
+            || self
+                .state
+                .tune
+                .run
+                .as_ref()
+                .is_some_and(|run| run.phase == TunePhase::Complete);
         if !completed
             && let (Some(session), Some(root), Some(run)) = (
                 self.tune.session.take(),
@@ -1373,7 +1446,14 @@ fn prepare(
             root,
         )?)),
     };
-    let checkpoint = files::read_checkpoint(root);
+    // A checkpoint that is there but cannot be read (a passing disk error, a
+    // restored backup with other permissions) is not "no checkpoint": starting
+    // over would write a new one on top of it. It is set aside first.
+    let checkpoint = files::read_checkpoint(root).unwrap_or_else(|error| {
+        tracing::warn!(%error, "the teaching checkpoint could not be read; setting it aside");
+        files::set_checkpoint_aside(root);
+        None
+    });
     let (mut session, restarted) = match checkpoint {
         Some(bytes) => match model.teach(&file.settings, &lessons, Some(&bytes)) {
             Ok(session) => (session, false),

@@ -92,18 +92,64 @@ fn pick(scores: &mut [f32], recent: &[u32], draw: &mut Draw) -> u32 {
 /// The conversation as pieces of text, leaving out the oldest messages until
 /// it fits the reading window with room for the reply.
 fn prompt(tokens: &Tokens, system: &str, turns: &[ChatTurn]) -> Result<Vec<u32>, TuneError> {
+    prompt_with(&|text| tokens.encode(text), system, turns)
+}
+
+/// [`prompt`] over any way of turning text into pieces.
+///
+/// Each message is measured once and the longest run of latest messages that
+/// fits is found by adding those up, so a long chat costs one pass over it.
+/// (Encoding the whole remaining chat again for every message left out took a
+/// pass per message.) The run found is then encoded and checked for real, and
+/// moved a message either way if the sum was a little out, so the answer is the
+/// same as trying every start in turn.
+fn prompt_with(
+    encode: &dyn Fn(&str) -> Result<Vec<u32>, TuneError>,
+    system: &str,
+    turns: &[ChatTurn],
+) -> Result<Vec<u32>, TuneError> {
     let room = (MAX_CONTEXT_TOKENS - MAX_REPLY_TOKENS) as usize;
-    for start in 0..turns.len().max(1) {
-        let ids = tokens.encode(&conversation(system, &turns[start.min(turns.len())..]))?;
+    let from = |start: usize| encode(&conversation(system, &turns[start..]));
+    let last = turns.len().saturating_sub(1);
+    // What the layout costs with no messages, and each message on top of it.
+    let frame = from(turns.len())?.len();
+    let mut start = turns.len();
+    let mut used = frame;
+    while start > 0 {
+        let turn = encode(&conversation(
+            system,
+            std::slice::from_ref(&turns[start - 1]),
+        ))?
+        .len()
+        .saturating_sub(frame);
+        if used + turn > room {
+            break;
+        }
+        used += turn;
+        start -= 1;
+    }
+    let mut start = start.min(last);
+    let mut ids = from(start)?;
+    if ids.len() <= room {
+        // Earlier messages are added back while they still fit.
+        while start > 0 {
+            let more = from(start - 1)?;
+            if more.len() > room {
+                break;
+            }
+            ids = more;
+            start -= 1;
+        }
+        return Ok(ids);
+    }
+    while start < last {
+        start += 1;
+        ids = from(start)?;
         if ids.len() <= room {
             return Ok(ids);
         }
     }
     // Even the latest message alone is too long: keep its end.
-    let ids = tokens.encode(&conversation(
-        system,
-        turns.last().map(std::slice::from_ref).unwrap_or_default(),
-    ))?;
     Ok(ids[ids.len().saturating_sub(room)..].to_vec())
 }
 
@@ -152,4 +198,109 @@ pub(crate) fn reply(
     let text = clean_reply(&tokens.decode(&written));
     on_text(&text);
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use sovra_core::training::tune::Speaker;
+
+    use super::*;
+
+    /// One piece per byte: lengths add up exactly, like a real tokenizer's do
+    /// across the chat markers.
+    fn bytes(text: &str) -> Vec<u32> {
+        text.bytes().map(u32::from).collect()
+    }
+
+    /// Every start tried in turn, as the prompt was first written.
+    fn one_by_one(
+        encode: &dyn Fn(&str) -> Result<Vec<u32>, TuneError>,
+        system: &str,
+        turns: &[ChatTurn],
+    ) -> Vec<u32> {
+        let room = (MAX_CONTEXT_TOKENS - MAX_REPLY_TOKENS) as usize;
+        for start in 0..turns.len().max(1) {
+            let ids = encode(&conversation(system, &turns[start.min(turns.len())..])).expect("ids");
+            if ids.len() <= room {
+                return ids;
+            }
+        }
+        let ids = encode(&conversation(
+            system,
+            turns.last().map(std::slice::from_ref).unwrap_or_default(),
+        ))
+        .expect("ids");
+        ids[ids.len().saturating_sub(room)..].to_vec()
+    }
+
+    fn chat(turns: usize, words: usize) -> Vec<ChatTurn> {
+        (0..turns)
+            .map(|index| ChatTurn {
+                speaker: if index % 2 == 0 {
+                    Speaker::Person
+                } else {
+                    Speaker::Model
+                },
+                text: format!("{index} {}", "word ".repeat(1 + (index * 7) % words)),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_long_chat_is_trimmed_in_one_pass_to_the_same_prompt() {
+        let room = (MAX_CONTEXT_TOKENS - MAX_REPLY_TOKENS) as usize;
+        for (turns, words) in [(0, 1), (1, 1), (3, 4), (40, 30), (300, 40)] {
+            let turns = chat(turns, words);
+            let calls = Cell::new(0usize);
+            let counting = |text: &str| {
+                calls.set(calls.get() + 1);
+                Ok(bytes(text))
+            };
+            let ids = prompt_with(&counting, "Be kind.", &turns).expect("prompt");
+            assert_eq!(
+                ids,
+                one_by_one(&|text| Ok(bytes(text)), "Be kind.", &turns),
+                "{} turns",
+                turns.len()
+            );
+            assert!(ids.len() <= room);
+            assert!(
+                calls.get() <= turns.len() + 4,
+                "{} passes for {} messages",
+                calls.get(),
+                turns.len()
+            );
+        }
+        // One message longer than the whole window keeps its end.
+        let long = vec![ChatTurn {
+            speaker: Speaker::Person,
+            text: "long ".repeat(room),
+        }];
+        let ids = prompt_with(&|text| Ok(bytes(text)), "Be kind.", &long).expect("prompt");
+        assert_eq!(ids.len(), room);
+        assert_eq!(ids, one_by_one(&|text| Ok(bytes(text)), "Be kind.", &long));
+    }
+
+    #[test]
+    fn a_tokenizer_whose_lengths_do_not_add_up_still_gets_the_same_prompt() {
+        // Pieces that join across messages (every third byte is dropped), so
+        // the sum of the parts is not the length of the whole.
+        let lossy = |text: &str| -> Result<Vec<u32>, TuneError> {
+            Ok(text
+                .bytes()
+                .enumerate()
+                .filter(|(index, _)| index % 3 != 0)
+                .map(|(_, byte)| u32::from(byte))
+                .collect())
+        };
+        for turns in [5, 60, 200] {
+            let turns = chat(turns, 50);
+            assert_eq!(
+                prompt_with(&lossy, "Be kind.", &turns).expect("prompt"),
+                one_by_one(&lossy, "Be kind.", &turns)
+            );
+        }
+    }
 }

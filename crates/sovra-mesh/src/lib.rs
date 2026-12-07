@@ -94,7 +94,15 @@ const SETTLED_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
 /// The connection it replaces, if it has been in use for a while, is closed:
 /// whatever was waiting on it was waiting for a program that is gone, and is
 /// sent again on the new one.
-fn adopt(pool: &Pool, from: DeviceId, connection: &iroh::endpoint::Connection) {
+///
+/// Returns the count of requests travelling on the connection, for the task that
+/// answers the other computer's requests on it to share.
+fn adopt(
+    pool: &Pool,
+    from: DeviceId,
+    connection: &iroh::endpoint::Connection,
+) -> Arc<std::sync::atomic::AtomicUsize> {
+    let busy = Arc::<std::sync::atomic::AtomicUsize>::default();
     let replaced = pool
         .lock()
         .expect("connection pool lock is never poisoned")
@@ -102,7 +110,7 @@ fn adopt(pool: &Pool, from: DeviceId, connection: &iroh::endpoint::Connection) {
             from,
             Pooled {
                 connection: connection.clone(),
-                busy: Arc::default(),
+                busy: busy.clone(),
                 opened: std::time::Instant::now(),
             },
         );
@@ -112,9 +120,25 @@ fn adopt(pool: &Pool, from: DeviceId, connection: &iroh::endpoint::Connection) {
     {
         replaced.connection.close(0u32.into(), b"replaced");
     }
+    busy
 }
 
-/// A pooled connection and how many requests are travelling on it right now.
+/// Forgets `connection` once it has closed, unless the pool has moved on to
+/// another one for `device` since. Without this a computer that only ever
+/// called in, then went away, would stay in the pool for good.
+fn forget(pool: &Pool, device: &DeviceId, connection: &iroh::endpoint::Connection) {
+    let mut pool = pool.lock().expect("connection pool lock is never poisoned");
+    if pool
+        .get(device)
+        .is_some_and(|pooled| pooled.connection.stable_id() == connection.stable_id())
+    {
+        pool.remove(device);
+    }
+}
+
+/// A pooled connection and how many requests are travelling on it right now, in
+/// either direction: this computer's own, and the other computer's that are
+/// being read or answered here.
 #[derive(Debug, Clone)]
 struct Pooled {
     connection: iroh::endpoint::Connection,
@@ -122,13 +146,175 @@ struct Pooled {
     opened: std::time::Instant,
 }
 
-/// Counts one request on a pooled connection. When the request ends without an
-/// answer (it failed, or the runtime stopped waiting and dropped it) and nothing
-/// else is travelling on the connection, the connection is closed and forgotten:
-/// a computer that restarted is then dialled afresh at once, not after its old
-/// connection times out. While anything else is on the connection it is left
-/// alone, so a large document is never cut off by a small question beside it
-/// running out of time.
+/// Counts one of the other computer's requests on a connection from the moment
+/// its stream is accepted until it is answered, so this computer giving up on a
+/// request of its own never closes a connection the other one is still using.
+struct Travelling(Arc<std::sync::atomic::AtomicUsize>);
+
+impl Travelling {
+    fn start(busy: &Arc<std::sync::atomic::AtomicUsize>) -> Self {
+        busy.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self(busy.clone())
+    }
+}
+
+impl Drop for Travelling {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// The most requests another computer may have open on one connection at once.
+/// Further ones wait their turn; they are not refused.
+const MAX_STREAMS_PER_CONNECTION: u32 = 16;
+
+/// How much any computer that connects may make this one hold, checked before
+/// anything is known about who is asking: the device key is in every invitation
+/// and announced on the local network, so strangers can connect too.
+#[derive(Debug, Clone, Copy)]
+struct Limits {
+    /// How long a request may take to arrive, whatever its size.
+    read_base: std::time::Duration,
+    /// Extra time allowed for each mebibyte that has arrived, so a large
+    /// document on a slow relay (tens of kilobytes a second) still gets through
+    /// while a stream that sends nothing, or a trickle, is dropped.
+    read_per_mib: std::time::Duration,
+    /// Connections other computers may have open to this one at once.
+    max_incoming: usize,
+    /// Bytes of requests that may be held, still arriving or being unpacked,
+    /// across every connection at once.
+    max_reading_bytes: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            read_base: std::time::Duration::from_secs(60),
+            read_per_mib: std::time::Duration::from_secs(60),
+            max_incoming: 256,
+            max_reading_bytes: 16 * MAX_PEER_MESSAGE_BYTES,
+        }
+    }
+}
+
+/// What other computers are making this one hold right now, against [`Limits`].
+#[derive(Debug, Default)]
+struct Intake {
+    limits: Limits,
+    incoming: std::sync::atomic::AtomicUsize,
+    reading: std::sync::atomic::AtomicUsize,
+}
+
+impl Intake {
+    /// Counts one more incoming connection, or `None` when there are too many.
+    fn admit(self: &Arc<Self>) -> Option<Admitted> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let max = self.limits.max_incoming;
+        self.incoming
+            .try_update(SeqCst, SeqCst, |open| (open < max).then_some(open + 1))
+            .ok()
+            .map(|_| Admitted(self.clone()))
+    }
+
+    /// Sets `bytes` more aside for a request that is arriving. `false` when
+    /// that would go over what all requests together may hold.
+    fn reserve(&self, held: &mut Reading, bytes: usize) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        let max = self.limits.max_reading_bytes;
+        let reserved = self
+            .reading
+            .try_update(SeqCst, SeqCst, |reading| {
+                reading.checked_add(bytes).filter(|total| *total <= max)
+            })
+            .is_ok();
+        if reserved {
+            held.bytes = held.bytes.saturating_add(bytes);
+        }
+        reserved
+    }
+}
+
+/// One incoming connection, counted until it ends.
+struct Admitted(Arc<Intake>);
+
+impl Drop for Admitted {
+    fn drop(&mut self) {
+        self.0
+            .incoming
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// The bytes one arriving request holds, given back when it has been unpacked
+/// (or dropped).
+struct Reading {
+    intake: Arc<Intake>,
+    bytes: usize,
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        self.intake
+            .reading
+            .fetch_sub(self.bytes, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// One dial to a computer in progress, and whoever is waiting for it to end.
+#[derive(Debug, Default)]
+struct Dial {
+    waiting: Vec<std::task::Waker>,
+    /// Whether the dial is over, however it went.
+    ended: bool,
+    /// Why it failed, if it did.
+    failed: Option<TransportError>,
+}
+
+/// The dials in progress, one per computer: several requests to a computer
+/// with no connection yet (as at startup) share one dial instead of each
+/// opening a connection of its own that then stays open.
+type Dials =
+    Arc<std::sync::Mutex<std::collections::BTreeMap<DeviceId, Arc<std::sync::Mutex<Dial>>>>>;
+
+/// Holds the right to dial one computer. Dropping it (the dial ended, or the
+/// runtime stopped waiting) wakes everyone waiting on it.
+struct Dialling {
+    dials: Dials,
+    device: DeviceId,
+    dial: Arc<std::sync::Mutex<Dial>>,
+    failed: Option<TransportError>,
+}
+
+impl Drop for Dialling {
+    fn drop(&mut self) {
+        let mut dials = self
+            .dials
+            .lock()
+            .expect("dial table lock is never poisoned");
+        if dials
+            .get(&self.device)
+            .is_some_and(|dial| Arc::ptr_eq(dial, &self.dial))
+        {
+            dials.remove(&self.device);
+        }
+        drop(dials);
+        let mut dial = self.dial.lock().expect("dial lock is never poisoned");
+        dial.ended = true;
+        dial.failed = self.failed.take();
+        for waker in dial.waiting.drain(..) {
+            waker.wake();
+        }
+    }
+}
+
+/// Counts one of this computer's requests on a pooled connection. When the
+/// request ends without an answer (it failed, or the runtime stopped waiting and
+/// dropped it) and nothing else is travelling on the connection in either
+/// direction, the connection is closed and forgotten: a computer that restarted
+/// is then dialled afresh at once, not after its old connection times out. While
+/// anything else is on the connection it is left alone, so a large document is
+/// never cut off by a small question beside it running out of time, whichever
+/// of the two computers is sending the document.
 struct InFlight<'a> {
     pool: &'a Pool,
     device: DeviceId,
@@ -212,10 +398,13 @@ pub struct Mesh {
     /// Addresses the group already knows, so gossip can dial members by key alone.
     known: iroh::address_lookup::memory::MemoryLookup,
     /// Joined topics and their senders.
-    topics:
-        Arc<std::sync::Mutex<std::collections::BTreeMap<[u8; 32], iroh_gossip::api::GossipSender>>>,
+    topics: Topics,
     /// Open connections to other computers, reused request after request.
     pool: Pool,
+    /// Dials in progress, so requests to one computer share a dial.
+    dials: Dials,
+    /// What other computers may make this one hold, and what they hold now.
+    intake: Arc<Intake>,
     /// Who answers requests, once [`GroupTransport::serve`] has started: a
     /// connection this computer opens carries the other computer's requests too.
     serving: Serving,
@@ -224,6 +413,42 @@ pub struct Mesh {
     /// The relays this endpoint uses now: the standard ones, or the one its
     /// person chose. Swapped in place by [`GroupTransport::use_relay`].
     relays: Arc<std::sync::Mutex<Vec<RelayUrl>>>,
+}
+
+/// Joined broadcast topics.
+type Topics = Arc<std::sync::Mutex<std::collections::BTreeMap<[u8; 32], Topic>>>;
+
+/// One broadcast topic this computer has joined, or is joining.
+#[derive(Debug)]
+struct Topic {
+    /// Which join this is, so a listener that ended forgets only its own.
+    join: u64,
+    /// `None` while the join is still under way.
+    sender: Option<iroh_gossip::api::GossipSender>,
+}
+
+/// Forgets one join of a topic when dropped: the join failed or was abandoned,
+/// or its listener ended. The next join then subscribes afresh instead of
+/// finding a topic nobody listens to.
+struct Joining {
+    topics: Topics,
+    topic: [u8; 32],
+    join: u64,
+}
+
+impl Drop for Joining {
+    fn drop(&mut self) {
+        let mut topics = self
+            .topics
+            .lock()
+            .expect("topic table lock is never poisoned");
+        if topics
+            .get(&self.topic)
+            .is_some_and(|joined| joined.join == self.join)
+        {
+            topics.remove(&self.topic);
+        }
+    }
 }
 
 /// One computer heard on this network.
@@ -282,6 +507,13 @@ impl Mesh {
                 PEER_ALPN.to_vec(),
                 iroh_gossip::net::GOSSIP_ALPN.to_vec(),
             ])
+            // One-way streams keep their default: broadcasts (iroh-gossip)
+            // travel on them over this same endpoint.
+            .transport_config(
+                iroh::endpoint::QuicTransportConfig::builder()
+                    .max_concurrent_bidi_streams(MAX_STREAMS_PER_CONNECTION.into())
+                    .build(),
+            )
             .bind()
             .await
             .map_err(|error| MeshError::Bind(error.to_string()))?;
@@ -310,6 +542,8 @@ impl Mesh {
             known,
             topics: Arc::default(),
             pool: Arc::default(),
+            dials: Arc::default(),
+            intake: Arc::default(),
             serving: Serving::default(),
             reach,
             started: std::time::Instant::now(),
@@ -317,32 +551,108 @@ impl Mesh {
         })
     }
 
-    /// The open connection to `to`, or a new one. A pooled connection that has
-    /// closed since (the other computer went away) is replaced.
-    async fn connection(&self, to: &PeerAddress) -> Result<Pooled, TransportError> {
-        let pooled = self
-            .pool
+    /// The pooled connection to `device`, if it is still open.
+    fn open_connection(&self, device: &DeviceId) -> Option<Pooled> {
+        self.pool
             .lock()
             .expect("connection pool lock is never poisoned")
-            .get(&to.device)
-            .cloned();
-        if let Some(pooled) = pooled
-            && pooled.connection.close_reason().is_none()
-        {
-            return Ok(pooled);
+            .get(device)
+            .filter(|pooled| pooled.connection.close_reason().is_none())
+            .cloned()
+    }
+
+    /// The right to dial `device`, or the connection (or failure) of the dial
+    /// that was already under way when this one asked.
+    async fn dial_turn(
+        &self,
+        device: DeviceId,
+    ) -> Result<Result<Pooled, Dialling>, TransportError> {
+        loop {
+            if let Some(pooled) = self.open_connection(&device) {
+                return Ok(Ok(pooled));
+            }
+            let under_way = {
+                let mut dials = self
+                    .dials
+                    .lock()
+                    .expect("dial table lock is never poisoned");
+                if let Some(dial) = dials.get(&device) {
+                    Ok(dial.clone())
+                } else {
+                    let dial = Arc::<std::sync::Mutex<Dial>>::default();
+                    dials.insert(device, dial.clone());
+                    Err(dial)
+                }
+            };
+            let dial = match under_way {
+                Ok(dial) => dial,
+                Err(dial) => {
+                    return Ok(Err(Dialling {
+                        dials: self.dials.clone(),
+                        device,
+                        dial,
+                        failed: None,
+                    }));
+                }
+            };
+            let failed = std::future::poll_fn(|cx| {
+                let mut dial = dial.lock().expect("dial lock is never poisoned");
+                if dial.ended {
+                    std::task::Poll::Ready(dial.failed.clone())
+                } else {
+                    dial.waiting.push(cx.waker().clone());
+                    std::task::Poll::Pending
+                }
+            })
+            .await;
+            // The computer that could not be reached a moment ago is not dialled
+            // again by everyone who was waiting, one after another.
+            if let Some(error) = failed {
+                return Err(error);
+            }
         }
-        let connection = self
-            .endpoint
-            .connect_with_opts(
-                Self::target(to)?,
-                PEER_ALPN_DEFLATE,
-                iroh::endpoint::ConnectOptions::new()
-                    .with_additional_alpns(vec![PEER_ALPN.to_vec()]),
-            )
-            .await
-            .map_err(|error| TransportError::Unreachable(error.to_string()))?
-            .await
-            .map_err(|error| TransportError::Unreachable(error.to_string()))?;
+    }
+
+    /// The open connection to `to`, or a new one. A pooled connection that has
+    /// closed since (the other computer went away) is replaced. Requests that
+    /// find no connection at the same moment share one dial.
+    async fn connection(&self, to: &PeerAddress) -> Result<Pooled, TransportError> {
+        let mut dialling = match self.dial_turn(to.device).await? {
+            Ok(pooled) => return Ok(pooled),
+            Err(dialling) => dialling,
+        };
+        let dialled = async {
+            self.endpoint
+                .connect_with_opts(
+                    Self::target(to)?,
+                    PEER_ALPN_DEFLATE,
+                    iroh::endpoint::ConnectOptions::new()
+                        .with_additional_alpns(vec![PEER_ALPN.to_vec()]),
+                )
+                .await
+                .map_err(|error| TransportError::Unreachable(error.to_string()))?
+                .await
+                .map_err(|error| TransportError::Unreachable(error.to_string()))
+        }
+        .await;
+        let connection = match dialled {
+            Ok(connection) => connection,
+            Err(error) => {
+                dialling.failed = Some(error.clone());
+                return Err(error);
+            }
+        };
+        let pooled = Pooled {
+            connection: connection.clone(),
+            busy: Arc::default(),
+            opened: std::time::Instant::now(),
+        };
+        // The other computer may have connected while this one was dialling;
+        // the last one in is kept, and each computer uses the other's.
+        self.pool
+            .lock()
+            .expect("connection pool lock is never poisoned")
+            .insert(to.device, pooled.clone());
         // Both computers send requests on this one connection (only computers
         // that deflate know to), so answer the other one's here too.
         if let Some((handler, spawn)) = self.serving.get()
@@ -350,24 +660,18 @@ impl Mesh {
         {
             let tasks = spawn.clone();
             spawn(Box::pin(serve_requests(
-                connection.clone(),
+                connection,
                 handler,
                 tasks,
                 to.device,
                 true,
+                Link {
+                    pool: Some(self.pool.clone()),
+                    busy: pooled.busy.clone(),
+                    intake: self.intake.clone(),
+                },
             )));
         }
-        let pooled = Pooled {
-            connection,
-            busy: Arc::default(),
-            opened: std::time::Instant::now(),
-        };
-        // Two requests may have dialled at once; the last one in is kept and the
-        // other closes once its request is done and it is dropped.
-        self.pool
-            .lock()
-            .expect("connection pool lock is never poisoned")
-            .insert(to.device, pooled.clone());
         Ok(pooled)
     }
 
@@ -509,6 +813,16 @@ async fn listen_nearby(
     }
 }
 
+/// What the task answering one connection's requests shares with the rest.
+struct Link {
+    /// The pool the connection is in, when it is one this computer also sends
+    /// its own requests on.
+    pool: Option<Pool>,
+    /// Requests travelling on the connection in either direction.
+    busy: Arc<std::sync::atomic::AtomicUsize>,
+    intake: Arc<Intake>,
+}
+
 /// Accepts every request on one connection until the other computer closes it.
 async fn serve_connection(
     incoming: iroh::endpoint::Incoming,
@@ -516,6 +830,7 @@ async fn serve_connection(
     gossip: iroh_gossip::net::Gossip,
     spawn: Spawn,
     pool: Pool,
+    admitted: Admitted,
 ) {
     let connection = match incoming.await {
         Ok(connection) => connection,
@@ -532,10 +847,20 @@ async fn serve_connection(
     }
     let from = DeviceId(*connection.remote_id().as_bytes());
     let deflated = connection.alpn() == PEER_ALPN_DEFLATE;
-    if deflated {
-        adopt(&pool, from, &connection);
-    }
-    serve_requests(connection, handler, spawn, from, deflated).await;
+    let link = if deflated {
+        Link {
+            busy: adopt(&pool, from, &connection),
+            pool: Some(pool),
+            intake: admitted.0.clone(),
+        }
+    } else {
+        Link {
+            pool: None,
+            busy: Arc::default(),
+            intake: admitted.0.clone(),
+        }
+    };
+    serve_requests(connection, handler, spawn, from, deflated, link).await;
 }
 
 /// Answers every request arriving on `connection` until it closes. Each request
@@ -548,6 +873,7 @@ async fn serve_requests(
     spawn: Spawn,
     from: DeviceId,
     deflated: bool,
+    link: Link,
 ) {
     while let Ok((send, recv)) = connection.accept_bi().await {
         spawn(Box::pin(serve_request(
@@ -556,7 +882,69 @@ async fn serve_requests(
             handler.clone(),
             from,
             deflated,
+            Travelling::start(&link.busy),
+            link.intake.clone(),
         )));
+    }
+    if let Some(pool) = &link.pool {
+        forget(pool, &from, &connection);
+    }
+}
+
+/// The stream error code for a request this computer would not wait for or
+/// could not make room for. The caller sees its request fail and may try again.
+const REFUSED_STREAM: u32 = 1;
+
+/// Why a request was not read to its end.
+#[derive(Debug, PartialEq, Eq)]
+enum Unread {
+    /// It did not arrive in the time its size allows.
+    TooSlow,
+    /// Requests already arriving hold all the memory set aside for them.
+    NoRoom,
+    /// It is larger than any message may be.
+    TooLarge,
+    /// The stream or connection ended first.
+    Broken,
+}
+
+/// Reads one request, holding no more and waiting no longer than [`Limits`]
+/// allow. The returned [`Reading`] keeps its bytes counted until dropped.
+async fn read_request(
+    recv: &mut iroh::endpoint::RecvStream,
+    intake: &Arc<Intake>,
+) -> Result<(Vec<u8>, Reading), Unread> {
+    const CHUNK: usize = 64 * 1024;
+    const MIB: usize = 1024 * 1024;
+    let limits = intake.limits;
+    let started = std::time::Instant::now();
+    let mut held = Reading {
+        intake: intake.clone(),
+        bytes: 0,
+    };
+    let mut bytes = Vec::new();
+    loop {
+        let mebibytes = u32::try_from(bytes.len().div_ceil(MIB)).unwrap_or(u32::MAX);
+        let allowed = limits
+            .read_base
+            .saturating_add(limits.read_per_mib.saturating_mul(mebibytes));
+        let left = allowed.saturating_sub(started.elapsed());
+        if left.is_zero() {
+            return Err(Unread::TooSlow);
+        }
+        let chunk = match n0_future::time::timeout(left, recv.read_chunk(CHUNK)).await {
+            Err(_) => return Err(Unread::TooSlow),
+            Ok(Err(_)) => return Err(Unread::Broken),
+            Ok(Ok(None)) => return Ok((bytes, held)),
+            Ok(Ok(Some(chunk))) => chunk,
+        };
+        if bytes.len().saturating_add(chunk.len()) > MAX_PEER_MESSAGE_BYTES {
+            return Err(Unread::TooLarge);
+        }
+        if !intake.reserve(&mut held, chunk.len()) {
+            return Err(Unread::NoRoom);
+        }
+        bytes.extend_from_slice(&chunk);
     }
 }
 
@@ -567,30 +955,41 @@ async fn serve_request(
     handler: Arc<dyn PeerHandler>,
     from: DeviceId,
     deflated: bool,
+    _travelling: Travelling,
+    intake: Arc<Intake>,
 ) {
-    let response = match recv.read_to_end(MAX_PEER_MESSAGE_BYTES).await {
-        Ok(bytes) => match unframe::<PeerRequest>(&bytes, deflated) {
-            Ok(request) => handler.handle(from, request).await,
-            Err(_) => PeerResponse::Refused {
-                reason: sovra_core::group::Refusal::Malformed,
-            },
-        },
-        Err(error) => {
-            tracing::debug!(%error, "group request could not be read");
+    let request = match read_request(&mut recv, &intake).await {
+        // The bytes stay counted until the request is unpacked from them.
+        Ok((bytes, _held)) => unframe::<PeerRequest>(&bytes, deflated),
+        Err(why) => {
+            tracing::debug!(?why, "group request could not be read");
+            // Let go of the stream at once, so the sender stops sending and
+            // nothing more of it is held here.
+            let _ = recv.stop(REFUSED_STREAM.into());
+            let _ = send.reset(REFUSED_STREAM.into());
             return;
         }
+    };
+    let response = match request {
+        Ok(request) => handler.handle(from, request).await,
+        Err(_) => PeerResponse::Refused {
+            reason: sovra_core::group::Refusal::Malformed,
+        },
     };
     if send.write_all(&frame(&response, deflated)).await.is_err() || send.finish().is_err() {
         tracing::debug!("group answer could not be sent");
     }
 }
 
-/// Hands every message on one joined topic to `handler` until the topic closes.
-async fn listen_topic(
-    mut receiver: iroh_gossip::api::GossipReceiver,
+/// Hands every message on one joined topic to `handler` until the topic closes,
+/// then forgets the topic (by dropping `joined`) so it can be joined again.
+async fn listen_topic<E: std::fmt::Display>(
+    mut receiver: impl n0_future::Stream<Item = Result<iroh_gossip::api::Event, E>> + Unpin,
     handler: Arc<dyn sovra_core::group::GossipHandler>,
+    joined: Joining,
 ) {
     use n0_future::StreamExt as _;
+    let _joined = joined;
     while let Some(event) = receiver.next().await {
         match event {
             Ok(iroh_gossip::api::Event::Received(message)) => {
@@ -654,18 +1053,39 @@ impl GroupTransport for Mesh {
                 self.known.add_endpoint_info(addr);
             }
         }
-        let existing = self
-            .topics
-            .lock()
-            .expect("topic table lock is never poisoned")
-            .get(&topic)
-            .cloned();
-        if let Some(sender) = existing {
-            if let Err(error) = sender.join_peers(ids).await {
-                tracing::debug!(%error, "couldn't add peers to the broadcast topic");
+        // The topic's place is taken before subscribing, so two joins at the
+        // same moment cannot both subscribe and deliver everything twice.
+        let joining = {
+            static NEXT_JOIN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let mut topics = self
+                .topics
+                .lock()
+                .expect("topic table lock is never poisoned");
+            if let Some(joined) = topics.get(&topic) {
+                Err(joined.sender.clone())
+            } else {
+                let join = NEXT_JOIN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                topics.insert(topic, Topic { join, sender: None });
+                Ok(Joining {
+                    topics: self.topics.clone(),
+                    topic,
+                    join,
+                })
             }
-            return;
-        }
+        };
+        let joining = match joining {
+            Ok(joining) => joining,
+            Err(sender) => {
+                // Still joining: these computers' addresses are known now, and
+                // the next refresh adds them to the topic.
+                if let Some(sender) = sender
+                    && let Err(error) = sender.join_peers(ids).await
+                {
+                    tracing::debug!(%error, "couldn't add peers to the broadcast topic");
+                }
+                return;
+            }
+        };
         match self
             .gossip
             .subscribe(iroh_gossip::proto::TopicId::from_bytes(topic), ids)
@@ -673,11 +1093,16 @@ impl GroupTransport for Mesh {
         {
             Ok(joined) => {
                 let (sender, receiver) = joined.split();
-                self.topics
+                if let Some(joined) = self
+                    .topics
                     .lock()
                     .expect("topic table lock is never poisoned")
-                    .insert(topic, sender);
-                spawn(Box::pin(listen_topic(receiver, handler)));
+                    .get_mut(&topic)
+                    .filter(|joined| joined.join == joining.join)
+                {
+                    joined.sender = Some(sender);
+                }
+                spawn(Box::pin(listen_topic(receiver, handler, joining)));
             }
             Err(error) => tracing::debug!(%error, "couldn't join the broadcast topic"),
         }
@@ -689,7 +1114,7 @@ impl GroupTransport for Mesh {
             .lock()
             .expect("topic table lock is never poisoned")
             .get(&topic)
-            .cloned();
+            .and_then(|joined| joined.sender.clone());
         if let Some(sender) = sender
             && let Err(error) = sender.broadcast(message.into()).await
         {
@@ -754,12 +1179,20 @@ impl GroupTransport for Mesh {
             spawn(Box::pin(listen_nearby(nearby, heard, me)));
         }
         while let Some(incoming) = self.endpoint.accept().await {
+            // Anyone who knows this computer's key can connect, so the number
+            // of connections is capped before anything else is done for one.
+            let Some(admitted) = self.intake.admit() else {
+                tracing::debug!("too many group connections; one was turned away");
+                incoming.refuse();
+                continue;
+            };
             spawn(Box::pin(serve_connection(
                 incoming,
                 handler.clone(),
                 self.gossip.clone(),
                 spawn.clone(),
                 self.pool.clone(),
+                admitted,
             )));
         }
     }

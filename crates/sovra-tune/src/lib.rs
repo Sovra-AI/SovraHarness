@@ -48,6 +48,10 @@ pub(crate) fn step_failed(error: impl std::fmt::Display) -> TuneError {
 #[derive(Debug, Default)]
 pub struct CandleTuneEngine {
     open: Mutex<Option<(ModelKey, PathBuf, Weak<Opened>)>>,
+    /// Held while a model is read from disk, so two callers that both find
+    /// nothing open (teaching and talking starting together) read it once and
+    /// share it, instead of each holding a copy of its own.
+    loading: Mutex<()>,
 }
 
 impl CandleTuneEngine {
@@ -58,13 +62,16 @@ impl CandleTuneEngine {
 
 impl TuneEngine for CandleTuneEngine {
     fn open(&self, key: ModelKey, folder: &Path) -> Result<Arc<dyn OpenModel>, TuneError> {
-        // The lock is only held to look and to remember, never while loading.
-        if let Ok(open) = self.open.lock()
-            && let Some((open_key, open_folder, weak)) = open.as_ref()
-            && *open_key == key
-            && open_folder == folder
-            && let Some(model) = weak.upgrade()
-        {
+        if let Some(model) = self.already_open(key, folder) {
+            return Ok(model);
+        }
+        // The `open` lock is only held to look and to remember, never while
+        // loading; this one makes a second caller wait for the first's model.
+        let _loading = self
+            .loading
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(model) = self.already_open(key, folder) {
             return Ok(model);
         }
         let opened = Arc::new(Opened::load(key, folder)?);
@@ -72,6 +79,19 @@ impl TuneEngine for CandleTuneEngine {
             *open = Some((key, folder.to_owned(), Arc::downgrade(&opened)));
         }
         Ok(opened)
+    }
+}
+
+impl CandleTuneEngine {
+    /// The model for `key` in `folder`, when something still has it open.
+    fn already_open(&self, key: ModelKey, folder: &Path) -> Option<Arc<dyn OpenModel>> {
+        let open = self.open.lock().ok()?;
+        let (open_key, open_folder, weak) = open.as_ref()?;
+        if *open_key != key || open_folder != folder {
+            return None;
+        }
+        let model: Arc<dyn OpenModel> = weak.upgrade()?;
+        Some(model)
     }
 }
 
@@ -102,7 +122,13 @@ pub(crate) fn thread_pool(threads: usize) -> Result<rayon::ThreadPool, TuneError
 
 impl Opened {
     fn load(key: ModelKey, folder: &Path) -> Result<Self, TuneError> {
-        let config = std::fs::read(folder.join(CONFIG_FILE)).map_err(read_failed)?;
+        // The size is checked before anything is read, like the tokenizer's.
+        let config = folder.join(CONFIG_FILE);
+        let size = std::fs::metadata(&config).map_err(read_failed)?.len();
+        if usize::try_from(size).map_or(true, |size| size > MAX_CONFIG_BYTES) {
+            return Err(TuneError::UnreadableModel);
+        }
+        let config = std::fs::read(config).map_err(read_failed)?;
         if config.len() > MAX_CONFIG_BYTES {
             return Err(TuneError::UnreadableModel);
         }

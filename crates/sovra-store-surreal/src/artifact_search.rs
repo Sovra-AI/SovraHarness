@@ -5,7 +5,7 @@ use sovra_core::{
     MemoryError, Timestamp,
     knowledge_analysis::{Excerpt, Language, MAX_ANALYSIS_BYTES},
 };
-use surrealdb::types::{Object, SurrealValue};
+use surrealdb::types::SurrealValue;
 
 #[derive(SurrealValue)]
 struct SearchRow {
@@ -31,7 +31,8 @@ impl SurrealStore {
         } else {
             let lang = language.name();
             let index = format!("artifact_stems_{lang}");
-            self.query(&format!("DEFINE ANALYZER IF NOT EXISTS words_{lang} TOKENIZERS blank,class FILTERS lowercase,snowball({lang}); DEFINE INDEX IF NOT EXISTS {index} ON artifact FIELDS searchable FULLTEXT ANALYZER words_{lang} BM25;"),Object::default()).await?;
+            self.language_index(&index, "artifact", "searchable", lang)
+                .await?;
             index
         };
         let literal = query
@@ -66,6 +67,7 @@ mod tests {
         MemoryStore,
         artifacts::{Artifact, ArtifactDraft, ArtifactKind, ArtifactSource},
     };
+    use surrealdb::types::Object;
 
     #[tokio::test]
     async fn migrates_old_artifacts_and_keeps_only_the_current_version_searchable() {

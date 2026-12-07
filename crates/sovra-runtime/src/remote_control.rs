@@ -174,6 +174,7 @@ impl Actor {
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         let mut admissions = 0;
         let mut requests = 0;
+        let mut stranger_requests = 0;
         let mut connection_id = 0_u64;
         loop {
             tokio::select! {
@@ -185,6 +186,7 @@ impl Actor {
                 _ = tick.tick() => {
                     admissions = 0;
                     requests = 0;
+                    stranger_requests = 0;
                     self.expire().await;
                 }
                 finished = self.tasks.join_next(), if !self.tasks.is_empty() => {
@@ -208,10 +210,21 @@ impl Actor {
                                 self.record_connection(generation, id, connection);
                             }
                             WorkerMessage::Request { generation, id, peer, request, reply } => {
-                                requests += 1;
+                                // Paired phones and everyone else are counted apart, so a
+                                // flood from a phone that is not paired (a forgotten one
+                                // still knows the address) cannot use up the paired
+                                // phone's requests.
+                                let paired = self.policy.phones().iter().any(|phone| phone.device == peer);
+                                let over = if paired {
+                                    requests += 1;
+                                    requests > 32
+                                } else {
+                                    stranger_requests += 1;
+                                    stranger_requests > 8
+                                };
                                 if self.state.generation != Some(generation) || !self.live_connections.contains(&id) {
                                     let _ = reply.send(failure(ErrorCode::Disabled, "Remote control stopped."));
-                                } else if requests > 32 {
+                                } else if over {
                                     let _ = reply.send(failure(ErrorCode::Busy, "Too many requests. Wait briefly."));
                                 } else {
                                     self.incoming(id, peer, request, reply).await;

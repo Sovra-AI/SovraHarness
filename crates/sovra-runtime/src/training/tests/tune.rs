@@ -37,6 +37,8 @@ struct Tuner {
     opened: Arc<AtomicU32>,
     /// Sessions picked up from a checkpoint.
     restored: Arc<AtomicU32>,
+    /// How long writing out the finished add-on takes.
+    finishing: Duration,
 }
 
 impl Tuner {
@@ -45,6 +47,7 @@ impl Tuner {
             lesson: Duration::from_millis(lesson_ms),
             opened: Arc::new(AtomicU32::new(0)),
             restored: Arc::new(AtomicU32::new(0)),
+            finishing: Duration::ZERO,
         }
     }
 }
@@ -54,6 +57,7 @@ struct Model {
     shape: DecoderShape,
     lesson: Duration,
     restored: Arc<AtomicU32>,
+    finishing: Duration,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -68,6 +72,7 @@ struct Learning {
     mark: Mark,
     lesson: Duration,
     values: usize,
+    finishing: Duration,
 }
 
 impl TuneEngine for Tuner {
@@ -85,6 +90,7 @@ impl TuneEngine for Tuner {
             shape: shape(),
             lesson: self.lesson,
             restored: self.restored.clone(),
+            finishing: self.finishing,
         }))
     }
 }
@@ -117,6 +123,7 @@ impl OpenModel for Model {
             mark,
             lesson: self.lesson,
             values: usize::try_from(settings.addon.parameters(&self.shape)).unwrap(),
+            finishing: self.finishing,
         }))
     }
 
@@ -167,6 +174,7 @@ impl TuneSession for Learning {
     }
 
     fn values(&self) -> Result<Vec<f32>, TuneError> {
+        wait(self.finishing);
         Ok(vec![0.01; self.values])
     }
 }
@@ -410,6 +418,51 @@ async fn finish_now_keeps_what_was_learned_and_the_next_run_can_start() {
     teach(&client, TrainingPreset::Quick);
     let second = state(&client, |state| {
         phase(state) == Some(TunePhase::Complete) && state.tune.taught.len() == 2
+    })
+    .await;
+    assert_eq!(second.tune.error, None);
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn quitting_while_a_run_is_finishing_keeps_the_finished_run() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().join("training");
+    downloaded(&root, ModelKey::SmolSmall);
+    let mut tuner = Tuner::new(15);
+    // Writing out the taught model takes a moment: long enough to quit in.
+    tuner.finishing = Duration::from_millis(600);
+    let client = tune_client(&root, tuner);
+    let _ = state(&client, |state| state.tune.available).await;
+    teach(&client, TrainingPreset::Thorough);
+    let _ = state(&client, |state| {
+        state.tune.run.as_ref().is_some_and(|run| run.step >= 1)
+    })
+    .await;
+    tune(&client, TuneCommand::Stop);
+    let _ = state(&client, |state| phase(state) == Some(TunePhase::Finishing)).await;
+    // Give the finishing job time to start, then close the app under it.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    stop(client).await;
+
+    let client = tune_client(&root, Tuner::new(1));
+    let reopened = state(&client, |state| state.tune.run.is_some()).await;
+    let run = reopened.tune.run.unwrap();
+    assert_eq!(
+        run.phase,
+        TunePhase::Complete,
+        "the finished run is not shown as paused and stuck"
+    );
+    assert!(run.result.is_some());
+    assert_eq!(reopened.tune.taught.len(), 1);
+    assert!(
+        !root.join("tune").join("run.checkpoint").exists(),
+        "no checkpoint is written back over a finished run"
+    );
+    // And teaching is not blocked afterwards.
+    teach(&client, TrainingPreset::Quick);
+    let second = state(&client, |state| {
+        state.tune.taught.len() == 2 || state.tune.error.is_some()
     })
     .await;
     assert_eq!(second.tune.error, None);

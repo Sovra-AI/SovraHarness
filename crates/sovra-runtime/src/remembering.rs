@@ -9,8 +9,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use async_channel::{Receiver, Sender};
 use sovra_adk::AdkHarness;
 use sovra_core::{
-    EpisodeKind, Event, MemoryClaim, MemoryEvent, MemoryInput, MemorySearch, MemoryStatus,
-    MemoryStore, NewEpisode, RecallQuery, consolidation_context, fuse_rrf,
+    EpisodeKind, Event, MEMORY_LEASE_MILLIS, MEMORY_RETRY_MILLIS, MemoryClaim, MemoryEvent,
+    MemoryInput, MemorySearch, MemoryStatus, MemoryStore, NewEpisode, RecallQuery,
+    consolidation_context, fuse_rrf,
 };
 use tokio::sync::{Mutex, Semaphore, watch};
 use tokio::task::JoinSet;
@@ -293,7 +294,7 @@ impl Worker {
         let mut ready = self.reconcile(&selection).await;
         let mut dispatch_pending = ready;
         let mut foreground = crate::model_priority::subscribe();
-        let mut tick = tokio::time::interval(Duration::from_millis(250));
+        let mut tick = tokio::time::interval(RECOVERY_POLL);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
@@ -332,7 +333,13 @@ impl Worker {
                     if self.config.has_changed().unwrap_or(true) || !self.control.enabled() { continue; }
                     if let Err(message) = outcome {
                         let _ = self.store.fail_memory(&claim, &message, crate::now()).await;
-                        self.status(MemoryStatus::Failed(message)).await;
+                        // Giving way to a chat is not a failure worth showing;
+                        // the job is simply tried again.
+                        if message == WAITED_FOR_CHAT {
+                            if self.jobs.is_empty() { self.status(MemoryStatus::Ready).await; }
+                        } else {
+                            self.status(MemoryStatus::Failed(message)).await;
+                        }
                     } else if self.jobs.is_empty() {
                         self.status(MemoryStatus::Ready).await;
                     }
@@ -361,10 +368,12 @@ impl Worker {
                             let store = self.store.clone();
                             let task_claim = claim.clone();
                             self.status(MemoryStatus::Working).await;
+                            let limit = job_limit(&claim, crate::now());
                             let task = self.jobs.spawn(async move {
                                 let _permit = permit;
-                                tokio::time::timeout(Duration::from_secs(90), process_chunk(store, harness, task_claim))
-                                    .await.unwrap_or_else(|_| Err("Remembering took too long and will retry.".into()))
+                                let progress = Arc::new(JobProgress::default());
+                                tokio::time::timeout(limit, process_chunk(store, harness, task_claim, progress.clone()))
+                                    .await.unwrap_or_else(|_| Err(progress.timed_out_message().into()))
                             });
                             self.active.insert(task.id(), claim);
                             // One claim per select turn keeps capture and pause ahead
@@ -392,13 +401,59 @@ impl Worker {
     }
 }
 
+/// How often to look for work nothing announces: a retry that has come due,
+/// or a job another copy abandoned. New messages, finished jobs and the end of
+/// a chat turn wake the worker directly, so this only needs the retry delay.
+const RECOVERY_POLL: Duration = Duration::from_millis(MEMORY_RETRY_MILLIS.unsigned_abs());
+/// Kept free at the end of a claim, so a result is saved before the store
+/// hands the job to someone else.
+const LEASE_MARGIN_MILLIS: i64 = 5_000;
+const WAITED_FOR_CHAT: &str = "Remembering waited for a chat to finish and will retry.";
+
+/// How long one job may take: as long as the store keeps it claimed. A job
+/// that runs past its claim would be started a second time beside itself.
+fn job_limit(claim: &MemoryClaim, now: sovra_core::Timestamp) -> Duration {
+    let longest = MEMORY_LEASE_MILLIS - LEASE_MARGIN_MILLIS;
+    let left = claim
+        .lease_until
+        .millis()
+        .saturating_sub(now.millis())
+        .saturating_sub(LEASE_MARGIN_MILLIS)
+        .clamp(0, longest);
+    Duration::from_millis(left.unsigned_abs())
+}
+
+/// What a job spent its time on, so running out of time can be told apart:
+/// the AI was slow, or the job was only standing in line behind a chat.
+#[derive(Default)]
+struct JobProgress {
+    waiting_for_chat: AtomicBool,
+}
+
+impl JobProgress {
+    async fn wait_for_chat(&self) {
+        self.waiting_for_chat.store(true, Ordering::SeqCst);
+        crate::model_priority::background_ready().await;
+        self.waiting_for_chat.store(false, Ordering::SeqCst);
+    }
+
+    fn timed_out_message(&self) -> &'static str {
+        if self.waiting_for_chat.load(Ordering::SeqCst) {
+            WAITED_FOR_CHAT
+        } else {
+            "Remembering took too long and will retry."
+        }
+    }
+}
+
 async fn process_chunk(
     store: Arc<dyn MemoryStore>,
     harness: AdkHarness,
     mut claim: MemoryClaim,
+    progress: Arc<JobProgress>,
 ) -> Result<(), String> {
     static CONSOLIDATION: OnceLock<Mutex<()>> = OnceLock::new();
-    crate::model_priority::background_ready().await;
+    progress.wait_for_chat().await;
     let source = claim.chunk().map_err(|error| error.to_string())?;
     // Independent extraction never assumes that a fact ID remains current.
     let mut context = store
@@ -445,9 +500,11 @@ async fn process_chunk(
             })?;
         saved
     };
-    let _ordered = CONSOLIDATION.get_or_init(|| Mutex::new(())).lock().await;
     for _ in 0..3 {
-        crate::model_priority::background_ready().await;
+        // Wait for the chat before taking the lock, never while holding it:
+        // a job standing in line must not make every other job stand behind it.
+        progress.wait_for_chat().await;
+        let _ordered = CONSOLIDATION.get_or_init(|| Mutex::new(())).lock().await;
         if store
             .memory_job(&claim.episode.id)
             .await

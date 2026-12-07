@@ -955,6 +955,9 @@ impl Actor {
         if let Some(previous) = self.browse.remove(&(session_id.to_owned(), slot.clone())) {
             previous.abort();
         }
+        // One finished handle per path ever opened would otherwise stay until the
+        // session is archived.
+        self.browse.retain(|_, task| !task.is_finished());
         let events = self.events.clone();
         let id = session_id.to_owned();
         let task = self.spawner.spawn(async move {
@@ -1277,9 +1280,15 @@ impl Actor {
                 session.mode,
             ));
             shared.set_wake(self.background.clone());
-            let formatters = Arc::new(formatter::Formatters::new(
-                config.formatter.clone().unwrap_or_default(),
-            ));
+            let formatters = Arc::new(
+                formatter::Formatters::new(config.formatter.clone().unwrap_or_default())
+                    .with_environment(
+                        self.services
+                            .commands
+                            .as_ref()
+                            .map(crate::terminal::CommandHost::environment),
+                    ),
+            );
             if let Some(approvals) = &self.approvals {
                 for rule in approvals.for_project(&session.folder) {
                     shared.approve(rule.target);

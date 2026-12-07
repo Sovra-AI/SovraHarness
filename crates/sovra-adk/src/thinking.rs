@@ -304,6 +304,73 @@ fn budget(level: ThinkingLevel, max_output: Option<u64>) -> Option<u32> {
     (budget >= 1_024).then_some(budget)
 }
 
+/// The thinking budget a budget-only Claude client is built with, if any.
+pub(crate) fn anthropic_budget(model: &ModelInfo, level: ThinkingLevel) -> Option<u32> {
+    (model.supports("reasoning") && needs_budget(&model.id))
+        .then(|| budget(level, model.max_output_tokens))
+        .flatten()
+}
+
+/// Room a request must leave for the visible answer on top of the budget.
+const ANSWER_ROOM: i64 = 1_024;
+
+/// Sends each request to the Claude client it can succeed on.
+///
+/// A budget-only Claude model rejects a request whose output limit is not above
+/// its thinking budget. The budget is fixed when the client is built, but the
+/// limit is only known per request: saving memories asks for 8,192 tokens, a
+/// goal review for 4,096, and a nearly full conversation gets a small allowance.
+/// Those, and requests for structured output, go to a client without thinking.
+pub(crate) struct BudgetRoute {
+    thinking: Arc<dyn Llm>,
+    plain: Arc<dyn Llm>,
+    budget: u32,
+}
+
+impl BudgetRoute {
+    pub(crate) fn wrap(thinking: Arc<dyn Llm>, plain: Arc<dyn Llm>, budget: u32) -> Arc<dyn Llm> {
+        Arc::new(Self {
+            thinking,
+            plain,
+            budget,
+        })
+    }
+
+    fn has_room(&self, request: &LlmRequest) -> bool {
+        request.config.as_ref().is_none_or(|config| {
+            config.response_schema.is_none()
+                && config
+                    .max_output_tokens
+                    .is_none_or(|limit| i64::from(limit) >= i64::from(self.budget) + ANSWER_ROOM)
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl Llm for BudgetRoute {
+    fn name(&self) -> &str {
+        self.thinking.name()
+    }
+    fn schema_adapter(&self) -> &dyn adk_core::SchemaAdapter {
+        self.thinking.schema_adapter()
+    }
+    fn uses_interactions_api(&self) -> bool {
+        self.thinking.uses_interactions_api()
+    }
+    async fn generate_content(
+        &self,
+        request: LlmRequest,
+        stream: bool,
+    ) -> adk_core::Result<LlmResponseStream> {
+        let model = if self.has_room(&request) {
+            &self.thinking
+        } else {
+            &self.plain
+        };
+        model.generate_content(request, stream).await
+    }
+}
+
 /// Applies a level to an Anthropic client configuration.
 pub(crate) fn anthropic_config(
     mut config: AnthropicConfig,
@@ -315,6 +382,8 @@ pub(crate) fn anthropic_config(
     }
     if needs_budget(&model.id) {
         if let Some(budget) = budget(level, model.max_output_tokens) {
+            // This limit only applies to a request that carries none. Requests
+            // normally carry their own, which `BudgetRoute` checks one by one.
             config = config
                 .with_thinking_mode(ThinkingMode::Enabled {
                     budget_tokens: budget,
@@ -787,5 +856,87 @@ mod tests {
             structured.config.expect("config").extensions.is_empty(),
             "a structured request keeps no thinking setting"
         );
+    }
+
+    /// Says which client answered.
+    struct Named(&'static str);
+
+    #[async_trait::async_trait]
+    impl Llm for Named {
+        fn name(&self) -> &'static str {
+            self.0
+        }
+        async fn generate_content(
+            &self,
+            _request: LlmRequest,
+            _stream: bool,
+        ) -> adk_core::Result<LlmResponseStream> {
+            let reply =
+                adk_core::LlmResponse::new(adk_core::Content::new("model").with_text(self.0));
+            Ok(Box::pin(futures::stream::once(async { Ok(reply) })))
+        }
+    }
+
+    /// Regression: on Claude models that take a thinking budget, any request
+    /// whose output limit was not above the budget was rejected: saving
+    /// memories (8,192), the Code goal review (4,096), and a nearly full chat.
+    #[test]
+    fn a_request_without_room_for_the_thinking_budget_goes_out_without_thinking() {
+        use futures::StreamExt as _;
+        let old = ModelInfo {
+            max_output_tokens: Some(64_000),
+            ..model("claude-sonnet-4-5-20250929", &["reasoning"])
+        };
+        let answered_by = |level: ThinkingLevel, limit: Option<i32>, schema: bool| {
+            let budget = anthropic_budget(&old, level).expect("a budget model");
+            let route = BudgetRoute::wrap(
+                Arc::new(Named("thinking")),
+                Arc::new(Named("plain")),
+                budget,
+            );
+            let mut request = LlmRequest::new("m", Vec::new());
+            let config = request.config.get_or_insert_default();
+            config.max_output_tokens = limit;
+            config.response_schema = schema.then(|| json!({"type": "object"}));
+            futures::executor::block_on(async {
+                let mut replies = route.generate_content(request, false).await.expect("reply");
+                let reply = replies.next().await.expect("one").expect("ok");
+                match &reply.content.expect("content").parts[0] {
+                    adk_core::Part::Text { text } => text.clone(),
+                    other => panic!("text expected, got {other:?}"),
+                }
+            })
+        };
+        for level in [
+            ThinkingLevel::Low,
+            ThinkingLevel::Medium,
+            ThinkingLevel::High,
+            ThinkingLevel::Max,
+        ] {
+            let budget =
+                i32::try_from(anthropic_budget(&old, level).expect("budget")).expect("fits");
+            // Whatever limit a request carries, thinking is only on with room above the budget.
+            for limit in [4_096, 8_192, 12_000, 20_000, 50_000] {
+                let thinking = answered_by(level, Some(limit), false) == "thinking";
+                assert_eq!(thinking, limit >= budget + 1_024, "{level:?} {limit}");
+            }
+            assert_eq!(
+                answered_by(level, Some(50_000), true),
+                "plain",
+                "structured output"
+            );
+            assert_eq!(answered_by(level, None, false), "thinking");
+        }
+        assert_eq!(
+            answered_by(ThinkingLevel::Medium, Some(8_192), false),
+            "plain",
+            "memory"
+        );
+        assert_eq!(
+            answered_by(ThinkingLevel::Medium, Some(4_096), false),
+            "plain",
+            "goal review"
+        );
+        assert_eq!(anthropic_budget(&old, ThinkingLevel::Off), None);
     }
 }

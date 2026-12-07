@@ -130,6 +130,7 @@ impl AdkHarness {
         if let Some(lookup) = &lookup {
             tools.push(lookup.clone());
         }
+        base.keep_plain_model();
         base.llm = Arc::new(RecallModel {
             inner: self.llm.clone(),
             reader,
@@ -219,6 +220,67 @@ mod tests {
             });
             Ok(Box::pin(futures::stream::once(async { Ok(response) })))
         }
+    }
+
+    /// Answers anything and keeps the requests it was sent.
+    struct EchoModel(Mutex<Vec<LlmRequest>>);
+    #[async_trait::async_trait]
+    impl Llm for EchoModel {
+        fn name(&self) -> &'static str {
+            "echo"
+        }
+        async fn generate_content(
+            &self,
+            request: LlmRequest,
+            _: bool,
+        ) -> adk_core::Result<LlmResponseStream> {
+            self.0.lock().unwrap().push(request);
+            let response = LlmResponse::new(Content::new("model").with_text("NONE"));
+            Ok(Box::pin(futures::stream::once(async { Ok(response) })))
+        }
+    }
+
+    /// Regression: a tool's own model calls (each batch of a document being
+    /// read) went through the memory wrapper: one memory search per batch, and
+    /// the person's saved details placed in front of the document text.
+    #[tokio::test]
+    async fn a_tools_own_model_calls_skip_the_memory_search() {
+        let reader = Arc::new(PlannedReader {
+            evidence: Reader(AtomicBool::new(true)),
+            queries: Mutex::new(vec![]),
+        });
+        let model = Arc::new(EchoModel(Mutex::new(vec![])));
+        let base =
+            AdkHarness::with_llm_and_tools(&AgentConfig::default(), model.clone(), vec![]).unwrap();
+        let turn = base
+            .with_local_time(&sovra_core::LocalZone::unknown(0), Timestamp(100))
+            .unwrap()
+            .with_conversation_memory(Some(reader.clone()), "What is in the file?", Timestamp(100))
+            .unwrap()
+            .with_web_search(crate::web_search::SearchClient::from_fn(|_| async {
+                Ok("{}".to_owned())
+            }))
+            .unwrap();
+        let batch = || {
+            LlmRequest::new(
+                "echo",
+                vec![
+                    Content::new("system").with_text("Note what answers the question."),
+                    Content::new("user").with_text("<document>text</document>"),
+                ],
+            )
+        };
+        let _ = turn.tool_model().generate_content(batch(), false).await;
+        assert!(reader.queries.lock().unwrap().is_empty());
+        assert_eq!(
+            model.0.lock().unwrap()[0].contents.len(),
+            2,
+            "a batch carries its instruction and the document, nothing else"
+        );
+        // The turn's own model still recalls.
+        let _ = turn.llm.generate_content(batch(), false).await;
+        assert_eq!(reader.queries.lock().unwrap().len(), 1);
+        assert!(model.0.lock().unwrap()[1].contents.len() > 2);
     }
 
     #[tokio::test]

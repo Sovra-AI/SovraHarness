@@ -509,3 +509,132 @@ fn the_frozen_product_gives_the_same_gradient_as_candle() {
         "no gradient is kept for the frozen weight"
     );
 }
+
+/// Rewrites the tiny model's weights file with `change` applied to its tensors.
+fn rewrite_weights(folder: &Path, change: impl FnOnce(&mut HashMap<String, Tensor>)) {
+    let path = folder.join(WEIGHTS_FILE);
+    let mut tensors = candle_core::safetensors::load(&path, &Device::Cpu).expect("reads");
+    change(&mut tensors);
+    candle_core::safetensors::save(&tensors, &path).expect("writes");
+}
+
+fn last_row(folder: &Path) -> Vec<f32> {
+    let opened = Opened::load(ModelKey::SmolSmall, folder).expect("loads");
+    opened
+        .model
+        .hidden(&[3, 17, 200, 4], None, None, Mode::Talk)
+        .and_then(|t| t.narrow(0, 3, 1))
+        .and_then(|t| t.flatten_all())
+        .and_then(|t| t.to_vec1::<f32>())
+        .expect("runs")
+}
+
+#[test]
+fn a_llama_model_with_attention_biases_uses_the_one_on_its_output_layer() {
+    let folder = tempfile::tempdir().expect("folder");
+    tiny(folder.path(), false);
+    let biased =
+        config(false).replace("\"hidden_act\"", "\"attention_bias\": true, \"hidden_act\"");
+    std::fs::write(folder.path().join(CONFIG_FILE), &biased).expect("config");
+    let shape = read_config(biased.as_bytes()).expect("shape");
+    assert!(shape.attention_bias);
+    let bias = |tensors: &mut HashMap<String, Tensor>, output: f32| {
+        for layer in 0..2 {
+            for (module, width) in [("q_proj", 16), ("k_proj", 8), ("v_proj", 8), ("o_proj", 16)] {
+                let value = if module == "o_proj" { output } else { 0.0 };
+                tensors.insert(
+                    format!("model.layers.{layer}.self_attn.{module}.bias"),
+                    Tensor::full(value, width, &Device::Cpu).expect("bias"),
+                );
+            }
+        }
+    };
+    rewrite_weights(folder.path(), |tensors| bias(tensors, 0.0));
+    let without = last_row(folder.path());
+    rewrite_weights(folder.path(), |tensors| bias(tensors, 3.0));
+    let with = last_row(folder.path());
+    assert!(
+        !close(&without, &with),
+        "the output layer's bias is part of the model, not left out"
+    );
+
+    // A file missing the bias its config promises is refused, not run without it.
+    rewrite_weights(folder.path(), |tensors| {
+        tensors.remove("model.layers.1.self_attn.o_proj.bias");
+    });
+    assert!(Opened::load(ModelKey::SmolSmall, folder.path()).is_err());
+}
+
+#[test]
+fn a_model_with_a_layer_tensor_nothing_reads_is_refused() {
+    let folder = tempfile::tempdir().expect("folder");
+    tiny(folder.path(), false);
+    let extra = |name: &str| {
+        rewrite_weights(folder.path(), |tensors| {
+            tensors.insert(
+                name.to_owned(),
+                Tensor::zeros(16, DType::F32, &Device::Cpu).expect("zeros"),
+            );
+        });
+        let refused = Opened::load(ModelKey::SmolSmall, folder.path()).is_err();
+        rewrite_weights(folder.path(), |tensors| {
+            tensors.remove(name);
+        });
+        refused
+    };
+    // A bias the config does not announce, and a layer past the last.
+    assert!(extra("model.layers.0.self_attn.o_proj.bias"));
+    assert!(extra("model.layers.2.input_layernorm.weight"));
+    // Tensors outside the layers (a tied output layer, say) are not this check's.
+    assert!(!extra("some.other.tensor"));
+    assert!(Opened::load(ModelKey::SmolSmall, folder.path()).is_ok());
+}
+
+#[test]
+fn two_callers_opening_a_model_at_once_share_one_copy() {
+    let folder = tempfile::tempdir().expect("folder");
+    tiny(folder.path(), false);
+    let engine = CandleTuneEngine::new();
+    let together = std::sync::Barrier::new(2);
+    let open = || {
+        together.wait();
+        engine
+            .open(ModelKey::SmolSmall, folder.path())
+            .expect("opens")
+    };
+    let (first, second) = std::thread::scope(|scope| {
+        let first = scope.spawn(open);
+        let second = scope.spawn(open);
+        (
+            first.join().expect("first caller"),
+            second.join().expect("second caller"),
+        )
+    });
+    assert!(Arc::ptr_eq(&first, &second), "the model was read once");
+}
+
+#[test]
+fn a_reply_cache_with_room_to_spare_gives_the_same_answers_as_reading_it_all() {
+    let folder = tempfile::tempdir().expect("folder");
+    tiny(folder.path(), true);
+    let opened = Opened::load(ModelKey::SmolSmall, folder.path()).expect("loads");
+    let model = &opened.model;
+    // Long enough for the cache to grow more than once, one piece at a time.
+    let tokens: Vec<u32> = (0..40).map(|index| (index * 7 + 3) % 250).collect();
+    let mut cache = Cache::default();
+    for (index, token) in tokens.iter().enumerate() {
+        let step = model
+            .hidden(&[*token], None, Some(&mut cache), Mode::Talk)
+            .and_then(|t| t.flatten_all())
+            .and_then(|t| t.to_vec1::<f32>())
+            .expect("step");
+        let whole = model
+            .hidden(&tokens[..=index], None, None, Mode::Talk)
+            .and_then(|t| t.narrow(0, index, 1))
+            .and_then(|t| t.flatten_all())
+            .and_then(|t| t.to_vec1::<f32>())
+            .expect("whole");
+        assert!(close(&step, &whole), "piece {index}");
+    }
+    assert_eq!(cache.len, tokens.len());
+}

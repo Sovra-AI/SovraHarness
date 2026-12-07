@@ -105,6 +105,12 @@ impl Actor {
             work,
             reply,
         } = incoming;
+        // The asker gave up waiting (it only waits so long). Serving it now
+        // would hand out a packet nobody holds, and count it against a helper
+        // that never received it.
+        if reply.is_closed() {
+            return;
+        }
         if work.validate().is_err() {
             let _ = reply.send(TrainingPeerResponse::Rejected);
             return;
@@ -192,6 +198,9 @@ impl Actor {
                 work,
                 reply,
             } = waiting;
+            if reply.is_closed() {
+                continue;
+            }
             let response = if self.session.is_some() && self.serves(group, from).await {
                 self.peer_work(group, from, work).await
             } else {
@@ -415,6 +424,12 @@ impl Actor {
     }
 
     pub(super) async fn start_help(&mut self, device: DeviceId) -> Result<(), String> {
+        if self.tune_working() {
+            self.state.notice = Some(
+                "This computer is teaching a real AI model. Pause that before helping.".into(),
+            );
+            return Ok(());
+        }
         if self.state.busy() || self.slice.is_some() {
             self.state.notice = Some(
                 if self.state.phase.busy() {

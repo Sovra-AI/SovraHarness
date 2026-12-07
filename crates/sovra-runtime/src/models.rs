@@ -160,6 +160,7 @@ impl ModelsRuntime {
             tiers: tiers.clone(),
             laya: laya.clone(),
             laya_install: None,
+            laya_loading: false,
             laya_progress: async_channel::bounded(16),
             memory_control: memory_control.clone(),
             repository: config.repository,
@@ -299,6 +300,8 @@ struct ModelActor {
     tiers: Arc<RwLock<TierState>>,
     laya: Arc<Laya>,
     laya_install: Option<AbortHandle>,
+    /// Whether a background load of Laya is out.
+    laya_loading: bool,
     laya_progress: LayaProgressChannel,
     events: Sender<Event>,
 }
@@ -422,6 +425,20 @@ impl ModelActor {
             self.saved.preferences.agent_settings.personal_train_ok,
             std::sync::atomic::Ordering::Relaxed,
         );
+        // One saved connection that no longer passes the checks must not block
+        // every other setting (and chatting) for good. It is left out, by name;
+        // the rest load as usual.
+        let mut refused = Vec::new();
+        self.saved
+            .connections
+            .retain(|connection| match validate_connection(connection) {
+                Ok(_) => true,
+                Err(error) => {
+                    tracing::warn!(id = %connection.id, %error, "saved connection left out");
+                    refused.push(format!("\"{}\" ({})", connection.name, error.0));
+                    false
+                }
+            });
         for index in 0..self.saved.connections.len() {
             let mut connection = validate_connection(&self.saved.connections[index])?;
             connection.environment_credential = self.repository.has_environment_key(&connection);
@@ -449,6 +466,13 @@ impl ModelActor {
         }
         self.loaded = true;
         self.publish().await;
+        if !refused.is_empty() {
+            self.emit(ModelEvent::Error(format!(
+                "A saved connection could not be used and was left out: {}. Add it again in Settings.",
+                refused.join(", ")
+            )))
+            .await;
+        }
         for connection in self.saved.connections.clone() {
             let repository = self.repository.clone();
             let id = connection.id.clone();
@@ -514,9 +538,13 @@ impl ModelActor {
         if self.saved.preferences.tier_routing.sorter != Sorter::Laya
             || !self.laya.installed()
             || self.laya.is_loaded()
+            // One load at a time: every extra one reads the whole model again
+            // only to be thrown away.
+            || self.laya_loading
         {
             return;
         }
+        self.laya_loading = true;
         let laya = self.laya.clone();
         self.jobs.spawn(async move {
             let result = tokio::task::spawn_blocking(move || laya.load_blocking())
@@ -580,16 +608,28 @@ impl ModelActor {
         saved.preferences.tier_routing = routing;
         self.persist(saved.clone()).await?;
         self.saved = saved;
-        match self.saved.preferences.active.clone() {
+        // The choice is saved by now: the screen hears about it and the tiers
+        // are rebuilt even when the chat model could not be made ready again.
+        let activated = match self.saved.preferences.active.clone() {
             // Rebuilds the chat harness at the new thinking level, then every tier.
-            Some(active) if thinking_changed => self.activate(&active, false).await?,
-            Some(_) | None => self.rebuild_tiers().await,
-        }
+            Some(active) if thinking_changed => {
+                let activated = self.activate(&active, false).await;
+                if activated.is_err() {
+                    self.rebuild_tiers().await;
+                }
+                activated
+            }
+            Some(_) | None => {
+                self.rebuild_tiers().await;
+                Ok(())
+            }
+        };
         self.preload_laya();
         self.emit(ModelEvent::PreferencesChanged(
             self.saved.preferences.clone(),
         ))
         .await;
+        activated?;
         Ok(())
     }
 
@@ -681,6 +721,18 @@ impl ModelActor {
                 | ModelCommand::RemoveManualModel { .. }
                 | ModelCommand::SetAgentSettings { .. }
         );
+        let result = self.run_command(command).await;
+        // Also after a failure: by then the change itself is usually saved, and
+        // the models for documents and pictures must match it, not stay empty
+        // (or keep a deleted connection's key) until some unrelated job ends.
+        if rebuild_files && self.loaded {
+            self.publish_memory().await;
+            self.rebuild_file_models().await;
+        }
+        result
+    }
+
+    async fn run_command(&mut self, command: ModelCommand) -> Result<(), ModelError> {
         if !self.loaded {
             if matches!(command, ModelCommand::Load) {
                 return self.load().await;
@@ -1006,10 +1058,6 @@ impl ModelActor {
                 .await;
             }
         }
-        if rebuild_files {
-            self.publish_memory().await;
-            self.rebuild_file_models().await;
-        }
         Ok(())
     }
 
@@ -1292,7 +1340,12 @@ impl ModelActor {
             self.catalogs.remove(&connection.id);
             let repository = self.repository.clone();
             let id = connection.id.clone();
-            blocking(move || repository.delete_catalog(&id)).await?;
+            // The connection is saved by now. A stale model list that could not
+            // be removed is replaced by the refresh below; it must not stop the
+            // new address and key from being put to use.
+            if let Err(error) = blocking(move || repository.delete_catalog(&id)).await {
+                tracing::warn!(%error, id = %connection.id, "old model list not removed");
+            }
         }
         let catalog = self.catalogs.entry(connection.id.clone()).or_default();
         catalog.loading = false;
@@ -1363,9 +1416,13 @@ impl ModelActor {
         self.catalogs.remove(id);
         let repository = self.repository.clone();
         let id_owned = id.to_owned();
+        // The key first, and both whatever happens to the other: a model list
+        // that will not delete must never leave the key behind in the keychain
+        // for a connection that can no longer be chosen to try again.
         let cleanup = blocking(move || {
-            repository.delete_catalog(&id_owned)?;
-            repository.delete_credential(&id_owned)
+            let key = repository.delete_credential(&id_owned);
+            let list = repository.delete_catalog(&id_owned);
+            key.and(list)
         })
         .await;
         self.emit(ModelEvent::ConnectionDeleted { id: id.to_owned() })
@@ -1393,6 +1450,16 @@ impl ModelActor {
     }
 
     async fn completed(&mut self, completed: Completed) {
+        // Only results that can change which models are usable rebuild the
+        // helpers' models. A rebuilt one starts with no memory of a phone
+        // chat's earlier turns, so it is not done for a test or for Laya.
+        let rebuilds = match &completed {
+            Completed::Catalog { .. } | Completed::Details { .. } | Completed::Pull { .. } => true,
+            Completed::Test(_)
+            | Completed::LayaInstalled(_)
+            | Completed::LayaLoaded(_)
+            | Completed::TierTest { .. } => false,
+        };
         match completed {
             Completed::LayaInstalled(result) => {
                 self.laya_install = None;
@@ -1408,6 +1475,7 @@ impl ModelActor {
                 }
             }
             Completed::LayaLoaded(result) => {
+                self.laya_loading = false;
                 let status = match result {
                     Ok(()) => self.laya.status(),
                     Err(message) => {
@@ -1573,8 +1641,10 @@ impl ModelActor {
                 }
             }
         }
-        self.publish_memory().await;
-        self.rebuild_file_models().await;
+        if rebuilds {
+            self.publish_memory().await;
+            self.rebuild_file_models().await;
+        }
     }
 }
 

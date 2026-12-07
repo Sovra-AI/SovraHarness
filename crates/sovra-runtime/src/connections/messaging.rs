@@ -22,6 +22,9 @@ use tokio::task::JoinSet;
 pub(super) struct MessagingState {
     bindings: BTreeMap<String, (u64, Arc<dyn ChannelSession>)>,
     pub sends: JoinSet<(String, Result<String, ChannelError>)>,
+    /// Which message each send task carries, so a task that dies without
+    /// returning still ends its message.
+    pub sending: BTreeMap<tokio::task::Id, String>,
     /// Outbound id → schedule session id for confirmed timed sends.
     scheduled: BTreeMap<String, String>,
     /// Turn → sends that skipped review. Only recent turns are kept.
@@ -488,7 +491,8 @@ impl Actor {
         text: String,
         session: Arc<dyn ChannelSession>,
     ) {
-        self.messaging.sends.spawn(async move {
+        let carried = id.clone();
+        let task = self.messaging.sends.spawn(async move {
             let result = tokio::time::timeout(
                 Duration::from_secs(30),
                 session.send_text(&recipient, &text),
@@ -497,6 +501,7 @@ impl Actor {
             .unwrap_or_else(|_| Err(unavailable("Sending could not be confirmed.")));
             (id, result)
         });
+        self.messaging.sending.insert(task.id(), carried);
     }
 
     async fn finish_scheduled_run(&self, session_id: &str, succeeded: bool, error: Option<String>) {
@@ -539,6 +544,23 @@ impl Actor {
     async fn publish_message(&mut self, message: OutboundMessage) -> bool {
         let event = ConnectionEvent::OutboundChanged(message);
         self.state.apply(&event);
+        // A binding is only needed while its message waits for a review or is
+        // being sent. Each one holds its session open, so none outlives that.
+        let waiting: std::collections::BTreeSet<&str> = self
+            .state
+            .outbound_messages
+            .iter()
+            .filter(|m| {
+                matches!(
+                    m.delivery,
+                    MessageDelivery::Review | MessageDelivery::Sending
+                )
+            })
+            .map(|m| m.id.as_str())
+            .collect();
+        self.messaging
+            .bindings
+            .retain(|id, _| waiting.contains(id.as_str()));
         let persisted = match &self.store {
             Some(store) => store.save_connections(&self.state).await.is_ok(),
             None => true,
@@ -617,8 +639,20 @@ mod tests {
         }
     }
     fn actor(session: Arc<Session>) -> Actor {
+        actor_with_events(session).0
+    }
+    /// The actor and everything it tells the screen.
+    fn actor_with_events(
+        session: Arc<Session>,
+    ) -> (Actor, async_channel::Receiver<sovra_core::Event>) {
+        let (events, told) = async_channel::unbounded();
+        (actor_telling(session, events), told)
+    }
+    fn actor_telling(
+        session: Arc<Session>,
+        events: async_channel::Sender<sovra_core::Event>,
+    ) -> Actor {
         let (inbox, _) = async_channel::unbounded();
-        let (events, _) = async_channel::unbounded();
         let (commands, _) = async_channel::unbounded();
         let mut whatsapp = Link::new(ChannelKind::WhatsApp, None, &inbox);
         let mut telegram = Link::new(ChannelKind::Telegram, None, &inbox);
@@ -653,7 +687,13 @@ mod tests {
             telegram,
             pending_code: None,
             telegram_code: String::new(),
+            telegram_guard: super::super::new_telegram_guard(),
             replies: BTreeMap::new(),
+            queued: BTreeMap::new(),
+            reply_sends: JoinSet::new(),
+            people_burst: None,
+            replies_leaving: Vec::new(),
+            retries: BTreeMap::new(),
             messaging: MessagingState::default(),
             inbox: inbox.downgrade(),
             probes: Vec::new(),
@@ -664,6 +704,130 @@ mod tests {
             known_groups: Arc::new(tokio::sync::RwLock::new(Vec::new())),
         }
     }
+    fn telegram_message(id: &str, text: &str) -> sovra_core::connections::IncomingMessage {
+        sovra_core::connections::IncomingMessage {
+            id: id.into(),
+            chat_jid: "777".into(),
+            sender_jid: "777".into(),
+            sender_name: "Sam".into(),
+            text: text.into(),
+            from_me: false,
+            chat: sovra_core::connections::ChatKind::Direct,
+            backlog: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_second_message_in_a_chat_waits_and_gets_an_answer_of_its_own() {
+        let session = Arc::new(Session::default());
+        let mut actor = actor(session.clone());
+        let chat = ChannelKind::Telegram.session_id("777");
+        let chunk = |text: &str| sovra_core::Event::AgentChunk {
+            session_id: chat.clone(),
+            text: text.into(),
+        };
+        let done = || sovra_core::Event::AgentCompleted {
+            session_id: chat.clone(),
+        };
+        actor
+            .record_and_answer(
+                ChannelKind::Telegram,
+                telegram_message("a", "Hi"),
+                "Sam".into(),
+                true,
+            )
+            .await;
+        actor.agent_event(chunk("aaa")).await;
+        // The second message arrives while the first is still being answered.
+        actor
+            .record_and_answer(
+                ChannelKind::Telegram,
+                telegram_message("b", "What's on my calendar?"),
+                "Sam".into(),
+                true,
+            )
+            .await;
+        actor.agent_event(chunk("aaa")).await;
+        actor.agent_event(done()).await;
+        let first = actor.reply_sends.join_next().await.unwrap().unwrap();
+        assert_eq!(first.message_id.as_deref(), Some("a"));
+        actor.reply_sent(first).await;
+        // Only now is the second one answered, from a clean start.
+        actor.agent_event(chunk("bbb")).await;
+        actor.agent_event(done()).await;
+        let second = actor.reply_sends.join_next().await.unwrap().unwrap();
+        assert_eq!(second.message_id.as_deref(), Some("b"));
+        actor.reply_sent(second).await;
+        assert_eq!(
+            *session.sent.lock().unwrap(),
+            [
+                ("777".to_owned(), "aaaaaa".to_owned()),
+                ("777".to_owned(), "bbb".to_owned())
+            ],
+            "each message gets its whole answer and nothing of the other's"
+        );
+        assert!(actor.replies.is_empty() && actor.queued.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_burst_of_contacts_is_told_and_saved_once() {
+        let (mut actor, told) = actor_with_events(Arc::new(Session::default()));
+        for n in 0..500 {
+            actor.fold_contacts(&[sovra_core::people::SyncedContact {
+                name: format!("Person {n}"),
+                phone: format!("+4479460{n:05}"),
+                removed: false,
+            }]);
+        }
+        actor.end_people_burst().await;
+        // The same contacts again (a reconnect replays them) change nothing.
+        for n in 0..500 {
+            actor.fold_contacts(&[sovra_core::people::SyncedContact {
+                name: format!("Person {n}"),
+                phone: format!("+4479460{n:05}"),
+                removed: false,
+            }]);
+        }
+        actor.end_people_burst().await;
+        let mut updates = 0;
+        while let Ok(event) = told.try_recv() {
+            if matches!(
+                event,
+                sovra_core::Event::Connections(ConnectionEvent::PeopleChanged(_))
+            ) {
+                updates += 1;
+            }
+        }
+        assert_eq!(
+            updates, 1,
+            "one update for the whole burst, none for a replay"
+        );
+        assert_eq!(actor.state.people.people.len(), 500);
+    }
+
+    #[tokio::test]
+    async fn a_binding_goes_when_its_message_is_no_longer_waiting() {
+        let session = Arc::new(Session::default());
+        let mut actor = actor(session);
+        for n in 0..30 {
+            actor
+                .send_scheduled(
+                    &format!("sched-{n}-at-0"),
+                    ChannelKind::WhatsApp,
+                    "+44 7347 529758",
+                    format!("message {n}"),
+                )
+                .await;
+            let (id, result) = actor.messaging.sends.join_next().await.unwrap().unwrap();
+            actor.sent_message(&id, result).await;
+        }
+        assert!(
+            actor.messaging.bindings.is_empty(),
+            "{} bindings still hold their session",
+            actor.messaging.bindings.len()
+        );
+    }
+
     #[tokio::test]
     async fn scheduled_send_transmits_without_a_review_click() {
         let session = Arc::new(Session::default());

@@ -234,11 +234,48 @@ impl Addon {
 }
 
 /// Keys and values of every position read so far, per layer, so each new piece
-/// of a reply reads only itself.
+/// of a reply reads only itself. Each tensor has room for more positions than
+/// are filled (`[key/value heads, room, head width]`): a new piece is written
+/// into the room left instead of copying everything read so far to add one.
 #[derive(Default)]
 pub(crate) struct Cache {
     layers: Vec<Option<(Tensor, Tensor)>>,
     pub(crate) len: usize,
+}
+
+/// Writes `new` (`[heads, count, width]`) into `kept` after its first `filled`
+/// positions, growing it (doubling, up to `limit` positions) when there is no
+/// room, and returns all `filled + count` positions as a view with no copy.
+/// Not differentiable: for talking only.
+fn remember(
+    kept: &mut Option<Tensor>,
+    new: &Tensor,
+    filled: usize,
+    limit: usize,
+) -> candle_core::Result<Tensor> {
+    let (heads, count, width) = new.dims3()?;
+    let needed = filled + count;
+    let room = match kept.as_ref() {
+        Some(kept) => kept.dim(1)?,
+        None => 0,
+    };
+    let buffer = match kept.take() {
+        Some(buffer) if room >= needed => buffer,
+        old => {
+            let grown = needed.max(room.saturating_mul(2)).min(limit.max(needed));
+            let buffer = Tensor::zeros((heads, grown, width), new.dtype(), new.device())?;
+            if let Some(old) = old
+                && filled > 0
+            {
+                buffer.slice_set(&old.narrow(1, 0, filled)?.contiguous()?, 1, 0)?;
+            }
+            buffer
+        }
+    };
+    buffer.slice_set(&new.contiguous()?, 1, filled)?;
+    let all = buffer.narrow(1, 0, needed)?;
+    *kept = Some(buffer);
+    Ok(all)
 }
 
 fn rotary_tables(shape: &DecoderShape) -> candle_core::Result<(Tensor, Tensor)> {
@@ -274,37 +311,151 @@ fn rotary_tables(shape: &DecoderShape) -> candle_core::Result<(Tensor, Tensor)> 
     ))
 }
 
+/// Largest `safetensors` header read: the bound the format's own reader uses.
+const MAX_HEADER_BYTES: u64 = 100_000_000;
+
+/// A `model.safetensors` file read one tensor at a time. Reading the whole file
+/// first would hold it in memory beside the model built from it: about three
+/// gigabytes at the peak for a one-gigabyte model stored in half precision.
+struct Weights {
+    file: std::fs::File,
+    header: safetensors::tensor::Metadata,
+    /// Where the tensors' bytes start in the file, and how many there are.
+    data_start: u64,
+    data_len: u64,
+    /// Names read so far, so tensors nothing asked for can be noticed.
+    read: std::collections::BTreeSet<String>,
+}
+
+impl Weights {
+    fn open(path: &Path) -> Result<Self, TuneError> {
+        use std::io::Read as _;
+        let mut file = std::fs::File::open(path).map_err(read_failed)?;
+        let size = file.metadata().map_err(read_failed)?.len();
+        let mut length = [0u8; 8];
+        file.read_exact(&mut length).map_err(read_failed)?;
+        let length = u64::from_le_bytes(length);
+        if length > MAX_HEADER_BYTES || length.saturating_add(8) > size {
+            return Err(read_failed("the weights file's header is too long"));
+        }
+        let mut header = vec![0u8; usize::try_from(length).map_err(read_failed)?];
+        file.read_exact(&mut header).map_err(read_failed)?;
+        let header: safetensors::tensor::Metadata =
+            serde_json::from_slice(&header).map_err(read_failed)?;
+        let data_start = length + 8;
+        let data_len = size - data_start;
+        // A file cut short, or with something after its tensors, is not the
+        // file that was downloaded.
+        if u64::try_from(header.data_len()).ok() != Some(data_len) {
+            return Err(read_failed("the weights file is not the size it says"));
+        }
+        Ok(Self {
+            file,
+            header,
+            data_start,
+            data_len,
+            read: std::collections::BTreeSet::new(),
+        })
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.header.info(name).is_some()
+    }
+
+    /// One tensor as f32, checked against the size the shape expects. Only its
+    /// own bytes are read, and they are let go before the next tensor.
+    fn fetch(&mut self, name: &str, dims: &[usize]) -> Result<Tensor, TuneError> {
+        use std::io::{Read as _, Seek as _};
+        let Some(info) = self.header.info(name) else {
+            return Err(read_failed(format!("the model has no tensor {name}")));
+        };
+        if info.shape != dims {
+            tracing::warn!(name, ?dims, found = ?info.shape, "a model tensor has the wrong size");
+            return Err(TuneError::UnreadableModel);
+        }
+        let dtype = DType::try_from(info.dtype).map_err(read_failed)?;
+        let (start, end) = info.data_offsets;
+        let expected = dims
+            .iter()
+            .try_fold(dtype.size_in_bytes(), |bytes, dim| bytes.checked_mul(*dim));
+        let length = end.checked_sub(start);
+        if length.is_none() || length != expected {
+            return Err(read_failed(format!(
+                "tensor {name} is not the size it says"
+            )));
+        }
+        let (start, end) = (
+            u64::try_from(start).map_err(read_failed)?,
+            u64::try_from(end).map_err(read_failed)?,
+        );
+        if end > self.data_len {
+            return Err(read_failed(format!("tensor {name} runs past the file")));
+        }
+        let mut bytes = vec![0u8; length.unwrap_or_default()];
+        self.file
+            .seek(std::io::SeekFrom::Start(self.data_start + start))
+            .map_err(read_failed)?;
+        self.file.read_exact(&mut bytes).map_err(read_failed)?;
+        self.read.insert(name.to_owned());
+        Tensor::from_raw_buffer(&bytes, dtype, dims, &Device::Cpu)
+            .and_then(|tensor| tensor.to_dtype(DType::F32))
+            .map_err(read_failed)
+    }
+
+    /// Refuses a file with a layer tensor that was never read: the model would
+    /// run without it and answer wrongly with nothing to show why (a bias this
+    /// reader does not know about, or more layers than the config says).
+    fn nothing_left_in_layers(&self) -> Result<(), TuneError> {
+        let unread = self
+            .header
+            .tensors()
+            .into_keys()
+            .filter(|name| name.starts_with("model.layers.") && !self.read.contains(name))
+            .min();
+        match unread {
+            Some(name) => {
+                tracing::warn!(
+                    name,
+                    "a model tensor was not read; the model is not one this reader knows"
+                );
+                Err(TuneError::UnreadableModel)
+            }
+            None => Ok(()),
+        }
+    }
+}
+
+/// Whether `module` carries a bias. Qwen2 has one on the query, key and value
+/// layers and none on the output layer. In the Llama layout the config's one
+/// `attention_bias` flag covers all four attention layers.
+fn has_bias(shape: &DecoderShape, module: TargetModule) -> bool {
+    match module {
+        TargetModule::QProj | TargetModule::KProj | TargetModule::VProj => {
+            shape.attention_bias || shape.family == ModelFamily::Qwen2
+        }
+        TargetModule::OProj => shape.attention_bias && shape.family == ModelFamily::Llama,
+        TargetModule::GateProj | TargetModule::UpProj | TargetModule::DownProj => false,
+    }
+}
+
 /// Reads a model's weights from its `model.safetensors`, checking every tensor's
 /// size against the shape and turning the numbers into f32.
 pub(crate) fn load(shape: DecoderShape, weights: &Path) -> Result<Model, TuneError> {
-    let bytes = std::fs::read(weights).map_err(read_failed)?;
-    let file = safetensors::SafeTensors::deserialize(&bytes).map_err(read_failed)?;
+    let mut file = Weights::open(weights)?;
     let hidden = shape.hidden_size as usize;
-    let fetch = |name: &str, dims: &[usize]| -> Result<Tensor, TuneError> {
-        use candle_core::safetensors::Load as _;
-        let view = file.tensor(name).map_err(read_failed)?;
-        if view.shape() != dims {
-            tracing::warn!(name, ?dims, found = ?view.shape(), "a model tensor has the wrong size");
-            return Err(TuneError::UnreadableModel);
-        }
-        view.load(&Device::Cpu)
-            .and_then(|tensor| tensor.to_dtype(DType::F32))
-            .map_err(read_failed)
-    };
     let vocab = shape.vocab_size as usize;
-    let embed = fetch("model.embed_tokens.weight", &[vocab, hidden])?;
-    let head = if file.names().contains(&"lm_head.weight") && !shape.tie_word_embeddings {
-        fetch("lm_head.weight", &[vocab, hidden])?
+    let embed = file.fetch("model.embed_tokens.weight", &[vocab, hidden])?;
+    let head = if file.has("lm_head.weight") && !shape.tie_word_embeddings {
+        file.fetch("lm_head.weight", &[vocab, hidden])?
     } else if shape.tie_word_embeddings {
         embed.clone()
     } else {
         return Err(TuneError::UnreadableModel);
     };
-    let bias = shape.attention_bias || shape.family == ModelFamily::Qwen2;
     let mut layers = Vec::with_capacity(shape.num_hidden_layers as usize);
     for index in 0..shape.num_hidden_layers {
         let prefix = format!("model.layers.{index}");
-        let linear = |module: TargetModule| -> Result<Linear, TuneError> {
+        let mut linear = |module: TargetModule| -> Result<Linear, TuneError> {
             let (inputs, outputs) = module.dims(&shape);
             let place = match module {
                 TargetModule::QProj
@@ -314,38 +465,35 @@ pub(crate) fn load(shape: DecoderShape, weights: &Path) -> Result<Model, TuneErr
                 TargetModule::GateProj | TargetModule::UpProj | TargetModule::DownProj => "mlp",
             };
             let name = format!("{prefix}.{place}.{}", module.name());
-            let has_bias = bias
-                && matches!(
-                    module,
-                    TargetModule::QProj | TargetModule::KProj | TargetModule::VProj
-                );
             Ok(Linear {
-                weight: fetch(&format!("{name}.weight"), &[outputs, inputs])?,
-                bias: if has_bias {
-                    Some(fetch(&format!("{name}.bias"), &[outputs])?)
+                weight: file.fetch(&format!("{name}.weight"), &[outputs, inputs])?,
+                bias: if has_bias(&shape, module) {
+                    Some(file.fetch(&format!("{name}.bias"), &[outputs])?)
                 } else {
                     None
                 },
             })
         };
+        let linears = [
+            linear(TargetModule::QProj)?,
+            linear(TargetModule::KProj)?,
+            linear(TargetModule::VProj)?,
+            linear(TargetModule::OProj)?,
+            linear(TargetModule::GateProj)?,
+            linear(TargetModule::UpProj)?,
+            linear(TargetModule::DownProj)?,
+        ];
         layers.push(Layer {
-            input_norm: fetch(&format!("{prefix}.input_layernorm.weight"), &[hidden])?,
-            post_norm: fetch(
+            input_norm: file.fetch(&format!("{prefix}.input_layernorm.weight"), &[hidden])?,
+            post_norm: file.fetch(
                 &format!("{prefix}.post_attention_layernorm.weight"),
                 &[hidden],
             )?,
-            linears: [
-                linear(TargetModule::QProj)?,
-                linear(TargetModule::KProj)?,
-                linear(TargetModule::VProj)?,
-                linear(TargetModule::OProj)?,
-                linear(TargetModule::GateProj)?,
-                linear(TargetModule::UpProj)?,
-                linear(TargetModule::DownProj)?,
-            ],
+            linears,
         });
     }
-    let norm = fetch("model.norm.weight", &[hidden])?;
+    let norm = file.fetch("model.norm.weight", &[hidden])?;
+    file.nothing_left_in_layers()?;
     let (cos, sin) = rotary_tables(&shape).map_err(read_failed)?;
     let eps = f64::from(shape.rms_norm_eps_nano) / 1e9;
     Ok(Model {
@@ -417,7 +565,8 @@ impl Model {
     ) -> candle_core::Result<Tensor> {
         let count = tokens.len();
         let offset = cache.as_ref().map_or(0, |cache| cache.len);
-        if count == 0 || offset + count > self.cos.dim(0)? {
+        let positions = self.cos.dim(0)?;
+        if count == 0 || offset + count > positions {
             candle_core::bail!("the text is longer than the model's reading window");
         }
         let shape = &self.shape;
@@ -482,25 +631,38 @@ impl Model {
             };
             let (q, mut k, mut v) = (q.squeeze(0)?, k.squeeze(0)?, v.squeeze(0)?);
             if let Some(cache) = cache.as_mut() {
-                if let Some((past_k, past_v)) = &cache.layers[index] {
-                    k = Tensor::cat(&[past_k, &k], 1)?;
-                    v = Tensor::cat(&[past_v, &v], 1)?;
-                }
-                cache.layers[index] = Some((k.clone(), v.clone()));
+                let (kept_k, kept_v) = match cache.layers[index].take() {
+                    Some((kept_k, kept_v)) => (Some(kept_k), Some(kept_v)),
+                    None => (None, None),
+                };
+                cache.layers[index] = match mode {
+                    Mode::Talk => {
+                        let (mut kept_k, mut kept_v) = (kept_k, kept_v);
+                        k = remember(&mut kept_k, &k, offset, positions)?;
+                        v = remember(&mut kept_v, &v, offset, positions)?;
+                        kept_k.zip(kept_v)
+                    }
+                    // Writing in place cannot be differentiated.
+                    Mode::Learn => {
+                        if let (Some(past_k), Some(past_v)) = (&kept_k, &kept_v) {
+                            k = Tensor::cat(&[past_k, &k], 1)?;
+                            v = Tensor::cat(&[past_v, &v], 1)?;
+                        }
+                        Some((k.clone(), v.clone()))
+                    }
+                };
             }
             let total = k.dim(1)?;
-            // Grouped attention: each key/value head serves `repeat` query heads.
-            let widen = |t: &Tensor| -> candle_core::Result<Tensor> {
-                if repeat == 1 {
-                    Ok(t.clone())
-                } else {
-                    t.unsqueeze(1)?
-                        .expand((kv_heads, repeat, total, head_dim))?
-                        .reshape((heads, total, head_dim))
-                }
-            };
-            let (k, v) = (widen(&k)?, widen(&v)?);
-            let mut scores = q.matmul(&k.t()?)?.affine(scale, 0.0)?;
+            // Grouped attention: each key/value head serves `repeat` query heads,
+            // and query head `h` reads key/value head `h / repeat`. The queries
+            // are grouped by the head they read, which copies nothing; widening
+            // the keys and values to one per query head instead copied both, in
+            // every layer, for every piece written.
+            let q = q.reshape((kv_heads, repeat * count, head_dim))?;
+            let mut scores = q
+                .matmul(&k.t()?)?
+                .affine(scale, 0.0)?
+                .reshape((heads, count, total))?;
             if let Some(mask) = &mask {
                 scores = scores.broadcast_add(mask)?;
             }
@@ -509,7 +671,9 @@ impl Model {
                 Mode::Talk => candle_nn::ops::softmax_last_dim(&scores)?,
             };
             let attended = weights
+                .reshape((kv_heads, repeat * count, total))?
                 .matmul(&v)?
+                .reshape((heads, count, head_dim))?
                 .transpose(0, 1)?
                 .contiguous()?
                 .reshape((count, heads * head_dim))?;

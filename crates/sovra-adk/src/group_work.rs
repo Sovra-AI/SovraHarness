@@ -226,6 +226,21 @@ impl HarnessWork {
     }
 }
 
+/// What another person's computer is told when this one's AI fails. The real
+/// error can name the model, a private address, an account or part of a key, so
+/// it stays in this computer's log and only one of three fixed reasons leaves.
+fn shareable_failure(error: &adk_core::AdkError) -> WorkError {
+    tracing::warn!(%error, "the AI failed while helping another computer");
+    let reason = if error.code == crate::admission::ERROR_CODE {
+        "the request was too long for its AI"
+    } else if error.category == adk_core::ErrorCategory::Forbidden {
+        "its AI refused the request"
+    } else {
+        "its AI is not available right now"
+    };
+    WorkError::Failed(reason.into())
+}
+
 #[async_trait::async_trait]
 impl WorkModel for HarnessWork {
     async fn answer(
@@ -249,14 +264,14 @@ impl WorkModel for HarnessWork {
             .llm
             .generate_content(request, true)
             .await
-            .map_err(|error| WorkError::Failed(error.to_string()))?;
+            .map_err(|error| shareable_failure(&error))?;
         let mut written = 0usize;
         while let Some(response) = responses.next().await {
             // Dropping the stream here stops the model's generation.
             if cancelled.load(Ordering::SeqCst) {
                 return Ok(());
             }
-            let response = response.map_err(|error| WorkError::Failed(error.to_string()))?;
+            let response = response.map_err(|error| shareable_failure(&error))?;
             if let Some(content) = response.content {
                 for part in content.parts {
                     if let Part::Text { text } = part {
@@ -473,5 +488,51 @@ mod tests {
         assert_eq!(job.instructions, "You are Sovra.");
         assert_eq!(job.turns.len(), 3);
         assert!(job.turns[2].from_person);
+    }
+
+    /// Fails with a provider-style message: before replying, or after one piece.
+    struct Failing {
+        midway: bool,
+    }
+
+    const PRIVATE_DETAIL: &str = "401 from http://10.0.0.7:11434 for org-acme key sk-ab…yz";
+
+    #[async_trait::async_trait]
+    impl Llm for Failing {
+        fn name(&self) -> &'static str {
+            "failing"
+        }
+        async fn generate_content(
+            &self,
+            _request: LlmRequest,
+            _stream: bool,
+        ) -> adk_core::Result<LlmResponseStream> {
+            let error = adk_core::AdkError::model(PRIVATE_DETAIL);
+            if self.midway {
+                return Ok(Box::pin(futures::stream::iter([
+                    Ok(chunk("Pasta ".into(), false)),
+                    Err(error),
+                ])));
+            }
+            Err(error)
+        }
+    }
+
+    /// Regression: the helping computer sent its raw provider error to the
+    /// other person's chat.
+    #[tokio::test]
+    async fn a_failure_leaves_this_computer_as_a_fixed_reason_only() {
+        for midway in [false, true] {
+            let work = HarnessWork::new(Arc::new(Failing { midway }));
+            let out = |_: &str| {};
+            let error = work
+                .answer(dinner(), &out, &AtomicBool::new(false))
+                .await
+                .expect_err("the AI failed");
+            let WorkError::Failed(reason) = error else {
+                panic!("a failed answer");
+            };
+            assert_eq!(reason, "its AI is not available right now");
+        }
     }
 }

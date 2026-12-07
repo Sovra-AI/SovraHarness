@@ -194,12 +194,15 @@ pub(super) fn read_text(root: &Path) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "The text this run learns from is damaged.".to_owned())
 }
 
-pub(super) fn read_checkpoint(root: &Path) -> Option<Vec<u8>> {
+/// The run's checkpoint: `Ok(None)` only when there is none. One that exists
+/// and cannot be read is an error, so the caller never mistakes it for a fresh
+/// start and writes over it.
+pub(super) fn read_checkpoint(root: &Path) -> Result<Option<Vec<u8>>, String> {
     let path = root.join(CHECKPOINT);
     if !path.exists() {
-        return None;
+        return Ok(None);
     }
-    read_own(&path, MAX_CHECKPOINT_BYTES).ok()
+    read_own(&path, MAX_CHECKPOINT_BYTES).map(Some)
 }
 
 /// Puts a checkpoint the engine refused aside, so the run can start over

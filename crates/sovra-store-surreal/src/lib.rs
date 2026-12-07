@@ -170,9 +170,9 @@ impl SurrealStore {
                 .as_ref()
                 .is_some_and(|tables| tables.contains_key(name))
         };
-        let version: Option<i64> = if has_table("meta") {
+        let applied: Option<SchemaRow> = if has_table("meta") {
             self.query(
-                "SELECT VALUE version FROM ONLY meta:schema;",
+                "SELECT version, definitions, semantic FROM ONLY meta:schema;",
                 surrealdb::types::Object::default(),
             )
             .await?
@@ -181,6 +181,7 @@ impl SurrealStore {
         } else {
             None
         };
+        let version = applied.as_ref().and_then(|row| row.version);
         let stored = match version {
             None | Some(1) => {
                 if has_table("fact") {
@@ -202,6 +203,7 @@ impl SurrealStore {
                 )));
             }
         };
+        let stored_model = stored.as_ref().map(|index| index.model.clone());
         let model = if let Some(index) = stored {
             if index.dimension != self.config.embedding_dimension
                 || index
@@ -216,8 +218,58 @@ impl SurrealStore {
         } else {
             self.config.embedding_model.clone()
         };
-        let withdrawal_migration = if version.is_none_or(|version| version < 5) && has_table("fact")
-        {
+        let definitions = schema::static_fingerprint(self.config.embedding_dimension);
+        // Re-running the definitions rebuilds every index over all stored rows, so an
+        // open that finds this version, these exact definitions and this model writes
+        // nothing. That also leaves two processes opening together nothing to race on.
+        let unchanged = version == Some(schema::SCHEMA_VERSION)
+            && applied
+                .as_ref()
+                .is_some_and(|row| row.definitions.as_deref() == Some(definitions.as_str()))
+            && stored_model.as_ref() == Some(&model);
+        if !unchanged {
+            self.apply_definitions(
+                version,
+                has_table("fact"),
+                has_table("artifact"),
+                model,
+                definitions,
+            )
+            .await?;
+        }
+        let recorded = if unchanged {
+            applied.and_then(|row| row.semantic)
+        } else {
+            // The static definitions may have replaced what these build on.
+            None
+        };
+        if let Some(setting) = self.semantic_state().await?.setting {
+            let statements = schema::semantic_definitions(setting.generation, setting.dimension);
+            let wanted = schema::fingerprint(&[&statements]);
+            if recorded.as_deref() != Some(wanted.as_str()) {
+                self.query(
+                    &format!(
+                        "BEGIN TRANSACTION;\n{statements}\nUPSERT meta:schema SET semantic = $semantic;\nCOMMIT TRANSACTION;"
+                    ),
+                    ("semantic", wanted),
+                )
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs every definition and pending migration in one transaction and records what
+    /// was applied, so the next open can tell that nothing changed.
+    async fn apply_definitions(
+        &self,
+        version: Option<i64>,
+        has_facts: bool,
+        has_artifacts: bool,
+        model: Option<String>,
+        definitions: String,
+    ) -> Result<(), MemoryError> {
+        let withdrawal_migration = if version.is_none_or(|version| version < 5) && has_facts {
             schema::MIGRATE_WITHDRAWALS
         } else {
             ""
@@ -237,7 +289,7 @@ impl SurrealStore {
         } else {
             ""
         };
-        let artifact_migration = if version.is_some_and(|v| v < 14) && has_table("artifact") {
+        let artifact_migration = if version.is_some_and(|v| v < 14) && has_artifacts {
             "UPDATE artifact SET search_title=(encoding::json::decode(artifact_json)).title, searchable=string::concat((encoding::json::decode(artifact_json)).title,'\\n',(encoding::json::decode(artifact_json)).content) WHERE deleted_at IS NONE;"
         } else {
             ""
@@ -247,32 +299,96 @@ impl SurrealStore {
         // Existing revocations remain conservative; missing raw_withdrawn_at means none.
         // Version 11 adds optional source/time fields inside serialized chat messages.
         // Serde defaults preserve legacy unknown provenance; no evidence is invented.
+        // The saved-work rewrite commits before the definitions run. It changes the
+        // field `artifact_text` indexes, and the pinned engine refuses to commit rows
+        // rewritten in the transaction that replaces their full-text index. It only
+        // recomputes two fields from the saved work, so running it again after a
+        // failed definition step changes nothing.
+        if !artifact_migration.is_empty() {
+            self.query(
+                &format!("BEGIN TRANSACTION;\n{artifact_migration}\nCOMMIT TRANSACTION;"),
+                surrealdb::types::Object::default(),
+            )
+            .await?;
+        }
         let statements = format!(
-            "BEGIN TRANSACTION;\n{}\n{}\nUPSERT meta:embedding SET model = $model, dimension = $dimension;\nUPSERT meta:remembering SET enabled = enabled ?? true, generation = generation ?? 0, revision = revision ?? 0;\nUPSERT meta:memory_semantic SET generation = generation ?? 0, revision = revision ?? 0;\n{withdrawal_migration}\n{source_migration}\n{attribution_migration}\n{dependency_migration}\n{artifact_migration}\nUPSERT meta:memory_facts SET revision = revision ?? 0;\nUPSERT meta:schema SET version = $version;\nCOMMIT TRANSACTION;",
+            "BEGIN TRANSACTION;\n{}\n{}\nUPSERT meta:embedding SET model = $model, dimension = $dimension;\nUPSERT meta:remembering SET enabled = enabled ?? true, generation = generation ?? 0, revision = revision ?? 0;\nUPSERT meta:memory_semantic SET generation = generation ?? 0, revision = revision ?? 0;\n{withdrawal_migration}\n{source_migration}\n{attribution_migration}\n{dependency_migration}\nUPSERT meta:memory_facts SET revision = revision ?? 0;\nUPSERT meta:schema SET version = $version, definitions = $definitions;\nCOMMIT TRANSACTION;",
             schema::STATIC_SCHEMA,
             schema::hnsw_index(self.config.embedding_dimension),
         );
         self.query(
             &statements,
-            (
-                "version",
-                schema::SCHEMA_VERSION,
-                "model",
+            SchemaBindings {
+                version: schema::SCHEMA_VERSION,
                 model,
-                "dimension",
-                self.config.embedding_dimension,
-            ),
+                dimension: self.config.embedding_dimension,
+                definitions,
+            },
         )
         .await?;
-        if let Some(setting) = self.semantic_state().await?.setting {
-            let mut statements = schema::semantic_table(setting.generation);
-            if let Some(dimension) = setting.dimension {
-                statements.push_str(&schema::semantic_index(setting.generation, dimension));
-            }
-            self.query(&statements, surrealdb::types::Object::default())
-                .await?;
-        }
         Ok(())
+    }
+
+    /// Defines a word-stem index for a language the first time it is searched, and again
+    /// only when its definition changes. The saved fingerprint is what tells them apart.
+    async fn language_index(
+        &self,
+        index: &str,
+        table: &str,
+        field: &str,
+        lang: &str,
+    ) -> Result<(), MemoryError> {
+        let statements = schema::language_index(index, table, field, lang);
+        let wanted = schema::fingerprint(&[&statements]);
+        let record = RecordId::new("meta", format!("index_{index}"));
+        let recorded: Option<String> = self
+            .query(
+                "SELECT VALUE definitions FROM ONLY $record;",
+                ("record", record.clone()),
+            )
+            .await?
+            .take(0)
+            .map_err(|e| backend(&e))?;
+        if recorded.as_deref() == Some(wanted.as_str()) {
+            return Ok(());
+        }
+        // Not one transaction: the pinned engine does not show an analyzer to an
+        // index defined in the transaction that creates it. The fingerprint is
+        // written last, so a failure part-way is simply tried again.
+        self.query(
+            &format!("{statements}\nUPSERT $record SET definitions = $definitions;"),
+            ("record", record, "definitions", wanted),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// The record that holds `id` in `table`. The readable key is kept wherever it
+    /// is free or already holds this id, so every record saved before this check
+    /// existed is found where it was. Only an id whose readable key belongs to a
+    /// different id gets a key made from the whole id; before, the second save
+    /// silently replaced the first.
+    async fn record_key(
+        &self,
+        table: &'static str,
+        field: &'static str,
+        id: &str,
+    ) -> Result<RecordId, MemoryError> {
+        let readable = RecordId::new(table, entity_key(id));
+        let holder: Option<String> = self
+            .query(
+                &format!("SELECT VALUE {field} FROM ONLY $record;"),
+                ("record", readable.clone()),
+            )
+            .await?
+            .take(0)
+            .map_err(|e| backend(&e))?;
+        Ok(match holder {
+            Some(other) if other != id => {
+                RecordId::new(table, format!("id_{}", schema::fingerprint(&[id])))
+            }
+            Some(_) | None => readable,
+        })
     }
 
     async fn embedding_index(&self) -> Result<Option<EmbeddingIndexRow>, MemoryError> {
@@ -844,7 +960,9 @@ impl MemoryStore for SurrealStore {
         let messages_json = serde_json::to_string(&thread.messages)
             .map_err(|e| MemoryError::Backend(format!("serialize chat messages: {e}")))?;
         let room_json = sovra_core::teams::room_to_json(&thread.room);
-        let record_id = RecordId::new("chat_thread", entity_key(&thread.id));
+        let record_id = self
+            .record_key("chat_thread", "session_id", &thread.id)
+            .await?;
         let row = ChatThreadRow {
             session_id: thread.id.clone(),
             title: thread.title.clone(),
@@ -870,21 +988,41 @@ impl MemoryStore for SurrealStore {
     }
 
     async fn list_chat_threads(&self, limit: usize) -> Result<Vec<ChatThread>, MemoryError> {
-        let rows: Vec<ChatThreadRow> = self
+        // Pinned conversations are kept whatever their age: listing only the most
+        // recent ones made a pinned conversation unreachable once enough newer ones
+        // existed. Both reads walk the `updated_at` index; the rest of the list is
+        // the most recent of the others.
+        const FIELDS: &str = "session_id, title, kind, schedule_id, pinned, created_at, updated_at, \
+                 last_message_preview, messages_json, deleted_at, room_json";
+        let mut found = self
             .query(
-                "SELECT session_id, title, kind, schedule_id, pinned, created_at, updated_at, \
-                 last_message_preview, messages_json, deleted_at, room_json FROM chat_thread \
-                 WHERE deleted_at IS NONE ORDER BY updated_at DESC LIMIT $limit;",
+                &format!(
+                    "SELECT {FIELDS} FROM chat_thread WHERE deleted_at IS NONE AND pinned = true \
+                     ORDER BY updated_at DESC LIMIT $limit; \
+                     SELECT {FIELDS} FROM chat_thread WHERE deleted_at IS NONE \
+                     ORDER BY updated_at DESC LIMIT $limit;"
+                ),
                 ("limit", i64::try_from(limit).unwrap_or(i64::MAX)),
             )
-            .await?
-            .take(0)
-            .map_err(|e| backend(&e))?;
+            .await?;
+        let mut rows: Vec<ChatThreadRow> = found.take(0).map_err(|e| backend(&e))?;
+        let recent: Vec<ChatThreadRow> = found.take(1).map_err(|e| backend(&e))?;
+        for row in recent {
+            if rows.len() >= limit {
+                break;
+            }
+            if !row.pinned {
+                rows.push(row);
+            }
+        }
+        rows.sort_by_key(|row| std::cmp::Reverse(row.updated_at));
         rows.into_iter().map(ChatThreadRow::into_thread).collect()
     }
 
     async fn delete_chat_thread(&self, session_id: &str, at: Timestamp) -> Result<(), MemoryError> {
-        let record_id = RecordId::new("chat_thread", entity_key(session_id));
+        let record_id = self
+            .record_key("chat_thread", "session_id", session_id)
+            .await?;
         self.query(
             "UPDATE $record SET deleted_at = $at;",
             ("record", record_id, "at", at.millis()),
@@ -987,28 +1125,22 @@ impl MemoryStore for SurrealStore {
             format!("{}\n{}", artifact.title, artifact.content),
         );
         data.insert("search_title", artifact.title.clone());
+        let record = self
+            .record_key("artifact", "artifact_id", &artifact.id)
+            .await?;
         self.query(
             "UPSERT $record CONTENT $data;",
-            (
-                "record",
-                RecordId::new("artifact", entity_key(&artifact.id)),
-                "data",
-                data,
-            ),
+            ("record", record, "data", data),
         )
         .await?;
         Ok(())
     }
 
     async fn delete_artifact(&self, id: &str, at: Timestamp) -> Result<(), MemoryError> {
+        let record = self.record_key("artifact", "artifact_id", id).await?;
         self.query(
             "UPDATE $record SET deleted_at = $at, searchable=NONE, search_title=NONE;",
-            (
-                "record",
-                RecordId::new("artifact", entity_key(id)),
-                "at",
-                at.millis(),
-            ),
+            ("record", record, "at", at.millis()),
         )
         .await?;
         Ok(())
@@ -1171,6 +1303,24 @@ impl EpisodeRow {
     }
 }
 
+/// What the last successful schema write recorded.
+#[derive(Debug, SurrealValue)]
+struct SchemaRow {
+    version: Option<i64>,
+    /// Fingerprint of the static definitions; absent in stores written before it existed.
+    definitions: Option<String>,
+    /// Fingerprint of the search helper's table and index definitions.
+    semantic: Option<String>,
+}
+
+#[derive(SurrealValue)]
+struct SchemaBindings {
+    version: i64,
+    model: Option<String>,
+    dimension: usize,
+    definitions: String,
+}
+
 #[derive(Debug, SurrealValue)]
 struct EmbeddingIndexRow {
     model: Option<String>,
@@ -1240,6 +1390,8 @@ fn kind_from_str(kind: &str) -> Result<EpisodeKind, MemoryError> {
 }
 
 /// Deterministic entity record key so the same name always upserts one record.
+/// It folds case and punctuation and keeps 64 characters, so two different ids can
+/// share it: records stored by id go through [`SurrealStore::record_key`].
 fn entity_key(name: &str) -> String {
     let mut key: String = name
         .to_lowercase()
@@ -1326,6 +1478,291 @@ mod tests {
         assert!(!is_write_conflict(&MemoryError::InvalidInput(
             "conflict".into()
         )));
+    }
+
+    fn search_helper() -> sovra_core::models::ModelDestination {
+        use sovra_core::models::{ModelConnection, ModelDestination, ModelInfo, ProviderKind};
+        let mut connection = ModelConnection::new("search", ProviderKind::OpenAiCompatible);
+        connection.base_url = "http://localhost:1234/v1".into();
+        ModelDestination::for_embeddings(
+            &connection,
+            &ModelInfo {
+                id: "embed".into(),
+                output_modalities: vec!["embeddings".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    }
+
+    /// A comment put on an index by hand survives only while nobody redefines the
+    /// index, so it shows whether an open ran the definitions again.
+    const MARK: &str =
+        "DEFINE INDEX OVERWRITE fact_created ON fact FIELDS created_at COMMENT 'kept';";
+
+    async fn marked(store: &SurrealStore) -> bool {
+        let indexes: Option<surrealdb::types::Object> = store
+            .db
+            .query("INFO FOR TABLE fact;")
+            .await
+            .unwrap()
+            .take("indexes")
+            .unwrap();
+        indexes
+            .unwrap()
+            .get("fact_created")
+            .unwrap()
+            .to_sql()
+            .contains("kept")
+    }
+
+    #[tokio::test]
+    async fn unchanged_definitions_are_not_rebuilt_but_changed_ones_converge() {
+        let store = SurrealStore::open(StoreConfig::in_memory()).await.unwrap();
+        store.db.query(MARK).await.unwrap().check().unwrap();
+        store.apply_schema().await.unwrap();
+        assert!(marked(&store).await, "an unchanged index was redefined");
+
+        // A different saved fingerprint is what a changed definition looks like.
+        store
+            .db
+            .query("UPDATE meta:schema SET definitions = 'an earlier build';")
+            .await
+            .unwrap()
+            .check()
+            .unwrap();
+        store.apply_schema().await.unwrap();
+        assert!(!marked(&store).await, "a changed definition was kept");
+        store.db.query(MARK).await.unwrap().check().unwrap();
+        store.apply_schema().await.unwrap();
+        assert!(marked(&store).await);
+
+        // A store written before fingerprints existed is brought up to date once.
+        store
+            .db
+            .query("UPDATE meta:schema UNSET definitions;")
+            .await
+            .unwrap()
+            .check()
+            .unwrap();
+        store.apply_schema().await.unwrap();
+        assert!(!marked(&store).await);
+    }
+
+    #[tokio::test]
+    async fn a_store_opened_twice_keeps_its_indexes_and_its_data() {
+        let dir = std::env::temp_dir().join(format!(
+            "sovra-store-reopen-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let config = StoreConfig::on_disk(&dir);
+        let store = SurrealStore::open(config.clone()).await.unwrap();
+        let id = store
+            .save_fact(NewFact {
+                content: "Kept across a restart".into(),
+                entities: vec!["Maya".into()],
+                source: None,
+                embedding: None,
+                valid_at: None,
+                replaces: None,
+            })
+            .await
+            .unwrap();
+        store.db.query(MARK).await.unwrap().check().unwrap();
+        drop(store);
+
+        // The embedded engine lets go of its folder a moment after the handle drops.
+        let store = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                match SurrealStore::open(config.clone()).await {
+                    Ok(store) => return store,
+                    Err(MemoryError::Unavailable(_)) => {
+                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    }
+                    Err(error) => panic!("reopen: {error}"),
+                }
+            }
+        })
+        .await
+        .expect("the store reopens");
+        assert!(marked(&store).await, "reopening redefined an index");
+        assert_eq!(
+            store.memory_fact(&id).await.unwrap().content,
+            "Kept across a restart"
+        );
+        // The untouched full-text index still answers.
+        let mut query = RecallQuery::recent(5);
+        query.text = Some("restart".into());
+        assert_eq!(store.recall(query).await.unwrap().len(), 1);
+        drop(store);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn the_search_helper_index_is_not_rebuilt_on_the_next_open() {
+        let store = SurrealStore::open(StoreConfig::in_memory()).await.unwrap();
+        let state = store
+            .configure_memory_semantics(Some(search_helper()))
+            .await
+            .unwrap();
+        let table = schema::semantic_table_name(state.generation);
+        let recorded = || async {
+            let value: Option<String> = store
+                .db
+                .query("SELECT VALUE semantic FROM ONLY meta:schema;")
+                .await
+                .unwrap()
+                .take(0)
+                .unwrap();
+            value
+        };
+        let wanted = schema::fingerprint(&[&schema::semantic_definitions(state.generation, None)]);
+        assert_eq!(recorded().await, Some(wanted.clone()));
+        store
+            .db
+            .query(format!(
+                "DEFINE INDEX OVERWRITE memory_vector_fact ON {table} FIELDS fact UNIQUE COMMENT 'kept';"
+            ))
+            .await
+            .unwrap()
+            .check()
+            .unwrap();
+        let kept = || async {
+            let indexes: Option<surrealdb::types::Object> = store
+                .db
+                .query(format!("INFO FOR TABLE {table};"))
+                .await
+                .unwrap()
+                .take("indexes")
+                .unwrap();
+            indexes
+                .unwrap()
+                .get("memory_vector_fact")
+                .unwrap()
+                .to_sql()
+                .contains("kept")
+        };
+        store.apply_schema().await.unwrap();
+        assert!(kept().await, "the search helper's index was redefined");
+        store
+            .db
+            .query("UPDATE meta:schema SET semantic = 'an earlier build';")
+            .await
+            .unwrap()
+            .check()
+            .unwrap();
+        store.apply_schema().await.unwrap();
+        assert!(!kept().await);
+        assert_eq!(recorded().await, Some(wanted));
+    }
+
+    #[tokio::test]
+    async fn a_language_index_is_defined_once_and_converges_when_its_definition_changes() {
+        let store = SurrealStore::open(StoreConfig::in_memory()).await.unwrap();
+        store
+            .language_index("episode_stems_french", "episode", "content", "french")
+            .await
+            .unwrap();
+        // An index left by an earlier build with another analyzer, and no fingerprint.
+        store
+            .db
+            .query("DEFINE INDEX OVERWRITE artifact_stems_french ON artifact FIELDS searchable FULLTEXT ANALYZER memory_text BM25;")
+            .await
+            .unwrap()
+            .check()
+            .unwrap();
+        let definition = || async {
+            let indexes: Option<surrealdb::types::Object> = store
+                .db
+                .query("INFO FOR TABLE artifact;")
+                .await
+                .unwrap()
+                .take("indexes")
+                .unwrap();
+            indexes
+                .unwrap()
+                .get("artifact_stems_french")
+                .unwrap()
+                .to_sql()
+        };
+        assert!(definition().await.contains("memory_text"));
+        store
+            .language_index("artifact_stems_french", "artifact", "searchable", "french")
+            .await
+            .unwrap();
+        assert!(definition().await.contains("words_french"));
+
+        store
+            .db
+            .query("DEFINE INDEX OVERWRITE artifact_stems_french ON artifact FIELDS searchable FULLTEXT ANALYZER words_french BM25 COMMENT 'kept';")
+            .await
+            .unwrap()
+            .check()
+            .unwrap();
+        store
+            .language_index("artifact_stems_french", "artifact", "searchable", "french")
+            .await
+            .unwrap();
+        assert!(
+            definition().await.contains("kept"),
+            "an unchanged index was redefined"
+        );
+    }
+
+    #[tokio::test]
+    async fn ids_that_differ_only_in_case_or_punctuation_keep_separate_records() {
+        let store = SurrealStore::open(StoreConfig::in_memory()).await.unwrap();
+        let long = "x".repeat(70);
+        let ids = [
+            "A-1".to_owned(),
+            "a_1".to_owned(),
+            format!("{long}1"),
+            format!("{long}2"),
+        ];
+        for (at, id) in (1_i64..).zip(&ids) {
+            let mut thread = ChatThread::new(id.clone(), Timestamp(at));
+            thread.title = format!("title {id}");
+            store.save_chat_thread(&thread).await.unwrap();
+        }
+        // Saving again finds the same record, not a third one.
+        let mut again = ChatThread::new("a_1", Timestamp(2));
+        again.title = "renamed".into();
+        store.save_chat_thread(&again).await.unwrap();
+        let listed = store.list_chat_threads(50).await.unwrap();
+        assert_eq!(listed.len(), 4, "{listed:?}");
+        let title = |id: &str| {
+            listed
+                .iter()
+                .find(|thread| thread.id == id)
+                .map(|thread| thread.title.clone())
+        };
+        assert_eq!(title("A-1").as_deref(), Some("title A-1"));
+        assert_eq!(title("a_1").as_deref(), Some("renamed"));
+        store.delete_chat_thread("a_1", Timestamp(9)).await.unwrap();
+        let listed = store.list_chat_threads(50).await.unwrap();
+        assert_eq!(listed.len(), 3);
+        assert!(listed.iter().any(|thread| thread.id == "A-1"));
+    }
+
+    #[tokio::test]
+    async fn a_pinned_conversation_stays_listed_behind_many_newer_ones() {
+        let store = SurrealStore::open(StoreConfig::in_memory()).await.unwrap();
+        for n in 0..60_i64 {
+            let mut thread = ChatThread::new(format!("chat-{n}"), Timestamp(n + 1));
+            thread.updated_at = Timestamp(n + 1);
+            thread.pinned = n == 0;
+            store.save_chat_thread(&thread).await.unwrap();
+        }
+        let listed = store.list_chat_threads(50).await.unwrap();
+        assert_eq!(listed.len(), 50);
+        assert!(listed.iter().any(|thread| thread.id == "chat-0"));
+        assert_eq!(listed[0].id, "chat-59", "newest first");
+        assert!(
+            listed
+                .windows(2)
+                .all(|pair| pair[0].updated_at >= pair[1].updated_at)
+        );
     }
 
     #[tokio::test]

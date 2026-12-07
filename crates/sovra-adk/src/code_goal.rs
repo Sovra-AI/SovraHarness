@@ -90,7 +90,7 @@ impl CodeHelper {
         let agent = LlmAgentBuilder::new("GoalReview")
             .description("Checks evidence against the entire coding objective without acting.")
             .instruction(review_instruction(objective, !running.is_empty()))
-            .model(Arc::clone(&harness.llm))
+            .model(Arc::clone(harness.tool_model()))
             .max_output_tokens(4096)
             .build()
             .map_err(|error| fail(&error))?;

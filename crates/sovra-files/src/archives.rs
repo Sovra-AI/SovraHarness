@@ -178,8 +178,7 @@ fn visit(
         }
         "application/gzip" | "application/x-gzip" => {
             let content = budget.read(flate2::read::MultiGzDecoder::new(bytes))?;
-            let inner = name.strip_suffix(".gz").unwrap_or("contents.tar");
-            member(inner, &content, depth, budget)
+            member(&gzip_inner(name), &content, depth, budget)
         }
         "application/x-xz" => {
             let reader = lzma_rust2::XzReader::new_mem_limit(bytes, true, 64 * 1024);
@@ -213,10 +212,39 @@ fn visit(
     }
 }
 
+/// The name of what a gzip file holds. Only the two short names for a compressed tar
+/// say "tar"; any other name says nothing about the contents, which are then judged
+/// by what they are. Assuming a tar turned a zipped text log into an unreadable file.
+fn gzip_inner(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    let stem = |suffix: &str| {
+        lower
+            .ends_with(suffix)
+            .then(|| &name[..name.len() - suffix.len()])
+            .filter(|stem| !stem.is_empty())
+    };
+    if let Some(stem) = stem(".gz") {
+        stem.to_owned()
+    } else if let Some(stem) = stem(".tgz").or_else(|| stem(".taz")) {
+        format!("{stem}.tar")
+    } else {
+        "contents".to_owned()
+    }
+}
+
 fn member(name: &str, bytes: &[u8], depth: usize, budget: &mut Budget<'_>) -> Result<(), Failure> {
-    let mime = detected_mime(name, bytes);
+    let mut mime = detected_mime(name, bytes);
     if is_archive(&mime) {
-        return visit(name, &mime, bytes, depth + 1, budget);
+        let kept = budget.output.len();
+        match visit(name, &mime, bytes, depth + 1, budget) {
+            // Only the name said "archive": read it as the ordinary file its
+            // contents show it to be, instead of failing everything around it.
+            Err(Failure::Unreadable) if !is_archive(&detected_mime("", bytes)) => {
+                budget.output.truncate(kept);
+                mime = detected_mime("", bytes);
+            }
+            other => return other,
+        }
     }
     if mime.starts_with("image/") || mime.starts_with("audio/") || mime.starts_with("video/") {
         if let Some(text) = crate::text::decode_with_limit(bytes, budget.mode.text_bytes())

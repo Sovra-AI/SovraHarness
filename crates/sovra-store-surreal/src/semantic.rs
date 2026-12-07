@@ -80,11 +80,16 @@ impl SurrealStore {
         let schema = target
             .as_ref()
             .map_or_else(String::new, |_| schema::semantic_table(generation));
+        // Recorded so the next open sees these definitions as applied and leaves them be.
+        let recorded = target
+            .as_ref()
+            .map(|_| schema::fingerprint(&[&schema::semantic_definitions(generation, None)]));
         self.query(&format!("BEGIN TRANSACTION;
             IF (SELECT VALUE generation FROM ONLY meta:memory_semantic) != $previous {{ THROW 'semantic memory selection changed'; }};
             UPDATE meta:memory_semantic SET generation = $generation, target_json = $target, dimension = NONE, revision += 1;
             {schema}
-            COMMIT TRANSACTION;"), ("previous", previous.generation, "generation", generation, "target", json)).await?;
+            UPSERT meta:schema SET semantic = $semantic;
+            COMMIT TRANSACTION;"), ("previous", previous.generation, "generation", generation, "target", json, "semantic", recorded)).await?;
         Ok(MemorySemanticState {
             generation,
             setting: target.map(|target| MemorySemanticSetting {
@@ -178,10 +183,20 @@ impl SurrealStore {
             ));
         }
         let table = table(setting.generation);
-        let index = if current.dimension.is_none() {
-            schema::semantic_index(setting.generation, dimension)
+        let (index, recorded) = if current.dimension.is_none() {
+            // Recorded so the next open does not rebuild the index it finds here.
+            (
+                format!(
+                    "{}\nUPSERT meta:schema SET semantic = $semantic;",
+                    schema::semantic_index(setting.generation, dimension)
+                ),
+                Some(schema::fingerprint(&[&schema::semantic_definitions(
+                    setting.generation,
+                    Some(dimension),
+                )])),
+            )
         } else {
-            String::new()
+            (String::new(), None)
         };
         let rows: Vec<_> = vectors
             .into_iter()
@@ -210,7 +225,7 @@ impl SurrealStore {
                 UPSERT $row.id CONTENT {{ fact: $row.fact, vector: $row.vector }};
             }};
             COMMIT TRANSACTION;"), VectorBindings {
-                generation: setting.generation, target: destination(&setting.target)?, policy_generation: policy.generation, dimension, rows,
+                generation: setting.generation, target: destination(&setting.target)?, policy_generation: policy.generation, dimension, rows, semantic: recorded,
             }).await?;
         Ok(())
     }
@@ -312,6 +327,7 @@ struct VectorBindings {
     policy_generation: u64,
     dimension: usize,
     rows: Vec<VectorRow>,
+    semantic: Option<String>,
 }
 #[derive(Debug, SurrealValue)]
 struct HitRow {

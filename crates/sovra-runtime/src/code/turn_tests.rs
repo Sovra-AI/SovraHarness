@@ -1858,3 +1858,41 @@ async fn goal_background_evidence_tracks_owned_jobs_without_consuming_notices() 
     assert_eq!(access.shared.take_notices(), ["Earlier tests passed"]);
     assert_eq!(access.shared.goal_notices(), [] as [String; 0]);
 }
+
+#[test]
+fn a_running_commands_row_keeps_only_the_end_of_its_output() {
+    let mut live = super::LiveOutput::default();
+    let mut whole = String::new();
+    let mut shown = String::new();
+    // A chatty command: 200 000 lines arriving 500 at a time, as the process
+    // layer forwards them, each update ending in an unfinished line.
+    for batch in 0..400 {
+        let lines: Vec<String> = (0..500)
+            .map(|line| format!("build step {batch} line {line} of a long noisy log"))
+            .collect();
+        for line in &lines {
+            whole.push_str(line);
+            whole.push('\n');
+        }
+        shown = live.update(&lines, "still printing");
+    }
+    assert!(whole.len() > 8 * 1024 * 1024);
+    // What is kept does not grow with the output…
+    let kept = format!("{live:?}").len();
+    assert!(
+        kept < 64 * sovra_core::code::MAX_OUTPUT_CHARS,
+        "kept {kept} bytes of {}",
+        whole.len()
+    );
+    // …and the row shows exactly what the whole output would have shown.
+    whole.push_str("still printing");
+    assert_eq!(shown, sovra_core::code::output_tail(&whole));
+    assert!(shown.ends_with("line 499 of a long noisy log\nstill printing"));
+    // The unfinished line is not kept: the next update replaces it.
+    let next = live.update(&["done".to_owned()], "");
+    assert!(
+        next.ends_with("line 499 of a long noisy log\ndone\n"),
+        "{next}"
+    );
+    assert!(!next.contains("still printing"));
+}

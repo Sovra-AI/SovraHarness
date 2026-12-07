@@ -166,3 +166,57 @@ fn cancelling_legacy_detection_validation_or_writes_keeps_the_previous_snapshot(
         assert_eq!(search(&store, "legacyreplacementneedle").len(), 1);
     }
 }
+
+#[test]
+fn a_word_lying_across_a_read_block_is_found_in_a_large_text_file() {
+    let fixture = Fixture::new();
+    // Blocks of decoded text end at 4,096 bytes and then every 65,536 after that.
+    let edge = 4096 + 65_536;
+    let mut text = "plain filler words\n".repeat(edge / 19 + 1);
+    text.truncate(edge - 10);
+    text.push(' ');
+    text.push_str("blockedgeneedleword and then more. ");
+    while text.len() < 2 * 1024 * 1024 {
+        text.push_str("plain filler words\n");
+    }
+    assert_eq!(&text[edge - 9..edge + 10], "blockedgeneedleword");
+    std::fs::write(fixture.source().join("large.txt"), &text).unwrap();
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    let scanned = store.scan(&root.id, &Observer::default()).unwrap();
+    assert_eq!(scanned.progress.failed, 0, "{:?}", scanned.issues);
+    assert_eq!(
+        search(&store, "blockedgeneedleword").len(),
+        1,
+        "{:?} {:?}",
+        scanned.progress,
+        scanned.issues
+    );
+    let db = store.connect().unwrap();
+    let (note, joined): (String, String) = db
+        .query_row(
+            "SELECT v.note,(SELECT group_concat(substr(c.body,instr(c.body,char(10)||char(10))+2),'') FROM index_version_chunks vc JOIN index_chunks c ON c.id=vc.chunk_id WHERE vc.version_id=v.id ORDER BY vc.ordinal) FROM index_versions v",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert!(note.contains("indexed in blocks"), "{note}");
+    assert_eq!(joined.len(), text.len(), "no text lost or repeated");
+}
+
+#[test]
+fn a_large_unicode_log_that_contains_the_japanese_escape_sequence_is_indexed() {
+    let fixture = Fixture::new();
+    let mut text = String::from("café terminal log\n");
+    text.push_str("\u{1b}$B is the sequence a program printed\n");
+    while text.len() < 2 * 1024 * 1024 {
+        text.push_str("ordinary résumé line of the log\n");
+    }
+    text.push_str("escapedlogneedle\n");
+    std::fs::write(fixture.source().join("terminal.log"), &text).unwrap();
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    let scanned = store.scan(&root.id, &Observer::default()).unwrap();
+    assert_eq!(scanned.progress.failed, 0, "{:?}", scanned.issues);
+    assert_eq!(search(&store, "escapedlogneedle").len(), 1);
+}

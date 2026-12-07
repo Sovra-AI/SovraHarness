@@ -16,9 +16,18 @@ use sovra_runtime::{Client, RuntimeServices};
 
 const WAIT: Duration = Duration::from_secs(60);
 
-struct AuthMemory(Mutex<Option<AuthRecords>>);
+struct AuthMemory(Mutex<Option<AuthRecords>>, std::sync::atomic::AtomicBool);
 
 impl AuthMemory {
+    fn holding(records: Mutex<Option<AuthRecords>>) -> Self {
+        Self(records, std::sync::atomic::AtomicBool::new(false))
+    }
+
+    /// Makes reading the saved accounts fail, as a busy store would.
+    fn fail_reads(&self, fail: bool) {
+        self.1.store(fail, std::sync::atomic::Ordering::SeqCst);
+    }
+
     fn accounts(&self) -> Vec<AuthAccount> {
         self.0
             .lock()
@@ -106,6 +115,9 @@ impl MemoryStore for AuthMemory {
     }
 
     async fn load_auth(&self) -> Result<Option<AuthRecords>, MemoryError> {
+        if self.1.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(MemoryError::Backend("busy".into()));
+        }
         Ok(self.0.lock().expect("auth store lock").clone())
     }
 
@@ -240,7 +252,7 @@ fn name_only_accounts_reopen_after_signout_and_restart_without_bypassing_other_a
             created_at: Timestamp(1),
         },
     ];
-    let store = Arc::new(AuthMemory(Mutex::new(Some(AuthRecords {
+    let store = Arc::new(AuthMemory::holding(Mutex::new(Some(AuthRecords {
         accounts,
         session: None,
     }))));
@@ -293,7 +305,7 @@ fn name_only_accounts_reopen_after_signout_and_restart_without_bypassing_other_a
 
 #[test]
 fn signup_stores_the_typed_name_and_keeps_email_password_optional() {
-    let store = Arc::new(AuthMemory(Mutex::new(None)));
+    let store = Arc::new(AuthMemory::holding(Mutex::new(None)));
     let mut session = Session::start(store.clone());
 
     create(&session, "sam@example.com", "longenough", "   ");
@@ -430,7 +442,7 @@ fn a_guest_visit_is_saved_without_adding_an_account_and_sign_out_clears_it() {
             created_at: Timestamp(1),
         },
     ];
-    let store = Arc::new(AuthMemory(Mutex::new(Some(AuthRecords {
+    let store = Arc::new(AuthMemory::holding(Mutex::new(Some(AuthRecords {
         accounts: saved.clone(),
         session: None,
     }))));
@@ -502,4 +514,53 @@ fn a_guest_visit_is_saved_without_adding_an_account_and_sign_out_clears_it() {
     assert!(records.session.is_none());
     assert_eq!(records.accounts, saved);
     session.shutdown();
+}
+
+/// Regression: saved accounts that could not be read were treated as "no
+/// accounts", and the next sign-in step saved that empty list over them.
+#[test]
+fn accounts_that_could_not_be_read_are_never_saved_over() {
+    let saved = AuthRecords {
+        accounts: vec![AuthAccount {
+            id: "password".into(),
+            email: "sam@example.com".into(),
+            full_name: "Sam".into(),
+            provider: sovra_core::auth::AuthProvider::Password,
+            password_phc: Some("protected".into()),
+            created_at: Timestamp(1),
+        }],
+        session: None,
+    };
+    let store = Arc::new(AuthMemory::holding(Mutex::new(Some(saved.clone()))));
+    store.fail_reads(true);
+    let mut session = Session::start(store.clone());
+
+    // A guest visit still works, without touching what is saved.
+    session.send(Command::Auth(AuthCommand::ContinueAsGuest));
+    session
+        .wait_for(|event| matches!(event, Event::Auth(AuthEvent::SignedIn { .. })).then_some(()));
+    session.send(Command::Auth(AuthCommand::SignOut));
+    session.wait_for(|event| matches!(event, Event::Auth(AuthEvent::SignedOut)).then_some(()));
+    // A new account would be saved alone, so it is refused with a reason.
+    create(&session, "", "", "Alex");
+    let field = session.wait_for(|event| match event {
+        Event::Auth(AuthEvent::Failed { field, .. }) => Some(*field),
+        _ => None,
+    });
+    assert_eq!(field, AuthField::General);
+    assert_eq!(
+        store.accounts(),
+        saved.accounts,
+        "the saved accounts are untouched"
+    );
+
+    // Once the store answers again, everything is there and saving works.
+    store.fail_reads(false);
+    create(&session, "", "", "Alex");
+    session
+        .wait_for(|event| matches!(event, Event::Auth(AuthEvent::SignedIn { .. })).then_some(()));
+    session.shutdown();
+    let accounts = store.accounts();
+    assert_eq!(accounts.len(), 2, "{accounts:?}");
+    assert_eq!(accounts[0], saved.accounts[0]);
 }

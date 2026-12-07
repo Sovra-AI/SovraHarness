@@ -49,8 +49,19 @@ impl Runtime {
             async move {
                 let mut changes = service.changed.subscribe();
                 let mut errors = BTreeMap::<u64,String>::new();
+                // What the page was last told, so unchanged progress is not re-sent.
+                let mut told = None::<Vec<SemanticStatus>>;
+                // No folder has search by meaning set up: nothing to do until
+                // a setting changes, which arrives as a command or a change.
+                let mut resting = false;
                 loop {
-                    let work = cycle(service.clone(), &events, &mut errors);
+                    let work = async {
+                        if resting {
+                            std::future::pending::<bool>().await
+                        } else {
+                            cycle(service.clone(), &events, &mut errors, &mut told).await
+                        }
+                    };
                     tokio::select! {
                         biased;
                         command = receiver.recv() => {
@@ -63,9 +74,14 @@ impl Runtime {
                                 errors.clear();
                             }
                             changes.borrow_and_update();
+                            resting = false;
                         }
-                        _ = changes.changed() => {}
-                        () = work => {
+                        _ = changes.changed() => { resting = false; }
+                        configured = work => {
+                            if !configured {
+                                resting = true;
+                                continue;
+                            }
                             tokio::select! {
                                 () = tokio::time::sleep(Duration::from_secs(2)) => {},
                                 _ = changes.changed() => {},
@@ -265,10 +281,32 @@ impl Service {
     }
 }
 
-async fn cycle(service: Arc<Service>, events: &Sender<Event>, errors: &mut BTreeMap<u64, String>) {
-    let Ok(settings) = service.settings().await else {
+/// Sends the statuses only when they differ from what was last sent. A send
+/// that did not fit in the queue is forgotten, so the next cycle sends again.
+fn tell(
+    events: &Sender<Event>,
+    told: &mut Option<Vec<SemanticStatus>>,
+    statuses: &[SemanticStatus],
+) {
+    if told.as_deref() == Some(statuses) {
         return;
+    }
+    let sent = events.try_send(Event::FileIndex(IndexEvent::Semantic(statuses.to_vec())));
+    *told = sent.is_ok().then(|| statuses.to_vec());
+}
+
+/// One round of embedding work. Returns whether any folder has search by
+/// meaning set up; a failed read counts as "maybe", so it is tried again.
+async fn cycle(
+    service: Arc<Service>,
+    events: &Sender<Event>,
+    errors: &mut BTreeMap<u64, String>,
+    told: &mut Option<Vec<SemanticStatus>>,
+) -> bool {
+    let Ok(settings) = service.settings().await else {
+        return true;
     };
+    let configured = !settings.is_empty();
     errors.retain(|id, _| settings.iter().any(|s| s.id == *id));
     let mut statuses = vec![];
     // Publish consent and progress before the first HTTP request so Disable is
@@ -282,7 +320,7 @@ async fn cycle(service: Arc<Service>, events: &Sender<Event>, errors: &mut BTree
             statuses.push(status);
         }
     }
-    let _ = events.try_send(Event::FileIndex(IndexEvent::Semantic(statuses.clone())));
+    tell(events, told, &statuses);
     for setting in settings {
         if !service.allowed(&setting.root_id) {
             continue;
@@ -308,9 +346,10 @@ async fn cycle(service: Arc<Service>, events: &Sender<Event>, errors: &mut BTree
             if let Some(previous) = statuses.iter_mut().find(|s| s.setting.id == setting.id) {
                 *previous = current;
             }
-            let _ = events.try_send(Event::FileIndex(IndexEvent::Semantic(statuses.clone())));
+            tell(events, told, &statuses);
         }
     }
+    configured
 }
 
 async fn status(

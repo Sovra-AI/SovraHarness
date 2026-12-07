@@ -103,8 +103,8 @@ impl CodeTools {
                 let module = if let Some(module) = previous.get(&code.module_sha256) {
                     Arc::clone(module)
                 } else {
-                    code.validate()?;
-                    engine.load(&code.module_bytes()?, !code.network.is_empty())?
+                    // The bytes that were checked are the bytes that are loaded.
+                    engine.load(&code.validated_module()?, !code.network.is_empty())?
                 };
                 compiled.insert(code.module_sha256.clone(), Arc::clone(&module));
                 Ok(Running {

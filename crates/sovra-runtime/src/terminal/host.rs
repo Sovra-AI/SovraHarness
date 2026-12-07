@@ -106,23 +106,52 @@ async fn os_version(os: HostOs) -> Option<String> {
 /// miss `PATH` entries added in shell profiles (Homebrew, nvm, cargo), so commands
 /// like `npm` would fail; editors such as VS Code resolve the same way. Empty on
 /// Windows (GUI apps get the full environment there) or when the shell misbehaves.
+///
+/// An interactive shell wants the terminal for job control. When Sovra itself was
+/// started from a terminal (a development launch), a shell in a background process
+/// group stops itself waiting for it and the probe times out. So zsh is asked not
+/// to do job control (`+m`), and bash, which has no such switch, is started in a
+/// session of its own with no terminal, where `setsid` exists to do that.
 pub(super) async fn login_environment(host: &HostSystem) -> Vec<(OsString, OsString)> {
-    let flags: &[&str] = match host.shell {
-        ShellKind::Bash | ShellKind::Zsh => &["-l", "-i", "-c"],
-        ShellKind::Sh => &["-l", "-c"],
-        ShellKind::PowerShell => return Vec::new(),
+    let flags = login_flags(host.shell);
+    if flags.is_empty() {
+        return Vec::new();
+    }
+    let new_session = match host.shell {
+        ShellKind::Bash => new_session_program().await,
+        ShellKind::Zsh | ShellKind::Sh | ShellKind::PowerShell => None,
     };
-    let mut command = tokio::process::Command::new(&host.shell_path);
+    // `setsid` makes the shell the leader of a new session and group, so the
+    // group can still be stopped by the shell's process id.
+    let mut command = if let Some(setsid) = new_session {
+        let mut command = tokio::process::Command::new(setsid);
+        command.arg(&host.shell_path);
+        command
+    } else {
+        let mut command = tokio::process::Command::new(&host.shell_path);
+        super::process::own_group(&mut command);
+        command
+    };
     command
         .args(flags)
         .arg(format!("printf '%s' {ENV_MARKER}; command env -0"))
         .current_dir(Path::new(&host.working_dir))
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    super::process::own_group(&mut command);
-    match tokio::time::timeout(LOGIN_ENV_TIMEOUT, command.output()).await {
+    let child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            tracing::warn!(%error, "could not read the login shell environment");
+            return Vec::new();
+        }
+    };
+    // On a timeout this stops the shell and everything its profile started.
+    let group = super::process::GroupGuard::new(child.id());
+    match tokio::time::timeout(LOGIN_ENV_TIMEOUT, child.wait_with_output()).await {
         Ok(Ok(output)) => {
+            group.finished();
             let env = parse_login_env(&output.stdout);
             tracing::debug!(variables = env.len(), "resolved login shell environment");
             env
@@ -136,6 +165,30 @@ pub(super) async fn login_environment(host: &HostSystem) -> Vec<(OsString, OsStr
             Vec::new()
         }
     }
+}
+
+/// How each shell is asked for its login environment; empty when it isn't.
+fn login_flags(shell: ShellKind) -> &'static [&'static str] {
+    match shell {
+        ShellKind::Bash => &["-l", "-i", "-c"],
+        // `+m`: interactive (so `.zshrc` is read) but without job control.
+        ShellKind::Zsh => &["-l", "-i", "+m", "-c"],
+        ShellKind::Sh => &["-l", "-c"],
+        ShellKind::PowerShell => &[],
+    }
+}
+
+/// The system's `setsid`, where there is one (Linux; macOS has none).
+async fn new_session_program() -> Option<&'static str> {
+    if !cfg!(unix) {
+        return None;
+    }
+    for candidate in ["/usr/bin/setsid", "/bin/setsid"] {
+        if tokio::fs::try_exists(candidate).await.unwrap_or(false) {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 /// Variables describing the probe shell itself, not the person's setup.
@@ -190,6 +243,44 @@ mod tests {
         assert_eq!(env[0].1, OsString::from("/opt/homebrew/bin:/usr/bin"));
         assert_eq!(env[2].1, OsString::from("a\nb"));
         assert_eq!(parse_login_env(b"no marker"), []);
+    }
+
+    #[test]
+    fn interactive_shells_are_asked_in_a_way_that_needs_no_terminal() {
+        assert!(login_flags(ShellKind::Zsh).contains(&"+m"));
+        assert_eq!(login_flags(ShellKind::Bash), ["-l", "-i", "-c"]);
+        assert!(!login_flags(ShellKind::Sh).contains(&"-i"));
+        assert_eq!(login_flags(ShellKind::PowerShell), [] as [&str; 0]);
+    }
+
+    /// The probe end to end, with a stand-in shell so nobody's profile is run.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_probe_reads_what_the_shell_prints() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let shell = dir.path().join("stand-in-shell");
+        // Called as `shell -l -c <script>`: run the script, skip the profile.
+        std::fs::write(
+            &shell,
+            "#!/bin/sh\nSOVRA_PROBE=seen exec /bin/sh -c \"$3\"\n",
+        )
+        .expect("shell");
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        let host = HostSystem {
+            os: HostOs::current(),
+            os_version: String::new(),
+            arch: String::new(),
+            shell: ShellKind::Sh,
+            shell_path: shell.display().to_string(),
+            working_dir: dir.path().display().to_string(),
+        };
+        let env = login_environment(&host).await;
+        assert!(
+            env.iter()
+                .any(|(key, value)| key == "SOVRA_PROBE" && value == "seen"),
+            "{env:?}"
+        );
     }
 
     #[test]

@@ -257,14 +257,18 @@ impl ProjectFiles for LocalProjectFiles {
         };
         let hash = blake3::hash(&bytes).to_hex().to_string();
         let stored = self.snapshot_path(&hash)?;
-        if !stored.exists() {
+        // A copy cut short by a power loss keeps its name; only one of the right
+        // length is trusted, anything else is written again.
+        let kept = std::fs::metadata(&stored)
+            .is_ok_and(|kept| kept.is_file() && kept.len() == bytes.len() as u64);
+        if !kept {
             let snapshot_error = |e: &io::Error| ProjectFileError::Io {
                 path: relative.to_owned(),
                 message: format!("couldn't store the rewind snapshot: {e}"),
             };
             create_private_dir(&self.snapshots).map_err(|e| snapshot_error(&e))?;
             let temp = temp_sibling(&stored);
-            std::fs::write(&temp, &bytes)
+            write_synced(&temp, &bytes)
                 .and_then(|()| std::fs::rename(&temp, &stored))
                 .map_err(|e| {
                     let _ = std::fs::remove_file(&temp);
@@ -370,6 +374,18 @@ fn read_bounded(
     relative: &str,
     limit: u64,
 ) -> Result<Vec<u8>, ProjectFileError> {
+    // Asked before opening: opening a named pipe waits for a writer that may never
+    // come, and callers hold the write lock while they read.
+    let kind = dir.metadata(path).map_err(|e| io_error(relative, &e))?;
+    if kind.is_dir() {
+        return Err(ProjectFileError::IsFolder(relative.to_owned()));
+    }
+    if !kind.is_file() {
+        return Err(ProjectFileError::Io {
+            path: relative.to_owned(),
+            message: "not a regular file".to_owned(),
+        });
+    }
     let file = dir.open(path).map_err(|e| io_error(relative, &e))?;
     let metadata = file.metadata().map_err(|e| io_error(relative, &e))?;
     if metadata.is_dir() {
@@ -602,6 +618,17 @@ fn write_project(root: &str, relative: &str, content: &[u8]) -> Result<(), Proje
     if existing.as_ref().is_some_and(cap_std::fs::Metadata::is_dir) {
         return Err(ProjectFileError::IsFolder(relative.to_owned()));
     }
+    // Renaming over a link replaces the link and leaves the file it names unchanged,
+    // while a read follows it. Write where the read came from. A link that leads
+    // nowhere, or out of the project, is replaced as before.
+    let path = if dir
+        .symlink_metadata(&path)
+        .is_ok_and(|entry| entry.is_symlink())
+    {
+        dir.canonicalize(&path).unwrap_or(path)
+    } else {
+        path
+    };
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         // Checking first names a linked parent that leaves the project as an
         // escape, instead of the "file exists" `create_dir_all` would report.
@@ -615,16 +642,42 @@ fn write_project(root: &str, relative: &str, content: &[u8]) -> Result<(), Proje
         }
     }
     let temp = temp_sibling(&path);
-    let written = dir.write(&temp, content).and_then(|()| {
-        // Keep an edited script executable.
-        if let Some(metadata) = &existing {
-            dir.set_permissions(&temp, metadata.permissions())?;
-        }
-        dir.rename(&temp, &dir, &path)
-    });
+    let written = dir
+        .create(&temp)
+        .and_then(|mut file| {
+            use std::io::Write as _;
+            file.write_all(content)?;
+            // The bytes reach the disk before the name does, so a power loss leaves
+            // the old file or the new one, never an empty one.
+            file.sync_all()
+        })
+        .and_then(|()| {
+            // Keep an edited script executable.
+            if let Some(metadata) = &existing {
+                dir.set_permissions(&temp, metadata.permissions())?;
+            }
+            dir.rename(&temp, &dir, &path)
+        });
     if let Err(error) = written {
         let _ = dir.remove_file(&temp);
         return Err(io_error(relative, &error));
     }
+    // Best effort: the rename itself is made durable where folders can be synced.
+    #[cfg(unix)]
+    if let Ok(folder) = dir.open(
+        path.parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new(".")),
+    ) {
+        let _ = folder.sync_all();
+    }
     Ok(())
+}
+
+/// Writes a file outside the project and waits until it is on disk.
+fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write as _;
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }

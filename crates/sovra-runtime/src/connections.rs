@@ -18,9 +18,9 @@ use sovra_core::connections::{
     ANSWER_FAILED_REPLY, BridgedMessage, ChannelError, ChannelEvent, ChannelKind, ChannelSession,
     ChannelSink, ChannelStartOptions, ConnectionCommand, ConnectionEvent, ConnectionsState,
     IncomingMessage, LinkedDevice, MessagingChannel, NO_MODEL_REPLY, PollOutcome,
-    TELEGRAM_ASK_FOR_CODE_REPLY, TELEGRAM_LINKED_REPLY, TelegramAction, TelegramStatus,
-    WhatsAppQrTicket, WhatsAppStatus, channel_of_session, normalize_bot_token,
-    normalize_phone_number, should_answer, should_record, telegram_action, telegram_link_code,
+    TELEGRAM_ASK_FOR_CODE_REPLY, TELEGRAM_LINKED_REPLY, TelegramStatus, WhatsAppQrTicket,
+    WhatsAppStatus, channel_of_session, normalize_bot_token, normalize_phone_number, should_answer,
+    should_record,
 };
 use sovra_core::{Command, Event, MemoryStore};
 
@@ -31,7 +31,14 @@ enum Input {
     /// The memory store, once the runtime has opened it.
     Store(Option<Arc<dyn MemoryStore>>),
     Command(ConnectionCommand),
-    Channel(ChannelKind, ChannelEvent),
+    /// An event from a link's session, tagged with the session's generation so
+    /// one from a session that was since stopped or replaced is dropped.
+    Channel(ChannelKind, u64, ChannelEvent),
+    /// Time to try a saved link again after it failed to come back.
+    Retry {
+        kind: ChannelKind,
+        generation: u64,
+    },
     Agent(Box<Event>),
     Messaging {
         session_id: String,
@@ -119,7 +126,13 @@ impl ConnectionsRuntime {
             telegram: Link::new(ChannelKind::Telegram, channels.telegram, &inbox),
             pending_code: None,
             telegram_code: String::new(),
+            telegram_guard: new_telegram_guard(),
             replies: BTreeMap::new(),
+            queued: BTreeMap::new(),
+            reply_sends: tokio::task::JoinSet::new(),
+            people_burst: None,
+            replies_leaving: Vec::new(),
+            retries: BTreeMap::new(),
             messaging: messaging::MessagingState::default(),
             probes,
             refresh_generation: 0,
@@ -188,7 +201,14 @@ struct Link {
     kind: ChannelKind,
     channel: Option<Arc<dyn MessagingChannel>>,
     session: Option<Arc<dyn ChannelSession>>,
-    sink: ChannelSink,
+    // Weak: the task owns the link, so a strong sender would keep its own inbox open
+    // and the task alive after the runtime drops its handle at shutdown.
+    inbox: async_channel::WeakSender<Input>,
+    /// Counts starts and stops. Every session's events carry the number it was
+    /// started under; anything older comes from a session that is gone.
+    generation: u64,
+    /// The task draining a polling service's queue, stopped with the session.
+    poller: Option<tokio::task::AbortHandle>,
     sent_ids: VecDeque<String>,
 }
 
@@ -198,19 +218,23 @@ impl Link {
         channel: Option<Arc<dyn MessagingChannel>>,
         inbox: &Sender<Input>,
     ) -> Self {
-        // Weak: the task owns the sink, so a strong sender would keep its own inbox open
-        // and the task alive after the runtime drops its handle at shutdown.
-        let weak = inbox.downgrade();
         Self {
             kind,
             channel,
             session: None,
-            sink: Arc::new(move |event| {
-                if let Some(inbox) = weak.upgrade() {
-                    let _ = inbox.try_send(Input::Channel(kind, event));
-                }
-            }),
+            inbox: inbox.downgrade(),
+            generation: 0,
+            poller: None,
             sent_ids: VecDeque::new(),
+        }
+    }
+
+    /// Makes everything the current session still says count as stale, and
+    /// stops its poll loop.
+    fn retire(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        if let Some(poller) = self.poller.take() {
+            poller.abort();
         }
     }
 
@@ -221,12 +245,14 @@ impl Link {
     }
 
     async fn stop(&mut self) {
+        self.retire();
         if let Some(session) = self.session.take() {
             session.stop().await;
         }
     }
 
     async fn logout(&mut self) {
+        self.retire();
         if let Some(session) = self.session.take() {
             session.logout().await;
         }
@@ -259,9 +285,16 @@ impl Link {
                 self.kind.label()
             )));
         };
-        let session = channel.start(options, self.sink.clone()).await?;
+        self.retire();
+        let (kind, generation, inbox) = (self.kind, self.generation, self.inbox.clone());
+        let sink: ChannelSink = Arc::new(move |event| {
+            if let Some(inbox) = inbox.upgrade() {
+                let _ = inbox.try_send(Input::Channel(kind, generation, event));
+            }
+        });
+        let session = channel.start(options, sink).await?;
         let poller = session.clone();
-        drop(handle.spawn(async move {
+        let task = handle.spawn(async move {
             loop {
                 match poller.poll().await {
                     PollOutcome::Again => {}
@@ -269,7 +302,8 @@ impl Link {
                     PollOutcome::Finished => break,
                 }
             }
-        }));
+        });
+        self.poller = Some(task.abort_handle());
         self.session = Some(session);
         Ok(())
     }
@@ -281,6 +315,53 @@ struct PendingReply {
     chat: String,
     message_id: String,
     text: String,
+    /// When its answer was asked for (set again when it leaves the queue).
+    started: tokio::time::Instant,
+}
+
+/// An automatic reply or service message that was sent, or was not.
+struct SentReply {
+    kind: ChannelKind,
+    chat: String,
+    text: String,
+    /// The incoming message this answers; `None` for a service message, which
+    /// is not recorded.
+    message_id: Option<String>,
+    result: Result<String, String>,
+}
+
+/// How long one automatic reply may take to leave before it is given up on.
+const REPLY_SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// An answer that has produced nothing final for this long no longer holds
+/// back the next message in its chat.
+const REPLY_STUCK_AFTER: std::time::Duration = std::time::Duration::from_mins(5);
+/// Messages kept waiting per chat while an earlier one is answered.
+const MAX_QUEUED_PER_CHAT: usize = 8;
+/// A burst of address-book changes is told to the screen and saved at the
+/// latest this long after it began.
+const PEOPLE_BURST: std::time::Duration = std::time::Duration::from_millis(250);
+/// The longest wait between tries to bring a saved link back.
+const MAX_RETRY_WAIT_SECS: u64 = 300;
+
+/// How long to wait before try number `attempt` (from 0): 5 s, 10 s, 20 s, up
+/// to five minutes.
+fn retry_wait(attempt: u32) -> std::time::Duration {
+    let secs = 5u64.saturating_mul(1u64 << attempt.min(8));
+    std::time::Duration::from_secs(secs.min(MAX_RETRY_WAIT_SECS))
+}
+
+fn new_telegram_guard() -> sovra_core::connections::TelegramLinkGuard {
+    sovra_core::connections::TelegramLinkGuard::new(crate::now())
+}
+
+/// A fresh link code from the operating system's secure random source; `None`
+/// when that source fails, in which case no code is offered at all.
+fn random_telegram_code() -> Option<String> {
+    let mut bytes = [0u8; 8];
+    getrandom::fill(&mut bytes).ok()?;
+    Some(sovra_core::connections::telegram_link_code_from_random(
+        bytes,
+    ))
 }
 
 struct Actor {
@@ -295,7 +376,25 @@ struct Actor {
     pending_code: Option<String>,
     /// The code the Telegram bot's owner must send; set when a token is connected.
     telegram_code: String,
+    /// The code's expiry, wrong-guess count and reply limit. In memory only: a
+    /// restart always issues a fresh code with a fresh guard.
+    telegram_guard: sovra_core::connections::TelegramLinkGuard,
     replies: BTreeMap<String, PendingReply>,
+    /// Messages that arrived in a chat while its earlier message was still being
+    /// answered, oldest first. Each gets its own answer, in order.
+    queued: BTreeMap<String, VecDeque<(PendingReply, String)>>,
+    /// Automatic replies and service messages on their way out. Sent off the
+    /// actor's own task, each with a deadline, so a slow network never stops
+    /// the actor from hearing clicks, messages and tools.
+    reply_sends: tokio::task::JoinSet<SentReply>,
+    /// Since when the address book has changes the screen and the store have
+    /// not been told about. A burst of contact events is published once.
+    people_burst: Option<(tokio::time::Instant, sovra_core::people::PeopleBook)>,
+    /// Automatic replies being sent right now: service, chat and text.
+    replies_leaving: Vec<(ChannelKind, String, String)>,
+    /// The next try, and how many were made, for a saved link that failed to
+    /// come back. Dropped when the link starts, stops or is replaced.
+    retries: BTreeMap<ChannelKind, (u32, tokio::task::AbortHandle)>,
     messaging: messaging::MessagingState,
     owner_sessions: Arc<std::sync::RwLock<std::collections::BTreeSet<String>>>,
     // A strong self-sender would prevent shutdown from closing the actor.
@@ -314,7 +413,40 @@ struct Actor {
 impl Actor {
     async fn run(mut self, inbox: Receiver<Input>) {
         loop {
+            // A burst of contact events is one screen update and one save.
+            if let Some((since, _)) = &self.people_burst
+                && (inbox.is_empty() || since.elapsed() >= PEOPLE_BURST)
+            {
+                self.end_people_burst().await;
+            }
             let input = tokio::select! {
+                // Finished sends first: the id of a reply must be known before
+                // its own echo is looked at.
+                biased;
+                result = self.reply_sends.join_next(), if !self.reply_sends.is_empty() => {
+                    if let Some(Ok(sent)) = result { self.reply_sent(sent).await; }
+                    continue;
+                }
+                result = self.messaging.sends.join_next_with_id(), if !self.messaging.sends.is_empty() => {
+                    match result {
+                        Some(Ok((task, (id, result)))) => {
+                            self.messaging.sending.remove(&task);
+                            self.sent_message(&id, result).await;
+                        }
+                        // A send task that died still ends its message, so it
+                        // is not left "Sending" (and counted) for ever.
+                        Some(Err(error)) => {
+                            if let Some(id) = self.messaging.sending.remove(&error.id()) {
+                                let failed = Err(ChannelError::Unavailable(
+                                    "The message may not have been sent.".into(),
+                                ));
+                                self.sent_message(&id, failed).await;
+                            }
+                        }
+                        None => {}
+                    }
+                    continue;
+                }
                 input = inbox.recv() => {
                     let Ok(input) = input else {
                         self.stop_contact_pull();
@@ -322,10 +454,6 @@ impl Actor {
                     };
                     input
                 },
-                result = self.messaging.sends.join_next(), if !self.messaging.sends.is_empty() => {
-                    if let Some(Ok((id, result))) = result { self.sent_message(&id, result).await; }
-                    continue;
-                }
             };
             match input {
                 Input::Store(store) => {
@@ -334,8 +462,31 @@ impl Actor {
                     self.resume_saved_links().await;
                 }
                 Input::Command(command) => self.command(command).await,
-                Input::Channel(ChannelKind::WhatsApp, event) => self.whatsapp_event(event).await,
-                Input::Channel(ChannelKind::Telegram, event) => self.telegram_event(event).await,
+                Input::Channel(kind, generation, event) => {
+                    // Whatever a stopped or replaced session still says is not
+                    // about the link that exists now.
+                    if generation != self.link(kind).generation {
+                        continue;
+                    }
+                    match kind {
+                        ChannelKind::WhatsApp => self.whatsapp_event(event).await,
+                        ChannelKind::Telegram => self.telegram_event(event).await,
+                    }
+                }
+                Input::Retry { kind, generation } => {
+                    let linked = match kind {
+                        ChannelKind::WhatsApp => self.state.whatsapp.is_linked(),
+                        ChannelKind::Telegram => self.state.telegram.is_linked(),
+                    };
+                    let link = self.link(kind);
+                    if generation == link.generation
+                        && link.session.is_none()
+                        && link.has_saved_link()
+                        && linked
+                    {
+                        self.resume(kind).await;
+                    }
+                }
                 Input::Agent(event) => self.agent_event(*event).await,
                 Input::Messaging {
                     session_id,
@@ -358,7 +509,7 @@ impl Actor {
                                 }
                             }
                             Ok(snapshot) => {
-                                self.fold_contacts(snapshot.contacts).await;
+                                self.fold_contacts(&snapshot.contacts);
                                 self.fold_groups(snapshot.groups).await;
                             }
                             Err(_) => {
@@ -376,8 +527,56 @@ impl Actor {
             }
         }
         self.stop_refresh();
+        for (_, (_, task)) in std::mem::take(&mut self.retries) {
+            task.abort();
+        }
         self.whatsapp.stop().await;
         self.telegram.stop().await;
+    }
+
+    /// Tries a saved link again after a growing wait. Returns whether this is
+    /// the first try of the streak (the one worth telling the person about).
+    fn schedule_retry(&mut self, kind: ChannelKind) -> bool {
+        let attempt = self.retries.get(&kind).map_or(0, |(attempt, _)| *attempt);
+        let generation = self.link(kind).generation;
+        let inbox = self.inbox.clone();
+        let task = self.handle.spawn(async move {
+            tokio::time::sleep(retry_wait(attempt)).await;
+            if let Some(inbox) = inbox.upgrade() {
+                let _ = inbox.try_send(Input::Retry { kind, generation });
+            }
+        });
+        let next = (attempt.saturating_add(1), task.abort_handle());
+        if let Some((_, old)) = self.retries.insert(kind, next) {
+            old.abort();
+        }
+        attempt == 0
+    }
+
+    fn clear_retry(&mut self, kind: ChannelKind) {
+        if let Some((_, task)) = self.retries.remove(&kind) {
+            task.abort();
+        }
+    }
+
+    /// Forgets every answer in progress or waiting for `kind`.
+    fn drop_replies(&mut self, kind: ChannelKind) {
+        self.replies.retain(|_, reply| reply.kind != kind);
+        self.queued
+            .retain(|session, _| channel_of_session(session) != Some(kind));
+    }
+
+    /// A new Telegram link code and a fresh guard for it. Returns false when
+    /// the secure random source failed; then there is no code to accept.
+    fn new_telegram_code(&mut self) -> bool {
+        self.telegram_guard = new_telegram_guard();
+        if let Some(code) = random_telegram_code() {
+            self.telegram_code = code;
+            true
+        } else {
+            self.telegram_code.clear();
+            false
+        }
     }
 
     /// Drop every probe from the current refresh. A result that already landed stays.
@@ -483,9 +682,18 @@ impl Actor {
                         linked_at: *linked_at,
                         online: false,
                     },
-                    TelegramStatus::AwaitingOwner { code, .. } => {
-                        self.telegram_code.clone_from(code);
-                        self.state.telegram.clone()
+                    // A code shown before the restart is never accepted again:
+                    // it gets a fresh one (and a fresh time limit) or none.
+                    TelegramStatus::AwaitingOwner { bot_username, .. } => {
+                        let bot_username = bot_username.clone();
+                        if self.new_telegram_code() {
+                            TelegramStatus::AwaitingOwner {
+                                bot_username,
+                                code: self.telegram_code.clone(),
+                            }
+                        } else {
+                            TelegramStatus::Disconnected
+                        }
                     }
                     TelegramStatus::Disconnected
                     | TelegramStatus::Connecting
@@ -531,11 +739,15 @@ impl Actor {
             .await
         {
             tracing::warn!(%error, service = kind.label(), "link failed to resume");
-            self.emit(ConnectionEvent::Notice(format!(
-                "{} could not reconnect: {error}",
-                kind.label()
-            )))
-            .await;
+            // Often the network is simply not up yet. Keep trying in the
+            // background, and say so once, not on every try.
+            if self.schedule_retry(kind) {
+                self.emit(ConnectionEvent::Notice(format!(
+                    "{} could not reconnect: {error}. Sovra will keep trying.",
+                    kind.label()
+                )))
+                .await;
+            }
         }
     }
 
@@ -617,10 +829,10 @@ impl Actor {
             }
             ConnectionCommand::DisconnectWhatsApp => {
                 self.stop_contact_pull();
+                self.clear_retry(ChannelKind::WhatsApp);
                 self.whatsapp.logout().await;
                 self.whatsapp.forget();
-                self.replies
-                    .retain(|_, reply| reply.kind != ChannelKind::WhatsApp);
+                self.drop_replies(ChannelKind::WhatsApp);
                 self.set_whatsapp(WhatsAppStatus::Disconnected).await;
                 self.emit(ConnectionEvent::Notice(
                     "WhatsApp is unlinked from this computer.".into(),
@@ -641,10 +853,10 @@ impl Actor {
             ConnectionCommand::Refresh => self.begin_refresh(),
             ConnectionCommand::CancelRefresh => self.stop_refresh(),
             ConnectionCommand::DisconnectTelegram => {
+                self.clear_retry(ChannelKind::Telegram);
                 self.telegram.logout().await;
                 self.telegram.forget();
-                self.replies
-                    .retain(|_, reply| reply.kind != ChannelKind::Telegram);
+                self.drop_replies(ChannelKind::Telegram);
                 self.set_telegram(TelegramStatus::Disconnected).await;
                 self.emit(ConnectionEvent::Notice(
                     "The Telegram bot is disconnected and its token forgotten.".into(),
@@ -656,6 +868,7 @@ impl Actor {
     }
 
     async fn start_whatsapp_pairing(&mut self, phone_number: Option<String>) {
+        self.clear_retry(ChannelKind::WhatsApp);
         self.whatsapp.stop().await;
         // A new link always starts from fresh keys; stale ones make WhatsApp refuse.
         self.whatsapp.forget();
@@ -677,9 +890,18 @@ impl Actor {
     }
 
     async fn connect_telegram(&mut self, token: String) {
+        self.clear_retry(ChannelKind::Telegram);
         self.telegram.stop().await;
         self.telegram.forget();
-        self.telegram_code = telegram_link_code(crate::now().millis());
+        // The code makes whoever sends it the owner, with the owner's tools:
+        // it comes from the secure random source or the link does not start.
+        if !self.new_telegram_code() {
+            self.set_telegram(TelegramStatus::Error {
+                message: "This computer couldn't make a safe link code. Try again.".into(),
+            })
+            .await;
+            return;
+        }
         self.set_telegram(TelegramStatus::Connecting).await;
         let options = ChannelStartOptions {
             phone_number: None,
@@ -754,6 +976,7 @@ impl Actor {
                     .await;
             }
             ChannelEvent::Connected { device } => {
+                self.clear_retry(ChannelKind::WhatsApp);
                 let freshly_linked = !self.state.whatsapp.is_linked();
                 let device = LinkedDevice {
                     linked_at: self
@@ -793,10 +1016,10 @@ impl Actor {
             ChannelEvent::LoggedOut { reason } => {
                 tracing::info!(%reason, "whatsapp link removed");
                 self.stop_contact_pull();
+                self.clear_retry(ChannelKind::WhatsApp);
                 self.whatsapp.stop().await;
                 self.whatsapp.forget();
-                self.replies
-                    .retain(|_, reply| reply.kind != ChannelKind::WhatsApp);
+                self.drop_replies(ChannelKind::WhatsApp);
                 self.set_whatsapp(WhatsAppStatus::Disconnected).await;
                 self.emit(ConnectionEvent::Notice(
                     "WhatsApp unlinked this computer. Click Connect WhatsApp to link again.".into(),
@@ -808,14 +1031,27 @@ impl Actor {
                 tracing::warn!(%message, "whatsapp link failed");
                 self.stop_contact_pull();
                 self.whatsapp.stop().await;
-                if self.state.whatsapp.is_linked() {
+                if let WhatsAppStatus::Connected { device, .. } = &self.state.whatsapp {
+                    // The session is gone, so the link is not online whatever
+                    // was shown before; and a linked account comes back on its
+                    // own instead of needing a restart or a new QR code.
+                    let device = device.clone();
+                    self.set_whatsapp(WhatsAppStatus::Connected {
+                        device,
+                        online: false,
+                    })
+                    .await;
+                    if self.schedule_retry(ChannelKind::WhatsApp) {
+                        self.emit(ConnectionEvent::Notice(message)).await;
+                    }
+                } else if self.state.whatsapp.is_linked() {
                     self.emit(ConnectionEvent::Notice(message)).await;
                 } else {
                     self.set_whatsapp(WhatsAppStatus::Error { message }).await;
                 }
             }
             ChannelEvent::Message(message) => self.whatsapp_message(message).await,
-            ChannelEvent::Contacts(contacts) => self.fold_contacts(contacts).await,
+            ChannelEvent::Contacts(contacts) => self.fold_contacts(&contacts),
             ChannelEvent::Groups(groups) => self.fold_groups(groups).await,
         }
     }
@@ -828,7 +1064,16 @@ impl Actor {
                     && outbound.recipient == message.chat_jid
                     && outbound.text == message.text
             });
-        if sending_echo || self.whatsapp.sent_ids.contains(&message.id) || !should_record(&message)
+        // A reply on its way out can come back as an incoming message before
+        // its send has returned the id it will be known by.
+        let reply_echo = message.from_me
+            && self.replies_leaving.iter().any(|(kind, chat, text)| {
+                *kind == ChannelKind::WhatsApp && *chat == message.chat_jid && *text == message.text
+            });
+        if sending_echo
+            || reply_echo
+            || self.whatsapp.sent_ids.contains(&message.id)
+            || !should_record(&message)
         {
             return;
         }
@@ -855,6 +1100,7 @@ impl Actor {
             | ChannelEvent::Contacts(_)
             | ChannelEvent::Groups(_) => {}
             ChannelEvent::Connected { device } => {
+                self.clear_retry(ChannelKind::Telegram);
                 let bot_username = device.phone_display.trim_start_matches('@').to_owned();
                 let status = match &self.state.telegram {
                     TelegramStatus::Connected {
@@ -869,16 +1115,23 @@ impl Actor {
                         linked_at: *linked_at,
                         online: true,
                     },
-                    TelegramStatus::AwaitingOwner { code, .. } => TelegramStatus::AwaitingOwner {
-                        bot_username,
-                        code: code.clone(),
-                    },
-                    TelegramStatus::Disconnected
+                    TelegramStatus::AwaitingOwner { .. }
+                    | TelegramStatus::Disconnected
                     | TelegramStatus::Connecting
-                    | TelegramStatus::Error { .. } => TelegramStatus::AwaitingOwner {
-                        bot_username,
-                        code: self.telegram_code.clone(),
-                    },
+                    | TelegramStatus::Error { .. } => {
+                        // Only ever the code this run made; never one read back.
+                        if self.telegram_code.is_empty() && !self.new_telegram_code() {
+                            TelegramStatus::Error {
+                                message: "This computer couldn't make a safe link code. Try again."
+                                    .into(),
+                            }
+                        } else {
+                            TelegramStatus::AwaitingOwner {
+                                bot_username,
+                                code: self.telegram_code.clone(),
+                            }
+                        }
+                    }
                 };
                 self.set_telegram(status).await;
                 self.save().await;
@@ -905,10 +1158,10 @@ impl Actor {
             }
             ChannelEvent::LoggedOut { reason } => {
                 tracing::info!(%reason, "telegram token no longer accepted");
+                self.clear_retry(ChannelKind::Telegram);
                 self.telegram.stop().await;
                 self.telegram.forget();
-                self.replies
-                    .retain(|_, reply| reply.kind != ChannelKind::Telegram);
+                self.drop_replies(ChannelKind::Telegram);
                 self.set_telegram(TelegramStatus::Error {
                     message: "Telegram no longer accepts the bot token. Get a new one from @BotFather and connect again.".into(),
                 })
@@ -925,24 +1178,64 @@ impl Actor {
     }
 
     async fn telegram_message(&mut self, message: IncomingMessage) {
+        use sovra_core::connections::TelegramLinkDecision;
         if self.telegram.sent_ids.contains(&message.id) {
             return;
         }
-        match telegram_action(
+        let decision = self.telegram_guard.decide(
             &message,
             &self.state.telegram,
             &self.state.telegram_settings,
-        ) {
-            TelegramAction::Ignore => {}
-            TelegramAction::AskForCode => {
-                self.send_plain(
-                    ChannelKind::Telegram,
-                    &message.chat_jid,
-                    TELEGRAM_ASK_FOR_CODE_REPLY,
-                )
-                .await;
+            crate::now(),
+        );
+        match decision {
+            TelegramLinkDecision::Ignore => {}
+            TelegramLinkDecision::AskForCode { reply } => {
+                // One hint per chat per minute: wrong guesses get no feedback
+                // to work with and cannot make the bot send a flood.
+                if reply {
+                    self.send_plain(
+                        ChannelKind::Telegram,
+                        &message.chat_jid,
+                        TELEGRAM_ASK_FOR_CODE_REPLY,
+                    );
+                }
             }
-            TelegramAction::LinkOwner => {
+            TelegramLinkDecision::RotateCode { reply } => {
+                // Too old, or guessed at too often: nobody is linked, and
+                // Settings shows a new code.
+                let bot_username = self
+                    .state
+                    .telegram
+                    .bot_username()
+                    .unwrap_or_default()
+                    .to_owned();
+                if self.new_telegram_code() {
+                    self.telegram_guard.rotate(crate::now());
+                    self.set_telegram(TelegramStatus::AwaitingOwner {
+                        bot_username,
+                        code: self.telegram_code.clone(),
+                    })
+                    .await;
+                } else {
+                    self.telegram.stop().await;
+                    self.set_telegram(TelegramStatus::Error {
+                        message:
+                            "This computer couldn't make a safe link code. Connect the bot again."
+                                .into(),
+                    })
+                    .await;
+                }
+                self.save().await;
+                if reply {
+                    self.send_plain(
+                        ChannelKind::Telegram,
+                        &message.chat_jid,
+                        sovra_core::connections::TELEGRAM_CODE_EXPIRED_REPLY,
+                    );
+                }
+            }
+            TelegramLinkDecision::LinkOwner => {
                 let bot_username = self
                     .state
                     .telegram
@@ -957,6 +1250,8 @@ impl Actor {
                     online: true,
                 })
                 .await;
+                // The code has done its job and is never accepted again.
+                self.telegram_code.clear();
                 self.emit(ConnectionEvent::Notice(
                     "Telegram is linked. Message your bot to talk to Sovra from your phone.".into(),
                 ))
@@ -966,10 +1261,9 @@ impl Actor {
                     ChannelKind::Telegram,
                     &message.chat_jid,
                     TELEGRAM_LINKED_REPLY,
-                )
-                .await;
+                );
             }
-            TelegramAction::Record { answer } => {
+            TelegramLinkDecision::Record { answer } => {
                 let from_owner =
                     self.state.telegram.owner_chat_id() == Some(message.chat_jid.as_str());
                 let sender_name = if from_owner {
@@ -1019,23 +1313,57 @@ impl Actor {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(session_id.clone());
         }
-        self.replies.insert(
-            session_id.clone(),
-            PendingReply {
-                kind,
-                chat: message.chat_jid,
-                message_id: message.id,
-                text: String::new(),
-            },
-        );
+        let pending = PendingReply {
+            kind,
+            chat: message.chat_jid,
+            message_id: message.id,
+            text: String::new(),
+            started: tokio::time::Instant::now(),
+        };
+        // People type two quick messages. While the first is being answered the
+        // second waits its turn: starting it now would cut the first answer off
+        // and mix what was already written into the second one's reply.
+        if self
+            .replies
+            .get(&session_id)
+            .is_some_and(|current| current.started.elapsed() < REPLY_STUCK_AFTER)
+        {
+            let queue = self.queued.entry(session_id).or_default();
+            if queue.len() >= MAX_QUEUED_PER_CHAT {
+                queue.pop_front();
+            }
+            queue.push_back((pending, message.text));
+            return;
+        }
+        self.start_answer(session_id, pending, message.text).await;
+    }
+
+    async fn start_answer(&mut self, session_id: String, pending: PendingReply, prompt: String) {
+        self.replies.insert(session_id.clone(), pending);
         let _ = self
             .commands
             .send(Command::RunPrompt {
                 context: None,
                 session_id,
-                prompt: message.text,
+                prompt,
             })
             .await;
+    }
+
+    /// Starts the answer to the next message waiting in this chat, if any.
+    async fn answer_next(&mut self, session_id: &str) {
+        let Some(queue) = self.queued.get_mut(session_id) else {
+            return;
+        };
+        let next = queue.pop_front();
+        if queue.is_empty() {
+            self.queued.remove(session_id);
+        }
+        if let Some((mut pending, prompt)) = next {
+            pending.started = tokio::time::Instant::now();
+            self.start_answer(session_id.to_owned(), pending, prompt)
+                .await;
+        }
     }
 
     async fn agent_event(&mut self, event: Event) {
@@ -1057,7 +1385,8 @@ impl Actor {
                 } else {
                     reply.text.trim().to_owned()
                 };
-                self.send_reply(&reply, text).await;
+                self.send_reply(&reply, text);
+                self.answer_next(&session_id).await;
             }
             Event::AgentError { message, .. } => {
                 tracing::warn!(%message, %session_id, "linked service answer failed");
@@ -1066,8 +1395,8 @@ impl Actor {
                 )))
                 .await;
                 if let Some(reply) = self.replies.remove(&session_id) {
-                    self.send_reply(&reply, ANSWER_FAILED_REPLY.to_owned())
-                        .await;
+                    self.send_reply(&reply, ANSWER_FAILED_REPLY.to_owned());
+                    self.answer_next(&session_id).await;
                 }
             }
             Event::AgUi { .. }
@@ -1110,36 +1439,89 @@ impl Actor {
     }
 
     /// Sends a service message (link confirmation, instructions) without recording it.
-    async fn send_plain(&mut self, kind: ChannelKind, chat: &str, text: &str) {
+    fn send_plain(&mut self, kind: ChannelKind, chat: &str, text: &str) {
+        self.send_off(kind, chat.to_owned(), text.to_owned(), None);
+    }
+
+    fn send_reply(&mut self, reply: &PendingReply, text: String) {
+        self.send_off(
+            reply.kind,
+            reply.chat.clone(),
+            text,
+            Some(reply.message_id.clone()),
+        );
+    }
+
+    /// Sends on a task of its own with a deadline; [`Self::reply_sent`] hears
+    /// how it went. The actor never waits on the network itself.
+    fn send_off(
+        &mut self,
+        kind: ChannelKind,
+        chat: String,
+        text: String,
+        message_id: Option<String>,
+    ) {
         let Some(session) = self.link(kind).session.clone() else {
             return;
         };
-        match session.send_text(chat, text).await {
-            Ok(id) => self.link(kind).remember_sent(id),
-            Err(error) => tracing::warn!(%error, service = kind.label(), "message not sent"),
-        }
+        self.replies_leaving
+            .push((kind, chat.clone(), text.clone()));
+        self.reply_sends.spawn_on(
+            async move {
+                let sent =
+                    tokio::time::timeout(REPLY_SEND_TIMEOUT, session.send_text(&chat, &text)).await;
+                let result = match sent {
+                    Ok(Ok(id)) => Ok(id),
+                    Ok(Err(error)) => Err(error.to_string()),
+                    Err(_) => Err("it did not go out in time".to_owned()),
+                };
+                SentReply {
+                    kind,
+                    chat,
+                    text,
+                    message_id,
+                    result,
+                }
+            },
+            &self.handle,
+        );
     }
 
-    async fn send_reply(&mut self, reply: &PendingReply, text: String) {
-        let Some(session) = self.link(reply.kind).session.clone() else {
-            return;
-        };
-        match session.send_text(&reply.chat, &text).await {
-            Ok(id) => {
-                self.link(reply.kind).remember_sent(id);
+    async fn reply_sent(&mut self, sent: SentReply) {
+        let SentReply {
+            kind,
+            chat,
+            text,
+            message_id,
+            result,
+        } = sent;
+        if let Some(at) = self
+            .replies_leaving
+            .iter()
+            .position(|(k, c, t)| *k == kind && *c == chat && *t == text)
+        {
+            self.replies_leaving.swap_remove(at);
+        }
+        match (result, message_id) {
+            (Ok(id), None) => self.link(kind).remember_sent(id),
+            (Ok(id), Some(message_id)) => {
+                self.link(kind).remember_sent(id);
                 let event = ConnectionEvent::ReplySent {
-                    message_id: reply.message_id.clone(),
+                    message_id,
                     reply: text,
                 };
                 self.state.apply(&event);
                 self.emit(event).await;
                 self.save().await;
             }
-            Err(error) => {
-                tracing::warn!(%error, service = reply.kind.label(), "reply not sent");
+            (Err(error), None) => {
+                tracing::warn!(%error, service = kind.label(), "message not sent");
+            }
+            (Err(error), Some(_)) => {
+                tracing::warn!(%error, service = kind.label(), "reply not sent");
                 self.emit(ConnectionEvent::Notice(format!(
                     "Could not send a reply over {}: {error}",
-                    reply.kind.label()
+                    kind.label()
                 )))
                 .await;
             }
@@ -1194,15 +1576,27 @@ impl Actor {
         self.contact_generation = self.contact_generation.wrapping_add(1);
     }
 
-    async fn fold_contacts(&mut self, contacts: Vec<sovra_core::people::SyncedContact>) {
+    fn fold_contacts(&mut self, contacts: &[sovra_core::people::SyncedContact]) {
         if contacts.is_empty() {
             return;
         }
-        let before = self.state.people.clone();
-        for contact in &contacts {
+        // One copy of the book per burst, not per contact: a phone's address
+        // book arrives one contact at a time, and the screen and the store are
+        // told once when the burst is over (see `run`).
+        if self.people_burst.is_none() {
+            self.people_burst = Some((tokio::time::Instant::now(), self.state.people.clone()));
+        }
+        for contact in contacts {
             self.state.people.apply_synced(contact);
         }
-        if self.state.people != before {
+    }
+
+    /// Tells the screen and the store about a finished burst of contact events,
+    /// when it changed anything.
+    async fn end_people_burst(&mut self) {
+        if let Some((_, before)) = self.people_burst.take()
+            && self.state.people != before
+        {
             self.publish_people().await;
         }
     }
@@ -1212,11 +1606,16 @@ impl Actor {
             return;
         }
         if self.state.upsert_groups(&groups) {
+            // People first, as they arrived: the screen hears the address book
+            // before the groups that came with it.
+            self.end_people_burst().await;
             self.publish_groups().await;
         }
     }
 
     async fn publish_people(&mut self) {
+        // Everything up to now is in this update.
+        self.people_burst = None;
         self.emit(ConnectionEvent::PeopleChanged(self.state.people.clone()))
             .await;
         self.save().await;

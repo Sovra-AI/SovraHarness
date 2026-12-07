@@ -188,15 +188,48 @@ pub(crate) async fn fetch(
     Fetched::Done
 }
 
+/// Resolves once Pause or Cancel is asked for, with which one.
+async fn stopped(signal: &AtomicU8) -> u8 {
+    loop {
+        let now = signal.load(Ordering::SeqCst);
+        if now == PAUSE || now == CANCEL {
+            return now;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
 async fn finish(partial: &Path, ready: &Path, revision: &str) -> std::io::Result<()> {
-    tokio::fs::write(partial.join(MARKER), revision).await?;
+    // The marker is what makes the folder count as downloaded: it reaches the
+    // disk before the folder is put in place, or a power cut could leave a
+    // complete model that reads as missing and is fetched all over again.
+    let mut marker = tokio::fs::File::create(partial.join(MARKER)).await?;
+    marker.write_all(revision.as_bytes()).await?;
+    marker.sync_all().await?;
+    drop(marker);
+    sync_folder(partial).await;
     // A ready folder from an older revision or a broken earlier attempt goes.
     match tokio::fs::remove_dir_all(ready).await {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    tokio::fs::rename(partial, ready).await
+    tokio::fs::rename(partial, ready).await?;
+    if let Some(models) = ready.parent() {
+        sync_folder(models).await;
+    }
+    Ok(())
+}
+
+/// Asks the disk to keep a folder's list of names. Best effort, and only where
+/// a folder can be opened for it.
+async fn sync_folder(folder: &Path) {
+    #[cfg(unix)]
+    if let Ok(folder) = tokio::fs::File::open(folder).await {
+        let _ = folder.sync_all().await;
+    }
+    #[cfg(not(unix))]
+    let _ = folder;
 }
 
 async fn fetch_file(
@@ -234,9 +267,22 @@ async fn fetch_file(
         if have > 0 {
             request = request.header(reqwest::header::RANGE, format!("bytes={have}-"));
         }
-        let mut response = request
-            .send()
-            .await
+        // The answer's first bytes are waited for like every later chunk: no
+        // longer than a stall, and Pause or Cancel is heard meanwhile. A
+        // connection that opens and then says nothing must not hold the page
+        // on "Downloading" for ever.
+        let sent = tokio::select! {
+            sent = tokio::time::timeout(STALL, request.send()) => sent,
+            stop = stopped(signal) => {
+                return Err(if stop == PAUSE {
+                    Fetched::Paused(*total)
+                } else {
+                    Fetched::Cancelled
+                });
+            }
+        };
+        let mut response = sent
+            .map_err(|_| Fetched::Failed(offline()))?
             .and_then(reqwest::Response::error_for_status)
             .map_err(|error| {
                 tracing::warn!(%error, file = %file.name, "a model file could not be fetched");
@@ -267,7 +313,13 @@ async fn fetch_file(
                 CANCEL => return Err(Fetched::Cancelled),
                 _ => {}
             }
-            let chunk = match tokio::time::timeout(STALL, response.chunk()).await {
+            let next = tokio::select! {
+                next = tokio::time::timeout(STALL, response.chunk()) => next,
+                // Heard at once, not only when the next chunk arrives; the
+                // top of the loop then pauses or cancels.
+                _ = stopped(signal) => continue,
+            };
+            let chunk = match next {
                 Ok(Ok(Some(chunk))) => chunk,
                 Ok(Ok(None)) => break,
                 Ok(Err(_)) | Err(_) => {

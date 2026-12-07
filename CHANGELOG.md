@@ -14,6 +14,61 @@ package version.
 
 ## [Unreleased]
 
+- **A saved group that cannot be read is kept, not deleted.** If a group's file could
+  not be opened at start, Sovra removed it or saved an empty group over it. The file
+  is now left alone, Sovra tells you there is a problem, and opening Groups or
+  pressing "Check now" reads it again. The same care now applies to helpers, sign-in
+  accounts and online storage places: when they cannot be read, nothing is saved over
+  them and Sovra tries again.
+- **Linking a Telegram bot is safer.** The link code is now eight random digits, stops
+  working after ten minutes or five wrong tries, and a fresh one is shown. A code
+  from before a restart is never reused.
+- **A helper can only schedule a message to you or to someone saved in People.**
+  Asked in chat to schedule a WhatsApp or Telegram message to a typed number, it now
+  offers to send it now, with the usual review, or to schedule it once the person is
+  saved. Tasks you create yourself on the Schedules page are unchanged. A helper can
+  add at most 100 tasks.
+- **Deep research searches the web again.** Its helpers were not being given the web
+  search and page-reading tools. A plan is now limited to six goals, four at a time,
+  and a run where every goal failed says so instead of "document is ready".
+- **The Code helper is no longer cut off while it is working.** Two minutes of
+  silence used to end the turn even while a command was running, an approval was
+  waiting or a retry was pending.
+- **Connected services: safer sign-in and steadier tools.** A service's sign-in
+  address must be a secure one, and a public service can no longer point Sovra at an
+  address inside your network. A service that needs sign-in shows a **Sign in**
+  button instead of opening the browser at start. Tool calls get two minutes instead
+  of 20 seconds, an expired sign-in is noticed and repaired, and a very large reply
+  is refused while it is being read.
+- **Quitting always finishes.** Quitting while "Connect Google" was waiting for the
+  browser left Sovra running in the background, which also stopped schedules from
+  working the next time it was opened. Quitting while a teaching run was "Finishing"
+  no longer leaves that run stuck.
+- **Scheduled tasks: a run given up on is really stopped.** A run that never ended
+  was marked failed after two hours but kept going. It is now stopped, deleting a
+  task stops its open run, and "Run in chat" on a task that is already running says
+  "That task is already running."
+- **Saving to online storage no longer replaces a file by surprise.** In a folder
+  with more than 200 files, a save could overwrite a file without being asked to.
+- **Sovra opens faster with a lot of saved memory.** The memory database rebuilt
+  every search index each time it opened. It now does so only when the layout
+  changes. Removing a connected folder no longer rebuilds the search index for
+  everything left, and scanning a folder writes to disk far less often.
+- **Groups over the internet: steadier and harder to abuse.** Giving up on one slow
+  request no longer cuts off the other computer mid-transfer. A computer that is not
+  yet known to be a member is limited in how many requests it can open and how much
+  it can send. Closed connections are forgotten.
+- **WhatsApp and Telegram: smaller fixes.** WhatsApp no longer downloads its contact
+  and chat lists again on every reconnect. A Telegram link that could not be reached
+  at start is tried again, a stopped link no longer changes what is shown, and after
+  Sovra has not been listening for a while, old messages are recorded but not
+  answered.
+- **The self-hosted relay's limits are real.** Two settings in `packaging/relay`
+  did nothing. The file now uses the speed limit the relay does apply, and its
+  README says plainly that the relay is open to anyone.
+- **The Code tab uses less memory.** A long-running command's output is kept as a
+  bounded tail instead of in full.
+
 - **A scheduled task's answer is no longer lost when you are in another chat.** A
   task that ran while a different chat was on screen left an empty reply in its own
   chat, though the run was marked as finished. Its chat now shows what was asked and

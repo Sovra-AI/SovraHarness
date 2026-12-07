@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use sha2::{Digest as _, Sha256};
 
-use super::git::git_env;
+use super::git::{git_env, git_env_records};
 
 /// Snapshots scan the whole folder; a big one takes a while the first time.
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -23,6 +23,8 @@ const RESTORE_BATCH: usize = 200;
 /// `OpenCode` leaves it out: build outputs and downloads that aren't ignored would
 /// otherwise fill the store and slow every request.
 const MAX_UNTRACKED_FILE_BYTES: u64 = 2 * 1024 * 1024;
+/// Untracked paths whose sizes are looked up in one go.
+const STAT_BATCH: usize = 2048;
 
 /// The shadow repository for one project folder.
 #[derive(Debug, Clone)]
@@ -167,21 +169,51 @@ impl Shadow {
     }
 
     /// Untracked, not-ignored files over the size bound, as `/`-separated paths.
+    ///
+    /// The first snapshot of a folder lists every file in it, so the list is read
+    /// as it comes and never held whole: a folder with a great many files must
+    /// still get its snapshot.
     async fn large_untracked(&self) -> Result<Vec<String>, String> {
-        let listed = self
-            .run(&["ls-files", "--others", "--exclude-standard", "-z"])
-            .await?;
-        let mut large = Vec::new();
-        for path in listed.split('\0').filter(|path| !path.is_empty()) {
-            let full = self.work_tree.join(path);
-            if let Ok(meta) = tokio::fs::symlink_metadata(&full).await
-                && meta.is_file()
-                && meta.len() > MAX_UNTRACKED_FILE_BYTES
-            {
-                large.push(path.to_owned());
+        let env = self.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let (batches, mut listed) = tokio::sync::mpsc::channel(2);
+        let listing = git_env_records(
+            &self.work_tree,
+            &env,
+            &["ls-files", "--others", "--exclude-standard", "-z"],
+            SNAPSHOT_TIMEOUT,
+            STAT_BATCH,
+            batches,
+        );
+        let sizing = async {
+            let mut large = Vec::new();
+            while let Some(paths) = listed.recv().await {
+                large.extend(self.over_the_bound(paths).await);
             }
+            large
+        };
+        let (listing, large) = tokio::join!(listing, sizing);
+        let (ok, stderr) = listing?;
+        if !ok {
+            return Err(stderr.trim().chars().take(400).collect());
         }
         Ok(large)
+    }
+
+    /// Those of `paths` that are files larger than [`MAX_UNTRACKED_FILE_BYTES`].
+    async fn over_the_bound(&self, paths: Vec<String>) -> Vec<String> {
+        let work_tree = self.work_tree.clone();
+        tokio::task::spawn_blocking(move || {
+            paths
+                .into_iter()
+                .filter(|path| {
+                    std::fs::symlink_metadata(work_tree.join(path))
+                        .is_ok_and(|meta| meta.is_file() && meta.len() > MAX_UNTRACKED_FILE_BYTES)
+                })
+                .collect()
+        })
+        .await
+        .unwrap_or_default()
     }
 
     /// Restores only paths changed in the recorded spans, oldest first. A path
@@ -503,6 +535,30 @@ mod tests {
         std::fs::write(project.join("small.bin"), vec![3_u8; 8]).unwrap();
         assert_eq!(shadow.restore(&tree).await.unwrap(), ["small.bin"]);
         assert!(!project.join("big.bin").exists());
+    }
+
+    #[tokio::test]
+    async fn a_folder_with_a_great_many_files_still_gets_its_snapshot() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        // More than 4 MiB of file names: once past what one bounded git call holds.
+        let long = "n".repeat(200);
+        let count = 22_000;
+        for index in 0..count {
+            std::fs::write(project.join(format!("{long}-{index:05}")), b"").unwrap();
+        }
+        std::fs::write(
+            project.join("big.bin"),
+            vec![2_u8; usize::try_from(MAX_UNTRACKED_FILE_BYTES).unwrap() + 1],
+        )
+        .unwrap();
+        let shadow = Shadow::new(&temp.path().join("code"), &project);
+        let tree = shadow.snapshot().await.unwrap();
+        assert_eq!(tree.len(), 40);
+        // The small files are tracked now; only the large one is still new.
+        assert_eq!(shadow.large_untracked().await.unwrap(), ["big.bin"]);
+        assert_eq!(shadow.snapshot().await.unwrap(), tree);
     }
 
     #[tokio::test]

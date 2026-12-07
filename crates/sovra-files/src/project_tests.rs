@@ -460,3 +460,80 @@ fn checked_restore_refuses_a_later_edit_before_restoring_any_file() {
         Err(ProjectFileError::NotFound(_))
     ));
 }
+
+#[cfg(unix)]
+#[test]
+fn saving_through_a_link_changes_the_file_it_names_and_keeps_the_link() {
+    let p = project();
+    let root = std::path::Path::new(&p.root);
+    fs::create_dir_all(root.join("docs")).expect("docs");
+    fs::write(root.join("docs/GUIDE.md"), "old\n").expect("target");
+    std::os::unix::fs::symlink("docs/GUIDE.md", root.join("GUIDE.md")).expect("link");
+
+    p.files
+        .save_text(&p.root, "GUIDE.md", "old\n", "new\n")
+        .expect("save through the link");
+
+    assert_eq!(
+        fs::read_to_string(root.join("docs/GUIDE.md")).expect("target"),
+        "new\n"
+    );
+    assert!(
+        fs::symlink_metadata(root.join("GUIDE.md"))
+            .expect("link")
+            .is_symlink(),
+        "the link was replaced by a file"
+    );
+    assert_eq!(
+        p.files.read_text(&p.root, "GUIDE.md").expect("read"),
+        "new\n"
+    );
+}
+
+#[test]
+fn a_snapshot_cut_short_on_disk_is_written_again() {
+    let p = project();
+    let Before::Content { hash } = p.files.snapshot(&p.root, "README.md").expect("snapshot") else {
+        panic!("the file exists");
+    };
+    let stored = p.files.snapshot_path(&hash).expect("path");
+    // What a power loss between the write and the sync can leave behind.
+    fs::write(&stored, b"").expect("truncate");
+
+    let before = p.files.snapshot(&p.root, "README.md").expect("again");
+    fs::write(std::path::Path::new(&p.root).join("README.md"), "changed").expect("edit");
+    p.files
+        .restore(&p.root, "README.md", &before)
+        .expect("restore");
+    assert_eq!(
+        p.files.read_text(&p.root, "README.md").expect("read"),
+        "# App\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_is_refused_instead_of_waiting_for_a_writer() {
+    let p = project();
+    let pipe = std::path::Path::new(&p.root).join("events");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success());
+
+    let (done, finished) = std::sync::mpsc::channel();
+    let files = p.files.clone();
+    let root = p.root;
+    std::thread::spawn(move || {
+        let _ = done.send((
+            files.read_text(&root, "events"),
+            files.snapshot(&root, "events"),
+        ));
+    });
+    let (read, snapshot) = finished
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("reading a pipe must not block");
+    assert!(matches!(read, Err(ProjectFileError::Io { .. })), "{read:?}");
+    assert!(snapshot.is_err());
+}

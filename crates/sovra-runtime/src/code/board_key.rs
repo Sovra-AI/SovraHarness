@@ -18,6 +18,7 @@ use sovra_core::models::ModelSecret;
 
 const UNREACHABLE: &str = "Couldn't find your board. Check it's switched on and on the same Wi-Fi or network as this computer (or plugged in by USB), and that the address above is right.";
 const IDENTITY_CHANGED: &str = "This board's identity has changed since this computer last saw it, so Sovra stopped. If you reinstalled the board, remove its old entry with `ssh-keygen -R <address>` and try again.";
+const KNOWN_BOARDS_UNREADABLE: &str = "Sovra couldn't read this computer's list of boards it has met (the `known_hosts` file in your `.ssh` folder), so it stopped before sending the password. Check that file, then try again.";
 const NO_SSH: &str = "This computer has no `ssh` program. Install OpenSSH, then try again.";
 const STEP: Duration = Duration::from_secs(20);
 
@@ -38,6 +39,9 @@ pub(super) async fn public_key(home: &Path) -> Result<String, String> {
     let made = tokio::process::Command::new("ssh-keygen")
         .args(["-t", "ed25519", "-N", "", "-q", "-C", "sovra", "-f"])
         .arg(&key)
+        // It asks before overwriting a key whose `.pub` half is missing; with
+        // nothing to read it gives up at once instead of waiting on a terminal.
+        .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .status();
     match tokio::time::timeout(STEP, made).await {
@@ -75,6 +79,7 @@ pub(super) async fn check(home: &Path, address: &str) -> BoardAccess {
             address.trim(),
             "true",
         ])
+        .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .output();
     let output = match tokio::time::timeout(STEP, run).await {
@@ -134,7 +139,25 @@ pub(super) async fn add_key(home: &Path, address: &str, password: &ModelSecret) 
 /// as `ssh` does the first time), never a changed one.
 struct KnownHost {
     host: String,
-    changed: Arc<std::sync::atomic::AtomicBool>,
+    /// Why the board was refused, for the message.
+    refused: Arc<std::sync::Mutex<Option<Refusal>>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refusal {
+    /// The board answers with a different identity than the one recorded.
+    Changed,
+    /// The record of known boards could not be read at all.
+    Unreadable,
+}
+
+/// What the recorded identities say about `key`: `Ok(known)`, or why to refuse.
+fn judge_known_host(checked: &Result<bool, russh::keys::Error>) -> Result<bool, Refusal> {
+    match checked {
+        Ok(known) => Ok(*known),
+        Err(russh::keys::Error::KeyChanged { .. }) => Err(Refusal::Changed),
+        Err(_) => Err(Refusal::Unreadable),
+    }
 }
 
 impl client::Handler for KnownHost {
@@ -148,40 +171,49 @@ impl client::Handler for KnownHost {
         let key = key.public_key();
         let host = self.host.clone();
         let known = tokio::task::spawn_blocking(move || {
-            match russh::keys::check_known_hosts(&host, 22, &key) {
-                Ok(true) => Some(true),
+            match judge_known_host(&russh::keys::check_known_hosts(&host, 22, &key)) {
+                Ok(true) => Ok(true),
                 Ok(false) => {
-                    Some(russh::keys::known_hosts::learn_known_hosts(&host, 22, &key).is_ok())
+                    Ok(russh::keys::known_hosts::learn_known_hosts(&host, 22, &key).is_ok())
                 }
-                Err(_) => None,
+                Err(refusal) => Err(refusal),
             }
         })
         .await
-        .unwrap_or(Some(false));
-        if known.is_none() {
-            self.changed
-                .store(true, std::sync::atomic::Ordering::Relaxed);
+        .unwrap_or(Ok(false));
+        match known {
+            Ok(known) => Ok(known),
+            Err(refusal) => {
+                *self
+                    .refused
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(refusal);
+                Ok(false)
+            }
         }
-        Ok(known.unwrap_or(false))
     }
 }
 
 async fn install(user: &str, host: &str, password: &str, command: &str) -> Result<(), String> {
-    let changed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let refused = Arc::new(std::sync::Mutex::new(None));
     let config = Arc::new(client::Config {
         inactivity_timeout: Some(Duration::from_secs(30)),
         ..Default::default()
     });
     let handler = KnownHost {
         host: host.to_owned(),
-        changed: Arc::clone(&changed),
+        refused: Arc::clone(&refused),
     };
-    let mut session = match client::connect(config, (host, 22), handler).await {
-        Ok(session) => session,
-        Err(_) if changed.load(std::sync::atomic::Ordering::Relaxed) => {
-            return Err(IDENTITY_CHANGED.to_owned());
+    let Ok(mut session) = client::connect(config, (host, 22), handler).await else {
+        let refusal = *refused
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        return Err(match refusal {
+            Some(Refusal::Changed) => IDENTITY_CHANGED,
+            Some(Refusal::Unreadable) => KNOWN_BOARDS_UNREADABLE,
+            None => UNREACHABLE,
         }
-        Err(_) => return Err(UNREACHABLE.to_owned()),
+        .to_owned());
     };
     let signed_in = session
         .authenticate_password(user, password)
@@ -220,7 +252,7 @@ async fn install(user: &str, host: &str, password: &str, command: &str) -> Resul
 
 #[cfg(test)]
 mod tests {
-    use super::{BoardAccess, classify, public_key};
+    use super::{BoardAccess, Refusal, classify, judge_known_host, public_key};
 
     #[test]
     fn ssh_complaints_become_plain_states() {
@@ -241,6 +273,46 @@ mod tests {
             classify("ssh: Could not resolve hostname raspberrypi.local", String::new()),
             BoardAccess::Failed(message) if message.contains("Couldn't find your board")
         ));
+    }
+
+    #[test]
+    fn a_changed_identity_is_told_apart_from_an_unreadable_record() {
+        assert_eq!(judge_known_host(&Ok(true)), Ok(true));
+        assert_eq!(judge_known_host(&Ok(false)), Ok(false));
+        assert_eq!(
+            judge_known_host(&Err(russh::keys::Error::KeyChanged { line: 3 })),
+            Err(Refusal::Changed)
+        );
+        let unreadable = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            judge_known_host(&Err(russh::keys::Error::from(unreadable))),
+            Err(Refusal::Unreadable)
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_key_without_its_public_half_does_not_wait_for_an_answer() {
+        let home = tempfile::tempdir().expect("home");
+        std::fs::create_dir_all(home.path().join(".ssh")).expect("ssh dir");
+        // `ssh-keygen` asks "Overwrite (y/n)?" here; nobody can answer.
+        std::fs::write(home.path().join(".ssh/id_ed25519"), "not a key\n").expect("key");
+        let started = std::time::Instant::now();
+        let made = public_key(home.path()).await;
+        if made == Err(super::NO_SSH.to_owned()) {
+            return;
+        }
+        assert!(made.is_err(), "{made:?}");
+        assert!(
+            started.elapsed() < super::STEP / 2,
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(
+            std::fs::read_to_string(home.path().join(".ssh/id_ed25519")).expect("key"),
+            "not a key\n",
+            "the existing key is never overwritten"
+        );
     }
 
     #[tokio::test]

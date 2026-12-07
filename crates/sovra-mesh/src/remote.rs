@@ -18,16 +18,18 @@ use n0_future::StreamExt as _;
 use sovra_core::{
     group::{DeviceId, PeerAddress, TransportError},
     remote_control::{
-        ErrorCode, IncomingRequest, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, REMOTE_ALPN,
-        RemoteConnection, RemoteEndpoint, RemoteHandshake, RemoteReply, RemoteRequest,
+        ErrorCode, IncomingRequest, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, PairingTicket,
+        REMOTE_ALPN, RemoteConnection, RemoteEndpoint, RemoteHandshake, RemoteReply, RemoteRequest,
         RemoteResponse,
     },
 };
 
 use crate::{Mesh, MeshError, Reach, peer_address};
 
-/// How long `bind` waits for the first relay to connect, so the pairing code names a relay
-/// this computer is actually on. iroh reports a relay only after a network check whose
+/// How long `bind` may take in all, waiting for the first relay to connect so the pairing
+/// code names a relay this computer is actually on. Opening the endpoints comes out of the
+/// same allowance: on a slow start the wait is cut short instead of running past the
+/// runtime's deadline, which would stop phone control from starting at all. iroh reports a relay only after a network check whose
 /// probes time out at 3 s (measured 3.0–3.8 s), so the wait is longer than that and stays
 /// under the runtime's 5 s setup deadline. Without one in time (no Internet) the code names
 /// the first configured relay and the LAN addresses; phones dial every relay regardless.
@@ -58,13 +60,24 @@ impl RemoteMesh {
             // Relay-only reach is a Groups diagnostic; phone control already prefers relays.
             Reach::Internet | Reach::RelayOnly => {
                 let relays = iroh::defaults::prod::default_relay_map().urls::<Vec<RelayUrl>>();
-                let mesh = Self::on_relays(secret, relays).await?;
-                // The QR is encoded straight after bind. Without this wait it names a relay
-                // this computer has not reached yet; with it, usually the nearest one.
-                let _ = n0_future::time::timeout(RELAY_WAIT, mesh.any_online()).await;
-                Ok(mesh)
+                Self::on_relays_within(secret, relays, RELAY_WAIT).await
             }
         }
+    }
+
+    /// Opens an endpoint per relay, then waits for the first relay to connect for whatever
+    /// is left of `allowance`. The QR is encoded straight after: without the wait it names a
+    /// relay this computer has not reached yet; with it, usually the nearest one.
+    async fn on_relays_within(
+        secret: [u8; 32],
+        relays: Vec<RelayUrl>,
+        allowance: std::time::Duration,
+    ) -> Result<Self, MeshError> {
+        let started = std::time::Instant::now();
+        let mesh = Self::on_relays(secret, relays).await?;
+        let left = allowance.saturating_sub(started.elapsed());
+        let _ = n0_future::time::timeout(left, mesh.any_online()).await;
+        Ok(mesh)
     }
 
     /// Pins phone control to relays you run instead of n0's (`SOVRA_REMOTE_RELAY`). Every
@@ -89,8 +102,9 @@ impl RemoteMesh {
     /// share one: a relay keeps a single connection per key and would make two of them take
     /// turns replacing each other.
     async fn on_relays(secret: [u8; 32], relays: Vec<RelayUrl>) -> Result<Self, MeshError> {
-        let mut endpoints = Vec::with_capacity(relays.len());
-        for (index, relay) in relays.iter().enumerate() {
+        // All at once: each start-up (socket, port mapping, network check) takes a moment,
+        // and one after another they add up on a busy computer.
+        let opened = n0_future::join_all(relays.iter().enumerate().map(|(index, relay)| {
             let mut builder = Endpoint::builder(presets::N0)
                 .relay_mode(RelayMode::Custom(RelayMap::from_iter([relay.clone()])));
             if index > 0 {
@@ -99,7 +113,21 @@ impl RemoteMesh {
                 // direct path, and a mapped port lets the phone reach it from behind any NAT.
                 builder = builder.clear_address_lookup();
             }
-            endpoints.push(Self::open(secret, builder).await?);
+            Self::open(secret, builder)
+        }))
+        .await;
+        let mut endpoints = Vec::with_capacity(opened.len());
+        let mut failed = None;
+        for endpoint in opened {
+            match endpoint {
+                Ok(endpoint) => endpoints.push(endpoint),
+                Err(error) => failed = failed.or(Some(error)),
+            }
+        }
+        if let Some(error) = failed {
+            // The ones that did open are closed, not left half running.
+            n0_future::join_all(endpoints.iter().map(Endpoint::close)).await;
+            return Err(error);
         }
         Ok(Self { endpoints, relays })
     }
@@ -215,6 +243,9 @@ impl RemoteEndpoint for RemoteMesh {
             .connected_relay()
             .or_else(|| self.relays.first().cloned())
             .map(|relay| relay.to_string());
+        // A computer with many network adapters (container bridges, a VPN, several IPv6
+        // addresses each) has more addresses than a pairing code may carry.
+        PairingTicket::fit_addresses(&mut address.addrs);
         address
     }
 

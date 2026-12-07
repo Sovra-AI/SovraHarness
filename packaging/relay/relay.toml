@@ -6,7 +6,19 @@ http_bind_addr = "[::]:8080"
 enable_quic_addr_discovery = false
 enable_metrics = false
 
-[limits]
-# Per-connection ceiling so one client cannot exhaust the instance.
-accept_conn_limit = 50.0
-accept_conn_burst = 200
+# The only limit iroh-relay 1.4.1 enforces: how fast one connected endpoint may send
+# into the relay. (`limits.accept_conn_limit` and `limits.accept_conn_burst` are read
+# by 1.4.1 and then ignored, so they are not set here.) It caps what one client can
+# push, not how many clients connect: see "Who can use it" in README.md.
+#
+# Phone control sends small requests and gets replies of at most 8 MiB, and iroh moves
+# to a direct path when it can, so half a megabyte a second each is plenty.
+[limits.client.rx]
+bytes_per_second = 524288
+max_burst_bytes = 2097152
+
+# Uncomment to let only your own computers and phones use this relay (their endpoint
+# IDs, as 64 hex digits). Without it the relay forwards for any iroh endpoint that
+# knows its address.
+# [access]
+# allowlist = ["<endpoint id>", "<endpoint id>"]

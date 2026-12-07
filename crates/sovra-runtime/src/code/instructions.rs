@@ -128,18 +128,28 @@ fn read_configured(
             }
             InstructionSource::Home(pattern) => {
                 if let Some(home) = home {
-                    found.extend(matches_under(home, &pattern));
+                    found.extend(matches_under(home, &pattern, None));
                 }
             }
             InstructionSource::Absolute(pattern) => {
                 let path = Path::new(&pattern);
                 if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
-                    found.extend(matches_under(parent, &name.to_string_lossy()));
+                    found.extend(matches_under(parent, &name.to_string_lossy(), None));
                 }
             }
             InstructionSource::Relative(pattern) => {
+                // A pattern that starts with `**/` finds the same files in a folder
+                // whichever ancestor the walk starts from, so the folder walked a
+                // moment ago is not walked again from its parent.
+                let anywhere = pattern.replace('\\', "/").starts_with("**/");
+                let mut walked: Option<&Path> = None;
                 for ancestor in folder.ancestors().take(MAX_DEPTH) {
-                    found.extend(matches_under(ancestor, &pattern));
+                    found.extend(matches_under(
+                        ancestor,
+                        &pattern,
+                        walked.filter(|_| anywhere),
+                    ));
+                    walked = Some(ancestor);
                     if ancestor == root {
                         break;
                     }
@@ -181,8 +191,10 @@ fn read_configured(
 /// Regular files under `base` whose `/`-relative path matches `pattern`. A pattern
 /// without wildcards is one path; one with them is walked to the depth it names
 /// (`**` walks everything, within the depth bound), skipping dot folders unless the
-/// pattern names them.
-fn matches_under(base: &Path, pattern: &str) -> Vec<PathBuf> {
+/// pattern names them. Dependency and build folders ([`HEAVY_FOLDERS`]) are skipped
+/// the same way, and so is `skip` (a folder the caller already walked). The walk
+/// ends as soon as enough files are found.
+fn matches_under(base: &Path, pattern: &str, skip: Option<&Path>) -> Vec<PathBuf> {
     let pattern = pattern.replace('\\', "/");
     if !pattern.contains(['*', '?', '[']) {
         let path = base.join(&pattern);
@@ -223,14 +235,27 @@ fn matches_under(base: &Path, pattern: &str) -> Vec<PathBuf> {
                 if name.starts_with('.') && !pattern.contains("/.") && !pattern.starts_with('.') {
                     continue;
                 }
+                if HEAVY_FOLDERS.contains(&name.as_str()) && !pattern.contains(name.as_str()) {
+                    continue;
+                }
+                if skip == Some(path.as_path()) {
+                    continue;
+                }
                 stack.push((path, depth + 1));
             } else if meta.is_file() && matcher.matches(&relative) {
                 out.push(path);
+                if out.len() >= MAX_INSTRUCTION_SOURCE_FILES {
+                    return out;
+                }
             }
         }
     }
     out
 }
+
+/// Folders that hold other people's code or build output: huge, and never where a
+/// project keeps its instructions. A pattern that names one still reaches it.
+const HEAVY_FOLDERS: &[&str] = &["node_modules", "target"];
 
 /// The git root above `folder`, or `folder` itself outside any repository.
 pub(super) fn project_root(folder: &Path) -> PathBuf {
@@ -400,6 +425,55 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
         assert!(read_project(temp.path().to_str().unwrap(), &[]).is_err());
+    }
+
+    #[test]
+    fn a_wildcard_walk_skips_dependency_folders_and_stops_when_it_has_enough() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("repo");
+        let folder = root.join("apps/web");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        for dir in [
+            "apps/web/docs",
+            "node_modules/pkg",
+            "apps/web/target/doc",
+            "docs",
+        ] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join("docs/style.md"), "root style").unwrap();
+        std::fs::write(folder.join("docs/api.md"), "web api").unwrap();
+        std::fs::write(root.join("node_modules/pkg/README.md"), "someone else's").unwrap();
+        std::fs::write(folder.join("target/doc/built.md"), "build output").unwrap();
+        let read = |pattern: &str| -> Vec<String> {
+            read_configured(&folder, &root, &[pattern.to_owned()], None)
+                .into_iter()
+                .map(|file| file.path)
+                .collect()
+        };
+        // The session folder is walked once, not again from each folder above it,
+        // and the same files are found.
+        assert_eq!(read("**/*.md"), ["apps/web/docs/api.md", "docs/style.md"]);
+        // A pattern that names a dependency folder still reaches it.
+        assert_eq!(read("node_modules/**/*.md"), ["node_modules/pkg/README.md"]);
+        // A walk already past its limit returns without visiting the rest.
+        let many = root.join("many");
+        std::fs::create_dir_all(&many).unwrap();
+        for index in 0..MAX_INSTRUCTION_SOURCE_FILES * 3 {
+            std::fs::write(many.join(format!("{index:04}.md")), "x").unwrap();
+        }
+        assert_eq!(
+            matches_under(&many, "*.md", None).len(),
+            MAX_INSTRUCTION_SOURCE_FILES
+        );
+        assert_eq!(
+            matches_under(&root, "**/*.md", Some(many.as_path()))
+                .iter()
+                .filter(|path| path.starts_with(&many))
+                .count(),
+            0,
+            "a folder the caller already walked is left out"
+        );
     }
 
     #[test]

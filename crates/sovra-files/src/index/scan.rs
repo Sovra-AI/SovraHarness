@@ -580,6 +580,9 @@ impl Scan<'_> {
         let result = self.file(&mut file, &name, &path, &metadata);
         let streamed = self.root.progress.bytes_read.saturating_sub(bytes_before);
         shared.bytes_read.fetch_add(streamed, Relaxed);
+        // What the file was read as, so a name-only guess (a `.ts` "video") cannot
+        // outvote what its contents turned out to be.
+        let media_type = result.as_ref().ok().cloned().flatten();
         if let Err(error) = result {
             // Cancellation is not a failed replacement: retain the previous version.
             if self.observer.cancelled() {
@@ -600,20 +603,21 @@ impl Scan<'_> {
         }
         // A file cancelled mid-stream was not saved, so it has not settled.
         if !self.observer.cancelled() {
-            settle(self.root, &path, None);
+            settle(self.root, &path, media_type.as_deref());
         }
         Ok(())
     }
 
+    /// The media type the file was saved as, when it was read.
     fn file(
         &mut self,
         file: &mut cap_std::fs::File,
         name: &str,
         path: &str,
         before: &Metadata,
-    ) -> Result<(), IndexError> {
+    ) -> Result<Option<String>, IndexError> {
         if self.stream_text(file, path, before)? {
-            return Ok(());
+            return Ok(Some("text/plain".to_owned()));
         }
         let budget = self.root.scan_options.documents;
         let source_limit = budget.source_bytes();
@@ -628,14 +632,14 @@ impl Scan<'_> {
             tx.commit().map_err(|e| db_error(&e))?;
             self.root.progress.skipped += 1;
             self.notice(NoticeKind::Unreadable, path, &note)?;
-            return Ok(());
+            return Ok(None);
         }
         let mut bytes = Vec::new();
         let mut buffer = vec![0_u8; 64 * 1024];
         let mut reader = file.by_ref().take(source_limit + 1);
         loop {
             if self.observer.cancelled() {
-                return Ok(());
+                return Ok(None);
             }
             let count = reader.read(&mut buffer).map_err(|e| io_error(&e))?;
             if count == 0 {
@@ -665,15 +669,16 @@ impl Scan<'_> {
             _reservation: None,
         };
         if self.observer.cancelled() {
-            return Ok(());
+            return Ok(None);
         }
         let writer = Writer::of(self);
         let Self {
             db, root, notices, ..
         } = self;
         let tx = db.transaction().map_err(|e| db_error(&e))?;
-        writer.read(&tx, root, notices, read)?;
-        tx.commit().map_err(|e| db_error(&e))
+        let media_type = writer.read(&tx, root, notices, read)?;
+        tx.commit().map_err(|e| db_error(&e))?;
+        Ok(media_type)
     }
 
     fn file_id(&self, path: &str, physical: &str) -> Result<String, IndexError> {
@@ -1224,13 +1229,55 @@ struct TextChunk<'a> {
     end_line: u32,
 }
 
+const MAX_CHUNK_BYTES: usize = 7_680;
+/// How far a cut may move forward to reach a line end or a gap between words.
+const BREAK_WINDOW: usize = 256;
+
+/// Moves a content-defined cut to the next line end, or failing that the next gap
+/// between words. Each passage is searched on its own, so a word cut in two is two
+/// fragments that match nothing, and the only mention of a name or a number in a
+/// file could not be found. The passage stays within the size limit; a run with no
+/// gap in reach keeps the cut it was given.
+fn word_break(text: &str, start: usize, cut: usize) -> usize {
+    if cut == 0 || cut >= text.len() || text.as_bytes()[cut - 1] == b'\n' {
+        return cut;
+    }
+    let limit = text.floor_char_boundary(
+        (cut + BREAK_WINDOW)
+            .min(start + MAX_CHUNK_BYTES)
+            .min(text.len()),
+    );
+    if limit <= cut {
+        return cut;
+    }
+    let window = &text[cut..limit];
+    if let Some(at) = window.find('\n') {
+        return cut + at + 1;
+    }
+    if text[..cut]
+        .chars()
+        .next_back()
+        .is_some_and(char::is_whitespace)
+    {
+        return cut;
+    }
+    window
+        .char_indices()
+        .find(|(_, ch)| ch.is_whitespace())
+        .map_or(cut, |(at, ch)| cut + at + ch.len_utf8())
+}
+
 fn chunks(text: &str) -> Vec<TextChunk<'_>> {
     let mut result = Vec::new();
     let mut start = 0;
     let mut line = 1_u32;
     // Max leaves room for the path and section prefix. Embeddings reject text over 8,196 bytes.
-    for chunk in fastcdc::v2020::FastCDC::new(text.as_bytes(), 512, 2048, 7_680) {
-        let end = text.floor_char_boundary(chunk.offset + chunk.length);
+    for chunk in fastcdc::v2020::FastCDC::new(text.as_bytes(), 512, 2048, MAX_CHUNK_BYTES) {
+        let end = word_break(
+            text,
+            start,
+            text.floor_char_boundary(chunk.offset + chunk.length),
+        );
         if end <= start {
             continue;
         }
@@ -1298,5 +1345,40 @@ mod tests {
         );
         assert_eq!(after[0].start_line, 1);
         assert_eq!(after.last().unwrap().end_line, 10_001);
+    }
+
+    #[test]
+    fn passages_end_between_words_when_a_gap_is_in_reach() {
+        use std::fmt::Write as _;
+        // No line ends at all: only the gaps between words can be used.
+        let mut text = String::new();
+        for n in 0_u64..40_000 {
+            let _ = write!(text, "invoice{} naïve{} ", n * 7_919, n);
+        }
+        let parts = chunks(&text);
+        assert!(parts.len() > 10);
+        assert_eq!(parts.iter().map(|c| c.body).collect::<String>(), text);
+        for part in &parts[..parts.len() - 1] {
+            assert!(part.body.len() <= MAX_CHUNK_BYTES);
+            assert!(
+                part.body.ends_with(' '),
+                "a passage ends inside a word: {:?}",
+                &part.body[part.body.len().saturating_sub(24)..]
+            );
+        }
+        // With lines, passages end at line ends.
+        let mut lines = String::new();
+        for n in 0_u64..4_000 {
+            let _ = writeln!(lines, "Entry {n} of ordinary words, value {}.", n * 104_729);
+        }
+        let parts = chunks(&lines);
+        assert!(parts.len() > 10);
+        assert!(parts.iter().all(|part| part.body.ends_with('\n')));
+        // A run with no gap in reach still gets cut, and nothing is lost.
+        let solid = "x".repeat(40_000);
+        assert_eq!(
+            chunks(&solid).iter().map(|c| c.body).collect::<String>(),
+            solid
+        );
     }
 }

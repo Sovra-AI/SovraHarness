@@ -81,6 +81,8 @@ impl PluginStore for LocalPluginStore {
             .lock()
             .map_err(|_| SkillError("Plugin storage is unavailable.".into()))?;
         private_directory(&self.directory)?;
+        // A crash mid-write leaves its staging file behind for good otherwise.
+        crate::remove_stale_staging(&self.directory, crate::STALE_STAGING);
         let keep = library.package_files();
         let mut removed = 0;
         for item in fs::read_dir(&self.directory).map_err(|error| io_error(&error))? {

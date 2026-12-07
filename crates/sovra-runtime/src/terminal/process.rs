@@ -368,6 +368,11 @@ impl GroupGuard {
     pub(crate) fn new(pid: Option<u32>) -> Self {
         Self(ProcessTree::new(pid))
     }
+
+    /// The program ended by itself: leave whatever it started alone.
+    pub(crate) fn finished(mut self) {
+        self.0.exited_cleanly();
+    }
 }
 
 impl std::fmt::Debug for GroupGuard {

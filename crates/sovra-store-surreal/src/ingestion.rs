@@ -251,6 +251,11 @@ impl SurrealStore {
             .ok_or_else(|| MemoryError::Backend("source admission returned no episode".into()))
     }
 
+    /// Jobs are never deleted, so the table grows by one row per remembered message
+    /// for the life of the profile, and this runs several times a second. The jobs
+    /// that could be due are read through the two state indexes first; every other
+    /// test, including the one that reads the linked source, then runs on those few
+    /// rows instead of on every finished job.
     pub(super) async fn claim(&self, at: Timestamp) -> Result<Option<MemoryClaim>, MemoryError> {
         let lease = at
             .millis()
@@ -261,9 +266,13 @@ impl SurrealStore {
              LET $policy = (SELECT * FROM ONLY meta:remembering);
              UPDATE memory_job SET state = 'failed', error = 'Remembering was interrupted too many times.'
                  WHERE state = 'processing' AND lease_until <= $now AND attempts >= $attempts;
-             LET $next = (SELECT id, created_at FROM memory_job
+             LET $due = array::union(
+                 (SELECT id, created_at, session_id, generation, attempts, episode FROM memory_job
+                     WHERE state = 'pending' AND retry_at <= $now),
+                 (SELECT id, created_at, session_id, generation, attempts, episode FROM memory_job
+                     WHERE state = 'processing' AND lease_until <= $now));
+             LET $next = (SELECT id, created_at FROM $due
                  WHERE $policy.enabled AND generation = $policy.generation AND attempts < $attempts AND episode.revoked_at IS NONE
-                 AND ((state = 'pending' AND retry_at <= $now) OR (state = 'processing' AND lease_until <= $now))
                  AND array::len((SELECT id FROM memory_job
                      WHERE session_id = $parent.session_id AND state IN ['pending', 'processing']
                      AND (created_at < $parent.created_at OR (created_at = $parent.created_at AND id < $parent.id)) LIMIT 1)) = 0
@@ -756,6 +765,38 @@ mod scheduling_tests {
                     .await
                     .is_err()
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod claim_plan_tests {
+    use super::*;
+
+    /// The claim runs several times a second over a table that only grows. Both of
+    /// its candidate reads must stay on an index in the pinned engine.
+    #[tokio::test]
+    async fn due_jobs_are_read_through_the_state_indexes() {
+        let store = SurrealStore::open(crate::StoreConfig::in_memory())
+            .await
+            .unwrap();
+        for (filter, index) in [
+            ("state = 'pending' AND retry_at <= 5", "memory_job_due"),
+            (
+                "state = 'processing' AND lease_until <= 5",
+                "memory_job_lease",
+            ),
+        ] {
+            let plan: surrealdb::types::Value = store
+                .db
+                .query(format!("SELECT id FROM memory_job WHERE {filter} EXPLAIN;"))
+                .await
+                .unwrap()
+                .take(0)
+                .unwrap();
+            let plan = plan.to_sql();
+            assert!(plan.contains("IndexScan") && plan.contains(index), "{plan}");
+            assert!(!plan.contains("TableScan"), "{plan}");
         }
     }
 }
