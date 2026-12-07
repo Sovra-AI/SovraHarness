@@ -14,6 +14,10 @@ package version.
 
 ## [Unreleased]
 
+- **A scheduled task can ask your team of helpers.** Start the task with `/team`, like
+  `/team plan this week's meals`, and it goes to your helpers the same way it does in
+  chat. Before, `/team` in a task was refused. `/team` with nothing after it is refused
+  with a plain hint.
 - **A scheduled deep-research or coding task is marked finished when it ends.** These
   runs report their end differently from ordinary chat, and the scheduler was not
   listening. A `/deep-research` task finished its report but stayed "running" for two

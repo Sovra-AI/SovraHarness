@@ -699,10 +699,19 @@ impl Worker {
                 recipient: send.recipient,
                 text: send.text,
             }),
-            None => Command::RunPrompt {
-                context: None,
-                session_id: fire.session_id,
-                prompt: fire.prompt,
+            // `/team …` goes to the person's helpers, exactly as it does in chat.
+            None => match sovra_core::teams::strip_team_command(&fire.prompt) {
+                Some(request) => Command::Teams(sovra_core::teams::TeamCommand::Run {
+                    session_id: fire.session_id,
+                    prompt: request.to_owned(),
+                    context: sovra_core::ConversationContext::default(),
+                    room: sovra_core::teams::TeamRoom::ordinary(),
+                }),
+                None => Command::RunPrompt {
+                    context: None,
+                    session_id: fire.session_id,
+                    prompt: fire.prompt,
+                },
             },
         };
         let _ = self.commands_tx.send(command).await;
@@ -1177,6 +1186,43 @@ mod tests {
             .expect("the run is closed, not left running");
             assert_eq!(closed, (Some(expected.0), expected.1));
         }
+    }
+
+    /// `/team …` in a task asks the person's helpers, as it does in chat.
+    #[tokio::test]
+    async fn a_task_that_starts_with_team_is_sent_to_the_helpers() {
+        const HOUR: i64 = 3_600_000;
+        let (events_tx, _events) = async_channel::unbounded();
+        let (commands_tx, commands) = async_channel::unbounded();
+        let (runtime, _tapped) = SchedulesRuntime::start(
+            None,
+            events_tx,
+            commands_tx,
+            &tokio::runtime::Handle::current(),
+            surroundings(
+                Arc::new(|| Some(0)),
+                SearchClient::from_fn(|_| std::future::pending()),
+            ),
+        );
+        runtime.send(ScheduleCommand::Create {
+            name: "Meals".into(),
+            cadence: "every hour".into(),
+            prompt: "/team plan this week's meals".into(),
+            send: None,
+        });
+        runtime.send(ScheduleCommand::Tick {
+            now: Timestamp(now_ms() + 2 * HOUR),
+        });
+        let dispatched = tokio::time::timeout(Duration::from_secs(5), commands.recv())
+            .await
+            .expect("the task fires")
+            .expect("command");
+        let Command::Teams(sovra_core::teams::TeamCommand::Run { prompt, room, .. }) = &dispatched
+        else {
+            panic!("{dispatched:?}");
+        };
+        assert_eq!(prompt, "plan this week's meals");
+        assert_eq!(room, &sovra_core::teams::TeamRoom::ordinary());
     }
 
     fn now_ms() -> i64 {

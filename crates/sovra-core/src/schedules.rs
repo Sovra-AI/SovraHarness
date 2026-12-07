@@ -859,6 +859,14 @@ pub fn check_scheduled_skill(
 ) -> Result<(), ScheduleError> {
     match catalog.resolve(prompt) {
         Ok(None) => Ok(()),
+        // `/team` hands the request to the person's helpers, as it does in chat.
+        Ok(Some(_)) if crate::teams::strip_team_command(prompt).is_some_and(str::is_empty) => {
+            Err(ScheduleError(
+                "Say what your team should do after /team, like /team plan this week's meals."
+                    .into(),
+            ))
+        }
+        Ok(Some(_)) if crate::teams::strip_team_command(prompt).is_some() => Ok(()),
         Ok(Some(invocation)) => match invocation.skill.kind {
             crate::skills::SkillKind::Procedure => Ok(()),
             crate::skills::SkillKind::Action(_) => Err(ScheduleError(format!(
@@ -2617,6 +2625,15 @@ mod tests {
             .expect_err("page")
             .0;
         assert!(page.contains("opens a page"), "{page}");
+        assert_eq!(
+            check_scheduled_skill(&catalog, "/team plan this week's meals"),
+            Ok(()),
+            "the team does the work, so this can run by itself"
+        );
+        let empty = check_scheduled_skill(&catalog, "/team")
+            .expect_err("empty")
+            .0;
+        assert!(empty.contains("Say what your team should do"), "{empty}");
     }
 
     /// The rules cron settled on for a clock change: a task inside the hour

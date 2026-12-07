@@ -63,6 +63,7 @@ Wording Sovra cannot repeat (every few minutes, monthly, every other day) is ref
 tell them what the error says and offer a supported time instead of guessing one. \
 A task can use a skill: when they name one, start the prompt with it, such as \
 \"/web-search today's headlines\"; the skill only works as the very first thing in the prompt. \
+\"/team\" followed by the request asks their helpers. \
 A skill that only opens a page, or one that is unknown or switched off, is refused. \
 Never invent a run: list first, never invent when, who, or next-run. \
 Then create, pause, resume, or run now only when the person asked. \
