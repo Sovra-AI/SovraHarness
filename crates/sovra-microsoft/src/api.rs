@@ -283,27 +283,72 @@ fn date_error() -> MicrosoftError {
     MicrosoftError::Failed("Use start and end dates with a time and UTC offset, with the end after the start and within one year.".into())
 }
 
-/// Graph preferences. A calendar listing asks for event times in the
-/// person's own zone (Graph accepts IANA names here), so a 9:00 meeting is
-/// read as 9:00 rather than as a UTC time the model must convert. Created
-/// events keep the explicit zone written into their own body.
-fn prefer(action: &MicrosoftRequest, zone: Option<&str>) -> String {
-    let text = "outlook.body-content-type=\"text\"";
-    match (action, zone) {
-        (MicrosoftRequest::ListEvents { .. }, Some(zone))
-            if !zone.is_empty() && !zone.contains(['"', '\\', '\r', '\n']) =>
-        {
-            format!("{text}, outlook.timezone=\"{zone}\"")
+/// This computer's time zone, read at the adapter edge. UTC when the system
+/// will not say, so times are still exact, only not local.
+fn system_zone() -> jiff::tz::TimeZone {
+    jiff::tz::TimeZone::try_system().unwrap_or(jiff::tz::TimeZone::UTC)
+}
+
+/// Graph lists event times in UTC by default (its documented behaviour; the
+/// `outlook.timezone` preference officially takes Windows zone names, so it is
+/// not used). Each timed event's start and end are rewritten here to the
+/// person's clock, keeping the exact instant: `2026-12-08T09:00:00+04:00
+/// (Asia/Dubai)`. An all-day event is a day, not an instant, so it keeps its
+/// date and is never moved across midnight.
+fn localize_events(value: &mut Value, zone: &jiff::tz::TimeZone) {
+    let Some(rows) = value.get_mut("value").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for row in rows {
+        let all_day = row.get("isAllDay").and_then(Value::as_bool) == Some(true);
+        for key in ["start", "end"] {
+            let Some(when) = row.get(key) else { continue };
+            let Some(text) = when.get("dateTime").and_then(Value::as_str) else {
+                continue;
+            };
+            let local = if all_day {
+                text.get(..10).map(|date| json!({ "date": date }))
+            } else {
+                when.get("timeZone")
+                    .and_then(Value::as_str)
+                    .filter(|name| name.eq_ignore_ascii_case("UTC"))
+                    .and_then(|_| local_time(text, zone))
+                    .map(Value::String)
+            };
+            if let Some(local) = local {
+                row[key] = local;
+            }
         }
-        _ => text.to_owned(),
     }
 }
 
-/// This computer's IANA zone name, read at the adapter edge.
-fn system_zone_name() -> Option<String> {
-    jiff::tz::TimeZone::try_system()
-        .ok()
-        .and_then(|zone| zone.iana_name().map(str::to_owned))
+/// A Graph UTC wall time (`2026-12-08T05:00:00.0000000`) on `zone`'s clock,
+/// with its offset and zone name.
+fn local_time(utc: &str, zone: &jiff::tz::TimeZone) -> Option<String> {
+    let civil: jiff::civil::DateTime = utc.parse().ok()?;
+    let instant = jiff::tz::TimeZone::UTC
+        .to_ambiguous_timestamp(civil)
+        .unambiguous()
+        .ok()?;
+    let local = zone.to_datetime(instant);
+    let offset = zone.to_offset(instant).seconds();
+    let sign = if offset < 0 { '-' } else { '+' };
+    let minutes = offset.unsigned_abs() / 60;
+    let name = zone
+        .iana_name()
+        .map(|name| format!(" ({name})"))
+        .unwrap_or_default();
+    Some(format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{sign}{:02}:{:02}{name}",
+        local.year(),
+        local.month(),
+        local.day(),
+        local.hour(),
+        local.minute(),
+        local.second(),
+        minutes / 60,
+        minutes % 60,
+    ))
 }
 
 pub(crate) async fn call(
@@ -316,7 +361,7 @@ pub(crate) async fn call(
     let mut builder = client
         .request(spec.method, spec.url.clone())
         .bearer_auth(access)
-        .header("Prefer", prefer(action, system_zone_name().as_deref()));
+        .header("Prefer", "outlook.body-content-type=\"text\"");
     if let Some(body) = spec.body {
         builder = builder.json(&body);
     }
@@ -329,7 +374,10 @@ pub(crate) async fn call(
             json!({"untrusted":UNTRUSTED, "text":clip_text(&text, OUTPUT_CHARS), "truncated":text.chars().count() > OUTPUT_CHARS}),
         ));
     }
-    let value: Value = http::json(response).await?;
+    let mut value: Value = http::json(response).await?;
+    if matches!(action, MicrosoftRequest::ListEvents { .. }) {
+        localize_events(&mut value, &system_zone());
+    }
     if matches!(
         action,
         MicrosoftRequest::ReadFile { .. } | MicrosoftRequest::ReadSiteFile { .. }
