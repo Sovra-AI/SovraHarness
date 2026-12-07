@@ -242,7 +242,24 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
 A frame at 60 Hz has 16.7 ms for everything, so each of these used to take a fifth
 to a third of one on its own.
 
-## Sources
+## Schedules
+
+`cargo bench -p sovra-core --bench schedules` times a full schedule book: 100 tasks
+and the 200-run history cap. On one Linux development machine (Criterion medians):
+
+| Operation | Before | After |
+| --- | --- | --- |
+| Idle tick (runs at least once a minute) | 0.49 µs | 0.49 µs |
+| Header figures (`compute_stats`) | 0.89 µs | 0.89 µs |
+| 30-day timeline (`timeline_marks`) | 46.8 µs | 21.6 µs |
+| Snapshot sent to the page | 24.8 µs | 24.8 µs |
+| Saving the book as JSON | 85.3 µs | 85.3 µs |
+| Reading five cadence phrases | 2.2 µs | 2.2 µs |
+
+The timeline looked up each run's task by scanning every task; one lookup table
+halves it. The rest is far below a frame, so the scheduler's real latency risk was
+waiting: a scheduled web search used to hold up every other task while it ran.
+
 
 - [The Rust Performance Book](https://nnethercote.github.io/perf-book/): benchmarking,
   profiling, heap allocations and build configuration.

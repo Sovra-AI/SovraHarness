@@ -28,6 +28,8 @@ package version.
   `schedules.json` is copied aside before anything is saved over it, and saves are
   flushed to disk. After a daylight-saving change or travel, tasks keep their
   wall-clock time at the next start. Runs more than a week ahead show their date.
+- **A faster Schedules timeline.** The 30-day timeline draws in half the time on a full
+  book (46.8 µs → 21.6 µs), measured by the new `schedules` benchmark.
 - **Safer spreadsheet reading.** The document reader moved to xberg 1.5.5, which brings
   calamine 0.39: a crafted .xls, .xlsb or .ods file could crash it or make it use
   unbounded memory (RUSTSEC-2026-0628). `pin-project-lite` moved off a withdrawn version.

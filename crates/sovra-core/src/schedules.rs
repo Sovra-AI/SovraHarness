@@ -1031,16 +1031,19 @@ pub fn timeline_marks(
     let span = range.duration_ms();
     let start = Timestamp(now.0.saturating_sub(span));
     let end = Timestamp(now.0.saturating_add(span));
-    let mut marks = Vec::new();
+    // One lookup table instead of a scan of every task per run: the page
+    // redraws this on each render.
+    let by_id: std::collections::HashMap<&str, &ScheduleItem> = book
+        .schedules
+        .iter()
+        .map(|item| (item.id.as_str(), item))
+        .collect();
+    let mut marks = Vec::with_capacity(book.runs.len() + book.schedules.len());
     for run in &book.runs {
         if run.started_at.0 < start.0 || run.started_at.0 > end.0 {
             continue;
         }
-        let Some(item) = book
-            .schedules
-            .iter()
-            .find(|item| item.id == run.schedule_id)
-        else {
+        let Some(item) = by_id.get(run.schedule_id.as_str()) else {
             continue;
         };
         let kind = match run.outcome {

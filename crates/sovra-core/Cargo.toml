@@ -38,5 +38,9 @@ harness = false
 name = "code_cpu_time"
 harness = false
 
+[[bench]]
+name = "schedules"
+harness = false
+
 [lints]
 workspace = true
