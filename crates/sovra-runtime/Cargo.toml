@@ -29,7 +29,6 @@ sovra-core = { workspace = true }
 sovra-providers = { workspace = true }
 thiserror = { workspace = true }
 jiff = { workspace = true }
-time = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }

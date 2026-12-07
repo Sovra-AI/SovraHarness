@@ -232,9 +232,10 @@ impl MemoryView {
                     .child("Original record"),
             )
             .child(div().sovra_text(TextRole::Caption, cx).child(format!(
-                "{} · {} UTC",
+                "{} · {} ({})",
                 kind_label(source.kind),
-                exploration::date(source.occurred_at, &self.zone)
+                exploration::date(source.occurred_at, &self.zone),
+                self.zone.label(source.occurred_at)
             )))
             .child(
                 div()

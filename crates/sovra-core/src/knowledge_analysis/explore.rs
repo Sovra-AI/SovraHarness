@@ -65,16 +65,18 @@ pub struct Exploration {
 }
 
 impl Exploration {
+    /// Analyze each excerpt; dated readings count on `zone`'s clock.
     pub fn from_excerpts(
         excerpts: Vec<Excerpt>,
         options: &AnalysisOptions,
+        zone: &crate::LocalZone,
         mut notices: Vec<String>,
     ) -> Result<Self, &'static str> {
         options.validate()?;
         let mut readings = Vec::with_capacity(excerpts.len());
         let mut values: BTreeMap<String, BTreeSet<SourceLine>> = BTreeMap::new();
         for mut excerpt in excerpts {
-            let mut analysis = analyze(&excerpt.wording, options)?;
+            let mut analysis = analyze(&excerpt.wording, options, zone)?;
             if let Some(mask) = excerpt.mask.take() {
                 analysis.findings.push(super::Finding {
                     kind: super::FindingKind::Morphology,
@@ -252,7 +254,9 @@ mod tests {
             ("Fruit","food:orange,food:grown_by,farm:g1,product,grower\nfood:orange,food:grown_by,food:vitamin_c,product,nutrient"),
             ("Farm","farm:g1,place:located_in,place:orchard,grower,location")
         ].into_iter().map(|(name,rows)|Excerpt::artifact(name.into(),Timestamp(1),name.into(),&format!("{headers}{rows}"),0)).collect();
-        let result = Exploration::from_excerpts(sources, &options, vec![]).unwrap();
+        let result =
+            Exploration::from_excerpts(sources, &options, &crate::LocalZone::utc(), vec![])
+                .unwrap();
         assert_eq!(result.readings[0].analysis.statements.len(), 1);
         assert!(
             result.readings[0]

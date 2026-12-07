@@ -199,8 +199,23 @@ fn review_due_is_a_status_boundary_and_blocks_new_acceptance() {
 
 #[test]
 fn dates_reject_bad_days_unicode_and_non_leap_centuries() {
-    assert_eq!(decision_time(Timestamp(0)), "1970-01-01 00:00 UTC");
-    assert_eq!(decision_time(Timestamp(-1)), "1969-12-31 23:59 UTC");
+    assert_eq!(decision_time(Timestamp(0), &utc()), "1970-01-01 00:00 UTC");
+    assert_eq!(decision_time(Timestamp(-1), &utc()), "1969-12-31 23:59 UTC");
+    // 22:00 UTC on 7 December is 02:00 on the 8th in Dubai: the record says
+    // the person's own date and time, with the offset so it reads the same
+    // anywhere.
+    let late = Timestamp(1_796_680_800_000);
+    assert_eq!(
+        decision_time(late, &LocalZone::fixed_offset(240)),
+        "2026-12-08 02:00 UTC+4"
+    );
+    assert_eq!(
+        decision_time(
+            late,
+            &LocalZone::new(jiff::tz::TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").expect("rules"))
+        ),
+        "2026-12-07 17:00 UTC-5"
+    );
     assert_eq!(review_date("1970-01-01", &utc()).unwrap(), Timestamp(0));
     assert_eq!(
         review_date("2000-01-01", &utc()).unwrap(),

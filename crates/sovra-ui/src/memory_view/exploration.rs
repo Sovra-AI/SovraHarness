@@ -11,6 +11,16 @@ pub(super) fn date(stamp: Timestamp, zone: &sovra_core::LocalZone) -> String {
         .map_or_else(|_| "Date unavailable".into(), |_| zone.day_words(stamp))
 }
 
+/// "Saved 8 December 2026 · dates shown in Dubai time": the day, and the
+/// zone every date on the page is in.
+pub(super) fn saved_words(stamp: Timestamp, zone: &sovra_core::LocalZone) -> String {
+    format!(
+        "Saved {} · dates shown in {}",
+        date(stamp, zone),
+        zone.label(stamp)
+    )
+}
+
 pub(super) fn source_excerpt(content: &str) -> (String, bool) {
     match content.char_indices().nth(600) {
         Some((end, _)) => (format!("{}…", &content[..end]), true),
@@ -251,6 +261,21 @@ mod tests {
         assert_eq!(
             date(late, &sovra_core::LocalZone::fixed_offset(-300)),
             "7 December 2026"
+        );
+    }
+
+    /// The dates are on the person's clock, so the page names their zone,
+    /// not UTC.
+    #[test]
+    fn the_saved_line_names_the_zone_its_dates_are_in() {
+        let late = Timestamp(1_796_680_800_000);
+        assert_eq!(
+            saved_words(late, &sovra_core::LocalZone::fixed_offset(240)),
+            "Saved 8 December 2026 · dates shown in UTC+4"
+        );
+        assert_eq!(
+            saved_words(Timestamp(0), &sovra_core::LocalZone::utc()),
+            "Saved 1 January 1970 · dates shown in UTC"
         );
     }
 }

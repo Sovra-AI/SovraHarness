@@ -14,6 +14,22 @@ package version.
 
 ## [Unreleased]
 
+- **"What happened over time?" counts on your own day.** When Sovra groups dated
+  readings in a table by minute, hour or day, it now uses your clock and time zone
+  instead of UTC. A day runs from your midnight to your next midnight, so a reading
+  late in the evening counts on the right day, and a day when the clocks change is 23
+  or 25 hours long and says so. An hour starts on the hour by your clock, even in a
+  half-hour zone such as India, and the hour that happens twice when the clocks go
+  back shows as two separate hours, each with its offset. A date written without a
+  time (such as `2026-12-07`) now means that date where you are, not midnight in UTC,
+  so it no longer lands on the day before or after; a time written without an offset
+  is read on your clock too. The results name your time zone instead of "(UTC)".
+- **Other times you see follow your clock too.** In Knowledge search results, when a
+  file was indexed or a detail was recorded or learned is shown on your clock with
+  its offset, not in UTC. Memory pages no longer say "dates shown in UTC" for dates
+  that were already on your day; they name your zone. Decision records show when a
+  version was drafted, accepted or ended by your clock, with the offset written so a
+  copied record still names the exact moment.
 - **Scheduled times are read the way you wrote them.** "Every day at 9.30 pm" (with a
   dot) used to be saved as 9:30 in the morning; it is now 9:30 in the evening. "Every
   night at 12", "12 midnight" and "tonight at 12" used to mean noon; they now mean

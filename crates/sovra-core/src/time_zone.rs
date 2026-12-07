@@ -230,7 +230,8 @@ fn place_words(name: &str) -> Option<String> {
     Some(format!("{place} time"))
 }
 
-fn offset_words(minutes: i32) -> String {
+/// `UTC+4`, `UTC-5`, `UTC+5:30`; plain `UTC` at zero.
+pub(crate) fn offset_words(minutes: i32) -> String {
     if minutes == 0 {
         return "UTC".to_owned();
     }

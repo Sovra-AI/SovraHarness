@@ -609,7 +609,7 @@ impl DecisionsView {
                     .sovra_text(TextRole::SectionTitle, cx)
                     .child(status),
             )
-            .child(version_view(version, cx))
+            .child(version_view(version, &self.zone, cx))
             .child(
                 h_flex()
                     .flex_wrap()
@@ -703,7 +703,7 @@ impl DecisionsView {
                             "Earlier version {} — historical, not the current position",
                             index + 1
                         ))
-                        .child(version_view(earlier, cx)),
+                        .child(version_view(earlier, &self.zone, cx)),
                 );
             }
             if record.versions.len() == 1 {
@@ -733,7 +733,11 @@ fn reading(label: &str, value: &str, cx: &App) -> gpui_kit::Div {
         )
 }
 
-fn version_view(version: &sovra_core::decisions::DecisionVersion, cx: &App) -> gpui_kit::Div {
+fn version_view(
+    version: &sovra_core::decisions::DecisionVersion,
+    zone: &sovra_core::LocalZone,
+    cx: &App,
+) -> gpui_kit::Div {
     let draft = &version.draft;
     let mut view = v_flex()
         .w_full()
@@ -751,7 +755,7 @@ fn version_view(version: &sovra_core::decisions::DecisionVersion, cx: &App) -> g
         .child(format!(
             "Drafted by {} · {}",
             version.drafted_by.name,
-            sovra_core::decisions::decision_time(version.saved_at)
+            sovra_core::decisions::decision_time(version.saved_at, zone)
         ));
     for evidence in &draft.evidence {
         view = view.child(reading(&evidence.reference, &evidence.passage, cx));
@@ -778,14 +782,14 @@ fn version_view(version: &sovra_core::decisions::DecisionVersion, cx: &App) -> g
         view = view.child(format!(
             "Accepted by {} · {}",
             accepted.by.name,
-            sovra_core::decisions::decision_time(accepted.at)
+            sovra_core::decisions::decision_time(accepted.at, zone)
         ));
     }
     if let Some(ended) = &version.ended {
         view = view.child(format!(
             "Ended by {} · {}: {}",
             ended.by.name,
-            sovra_core::decisions::decision_time(ended.at),
+            sovra_core::decisions::decision_time(ended.at, zone),
             ended.reason
         ));
     }

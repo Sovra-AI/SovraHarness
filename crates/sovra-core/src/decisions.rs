@@ -48,7 +48,8 @@ pub struct DecisionDraft {
     pub decision: String,
     pub criteria: String,
     pub evidence: Vec<DecisionEvidence>,
-    /// UTC calendar day, YYYY-MM-DD. Acceptance expires at the start of this day.
+    /// Calendar day, YYYY-MM-DD. Acceptance expires at the start of this day on
+    /// the person's clock.
     pub review_on: String,
     pub ends_when: String,
     pub hard_stops: Vec<DecisionStop>,
@@ -180,7 +181,7 @@ impl DecisionRecord {
         let mut text = format!(
             "Decision record {}\nCopy made {}\n",
             self.id,
-            decision_time(now)
+            decision_time(now, zone)
         );
         if let Ok(summary) = self.summary() {
             let _ = writeln!(
@@ -202,7 +203,7 @@ impl DecisionRecord {
                 },
                 version.drafted_by.name,
                 version.drafted_by.account_id,
-                decision_time(version.saved_at),
+                decision_time(version.saved_at, zone),
                 draft.question,
                 draft.decision,
                 draft.criteria,
@@ -237,7 +238,7 @@ impl DecisionRecord {
                     "Accepted by {} [{}] on {}",
                     accepted.by.name,
                     accepted.by.account_id,
-                    decision_time(accepted.at)
+                    decision_time(accepted.at, zone)
                 );
             }
             if let Some(ended) = &version.ended {
@@ -246,7 +247,7 @@ impl DecisionRecord {
                     "Ended by {} [{}] on {}: {}",
                     ended.by.name,
                     ended.by.account_id,
-                    decision_time(ended.at),
+                    decision_time(ended.at, zone),
                     ended.reason
                 );
             }
@@ -463,14 +464,22 @@ pub fn review_date(value: &str, zone: &LocalZone) -> Result<Timestamp, DecisionE
     zone.start_of_day(year, month, day).ok_or_else(invalid)
 }
 
-/// Exact UTC date and minute for a saved action; independent of the viewing machine.
-pub fn decision_time(at: Timestamp) -> String {
-    let (year, month, day, _) = crate::civil_date_from_unix_days(at.0.div_euclid(86_400_000));
-    let minute = at.0.div_euclid(60_000).rem_euclid(1_440);
+/// The date and minute of a saved action on the person's clock, with its
+/// offset written ("2026-12-08 02:00 Dubai time (UTC+4)"), so a copied record
+/// still names the exact moment wherever it is read.
+pub fn decision_time(at: Timestamp, zone: &LocalZone) -> String {
+    let local = zone.local(at);
+    let (year, month, day) = crate::time_zone::civil_from_days(local.days);
+    let place = zone.label(at);
+    let offset = crate::time_zone::offset_words(zone.offset_minutes_at(at));
+    let zone_words = if place == offset {
+        offset
+    } else {
+        format!("{place} ({offset})")
+    };
     format!(
-        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
-        minute / 60,
-        minute % 60
+        "{year:04}-{month:02}-{day:02} {:02}:{:02} {zone_words}",
+        local.hour, local.minute
     )
 }
 

@@ -84,7 +84,7 @@ impl ArtifactRuntime {
             }
         })
         .with_analysis(|text,options| async move{
-            tokio::task::spawn_blocking(move ||sovra_core::knowledge_analysis::analyze(&text,&options))
+            tokio::task::spawn_blocking(move ||sovra_core::knowledge_analysis::analyze(&text,&options,&crate::user_zone()))
             .await.map_err(|_|"Analysis was interrupted.".to_owned())?.map_err(str::to_owned)
         })
         .with_lookup(move |query,lang|{let runtime=searching.clone();async move{runtime.excerpts(query,lang).await}})
