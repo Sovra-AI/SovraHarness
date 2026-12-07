@@ -146,7 +146,7 @@ impl Skill {
                 "/models ".to_owned(),
             ),
             "knowledge" => (
-                "Read saved details and earlier helper replies, open their original sources, follow changes over time, edit or remove a remembered detail, or browse your connected files.".to_owned(),
+                "See what Sovra knows about you — your name, what you like, the people in your life — which your helpers keep in mind in every chat. Read the original message behind each detail, follow changes over time, edit or remove a detail, or browse your connected files.".to_owned(),
                 "/knowledge ".to_owned(),
             ),
             "schedules" => (

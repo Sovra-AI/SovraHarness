@@ -514,8 +514,7 @@ fn clip_label(text: &str) -> String {
 }
 
 fn generic_subject(name: &str) -> bool {
-    let name = name.trim();
-    name.eq_ignore_ascii_case("user") || name.eq_ignore_ascii_case("you")
+    super::is_self_label(name)
 }
 
 fn review_bucket(session: &str) -> bool {

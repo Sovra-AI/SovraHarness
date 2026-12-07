@@ -424,9 +424,19 @@ pub trait MemoryStore: Send + Sync {
         ))
     }
 
-    /// Revision of factual content, independent of queue bookkeeping.
+    /// Revision of factual content, independent of queue bookkeeping. Every
+    /// fact write, correction, stop or source withdrawal must move it. Zero means
+    /// "not tracked": readers then never reuse an earlier read.
     async fn memory_revision(&self) -> Result<u64, MemoryError> {
         Ok(0)
+    }
+
+    /// Newest current details about the person, for the standing "About you"
+    /// profile: notes they typed and details naming them (`is_about_person`),
+    /// at most `limit`, newest first. Core ranks and grounds them; a store that
+    /// cannot select them offers none rather than unrelated details.
+    async fn profile_facts(&self, _limit: usize) -> Result<Vec<Fact>, MemoryError> {
+        Ok(Vec::new())
     }
 
     /// Bounded review neighborhood from real subject/source/version links.

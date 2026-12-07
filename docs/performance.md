@@ -71,6 +71,35 @@ cargo test -p sovra-app --test memory_lifecycle connected_source_query_latency -
 cargo bench -p sovra-core --bench search -- knowledge
 ```
 
+## Remembering recall
+
+`recall_step_timings` times each storage read one chat turn makes, on SurrealKV
+on disk with no model calls, at 200 and 2,000 saved details (15 samples each,
+release build). Median microseconds at 2,000 details:
+
+| Read | p50 | Depends on the question |
+| --- | --- | --- |
+| Recent details (`background`) | 16,504 | no |
+| Related subject | 16,901 | yes |
+| About you profile | 10,953 | no |
+| Original messages (`sources`) | 9,566 | yes |
+| Every word of the question | 5,224 | yes |
+| Policy + fact revision | 167 | — |
+
+Every recency-ordered read scans the fact table (about 3 µs a row here); index
+hints, id-first and windowed rewrites measured within 1–2 ms of each other. So
+the runtime avoids repeating reads instead: the same question later in one turn
+(before each model step after a tool call) costs only the policy and revision
+reads, and the profile and recent-detail reads are shared across turns until a
+fact changes (see [memory capture and recall](memory-capture-and-recall.md#reusing-reads)).
+The related-subject read is the next candidate: following the `mentions` graph
+from the subject's entity record would avoid the scan, but entity records merge
+names that differ only in case, so it needs an exact filter after the hop.
+
+```sh
+SOVRA_RECALL_TIMINGS_OUTPUT=/tmp/sovra-recall-timings cargo test -p sovra-store-surreal --release --test store recall_step_timings -- --ignored
+```
+
 ## Folder indexing
 
 The on-disk benchmark calls the same folder scan as the app. It times discovery,
