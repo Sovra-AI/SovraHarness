@@ -26,6 +26,7 @@ impl Skill {
             "goal" => "Keep working toward a coding goal",
             "training" => "Teach your own AI model with your group",
             "train-on-marked" => "Teach an AI only from what you marked",
+            "teach-real-model" => "Teach a real AI model your own words",
             "files" => "Attach files or photos",
             "file-explorer" => "Browse folders and read files",
             "index-folder" => "Connect folders on your computer",
@@ -125,6 +126,7 @@ impl Skill {
             "code" => ("Open the folder for my garden club website and make the opening times easier to read.".into(), "/code".into()),
             "training" => ("Open Training and press Start training to try the garden sample, or paste your family's recipes or choose a text file first. Watch the chart as it learns, then press Try it to see what it writes. Leave Train with my group on and everyone in your group gets the finished model. Turn on Add finished models to Ollama to run it with ollama run.".to_owned(), "/training".to_owned()),
             "train-on-marked" => ("In Knowledge, switch on OK to train on for your Recipes folder. Then open Training, choose Use what I marked and press Start training. Or press Make ready for a computer pool and ask Sovra to train on your pool.".to_owned(), "/train-on-marked".to_owned()),
+            "teach-real-model" => ("Open Training, paste your grandmother's recipes, then press Download and teach on Small and quick. When it finishes, press Talk to it and ask how to make her apple pie, with the original AI model's answer shown beside it.".to_owned(), "/teach-real-model".to_owned()),
             "files" => (
                 "Opens your computer's file picker so you can attach documents or pictures."
                     .to_owned(),
@@ -504,6 +506,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Switch on OK to train on for a folder, a piece of saved work or the details under About you. Every switch starts off. Training can then learn from only those, or make them ready as a folder your computer pool or Kubernetes cluster can use.",
             SkillAction::Training,
             &["ok-to-train"],
+        ),
+        action(
+            "teach-real-model",
+            "Teach a real AI model your own words",
+            "Pick one of three real chat AI models made openly by others, and one button downloads it, checks it and teaches it from text you choose, right on this computer. Then talk to your taught version and see how its answers differ from the original. Pausing or closing Sovra never loses what it learned.",
+            SkillAction::Training,
+            &["teach-real", "real-model"],
         ),
         action(
             "explore-knowledge",

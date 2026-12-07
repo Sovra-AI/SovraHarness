@@ -85,6 +85,12 @@ sequenceDiagram
   there with a GGUF version and a short description. Your text file never
   leaves, and each model shows a privacy check of whether it repeats your
   text; a model that does is only sent when you press its button.
+- **Teach a real AI model.** Pick one of three open chat models (SmolLM2 135M,
+  SmolLM2 360M or Qwen2.5 0.5B, all Apache 2.0). One button downloads it,
+  checks every file against its pinned fingerprint, and teaches a small helper
+  on top of it from your text, on this computer's processor. Pause, cancel or
+  close Sovra and it picks up where it stopped. Then talk to your taught
+  version, with the original's answer beside it.
 - **Keeps the best version.** A run hands back the model as it was at its best
   check, not the one that came after it started to memorise.
 - **Uses your graphics card when it helps.** Sovra checks the card itself and
@@ -103,9 +109,10 @@ sequenceDiagram
   computer only when you start a run with your group. Chats are never added,
   and memories and files only where you switched on **OK to train on**.
 
-What to expect: these are small models that continue text in the style
-you taught them. They do not replace the AI that answers chat, pretrained
-models cannot be imported, and one graphics card at most is used.
+What to expect: your own small models continue text in the style you taught
+them, and taught real AI models are talked to on the Training page. Neither
+replaces the AI that answers chat, only the three listed real models can be
+taught, and one graphics card at most is used (real models use the processor).
 Computers that help can read the pieces of text they work on, so share text
 you are willing for your group to read. The [Training guide](docs/training.md)
 has the first run, group steps, every setting, privacy details and limits.
@@ -340,8 +347,9 @@ the [documentation](docs/README.md) for current behavior, and the
 - Phone control pairs with the [SovraiOS](https://github.com/Sovra-AI/SovraiOS) and
   [SovraAndroid](https://github.com/Sovra-AI/SovraAndroid) apps, built from source;
   no store release is published. Groups support borrowing another computer's AI for chat; embedding and indexing work are not handed off.
-- Training teaches small built-in models from text you choose; it does not
-  import or fine-tune pretrained models. A run started with your group sends
+- Training teaches small built-in models, or a helper on one of three listed
+  open AI models, from text you choose; other pretrained models cannot be
+  imported. A run started with your group sends
   pieces of that text to group computers that help. See
   [Training: privacy and consent](docs/training.md#privacy-and-consent).
 

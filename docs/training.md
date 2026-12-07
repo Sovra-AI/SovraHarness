@@ -3,13 +3,21 @@
 Sovra can teach a small AI model from text you choose. It runs inside the Sovra
 app on your own computer, the computers in your [group](groups.md) can join in,
 and every computer in the group receives the finished model. There is no cloud
-service, no Python, no separate training program and nothing to download: the
-training engine is part of the one Sovra executable on macOS, Windows and Linux.
-No chat provider or API key is needed.
+service, no Python and no separate training program: the training engine is
+part of the one Sovra executable on macOS, Windows and Linux. No chat provider
+or API key is needed.
 
-What you get is a small model that continues text in the style you taught it.
-It does not replace the AI that answers your chats, and it does not change that
-AI. See [Limits](#limits) for exactly what is and is not supported.
+There are two ways to teach:
+
+- **A small model of your own**, from scratch. It continues text in the style
+  you taught it. Nothing is downloaded, and your group can help.
+- **A real AI model** from a short list of open chat models. One button
+  downloads it, checks it and teaches it from your text; then you talk to your
+  taught version beside the original. See
+  [Teach a real AI model](#teach-a-real-ai-model).
+
+Neither replaces the AI that answers your chats, and neither changes it. See
+[Limits](#limits) for exactly what is and is not supported.
 
 ## Your first run, in five minutes
 
@@ -466,6 +474,129 @@ follows the model's own confidence, so **Sample variety** still decides how
 adventurous it is among its real candidates. Ollama is set up to write the same
 way.
 
+## Teach a real AI model
+
+**Teach a real AI model** on the Training page starts from a chat AI model that
+others have made and published openly, and teaches it from the text you chose
+under **What should it learn?**, as thoroughly as you chose under
+**How thorough?**. It learns on this computer only; your text never leaves it.
+
+1. Choose what it should learn: the sample, pasted text, a text file, or
+   **Use what I marked**.
+2. Press **Download and teach** on one of the three models. Sovra downloads it
+   once, checks every file, and starts teaching as soon as it is in place. A
+   model that is already downloaded says **Teach this model** instead.
+3. Watch it learn. **Before teaching** and **Now** show how surprised the model
+   is by parts of your text it never learned from; lower is better.
+4. When it finishes, **Talk to it** opens under **Your taught AI models**. With
+   **Compare** on, the same message also
+   goes to the model as it was before teaching, so you can see the difference.
+
+### The three models
+
+Sovra does not choose for you: each model has its own button and none is
+preselected. Each is pinned to one exact published version, and every file it
+downloads has a fixed size and SHA-256 fingerprint written into Sovra.
+
+| On the page | AI model | Made by | Download | Values | Licence |
+| --- | --- | --- | --- | --- | --- |
+| **Small and quick** | [SmolLM2 135M Instruct](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) | Hugging Face | 271 MB | 135 million | Apache 2.0 |
+| **Balanced** | [SmolLM2 360M Instruct](https://huggingface.co/HuggingFaceTB/SmolLM2-360M-Instruct) | Hugging Face | 726 MB | 362 million | Apache 2.0 |
+| **Most capable** | [Qwen2.5 0.5B Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) | Alibaba Cloud (Qwen) | 995 MB | 494 million | Apache 2.0 |
+
+They were chosen because they are the smallest real chat models with a
+licence that allows changing and sharing them, without asking anyone first,
+that run comfortably on a processor. Each card shows the download size, a time
+estimate for this computer, the licence in plain words, and whether the model
+fits this computer's memory. A model that needs more memory than the computer
+has cannot be started.
+
+### Downloading
+
+- **Progress, Pause, Cancel.** The card shows how much has arrived, the speed
+  and the time left. **Pause** keeps what arrived; **Cancel** deletes it.
+- **It picks up where it stopped.** After a pause, a lost connection or
+  closing Sovra, **Continue** asks Hugging Face only for the rest of the file.
+- **Disk space first.** Before starting, Sovra checks there is room for the
+  rest of the download plus 512 MB to spare, and says how much to free if not.
+- **Checked before use.** Each file is checked against its pinned size and
+  fingerprint as its last byte arrives. A file that does not match is thrown
+  away and nothing is used. Only when every file matches is the folder put in
+  place, in one step, so a half-downloaded model is never opened.
+- **Remove download** frees the disk space (it asks twice). Your taught models
+  are kept; the AI model downloads again when you talk to one.
+
+Files are data. Sovra downloads only `config.json`, `tokenizer.json` and
+`model.safetensors` (and, for Qwen, its `LICENSE`). A model's own Python code,
+template program and pickled weights are never downloaded or run. A model
+whose settings ask for code of its own is refused. The chat layout every model
+uses is written into Sovra, and words like `<|im_start|>` in your text are
+changed so they cannot pose as the layout.
+
+### Teaching
+
+Only a small helper on top of the AI model learns; the AI model's own values
+never change. The helper adds a small correction beside every layer (16 extra
+directions per layer). Half of each correction is fixed from a seed and the
+other half learns, which halves the work and the memory and gives exactly the
+same helper on every computer. The finished helper is a small file:
+
+| AI model | Helper values | Taught model file |
+| --- | --- | --- |
+| Small and quick | 2.5 million | about 10 MB |
+| Balanced | 4.4 million | about 18 MB |
+| Most capable | 4.9 million | about 19 MB |
+
+Your text is cut into passages of about 640 bytes. Each becomes a short
+lesson: a question asking it to continue the passage, answered by the passage.
+Every tenth passage is kept back to measure the model before and after. Sovra
+chooses the rest from this computer: every processor thread but one, four
+lessons per step, and how many steps from **How thorough?**:
+
+| How thorough? | Reads of each passage | Steps |
+| --- | --- | --- |
+| Quick | 1 | 10 to 20 |
+| Balanced | 2 | 25 to 100 |
+| Thorough | 3 | 50 to 400 |
+
+A short text gets the lower number of steps so even a few paragraphs make a
+visible difference; a long one stops at the higher number.
+
+Teaching gives way whenever you chat or talk to a taught model, and saves its
+progress every minute. **Pause**, a crash or closing Sovra keeps everything up
+to the last save; **Continue** carries on from exactly that step, reading the
+lessons in the same order. **Finish now and keep what it learned** saves the
+helper as it is. One real model is taught at a time, and not while a small
+model of your own is training or this computer helps the group.
+
+### Which text may teach it
+
+Only text you pick for that run: the sample, what you pasted, the one file you
+chose, or what you marked **OK to train on** (read when you press the button,
+so a mark switched off a moment ago is not used). Nothing else on the computer
+is read, and nothing is sent anywhere.
+
+### Talking to it
+
+Replies are written on this computer, up to about 320 pieces of text each, and
+appear as they are written. **Stop** ends one early and **New conversation**
+starts again. A conversation keeps its last 12 messages. Both answers to the
+same message use the same random start, so the comparison is fair.
+
+### Speed
+
+Measured on a 16-thread x86-64 desktop processor with
+`cargo run --release -p sovra-tune --example tune_benchmark -- <model folder>`:
+
+| AI model | Loading | One step (4 lessons) | A 320-piece reply |
+| --- | --- | --- | --- |
+| Small and quick | 0.6 s | 9.1 s | 7.5 s |
+
+A Quick run on the sample takes under two minutes there. The larger models were
+not measured; the page's estimates for them scale with their size. Real AI
+models are taught on the processor only: the graphics-card engine of your own
+small models does not run them.
+
 ## Send finished models
 
 The **Send finished models** card, below **Your models**, has two switches.
@@ -671,6 +802,10 @@ temporary file and a rename, so a crash leaves the previous file intact.
 | `outlets.json` | Your bucket's address, region, bucket, folder and access key ID, the two switches, where each model was copied, and each model's privacy check. The secret key is not here: it is in the keychain. |
 | `owner.lock` | Stops a second Sovra window from using the same folder |
 | `knowledge-set/` | The marked text made ready for a computer pool, with its manifest and note. Replaced whole each time; see [Make it ready for a computer pool](#make-it-ready-for-a-computer-pool). |
+| `tune/models/<name>/` | A downloaded, checked real AI model, with a `sovra-revision.txt` naming its version. `<name>.partial/` is a download still arriving. |
+| `tune/taught/<id>.sovratune` | One taught model: its name, the AI model and version it was taught on, how it was taught, and the helper's values. Named by the fingerprint of its content. It does not contain the text. |
+| `tune/run.json` | The current or last teaching run: its choices, progress and chart, never the text |
+| `tune/run.txt`, `tune/run.checkpoint` | **The text** an unfinished teaching run learns from, and where it is. Removed once its taught model is saved. |
 
 A run is saved when it is paused, stopped, finished and when Sovra closes, and
 every few seconds to a minute while it runs, depending on how long a save takes.
@@ -682,7 +817,9 @@ open, as a **Starter** run.
 
 Keep backups private: run files contain your text and are not encrypted by
 Sovra. Close Sovra before copying the folder. Sovra never deletes anything in
-it except the previous `knowledge-set/` when it makes a new one; remove other
+it except the previous `knowledge-set/` when it makes a new one, a finished
+teaching run's `run.txt` and checkpoint, and a model download you cancel or
+remove; remove other
 files yourself, with Sovra closed, if you need the space.
 
 ## One executable, every operating system
@@ -791,9 +928,13 @@ an independent calculation from the model file (log-probabilities within
   whole range: at most about 2.8 million values and a reach of 256 bytes. They
   continue text in the style they were taught. They do not chat, follow
   instructions or answer questions, and they cannot be selected as a chat AI.
-- **No pretrained models.** Importing or fine-tuning an existing language
-  model, and tokenizer files, are not supported. That work is on the
-  [roadmap](roadmap.md). Models go out to other tools
+- **Three real AI models, on the processor.** Only the three listed models
+  can be taught, as a helper on top; your own choice of model from Hugging Face
+  cannot be brought in, and the whole model is never changed. They are taught
+  and run on the processor only, one at a time, and are not shared with the
+  group. Taught real models are talked to on the Training page only: they
+  cannot be chosen as the chat AI, sent to Ollama or backed up yet.
+- **No other imports.** Your own small models go out to other tools
   as GGUF only, through **Add to Ollama** or a bucket backup; there is no
   download button for the GGUF file itself, and nothing in GGUF or any other
   format can be brought in.
@@ -855,6 +996,10 @@ an independent calculation from the model file (log-probabilities within
 | Running, saving, helping and delivering | [runtime training](../crates/sovra-runtime/src/training.rs) and [its modules](../crates/sovra-runtime/src/training) |
 | The Burn engine | [sovra-train](../crates/sovra-train/src/lib.rs) |
 | The page | [training_view.rs](../crates/sovra-ui/src/training_view.rs) |
+| Real AI models: the list, the helper and its file, lessons, chat layout, settings | [tune.rs](../crates/sovra-core/src/training/tune.rs) and [its modules](../crates/sovra-core/src/training/tune) |
+| Downloading, teaching, saving and talking to real AI models | [runtime tune.rs](../crates/sovra-runtime/src/training/tune.rs), [download.rs](../crates/sovra-runtime/src/training/tune/download.rs) |
+| The engine for real AI models (candle, processor) | [sovra-tune](../crates/sovra-tune/src/lib.rs), [tune_benchmark.rs](../crates/sovra-tune/examples/tune_benchmark.rs) |
+| The Teach a real AI model section | [tune.rs](../crates/sovra-ui/src/training_view/tune.rs) |
 
 For work leases, merge rules, file formats and tests, see
 [Swarm internals](swarm.md). For other network traffic, see

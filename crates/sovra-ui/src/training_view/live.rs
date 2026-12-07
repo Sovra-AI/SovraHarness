@@ -39,7 +39,7 @@ impl TrainingView {
         }
     }
 
-    fn legend(label: &'static str, colour: Hsla, cx: &Context<Self>) -> gpui_kit::Div {
+    pub(super) fn legend(label: &'static str, colour: Hsla, cx: &Context<Self>) -> gpui_kit::Div {
         let t = design::tokens(cx);
         h_flex()
             .min_w_0()
@@ -56,7 +56,14 @@ impl TrainingView {
             .child(parts::caption(label, cx))
     }
 
-    fn chart(&self, points: &[ChartPoint], cx: &Context<Self>) -> impl IntoElement + use<> {
+    /// The loss chart. `ids` are the frame's and the chart's own, so two charts
+    /// on the page stay apart.
+    pub(super) fn chart(
+        &self,
+        ids: (&'static str, &'static str),
+        points: &[ChartPoint],
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
         let learning = cx.theme().chart_1;
         let checking = cx.theme().chart_2;
@@ -80,7 +87,7 @@ impl TrainingView {
             None => "Loss chart. Nothing has been measured yet.".to_owned(),
         };
         let frame = div()
-            .id("training-chart")
+            .id(ids.0)
             .test_support()
             .role(Role::Image)
             .aria_label(summary)
@@ -110,7 +117,7 @@ impl TrainingView {
             })
             .collect();
         let mut chart = AreaChart::<Row, SharedString, f64>::new(rows)
-            .id("training-loss-chart")
+            .id(ids.1)
             .x(|row: &Row| row.round.clone())
             .y(|row: &Row| row.loss)
             .stroke(learning)
@@ -193,7 +200,7 @@ impl TrainingView {
                     .loading(phase == TrainingPhase::Preparing)
                     .value(f32::from(progress.percent())),
             )
-            .child(self.chart(&points, cx));
+            .child(self.chart(("training-chart", "training-loss-chart"), &points, cx));
         let mut legend = h_flex()
             .min_w_0()
             .flex_wrap()
