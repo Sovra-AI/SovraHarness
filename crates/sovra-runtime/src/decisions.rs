@@ -70,7 +70,7 @@ async fn execute(
         } => (
             get(store, &id)
                 .await?
-                .accept(expected_revision, by, now)
+                .accept(expected_revision, by, now, &crate::user_zone())
                 .map_err(|error| error.to_string())?,
             expected_revision,
         ),

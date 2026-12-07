@@ -110,7 +110,7 @@ fn a_chat_reply_keeps_its_source_and_changed_stops_need_a_fresh_check(cx: &mut T
         for (label, value) in [
             ("Question", "Should we renew our workshop lease?"),
             ("Our criteria", "Rent stays within the budget."),
-            ("Review on (YYYY-MM-DD, UTC)", "2099-01-01"),
+            ("Review on (YYYY-MM-DD)", "2099-01-01"),
             (
                 "What would end this decision?",
                 "The workshop is no longer available.",
@@ -301,6 +301,7 @@ fn acceptance_requires_a_second_account_and_a_visible_confirmation(cx: &mut Test
                 name: "reviewer".into(),
             },
             Timestamp(2),
+            &sovra_core::LocalZone::utc(),
         )
         .expect("second person accepts");
     events

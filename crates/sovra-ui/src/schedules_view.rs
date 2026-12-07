@@ -87,7 +87,7 @@ pub(crate) fn render_schedules_view(
         page = page.child(render_stats(stats, form.compact, cx));
     }
     // Which clock the times below are on, once the scheduler has said.
-    if let Some(zone) = &state.schedule_zone {
+    if let Some(zone) = &state.local_zone {
         page = page.child(
             div()
                 .id("schedules-time-zone")
@@ -657,7 +657,7 @@ fn render_schedule_row(
         theme.muted_foreground
     };
     let cadence = item.cadence_label();
-    let next = item.next_run_label(state.now(), &state.schedule_zone_or_utc());
+    let next = item.next_run_label(state.now(), &state.local_zone_or_utc());
     let last = item.last_result_label(&state.schedule_runs, state.now());
 
     h_flex()

@@ -888,7 +888,7 @@ async fn serve(
                     .with_reply_input_observer(inputs.clone())
                     // Inside the memory wrapper, so the time line comes first
                     // and the evidence JSON stays last in the system text.
-                    .and_then(|base| base.with_local_time(&chat_zone(), now()))
+                    .and_then(|base| base.with_local_time(&user_zone(), now()))
                     .and_then(|base| {
                         base.with_conversation_memory(
                             inputs.reader(groups.knowledge.wrap(recalling::reader(
@@ -1441,9 +1441,10 @@ pub(crate) fn local_zone() -> Option<sovra_core::LocalZone> {
         .map(sovra_core::LocalZone::new)
 }
 
-/// The zone the AI is told the person's local time in: this computer's, or
-/// UTC marked as a stand-in when the system will not say.
-pub(crate) fn chat_zone() -> sovra_core::LocalZone {
+/// This computer's zone, for the AI's sense of "today" and for dates that
+/// fall due on the person's clock; UTC marked as a stand-in when the system
+/// will not say.
+pub(crate) fn user_zone() -> sovra_core::LocalZone {
     local_zone().unwrap_or_else(|| sovra_core::LocalZone::unknown(0))
 }
 
@@ -1644,7 +1645,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 }
             }
         };
-        let adk = match adk.with_working_context(context.as_ref()).and_then(|adk| adk.with_local_time(&chat_zone(), now())).and_then(|adk| adk.with_conversation_memory(memory_reader, &prompt, now())).and_then(|adk| adk.with_indexed_files(indexed_files))
+        let adk = match adk.with_working_context(context.as_ref()).and_then(|adk| adk.with_local_time(&user_zone(), now())).and_then(|adk| adk.with_conversation_memory(memory_reader, &prompt, now())).and_then(|adk| adk.with_indexed_files(indexed_files))
             .and_then(|adk| adk.with_messaging(messaging)).and_then(|adk| if private_access { adk.with_skill_library(skills, skill_resources) } else { Ok(adk) })
             .and_then(|adk| {
                 if deep_research || coding {

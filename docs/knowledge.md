@@ -179,7 +179,8 @@ in that section are illustrative rather than your own saved facts.
 
 Search your folders, then press **Save this answer** under a passage. The card
 under **Answers you saved** names the file, the lines, the wording, and the day
-that version was read. That day is the UTC day Sovra read the version. It is
+that version was read. That day is the day Sovra read the version, on your own
+clock (this computer's time zone). It is
 not a date written in the file, and it is not the file's modified time. A later edit
 of the file does not replace the saved wording. A new search shows the updated
 text. Saved cards survive an app restart. Removing the folder also deletes its saved quotations. See

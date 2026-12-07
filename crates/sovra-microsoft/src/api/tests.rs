@@ -8,6 +8,34 @@ fn id(value: &str) -> ResourceId {
     value.to_owned().try_into().unwrap()
 }
 
+/// Calendar times come back on the person's clock: the listing asks Graph
+/// for the computer's zone by name. Other requests and created events do not.
+#[test]
+fn a_calendar_listing_asks_for_the_persons_zone() {
+    let list = MicrosoftRequest::ListEvents {
+        from: "2026-12-07T00:00:00Z".into(),
+        to: "2026-12-08T00:00:00Z".into(),
+    };
+    assert_eq!(
+        prefer(&list, Some("Asia/Dubai")),
+        "outlook.body-content-type=\"text\", outlook.timezone=\"Asia/Dubai\""
+    );
+    assert_eq!(prefer(&list, None), "outlook.body-content-type=\"text\"");
+    assert_eq!(
+        prefer(&list, Some("Bad\"Zone")),
+        "outlook.body-content-type=\"text\""
+    );
+    let mail = MicrosoftRequest::DraftMail {
+        to: "sam@example.com".into(),
+        subject: "Hello".into(),
+        body: "A draft".into(),
+    };
+    assert_eq!(
+        prefer(&mail, Some("Asia/Dubai")),
+        "outlook.body-content-type=\"text\""
+    );
+}
+
 #[test]
 fn writes_have_no_send_endpoint_or_attendees() {
     let draft = request(

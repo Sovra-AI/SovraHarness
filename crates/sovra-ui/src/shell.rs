@@ -654,6 +654,16 @@ impl Shell {
                         }
                         if let sovra_core::Event::Schedule(event) = &event {
                             shell.observe_schedule_save(event);
+                            // The runtime reports this computer's zone with the
+                            // schedules list; pages with their own state get it too.
+                            if let sovra_core::ScheduleEvent::Snapshot { zone, .. } = event {
+                                shell
+                                    .memory_view
+                                    .update(cx, |view, cx| view.set_zone(zone.clone(), cx));
+                                shell
+                                    .decisions_view
+                                    .update(cx, |view, cx| view.set_zone(zone.clone(), cx));
+                            }
                         }
                         if let sovra_core::Event::Artifacts(event) = &event {
                             shell
@@ -1909,7 +1919,7 @@ impl Shell {
         // time zone, which only the runtime reads: until it has said, check the
         // name and task here (a blank timing is always valid) and leave the
         // timing to the runtime, which refuses in plain words if it must.
-        let zone = self.state.schedule_zone.clone();
+        let zone = self.state.local_zone.clone();
         let expected = sovra_core::create_in_book(
             &mut sovra_core::ScheduleBook::default(),
             &name,

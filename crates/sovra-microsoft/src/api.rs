@@ -283,6 +283,29 @@ fn date_error() -> MicrosoftError {
     MicrosoftError::Failed("Use start and end dates with a time and UTC offset, with the end after the start and within one year.".into())
 }
 
+/// Graph preferences. A calendar listing asks for event times in the
+/// person's own zone (Graph accepts IANA names here), so a 9:00 meeting is
+/// read as 9:00 rather than as a UTC time the model must convert. Created
+/// events keep the explicit zone written into their own body.
+fn prefer(action: &MicrosoftRequest, zone: Option<&str>) -> String {
+    let text = "outlook.body-content-type=\"text\"";
+    match (action, zone) {
+        (MicrosoftRequest::ListEvents { .. }, Some(zone))
+            if !zone.is_empty() && !zone.contains(['"', '\\', '\r', '\n']) =>
+        {
+            format!("{text}, outlook.timezone=\"{zone}\"")
+        }
+        _ => text.to_owned(),
+    }
+}
+
+/// This computer's IANA zone name, read at the adapter edge.
+fn system_zone_name() -> Option<String> {
+    jiff::tz::TimeZone::try_system()
+        .ok()
+        .and_then(|zone| zone.iana_name().map(str::to_owned))
+}
+
 pub(crate) async fn call(
     client: &reqwest::Client,
     base: &url::Url,
@@ -293,7 +316,7 @@ pub(crate) async fn call(
     let mut builder = client
         .request(spec.method, spec.url.clone())
         .bearer_auth(access)
-        .header("Prefer", "outlook.body-content-type=\"text\"");
+        .header("Prefer", prefer(action, system_zone_name().as_deref()));
     if let Some(body) = spec.body {
         builder = builder.json(&body);
     }

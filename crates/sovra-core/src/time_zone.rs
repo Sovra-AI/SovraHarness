@@ -135,6 +135,32 @@ impl LocalZone {
         )
     }
 
+    /// `7 December 2026`: the day `at` falls on by this zone's clock, for
+    /// pages that show when something happened to the day.
+    pub fn day_words(&self, at: Timestamp) -> String {
+        const MONTHS: [&str; 12] = [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December",
+        ];
+        let (year, month, day) = civil_from_days(self.local(at).days);
+        let name = usize::try_from(month - 1)
+            .ok()
+            .and_then(|index| MONTHS.get(index))
+            .copied()
+            .unwrap_or("January");
+        format!("{day} {name} {year}")
+    }
+
     /// `2026-12-07 (Monday)`: today's date on this zone's clock.
     pub fn date_words(&self, at: Timestamp) -> String {
         let (year, month, day, weekday) = crate::civil_date_from_unix_days(self.local(at).days);
@@ -352,6 +378,22 @@ mod tests {
             ))
         );
         assert_eq!(new_york.start_of_day(2026, 2, 30), None);
+    }
+
+    /// 22:00 UTC on 7 December is already 8 December in Dubai and still the
+    /// 7th in New York; a page shows the person's own day.
+    #[test]
+    fn a_day_is_the_persons_own_day() {
+        let at = Timestamp(days_from_civil(2026, 12, 7) * DAY_MS + 22 * HOUR_MS);
+        let dubai = LocalZone::new(TimeZone::posix("<+04>-4").expect("rules"));
+        let new_york = LocalZone::new(TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").expect("rules"));
+        assert_eq!(dubai.day_words(at), "8 December 2026");
+        assert_eq!(new_york.day_words(at), "7 December 2026");
+        assert_eq!(LocalZone::utc().day_words(Timestamp(0)), "1 January 1970");
+        assert_eq!(
+            LocalZone::utc().day_words(Timestamp(-DAY_MS)),
+            "31 December 1969"
+        );
     }
 
     #[test]

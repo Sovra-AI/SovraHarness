@@ -27,6 +27,12 @@ package version.
   in the morning, the Schedules form could say "That time has already passed" for a
   time later today and not save it. The form now uses this computer's own time zone,
   as Sovra's scheduler reports it.
+- **Dates are shown on your own day.** The Knowledge pages (when a detail or source was
+  saved, when a relationship was recorded or replaced, the day a saved answer was read)
+  now show the day by your clock, not by UTC, so something saved late in the evening no
+  longer shows tomorrow's or yesterday's date. A decision's **Review on** date now falls
+  due at your own midnight. Outlook calendar events are read in your time zone, so a
+  9:00 meeting comes back as 9:00.
 - **Sovra's AI knows your local date, time and time zone.** Every chat, helper and team
   reply is now told the time on your clock and where you are, so "what day is it",
   "tomorrow" and "this week" mean your day, not one worked out in UTC. Web searches

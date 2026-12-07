@@ -132,7 +132,7 @@ impl MemoryView {
                     .sovra_surface(Surface::Subtle, cx)
                     .child(div().sovra_text(TextRole::Caption, cx).child(format!(
                         "{} · {} · {}",
-                        exploration::date(source.occurred_at),
+                        exploration::date(source.occurred_at, &self.zone),
                         kind_label(source.kind),
                         source.metadata.author_label()
                     )))
@@ -234,7 +234,7 @@ impl MemoryView {
             .child(div().sovra_text(TextRole::Caption, cx).child(format!(
                 "{} · {} UTC",
                 kind_label(source.kind),
-                exploration::date(source.occurred_at)
+                exploration::date(source.occurred_at, &self.zone)
             )))
             .child(
                 div()

@@ -3152,7 +3152,7 @@ fn the_form_checks_a_one_off_in_the_time_zone_the_runtime_reports(cx: &mut TestA
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| {
         assert_eq!(
-            shell.read(cx).workspace().schedule_zone,
+            shell.read(cx).workspace().local_zone,
             Some(sovra_core::LocalZone::fixed_offset(offset))
         );
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Schedules, cx));

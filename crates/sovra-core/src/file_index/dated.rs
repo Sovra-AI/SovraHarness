@@ -5,6 +5,7 @@
 //! read. A later search is free to return newer text.
 
 use super::{IndexError, IndexPassage, PassageRef};
+use crate::{LocalZone, Timestamp};
 
 /// The wording, file, line range, and read time captured from one passage.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -90,71 +91,34 @@ impl DatedAnswer {
         }
     }
 
-    /// Plain words for the screen. The date is the UTC day that version was read.
-    pub fn screen_words(&self) -> String {
+    /// Plain words for the screen. The date is the day that version was read,
+    /// on the person's clock.
+    pub fn screen_words(&self, zone: &LocalZone) -> String {
         format!(
             "File: {file}. Passage: lines {start}–{end}. {wording} Read on {date}. This date is when this version was read. A later edit of the file does not replace this wording.",
             file = self.file,
             start = self.start_line,
             end = self.end_line,
             wording = self.wording,
-            date = read_on_words(self.read_on),
+            date = read_on_words(self.read_on, zone),
         )
     }
 
     /// The read date in plain words, including what that date means.
-    pub fn read_date_sentence(&self) -> String {
+    pub fn read_date_sentence(&self, zone: &LocalZone) -> String {
         format!(
             "Read on {}. This date is when this version was read.",
-            read_on_words(self.read_on)
+            read_on_words(self.read_on, zone)
         )
     }
 }
 
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-
-/// UTC calendar day for a Unix timestamp, in plain English (`14 November 2023`).
-fn read_on_words(unix_seconds: u64) -> String {
-    let days = i64::try_from(unix_seconds / 86_400).unwrap_or(i64::MAX);
-    let (year, month, day) = civil_from_days(days);
-    let name = month
-        .checked_sub(1)
-        .and_then(|index| MONTHS.get(index as usize))
-        .copied()
-        .unwrap_or("January");
-    format!("{day} {name} {year}")
-}
-
-/// Howard Hinnant's `civil_from_days`. `z` is days since 1970-01-01.
-fn civil_from_days(z: i64) -> (i32, u32, u32) {
-    let z = z + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097).cast_unsigned();
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = i64::try_from(yoe).unwrap_or(i64::MAX) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if month <= 2 { y + 1 } else { y };
-    (
-        i32::try_from(year).unwrap_or(i32::MAX),
-        u32::try_from(month).unwrap_or(1),
-        u32::try_from(day).unwrap_or(1),
-    )
+/// The day this version was read on the person's clock (`14 November 2023`).
+fn read_on_words(unix_seconds: u64, zone: &LocalZone) -> String {
+    let millis = i64::try_from(unix_seconds)
+        .unwrap_or(i64::MAX)
+        .saturating_mul(1_000);
+    zone.day_words(Timestamp(millis))
 }
 
 #[cfg(test)]
@@ -202,10 +166,16 @@ mod tests {
         assert_eq!(reading.read_on, 1_700_000_000);
         assert_ne!(reading.read_on, changed.modified_at.unwrap());
         assert_ne!(reading.read_on, read.modified_at.unwrap());
-        assert_eq!(read_on_words(reading.read_on), "14 November 2023");
-        assert_eq!(read_on_words(1_600_000_000), "13 September 2020");
-        assert_eq!(read_on_words(0), "1 January 1970");
-        let words = saved.screen_words();
+        let utc = LocalZone::utc();
+        assert_eq!(read_on_words(reading.read_on, &utc), "14 November 2023");
+        assert_eq!(read_on_words(1_600_000_000, &utc), "13 September 2020");
+        assert_eq!(read_on_words(0, &utc), "1 January 1970");
+        // Read at 22:13 UTC: already the 15th in Dubai.
+        assert_eq!(
+            read_on_words(reading.read_on, &LocalZone::fixed_offset(240)),
+            "15 November 2023"
+        );
+        let words = saved.screen_words(&utc);
         assert!(words.contains("keeper-note.txt"));
         assert!(words.contains("lines 3–4"));
         assert!(words.contains("forty-two dinars"));
