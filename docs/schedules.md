@@ -109,8 +109,10 @@ Sovra's bundled zone rules are used, so every platform agrees.
 - A run missed while Sovra was closed still runs once when Sovra opens again,
   whether or not the zone changed meanwhile: what counts is whether its moment
   has really passed. A timed message more than an hour late is marked as missed
-  instead of sent. The catch-up is that day's run, so the next run is on a later
-  day on the current clock, never a second one the same day.
+  instead of sent. The catch-up is the missed day's run, not the day it happens
+  on: closed through Monday's 9:00 and opened on Tuesday at 8:00, Monday's run
+  catches up at 8:00 and Tuesday's 9:00 still runs. A task never runs twice for
+  the same day on the current clock.
 - If the zone cannot be found, Sovra uses the newest saved task's offset (UTC
   when there are none) with no daylight saving, logs it once, and the page says
   "Sovra could not find this computer's time zone".

@@ -301,6 +301,11 @@ pub struct ScheduleRun {
     /// Why a failed run didn't finish. Absent on older saved books.
     #[serde(default)]
     pub error: Option<String>,
+    /// The moment a scheduled run was due, which can be earlier than
+    /// `started_at` when it catches up. Its day is the day the run was for.
+    /// Absent for "run now" and on older saved books.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned_at: Option<Timestamp>,
 }
 
 /// Persisted jobs plus bounded run history.
@@ -700,13 +705,14 @@ fn next_on_clock(
     Some((next, zone.instant(next)))
 }
 
-/// The days on `zone`'s clock on which task `id` ran by its schedule. A
+/// The days on `zone`'s clock that task `id` ran for by its schedule: the
+/// day each run was due, so a catch-up counts for the day it missed. A
 /// "run now", a skipped turn and a message too late to send do not count.
 fn ran_on(runs: &[ScheduleRun], id: &str, zone: &LocalZone) -> BTreeSet<i64> {
     let scheduled = format!("{id}-at-");
     runs.iter()
         .filter(|run| run.schedule_id == id && run.session_id.starts_with(&scheduled))
-        .map(|run| zone.local(run.started_at).days)
+        .map(|run| zone.local(run.planned_at.unwrap_or(run.started_at)).days)
         .collect()
 }
 
@@ -769,6 +775,7 @@ pub fn tick(book: &mut ScheduleBook, now: Timestamp, zone: &LocalZone) -> TickEf
                 finished_at: Some(now),
                 outcome: Some(RunOutcome::Skipped),
                 error: None,
+                planned_at: None,
             });
             let ran = ran_on(&book.runs, &id, zone);
             if let Some(item) = book.schedules.iter_mut().find(|item| item.id == id) {
@@ -792,6 +799,7 @@ pub fn tick(book: &mut ScheduleBook, now: Timestamp, zone: &LocalZone) -> TickEf
                 finished_at: Some(now),
                 outcome: Some(RunOutcome::Failed),
                 error: Some(TOO_LATE_REASON.to_owned()),
+                planned_at: None,
             });
             let ran = ran_on(&book.runs, &id, zone);
             if let Some(item) = book.schedules.iter_mut().find(|item| item.id == id) {
@@ -803,9 +811,10 @@ pub fn tick(book: &mut ScheduleBook, now: Timestamp, zone: &LocalZone) -> TickEf
         let session_id = format!("{}-at-{}", item.id, now.0);
         let fire = due_fire(&item, session_id.clone());
         let run_id = book.alloc_id("sched-run");
-        // This run counts too: a catch-up today means no second run today.
+        // This run counts too, for the day it was due: a catch-up is the
+        // missed day's run, so the day it fires on still gets its own.
         let mut ran = ran_on(&book.runs, &id, zone);
-        ran.insert(zone.local(now).days);
+        ran.insert(zone.local(item.next_run_at).days);
         if let Some(item) = book.schedules.iter_mut().find(|item| item.id == id) {
             follow_on_after_run(item, zone, now, &ran);
         }
@@ -817,6 +826,7 @@ pub fn tick(book: &mut ScheduleBook, now: Timestamp, zone: &LocalZone) -> TickEf
             finished_at: None,
             outcome: None,
             error: None,
+            planned_at: Some(item.next_run_at),
         });
         effect.fire.push(fire);
     }
@@ -987,6 +997,7 @@ pub fn run_now_in_book(
         finished_at: None,
         outcome: None,
         error: None,
+        planned_at: None,
     });
     if item.cadence.is_one_shot()
         && let Some(stored) = book.schedules.iter_mut().find(|row| row.id == item.id)
@@ -2374,6 +2385,7 @@ mod tests {
                 finished_at: Some(Timestamp(NINE + 1)),
                 outcome: Some(RunOutcome::Succeeded),
                 error: None,
+                planned_at: None,
             },
             ScheduleRun {
                 id: "r2".into(),
@@ -2383,6 +2395,7 @@ mod tests {
                 finished_at: Some(Timestamp(NINE + HOUR_MS + 1)),
                 outcome: Some(RunOutcome::Succeeded),
                 error: None,
+                planned_at: None,
             },
             ScheduleRun {
                 id: "r3".into(),
@@ -2392,6 +2405,7 @@ mod tests {
                 finished_at: Some(Timestamp(NINE + 2 * HOUR_MS + 1)),
                 outcome: Some(RunOutcome::Failed),
                 error: None,
+                planned_at: None,
             },
         ];
         let stats = compute_stats(&book, Timestamp(NINE + 3 * HOUR_MS), &utc());
@@ -3417,15 +3431,19 @@ mod tests {
         assert_eq!(book.schedules[0].next_run_at, utc_at(2026, 12, 9, 17, 30));
     }
 
-    /// With no move, too: a catch-up early in the morning is that day's run,
-    /// so the day's own time does not run it again an hour later.
+    /// A catch-up is the missed day's run, not the day it fired on: closed
+    /// through Monday's 9:00 and opened Tuesday at 8:00, Monday's run catches
+    /// up and Tuesday's 9:00 still runs, once.
     #[test]
-    fn a_catch_up_is_that_days_run() {
+    fn a_catch_up_is_the_missed_days_run() {
         let mut book = ScheduleBook::default();
         daily_task(&mut book, "every day at 9", Timestamp(0), &utc());
         // Closed through 09:00 on 1 January; opened at 08:00 on the 2nd.
         let opened = utc_at(1970, 1, 2, 8, 0);
         assert_eq!(run_at(&mut book, opened, &utc()), 1, "the missed run, once");
+        assert_eq!(book.schedules[0].next_run_at, utc_at(1970, 1, 2, 9, 0));
+        assert_eq!(run_at(&mut book, utc_at(1970, 1, 2, 9, 0), &utc()), 1);
+        assert_eq!(run_at(&mut book, utc_at(1970, 1, 2, 9, 1), &utc()), 0);
         assert_eq!(book.schedules[0].next_run_at, utc_at(1970, 1, 3, 9, 0));
     }
 
