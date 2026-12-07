@@ -106,9 +106,11 @@ Sovra's bundled zone rules are used, so every platform agrees.
   A dated one-off (`on 8 Dec at 9`) keeps its date and clock time, and delays
   keep their moment. Sovra looks again at startup and at least once a minute
   while open.
-- A run missed while Sovra was closed, with the zone unchanged, still runs
-  once when Sovra opens again (a timed message more than an hour late is
-  marked as missed instead).
+- A run missed while Sovra was closed still runs once when Sovra opens again,
+  whether or not the zone changed meanwhile: what counts is whether its moment
+  has really passed. A timed message more than an hour late is marked as missed
+  instead of sent. The catch-up is that day's run, so the next run is on a later
+  day on the current clock, never a second one the same day.
 - If the zone cannot be found, Sovra uses the newest saved task's offset (UTC
   when there are none) with no daylight saving, logs it once, and the page says
   "Sovra could not find this computer's time zone".

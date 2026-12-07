@@ -6,6 +6,7 @@
 //! dispatch and finding the zone.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 use crate::time_zone::{LocalTime, LocalZone};
 use crate::time_zone::{civil_from_days, days_from_civil};
@@ -335,9 +336,10 @@ impl ScheduleBook {
     /// When the zone really changed (the planned time lands on another
     /// instant), a repeating task runs at its first time after `now` on the
     /// new clock, skipping any day on that clock it already ran, so it never
-    /// runs twice for one day. A dated one-off keeps its date. In the same
-    /// zone nothing moves, so a run missed while Sovra was closed still
-    /// catches up once.
+    /// runs twice for one day. A dated one-off keeps its date. Whether a run
+    /// was missed is decided by real time, not by zone: if its planned moment
+    /// has already passed, it stays due and the next tick catches it up once
+    /// (or marks a late message missed), exactly as with no move.
     pub fn follow_zone(&mut self, zone: &LocalZone, now: Timestamp) -> bool {
         let mut changed = false;
         for item in &mut self.schedules {
@@ -351,25 +353,14 @@ impl ScheduleBook {
                 && let Some(due) = item.due_local
                 && zone.instant(due) != item.next_run_at
             {
-                let ran_on: std::collections::BTreeSet<i64> = self
-                    .runs
-                    .iter()
-                    .filter(|run| run.schedule_id == item.id && !run.session_id.is_empty())
-                    .map(|run| zone.local(run.started_at).days)
-                    .collect();
-                let mut from = now;
-                let mut next = next_on_clock(item.cadence, zone, from, None);
-                // At most one skipped day per run kept, plus a few for a fold.
-                for _ in 0..=ran_on.len() + 4 {
-                    match next {
-                        Some((local, at)) if ran_on.contains(&local.days) => {
-                            from = at;
-                            next = next_on_clock(item.cadence, zone, from, Some(local));
-                        }
-                        _ => break,
-                    }
+                if item.next_run_at.0 <= now.0 {
+                    // Missed while closed: `tick` handles it, then plans the
+                    // next run on the new clock.
+                    continue;
                 }
-                if let Some((local, at)) = next {
+                let ran_on = ran_on(&self.runs, &item.id, zone);
+                if let Some((local, at)) = next_on_a_new_day(item.cadence, zone, now, None, &ran_on)
+                {
                     item.due_local = Some(local);
                     item.next_run_at = at;
                     item.tz_offset_minutes = zone.offset_minutes_at(at);
@@ -709,10 +700,43 @@ fn next_on_clock(
     Some((next, zone.instant(next)))
 }
 
+/// The days on `zone`'s clock on which task `id` ran by its schedule. A
+/// "run now", a skipped turn and a message too late to send do not count.
+fn ran_on(runs: &[ScheduleRun], id: &str, zone: &LocalZone) -> BTreeSet<i64> {
+    let scheduled = format!("{id}-at-");
+    runs.iter()
+        .filter(|run| run.schedule_id == id && run.session_id.starts_with(&scheduled))
+        .map(|run| zone.local(run.started_at).days)
+        .collect()
+}
+
+/// Like [`next_on_clock`], but never on a day in `ran_on`, so a task does not
+/// run twice for one day on the person's clock (after a move, or a catch-up).
+fn next_on_a_new_day(
+    cadence: ScheduleCadence,
+    zone: &LocalZone,
+    from: Timestamp,
+    not_before: Option<LocalTime>,
+    ran_on: &BTreeSet<i64>,
+) -> Option<(LocalTime, Timestamp)> {
+    let mut next = next_on_clock(cadence, zone, from, not_before);
+    // At most one skipped day per day that ran.
+    for _ in 0..=ran_on.len() {
+        match next {
+            Some((local, at)) if ran_on.contains(&local.days) => {
+                next = next_on_clock(cadence, zone, at, Some(local));
+            }
+            _ => break,
+        }
+    }
+    next
+}
+
 /// Plans the next run of `item` after `now`: a clock-time task gets its next
-/// time on the clock and the instant `zone` puts it at.
-fn plan_next(item: &mut ScheduleItem, zone: &LocalZone, now: Timestamp) {
-    if let Some((due, at)) = next_on_clock(item.cadence, zone, now, item.due_local) {
+/// time on the clock and the instant `zone` puts it at, never on a day in
+/// `ran_on`.
+fn plan_next(item: &mut ScheduleItem, zone: &LocalZone, now: Timestamp, ran_on: &BTreeSet<i64>) {
+    if let Some((due, at)) = next_on_a_new_day(item.cadence, zone, now, item.due_local, ran_on) {
         item.due_local = Some(due);
         item.next_run_at = at;
     } else {
@@ -746,8 +770,9 @@ pub fn tick(book: &mut ScheduleBook, now: Timestamp, zone: &LocalZone) -> TickEf
                 outcome: Some(RunOutcome::Skipped),
                 error: None,
             });
+            let ran = ran_on(&book.runs, &id, zone);
             if let Some(item) = book.schedules.iter_mut().find(|item| item.id == id) {
-                follow_on_after_run(item, zone, now);
+                follow_on_after_run(item, zone, now, &ran);
             }
             effect.skipped.push(id);
             continue;
@@ -768,8 +793,9 @@ pub fn tick(book: &mut ScheduleBook, now: Timestamp, zone: &LocalZone) -> TickEf
                 outcome: Some(RunOutcome::Failed),
                 error: Some(TOO_LATE_REASON.to_owned()),
             });
+            let ran = ran_on(&book.runs, &id, zone);
             if let Some(item) = book.schedules.iter_mut().find(|item| item.id == id) {
-                follow_on_after_run(item, zone, now);
+                follow_on_after_run(item, zone, now, &ran);
             }
             effect.too_late.push(id);
             continue;
@@ -777,8 +803,11 @@ pub fn tick(book: &mut ScheduleBook, now: Timestamp, zone: &LocalZone) -> TickEf
         let session_id = format!("{}-at-{}", item.id, now.0);
         let fire = due_fire(&item, session_id.clone());
         let run_id = book.alloc_id("sched-run");
+        // This run counts too: a catch-up today means no second run today.
+        let mut ran = ran_on(&book.runs, &id, zone);
+        ran.insert(zone.local(now).days);
         if let Some(item) = book.schedules.iter_mut().find(|item| item.id == id) {
-            follow_on_after_run(item, zone, now);
+            follow_on_after_run(item, zone, now, &ran);
         }
         book.push_run(ScheduleRun {
             id: run_id,
@@ -831,7 +860,7 @@ pub fn create_in_book(
         tz_offset_minutes: 0,
         due_local: None,
     };
-    plan_next(&mut item, zone, now);
+    plan_next(&mut item, zone, now, &BTreeSet::new());
     book.schedules.push(item.clone());
     Ok(item)
 }
@@ -889,7 +918,7 @@ pub fn create_research_in_book(
         tz_offset_minutes: 0,
         due_local: None,
     };
-    plan_next(&mut item, zone, now);
+    plan_next(&mut item, zone, now, &BTreeSet::new());
     book.schedules.push(item.clone());
     Ok(item)
 }
@@ -916,7 +945,7 @@ pub fn resume_in_book(
         .find(|item| item.id == id)
         .ok_or_else(|| ScheduleError("That repeating task is no longer here.".into()))?;
     item.status = ScheduleStatus::Active;
-    plan_next(item, zone, now);
+    plan_next(item, zone, now, &BTreeSet::new());
     // A dated one-off resumed after its time runs soon, not as "too late".
     if item.next_run_at.0 < now.0 {
         item.next_run_at = now;
@@ -1091,12 +1120,18 @@ fn validated_send(send: ScheduledSend) -> Result<ScheduledSend, ScheduleError> {
 }
 
 /// One-shots pause after they fire so a later tick cannot run them again.
-fn follow_on_after_run(item: &mut ScheduleItem, zone: &LocalZone, now: Timestamp) {
+/// The next run of a repeating task avoids every day in `ran_on`.
+fn follow_on_after_run(
+    item: &mut ScheduleItem,
+    zone: &LocalZone,
+    now: Timestamp,
+    ran_on: &BTreeSet<i64>,
+) {
     if item.cadence.is_one_shot() {
         item.status = ScheduleStatus::Paused;
         return;
     }
-    plan_next(item, zone, now);
+    plan_next(item, zone, now, ran_on);
 }
 
 /// Marks unfinished runs as failed so a later tick can fire. Returns whether any changed.
@@ -3341,6 +3376,86 @@ mod tests {
         assert!(book.follow_zone(&dubai, now));
         assert_eq!(book.schedules[0].next_run_at, utc_at(2026, 12, 8, 17, 30));
         assert_eq!(run_at(&mut book, now, &dubai), 0, "nothing fires at once");
+    }
+
+    /// Closed through a run and opened in another zone: the run was really
+    /// missed (its moment has passed), so it catches up once, as with no
+    /// move; the next run is on the new clock and not twice that day.
+    #[test]
+    fn a_run_missed_while_closed_still_catches_up_after_a_move() {
+        let dubai = rules(DUBAI_RULES);
+        let london = rules(LONDON);
+        // Daily 9:00 London; closed through 09:00, opened at 11:00 (15:00 in Dubai).
+        let mut book = ScheduleBook::default();
+        daily_task(
+            &mut book,
+            "every day at 9",
+            utc_at(2026, 12, 6, 20, 0),
+            &london,
+        );
+        let opened = utc_at(2026, 12, 7, 11, 0);
+        book.follow_zone(&dubai, opened);
+        assert_eq!(run_at(&mut book, opened, &dubai), 1, "the missed run, once");
+        assert_eq!(
+            run_at(&mut book, Timestamp(opened.0 + MINUTE_MS), &dubai),
+            0
+        );
+        assert_eq!(book.schedules[0].next_run_at, utc_at(2026, 12, 8, 5, 0));
+
+        // Daily 21:30 London; opened at 05:00 on the 8th in Dubai. The
+        // catch-up runs on Dubai's 8th, so Dubai's 21:30 that day is skipped.
+        let mut book = ScheduleBook::default();
+        daily_task(
+            &mut book,
+            "every day at 21:30",
+            utc_at(2026, 12, 7, 12, 0),
+            &london,
+        );
+        let opened = utc_at(2026, 12, 8, 1, 0);
+        book.follow_zone(&dubai, opened);
+        assert_eq!(run_at(&mut book, opened, &dubai), 1, "the missed run, once");
+        assert_eq!(book.schedules[0].next_run_at, utc_at(2026, 12, 9, 17, 30));
+    }
+
+    /// With no move, too: a catch-up early in the morning is that day's run,
+    /// so the day's own time does not run it again an hour later.
+    #[test]
+    fn a_catch_up_is_that_days_run() {
+        let mut book = ScheduleBook::default();
+        daily_task(&mut book, "every day at 9", Timestamp(0), &utc());
+        // Closed through 09:00 on 1 January; opened at 08:00 on the 2nd.
+        let opened = utc_at(1970, 1, 2, 8, 0);
+        assert_eq!(run_at(&mut book, opened, &utc()), 1, "the missed run, once");
+        assert_eq!(book.schedules[0].next_run_at, utc_at(1970, 1, 3, 9, 0));
+    }
+
+    /// A timed message closed through by more than an hour, then opened in
+    /// another zone, is marked missed and not sent, as with no move.
+    #[test]
+    fn a_late_message_after_a_move_is_marked_missed_not_sent() {
+        let dubai = rules(DUBAI_RULES);
+        let london = rules(LONDON);
+        let mut book = ScheduleBook::default();
+        create_in_book(
+            &mut book,
+            "Greeting",
+            "every day at 9",
+            "Good morning",
+            Some(ScheduledSend {
+                channel: ChannelKind::WhatsApp,
+                recipient: "+971500000000".into(),
+                text: "Good morning".into(),
+            }),
+            utc_at(2026, 12, 6, 20, 0),
+            &london,
+        )
+        .expect("create");
+        let opened = utc_at(2026, 12, 7, 11, 0);
+        book.follow_zone(&dubai, opened);
+        let effect = tick(&mut book, opened, &dubai);
+        assert!(effect.fire.is_empty(), "not sent");
+        assert_eq!(effect.too_late.len(), 1);
+        assert_eq!(book.schedules[0].next_run_at, utc_at(2026, 12, 8, 5, 0));
     }
 
     /// Weekly tasks follow the same rule: Mondays at 9, moved west on a

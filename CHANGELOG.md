@@ -14,6 +14,11 @@ package version.
 
 ## [Unreleased]
 
+- **A run missed while Sovra was closed still catches up after you travel.** If
+  Sovra was closed when a task was due and you open it in another time zone, the
+  missed run now still happens once (a message more than an hour late is marked as
+  missed, as before), instead of being dropped. A catch-up counts as that day's run,
+  so the task doesn't run a second time the same day.
 - **A repeating task rings like a phone alarm after you travel.** When your computer's
   time zone changes, a daily, weekday or weekly task now runs at its next time on the
   new clock. Before, a task could skip a day: a daily 21:30 set up in Dubai after
