@@ -21,13 +21,13 @@ async fn serve(body: Vec<u8>, cut_first_at: Option<usize>, extra: usize) -> Serv
     let seen = ranges.clone();
     let cut = Arc::new(AtomicBool::new(cut_first_at.is_some()));
     let body = Arc::new(body);
-    tokio::spawn(async move {
+    tokio::runtime::Handle::current().spawn(async move {
         loop {
             let Ok((mut stream, _)) = listener.accept().await else {
                 return;
             };
             let (body, seen, cut) = (body.clone(), seen.clone(), cut.clone());
-            tokio::spawn(async move {
+            tokio::runtime::Handle::current().spawn(async move {
                 let mut request = Vec::new();
                 let mut buffer = [0; 1024];
                 while !request.windows(4).any(|window| window == b"\r\n\r\n") {
@@ -169,7 +169,7 @@ async fn a_file_that_does_not_match_its_fingerprint_is_thrown_away_and_never_use
     let mut file = wanted(&server, "a.bin", &a);
     file.sha256 = hex_of(b"something else");
     let signal = Arc::new(AtomicU8::new(GO));
-    let (fetched, _) = run(&[file.clone()], dir.path(), &signal).await;
+    let (fetched, _) = run(std::slice::from_ref(&file), dir.path(), &signal).await;
     let Fetched::Failed(words) = fetched else {
         panic!("a wrong file must fail");
     };
@@ -185,7 +185,7 @@ async fn a_file_larger_than_pinned_is_stopped_and_thrown_away() {
     let server = serve(a.clone(), None, 10).await;
     let file = wanted(&server, "a.bin", &a);
     let signal = Arc::new(AtomicU8::new(GO));
-    let (fetched, _) = run(&[file.clone()], dir.path(), &signal).await;
+    let (fetched, _) = run(std::slice::from_ref(&file), dir.path(), &signal).await;
     assert!(matches!(fetched, Fetched::Failed(_)));
     assert_eq!(received(&dir.path().join("m.partial"), &[file]), 0);
     assert!(!dir.path().join("m").exists());

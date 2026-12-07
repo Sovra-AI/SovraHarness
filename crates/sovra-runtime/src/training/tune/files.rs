@@ -274,11 +274,11 @@ pub(super) fn scan_taught(root: &Path) -> Vec<TaughtModel> {
                 Ok::<_, String>(head)
             })
             .and_then(|head| addon_card(&head).map_err(|error| error.to_string()));
-        let bytes = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
+        let bytes = entry.metadata().map_or(0, |meta| meta.len());
         match card {
             Ok(card) => models.push(TaughtModel { id, card, bytes }),
             Err(error) => {
-                tracing::warn!(model = %id.to_hex(), %error, "a taught model is not listed")
+                tracing::warn!(model = %id.to_hex(), %error, "a taught model is not listed");
             }
         }
     }

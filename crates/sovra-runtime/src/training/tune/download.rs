@@ -98,11 +98,10 @@ pub(crate) fn received(partial: &Path, files: &[Wanted]) -> u64 {
         .iter()
         .map(|file| {
             let done = std::fs::metadata(partial.join(&file.name))
-                .map(|meta| meta.len())
-                .ok();
-            let part = std::fs::metadata(partial.join(part_name(&file.name)))
-                .map(|meta| meta.len())
-                .unwrap_or(0);
+                .ok()
+                .map(|meta| meta.len());
+            let part =
+                std::fs::metadata(partial.join(part_name(&file.name))).map_or(0, |meta| meta.len());
             done.unwrap_or(part).min(file.bytes)
         })
         .sum()
@@ -218,8 +217,7 @@ async fn fetch_file(
     let part = partial.join(part_name(&file.name));
     let mut have = tokio::fs::metadata(&part)
         .await
-        .map(|meta| meta.len())
-        .unwrap_or(0);
+        .map_or(0, |meta| meta.len());
     if have > file.bytes {
         let _ = tokio::fs::remove_file(&part).await;
         *total = total.saturating_sub(have);

@@ -3,6 +3,8 @@
 //! result beside the original. The view only sends commands and shows the
 //! runtime's snapshots.
 
+use std::fmt::Write as _;
+
 use super::{TrainingView, facts, parts, words};
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
 use gpui_kit::component::{
@@ -16,8 +18,8 @@ use gpui_kit::{
 use sovra_core::training::{
     SourceKind, TrainingCommand,
     tune::{
-        DownloadStatus, Fit, ModelKey, Speaker, TaughtModel, TuneCommand, TunePhase, TunePlan,
-        TuneSettings, estimate_ms, lessons_for_bytes, size_words,
+        DownloadStatus, Fit, ModelKey, Speaker, Talk, TaughtModel, TuneCommand, TunePhase,
+        TunePlan, TuneSettings, estimate_ms, lessons_for_bytes, size_words,
     },
 };
 
@@ -120,17 +122,10 @@ impl TrainingView {
     }
 
     pub(super) fn send_talk(&mut self, cx: &mut Context<Self>) {
-        let Some(model) = self.talking else {
+        let Some(model) = self.tune.talking else {
             return;
         };
-        if self.pending
-            || self
-                .state
-                .tune
-                .talk
-                .as_ref()
-                .is_some_and(|talk| talk.busy())
-        {
+        if self.pending || self.state.tune.talk.as_ref().is_some_and(Talk::busy) {
             return;
         }
         let message = self.talk_input.read(cx).value().trim().to_owned();
@@ -140,11 +135,11 @@ impl TrainingView {
         let command = TuneCommand::Talk {
             model,
             message,
-            compare: self.compare,
+            compare: self.tune.compare,
         };
         match command.validate() {
             Ok(()) => {
-                self.clear_talk = true;
+                self.tune.clear_talk = true;
                 self.send_tune(command, cx);
             }
             Err(error) => {
@@ -154,7 +149,7 @@ impl TrainingView {
         }
     }
 
-    fn download_line(&self, key: ModelKey, status: DownloadStatus) -> Option<String> {
+    fn download_line(key: ModelKey, status: DownloadStatus) -> Option<String> {
         let total = key.info().download_bytes();
         match status {
             DownloadStatus::Missing => None,
@@ -240,7 +235,7 @@ impl TrainingView {
             .child(parts::body(info.summary, cx))
             .child(parts::caption(summary, cx))
             .child(parts::caption(fit.plain_words(), cx));
-        if let Some(line) = self.download_line(key, status) {
+        if let Some(line) = Self::download_line(key, status) {
             row = row.child(parts::status(model_ids(key)[3], line, cx));
         }
         if let DownloadStatus::Downloading { received, .. } = status {
@@ -300,7 +295,7 @@ impl TrainingView {
             );
         }
         if status.ready() && !running_here {
-            if self.confirm_remove == Some(key) {
+            if self.tune.confirm_remove == Some(key) {
                 actions = actions
                     .child(
                         design::button(remove_id, "Yes, remove the download", cx)
@@ -310,14 +305,14 @@ impl TrainingView {
                             ))
                             .disabled(self.tune_locked())
                             .on_click(cx.listener(move |view, _, _, cx| {
-                                view.confirm_remove = None;
+                                view.tune.confirm_remove = None;
                                 view.send_tune(TuneCommand::RemoveDownload(key), cx);
                             })),
                     )
                     .child(
                         design::button(("tune-remove-keep", key_index(key)), "Keep it", cx)
                             .on_click(cx.listener(|view, _, _, cx| {
-                                view.confirm_remove = None;
+                                view.tune.confirm_remove = None;
                                 cx.notify();
                             })),
                     );
@@ -327,14 +322,14 @@ impl TrainingView {
                         .accessibility_label(format!("Remove the download of {}", info.title))
                         .disabled(self.tune_locked())
                         .on_click(cx.listener(move |view, _, _, cx| {
-                            view.confirm_remove = Some(key);
+                            view.tune.confirm_remove = Some(key);
                             cx.notify();
                         })),
                 );
             }
         }
         row = row.child(actions);
-        if self.confirm_remove == Some(key) {
+        if self.tune.confirm_remove == Some(key) {
             row = row.child(parts::caption(
                 format!(
                     "This frees {} of disk space. Your taught models are kept, and the AI model downloads again when you use one.",
@@ -416,7 +411,7 @@ impl TrainingView {
         );
         let mut status = format!("{} · step {steps}.", Self::tune_phase_words(phase));
         if phase == TunePhase::Downloading {
-            status = match self.download_line(key, self.state.tune.download(key)) {
+            status = match Self::download_line(key, self.state.tune.download(key)) {
                 Some(line) => format!("Waiting for the download. {line}"),
                 None => "Waiting for the download.".to_owned(),
             };
@@ -569,13 +564,14 @@ impl TrainingView {
             words::file_size(model.bytes)
         );
         if let (Some(before), Some(after)) = (card.check_before_milli, card.check_after_milli) {
-            facts.push_str(&format!(
+            let _ = write!(
+                facts,
                 " · surprise {} before, {} after",
                 words::loss(before),
                 words::loss(after)
-            ));
+            );
         }
-        let open = self.talking == Some(id);
+        let open = self.tune.talking == Some(id);
         let mut row = v_flex()
             .w_full()
             .min_w_0()
@@ -597,7 +593,7 @@ impl TrainingView {
                         .accessibility_label(format!("Talk to {}", card.name))
                         .selected(open)
                         .on_click(cx.listener(move |view, _, _, cx| {
-                            view.talking = if view.talking == Some(id) {
+                            view.tune.talking = if view.tune.talking == Some(id) {
                                 None
                             } else {
                                 Some(id)
@@ -642,7 +638,7 @@ impl TrainingView {
             .talk
             .as_ref()
             .filter(|talk| talk.model == id);
-        let busy = self.pending || talk.is_some_and(|talk| talk.busy());
+        let busy = self.pending || talk.is_some_and(Talk::busy);
         let mut transcript = v_flex()
             .id("tune-talk-transcript")
             .test_support()
@@ -731,16 +727,16 @@ impl TrainingView {
         panel = panel.child(transcript).child(
             h_flex().min_w_0().flex_wrap().child(
                 Switch::new("tune-compare")
-                    .checked(self.compare)
+                    .checked(self.tune.compare)
                     .label("Compare")
-                    .accessibility_label(if self.compare {
+                    .accessibility_label(if self.tune.compare {
                         "Compare with the original AI model: on"
                     } else {
                         "Compare with the original AI model: off"
                     })
                     .disabled(busy)
                     .on_click(cx.listener(|view, checked: &bool, _, cx| {
-                        view.compare = *checked;
+                        view.tune.compare = *checked;
                         cx.notify();
                     })),
             ),
@@ -749,7 +745,7 @@ impl TrainingView {
             "With Compare on, the AI model as it was before teaching answers each message too, so you can see what it learned.",
             cx,
         ));
-        let replying = talk.is_some_and(|talk| talk.busy());
+        let replying = talk.is_some_and(Talk::busy);
         panel.child(
             h_flex()
                 .w_full()

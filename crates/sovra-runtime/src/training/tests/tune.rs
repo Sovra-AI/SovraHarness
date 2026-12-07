@@ -272,7 +272,7 @@ async fn a_downloaded_model_is_taught_saved_and_talked_to_with_a_comparison() {
     );
     assert_eq!(run.check_before_milli, Some(2500));
     assert!(run.check_now_milli < run.check_before_milli);
-    assert!(!run.chart.is_empty());
+    assert!(!run.chart.is_empty(), "the chart records the run");
     let id = run.result.unwrap();
     assert_eq!(done.tune.taught.len(), 1);
     assert_eq!(done.tune.taught[0].id, id);

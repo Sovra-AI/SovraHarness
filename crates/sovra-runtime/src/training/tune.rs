@@ -74,18 +74,26 @@ pub(super) enum Done {
     },
 }
 
+/// A loss measured on the kept-back lessons, in thousandths. `None` inside
+/// when the text was too short to keep any back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Measured(Option<u32>);
+
+/// The download progress channel: which model, and its bytes on disk.
+type Progress = (Sender<(ModelKey, u64)>, Receiver<(ModelKey, u64)>);
+
 pub(super) struct Prepared {
     model: Arc<dyn OpenModel>,
     session: Box<dyn TuneSession>,
     /// Measured now, for a run that starts fresh.
-    check_before: Option<Option<u32>>,
+    check_before: Option<Measured>,
     /// A checkpoint was refused and set aside; the run starts over.
     restarted: bool,
 }
 
 pub(super) struct Stepped {
     report: StepReport,
-    check: Option<Option<u32>>,
+    check: Option<Measured>,
     millis: u64,
     saved: bool,
 }
@@ -109,7 +117,7 @@ pub(super) struct Tuner {
     download: Option<Download>,
     /// The run waits for the download in progress.
     teach_after: bool,
-    progress: (Sender<(ModelKey, u64)>, Receiver<(ModelKey, u64)>),
+    progress: Progress,
 
     model: Option<Arc<dyn OpenModel>>,
     session: Option<Box<dyn TuneSession>>,
@@ -312,14 +320,17 @@ impl Actor {
                 Ok(())
             }
             TuneCommand::CancelDownload => self.cancel_download().await,
-            TuneCommand::Pause => self.pause_tune().await,
+            TuneCommand::Pause => {
+                self.pause_tune();
+                Ok(())
+            }
             TuneCommand::Resume => self.resume_tune().await,
             TuneCommand::Stop => self.stop_tune().await,
             TuneCommand::Talk {
                 model,
                 message,
                 compare,
-            } => self.talk(model, message, compare),
+            } => self.talk(model, &message, compare),
             TuneCommand::StopReply => {
                 self.tune.talk_stop.store(true, Ordering::SeqCst);
                 Ok(())
@@ -382,22 +393,22 @@ impl Actor {
                 sovra_core::training::tune::size_words(short)
             ));
         }
-        let client = match &self.tune.client {
-            Some(client) => client.clone(),
-            None => {
-                let client = reqwest::Client::builder()
-                    .connect_timeout(Duration::from_secs(20))
-                    .build()
-                    .map_err(|_| "Sovra could not start the download.".to_owned())?;
-                self.tune.client = Some(client.clone());
-                client
-            }
+        let client = if let Some(client) = &self.tune.client {
+            client.clone()
+        } else {
+            let client = reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(20))
+                .build()
+                .map_err(|_| "Sovra could not start the download.".to_owned())?;
+            self.tune.client = Some(client.clone());
+            client
         };
         let signal = Arc::new(AtomicU8::new(download::GO));
         let progress = self.tune.progress.0.clone();
         let task_signal = signal.clone();
         let revision = key.info().revision;
-        let task = tokio::spawn(async move {
+        // Owned by `self.tune.download`: paused on quit and awaited.
+        let task = tokio::runtime::Handle::current().spawn(async move {
             download::fetch(
                 &client,
                 &wanted,
@@ -722,9 +733,9 @@ impl Actor {
         }));
     }
 
-    async fn pause_tune(&mut self) -> Result<(), String> {
+    fn pause_tune(&mut self) {
         let Some(phase) = self.state.tune.run.as_ref().map(|run| run.phase) else {
-            return Ok(());
+            return;
         };
         match phase {
             TunePhase::Running | TunePhase::Preparing => {
@@ -743,7 +754,6 @@ impl Actor {
             TunePhase::Pausing | TunePhase::Paused | TunePhase::Finishing | TunePhase::Complete => {
             }
         }
-        Ok(())
     }
 
     async fn resume_tune(&mut self) -> Result<(), String> {
@@ -901,7 +911,7 @@ impl Actor {
                 let check = if report.loss_milli.is_some()
                     && session.steps_done().is_multiple_of(check_every)
                 {
-                    Some(session.check().map_err(|error| words(&error))?)
+                    Some(Measured(session.check().map_err(|error| words(&error))?))
                 } else {
                     None
                 };
@@ -960,7 +970,7 @@ impl Actor {
         }));
     }
 
-    async fn finish_tune_job(&mut self, done: Option<Done>) {
+    fn finish_tune_job(&mut self, done: Option<Done>) {
         let Some(done) = done else {
             // The job panicked: what is on disk is the last saved step.
             self.tune.session = None;
@@ -977,7 +987,7 @@ impl Actor {
                 if let Some(run) = &mut self.state.tune.run {
                     run.step = session.steps_done();
                     run.total_steps = session.total_steps();
-                    if let Some(before) = prepared.check_before {
+                    if let Some(Measured(before)) = prepared.check_before {
                         run.check_before_milli = before;
                         run.check_now_milli = before;
                     }
@@ -1076,7 +1086,7 @@ impl Actor {
             run.step = session.steps_done();
             run.total_steps = session.total_steps();
         }
-        if let Some(check) = stepped.check {
+        if let Some(Measured(check)) = stepped.check {
             run.check_now_milli = check;
         }
         if let Some(loss) = stepped.report.loss_milli {
@@ -1087,10 +1097,13 @@ impl Actor {
                 check_loss_milli: run.check_now_milli,
             });
         }
-        if run.elapsed_ms > 0 {
-            run.tokens_per_second =
-                u32::try_from(self.tune.tokens.saturating_mul(1000) / run.elapsed_ms)
-                    .unwrap_or(u32::MAX);
+        if let Some(rate) = self
+            .tune
+            .tokens
+            .saturating_mul(1000)
+            .checked_div(run.elapsed_ms)
+        {
+            run.tokens_per_second = u32::try_from(rate).unwrap_or(u32::MAX);
         }
         if run.step > 0 {
             let left = u64::from(run.total_steps.saturating_sub(run.step));
@@ -1117,7 +1130,7 @@ impl Actor {
 
     // ---- talking ------------------------------------------------------------
 
-    fn talk(&mut self, id: TunedId, message: String, compare: bool) -> Result<(), String> {
+    fn talk(&mut self, id: TunedId, message: &str, compare: bool) -> Result<(), String> {
         if self.state.tune.talk.as_ref().is_some_and(Talk::busy) {
             return Err("Wait for the reply to finish, or press Stop.".into());
         }
@@ -1256,7 +1269,7 @@ impl Actor {
             }
             TuneEvent::Job(done) => {
                 let was_step = matches!(done, Some(Done::Stepped { .. }));
-                self.finish_tune_job(done).await;
+                self.finish_tune_job(done);
                 // Straight on to the next step, without waiting for a tick.
                 self.tick_tune();
                 if was_step {
@@ -1384,7 +1397,7 @@ fn prepare(
     };
     let check_before =
         if session.steps_done() == 0 && (restarted || file.check_before_milli.is_none()) {
-            Some(session.check().map_err(|error| words(&error))?)
+            Some(Measured(session.check().map_err(|error| words(&error))?))
         } else {
             None
         };

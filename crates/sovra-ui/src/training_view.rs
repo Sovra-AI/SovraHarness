@@ -67,6 +67,14 @@ pub(crate) struct TrainingView {
     file_notice: Option<String>,
     /// The message box for talking to a taught model.
     talk_input: Entity<InputState>,
+    tune: TuneUi,
+    picker: Option<Task<()>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+/// What the Teach a real AI model section remembers between frames.
+#[derive(Default)]
+struct TuneUi {
     /// The taught model whose talk panel is open.
     talking: Option<TunedId>,
     /// Also ask the original AI model, to compare.
@@ -77,8 +85,6 @@ pub(crate) struct TrainingView {
     confirm_remove: Option<ModelKey>,
     /// The last finished teaching run seen, so a new one opens its talk panel.
     seen_result: Option<TunedId>,
-    picker: Option<Task<()>>,
-    _subscriptions: Vec<Subscription>,
 }
 
 /// Input controls whose text the form's choices have moved on from.
@@ -230,11 +236,10 @@ impl TrainingView {
             trying: None,
             file_notice: None,
             talk_input,
-            talking: None,
-            compare: true,
-            clear_talk: false,
-            confirm_remove: None,
-            seen_result: None,
+            tune: TuneUi {
+                compare: true,
+                ..TuneUi::default()
+            },
             picker: None,
             _subscriptions: subscriptions,
         }
@@ -260,18 +265,19 @@ impl TrainingView {
             self.trying = None;
         }
         if self
+            .tune
             .talking
             .is_some_and(|model| self.state.tune.taught(model).is_none())
         {
-            self.talking = None;
+            self.tune.talking = None;
         }
         // A run that just finished opens its talk panel.
         let result = self.state.tune.run.as_ref().and_then(|run| run.result);
-        if result.is_some() && result != self.seen_result {
-            if self.seen_result.is_some() || self.talking.is_none() {
-                self.talking = result;
+        if result.is_some() && result != self.tune.seen_result {
+            if self.tune.seen_result.is_some() || self.tune.talking.is_none() {
+                self.tune.talking = result;
             }
-            self.seen_result = result;
+            self.tune.seen_result = result;
         }
         cx.notify();
     }
@@ -492,7 +498,7 @@ impl TrainingView {
         {
             secret.update(cx, |input, cx| input.set_value("", window, cx));
         }
-        if std::mem::take(&mut self.clear_talk) {
+        if std::mem::take(&mut self.tune.clear_talk) {
             self.talk_input
                 .update(cx, |input, cx| input.set_value("", window, cx));
         }
