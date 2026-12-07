@@ -126,6 +126,8 @@ impl AdkHarness {
             return;
         }
         if speakers.is_empty() {
+            state.activity_mut().finish("Nobody to ask");
+            let _ = state.snapshot().await;
             state
                 .send(AgUiEvent::RunError {
                     message: "Your team has nobody switched on. Open Team to add a helper.".into(),
@@ -215,6 +217,10 @@ impl AdkHarness {
         if !spoke_any && !failed_any {
             closing = NOBODY_SPOKE;
         } else if !spoke_any {
+            // The board closes before the error, so it is not left reading
+            // "in progress" on a turn that has ended.
+            state.activity_mut().finish("Your team couldn't answer");
+            let _ = state.snapshot().await;
             state
                 .send(AgUiEvent::RunError {
                     message: "Your team couldn't answer. Check your AI connection in Models and try again.".into(),
@@ -717,6 +723,26 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event, AgUiEvent::RunError { message }
                 if message.contains("Check your AI connection"))),
+            "{failed:?}"
+        );
+        // The board is closed before the error, so the chat does not keep a
+        // card that reads "in progress" for a turn that has ended.
+        let error_at = failed
+            .iter()
+            .position(|event| matches!(event, AgUiEvent::RunError { .. }))
+            .expect("the failed run reports an error");
+        let last_card = failed[..error_at]
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                AgUiEvent::ActivitySnapshot {
+                    activity: sovra_core::LiveActivity::Team(card),
+                    ..
+                } => Some(card),
+                _ => None,
+            });
+        assert!(
+            last_card.is_some_and(|card| card.finished && card.speaking_count() == 0),
             "{failed:?}"
         );
     }

@@ -66,6 +66,28 @@ pub fn check_artifact(
     Ok(())
 }
 
+/// A shared artifact's text as one reference-counted string, written to JSON and
+/// read back exactly as a plain string is (so saved groups and other computers
+/// see no difference).
+pub(crate) mod shared_text {
+    use std::sync::Arc;
+
+    use serde::Deserialize as _;
+
+    pub(crate) fn serialize<S: serde::Serializer>(
+        text: &Arc<str>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(text)
+    }
+
+    pub(crate) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Arc<str>, D::Error> {
+        String::deserialize(deserializer).map(Arc::from)
+    }
+}
+
 /// One shared artifact version as people see it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SharedArtifact {
@@ -73,7 +95,10 @@ pub struct SharedArtifact {
     pub title: String,
     pub kind: ArtifactKind,
     pub language: String,
-    pub content: String,
+    /// The whole text. Shared, not copied: every fold, view and screen event holds
+    /// the same bytes the signed operation does (up to 512 KB each).
+    #[serde(with = "shared_text")]
+    pub content: std::sync::Arc<str>,
     pub author: DeviceId,
     /// The sharer's person and display name, from the roster.
     pub person: Option<PersonId>,
@@ -183,7 +208,7 @@ pub fn sharing_state(
     let title = title.trim();
     let mut by_id: Option<std::collections::BTreeMap<OpHash, &SharedArtifact>> = None;
     let up_to_date = shared.iter().any(|candidate| {
-        candidate.is_latest() && candidate.title == title && candidate.content == content && {
+        candidate.is_latest() && candidate.title == title && &*candidate.content == content && {
             let by_id = by_id.get_or_insert_with(|| {
                 shared
                     .iter()

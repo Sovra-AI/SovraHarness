@@ -151,7 +151,14 @@ fn storage_flow_fits_minimum_wide_and_large_text_in_both_themes(cx: &mut TestApp
             .unwrap();
             cx.run_until_parked();
             let sent = storage_commands(&commands);
-            let [StorageCommand::Save { place, secret }] = sent.as_slice() else {
+            let [
+                StorageCommand::Save {
+                    place,
+                    secret,
+                    token,
+                },
+            ] = sent.as_slice()
+            else {
                 panic!("one save, got {sent:?}");
             };
             assert_eq!(place.service, StorageService::AmazonS3);
@@ -164,7 +171,10 @@ fn storage_flow_fits_minimum_wide_and_large_text_in_both_themes(cx: &mut TestApp
             // A refusal keeps the form open with the reason.
             send(
                 &events,
-                StorageEvent::SaveRefused("The bucket was not found.".into()),
+                StorageEvent::SaveRefused {
+                    message: "The bucket was not found.".into(),
+                    token: *token,
+                },
                 cx,
             );
             cx.update_window(window.into(), |_, window, cx| {
@@ -186,6 +196,7 @@ fn storage_flow_fits_minimum_wide_and_large_text_in_both_themes(cx: &mut TestApp
                 StorageEvent::Saved {
                     id: "place-1".into(),
                     name: "Family photos".into(),
+                    token: *token,
                 },
                 cx,
             );

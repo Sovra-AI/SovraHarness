@@ -42,6 +42,7 @@ enum Message {
         place: StoragePlace,
         secret: StorageSecret,
         result: Result<(), StorageError>,
+        token: u64,
     },
     Checked {
         id: String,
@@ -325,30 +326,23 @@ async fn save_for_tool(
         ));
     }
     let secret = secret_of(&shared.connector, place).await?;
-    // Never lose work: a file already there is only replaced when asked.
-    let parent = sovra_core::storage::parent_folder(&path);
-    let existing = shared
-        .connector
-        .list(place, &secret, &parent, MAX_LISTING)
-        .await?;
-    let taken = existing
-        .entries
-        .iter()
-        .any(|entry| entry.path == path && !entry.folder);
+    // Never lose work: a file already there is only replaced when asked. The
+    // service is asked about this exact file, because a folder listing shows
+    // only its first page.
+    let taken = shared.connector.exists(place, &secret, &path).await?;
     if taken && !replace {
         return Err(StorageError::Invalid(format!(
             "{path} already exists in {}. Ask the user before replacing it, then call again with replace set to true, or choose another name.",
             place.name
         )));
     }
-    // The service showed only part of the folder, so "not in the list" does
-    // not mean "not there". Saving unasked could replace a file out of sight.
-    if !taken && existing.more && !replace {
-        return Err(StorageError::Invalid(format!(
-            "That folder in {} holds too many files to check whether {path} already exists. Ask the user whether a file with that name may be replaced, then call again with replace set to true, or save into another folder.",
-            place.name
-        )));
-    }
+    // `replace` is only the model's word that the person agreed, so the file
+    // being replaced is first kept beside the new one.
+    let backup = if taken {
+        Some(keep_backup(shared, place, &secret, &path).await?)
+    } else {
+        None
+    };
     let size = text.len();
     shared
         .connector
@@ -366,7 +360,59 @@ async fn save_for_tool(
         "path": path,
         "size_bytes": size,
         "replaced": taken,
+        "backup": backup,
     }))
+}
+
+/// Copies the file at `path` to a backup name in the same folder and returns
+/// that name. Any failure refuses the replacement: nothing is written over a
+/// file that could not be kept.
+async fn keep_backup(
+    shared: &Shared,
+    place: &StoragePlace,
+    secret: &StorageSecret,
+    path: &str,
+) -> Result<String, StorageError> {
+    let refused = |error: StorageError| {
+        StorageError::Failed(format!(
+            "{path} was not replaced, because Sovra could not keep a copy of the file already there ({error}) Save under another name instead."
+        ))
+    };
+    let old = shared
+        .connector
+        .read(place, secret, path, MAX_READ_BYTES)
+        .await
+        .map_err(refused)?;
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let backup = backup_path(path, seconds);
+    // Two replacements in one second must not write over the first copy.
+    if shared
+        .connector
+        .exists(place, secret, &backup)
+        .await
+        .map_err(refused)?
+    {
+        return Err(StorageError::Failed(format!(
+            "{path} was replaced a moment ago. Wait a few seconds and try again."
+        )));
+    }
+    shared
+        .connector
+        .write(place, secret, &backup, old, content_type(path))
+        .await
+        .map_err(refused)?;
+    Ok(backup)
+}
+
+/// `notes/summary.md` → `notes/.summary.md.sovra-backup-<seconds>`.
+fn backup_path(path: &str, seconds: u64) -> String {
+    let (folder, name) = match path.rsplit_once('/') {
+        Some((folder, name)) => (format!("{folder}/"), name),
+        None => (String::new(), path),
+    };
+    format!("{folder}.{name}.sovra-backup-{seconds}")
 }
 
 struct Worker {
@@ -395,7 +441,8 @@ impl Worker {
                     place,
                     secret,
                     result,
-                } => self.save_checked(place, secret, result).await,
+                    token,
+                } => self.save_checked(place, secret, result, token).await,
                 Message::Checked { id, status } => {
                     if self.find(&id).await.is_some() {
                         self.emit(StorageEvent::Status { id, status }).await;
@@ -448,7 +495,11 @@ impl Worker {
     async fn command(&mut self, command: StorageCommand) {
         match command {
             StorageCommand::Load => self.load().await,
-            StorageCommand::Save { place, secret } => self.save(place, secret).await,
+            StorageCommand::Save {
+                place,
+                secret,
+                token,
+            } => self.save(place, secret, token).await,
             StorageCommand::Remove { id } => self.remove(&id).await,
             StorageCommand::Check { id } => {
                 if let Some(view) = self.find(&id).await {
@@ -564,10 +615,15 @@ impl Worker {
         });
     }
 
-    async fn save(&mut self, place: StoragePlace, secret: Option<StorageSecret>) {
+    /// Answers the save that carried `token` with a refusal.
+    async fn refuse(&self, token: u64, message: String) {
+        self.emit(StorageEvent::SaveRefused { message, token })
+            .await;
+    }
+
+    async fn save(&mut self, place: StoragePlace, secret: Option<StorageSecret>, token: u64) {
         if !self.ensure_loaded().await {
-            self.emit(StorageEvent::SaveRefused(LIST_UNREADABLE.into()))
-                .await;
+            self.refuse(token, LIST_UNREADABLE.to_owned()).await;
             return;
         }
         let mut place = place.tidied();
@@ -577,9 +633,10 @@ impl Worker {
             self.find(&place.id).await
         };
         if !place.id.is_empty() && existing.is_none() {
-            self.emit(StorageEvent::SaveRefused(
+            self.refuse(
+                token,
                 "That storage place was removed. Add it again.".into(),
-            ))
+            )
             .await;
             return;
         }
@@ -587,9 +644,10 @@ impl Worker {
             let places = self.shared.places.read().await;
             if places.len() >= MAX_PLACES {
                 drop(places);
-                self.emit(StorageEvent::SaveRefused(format!(
-                    "Sovra keeps at most {MAX_PLACES} storage places. Remove one first."
-                )))
+                self.refuse(
+                    token,
+                    format!("Sovra keeps at most {MAX_PLACES} storage places. Remove one first."),
+                )
                 .await;
                 return;
             }
@@ -598,8 +656,7 @@ impl Worker {
             place.id = new_place_id((self.now_ms)(), &used);
         }
         if let Err(error) = place.validate() {
-            self.emit(StorageEvent::SaveRefused(error.to_string()))
-                .await;
+            self.refuse(token, error.to_string()).await;
             return;
         }
         let secret = match self
@@ -608,7 +665,7 @@ impl Worker {
         {
             Ok(secret) => secret,
             Err(message) => {
-                self.emit(StorageEvent::SaveRefused(message)).await;
+                self.refuse(token, message).await;
                 return;
             }
         };
@@ -622,6 +679,7 @@ impl Worker {
                     place,
                     secret,
                     result,
+                    token,
                 })
                 .await;
         });
@@ -654,10 +712,10 @@ impl Worker {
         place: StoragePlace,
         secret: StorageSecret,
         result: Result<(), StorageError>,
+        token: u64,
     ) {
         if let Err(error) = result {
-            self.emit(StorageEvent::SaveRefused(error.to_string()))
-                .await;
+            self.refuse(token, error.to_string()).await;
             return;
         }
         let connector = self.shared.connector.clone();
@@ -665,8 +723,7 @@ impl Worker {
         if let Err(error) =
             blocking(move || connector.set_secret(&for_keychain, Some(&secret))).await
         {
-            self.emit(StorageEvent::SaveRefused(error.to_string()))
-                .await;
+            self.refuse(token, error.to_string()).await;
             return;
         }
         {
@@ -693,6 +750,7 @@ impl Worker {
         self.emit(StorageEvent::Saved {
             id: place.id,
             name: place.name,
+            token,
         })
         .await;
     }

@@ -14,6 +14,40 @@ package version.
 
 ## [Unreleased]
 
+- **Stop and approvals answer straight away in the Code tab.** Slow folder snapshots
+  no longer hold them up, and one slow or unreachable connected service no longer
+  stalls every other tool. A tool call that failed because the service forgot the
+  session is tried once more by itself.
+- **Raspberry Pi set-up asks "Is this your board?" first.** No password is sent to a
+  board Sovra has not seen before until you confirm its fingerprint.
+- **Saved details load far faster with a large memory.** Looking up related details
+  took over a minute at a few thousand saved details; it now takes about a
+  millisecond. Remembering no longer checks for work four times a second, and a
+  job that only waited its turn is no longer counted as failed.
+- **You are told when chat history cannot be loaded or saved,** in a row above the
+  chat list, and when saved terminal rules could not be read (Settings, Terminal).
+- **WhatsApp and Telegram links recover by themselves** after a passing failure and
+  offer Reconnect when they need you. A long Telegram message waits out a "slow
+  down" answer and sends the rest.
+- **A helper that replaces a file in online storage keeps a backup copy first,**
+  beside the file. If the copy cannot be made, nothing is replaced.
+- **A saved AI connection that can no longer be used is shown with its problem**
+  and can be deleted, instead of disappearing.
+- **Groups.** Sealed notes still open when two members hand out the same key at
+  once. Two computers that already hold the same things compare a short summary
+  instead of their full lists; older versions still work. "Cancel download" stops
+  only the model you chose. A stuck teaching run has "Start over".
+- **Chat.** The sidebar no longer rebuilds while a reply streams. "Run in chat"
+  pressed while the chat is busy is recorded when it really starts. A failed team
+  turn no longer shows as in progress forever. A save or share that gets no answer
+  stops waiting after 30 seconds. A removed helper can be put back until you close
+  Sovra.
+- **Quitting waits for Sovra to finish saving.**
+- **When the AI chosen for a difficulty level is not ready,** Sovra now uses your
+  chat model instead of showing the set-up card.
+- **Phone control:** the reference phone starts a fresh session after an answer
+  whose outcome is unknown, so input is never sent on a connection being closed.
+
 - **A reply that mentions a saved memory no longer crashes or scrambles while it is
   being written.**
 - **Deleting asks first.** Removing a conversation, a scheduled task or a helper now

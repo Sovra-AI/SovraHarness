@@ -41,6 +41,7 @@ rayon = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sovra-core = { workspace = true }
+tracing = { workspace = true }
 xberg = { workspace = true }
 
 [dev-dependencies]

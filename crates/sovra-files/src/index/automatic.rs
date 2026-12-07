@@ -68,7 +68,9 @@ impl AutomaticIndex for LocalFileIndex {
                 // This file cannot be analysed and never will be. Left pending, it
                 // would be picked first on every pass and nothing queued behind it
                 // would ever be reached, so it is marked finished instead.
-                Err(_) => {
+                Err(error) => {
+                    // The file's name is the person's; its id is enough to find it.
+                    tracing::warn!(file = %job.file, %error, "skipped a file that cannot be analysed");
                     db.execute(
                         "UPDATE index_auto_files SET next_ordinal=NULL WHERE file_id=?1 AND next_ordinal=?2 AND byte_offset=?3",
                         params![job.file, job.ordinal, job.offset],

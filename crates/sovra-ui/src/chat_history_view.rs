@@ -19,7 +19,7 @@ use gpui_kit::{
 };
 use sovra_core::{
     ChatHistoryFilter, ChatThread, ConversationTopicIcon, NavTab, Timestamp, WorkspaceState,
-    format_relative_time, group_threads, infer_topic_icon,
+    format_relative_time, infer_topic_icon,
 };
 
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
@@ -34,12 +34,20 @@ pub(crate) fn render_chat_history_section(
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let reference_now = crate::shell::wall_time();
-    let grouped = group_threads(
+    // "Today" and "Yesterday" are days on the person's own clock.
+    let grouped = sovra_core::group_threads_in(
         &state.threads,
         state.history_filter,
         &state.history_search,
         reference_now,
+        &state.local_zone_or_utc(),
     );
+
+    // Shown only while saved conversations cannot be read or written.
+    let notice = state
+        .chat_history_notice
+        .as_deref()
+        .map(|message| render_history_notice(message, cx));
 
     v_flex()
         .id("chat-history-rail")
@@ -50,6 +58,7 @@ pub(crate) fn render_chat_history_section(
         .gap(t.space.compact)
         .child(render_rail_search(history_search_input, cx))
         .child(render_filter_pills(state.history_filter, cx))
+        .children(notice)
         .child(render_thread_list(
             state,
             &grouped,
@@ -473,6 +482,36 @@ fn render_thread_actions(
         })
 }
 
+fn render_history_notice(message: &str, cx: &Context<Shell>) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    h_flex()
+        .id("chat-history-notice")
+        .test_support()
+        .role(Role::Alert)
+        .aria_label(message.to_owned())
+        .w_full()
+        .flex_shrink_0()
+        .p(t.space.small)
+        .gap(t.space.small)
+        .items_start()
+        .rounded(t.radius.input)
+        .bg(t.subtle)
+        .child(
+            div().pt(t.space.hair).flex_shrink_0().child(
+                Icon::new(IconName::TriangleAlert)
+                    .xsmall()
+                    .text_color(cx.theme().warning),
+            ),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .sovra_text(TextRole::Caption, cx)
+                .child(message.to_owned()),
+        )
+}
+
 fn render_empty_chats_hint(cx: &Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     h_flex()
@@ -595,5 +634,52 @@ fn render_empty_rail(
                     .on_click(cx.listener(|shell, _, window, cx| shell.start_new_chat(window, cx))),
             )
             .into_any_element(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::component::Root;
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{AppContext as _, TestAppContext, px, size};
+    use sovra_runtime::Client;
+
+    use crate::shell::Shell;
+
+    /// Trouble reading or saving conversations is said above the list for as
+    /// long as it lasts, and goes when the runtime says it is over.
+    #[gpui_kit::test]
+    fn trouble_with_saved_conversations_is_shown_above_the_list_until_it_is_over(
+        cx: &mut TestAppContext,
+    ) {
+        let (client, _commands, events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            Root::new(view, window, cx)
+        });
+        let shown = |message: Option<&str>, cx: &mut TestAppContext| {
+            events
+                .send_blocking(sovra_core::Event::ChatHistoryNotice {
+                    message: message.map(str::to_owned),
+                })
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window
+                    .try_find("chat-history-notice")
+                    .is_some_and(|notice| notice.visible())
+            })
+            .unwrap()
+        };
+        assert!(!shown(None, cx));
+        assert!(shown(
+            Some("Your earlier conversations could not be opened."),
+            cx
+        ));
+        assert!(!shown(None, cx));
     }
 }

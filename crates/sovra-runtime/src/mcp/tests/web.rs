@@ -52,6 +52,15 @@ impl Server {
 
 /// Starts a server; `answer` gets each request and the server's own origin.
 async fn serve(answer: impl Fn(&Hit, &str) -> Vec<u8> + Send + Sync + 'static) -> Server {
+    serve_slowly(answer, |_| Duration::ZERO).await
+}
+
+/// As [`serve`], waiting `delay` before each answer.
+async fn serve_slowly(
+    answer: impl Fn(&Hit, &str) -> Vec<u8> + Send + Sync + 'static,
+    delay: impl Fn(&Hit) -> Duration + Send + Sync + 'static,
+) -> Server {
+    let delay = Arc::new(delay);
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let origin = format!(
         "http://127.0.0.1:{}",
@@ -64,11 +73,13 @@ async fn serve(answer: impl Fn(&Hit, &str) -> Vec<u8> + Send + Sync + 'static) -
     let task = handle.spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
             let (seen, base, answer) = (Arc::clone(&seen), base.clone(), Arc::clone(&answer));
+            let delay = Arc::clone(&delay);
             drop(connections.spawn(async move {
                 let Some(hit) = read_request(&mut stream).await else {
                     return;
                 };
                 seen.lock().expect("hits").push(hit.clone());
+                tokio::time::sleep(delay(&hit)).await;
                 let _ = stream.write_all(&answer(&hit, &base)).await;
                 let _ = stream.shutdown().await;
             }));
@@ -426,15 +437,165 @@ async fn a_service_that_forgot_its_session_is_connected_again() {
     fixture
         .service_where(&id, |service| service.phase == McpPhase::Connected)
         .await;
-    assert_eq!(fixture.call(&id, "echo").await, TOOL_FAILED_TEXT);
-    fixture
-        .service_where(&id, |service| service.phase == McpPhase::Connecting)
-        .await;
+    // The call that found the session gone is made again on the new one: the
+    // person (and the model) just get the answer.
+    assert_eq!(fixture.call(&id, "echo").await, "after the restart");
+    assert_eq!(sessions.load(std::sync::atomic::Ordering::SeqCst), 2);
+    let calls = |server: &Server| {
+        server
+            .hits()
+            .iter()
+            .filter(|hit| hit.rpc().as_deref() == Some("tools/call"))
+            .count()
+    };
+    assert_eq!(
+        calls(&server),
+        2,
+        "once on the old session, once on the new"
+    );
+    assert_eq!(fixture.call(&id, "echo").await, "after the restart");
+    assert_eq!(sessions.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_is_made_again_only_once() {
+    // Every session is forgotten at once: connecting again never helps.
+    let server = serve(move |hit, _| match hit.rpc().as_deref() {
+        _ if hit.headers.get("mcp-protocol-version").map(String::as_str)
+            != Some(PROTOCOL_LEGACY) =>
+        {
+            http(
+                400,
+                "",
+                r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"unsupported protocol version"}}"#,
+            )
+        }
+        Some("initialize") => {
+            let body = json!({"jsonrpc": "2.0", "id": 1, "result": {
+                "protocolVersion": PROTOCOL_LEGACY, "capabilities": {},
+                "serverInfo": {"name": "Forgetful"}
+            }});
+            http(200, "Mcp-Session-Id: gone\r\n", &body.to_string())
+        }
+        Some("notifications/initialized") => http(202, "", ""),
+        Some("tools/list") => tools_reply(),
+        _ => http(404, "", ""),
+    })
+    .await;
+    let fixture = fixture_in(temp_dir("forgetful"));
+    let id = fixture.connect(&server.mcp());
     fixture
         .service_where(&id, |service| service.phase == McpPhase::Connected)
         .await;
-    assert_eq!(fixture.call(&id, "echo").await, "after the restart");
-    assert_eq!(sessions.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert_eq!(fixture.call(&id, "echo").await, TOOL_FAILED_TEXT);
+    let calls = server
+        .hits()
+        .iter()
+        .filter(|hit| hit.rpc().as_deref() == Some("tools/call"))
+        .count();
+    assert_eq!(calls, 2, "the call and one more try, never a loop");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_that_never_answers_holds_up_nobody_else() {
+    let quick = serve(|hit, _| match hit.rpc().as_deref() {
+        Some("tools/list") => tools_reply(),
+        Some("tools/call") => text_reply("quick"),
+        _ => http(404, "", ""),
+    })
+    .await;
+    // Accepts the connection, then says nothing for far longer than Sovra waits.
+    let stuck = serve_slowly(|_, _| tools_reply(), |_| Duration::from_secs(60)).await;
+    let fixture = fixture_in(temp_dir("stuck"));
+    let quick_id = fixture.connect(&quick.mcp());
+    fixture
+        .service_where(&quick_id, |service| service.phase == McpPhase::Connected)
+        .await;
+    let stuck_id = fixture.connect(&stuck.mcp());
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while stuck.hits().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the stuck service was asked");
+    // Its request is on the wire and unanswered. Everything else carries on.
+    let started = std::time::Instant::now();
+    assert_eq!(fixture.call(&quick_id, "echo").await, "quick");
+    fixture.runtime.handle(McpCommand::SetEnabled {
+        id: stuck_id.clone(),
+        enabled: false,
+    });
+    let paused = fixture
+        .service_where(&stuck_id, |service| !service.enabled)
+        .await;
+    assert_eq!(paused.phase, McpPhase::Saved);
+    fixture.runtime.handle(McpCommand::Remove {
+        id: stuck_id.clone(),
+    });
+    fixture
+        .until(|event| matches!(event, McpEvent::Removed { id } if *id == stuck_id).then_some(()))
+        .await;
+    assert!(
+        started.elapsed() < REQUEST_TIMEOUT / 2,
+        "waited {:?} behind a service that never answered",
+        started.elapsed()
+    );
+    // The answer that never came changes nothing afterwards.
+    tokio::time::sleep(REQUEST_TIMEOUT + Duration::from_secs(1)).await;
+    assert!(
+        !fixture
+            .delivered()
+            .iter()
+            .any(|event| matches!(event, McpEvent::Upsert(service) if service.id == stuck_id)),
+        "a removed service came back"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_may_take_longer_than_connecting_is_allowed_to() {
+    let server = serve_slowly(
+        |hit, _| match hit.rpc().as_deref() {
+            Some("tools/list") => tools_reply(),
+            Some("tools/call") => text_reply("slow but done"),
+            _ => http(404, "", ""),
+        },
+        |hit| {
+            if hit.rpc().as_deref() == Some("tools/call") {
+                REQUEST_TIMEOUT + Duration::from_secs(1)
+            } else {
+                Duration::ZERO
+            }
+        },
+    )
+    .await;
+    let fixture = fixture_in(temp_dir("slow-tool"));
+    let id = fixture.connect(&server.mcp());
+    fixture
+        .service_where(&id, |service| service.phase == McpPhase::Connected)
+        .await;
+    assert_eq!(fixture.call(&id, "echo").await, "slow but done");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tools_left_out_of_a_first_reply_are_named_too() {
+    // The first reply already holds the tool list; two names the chat model
+    // could not tell apart are in it.
+    let server = serve(|hit, _| match hit.rpc().as_deref() {
+        Some("tools/list") => json_reply(&json!({"jsonrpc": "2.0", "id": 1, "result": {"tools": [
+            {"name": "get_item", "inputSchema": {"type": "object"}},
+            {"name": "get-item", "inputSchema": {"type": "object"}}
+        ]}})),
+        _ => http(404, "", ""),
+    })
+    .await;
+    let fixture = fixture_in(temp_dir("left-out-first"));
+    let id = fixture.connect(&server.mcp());
+    let connected = fixture
+        .service_where(&id, |service| service.phase == McpPhase::Connected)
+        .await;
+    assert_eq!(connected.tools.len(), 1);
+    assert!(fixture.notice().await.contains("get-item"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

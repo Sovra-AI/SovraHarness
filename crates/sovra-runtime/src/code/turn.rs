@@ -155,11 +155,19 @@ impl Shared {
     }
 
     /// Keeps the snapshot taken just before the next turn.
+    #[cfg(test)]
     pub(super) fn record_tree(&self, tree: String) {
         let next = *lock(&self.turn) + 1;
         let mut trees = lock(&self.trees);
         trees.retain(|(turn, _)| *turn != next);
         trees.push((next, tree));
+    }
+
+    /// Keeps the snapshot taken as `turn` began (its task takes it first thing).
+    pub(super) fn record_tree_at(&self, turn: u32, tree: String) {
+        let mut trees = lock(&self.trees);
+        trees.retain(|(kept, _)| *kept != turn);
+        trees.push((turn, tree));
     }
 
     /// The snapshot taken before `turn`, if one was kept.

@@ -589,6 +589,14 @@ async fn settings_that_cannot_be_read_are_kept_aside_not_overwritten() {
         std::fs::create_dir_all(dir.join("settings")).expect("temp dir");
         std::fs::write(dir.join("settings/terminal.json"), &contents).expect("settings");
         let fixture = fixture_in(dir).await;
+        // The person is told, in words that say the rules are not lost.
+        match fixture.next().await {
+            TerminalEvent::Notice(text) => {
+                assert!(text.contains("kept"), "{text}");
+                assert_eq!(text.contains("newer version"), name == "newer", "{text}");
+            }
+            other => panic!("expected a notice, got {other:?}"),
+        }
         // The next save writes a fresh file; the old one is still there beside it.
         let enabled = lock(&fixture.runtime.shared.as_ref().expect("shared").policy).enabled;
         fixture

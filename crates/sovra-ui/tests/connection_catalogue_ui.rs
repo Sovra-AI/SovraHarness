@@ -52,6 +52,7 @@ static NO_STORAGE: sovra_core::storage::StorageBook = sovra_core::storage::Stora
     browsing: None,
     refused: None,
     saved: None,
+    answered: None,
     notice: None,
 };
 

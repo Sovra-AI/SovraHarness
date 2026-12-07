@@ -198,3 +198,108 @@ fn work_to_embed_is_found_without_repeats_and_ranking_does_not_depend_on_row_ord
     ids.sort();
     assert_eq!(ids, ordered, "equal scores come back in file order");
 }
+
+#[test]
+fn a_kept_place_offers_every_passage_once_and_starts_over_for_files_changed_behind_it() {
+    use sovra_core::file_index::semantic::PendingCursor;
+    let fixture = Fixture::new();
+    for n in 0..30 {
+        fixture.write(
+            &format!("notes/{n:02}.txt"),
+            &format!("Juniper note number {n}."),
+        );
+    }
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    store.configure(&root.id, Some(&target())).unwrap();
+    let setting = store.settings().unwrap().remove(0);
+    let embed = |inputs: &[sovra_core::file_index::semantic::EmbeddingInput]| {
+        let vectors: Vec<_> = inputs
+            .iter()
+            .map(|_| EmbeddingVector::new(vec![1., 0.]).unwrap())
+            .collect();
+        store.commit(&setting, inputs, &vectors).unwrap();
+    };
+
+    // Without a place every look starts at the first file; this is the order
+    // the kept place must reproduce.
+    let mut place: Option<PendingCursor> = None;
+    let mut offered = Vec::new();
+    let mut places = Vec::new();
+    loop {
+        let (inputs, next) = store.pending_after(&setting, place.as_ref()).unwrap();
+        if inputs.is_empty() {
+            assert_eq!(next, None);
+            break;
+        }
+        assert!(inputs.len() <= sovra_core::file_index::semantic::EMBEDDING_BATCH);
+        offered.extend(inputs.iter().map(|input| input.text.clone()));
+        embed(&inputs);
+        if let Some(next) = &next {
+            // The place only ever moves forward.
+            assert!(places.last().is_none_or(|last: &PendingCursor| {
+                (&last.path, last.ordinal) < (&next.path, next.ordinal)
+            }));
+            places.push(next.clone());
+        }
+        place = next;
+        if place.is_none() {
+            break;
+        }
+    }
+    let expected: Vec<String> = (0..30)
+        .map(|n| format!("Source: notes/{n:02}.txt\n\nJuniper note number {n}."))
+        .collect();
+    assert_eq!(offered, expected, "file order, each passage once");
+    let status = store.status(&setting).unwrap();
+    assert_eq!((status.total, status.embedded), (30, 30));
+
+    // A file before the kept place changes. Looking on from the place finds
+    // nothing and says the end was reached; the look from the beginning that
+    // follows offers the changed passage and drops the vector it replaced.
+    fixture.write("notes/02.txt", "A rewritten juniper note.");
+    store.scan(&root.id, &Observer::default()).unwrap();
+    let late = places.last().unwrap();
+    assert_eq!(
+        store.pending_after(&setting, Some(late)).unwrap().0.len(),
+        0
+    );
+    let kept = || -> i64 {
+        store
+            .connect()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM index_embeddings", [], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    };
+    assert_eq!(kept(), 30, "nothing is dropped by a look from a kept place");
+    let (inputs, _) = store.pending_after(&setting, None).unwrap();
+    assert_eq!(inputs.len(), 1);
+    assert!(inputs[0].text.contains("rewritten"));
+    assert_eq!(kept(), 29);
+    assert_eq!(store.status(&setting).unwrap().embedded, 29);
+    // What the plain call returns is the look from the beginning.
+    assert_eq!(
+        store.pending(&setting).unwrap()[0].chunk_id,
+        inputs[0].chunk_id
+    );
+
+    // The rows come in the order two indexes already hold: nothing is sorted or
+    // gathered before the first row is read.
+    let db = store.connect().unwrap();
+    let plan: Vec<String> = db
+        .prepare(&format!(
+            "EXPLAIN QUERY PLAN {}",
+            crate::index::semantic::PENDING_AFTER
+        ))
+        .unwrap()
+        .query_map(rusqlite::params![root.id, 1, "", -1], |row| row.get(3))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let plan = plan.join(" | ");
+    assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+    assert!(plan.contains("sqlite_autoindex_index_files_2"), "{plan}");
+}

@@ -44,6 +44,8 @@ impl std::fmt::Debug for RemoteConfig {
 }
 
 pub(super) const IO_TIMEOUT: Duration = Duration::from_secs(5);
+/// Phone connections served at once.
+const MAX_CONNECTIONS: usize = 16;
 const UI_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub(crate) struct RemoteRuntime {
@@ -187,6 +189,7 @@ impl Actor {
                     admissions = 0;
                     requests = 0;
                     stranger_requests = 0;
+                    self.make_room();
                     self.expire().await;
                 }
                 finished = self.tasks.join_next(), if !self.tasks.is_empty() => {
@@ -233,7 +236,7 @@ impl Actor {
                         }
                     }
                 }
-                accepted = accept(self.endpoint.as_ref()), if self.endpoint.is_some() && self.tasks.len() < 16 && admissions < 16 => {
+                accepted = accept(self.endpoint.as_ref()), if self.endpoint.is_some() && self.tasks.len() < MAX_CONNECTIONS && admissions < 16 => {
                     admissions += 1;
                     if let Ok(handshake) = accepted {
                         let Some(id) = connection_id.checked_add(1) else { break };
@@ -251,6 +254,30 @@ impl Actor {
             }
         }
         self.disable().await;
+    }
+
+    /// When every connection place is taken, hangs up on the longest-connected
+    /// phone that is not paired, so a paired phone can always get in within a
+    /// moment. Phones that are not paired can keep a place by asking again and
+    /// again (a forgotten phone still knows the address); paired ones are never
+    /// hung up on here. One a second at most: this runs on the actor's tick.
+    fn make_room(&mut self) {
+        if self.tasks.len() < MAX_CONNECTIONS {
+            return;
+        }
+        let phones = self.policy.phones();
+        let oldest_unpaired = self
+            .connections
+            .iter()
+            .find(|(_, connection)| {
+                let peer = connection.peer();
+                !phones.iter().any(|phone| phone.device == peer)
+            })
+            .map(|(_, connection)| connection.clone());
+        if let Some(connection) = oldest_unpaired {
+            // Its worker sees the closed connection and gives the place back.
+            connection.close();
+        }
     }
 
     fn record_connection(

@@ -55,13 +55,18 @@ pub enum TuneCommand {
     Download(ModelKey),
     /// Stop downloading for now. What has arrived is kept for later.
     PauseDownload,
-    /// Stop downloading and delete what has arrived.
-    CancelDownload,
+    /// Stop downloading this model and delete what has arrived of it. Other
+    /// models' downloads, paused or running, are left alone.
+    CancelDownload(ModelKey),
     /// Stop teaching after the current step and save.
     Pause,
     Resume,
     /// Finish now and keep the model as it is: nothing learned is lost.
     Stop,
+    /// "Start over": throw a paused run away, with what it had learned so far,
+    /// so another can be started. The way out when a paused run can neither be
+    /// continued nor finished.
+    Discard,
     /// Send a message to a taught model. With `compare`, the model as it was
     /// before teaching answers the same message too.
     Talk {
@@ -85,10 +90,11 @@ impl TuneCommand {
             Self::Talk { message, .. } => check_message(message),
             Self::Download(_)
             | Self::PauseDownload
-            | Self::CancelDownload
+            | Self::CancelDownload(_)
             | Self::Pause
             | Self::Resume
             | Self::Stop
+            | Self::Discard
             | Self::StopReply
             | Self::NewConversation(_)
             | Self::RemoveDownload(_) => Ok(()),

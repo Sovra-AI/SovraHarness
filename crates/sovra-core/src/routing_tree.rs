@@ -197,7 +197,50 @@ pub struct RoutingConfig {
     pub backend: DecisionBackend,
     pub global_model: Option<ModelKey>,
     pub tier_ladder: Vec<TierLadderEntry>,
+    /// Read through [`TreeSpec::brought_up_to_date`], so a saved copy of an
+    /// older default never outlives the default it was copied from.
+    #[serde(deserialize_with = "tree_on_load")]
     pub tree: TreeSpec,
+}
+
+fn tree_on_load<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<TreeSpec, D::Error> {
+    TreeSpec::deserialize(deserializer).map(TreeSpec::brought_up_to_date)
+}
+
+impl TreeSpec {
+    /// A saved tree as it should be used today. A copy of an older default
+    /// that the person never changed is replaced by today's default, so a fix
+    /// to the default (housing questions going to the stock helper) reaches
+    /// them. A tree the person edited is theirs and is kept exactly as saved,
+    /// old branches included: rewriting part of it could undo their choices.
+    #[must_use]
+    pub fn brought_up_to_date(self) -> Self {
+        if self == default_tree_v1() {
+            default_sovra_srx_tree()
+        } else {
+            self
+        }
+    }
+}
+
+/// The default tree as it shipped at version 1: stock and housing questions
+/// shared one branch and one leaf (the stock helper's). Kept only to recognise
+/// a saved copy that was never edited.
+fn default_tree_v1() -> TreeSpec {
+    let mut tree = default_sovra_srx_tree();
+    tree.version = 1;
+    tree.nodes.retain(|node| node.id != "leaf_housing");
+    for node in &mut tree.nodes {
+        node.branches.retain(|branch| branch.next != "leaf_housing");
+        for branch in &mut node.branches {
+            if branch.next == "leaf_market" {
+                "stock/housing -> Market Specialist (Tier 1)".clone_into(&mut branch.label);
+                branch.op =
+                    BranchOp::In(vec!["stock_market".to_owned(), "housing_market".to_owned()]);
+            }
+        }
+    }
+    tree
 }
 
 impl Default for RoutingConfig {
@@ -468,5 +511,62 @@ pub fn default_sovra_srx_tree() -> TreeSpec {
                 default_next: None,
             },
         ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn saved(tree: TreeSpec) -> RoutingConfig {
+        let json = serde_json::to_string(&RoutingConfig {
+            tree,
+            ..RoutingConfig::default()
+        })
+        .expect("serialises");
+        serde_json::from_str(&json).expect("loads")
+    }
+
+    #[test]
+    fn version_one_differs_from_today_only_by_the_housing_branch() {
+        let (old, new) = (default_tree_v1(), default_sovra_srx_tree());
+        assert_eq!((old.version, new.version), (1, 2));
+        assert_eq!(old.id, new.id);
+        assert_eq!(old.nodes.len() + 1, new.nodes.len());
+        assert!(old.nodes.iter().all(|node| node.id != "leaf_housing"));
+        let shared: Vec<_> = old
+            .nodes
+            .iter()
+            .flat_map(|node| &node.branches)
+            .filter(|branch| branch.next == "leaf_market")
+            .collect();
+        assert_eq!(shared.len(), 1);
+        assert_eq!(
+            shared[0].op,
+            BranchOp::In(vec!["stock_market".into(), "housing_market".into()])
+        );
+    }
+
+    /// Regression: the default tree was fixed, but a copy of the old default
+    /// read back from disk would have kept sending housing to the stock helper.
+    #[test]
+    fn an_untouched_old_default_is_replaced_on_load_and_an_edited_one_is_kept() {
+        assert_eq!(saved(default_tree_v1()).tree, default_sovra_srx_tree());
+        // Today's default, and any tree with another name, load as they are.
+        assert_eq!(
+            saved(default_sovra_srx_tree()).tree,
+            default_sovra_srx_tree()
+        );
+
+        let mut edited = default_tree_v1();
+        edited.heuristic_floor = false;
+        assert_eq!(
+            saved(edited.clone()).tree,
+            edited,
+            "an edited tree is the person's"
+        );
+        let mut relabelled = default_tree_v1();
+        relabelled.nodes[0].label.push_str(" (mine)");
+        assert_eq!(saved(relabelled.clone()).tree, relabelled);
     }
 }

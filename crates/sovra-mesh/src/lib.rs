@@ -22,8 +22,8 @@ use iroh::endpoint::presets;
 use iroh::{Endpoint, EndpointAddr, PublicKey, RelayUrl, SecretKey, TransportAddr};
 use sovra_core::group::{
     DeviceId, GroupTransport, MAX_PEER_MESSAGE_BYTES, PEER_ALPN, PEER_ALPN_DEFLATE, PeerAddress,
-    PeerHandler, PeerRequest, PeerResponse, Reachability, Route, Signature, SignatureVerifier,
-    Spawn, TransportError,
+    PeerHandler, PeerRequest, PeerResponse, Reachability, Route, RunBlocking, Signature,
+    SignatureVerifier, Spawn, TransportError,
 };
 
 pub use remote::RemoteMesh;
@@ -209,6 +209,59 @@ struct Intake {
     limits: Limits,
     incoming: std::sync::atomic::AtomicUsize,
     reading: std::sync::atomic::AtomicUsize,
+    /// Where large messages are packed and unpacked, once the runtime says.
+    offload: Offload,
+}
+
+/// A message this large (as JSON) is packed, or unpacked and read, through the
+/// runtime's [`RunBlocking`]: deflating megabytes takes a noticeable fraction of
+/// a second, and other group traffic must not wait behind it on an async thread.
+const HEAVY_FRAME_BYTES: usize = 256 * 1024;
+/// The same for a deflated message as it arrives, which is a few times smaller
+/// than what it unpacks to.
+const HEAVY_PACKED_BYTES: usize = HEAVY_FRAME_BYTES / 4;
+
+/// Somewhere to do heavy computing off the async threads, given by the runtime
+/// (this crate starts no threads of its own). Until it is given, work is done
+/// where it arises.
+#[derive(Default)]
+struct Offload(std::sync::OnceLock<RunBlocking>);
+
+impl std::fmt::Debug for Offload {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("Offload")
+            .field(&self.0.get().is_some())
+            .finish()
+    }
+}
+
+impl Offload {
+    /// Runs `work` and gives back what it made. `None` only when it was started
+    /// elsewhere and did not finish (it panicked there).
+    async fn run<T: Send + 'static>(&self, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+        let Some(run) = self.0.get() else {
+            return Some(work());
+        };
+        let job = Arc::new(std::sync::Mutex::new(Some(work)));
+        let made = Arc::new(std::sync::Mutex::new(None));
+        let (taken, out) = (job.clone(), made.clone());
+        run(Box::new(move || {
+            // Taken out before it runs, so neither lock is held while it does.
+            let work = taken.lock().expect("job lock is never poisoned").take();
+            if let Some(work) = work {
+                let value = work();
+                *out.lock().expect("result lock is never poisoned") = Some(value);
+            }
+        }))
+        .await;
+        if let Some(value) = made.lock().expect("result lock is never poisoned").take() {
+            return Some(value);
+        }
+        // Never started (the runtime is shutting down): do it here after all.
+        let work = job.lock().expect("job lock is never poisoned").take()?;
+        Some(work())
+    }
 }
 
 impl Intake {
@@ -685,15 +738,17 @@ impl Mesh {
     async fn exchange(
         connection: &iroh::endpoint::Connection,
         request: &PeerRequest,
+        offload: &Offload,
     ) -> Result<PeerResponse, TransportError> {
         fn unreachable(error: impl std::fmt::Display) -> TransportError {
             TransportError::Unreachable(error.to_string())
         }
         let deflated = connection.alpn() == PEER_ALPN_DEFLATE;
         let (mut send, mut recv) = connection.open_bi().await.map_err(unreachable)?;
-        send.write_all(&frame(request, deflated))
+        let framed = frame_off(request, deflated, offload)
             .await
-            .map_err(unreachable)?;
+            .ok_or_else(|| TransportError::Protocol("message could not be packed".into()))?;
+        send.write_all(&framed).await.map_err(unreachable)?;
         send.finish().map_err(unreachable)?;
         let bytes = recv
             .read_to_end(MAX_PEER_MESSAGE_BYTES)
@@ -704,7 +759,7 @@ impl Mesh {
             // stopped (a computer shutting down or starting again).
             return Err(TransportError::Unreachable("no answer".into()));
         }
-        unframe(&bytes, deflated)
+        unframe_off(bytes, deflated, MAX_PEER_MESSAGE_BYTES, offload).await
     }
 
     /// The public key for a device secret, without binding anything.
@@ -740,23 +795,65 @@ fn encode<T: serde::Serialize>(value: &T) -> Vec<u8> {
 }
 
 /// One message as it travels: JSON, deflated when both computers agreed to it.
+#[cfg(test)]
 fn frame<T: serde::Serialize>(value: &T, deflated: bool) -> Vec<u8> {
-    use std::io::Write as _;
+    let json = encode(value);
+    if deflated { deflate(&json) } else { json }
+}
+
+/// [`frame`], with a large message deflated off the async threads. `None` when
+/// that work was lost (see [`Offload::run`]).
+async fn frame_off<T: serde::Serialize>(
+    value: &T,
+    deflated: bool,
+    offload: &Offload,
+) -> Option<Vec<u8>> {
     let json = encode(value);
     if !deflated {
-        return json;
+        Some(json)
+    } else if json.len() < HEAVY_FRAME_BYTES {
+        Some(deflate(&json))
+    } else {
+        offload.run(move || deflate(&json)).await
     }
+}
+
+/// [`unframe_within`], with a large message unpacked and read off the async
+/// threads.
+async fn unframe_off<T: serde::de::DeserializeOwned + Send + 'static>(
+    bytes: Vec<u8>,
+    deflated: bool,
+    max_bytes: usize,
+    offload: &Offload,
+) -> Result<T, TransportError> {
+    let heavy = if deflated {
+        HEAVY_PACKED_BYTES
+    } else {
+        HEAVY_FRAME_BYTES
+    };
+    if bytes.len() < heavy {
+        return unframe_within(&bytes, deflated, max_bytes);
+    }
+    offload
+        .run(move || unframe_within(&bytes, deflated, max_bytes))
+        .await
+        .unwrap_or_else(|| Err(TransportError::Protocol("message could not be read".into())))
+}
+
+fn deflate(json: &[u8]) -> Vec<u8> {
+    use std::io::Write as _;
     // The default level, not the fastest: some deflate backends skip the coding
     // step at their fastest level, and that step is all that shrinks hex.
     let mut packer = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
     packer
-        .write_all(&json)
+        .write_all(json)
         .and_then(|()| packer.finish())
         .expect("writing to memory cannot fail")
 }
 
 /// Reads one message. A deflated frame is never unpacked beyond the largest
 /// message allowed, however small it was made to look on the wire.
+#[cfg(test)]
 fn unframe<T: serde::de::DeserializeOwned>(
     bytes: &[u8],
     deflated: bool,
@@ -1025,7 +1122,9 @@ async fn serve_request(
     };
     let request = match read {
         // The bytes stay counted until the request is unpacked from them.
-        Ok((bytes, _held, max)) => unframe_within::<PeerRequest>(&bytes, deflated, max),
+        Ok((bytes, _held, max)) => {
+            unframe_off::<PeerRequest>(bytes, deflated, max, &intake.offload).await
+        }
         Err(why) => {
             refuse_stream(&mut send, &mut recv, &why);
             return;
@@ -1037,7 +1136,12 @@ async fn serve_request(
             reason: sovra_core::group::Refusal::Malformed,
         },
     };
-    if send.write_all(&frame(&response, deflated)).await.is_err() || send.finish().is_err() {
+    let Some(framed) = frame_off(&response, deflated, &intake.offload).await else {
+        tracing::debug!("group answer could not be packed");
+        let _ = send.reset(REFUSED_STREAM.into());
+        return;
+    };
+    if send.write_all(&framed).await.is_err() || send.finish().is_err() {
         tracing::debug!("group answer could not be sent");
     }
 }
@@ -1231,6 +1335,11 @@ impl GroupTransport for Mesh {
         peer_address(&self.endpoint)
     }
 
+    fn offload_with(&self, run: RunBlocking) {
+        // Given once, at start; a second one changes nothing.
+        let _ = self.intake.offload.0.set(run);
+    }
+
     async fn serve(&self, handler: Arc<dyn PeerHandler>, spawn: Spawn) {
         self.serving.set(Some((handler.clone(), spawn.clone())));
         // Keep the nearby table current on the runtime's own task.
@@ -1273,7 +1382,7 @@ impl GroupTransport for Mesh {
         for _attempt in 0..2 {
             let pooled = self.connection(to).await?;
             let mut flight = InFlight::start(&self.pool, to.device, pooled.clone());
-            match Self::exchange(&pooled.connection, &request).await {
+            match Self::exchange(&pooled.connection, &request, &self.intake.offload).await {
                 Ok(response) => {
                     flight.answered = true;
                     return Ok(response);

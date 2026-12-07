@@ -55,6 +55,20 @@ impl PendingDelete {
     }
 }
 
+/// Whether `event` only adds words to a reply that is being written: the
+/// conversation changes, and nothing in the sidebar or the rest of the window.
+fn streams_reply_words(event: &sovra_core::Event) -> bool {
+    matches!(
+        event,
+        sovra_core::Event::AgentChunk { .. }
+            | sovra_core::Event::AgentThinkingChunk { .. }
+            | sovra_core::Event::AgUi {
+                event: sovra_core::AgUiEvent::TextMessageContent { .. },
+                ..
+            }
+    )
+}
+
 /// Whether a sign-in address handed over by a connected service may be opened in
 /// the browser: a secure page, or a plain one on this computer only.
 fn sign_in_url_is_safe(url: &str) -> bool {
@@ -126,7 +140,7 @@ pub struct Shell {
     schedule_prompt_input: Entity<InputState>,
     schedule_form_open: bool,
     schedule_pending: Option<PendingSchedule>,
-    schedule_error: Option<String>,
+    pub(crate) schedule_error: Option<String>,
     schedule_reset_on_open: bool,
     schedule_scroll: gpui_kit::ScrollHandle,
     schedule_timeline_range: TimelineRange,
@@ -148,6 +162,12 @@ pub struct Shell {
     pub(crate) people_search_input: Entity<InputState>,
     /// Rows shown before "Show more"; reset whenever the search changes.
     pub(crate) people_shown: usize,
+    /// `WhatsApp` group rows shown before "Show more"; reset with the search.
+    pub(crate) people_groups_shown: usize,
+    /// Counts address-book changes, so the People list knows when to search again.
+    pub(crate) people_revision: u64,
+    /// The People list's last search, reused while nothing it reads changed.
+    pub(crate) people_list: std::cell::RefCell<crate::knowledge_view::PeopleListCache>,
     _people_search_events: Subscription,
     /// Exact text of Message on `WhatsApp`, until that review appears in chat.
     pub(crate) people_open_review: Option<String>,
@@ -155,7 +175,7 @@ pub struct Shell {
     ai_tiers: Entity<crate::ai_tiers_view::AiTiersView>,
     team_view: Entity<crate::team_view::TeamView>,
     training_view: Entity<crate::training_view::TrainingView>,
-    code_view: Entity<crate::code_view::CodeView>,
+    pub(crate) code_view: Entity<crate::code_view::CodeView>,
     artifacts_view: Entity<crate::artifacts_view::ArtifactsView>,
     decisions_view: Entity<crate::decisions_view::DecisionsView>,
     decisions_open: bool,
@@ -167,6 +187,10 @@ pub struct Shell {
     /// The conversation, rendered as a cached view: composer cursor blinks, sidebar
     /// and timer updates reuse its last frame instead of laying out every message.
     pub(crate) transcript: Entity<crate::chat_view::Transcript>,
+    /// The docked sidebar, rendered as a cached view: a batch of streamed words
+    /// redraws the conversation, not every conversation row beside it.
+    pub(crate) sidebar: Entity<crate::sidebar::Sidebar>,
+    _sidebar_changes: [Subscription; 2],
     /// Redraws once a second while a turn runs, for the elapsed timer.
     turn_ticker: Option<Task<()>>,
     /// Last title handed to the OS, so it is only sent when the page changes.
@@ -305,6 +329,7 @@ impl Shell {
             cx.subscribe_in(&people_search_input, window, |shell, _, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     shell.people_shown = sovra_core::PEOPLE_PAGE;
+                    shell.people_groups_shown = sovra_core::PEOPLE_PAGE;
                     cx.notify();
                 }
             });
@@ -485,7 +510,15 @@ impl Shell {
                         _ => None,
                     })
                     .collect::<Vec<_>>();
+                // Words of a reply still being written change the conversation
+                // and nothing else the window shows.
+                let only_streamed_words = batch.iter().all(streams_reply_words);
                 let applied = this.update(cx, |shell, cx| {
+                    // The first words of a conversation take the welcome block
+                    // away, which the shell draws. (The code panel reads code
+                    // cards, and those arrive as their own events.)
+                    let only_streamed_words =
+                        only_streamed_words && !shell.state.messages.is_empty();
                     shell.state.observe_time(wall_time());
                     let mut threads_to_persist = std::collections::BTreeSet::new();
                     for event in batch {
@@ -605,7 +638,8 @@ impl Shell {
                         // Settings reads the host and rules; calls stay in the chat state.
                         if let sovra_core::Event::Terminal(
                             event @ (sovra_core::terminal::TerminalEvent::Ready { .. }
-                            | sovra_core::terminal::TerminalEvent::PolicyChanged(_)),
+                            | sovra_core::terminal::TerminalEvent::PolicyChanged(_)
+                            | sovra_core::terminal::TerminalEvent::Notice(_)),
                         ) = &event
                         {
                             shell.models.update(cx, |models, cx| {
@@ -643,6 +677,12 @@ impl Shell {
                                 .update(cx, |models, cx| models.apply(event, cx));
                         }
                         if let sovra_core::Event::Connections(event) = &event {
+                            if matches!(
+                                event,
+                                sovra_core::connections::ConnectionEvent::PeopleChanged(_)
+                            ) {
+                                shell.people_revision += 1;
+                            }
                             shell.models.update(cx, |models, cx| {
                                 models.connections.apply(event);
                                 cx.notify();
@@ -838,14 +878,11 @@ impl Shell {
                                 client.send(Command::Group(sovra_core::group::GroupCommand::Load));
                         }
                         // The Groups tab renders this computer's group and its knowledge.
+                        // The pages that only read a group event see it here;
+                        // the Groups page takes the event itself at the end of
+                        // this pass, so its notes and roster are not copied.
                         if let sovra_core::Event::Group(event) = &event {
-                            let can_answer = shell.models.update(cx, |models, cx| {
-                                models.apply_group_event((**event).clone(), cx);
-                                models.groups.group.is_some() && models.groups.work.use_group
-                            });
-                            shell.state.group_can_answer = can_answer;
-                            let groups = shell.models.read(cx).groups.groups_to_share_with();
-                            shell.chat.share.apply(event, groups);
+                            shell.chat.share.apply(event);
                             shell
                                 .artifacts_view
                                 .update(cx, |view, cx| view.group_event(event, cx));
@@ -865,6 +902,13 @@ impl Shell {
                         {
                             cx.open_url(auth_url);
                         }
+                        if matches!(&event, sovra_core::Event::Code(_)) {
+                            // With no reader holding the conversation, the
+                            // change below is made in place, not on a copy.
+                            shell
+                                .code_view
+                                .update(cx, |view, _| view.release_transcript());
+                        }
                         if let Some(command) = shell.state.apply_event(&event) {
                             threads_to_persist.insert(
                                 event
@@ -873,6 +917,7 @@ impl Shell {
                                     .to_owned(),
                             );
                             let _ = cx.global::<RuntimeClient>().0.send(command);
+                            shell.report_started_schedule_runs(cx);
                         }
                         if let sovra_core::Event::Code(event) = &event {
                             shell.code_view.update(cx, |view, cx| view.observed(event, &shell.state.code, cx));
@@ -915,11 +960,32 @@ impl Shell {
                                         reply,
                                     });
                         }
+                        // The Groups tab renders this computer's group and its
+                        // knowledge. Last, and by value: a group event carries
+                        // every shared note and the whole roster, and every
+                        // reader above only borrowed it.
+                        if let sovra_core::Event::Group(event) = event {
+                            let can_answer = shell.models.update(cx, |models, cx| {
+                                models.apply_group_event(*event, cx);
+                                models.groups.group.is_some() && models.groups.work.use_group
+                            });
+                            shell.state.group_can_answer = can_answer;
+                            let groups = shell.models.read(cx).groups.groups_to_share_with();
+                            shell.chat.share.set_groups(groups);
+                        }
                     }
+                    let persisted = !threads_to_persist.is_empty();
                     for session in threads_to_persist {
                         shell.persist_thread(&session, cx);
                     }
-                    shell.refresh(cx);
+                    if only_streamed_words && !persisted {
+                        // About a hundred of these arrive a second while a reply
+                        // is written: the conversation is redrawn, the cached
+                        // sidebar beside it is not built again.
+                        shell.refresh_transcript(cx);
+                    } else {
+                        shell.refresh(cx);
+                    }
                 });
                 if applied.is_err() {
                     break; // view dropped
@@ -1043,6 +1109,21 @@ impl Shell {
             }
         });
         let shell_handle = cx.entity().downgrade();
+        // The sidebar is a cached view: it is built again only when told to.
+        // Anything that says the shell or the Models page changed tells it;
+        // the one thing that does not is a batch of streamed words, which
+        // redraws the conversation alone (the event loop below).
+        let sidebar = cx.new(|_| crate::sidebar::Sidebar::new(shell_handle.clone()));
+        let sidebar_changes = [
+            cx.observe_self({
+                let sidebar = sidebar.clone();
+                move |_, cx| sidebar.update(cx, |_, cx| cx.notify())
+            }),
+            cx.observe(&models, {
+                let sidebar = sidebar.clone();
+                move |_, _, cx| sidebar.update(cx, |_, cx| cx.notify())
+            }),
+        ];
         let team_view = {
             let shell = shell_handle.clone();
             cx.new(|cx| crate::team_view::TeamView::new(shell, window, cx))
@@ -1163,6 +1244,9 @@ impl Shell {
             people_selected: None,
             people_search_input,
             people_shown: sovra_core::PEOPLE_PAGE,
+            people_groups_shown: sovra_core::PEOPLE_PAGE,
+            people_revision: 0,
+            people_list: std::cell::RefCell::default(),
             _people_search_events: people_search_events,
             people_open_review: None,
             models,
@@ -1183,6 +1267,8 @@ impl Shell {
             turn_ticker: None,
             window_title: String::new(),
             transcript: cx.new(|_| crate::chat_view::Transcript::new(shell_handle)),
+            sidebar,
+            _sidebar_changes: sidebar_changes,
             _events: task,
         }
     }
@@ -1221,6 +1307,21 @@ impl Shell {
             | NavTab::Training => {}
         }
         cx.notify();
+    }
+
+    /// The docked sidebar's content, built for its cached view
+    /// ([`crate::sidebar::Sidebar`]).
+    pub(crate) fn render_docked_sidebar(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let connections_summary = self.models.read(cx).connection_nav_summary();
+        render_sidebar(
+            &self.state,
+            connections_summary.as_deref(),
+            &self.history_search_input,
+            &self.rename_thread_input,
+            self.history_compact || self.state.history_collapsed,
+            cx,
+        )
+        .into_any_element()
     }
 
     /// Only the conversation changed (a parse landed, a timer ticked, it scrolled).
@@ -2395,6 +2496,15 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.state.observe_time(wall_time());
+        // A second press must say why nothing new happens, on the page the
+        // person is looking at.
+        if self.state.schedule_is_running(schedule_id) {
+            self.schedule_error = Some("That task is already running.".to_owned());
+            self.schedule_scroll.set_offset(gpui_kit::Point::default());
+            self.refresh(cx);
+            return;
+        }
+        self.schedule_error = None;
         let session_id = self.state.session_id.clone();
         if let Some(dispatched) = self.state.trigger_schedule(schedule_id) {
             self.dispatch_runtime_prompt(&dispatched, cx);
@@ -2407,7 +2517,23 @@ impl Shell {
                 cx,
             );
         }
+        // A busy chat keeps the task's prompt waiting; the scheduler is told
+        // when it goes out (`report_started_schedule_runs`).
         self.refresh(cx);
+    }
+
+    /// Tells the scheduler about task runs that waited in a busy chat and whose
+    /// prompt has just been sent, so each has a record that can be finished.
+    fn report_started_schedule_runs(&mut self, cx: &mut Context<Self>) {
+        for (id, session_id) in self.state.take_started_schedule_runs() {
+            Self::send_schedule(
+                ScheduleCommand::RunNow {
+                    id,
+                    session_id: Some(session_id),
+                },
+                cx,
+            );
+        }
     }
 
     pub fn set_schedule_timeline_range(&mut self, range: TimelineRange, cx: &mut Context<Self>) {
@@ -2810,14 +2936,11 @@ impl Shell {
                     body = body.flex_row_reverse();
                 }
                 body = body
-                    .child(render_sidebar(
-                        &self.state,
-                        connections_summary.as_deref(),
-                        &self.history_search_input,
-                        &self.rename_thread_input,
-                        sidebar_collapsed,
-                        cx,
-                    ))
+                    .child(
+                        self.sidebar
+                            .clone()
+                            .cached(crate::sidebar::Sidebar::area(sidebar_collapsed, cx)),
+                    )
                     .child(center)
                     .children(
                         (self.history_compact && self.history_overlay_open).then(|| {

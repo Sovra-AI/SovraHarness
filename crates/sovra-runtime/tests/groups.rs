@@ -66,6 +66,12 @@ struct Network {
     /// While set, the next "you are in" answer to a join is lost on the way:
     /// the inviting computer has let the joiner in, and the joiner never hears.
     lose_next_joined: std::sync::atomic::AtomicBool,
+    /// Computers running a Sovra from before the short "do we hold the same?"
+    /// question: they cannot read it, as on the real wire.
+    older: Mutex<BTreeSet<DeviceId>>,
+    /// How many of each catch-up question every computer was sent:
+    /// (short questions, full lists).
+    catch_ups: Mutex<BTreeMap<DeviceId, (usize, usize)>>,
 }
 
 /// Recipient, topic and content hash, matching content-based gossip suppression.
@@ -281,6 +287,30 @@ impl GroupTransport for LoopTransport {
             && !knowledge.is_empty()
         {
             let _through = gate.acquire().await.expect("the gate stays open");
+        }
+        match &request {
+            PeerRequest::SyncCheck { .. } => {
+                let mut asked = self.net.catch_ups.lock().expect("not poisoned");
+                asked.entry(to.device).or_default().0 += 1;
+                drop(asked);
+                if self
+                    .net
+                    .older
+                    .lock()
+                    .expect("not poisoned")
+                    .contains(&to.device)
+                {
+                    // What the real wire answers when it cannot read a request.
+                    return Ok(PeerResponse::Refused {
+                        reason: sovra_core::group::Refusal::Malformed,
+                    });
+                }
+            }
+            PeerRequest::Sync { .. } => {
+                let mut asked = self.net.catch_ups.lock().expect("not poisoned");
+                asked.entry(to.device).or_default().1 += 1;
+            }
+            _ => {}
         }
         // Round-trip through JSON, as the real wire does, with its size cap.
         let encoded = serde_json::to_vec(&request).expect("encodes");
@@ -1196,6 +1226,323 @@ async fn shared_content_is_sealed_on_disk_and_removing_someone_rotates_the_key()
     );
 }
 
+/// Two people who may both add can hand out the same key id with different
+/// contents, and seal things with each. A computer given both copies reads
+/// everything sealed under that id, and stops writing with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_key_id_handed_out_twice_with_different_keys_hides_nothing() {
+    use sovra_core::group::{
+        Bytes, GroupCipher as _, KnowledgeBody, UnsignedKnowledge, sealed_aad,
+    };
+
+    let net = Arc::new(Network::default());
+    let mum = Computer::start(&net, 61);
+    let dad = Computer::start(&net, 62);
+    let sam = Computer::start(&net, 63);
+    mum.send(GroupCommand::Create {
+        name: "Family".into(),
+        your_name: "Mum".into(),
+        computer_name: "Laptop".into(),
+    });
+    mum.roster(|state| state.name == "Family").await;
+    for (computer, name) in [(&dad, "Dad"), (&sam, "Sam")] {
+        mum.send(GroupCommand::InvitePerson {
+            name: name.into(),
+            role: Role::Member,
+        });
+        let link = mum.link().await;
+        computer.send(GroupCommand::Join {
+            link,
+            computer_name: format!("{name}'s computer"),
+        });
+        computer
+            .roster(|state| state.admits(&computer.device))
+            .await;
+    }
+    dad.roster(|state| state.people.len() == 3).await;
+    mum.send(GroupCommand::Share {
+        text: "The spare key is under the blue pot".into(),
+        about: Vec::new(),
+        with: None,
+    });
+    dad.knowledge(|details| has(details, "blue pot")).await;
+    let store = dad.store.clone();
+    let dad_device = dad.device;
+    drop(dad);
+
+    // Sam's computer signs a second grant of Mum's key id, written as if it had
+    // never seen hers and dated before it, carrying a different key for Dad, and
+    // seals a note of its own with that key.
+    {
+        let mut record = store.0.lock().expect("not poisoned");
+        let (group, lane, key) = record
+            .knowledge
+            .iter()
+            .find_map(|op| match &op.unsigned().body {
+                KnowledgeBody::KeyGrant { key, .. } => {
+                    Some((op.unsigned().group, op.unsigned().lane, *key))
+                }
+                _ => None,
+            })
+            .expect("Mum's grant");
+        let cipher = FakeCipher {
+            me: sam.device,
+            next: std::sync::atomic::AtomicU64::new(0),
+        };
+        let other = [7u8; 32];
+        let sign = |unsigned: UnsignedKnowledge| {
+            let signature = fake_signature(&sam.device, &unsigned.signing_bytes());
+            unsigned.sign(signature)
+        };
+        let grant = sign(UnsignedKnowledge {
+            group,
+            lane,
+            author: sam.device,
+            seq: 1,
+            prev: None,
+            deps: Vec::new(),
+            at: sovra_core::Timestamp(0),
+            body: KnowledgeBody::KeyGrant {
+                key,
+                grants: vec![(
+                    dad_device,
+                    Bytes(cipher.seal_for(&dad_device, &other).expect("seals")),
+                )],
+            },
+        });
+        let note = serde_json::to_vec(&KnowledgeBody::Share {
+            text: "The shed code is 4812".into(),
+            about: Vec::new(),
+            valid_at: None,
+            replaces: Vec::new(),
+        })
+        .expect("encodes");
+        let aad = sealed_aad(&group, &lane, &key, &sam.device);
+        let sealed = sign(UnsignedKnowledge {
+            group,
+            lane,
+            author: sam.device,
+            seq: 2,
+            prev: Some(grant.hash()),
+            deps: Vec::new(),
+            at: sovra_core::Timestamp(1),
+            body: KnowledgeBody::Sealed {
+                key,
+                ciphertext: Bytes(cipher.encrypt(&other, &aad, &note).expect("encrypts")),
+            },
+        });
+        record.knowledge.push(grant);
+        record.knowledge.push(sealed);
+        // As on a computer that learns all of this in one go.
+        record.lane_keys.clear();
+    }
+    net.off.lock().expect("not poisoned").insert(mum.device);
+    net.off.lock().expect("not poisoned").insert(sam.device);
+
+    let dad = Computer::restart(&net, 62, store);
+    dad.send(GroupCommand::Load);
+    let seen = dad
+        .knowledge(|details| has(details, "blue pot") && has(details, "shed code"))
+        .await;
+    assert_eq!(
+        seen.len(),
+        2,
+        "both notes sealed under the one key id are read"
+    );
+
+    // The doubtful key is not written with again: Dad's next note gets a fresh one.
+    let keys_before = lane_keys(&dad.store).len();
+    dad.send(GroupCommand::Share {
+        text: "Bins go out on Tuesday".into(),
+        about: Vec::new(),
+        with: None,
+    });
+    dad.knowledge(|details| has(details, "Bins go out")).await;
+    assert_eq!(lane_keys(&dad.store).len(), keys_before + 1);
+}
+
+impl Computer {
+    /// Presses "Check now" and waits until that catch-up has finished.
+    async fn caught_up(&self) {
+        self.forget_events_so_far();
+        self.send(GroupCommand::CheckNow);
+        let mut started = false;
+        self.wait(|event| match event {
+            GroupEvent::Network(network) if network.checking => {
+                started = true;
+                None
+            }
+            GroupEvent::Network(network) if started && network.checked_at.is_some() => Some(()),
+            _ => None,
+        })
+        .await;
+    }
+}
+
+/// How many (short questions, full lists) `device` has been sent.
+fn catch_ups(net: &Network, device: &DeviceId) -> (usize, usize) {
+    net.catch_ups
+        .lock()
+        .expect("not poisoned")
+        .get(device)
+        .copied()
+        .unwrap_or_default()
+}
+
+/// A group at rest catches up by comparing a few bytes: neither computer lists
+/// every operation it holds. When something is missing the full exchange runs
+/// as it always did.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_group_at_rest_catches_up_without_listing_everything_it_holds() {
+    let net = Arc::new(Network::default());
+    let mum = Computer::start(&net, 71);
+    let dad = Computer::start(&net, 72);
+    mum.send(GroupCommand::Create {
+        name: "Family".into(),
+        your_name: "Mum".into(),
+        computer_name: "Laptop".into(),
+    });
+    mum.roster(|state| state.name == "Family").await;
+    mum.send(GroupCommand::InvitePerson {
+        name: "Dad".into(),
+        role: Role::Member,
+    });
+    let link = mum.link().await;
+    dad.send(GroupCommand::Join {
+        link,
+        computer_name: "Desktop".into(),
+    });
+    dad.roster(|state| state.people.len() == 2).await;
+    mum.roster(|state| state.admits(&dad.device)).await;
+    mum.send(GroupCommand::Share {
+        text: "The spare key is under the blue pot".into(),
+        about: Vec::new(),
+        with: None,
+    });
+    dad.knowledge(|details| has(details, "blue pot")).await;
+    // Let whatever the join and the share started settle.
+    dad.caught_up().await;
+    mum.caught_up().await;
+    dad.caught_up().await;
+
+    let before = catch_ups(&net, &mum.device);
+    for _ in 0..3 {
+        dad.caught_up().await;
+    }
+    let after = catch_ups(&net, &mum.device);
+    assert!(
+        after.0 >= before.0 + 3,
+        "asked in a few bytes: {before:?} {after:?}"
+    );
+    assert_eq!(after.1, before.1, "and never sent the full list");
+
+    // Mum shares while Dad cannot be reached.
+    net.off.lock().expect("not poisoned").insert(dad.device);
+    mum.send(GroupCommand::Share {
+        text: "Bins go out on Tuesday".into(),
+        about: Vec::new(),
+        with: None,
+    });
+    mum.knowledge(|details| has(details, "Bins go out")).await;
+    net.off.lock().expect("not poisoned").remove(&dad.device);
+    // The short question notices the difference and the note still arrives.
+    dad.send(GroupCommand::CheckNow);
+    dad.knowledge(|details| has(details, "Bins go out")).await;
+}
+
+/// A computer on a Sovra from before the short question still syncs both ways:
+/// it is asked once, cannot read it, and gets the full list from then on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_computer_on_an_older_sovra_still_catches_up_both_ways() {
+    let net = Arc::new(Network::default());
+    let mum = Computer::start(&net, 74);
+    let dad = Computer::start(&net, 75);
+    // Mum's computer has not been updated.
+    net.older.lock().expect("not poisoned").insert(mum.device);
+    mum.send(GroupCommand::Create {
+        name: "Family".into(),
+        your_name: "Mum".into(),
+        computer_name: "Laptop".into(),
+    });
+    mum.roster(|state| state.name == "Family").await;
+    mum.send(GroupCommand::InvitePerson {
+        name: "Dad".into(),
+        role: Role::Member,
+    });
+    let link = mum.link().await;
+    dad.send(GroupCommand::Join {
+        link,
+        computer_name: "Desktop".into(),
+    });
+    dad.roster(|state| state.people.len() == 2).await;
+    mum.roster(|state| state.admits(&dad.device)).await;
+
+    // Each shares while the other is out of reach, so only a catch-up can
+    // carry it across.
+    net.off.lock().expect("not poisoned").insert(dad.device);
+    mum.send(GroupCommand::Share {
+        text: "The spare key is under the blue pot".into(),
+        about: Vec::new(),
+        with: None,
+    });
+    mum.knowledge(|details| has(details, "blue pot")).await;
+    dad.send(GroupCommand::Share {
+        text: "The boiler service is booked".into(),
+        about: Vec::new(),
+        with: None,
+    });
+    dad.knowledge(|details| has(details, "boiler")).await;
+    net.off.lock().expect("not poisoned").remove(&dad.device);
+
+    dad.send(GroupCommand::CheckNow);
+    dad.knowledge(|details| has(details, "blue pot")).await;
+    mum.knowledge(|details| has(details, "boiler")).await;
+    dad.caught_up().await;
+    dad.caught_up().await;
+    let (short, full) = catch_ups(&net, &mum.device);
+    assert_eq!(short, 1, "asked the short question once, then not again");
+    assert!(full >= 3, "and sent the full list each time: {full}");
+}
+
+/// A rewrite of another computer's history caught from a checkpoint leaves no
+/// entry behind as proof: the saved list of such computers brings the warning
+/// back after a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_warning_about_a_rewritten_history_is_still_there_after_a_restart() {
+    let net = Arc::new(Network::default());
+    let mum = Computer::start(&net, 77);
+    let dad = Computer::start(&net, 78);
+    mum.send(GroupCommand::Create {
+        name: "Family".into(),
+        your_name: "Mum".into(),
+        computer_name: "Laptop".into(),
+    });
+    mum.roster(|state| state.name == "Family").await;
+    mum.send(GroupCommand::InvitePerson {
+        name: "Dad".into(),
+        role: Role::Member,
+    });
+    let link = mum.link().await;
+    dad.send(GroupCommand::Join {
+        link,
+        computer_name: "Desktop".into(),
+    });
+    dad.roster(|state| state.people.len() == 2).await;
+    let store = dad.store.clone();
+    drop(dad);
+    // What `keep_fork_warning` saves when a checkpoint shows a rewrite.
+    store
+        .0
+        .lock()
+        .expect("not poisoned")
+        .audit_forked
+        .insert(mum.device);
+    let dad = Computer::restart(&net, 78, store);
+    dad.send(GroupCommand::Load);
+    let summary = dad.audit(|summary| !summary.forked.is_empty()).await;
+    assert_eq!(summary.forked, vec![mum.device.fingerprint()]);
+}
+
 /// Each lane key in a saved record and the computers it was granted to.
 fn lane_keys(store: &MemoryStore) -> Vec<(String, BTreeSet<DeviceId>)> {
     let saved = serde_json::to_value(&*store.0.lock().expect("not poisoned")).expect("encodes");
@@ -1865,7 +2212,7 @@ async fn failed_shares_are_not_visible_or_saved_by_a_later_retry() {
         "Keep this draft"
     );
     assert_eq!(
-        mum.artifacts(|items| items.len() == 1).await[0].content,
+        &*mum.artifacts(|items| items.len() == 1).await[0].content,
         "Words that must not disappear"
     );
     let saved = mum.store.0.lock().expect("not poisoned");
@@ -1886,6 +2233,8 @@ struct CountingEngine {
     /// Whether `work` returns a well-formed result that changes nothing,
     /// standing in for a real learner on a helping computer.
     helpful: bool,
+    /// How long handing out a packet takes, in milliseconds (zero: no time).
+    slow_assign: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl CountingEngine {
@@ -1902,6 +2251,7 @@ impl CountingEngine {
             assignments: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             learner_calls: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             helpful,
+            slow_assign: Arc::default(),
         })
     }
 
@@ -1934,6 +2284,7 @@ impl TrainingEngine for CountingEngine {
             text,
             run,
             self.assignments.clone(),
+            self.slow_assign.clone(),
         )?))
     }
 
@@ -1974,6 +2325,7 @@ struct LeaseSession {
     grid: GridSyncer,
     pending: BTreeMap<u64, LeaseBatch>,
     assignments: Arc<std::sync::atomic::AtomicU64>,
+    slow_assign: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl LeaseSession {
@@ -1982,6 +2334,7 @@ impl LeaseSession {
         text: &str,
         run: ContentHash,
         assignments: Arc<std::sync::atomic::AtomicU64>,
+        slow_assign: Arc<std::sync::atomic::AtomicU64>,
     ) -> Result<Self, TrainingError> {
         let grid = GridSyncer::new(
             run,
@@ -1999,6 +2352,7 @@ impl LeaseSession {
             grid,
             pending: BTreeMap::new(),
             assignments,
+            slow_assign,
         })
     }
 }
@@ -2083,6 +2437,12 @@ impl TrainingSession for LeaseSession {
         }
         self.assignments
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let slow =
+            Duration::from_millis(self.slow_assign.load(std::sync::atomic::Ordering::SeqCst));
+        let started = std::time::Instant::now();
+        while started.elapsed() < slow {
+            std::thread::park_timeout(slow.saturating_sub(started.elapsed()));
+        }
         self.abandon(worker);
         let cursor_before = self.cursor;
         let start = if self.text.len() - self.cursor < 2 {
@@ -2653,6 +3013,66 @@ async fn group_training_help_starts_off_and_only_a_matching_update_is_saved() {
             .assignments
             .load(std::sync::atomic::Ordering::SeqCst),
         before
+    );
+}
+
+/// A helper that stops waiting while its packet is still being made ready never
+/// got it: the packet is taken back, and the helper is not made to wait as one
+/// that takes packets and returns none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_packet_nobody_waited_for_is_taken_back() {
+    let mut family = TrainedFamily::start(101).await;
+    family.share().await;
+    let slow = family.engine.slow_assign.clone();
+    slow.store(400, std::sync::atomic::Ordering::SeqCst);
+    // More than the three unreturned packets a helper is allowed.
+    for attempt in 1..=4u64 {
+        let before = family.engine.assigned();
+        let gave_up = tokio::time::timeout(
+            Duration::from_millis(100),
+            family.ask(family.dad.device, TrainingPeerRequest::Work),
+        )
+        .await;
+        assert!(gave_up.is_err(), "the helper stopped waiting");
+        // The packet is still made, and then has nobody to go to.
+        tokio::time::timeout(WAIT, async {
+            while family.engine.assigned() == before {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("packet {attempt} was made"));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    slow.store(0, std::sync::atomic::Ordering::SeqCst);
+    // Only what the page is told from now on: earlier news is from the moment
+    // each packet was made, before it turned out nobody was waiting.
+    family.mum.forget_events_so_far();
+    family
+        .mum
+        .client
+        .send(Command::Training(TrainingCommand::Load))
+        .expect("load");
+    let state = family.mum.training(|state| state.group.is_some()).await;
+    assert!(
+        state
+            .group
+            .iter()
+            .flat_map(|group| &group.peers)
+            .all(|peer| !peer.helping),
+        "nobody holds a packet"
+    );
+    let response = family
+        .ask(family.dad.device, TrainingPeerRequest::Work)
+        .await;
+    assert!(
+        matches!(
+            response,
+            PeerResponse::Training {
+                work: TrainingPeerResponse::Assigned(_)
+            }
+        ),
+        "the helper is still given work: {response:?}"
     );
 }
 

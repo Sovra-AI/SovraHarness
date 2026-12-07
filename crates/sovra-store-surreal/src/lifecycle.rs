@@ -32,23 +32,7 @@ impl SurrealStore {
         id: &FactId,
     ) -> Result<sovra_core::MemoryNeighborhood, MemoryError> {
         let anchor = self.exact_fact(id).await?;
-        let subjects = anchor
-            .entities
-            .iter()
-            .filter(|name| !name.eq_ignore_ascii_case("user"))
-            .cloned()
-            .collect::<Vec<_>>();
-        let mut result = self.query(&format!(
-            "SELECT {} FROM fact WHERE id = $previous OR (->supersedes->fact.id) CONTAINS $anchor ORDER BY created_at DESC, id ASC LIMIT 3;
-             SELECT {} FROM fact WHERE id != $anchor AND stopped_at IS NONE AND invalid_at IS NONE AND expired_at IS NONE
-             AND (($source IS NOT NONE AND id IN (SELECT VALUE in FROM derived_from WHERE out = $source))
-                 OR id IN (SELECT VALUE in FROM mentions WHERE out IN (SELECT VALUE id FROM entity WHERE name IN $subjects)))
-             ORDER BY created_at DESC, id ASC LIMIT 25;", facts::FIELDS, facts::FIELDS),
-            ("anchor", parse_id(&id.0, "fact")?, "previous", anchor.replaces.as_ref().map(|id| parse_id(&id.0, "fact")).transpose()?,
-             "source", anchor.source.as_ref().map(|id| parse_id(&id.0, "episode")).transpose()?, "subjects", subjects),
-        ).await?;
-        let versions: Vec<FactRow> = result.take(0).map_err(|error| backend(&error))?;
-        let related: Vec<FactRow> = result.take(1).map_err(|error| backend(&error))?;
+        let (versions, related) = self.connected_rows(&anchor).await?;
         let truncated = versions.len() == 3 || related.len() == 25;
         let mut neighborhood = sovra_core::memory_neighborhood(
             &anchor,
@@ -60,6 +44,39 @@ impl SurrealStore {
         );
         neighborhood.has_more |= truncated;
         Ok(neighborhood)
+    }
+
+    /// The other versions of one detail, then the current details that share its
+    /// source or a subject.
+    pub(super) async fn connected_rows(
+        &self,
+        anchor: &Fact,
+    ) -> Result<(Vec<FactRow>, Vec<FactRow>), MemoryError> {
+        let subjects = anchor
+            .entities
+            .iter()
+            .filter(|name| !name.eq_ignore_ascii_case("user"))
+            .cloned()
+            .collect::<Vec<_>>();
+        // Each list starts from the records already known and follows their links.
+        // Asking every saved detail whether it is linked ran the inner lookups once
+        // per detail on the pinned engine: seconds for a few thousand details.
+        // The lists are named first because the pinned engine does not sort rows
+        // read straight from a function call; it does sort rows read from a name.
+        let mut result = self.query(&format!(
+            "LET $versions = array::distinct(array::concat($previous, $anchor<-supersedes<-fact));
+             SELECT {} FROM $versions ORDER BY created_at DESC, id ASC LIMIT 3;
+             LET $related = array::distinct(array::concat($source<-derived_from<-fact ?? [],
+                 array::flatten((SELECT VALUE <-mentions<-fact FROM entity WHERE name IN $subjects))));
+             SELECT {} FROM $related
+             WHERE id != $anchor AND stopped_at IS NONE AND invalid_at IS NONE AND expired_at IS NONE
+             ORDER BY created_at DESC, id ASC LIMIT 25;", facts::FIELDS, facts::FIELDS),
+            ("anchor", parse_id(&anchor.id.0, "fact")?, "previous", anchor.replaces.iter().map(|id| parse_id(&id.0, "fact")).collect::<Result<Vec<_>, _>>()?,
+             "source", anchor.source.as_ref().map(|id| parse_id(&id.0, "episode")).transpose()?, "subjects", subjects),
+        ).await?;
+        let versions: Vec<FactRow> = result.take(1).map_err(|error| backend(&error))?;
+        let related: Vec<FactRow> = result.take(3).map_err(|error| backend(&error))?;
+        Ok((versions, related))
     }
 
     pub(super) async fn memory_page(
@@ -76,15 +93,26 @@ impl SurrealStore {
             .before
             .as_ref()
             .map(|cursor| cursor.created_at.millis());
-        let mut found = self
-            .fact_leg(
+        // With a source chosen, start from the details that source produced. The
+        // same test written as a filter on every detail repeated both lookups for
+        // each one. The list is named first: the pinned engine sorts rows read from
+        // a name, not rows read straight from a function call.
+        let (named, from, position) = if query.source.is_some() {
+            (
+                "LET $details = array::union($source<-derived_from<-fact, array::flatten((SELECT VALUE fact_ids FROM memory_job WHERE episode = $source)));",
+                "$details",
+                1,
+            )
+        } else {
+            ("", "fact", 0)
+        };
+        let rows: Vec<FactRow> = self
+            .query(
                 &format!(
-                    "SELECT {} FROM fact WHERE \
+                    "{named} SELECT {} FROM {from} WHERE \
                 ($history OR (stopped_at IS NONE AND invalid_at IS NONE AND expired_at IS NONE)) \
                 AND ($search = '' OR string::contains(string::lowercase(content), $search)) \
                 AND ($subject IS NONE OR entities CONTAINS $subject) \
-                AND ($source IS NONE OR id IN (SELECT VALUE in FROM derived_from WHERE out = $source) \
-                    OR id IN array::flatten((SELECT VALUE fact_ids FROM memory_job WHERE episode = $source))) \
                 AND ($before_time = NONE OR created_at < $before_time \
                     OR (created_at = $before_time AND id < $before_id)) \
                 ORDER BY created_at DESC, id DESC LIMIT $limit;",
@@ -94,13 +122,20 @@ impl SurrealStore {
                     history: query.include_history,
                     search: query.search.trim().to_lowercase(),
                     subject: query.subject,
-                    source: query.source.as_ref().map(|id| parse_id(&id.0, "episode")).transpose()?,
+                    source: query
+                        .source
+                        .as_ref()
+                        .map(|id| parse_id(&id.0, "episode"))
+                        .transpose()?,
                     before_time,
                     before_id,
                     limit: query.limit + 1,
                 },
             )
-            .await?;
+            .await?
+            .take(position)
+            .map_err(|error| backend(&error))?;
+        let mut found: Vec<Fact> = rows.into_iter().map(FactRow::into_fact).collect();
         let more = found.len() > query.limit;
         found.truncate(query.limit);
         let next = if more {
@@ -233,9 +268,7 @@ impl SurrealStore {
                  IF !record::exists($link.newer) OR !record::exists($link.older) {
                      THROW 'saved detail no longer exists';
                  };
-                 LET $forward = (SELECT VALUE id FROM repeats WHERE in = $link.newer AND out = $link.older LIMIT 1);
-                 LET $reverse = (SELECT VALUE id FROM repeats WHERE in = $link.older AND out = $link.newer LIMIT 1);
-                 IF array::len($forward) = 0 AND array::len($reverse) = 0 {
+                 IF !($link.newer->repeats->fact CONTAINS $link.older) AND !($link.older->repeats->fact CONTAINS $link.newer) {
                      RELATE ($link.newer)->repeats->($link.older);
                  };
              };

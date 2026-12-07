@@ -13,8 +13,8 @@ use gpui_kit::{
     fill, point, size,
 };
 use sovra_core::{
-    ScheduleItem, ScheduleStatus, TimelineMark, TimelineMarkKind, TimelineRange, WorkspaceState,
-    timeline_marks,
+    LaneMark, ScheduleItem, ScheduleStatus, TimelineMarkKind, TimelineRange, WorkspaceState,
+    lane_marks,
 };
 
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
@@ -84,17 +84,7 @@ pub(crate) fn render_schedules_view(
         ));
 
     if !form.compact || !form.open {
-        // A rate needs at least one run that finished or failed in the window;
-        // "0%" on a brand-new task would read as "everything failed".
-        let month_ago = state.now().0.saturating_sub(30 * 86_400_000);
-        let rated = state.schedule_runs.iter().any(|run| {
-            run.started_at.0 >= month_ago
-                && matches!(
-                    run.outcome,
-                    Some(sovra_core::RunOutcome::Succeeded | sovra_core::RunOutcome::Failed)
-                )
-        });
-        page = page.child(render_stats(stats, rated, form.compact, cx));
+        page = page.child(render_stats(stats, form.compact, cx));
     }
     // Which clock the times below are on, once the scheduler has said.
     if let Some(zone) = &state.local_zone {
@@ -243,17 +233,16 @@ fn render_schedule_list(
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
+    // Each task's newest run, found once for the whole list.
+    let latest = sovra_core::latest_runs(&state.schedule_runs);
     v_flex()
         .id("schedules-list")
         .test_support()
         .gap(t.space.small)
-        .children(
-            state
-                .schedules
-                .iter()
-                .enumerate()
-                .map(|(idx, item)| render_schedule_row(state, item, idx, can_share, cx)),
-        )
+        .children(state.schedules.iter().enumerate().map(|(idx, item)| {
+            let last = latest.get(item.id.as_str()).copied();
+            render_schedule_row(state, item, last, idx, can_share, cx)
+        }))
 }
 
 fn render_schedules_placeholder(
@@ -293,18 +282,17 @@ fn render_schedules_placeholder(
 
 fn render_stats(
     stats: sovra_core::ScheduleStats,
-    rated: bool,
     compact: bool,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let on_now = format!("{} of {}", stats.active_schedules, stats.total_schedules);
     let ran = stats.runs_today.to_string();
-    let rate = if rated {
-        format!("{}%", stats.success_rate_pct)
-    } else {
-        "No runs yet".to_owned()
-    };
+    // A rate needs at least one run that finished or failed in the window;
+    // "0%" on a brand-new task would read as "everything failed".
+    let rate = stats
+        .success_rate()
+        .map_or_else(|| "No runs yet".to_owned(), |rate| format!("{rate}%"));
     if compact {
         return h_flex()
             .w_full()
@@ -371,8 +359,7 @@ fn render_timeline(
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let theme = cx.theme();
-    let book = schedule_book(state);
-    let marks = timeline_marks(&book, state.now(), range);
+    let marks = lane_marks(&state.schedules, &state.schedule_runs, state.now(), range);
     #[expect(
         clippy::cast_precision_loss,
         reason = "lane count is a handful of rows"
@@ -406,16 +393,10 @@ fn render_timeline(
             .collect(),
         marks: marks
             .iter()
-            .filter_map(|mark| {
-                let lane = state
-                    .schedules
-                    .iter()
-                    .position(|item| item.id == mark.schedule_id)?;
-                Some(PlacedMark {
-                    lane,
-                    kind: mark.kind,
-                    at: unit(mark.at.0, state.now().0, range.duration_ms()),
-                })
+            .map(|mark| PlacedMark {
+                lane: mark.lane,
+                kind: mark.kind,
+                at: unit(mark.at.0, state.now().0, range.duration_ms()),
             })
             .collect(),
     };
@@ -569,19 +550,23 @@ fn render_timeline(
                             .child("Later"),
                     ),
             )
-            .child(render_legend(&marks, cx))
+            .child(render_legend(&state.schedules, &marks, cx))
     }
 }
 
-fn render_legend(marks: &[TimelineMark], cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+fn render_legend(
+    schedules: &[ScheduleItem],
+    marks: &[LaneMark],
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     // One chip per task and outcome with a count: an hourly task must not put
     // hundreds of identical chips under the chart.
-    let mut chips: Vec<(&TimelineMark, usize)> = Vec::new();
+    let mut chips: Vec<(&LaneMark, usize)> = Vec::new();
     for mark in marks {
         match chips
             .iter_mut()
-            .find(|(first, _)| first.schedule_id == mark.schedule_id && first.kind == mark.kind)
+            .find(|(first, _)| first.lane == mark.lane && first.kind == mark.kind)
         {
             Some((_, count)) => *count += 1,
             None => chips.push((mark, 1)),
@@ -596,6 +581,9 @@ fn render_legend(marks: &[TimelineMark], cx: &mut Context<Shell>) -> impl IntoEl
         .items_center()
         .children(chips.into_iter().enumerate().map(|(idx, (mark, count))| {
             let (fill_color, ring) = mark_ink(mark.kind, cx);
+            let name = schedules
+                .get(mark.lane)
+                .map_or("", |item| item.name.as_str());
             let label = match mark.kind {
                 TimelineMarkKind::Succeeded => "Finished",
                 TimelineMarkKind::Failed => "Didn't finish",
@@ -606,7 +594,7 @@ fn render_legend(marks: &[TimelineMark], cx: &mut Context<Shell>) -> impl IntoEl
             h_flex()
                 .id(("schedule-run-mark", idx))
                 .test_support()
-                .aria_label(chip_label(&mark.schedule_name, label, count))
+                .aria_label(chip_label(name, label, count))
                 .items_center()
                 .gap(t.space.compact)
                 .child(if ring {
@@ -628,7 +616,7 @@ fn render_legend(marks: &[TimelineMark], cx: &mut Context<Shell>) -> impl IntoEl
                     div()
                         .sovra_text(TextRole::Caption, cx)
                         .text_color(t.text_secondary)
-                        .child(chip_label(&mark.schedule_name, label, count)),
+                        .child(chip_label(name, label, count)),
                 )
         }))
 }
@@ -656,6 +644,7 @@ fn mark_ink(kind: TimelineMarkKind, cx: &Context<Shell>) -> (Hsla, bool) {
 fn render_schedule_row(
     state: &WorkspaceState,
     item: &ScheduleItem,
+    last_run: Option<&sovra_core::ScheduleRun>,
     idx: usize,
     can_share: bool,
     cx: &mut Context<Shell>,
@@ -702,7 +691,7 @@ fn render_schedule_row(
     };
     let cadence = item.cadence_label();
     let next = item.next_run_label(state.now(), &state.local_zone_or_utc());
-    let last = item.last_result_label(&state.schedule_runs, state.now());
+    let last = ScheduleItem::result_label(last_run, state.now());
 
     h_flex()
         .id(("schedule-row", idx))
@@ -796,14 +785,6 @@ fn render_schedule_row(
                     })),
                 ),
         )
-}
-
-fn schedule_book(state: &WorkspaceState) -> sovra_core::ScheduleBook {
-    sovra_core::ScheduleBook {
-        next_seq: 0,
-        schedules: state.schedules.clone(),
-        runs: state.schedule_runs.clone(),
-    }
 }
 
 #[expect(

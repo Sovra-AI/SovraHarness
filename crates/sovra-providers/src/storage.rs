@@ -167,7 +167,21 @@ pub struct ModelRepository {
     /// repository, so repeated requests reuse an open connection instead of
     /// paying for a new one (and a new TLS handshake) each time.
     clients: Arc<std::sync::Mutex<BTreeMap<u64, reqwest::Client>>>,
+    /// Catalogue files as last read, shared by every clone. Sending text checks
+    /// the catalogue before every batch; the check must not parse a file of
+    /// thousands of models each time when the file has not changed.
+    catalogs: Arc<std::sync::Mutex<BTreeMap<String, ReadCatalog>>>,
 }
+
+/// A catalogue file's contents with what identified the file when it was read.
+struct ReadCatalog {
+    modified: std::time::SystemTime,
+    length: u64,
+    snapshot: Arc<CatalogSnapshot>,
+}
+
+/// Connections are few; past this many remembered catalogues it starts again.
+const MAX_READ_CATALOGS: usize = 8;
 
 /// Time limits are a setting, so the cache is bounded: past this many distinct
 /// limits it starts again.
@@ -192,6 +206,7 @@ impl ModelRepository {
             credentials,
             environment_keys,
             clients: Arc::default(),
+            catalogs: Arc::default(),
         }
     }
 
@@ -287,11 +302,73 @@ impl ModelRepository {
         }
     }
 
+    /// The saved catalogue, parsed again only when the file changed. The file
+    /// is still looked at on every call (its time and length), so a catalogue
+    /// replaced or removed since the last call is never answered from memory.
+    pub(crate) fn catalog_as_saved(
+        &self,
+        id: &str,
+    ) -> Result<Option<Arc<CatalogSnapshot>>, ModelError> {
+        let file = self.catalog_path(id)?;
+        let unreadable = || ModelError("Could not read the cached catalog.".into());
+        let stamp = match std::fs::metadata(&file) {
+            Ok(metadata) => metadata.modified().ok().map(|at| (at, metadata.len())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.forget_catalog(id);
+                return Ok(None);
+            }
+            Err(_) => return Err(unreadable()),
+        };
+        if let Some((modified, length)) = stamp
+            && let Some(read) = self.read_catalogs().get(id)
+            && read.modified == modified
+            && read.length == length
+        {
+            return Ok(Some(read.snapshot.clone()));
+        }
+        let Some(snapshot) = self.load_catalog(id)?.map(Arc::new) else {
+            self.forget_catalog(id);
+            return Ok(None);
+        };
+        // The stamp was taken before the read: a file replaced in between is
+        // remembered under its old stamp and read again next time.
+        if let Some((modified, length)) = stamp {
+            let mut catalogs = self.read_catalogs();
+            if catalogs.len() >= MAX_READ_CATALOGS && !catalogs.contains_key(id) {
+                catalogs.clear();
+            }
+            catalogs.insert(
+                id.to_owned(),
+                ReadCatalog {
+                    modified,
+                    length,
+                    snapshot: snapshot.clone(),
+                },
+            );
+        }
+        Ok(Some(snapshot))
+    }
+
+    fn read_catalogs(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, ReadCatalog>> {
+        // A panic while holding the lock leaves a plain map, never a broken invariant.
+        self.catalogs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn forget_catalog(&self, id: &str) {
+        self.read_catalogs().remove(id);
+    }
+
     pub fn save_catalog(&self, id: &str, snapshot: &CatalogSnapshot) -> Result<(), ModelError> {
-        atomic_json(&self.catalog_path(id)?, snapshot)
+        let saved = atomic_json(&self.catalog_path(id)?, snapshot);
+        // Never trust a file's time alone across this repository's own writes.
+        self.forget_catalog(id);
+        saved
     }
 
     pub fn delete_catalog(&self, id: &str) -> Result<(), ModelError> {
+        self.forget_catalog(id);
         match std::fs::remove_file(self.catalog_path(id)?) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -546,6 +623,52 @@ mod tests {
         repo.delete_credential("openrouter").unwrap();
         assert_eq!(repo.load_catalog("openrouter").unwrap(), None);
         assert_eq!(repo.credential(&saved.connections[0]).unwrap().0, "");
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    /// A catalogue is parsed once while its file stays the same, and a file
+    /// changed by anyone (this repository, another copy of it, or by hand) is
+    /// read again: permission to send text must follow what is on disk.
+    #[test]
+    fn a_catalogue_is_parsed_again_only_when_its_file_changed() {
+        let path = std::env::temp_dir().join(format!(
+            "sovra-model-catalogue-reads-{}",
+            std::process::id()
+        ));
+        let repo = ModelRepository::new(
+            path.clone(),
+            Arc::new(MemoryCredentials::default()),
+            BTreeMap::new(),
+        );
+        assert!(repo.catalog_as_saved("router").unwrap().is_none());
+        let snapshot = |fetched_at| CatalogSnapshot {
+            models: vec![],
+            fetched_at,
+        };
+        repo.save_catalog("router", &snapshot(1)).unwrap();
+        let first = repo.catalog_as_saved("router").unwrap().unwrap();
+        let again = repo.catalog_as_saved("router").unwrap().unwrap();
+        assert!(
+            Arc::ptr_eq(&first, &again),
+            "the unchanged file is not parsed again"
+        );
+
+        // Written behind this repository's back, with another length.
+        let file = path.join("catalogs").join("router.json");
+        std::fs::write(&file, br#"{"models":[],"fetched_at":22222}"#).unwrap();
+        assert_eq!(
+            repo.catalog_as_saved("router").unwrap().unwrap().fetched_at,
+            22222
+        );
+        // Its own write is never answered from memory, whatever the file's time says.
+        repo.save_catalog("router", &snapshot(3)).unwrap();
+        assert_eq!(
+            repo.catalog_as_saved("router").unwrap().unwrap().fetched_at,
+            3
+        );
+        std::fs::remove_file(&file).unwrap();
+        assert!(repo.catalog_as_saved("router").unwrap().is_none());
+        assert!(repo.catalog_as_saved("../escape").is_err());
         std::fs::remove_dir_all(path).unwrap();
     }
 }

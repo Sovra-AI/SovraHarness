@@ -231,7 +231,8 @@ impl DecisionsView {
         }
     }
 
-    fn book(&self, cx: &App) -> DecisionBook {
+    /// The shared decision book: a handle to it, not a copy of every record.
+    fn book(&self, cx: &App) -> std::sync::Arc<DecisionBook> {
         self.shell
             .upgrade()
             .map(|shell| shell.read(cx).state.decisions.clone())
@@ -361,10 +362,10 @@ impl DecisionsView {
                 self.send(DecisionCommand::Load { offset: 0 }, cx);
             }
             Some(Confirmation::Accept) => {
-                if let Some(record) = self.book(cx).open {
+                if let Some(record) = self.book(cx).open.as_deref() {
                     self.send(
                         DecisionCommand::Accept {
-                            id: record.id,
+                            id: record.id.clone(),
                             expected_revision: record.revision,
                         },
                         cx,
@@ -372,10 +373,10 @@ impl DecisionsView {
                 }
             }
             Some(Confirmation::End) => {
-                if let Some(record) = self.book(cx).open {
+                if let Some(record) = self.book(cx).open.as_deref() {
                     self.send(
                         DecisionCommand::End {
-                            id: record.id,
+                            id: record.id.clone(),
                             expected_revision: record.revision,
                             reason: self.end_reason.read(cx).value().to_string(),
                         },
@@ -624,7 +625,8 @@ impl DecisionsView {
                         design::button("decision-edit", "Save a new version", cx)
                             .disabled(self.pending)
                             .on_click(cx.listener(|view, _, window, cx| {
-                                let Some(edit) = view.book(cx).open else {
+                                let book = view.book(cx);
+                                let Some(edit) = book.open.as_deref() else {
                                     return;
                                 };
                                 if let Ok(current) = edit.current() {
@@ -646,7 +648,7 @@ impl DecisionsView {
                     .child(
                         design::button("decision-copy", "Copy record and history", cx).on_click(
                             cx.listener(|view, _, _, cx| {
-                                if let Some(record) = view.book(cx).open {
+                                if let Some(record) = view.book(cx).open.as_deref() {
                                     cx.write_to_clipboard(ClipboardItem::new_string(
                                         record.text(now(), &view.zone),
                                     ));

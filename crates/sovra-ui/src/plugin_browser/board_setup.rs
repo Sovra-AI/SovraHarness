@@ -142,6 +142,10 @@ fn access_line(access: Option<&BoardAccess>) -> String {
         None => "Press Check again to look for your board at this address.".into(),
         Some(BoardAccess::Checking) => "Looking for your board…".into(),
         Some(BoardAccess::Adding) => "Signing in to your board…".into(),
+        Some(BoardAccess::ConfirmIdentity { .. }) => {
+            "A board answered at this address that this computer has never met. Nothing has been sent to it yet."
+                .into()
+        }
         Some(BoardAccess::NeedsKey { .. }) => {
             "Found your board. Type its password once so Sovra can sign in by itself from now on."
                 .into()
@@ -249,7 +253,13 @@ pub(super) fn panel(
         let needs_password = match &access {
             Some(BoardAccess::NeedsKey { .. }) => true,
             Some(BoardAccess::Failed(_)) => shell.plugins.key_tried.as_deref() == Some(&address),
-            Some(BoardAccess::Checking | BoardAccess::Adding | BoardAccess::Ready) | None => false,
+            Some(
+                BoardAccess::Checking
+                | BoardAccess::Adding
+                | BoardAccess::Ready
+                | BoardAccess::ConfirmIdentity { .. },
+            )
+            | None => false,
         };
         body = body
             .child(
@@ -291,6 +301,56 @@ pub(super) fn panel(
                     .text_color(t.text_secondary)
                     .child(access_line(access.as_ref())),
             );
+        if let Some(BoardAccess::ConfirmIdentity { fingerprint }) = &access {
+            let fingerprint = fingerprint.clone();
+            body = body.child(
+                v_flex()
+                    .id("plugin-board-identity")
+                    .test_support()
+                    .w_full()
+                    .min_w_0()
+                    .gap(t.space.compact)
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .sovra_text(TextRole::Body, cx)
+                            .child(
+                                "Is this your board? If you are on your own network and it is the board you just switched on, it is. On a shared or public network, stop here.",
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("plugin-board-fingerprint")
+                            .test_support()
+                            .w_full()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .sovra_text(TextRole::Caption, cx)
+                            .text_color(t.text_secondary)
+                            .child(format!("The board's identity code: {fingerprint}")),
+                    )
+                    .child(
+                        design::primary_button("plugin-board-trust", "Yes, this is my board", cx)
+                            .self_start()
+                            .icon(IconName::Check)
+                            .accessibility_label(format!(
+                                "Yes, this is my {name}: remember it and carry on"
+                            ))
+                            .on_click(cx.listener(move |shell, _, _, cx| {
+                                let address = shell.board_address(cx);
+                                shell.board_command(
+                                    CodeCommand::TrustBoard {
+                                        address,
+                                        fingerprint: fingerprint.clone(),
+                                    },
+                                    cx,
+                                );
+                            })),
+                    ),
+            );
+        }
         if needs_password {
             body = body.child(
                 v_flex()
@@ -415,5 +475,15 @@ mod tests {
             }))
             .contains("password once")
         );
+    }
+
+    #[test]
+    fn a_board_never_met_cannot_be_started_until_it_is_confirmed() {
+        let pi = device_model("raspberry-pi").expect("pi");
+        let unknown = BoardAccess::ConfirmIdentity {
+            fingerprint: "SHA256:abc".into(),
+        };
+        assert!(!can_start(pi, Some(&unknown)));
+        assert!(access_line(Some(&unknown)).contains("Nothing has been sent"));
     }
 }

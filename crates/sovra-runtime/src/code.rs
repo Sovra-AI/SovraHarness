@@ -146,6 +146,14 @@ fn browse_blocking(
     }
 }
 
+/// What to do about a board's sign-in.
+enum BoardStep {
+    Check,
+    /// The person confirmed the identity with this fingerprint.
+    Trust(String),
+    AddKey(sovra_core::models::ModelSecret),
+}
+
 /// A git action a session asked for; each ends with a fresh status.
 enum GitAction {
     Refresh,
@@ -158,6 +166,8 @@ struct GitTask {
     task: tokio::task::JoinHandle<()>,
     /// Only reading status: safe to cancel for an action the user asked for.
     refresh: bool,
+    /// The session's own folder is being removed: no request may start in it.
+    removing: bool,
 }
 
 /// Settings a new session copies from the one it was made from.
@@ -176,11 +186,103 @@ struct Titled {
     title: String,
 }
 
-/// A turn finished on its own (its task sends this as its last act).
+/// A turn finished on its own (its task sends this as its last act), or its
+/// stop did (see [`Actor::begin_stop`]).
 struct Finished {
     session_id: String,
     generation: u64,
     error: Option<String>,
+}
+
+/// Slow work a session asked for, done in an owned task and handed back here so
+/// the actor keeps reading commands for every other session meanwhile.
+enum Report {
+    /// A slash command's shell blocks ran; `prompt` is the expanded request.
+    Slash {
+        session_id: String,
+        generation: u64,
+        prompt: String,
+    },
+    WorktreeMade {
+        session_id: String,
+        source: Box<CodeSessionSummary>,
+        branch: String,
+        result: Result<git::CreatedWorktree, String>,
+    },
+    WorktreeRemoved {
+        session_id: String,
+        result: Result<(), String>,
+    },
+}
+
+/// The session whose turn a command needs settled first. While that turn is being
+/// stopped the command waits for it, exactly as it did when the actor itself
+/// waited; commands for every other session carry on.
+fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
+    match command {
+        CodeCommand::Send { session_id, .. }
+        | CodeCommand::Goal { session_id, .. }
+        | CodeCommand::Deploy { session_id }
+        | CodeCommand::Run { session_id }
+        | CodeCommand::RunSlash { session_id, .. }
+        | CodeCommand::Compact { session_id }
+        | CodeCommand::Undo { session_id }
+        | CodeCommand::RevertTo { session_id, .. }
+        | CodeCommand::Archive { session_id }
+        | CodeCommand::Resume { session_id }
+        | CodeCommand::NewWorktree { session_id, .. }
+        | CodeCommand::RemoveWorktree { session_id } => Some(session_id),
+        CodeCommand::Load
+        | CodeCommand::Open { .. }
+        | CodeCommand::Rename { .. }
+        | CodeCommand::SetMode { .. }
+        | CodeCommand::SetLanguage { .. }
+        | CodeCommand::SetThinking { .. }
+        | CodeCommand::SetModel { .. }
+        | CodeCommand::SaveDraft { .. }
+        | CodeCommand::Stop { .. }
+        | CodeCommand::Answer { .. }
+        | CodeCommand::SetDevice { .. }
+        | CodeCommand::NewBoardProject { .. }
+        | CodeCommand::GitRefresh { .. }
+        | CodeCommand::GitCommit { .. }
+        | CodeCommand::GitSwitch { .. }
+        | CodeCommand::ForgetApprovals { .. }
+        | CodeCommand::CheckBoardAccess { .. }
+        | CodeCommand::TrustBoard { .. }
+        | CodeCommand::AddBoardKey { .. }
+        | CodeCommand::AnswerQuestion { .. }
+        | CodeCommand::ListFolder { .. }
+        | CodeCommand::OpenFile { .. }
+        | CodeCommand::CloseFile { .. }
+        | CodeCommand::SaveFile { .. }
+        | CodeCommand::FindFiles { .. } => None,
+    }
+}
+
+/// Records the folder as the turn left it, for "Revert to here". Only a turn that
+/// has its "before" picture gets one, and never while its background commands
+/// are still writing.
+async fn capture_after(shared: &turn::Shared, data: &Path) {
+    let turn = *shared
+        .turn
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let after = if shared.tree_before(turn).is_some() && shared.running_jobs() == 0 {
+        match shadow::Shadow::new(data, Path::new(&shared.root))
+            .snapshot()
+            .await
+        {
+            Ok(tree) => Some(tree),
+            Err(error) => {
+                tracing::warn!(%error, "snapshot after turn failed; revert disabled for this turn");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    shared.record_completed_tree(after);
 }
 
 impl CodeRuntime {
@@ -195,6 +297,7 @@ impl CodeRuntime {
         let (titled, named) = async_channel::unbounded();
         let (reviewed, reviews) = async_channel::bounded(16);
         let (background, wakes) = async_channel::unbounded();
+        let (reports, reported) = async_channel::unbounded();
         let spawner = handle.clone();
         let task = handle.spawn(async move {
             let mut actor = Actor {
@@ -209,6 +312,8 @@ impl CodeRuntime {
                 slash: HashMap::new(),
                 git: HashMap::new(),
                 browse: HashMap::new(),
+                slash_runs: HashMap::new(),
+                reports,
                 finished,
                 background,
                 pending_background: std::collections::HashSet::new(),
@@ -241,6 +346,10 @@ impl CodeRuntime {
                         actor.titled(named).await;
                         continue;
                     }
+                    Ok(report) = reported.recv() => {
+                        actor.reported(report).await;
+                        continue;
+                    }
                     Ok(reviewed) = reviews.recv() => {
                         if let Err(message) = actor.goal_reviewed(reviewed).await {
                             actor.emit(CodeEvent::Error(message)).await;
@@ -254,21 +363,7 @@ impl CodeRuntime {
                         continue;
                     }
                 };
-                let draft_session = match &command {
-                    CodeCommand::SaveDraft { session_id, .. } => Some(session_id.clone()),
-                    _ => None,
-                };
-                if let Err(message) = actor.handle(command).await {
-                    actor
-                        .emit(match draft_session {
-                            Some(session_id) => CodeEvent::DraftFailed {
-                                session_id,
-                                message,
-                            },
-                            None => CodeEvent::Error(message),
-                        })
-                        .await;
-                }
+                actor.dispatch(command).await;
             }
             actor.stop_all().await;
         });
@@ -313,6 +408,11 @@ struct Running {
     task: tokio::task::JoinHandle<()>,
     /// A manual summary does not extend the preceding turn's file ownership.
     capture_files: bool,
+    /// Stop was asked for: `task` now waits for the turn to wind down and takes
+    /// its last snapshot, then reports [`Finished`].
+    stopping: bool,
+    /// Commands for this session that arrived while it was stopping, in order.
+    deferred: Vec<CodeCommand>,
 }
 
 struct Actor {
@@ -334,6 +434,10 @@ struct Actor {
     /// while listings of different folders and reads run side by side, so refreshing
     /// the whole tree after a turn never cancels its own root listing.
     browse: HashMap<(String, BrowseSlot), tokio::task::JoinHandle<()>>,
+    /// A slash command whose shell blocks are running, per session, numbered so a
+    /// stopped one's late answer is ignored.
+    slash_runs: HashMap<String, (u64, tokio::task::JoinHandle<()>)>,
+    reports: Sender<Report>,
     finished: Sender<Finished>,
     background: Sender<String>,
     pending_background: std::collections::HashSet<String>,
@@ -358,6 +462,9 @@ impl Drop for Actor {
         for (_, browse) in self.browse.drain() {
             browse.abort();
         }
+        for (_, (_, slash)) in self.slash_runs.drain() {
+            slash.abort();
+        }
         for (_, live) in self.live.drain() {
             live.shared.stop_jobs();
             live.shared.decline_all();
@@ -371,6 +478,92 @@ impl Drop for Actor {
 impl Actor {
     async fn emit(&self, event: CodeEvent) {
         let _ = self.events.send(Event::Code(event)).await;
+    }
+
+    /// Runs one command and shows its error. A command that needs a session's
+    /// turn settled waits while that turn is being stopped.
+    async fn dispatch(&mut self, command: CodeCommand) {
+        if let Some(run) = waits_for_stop(&command)
+            .and_then(|session_id| self.live.get_mut(session_id))
+            .and_then(|live| live.run.as_mut())
+            .filter(|run| run.stopping)
+        {
+            run.deferred.push(command);
+            return;
+        }
+        let draft_session = match &command {
+            CodeCommand::SaveDraft { session_id, .. } => Some(session_id.clone()),
+            _ => None,
+        };
+        if let Err(message) = self.handle(command).await {
+            self.emit(match draft_session {
+                Some(session_id) => CodeEvent::DraftFailed {
+                    session_id,
+                    message,
+                },
+                None => CodeEvent::Error(message),
+            })
+            .await;
+        }
+    }
+
+    /// Slow work handed back by its task.
+    async fn reported(&mut self, report: Report) {
+        match report {
+            Report::Slash {
+                session_id,
+                generation,
+                prompt,
+            } => {
+                if self
+                    .slash_runs
+                    .get(&session_id)
+                    .is_none_or(|(current, _)| *current != generation)
+                {
+                    return;
+                }
+                self.slash_runs.remove(&session_id);
+                if let Err(message) = self.send(session_id, prompt).await {
+                    self.emit(CodeEvent::Error(message)).await;
+                }
+            }
+            Report::WorktreeMade {
+                session_id,
+                source,
+                branch,
+                result,
+            } => {
+                if let Err(message) = self
+                    .worktree_made(session_id, *source, &branch, result)
+                    .await
+                {
+                    self.emit(CodeEvent::Error(message)).await;
+                }
+            }
+            Report::WorktreeRemoved { session_id, result } => {
+                let outcome = match result {
+                    Ok(()) => self.archive(session_id).await,
+                    Err(message) => {
+                        self.emit(CodeEvent::GitFailed {
+                            session_id,
+                            message,
+                        })
+                        .await;
+                        Ok(())
+                    }
+                };
+                if let Err(message) = outcome {
+                    self.emit(CodeEvent::Error(message)).await;
+                }
+            }
+        }
+    }
+
+    /// Stops a slash command whose shell blocks are still running.
+    fn cancel_slash(&mut self, session_id: &str) {
+        if let Some((_, task)) = self.slash_runs.remove(session_id) {
+            task.abort();
+        }
     }
 
     async fn initialize(&mut self) -> Result<(), String> {
@@ -456,7 +649,16 @@ impl Actor {
         // The session's live rules (with saved approvals) decide what may run.
         let (_, loaded) = self.configured_instructions(&folder).await?;
         self.live(&session, &loaded.config).await?;
-        let mut outputs = Vec::new();
+        if self.slash_runs.contains_key(&session_id)
+            || self
+                .live
+                .get(&session_id)
+                .is_some_and(|live| live.run.is_some())
+        {
+            return Err("The helper is still working. Stop it or wait for it to finish.".into());
+        }
+        // Each block: `Ok(command to run)` or `Err(what the prompt says instead)`.
+        let mut blocks = Vec::new();
         for block in sovra_core::code::shell_blocks(&command.template) {
             let Some(action) = (sovra_core::code::CodeToolRequest::Command {
                 command: block.clone(),
@@ -476,17 +678,48 @@ impl Actor {
             let allowed = self.live.get(&session_id).is_some_and(|live| {
                 live.shared.decision(&action, context) == sovra_core::code::Decision::Allow
             });
-            outputs.push(if allowed {
-                match slash::run_block(&folder, &block).await {
-                    Ok(output) => output,
-                    Err(message) => format!("({message})"),
-                }
+            blocks.push(if allowed {
+                Ok(block)
             } else {
-                format!("`{block}` (not run: this session asks before such commands)")
+                Err(format!(
+                    "`{block}` (not run: this session asks before such commands)"
+                ))
             });
         }
-        let prompt = sovra_core::code::expand(&command.template, arguments, &outputs);
-        self.send(session_id, prompt).await
+        if !blocks.iter().any(Result::is_ok) {
+            let outputs: Vec<String> = blocks.into_iter().filter_map(Result::err).collect();
+            let prompt = sovra_core::code::expand(&command.template, arguments, &outputs);
+            return self.send(session_id, prompt).await;
+        }
+        // The blocks run in a task of their own (each may take half a minute), so
+        // Stop, approvals and every other session are served meanwhile.
+        self.generation += 1;
+        let generation = self.generation;
+        let reports = self.reports.clone();
+        let (template, arguments, id) =
+            (command.template, arguments.to_owned(), session_id.clone());
+        let task = self.spawner.spawn(async move {
+            let mut outputs = Vec::with_capacity(blocks.len());
+            for block in blocks {
+                outputs.push(match block {
+                    Ok(block) => match slash::run_block(&folder, &block).await {
+                        Ok(output) => output,
+                        Err(message) => format!("({message})"),
+                    },
+                    Err(not_run) => not_run,
+                });
+            }
+            let prompt = sovra_core::code::expand(&template, &arguments, &outputs);
+            let _ = reports
+                .send(Report::Slash {
+                    session_id: id,
+                    generation,
+                    prompt,
+                })
+                .await;
+        });
+        self.slash_runs.insert(session_id, (generation, task));
+        Ok(())
     }
 
     fn globals(&self) -> Vec<PathBuf> {
@@ -632,7 +865,7 @@ impl Actor {
             CodeCommand::Stop { session_id } => {
                 self.paused_background.insert(session_id.clone());
                 let paused = self.pause_goal(&session_id, "Stopped by the user").await;
-                self.stop_turn(&session_id, Some("Stopped.")).await;
+                self.settle_turn(&session_id, None).await;
                 paused?;
             }
             CodeCommand::Answer {
@@ -738,9 +971,19 @@ impl Actor {
                 }
                 self.emit(CodeEvent::ApprovalsCleared { session_id }).await;
             }
-            CodeCommand::CheckBoardAccess { address } => self.board_access(address, None).await,
+            CodeCommand::CheckBoardAccess { address } => {
+                self.board_access(address, BoardStep::Check).await;
+            }
+            CodeCommand::TrustBoard {
+                address,
+                fingerprint,
+            } => {
+                self.board_access(address, BoardStep::Trust(fingerprint))
+                    .await;
+            }
             CodeCommand::AddBoardKey { address, password } => {
-                self.board_access(address, Some(password)).await;
+                self.board_access(address, BoardStep::AddKey(password))
+                    .await;
             }
             CodeCommand::Compact { session_id } => {
                 if self
@@ -838,6 +1081,8 @@ impl Actor {
                     generation,
                     task,
                     capture_files: false,
+                    stopping: false,
+                    deferred: Vec::new(),
                 });
             }
             CodeCommand::AnswerQuestion {
@@ -997,7 +1242,12 @@ impl Actor {
         if let Some(live) = self.live.get(&session_id) {
             live.shared.stop_jobs();
         }
-        self.stop_turn(&session_id, None).await;
+        let again = CodeCommand::Archive {
+            session_id: session_id.clone(),
+        };
+        if self.settle_turn(&session_id, Some(again)).await {
+            return Ok(());
+        }
         // Keep the live history available for retry if storage is unavailable.
         self.persist(&session_id, None).await?;
         self.live.remove(&session_id);
@@ -1029,21 +1279,37 @@ impl Actor {
             return Ok(());
         }
         // Commands of a running turn may hold files in the folder.
-        self.stop_turn(&session_id, None).await;
+        let again = CodeCommand::RemoveWorktree {
+            session_id: session_id.clone(),
+        };
+        if self.settle_turn(&session_id, Some(again)).await {
+            return Ok(());
+        }
         if let Some(live) = self.live.get(&session_id) {
             live.shared.cancel_jobs().await;
         }
-        match git::remove_owned_worktree(&folder, session.worktree_root.as_deref()).await {
-            Ok(()) => self.archive(session_id).await,
-            Err(message) => {
-                self.emit(CodeEvent::GitFailed {
-                    session_id,
-                    message,
+        // git may take minutes on a big tree: it runs in a task of its own and
+        // the session is archived when it reports back.
+        let reports = self.reports.clone();
+        let (id, root) = (session_id.clone(), session.worktree_root);
+        let task = self.spawner.spawn(async move {
+            let result = git::remove_owned_worktree(&folder, root.as_deref()).await;
+            let _ = reports
+                .send(Report::WorktreeRemoved {
+                    session_id: id,
+                    result,
                 })
                 .await;
-                Ok(())
-            }
-        }
+        });
+        self.git.insert(
+            session_id,
+            GitTask {
+                task,
+                refresh: false,
+                removing: true,
+            },
+        );
+        Ok(())
     }
 
     /// Remembers an "Always allow this" answer for the session's project, in memory
@@ -1153,7 +1419,14 @@ impl Actor {
                 let _ = events.send(Event::Code(event)).await;
             }
         });
-        self.git.insert(session_id, GitTask { task, refresh });
+        self.git.insert(
+            session_id,
+            GitTask {
+                task,
+                refresh,
+                removing: false,
+            },
+        );
         true
     }
 
@@ -1177,57 +1450,92 @@ impl Actor {
         let (_, loaded) = self
             .configured_instructions(Path::new(&source.folder))
             .await?;
-        let home = self
-            .config
-            .as_ref()
-            .and_then(|config| config.home.as_deref());
-        match git::new_worktree_at(
-            Path::new(&source.folder),
-            &branch,
-            loaded.config.worktree_directory.as_deref(),
-            home,
-        )
-        .await
-        {
-            Ok(created) => {
-                let title = default_session_title(&format!("{} · {}", source.title, branch.trim()));
-                let result = self
-                    .open_session(
-                        created.folder.to_string_lossy().into_owned(),
-                        source.device,
-                        Some(Template {
-                            title,
-                            mode: source.mode,
-                            model: source.model,
-                            worktree_root: Some(created.root.to_string_lossy().into_owned()),
-                        }),
-                    )
-                    .await;
-                if let Err(message) = result {
-                    let cleanup = git::remove_owned_worktree(
-                        &created.folder,
-                        Some(&created.root.to_string_lossy()),
-                    )
-                    .await;
-                    return Err(match cleanup {
-                        Ok(()) => format!(
-                            "The worktree could not be opened: {message} The new worktree was removed; its new branch remains."
-                        ),
-                        Err(cleanup) => format!(
-                            "The worktree at {} could not be opened: {message} It was preserved because cleanup failed: {cleanup}",
-                            created.folder.display()
-                        ),
-                    });
-                }
-            }
+        let home = self.config.as_ref().and_then(|config| config.home.clone());
+        // git writes a whole checkout: it runs in a task of its own and the new
+        // session opens when it reports back.
+        let reports = self.reports.clone();
+        let directory = loaded.config.worktree_directory;
+        let id = session_id.clone();
+        let task = self.spawner.spawn(async move {
+            let result = git::new_worktree_at(
+                Path::new(&source.folder),
+                &branch,
+                directory.as_deref(),
+                home.as_deref(),
+            )
+            .await;
+            let _ = reports
+                .send(Report::WorktreeMade {
+                    session_id: id,
+                    source: Box::new(source),
+                    branch,
+                    result,
+                })
+                .await;
+        });
+        self.git.insert(
+            session_id,
+            GitTask {
+                task,
+                refresh: false,
+                removing: false,
+            },
+        );
+        Ok(())
+    }
+
+    /// Opens the session for a worktree git just made, or says why there is none.
+    async fn worktree_made(
+        &mut self,
+        session_id: String,
+        source: CodeSessionSummary,
+        branch: &str,
+        result: Result<git::CreatedWorktree, String>,
+    ) -> Result<(), String> {
+        let created = match result {
+            Ok(created) => created,
             Err(message) => {
                 self.emit(CodeEvent::GitFailed {
                     session_id,
                     message,
                 })
                 .await;
+                return Ok(());
             }
-        }
+        };
+        let title = default_session_title(&format!("{} · {}", source.title, branch.trim()));
+        let result = self
+            .open_session(
+                created.folder.to_string_lossy().into_owned(),
+                source.device,
+                Some(Template {
+                    title,
+                    mode: source.mode,
+                    model: source.model,
+                    worktree_root: Some(created.root.to_string_lossy().into_owned()),
+                }),
+            )
+            .await;
+        let Err(message) = result else {
+            return Ok(());
+        };
+        // Tidying up is git again; its outcome is said when it is known.
+        let events = self.events.clone();
+        self.spawner.spawn(async move {
+            let cleanup =
+                git::remove_owned_worktree(&created.folder, Some(&created.root.to_string_lossy()))
+                    .await;
+            let text = match cleanup {
+                Ok(()) => format!(
+                    "The worktree could not be opened: {message} The new worktree was removed; its new branch remains."
+                ),
+                Err(cleanup) => format!(
+                    "The worktree at {} could not be opened: {message} It was preserved because cleanup failed: {cleanup}",
+                    created.folder.display()
+                ),
+            };
+            let _ = events.send(Event::Code(CodeEvent::Error(text))).await;
+        });
         Ok(())
     }
 
@@ -1374,10 +1682,11 @@ impl Actor {
     }
 
     async fn send(&mut self, session_id: String, prompt: String) -> Result<(), String> {
-        if self
-            .live
-            .get(&session_id)
-            .is_some_and(|live| live.run.is_some())
+        if self.slash_runs.contains_key(&session_id)
+            || self
+                .live
+                .get(&session_id)
+                .is_some_and(|live| live.run.is_some())
         {
             return Err("The helper is still working. Stop it or wait for it to finish.".into());
         }
@@ -1495,26 +1804,19 @@ impl Actor {
         let mut instructions = standing?.files;
         instructions.extend(extra);
         let harnesses = self.services.harnesses.clone();
-        // A whole-folder snapshot before the turn, so "Revert to here" can undo
-        // whatever the turn changes, including through commands.
-        let snapshot = match self
-            .config
-            .as_ref()
-            .filter(|_| !automatic && loaded.config.snapshots != Some(false))
-            .map(|config| config.directory.clone())
+        if self
+            .git
+            .get(&session_id)
+            .is_some_and(|git| git.removing && !git.task.is_finished())
         {
-            Some(data) => shadow::Shadow::new(&data, Path::new(&session.folder))
-                .snapshot()
-                .await
-                .map_err(|error| tracing::warn!(%error, "snapshot before turn failed"))
-                .ok(),
-            None => None,
-        };
+            return Err("This worktree is being removed.".into());
+        }
+        // Where snapshots are kept. They are taken inside the turn's own task (a
+        // big folder takes a while), never while the actor waits.
+        let snapshots = self.config.as_ref().map(|config| config.directory.clone());
+        let snapshot_before = !automatic && loaded.config.snapshots != Some(false);
         let live = self.live(&session, &loaded.config).await?;
         live.shared.set_mode(session.mode);
-        if let Some(tree) = snapshot {
-            live.shared.record_tree(tree);
-        }
         let helper = match &live.helper {
             Some((current, thinking, helper))
                 if *current == model && *thinking == session.thinking =>
@@ -1610,10 +1912,16 @@ impl Actor {
             ))
         };
         let live = self.live(&session, &loaded.config).await?;
+        // The turn whose "before" picture the task takes; a continuation after
+        // background work belongs to the turn already open.
+        let mut before_turn = None;
         if let Some((mark, transcript)) = rewind {
-            live.shared.begin_turn();
+            let turn = live.shared.begin_turn();
             live.shared.remember_rewind(mark, &transcript);
+            before_turn = snapshot_before.then_some(turn);
         }
+        let shared = Arc::clone(&live.shared);
+        let folder = session.folder.clone();
         live.shared.set_agent_files(agents);
         if let Some((id, prompt)) = live.shared.agent_prompt() {
             // Project content, like AGENTS.md: it can't grant permissions.
@@ -1655,6 +1963,17 @@ impl Actor {
         let _ = events.send(Event::Code(started)).await;
         let task_session = session_id.clone();
         let task = spawner.spawn(async move {
+            // A whole-folder snapshot before the turn, so "Revert to here" can undo
+            // whatever the turn changes, including through commands.
+            if let (Some(turn), Some(data)) = (before_turn, &snapshots) {
+                match shadow::Shadow::new(data, Path::new(&folder))
+                    .snapshot()
+                    .await
+                {
+                    Ok(tree) => shared.record_tree_at(turn, tree),
+                    Err(error) => tracing::warn!(%error, "snapshot before turn failed"),
+                }
+            }
             let (deltas, streamed) = async_channel::unbounded();
             let forward = {
                 let events = events.clone();
@@ -1726,6 +2045,9 @@ impl Actor {
                     }))
                     .await;
             }
+            if let Some(data) = &snapshots {
+                capture_after(&shared, data).await;
+            }
             let _ = finished
                 .send(Finished {
                     session_id: task_session,
@@ -1738,6 +2060,8 @@ impl Actor {
             generation,
             task,
             capture_files: true,
+            stopping: false,
+            deferred: Vec::new(),
         });
         live.idle_reported = false;
         // A session still called after its folder is named from this request, as
@@ -1767,11 +2091,7 @@ impl Actor {
     /// Renames a session from its first request, unless it was renamed meanwhile.
     /// Checks a board's SSH sign-in, or adds this computer's key to it with its
     /// password, off the actor; the answer arrives as [`CodeEvent::BoardAccess`].
-    async fn board_access(
-        &mut self,
-        address: String,
-        password: Option<sovra_core::models::ModelSecret>,
-    ) {
+    async fn board_access(&mut self, address: String, step: BoardStep) {
         use sovra_core::code::board_access::BoardAccess;
 
         let address = address.trim().to_owned();
@@ -1785,10 +2105,9 @@ impl Actor {
             .await;
             return;
         };
-        let pending = if password.is_some() {
-            BoardAccess::Adding
-        } else {
-            BoardAccess::Checking
+        let pending = match step {
+            BoardStep::AddKey(_) => BoardAccess::Adding,
+            BoardStep::Check | BoardStep::Trust(_) => BoardAccess::Checking,
         };
         self.emit(CodeEvent::BoardAccess {
             address: address.clone(),
@@ -1797,9 +2116,12 @@ impl Actor {
         .await;
         let events = self.events.clone();
         self.spawner.spawn(async move {
-            let access = match password {
-                Some(password) => board_key::add_key(&home, &address, &password).await,
-                None => board_key::check(&home, &address).await,
+            let access = match step {
+                BoardStep::AddKey(password) => board_key::add_key(&home, &address, &password).await,
+                BoardStep::Trust(fingerprint) => {
+                    board_key::trust(&home, &address, &fingerprint).await
+                }
+                BoardStep::Check => board_key::check(&home, &address).await,
             };
             let _ = events
                 .send(Event::Code(CodeEvent::BoardAccess { address, access }))
@@ -1846,33 +2168,15 @@ impl Actor {
             .await
     }
 
-    async fn end_turn(&self, session_id: &str, error: Option<String>, capture_files: bool) {
-        if capture_files
+    /// Saves the conversation and says the turn ended. `capture_now` takes the
+    /// turn's last snapshot here; only shutdown does, since a turn's own task (or
+    /// its stop) takes it everywhere else.
+    async fn end_turn(&self, session_id: &str, error: Option<String>, capture_now: bool) {
+        if capture_now
             && let Some(live) = self.live.get(session_id)
             && let Some(config) = &self.config
         {
-            let turn = *live
-                .shared
-                .turn
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let after = if live.shared.tree_before(turn).is_some()
-                && live.shared.running_jobs() == 0
-            {
-                match shadow::Shadow::new(&config.directory, Path::new(&live.shared.root))
-                    .snapshot()
-                    .await
-                {
-                    Ok(tree) => Some(tree),
-                    Err(error) => {
-                        tracing::warn!(%error, "snapshot after turn failed; revert disabled for this turn");
-                        None
-                    }
-                }
-            } else {
-                None
-            };
-            live.shared.record_completed_tree(after);
+            capture_after(&live.shared, &config.directory).await;
         }
         let undoable = self
             .live
@@ -1901,10 +2205,16 @@ impl Actor {
                 .as_ref()
                 .is_some_and(|run| run.generation == done.generation)
         {
-            let capture_files = live.run.take().is_some_and(|run| run.capture_files);
+            let run = live.run.take();
             let error = done.error.clone();
-            self.end_turn(&done.session_id, done.error, capture_files)
-                .await;
+            self.end_turn(&done.session_id, done.error, false).await;
+            if let Some(run) = run.filter(|run| run.stopping) {
+                // What was asked of this session while it stopped, in order.
+                for command in run.deferred {
+                    self.dispatch(command).await;
+                }
+                return;
+            }
             self.start_git(&done.session_id, GitAction::Refresh);
             if let Err(message) = self
                 .goal_after_turn(&done.session_id, error.as_deref())
@@ -1974,19 +2284,98 @@ impl Actor {
         }
     }
 
-    /// Wait for cancellation before snapshotting SDK messages and file checkpoints.
-    async fn stop_turn(&mut self, session_id: &str, notice: Option<&str>) {
+    /// Stops the session's turn without holding up the actor: the turn is
+    /// cancelled here, and a task of its own waits for it to wind down, takes the
+    /// last snapshot and reports [`Finished`], which saves the conversation and
+    /// says the turn ended. Returns whether a turn is (now) stopping; `false`
+    /// means there was none.
+    fn begin_stop(&mut self, session_id: &str, notice: &str) -> bool {
+        self.cancel_slash(session_id);
+        let Some(live) = self.live.get_mut(session_id) else {
+            return false;
+        };
+        live.shared.decline_all();
+        let Some(run) = live.run.take() else {
+            return false;
+        };
+        if run.stopping {
+            live.run = Some(run);
+            return true;
+        }
+        run.task.abort();
+        self.generation += 1;
+        let generation = self.generation;
+        let shared = Arc::clone(&live.shared);
+        let data = self
+            .config
+            .as_ref()
+            .filter(|_| run.capture_files)
+            .map(|config| config.directory.clone());
+        let finished = self.finished.clone();
+        let (turn, id, notice) = (run.task, session_id.to_owned(), notice.to_owned());
+        let task = self.spawner.spawn(async move {
+            // Wait for cancellation before snapshotting SDK messages and file
+            // checkpoints: nothing of the turn writes after this.
+            let _ = turn.await;
+            if let Some(data) = &data {
+                capture_after(&shared, data).await;
+            }
+            let _ = finished
+                .send(Finished {
+                    session_id: id,
+                    generation,
+                    error: Some(notice),
+                })
+                .await;
+        });
+        live.run = Some(Running {
+            generation,
+            task,
+            capture_files: run.capture_files,
+            stopping: true,
+            deferred: Vec::new(),
+        });
+        true
+    }
+
+    /// Stops the session's turn, or saves it when none runs. A command that must
+    /// follow the stop is put behind it and `true` is returned: it runs again,
+    /// in order, once the turn has ended.
+    async fn settle_turn(&mut self, session_id: &str, after: Option<CodeCommand>) -> bool {
+        if self.begin_stop(session_id, "Stopped.") {
+            if let Some(after) = after
+                && let Some(run) = self
+                    .live
+                    .get_mut(session_id)
+                    .and_then(|live| live.run.as_mut())
+            {
+                run.deferred.push(after);
+            }
+            return true;
+        }
+        if let Err(message) = self.persist(session_id, None).await {
+            self.emit(CodeEvent::Error(message)).await;
+        }
+        false
+    }
+
+    /// Shutdown only: ends the turn here and now, waiting for it.
+    async fn stop_turn(&mut self, session_id: &str, notice: &str) {
+        self.cancel_slash(session_id);
         let Some(live) = self.live.get_mut(session_id) else {
             return;
         };
         live.shared.decline_all();
         if let Some(run) = live.run.take() {
-            run.task.abort();
+            // A stop already under way takes the last snapshot itself.
+            if !run.stopping {
+                run.task.abort();
+            }
             let _ = run.task.await;
             self.end_turn(
                 session_id,
-                Some(notice.unwrap_or("Stopped.").to_owned()),
-                run.capture_files,
+                Some(notice.to_owned()),
+                run.capture_files && !run.stopping,
             )
             .await;
         } else if let Err(message) = self.persist(session_id, None).await {
@@ -2002,13 +2391,15 @@ impl Actor {
         for (_, browse) in self.browse.drain() {
             browse.abort();
         }
+        for (_, (_, slash)) in self.slash_runs.drain() {
+            slash.abort();
+        }
         let sessions: Vec<_> = self.live.keys().cloned().collect();
         for session in sessions {
             if let Some(live) = self.live.get(&session) {
                 live.shared.stop_jobs();
             }
-            self.stop_turn(&session, Some("Stopped when Sovra closed."))
-                .await;
+            self.stop_turn(&session, "Stopped when Sovra closed.").await;
         }
     }
 

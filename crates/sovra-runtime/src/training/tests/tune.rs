@@ -486,7 +486,7 @@ async fn a_paused_download_can_be_cancelled_and_bad_requests_are_refused_in_word
         first.tune.download(ModelKey::QwenHalf),
         DownloadStatus::Paused { received: 4096 }
     );
-    tune(&client, TuneCommand::CancelDownload);
+    tune(&client, TuneCommand::CancelDownload(ModelKey::QwenHalf));
     let cancelled = state(&client, |state| {
         state.tune.download(ModelKey::QwenHalf) == DownloadStatus::Missing
     })
@@ -518,5 +518,97 @@ async fn without_an_engine_the_section_is_unavailable() {
     let client = client(&root);
     let first = state(&client, |state| state.phase != TrainingPhase::Unavailable).await;
     assert!(!first.tune.available);
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn a_paused_run_whose_text_is_gone_can_be_started_over() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().join("training");
+    downloaded(&root, ModelKey::SmolSmall);
+    let client = tune_client(&root, Tuner::new(15));
+    let _ = state(&client, |state| state.tune.available).await;
+    teach(&client, TrainingPreset::Thorough);
+    let _ = state(&client, |state| {
+        state.tune.run.as_ref().is_some_and(|run| run.step >= 2)
+    })
+    .await;
+    // A run that is still going is never thrown away by this.
+    tune(&client, TuneCommand::Discard);
+    let refused = state(&client, |state| state.tune.error.is_some()).await;
+    assert!(refused.tune.error.unwrap().contains("paused"));
+    assert!(refused.tune.run.is_some());
+    tune(&client, TuneCommand::Pause);
+    let _ = state(&client, |state| phase(state) == Some(TunePhase::Paused)).await;
+    stop(client).await;
+
+    // The saved text went missing while Sovra was closed (a restore, a tidy-up).
+    std::fs::remove_file(root.join("tune").join("run.txt")).unwrap();
+    let client = tune_client(&root, Tuner::new(1));
+    let _ = state(&client, |state| phase(state) == Some(TunePhase::Paused)).await;
+    tune(&client, TuneCommand::Resume);
+    let stuck = state(&client, |state| {
+        state.tune.error.is_some() && phase(state) == Some(TunePhase::Paused)
+    })
+    .await;
+    assert!(stuck.tune.run.is_some(), "Continue cannot reopen it");
+    teach(&client, TrainingPreset::Quick);
+    let blocked = state(&client, |state| {
+        state
+            .tune
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("paused teaching run"))
+    })
+    .await;
+    assert_eq!(phase(&blocked), Some(TunePhase::Paused));
+
+    tune(&client, TuneCommand::Discard);
+    let cleared = state(&client, |state| state.tune.run.is_none()).await;
+    assert_eq!(cleared.tune.error, None);
+    assert!(cleared.tune.notice.is_some());
+    assert!(!root.join("tune").join("run.json").exists());
+    assert!(!root.join("tune").join("run.checkpoint").exists());
+    teach(&client, TrainingPreset::Quick);
+    let done = state(&client, |state| {
+        phase(state) == Some(TunePhase::Complete) || state.tune.error.is_some()
+    })
+    .await;
+    assert_eq!(done.tune.error, None, "a new run is accepted and finishes");
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn cancelling_one_paused_download_leaves_the_other_alone() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().join("training");
+    let models = root.join("tune").join("models");
+    let qwen = models.join("qwen2.5-0.5b-instruct.partial");
+    let smol = models.join(format!("{}.partial", ModelKey::SmolSmall.slug()));
+    for partial in [&qwen, &smol] {
+        std::fs::create_dir_all(partial).unwrap();
+        std::fs::write(partial.join("model.safetensors.part"), vec![0; 4096]).unwrap();
+    }
+    owner_only(&root);
+    let client = tune_client(&root, Tuner::new(1));
+    let first = state(&client, |state| state.tune.available).await;
+    for key in [ModelKey::QwenHalf, ModelKey::SmolSmall] {
+        assert_eq!(
+            first.tune.download(key),
+            DownloadStatus::Paused { received: 4096 }
+        );
+    }
+    tune(&client, TuneCommand::CancelDownload(ModelKey::QwenHalf));
+    let cancelled = state(&client, |state| {
+        state.tune.download(ModelKey::QwenHalf) == DownloadStatus::Missing
+    })
+    .await;
+    assert_eq!(
+        cancelled.tune.download(ModelKey::SmolSmall),
+        DownloadStatus::Paused { received: 4096 },
+        "the other model's paused download is untouched"
+    );
+    assert!(!qwen.exists());
+    assert!(smol.exists());
     stop(client).await;
 }

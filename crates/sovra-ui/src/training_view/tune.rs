@@ -277,8 +277,8 @@ impl TrainingView {
                     design::button(("tune-download-cancel", key_index(key)), "Cancel", cx)
                         .accessibility_label(format!("Cancel downloading {}", info.title))
                         .disabled(self.pending)
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.send_tune(TuneCommand::CancelDownload, cx);
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.send_tune(TuneCommand::CancelDownload(key), cx);
                         })),
                 );
         } else if matches!(status, DownloadStatus::Paused { .. }) {
@@ -290,8 +290,8 @@ impl TrainingView {
                 )
                 .accessibility_label(format!("Delete the paused download of {}", info.title))
                 .disabled(self.tune_locked())
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.send_tune(TuneCommand::CancelDownload, cx);
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.send_tune(TuneCommand::CancelDownload(key), cx);
                 })),
             );
         }
@@ -535,8 +535,51 @@ impl TrainingView {
                         view.send_tune(TuneCommand::Stop, cx);
                     })),
             );
-        Some(
+        // The way out of a paused run that can neither continue nor finish
+        // (its saved files went missing, say). It throws work away, so it asks twice.
+        let confirming = self.tune.confirm_discard && phase == TunePhase::Paused;
+        let actions = if confirming {
+            actions
+                .child(
+                    design::button("tune-discard", "Yes, start over", cx)
+                        .accessibility_label("Yes, remove this teaching run and start over")
+                        .disabled(self.pending)
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.tune.confirm_discard = false;
+                            view.send_tune(TuneCommand::Discard, cx);
+                        })),
+                )
+                .child(
+                    design::button("tune-discard-keep", "Keep this run", cx).on_click(cx.listener(
+                        |view, _, _, cx| {
+                            view.tune.confirm_discard = false;
+                            cx.notify();
+                        },
+                    )),
+                )
+        } else if phase == TunePhase::Paused {
+            actions.child(
+                design::button("tune-discard", "Start over", cx)
+                    .accessibility_label("Remove this paused teaching run and start over")
+                    .disabled(self.pending)
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.tune.confirm_discard = true;
+                        cx.notify();
+                    })),
+            )
+        } else {
+            actions
+        };
+        let card = if confirming {
+            card.child(actions).child(parts::caption(
+                "This removes the paused run and what it has learned so far. Models you already taught are kept. To keep what this run learned, choose Finish now instead.",
+                cx,
+            ))
+        } else {
             card.child(actions)
+        };
+        Some(
+            card
                 .child(parts::caption(
                     "Pausing or closing Sovra keeps everything learned so far; Continue picks up from there. Teaching gives way while you chat.",
                     cx,

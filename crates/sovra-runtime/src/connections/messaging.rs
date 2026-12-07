@@ -493,12 +493,12 @@ impl Actor {
     ) {
         let carried = id.clone();
         let task = self.messaging.sends.spawn(async move {
-            let result = tokio::time::timeout(
-                Duration::from_secs(30),
-                session.send_text(&recipient, &text),
-            )
-            .await
-            .unwrap_or_else(|_| Err(unavailable("Sending could not be confirmed.")));
+            let result =
+                super::send_patiently(session.as_ref(), &recipient, &text, Duration::from_secs(30))
+                    .await
+                    .map_err(|error| {
+                        error.unwrap_or_else(|| unavailable("Sending could not be confirmed."))
+                    });
             (id, result)
         });
         self.messaging.sending.insert(task.id(), carried);
@@ -1201,5 +1201,153 @@ mod tests {
             .unwrap();
         assert_eq!(asked["status"], json!("Review"));
         assert_eq!(session.sent.lock().unwrap().len(), 4);
+    }
+
+    /// Asks for a pause on its first `slow` calls, having "sent" the first
+    /// line of whatever it was given.
+    struct Throttled {
+        slow: Mutex<usize>,
+        wait: Duration,
+        calls: Mutex<Vec<String>>,
+    }
+    #[async_trait::async_trait]
+    impl ChannelSession for Throttled {
+        async fn send_text(&self, _chat: &str, text: &str) -> Result<String, ChannelError> {
+            self.calls.lock().unwrap().push(text.to_owned());
+            let mut slow = self.slow.lock().unwrap();
+            if *slow == 0 {
+                return Ok("last".into());
+            }
+            *slow -= 1;
+            let (_, unsent) = text.split_once('\n').unwrap_or(("", text));
+            Err(ChannelError::SlowDown {
+                retry_after: self.wait,
+                sent_parts: usize::from(unsent.len() < text.len()),
+                unsent: unsent.to_owned(),
+                message: "Slow down.".into(),
+            })
+        }
+        async fn logout(&self) {}
+        async fn stop(&self) {}
+        fn own_chat_jid(&self) -> Option<String> {
+            None
+        }
+    }
+
+    /// Regression: a long answer cut short by the service's rate limit was
+    /// left half sent and reported as failed.
+    #[tokio::test(start_paused = true)]
+    async fn a_send_asked_to_slow_down_waits_and_sends_the_rest() {
+        let session = Throttled {
+            slow: Mutex::new(2),
+            wait: Duration::from_secs(7),
+            calls: Mutex::new(Vec::new()),
+        };
+        let started = tokio::time::Instant::now();
+        let sent =
+            super::super::send_patiently(&session, "5", "one\ntwo\nthree", Duration::from_secs(30))
+                .await
+                .expect("the whole answer goes out");
+        assert_eq!(sent, "last");
+        assert_eq!(
+            *session.calls.lock().unwrap(),
+            ["one\ntwo\nthree", "two\nthree", "three"],
+            "only what was not sent yet is sent again"
+        );
+        assert!(
+            started.elapsed() >= Duration::from_secs(14),
+            "it waited as asked"
+        );
+
+        // A service that keeps saying no, or asks for a long pause, is not
+        // waited on for ever: the person hears that part did not go out.
+        let stubborn = Throttled {
+            slow: Mutex::new(usize::MAX),
+            wait: Duration::from_secs(1),
+            calls: Mutex::new(Vec::new()),
+        };
+        let error =
+            super::super::send_patiently(&stubborn, "5", "one\ntwo", Duration::from_secs(30))
+                .await
+                .expect_err("gives up")
+                .expect("with the service's reason");
+        assert!(matches!(error, ChannelError::Failed(_)), "{error:?}");
+        assert!(
+            error.to_string().contains("Part of this message was sent"),
+            "{error}"
+        );
+        assert_eq!(
+            stubborn.calls.lock().unwrap().len(),
+            super::super::MAX_SLOW_DOWNS + 1
+        );
+        let long = Throttled {
+            slow: Mutex::new(1),
+            wait: Duration::from_hours(1),
+            calls: Mutex::new(Vec::new()),
+        };
+        let error = super::super::send_patiently(&long, "5", "one", Duration::from_secs(30))
+            .await
+            .expect_err("an hour is not waited out");
+        assert_eq!(error, Some(ChannelError::Failed("Slow down.".into())));
+        assert_eq!(long.calls.lock().unwrap().len(), 1);
+    }
+
+    fn whatsapp_failed(retry_after: Option<Duration>) -> sovra_core::connections::ChannelEvent {
+        sovra_core::connections::ChannelEvent::Failed {
+            message: "WhatsApp paused this account.".into(),
+            retry_after,
+        }
+    }
+
+    /// Regression: a failure on a linked account left it shown as connected
+    /// with no session, and nothing tried again.
+    #[tokio::test(start_paused = true)]
+    async fn a_passing_failure_on_a_linked_account_is_tried_again_and_a_lasting_one_waits() {
+        let (mut actor, told) = actor_with_events(Arc::new(Session::default()));
+        actor
+            .whatsapp_event(whatsapp_failed(Some(Duration::from_mins(30))))
+            .await;
+        assert!(
+            matches!(
+                actor.state.whatsapp,
+                WhatsAppStatus::Connected { online: false, .. }
+            ),
+            "{:?}",
+            actor.state.whatsapp
+        );
+        assert!(actor.whatsapp.session.is_none());
+        assert!(
+            actor.retries.contains_key(&ChannelKind::WhatsApp),
+            "a later try is booked"
+        );
+        assert!(actor.state.waiting_for_reconnect.is_empty());
+
+        // The same failure with nothing to wait out: no try is left booked.
+        actor.whatsapp_event(whatsapp_failed(None)).await;
+        assert!(!actor.retries.contains_key(&ChannelKind::WhatsApp));
+        assert!(
+            actor
+                .state
+                .waiting_for_reconnect
+                .contains(&ChannelKind::WhatsApp)
+        );
+        let mut waiting = false;
+        while let Ok(event) = told.try_recv() {
+            waiting |= matches!(
+                event,
+                sovra_core::Event::Connections(ConnectionEvent::WaitingForReconnect {
+                    channel: ChannelKind::WhatsApp,
+                    waiting: true,
+                })
+            );
+        }
+        assert!(waiting, "the screen is told Sovra stopped trying");
+    }
+
+    #[test]
+    fn a_pause_the_service_named_is_never_cut_short_by_the_usual_wait() {
+        let usual = super::super::retry_wait(0);
+        assert_eq!(usual.max(Duration::from_mins(30)), Duration::from_mins(30));
+        assert_eq!(usual.max(Duration::ZERO), usual);
     }
 }

@@ -119,7 +119,7 @@ impl TerminalRuntime {
             };
         };
         let host = host::detect(&config).await;
-        let policy = load_policy(&config.settings_path).await;
+        let (policy, problem) = load_policy(&config.settings_path).await;
         tracing::info!(
             os = %host.os_version,
             shell = %host.shell_path,
@@ -146,6 +146,9 @@ impl TerminalRuntime {
             handle: handle.clone(),
         });
         shared.emit(TerminalEvent::Ready { host, policy });
+        if let Some(problem) = problem {
+            shared.emit(TerminalEvent::Notice(problem.to_owned()));
+        }
         // Resolve the login environment now so the first command does not wait for it.
         let warm = Arc::clone(&shared);
         drop(handle.spawn(async move {
@@ -299,10 +302,15 @@ impl Shared {
     }
 }
 
-async fn load_policy(path: &Path) -> TerminalPolicy {
+/// Said when the saved rules could not be used. The file is kept, never lost.
+const RULES_UNREADABLE_TEXT: &str = "Sovra couldn't read your saved terminal rules, so it started with the standard ones. The old rules are kept beside the new ones, in a file whose name ends in “unreadable”.";
+const RULES_NEWER_TEXT: &str = "Your saved terminal rules were written by a newer version of Sovra, so this version started with the standard ones. The saved rules are kept beside the new ones, in a file whose name ends in “unreadable”.";
+
+/// The saved rules, and what to tell the person when they could not be used.
+async fn load_policy(path: &Path) -> (TerminalPolicy, Option<&'static str>) {
     match tokio::fs::read(path).await {
         Ok(bytes) => match serde_json::from_slice::<SettingsFile>(&bytes) {
-            Ok(file) if file.version == SETTINGS_VERSION => file.policy,
+            Ok(file) if file.version == SETTINGS_VERSION => (file.policy, None),
             // The next save replaces the file. Rules written by a newer Sovra, or
             // a damaged file, are moved aside first so they are not lost for good.
             Ok(file) => {
@@ -311,18 +319,20 @@ async fn load_policy(path: &Path) -> TerminalPolicy {
                     "unknown terminal settings version; kept aside, using defaults"
                 );
                 keep_aside(path).await;
-                TerminalPolicy::default()
+                (TerminalPolicy::default(), Some(RULES_NEWER_TEXT))
             }
             Err(error) => {
                 tracing::warn!(%error, "unreadable terminal settings; kept aside, using defaults");
                 keep_aside(path).await;
-                TerminalPolicy::default()
+                (TerminalPolicy::default(), Some(RULES_UNREADABLE_TEXT))
             }
         },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => TerminalPolicy::default(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            (TerminalPolicy::default(), None)
+        }
         Err(error) => {
             tracing::warn!(%error, "could not read terminal settings; using defaults");
-            TerminalPolicy::default()
+            (TerminalPolicy::default(), None)
         }
     }
 }

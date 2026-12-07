@@ -529,6 +529,19 @@ impl MemoryStore for SurrealStore {
     ) -> Result<Vec<sovra_core::MemoryEmbeddingInput>, MemoryError> {
         self.embedding_inputs(setting, ids).await
     }
+    async fn memory_embedding_backlog(
+        &self,
+        setting: &sovra_core::MemorySemanticSetting,
+        after: Option<sovra_core::MemoryCursor>,
+    ) -> Result<
+        (
+            Vec<sovra_core::MemoryEmbeddingInput>,
+            Option<sovra_core::MemoryCursor>,
+        ),
+        MemoryError,
+    > {
+        self.embedding_backlog(setting, after).await
+    }
     async fn commit_memory_vectors(
         &self,
         setting: &sovra_core::MemorySemanticSetting,
@@ -669,6 +682,23 @@ impl MemoryStore for SurrealStore {
     ) -> Result<(), MemoryError> {
         self.fail(claim, message, at).await
     }
+    async fn release_memory(
+        &self,
+        claim: &sovra_core::MemoryClaim,
+        at: Timestamp,
+    ) -> Result<(), MemoryError> {
+        self.release(claim, at).await
+    }
+    async fn extend_memory_claim(
+        &self,
+        claim: &sovra_core::MemoryClaim,
+        at: Timestamp,
+    ) -> Result<Timestamp, MemoryError> {
+        self.extend_claim(claim, at).await
+    }
+    async fn memory_next_due(&self, at: Timestamp) -> Result<Option<Timestamp>, MemoryError> {
+        self.next_due(at).await
+    }
     async fn memory_job(&self, episode: &EpisodeId) -> Result<sovra_core::MemoryJob, MemoryError> {
         self.read_job(episode).await
     }
@@ -790,7 +820,7 @@ impl MemoryStore for SurrealStore {
     async fn stop_memory(&self, id: &FactId, at: Timestamp) -> Result<(), MemoryError> {
         let updated: Vec<RecordId> = self.query(
             "BEGIN TRANSACTION; UPDATE meta:memory_facts SET revision += 1; UPDATE $fact SET stopped_at = stopped_at ?? $at, invalid_at = invalid_at ?? $at, expired_at = expired_at ?? $at RETURN VALUE id;
-             UPDATE episode SET raw_withdrawn_at = raw_withdrawn_at ?? $at WHERE id IN (SELECT VALUE episode FROM memory_job WHERE fact_ids CONTAINS $fact);
+             UPDATE (SELECT VALUE id FROM (SELECT VALUE episode FROM memory_job WHERE fact_ids CONTAINS $fact)) SET raw_withdrawn_at = raw_withdrawn_at ?? $at;
              UPDATE memory_job SET state = 'cancelled', token = NONE
                  WHERE state IN ['pending', 'processing'] AND (episode.revoked_at IS NOT NONE OR episode.raw_withdrawn_at IS NOT NONE);
              COMMIT TRANSACTION;",
@@ -2202,3 +2232,5 @@ mod tests {
         assert_eq!(remote.address(), "ws://localhost:8000");
     }
 }
+#[cfg(test)]
+mod traversal_tests;

@@ -171,6 +171,9 @@ impl LoadedCode for WasmCode {
         let mut store = Store::new(
             &self.engine,
             Guest {
+                // Growing past the cap answers -1 to the plugin, as WebAssembly
+                // defines, so its own code can say what it could not do; it is
+                // deliberately not made a trap (`memory_cannot_grow_past_the_cap`).
                 limits: StoreLimitsBuilder::new()
                     .memory_size(MEMORY_LIMIT)
                     .memories(1)
@@ -292,9 +295,6 @@ fn explain(problem: &wasmi::Error) -> String {
     tracing::debug!(%problem, "plugin code stopped");
     match problem.as_trap_code() {
         Some(TrapCode::OutOfFuel) => TOOK_TOO_LONG.into(),
-        Some(TrapCode::GrowthOperationLimited) => {
-            "The plugin's code needed more memory than Sovra allows and was stopped.".into()
-        }
         Some(_) => "The plugin's code crashed. Try again, or tell its maker.".into(),
         // Only Sovra's own functions stop a running call without a trap code, and
         // their messages are written for people (a blocked address, too many

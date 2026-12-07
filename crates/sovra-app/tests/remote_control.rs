@@ -224,20 +224,24 @@ async fn real_phone_pairs_reconnects_from_disk_and_never_replays_uncertain_input
         }
     ));
     assert!(state(&desktop).await.generation.is_none());
-    assert!(matches!(
-        phone
-            .control(
-                UiRequest::Type {
-                    text: "must not send".into()
-                },
-                Some("observed".into())
-            )
-            .await,
-        RemoteResponse::Error {
-            code: ErrorCode::StaleSession,
-            ..
-        }
-    ));
+    let refused = phone
+        .control(
+            UiRequest::Type {
+                text: "must not send".into(),
+            },
+            Some("observed".into()),
+        )
+        .await;
+    assert!(
+        matches!(
+            refused,
+            RemoteResponse::Error {
+                code: ErrorCode::StaleSession,
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
     phone.close().await;
     tokio::task::spawn_blocking(move || desktop.shutdown_blocking())
         .await

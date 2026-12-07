@@ -228,6 +228,83 @@ fn state_label_words(state: CallState) -> &'static str {
     }
 }
 
+/// Every session's transcript, each behind a shared handle.
+///
+/// The Code page draws from the transcript on every frame and cannot hold the
+/// state borrowed while it builds its rows, so it used to copy the whole
+/// conversation (every prompt, reply, tool output and diff line) once per
+/// event. It now takes [`Self::shared`], which copies nothing. A change copies
+/// the transcript only if a reader still holds the old one, so a reader lets
+/// go of its handle before the next event is folded in.
+///
+/// Reads and writes look like the map this replaced.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Transcripts(std::collections::BTreeMap<String, std::sync::Arc<CodeTranscript>>);
+
+impl Transcripts {
+    pub fn get(&self, session_id: &str) -> Option<&CodeTranscript> {
+        self.0.get(session_id).map(std::sync::Arc::as_ref)
+    }
+
+    /// The session's transcript to keep across a frame without copying it.
+    pub fn shared(&self, session_id: &str) -> Option<std::sync::Arc<CodeTranscript>> {
+        self.0.get(session_id).cloned()
+    }
+
+    pub fn insert(
+        &mut self,
+        session_id: String,
+        transcript: CodeTranscript,
+    ) -> Option<CodeTranscript> {
+        self.0
+            .insert(session_id, std::sync::Arc::new(transcript))
+            .map(std::sync::Arc::unwrap_or_clone)
+    }
+
+    pub fn remove(&mut self, session_id: &str) -> Option<CodeTranscript> {
+        self.0
+            .remove(session_id)
+            .map(std::sync::Arc::unwrap_or_clone)
+    }
+
+    /// The session's transcript to change, made empty first when it is new.
+    /// Copies it only while a reader still holds a handle from [`Self::shared`].
+    pub fn entry_mut(&mut self, session_id: &str) -> &mut CodeTranscript {
+        if !self.0.contains_key(session_id) {
+            self.0
+                .insert(session_id.to_owned(), std::sync::Arc::default());
+        }
+        let shared = self
+            .0
+            .get_mut(session_id)
+            .expect("the transcript was added just above when it was missing");
+        std::sync::Arc::make_mut(shared)
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &CodeTranscript)> {
+        self.0
+            .iter()
+            .map(|(session_id, transcript)| (session_id.as_str(), transcript.as_ref()))
+    }
+}
+
+impl std::ops::Index<&str> for Transcripts {
+    type Output = CodeTranscript;
+
+    /// Panics when the session has no transcript, as a map does; tests use it.
+    fn index(&self, session_id: &str) -> &CodeTranscript {
+        &self.0[session_id]
+    }
+}
+
 impl CodeTranscript {
     /// Whether the helper said anything in this turn's latest reply.
     fn last_reply_has_text(&self) -> bool {
@@ -583,6 +660,46 @@ mod tests {
     use super::{CallKind, CallState, CodeCall, CodeEntry, CodeTranscript, MAX_ENTRIES};
     use crate::code::diff::FileChange;
     use crate::code::tools::{TodoItem, TodoStatus};
+
+    /// 9.2: the Code page shares the transcript instead of copying it, and a
+    /// change copies it only while a reader still holds the old one.
+    #[test]
+    fn a_shared_transcript_is_copied_only_while_a_reader_holds_it() {
+        let mut transcripts = super::Transcripts::default();
+        assert!(transcripts.is_empty());
+        transcripts.entry_mut("s1").start("first");
+        let before = std::ptr::from_ref(transcripts.get("s1").unwrap());
+
+        // No reader: the next change is made in place.
+        transcripts.entry_mut("s1").delta(false, "reply");
+        assert_eq!(std::ptr::from_ref(transcripts.get("s1").unwrap()), before);
+
+        // A reader's handle is the same transcript, not a copy of it.
+        let reader = transcripts.shared("s1").unwrap();
+        assert_eq!(std::sync::Arc::as_ptr(&reader), before);
+        let seen = reader.entries.len();
+        // While it is held, a change leaves what the reader sees untouched.
+        transcripts.entry_mut("s1").start("second");
+        assert_eq!(reader.entries.len(), seen);
+        assert!(transcripts["s1"].entries.len() > seen);
+        // Let go first, as the page does before an event, and nothing is copied.
+        drop(reader);
+        let now = std::ptr::from_ref(transcripts.get("s1").unwrap());
+        transcripts.entry_mut("s1").delta(false, "more");
+        assert_eq!(std::ptr::from_ref(transcripts.get("s1").unwrap()), now);
+
+        // It still reads and writes like the map it replaced.
+        assert_eq!(transcripts.len(), 1);
+        assert_eq!(
+            transcripts.iter().map(|(id, _)| id).collect::<Vec<_>>(),
+            ["s1"]
+        );
+        let taken = transcripts.insert("s1".into(), CodeTranscript::default());
+        assert!(taken.is_some_and(|old| !old.entries.is_empty()));
+        assert_eq!(transcripts.remove("s1"), Some(CodeTranscript::default()));
+        assert_eq!(transcripts.get("s1"), None);
+        assert_eq!(transcripts.shared("s1"), None);
+    }
 
     #[test]
     fn rewind_uses_absolute_positions_and_refuses_expired_or_future_boundaries() {

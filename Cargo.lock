@@ -15570,6 +15570,7 @@ dependencies = [
  "sovra-core",
  "tar",
  "tempfile",
+ "tracing",
  "umap-rs",
  "unicode-normalization",
  "xberg",

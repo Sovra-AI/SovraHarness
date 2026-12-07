@@ -839,11 +839,15 @@ impl ModelsView {
         if self.groups_form.is_open(Panel::Explain) {
             body = body.child(Self::render_explainer("groups-intro", true, cx));
         }
-        if let Some(steps) = self.render_first_steps(cx) {
+        // Worked out once for this draw: the list at the top and the open page
+        // both go by it.
+        let first_steps = self.groups.first_steps();
+        let new_group = !first_steps.is_empty();
+        if let Some(steps) = Self::render_first_steps(first_steps, cx) {
             body = body.child(steps);
         }
         body.child(self.render_page_tabs(cx))
-            .child(self.render_group_page(self.current_page(), cx))
+            .child(self.render_group_page(self.current_page(), new_group, cx))
             .into_any_element()
     }
 
@@ -1741,8 +1745,10 @@ impl ModelsView {
     }
 
     /// "Getting started": what this new group still has to do, each with a button.
-    fn render_first_steps(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let steps = self.groups.first_steps();
+    fn render_first_steps(
+        steps: Vec<sovra_core::group::FirstStep>,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         if steps.is_empty() {
             return None;
         }
@@ -1856,6 +1862,7 @@ impl ModelsView {
     fn render_group_page(
         &self,
         page: GroupPage,
+        new_group: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
@@ -1873,7 +1880,6 @@ impl ModelsView {
             && (self.groups.invite.is_some() || self.groups.short_code.is_some());
         // A group still getting started sees the steps; once it is going, the
         // page leads with what is in it and keeps the steps one press away.
-        let new_group = !self.groups.first_steps().is_empty();
         let steps_open = new_group != self.groups_form.is_open(Panel::HowTo);
         v_flex()
             .id(SharedString::from(format!("groups-pane-{}", page.id())))

@@ -620,6 +620,33 @@ fn roster_and_activity_track_changes() {
     assert_eq!(member_id_for("!!", &roster.members), "helper");
     roster.apply(&TeamEvent::MemberRemoved { id: "theo".into() });
     assert!(roster.get("theo").is_none());
+    // A removed helper is kept, with what was written for it, so the removal
+    // can be undone; putting it back clears it from the removed list.
+    assert_eq!(
+        roster
+            .removed
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        ["theo"]
+    );
+    let kept = roster.removed[0].clone();
+    assert_eq!(kept.role, "Tech helper");
+    roster.apply(&TeamEvent::MemberSaved(kept));
+    assert!(roster.get("theo").is_some());
+    assert_eq!(roster.removed, Vec::new());
+    roster.apply(&TeamEvent::MemberRemoved { id: "theo".into() });
+    assert_eq!(roster.removed.len(), 1);
+    let mut with_theo = team();
+    with_theo.push(helper_templates().remove(0));
+    with_theo.last_mut().unwrap().id = "theo".into();
+    roster.apply(&TeamEvent::Loaded { members: with_theo });
+    assert_eq!(
+        roster.removed,
+        Vec::new(),
+        "a helper on the team is not also removed"
+    );
+    roster.apply(&TeamEvent::MemberRemoved { id: "theo".into() });
 
     let members = team();
     let mut activity = TeamActivity::new(1, &members, &["sam".into(), "kai".into()]);

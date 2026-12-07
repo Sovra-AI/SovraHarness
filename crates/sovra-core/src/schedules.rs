@@ -251,7 +251,17 @@ impl ScheduleItem {
     }
 
     pub fn last_result_label(&self, runs: &[ScheduleRun], now: Timestamp) -> String {
-        let Some(run) = runs.iter().rev().find(|run| run.schedule_id == self.id) else {
+        Self::result_label(
+            runs.iter().rev().find(|run| run.schedule_id == self.id),
+            now,
+        )
+    }
+
+    /// [`Self::last_result_label`] for a run already looked up, so a page that
+    /// lists every task finds each task's newest run in one pass
+    /// ([`latest_runs`]) instead of scanning the runs once per row.
+    pub fn result_label(run: Option<&ScheduleRun>, now: Timestamp) -> String {
+        let Some(run) = run else {
             return "Never run".to_owned();
         };
         if run.finished_at.is_none() {
@@ -426,6 +436,17 @@ pub struct ScheduleStats {
     pub active_schedules: usize,
     pub runs_today: u32,
     pub success_rate_pct: u8,
+    /// Runs in the window that finished or failed: what the rate is out of.
+    pub decided_runs: u32,
+}
+
+impl ScheduleStats {
+    /// The success rate, or `None` when no run has finished or failed yet:
+    /// "0%" on a brand-new task would read as "everything failed".
+    #[must_use]
+    pub fn success_rate(&self) -> Option<u8> {
+        (self.decided_runs > 0).then_some(self.success_rate_pct)
+    }
 }
 
 /// Window drawn on the swimlane graph.
@@ -1371,6 +1392,7 @@ pub fn compute_stats_for(
         active_schedules,
         runs_today,
         success_rate_pct,
+        decided_runs: u32::try_from(decided).unwrap_or(u32::MAX),
     }
 }
 
@@ -1379,22 +1401,53 @@ pub fn timeline_marks(
     now: Timestamp,
     range: TimelineRange,
 ) -> Vec<TimelineMark> {
+    lane_marks(&book.schedules, &book.runs, now, range)
+        .into_iter()
+        .filter_map(|mark| {
+            let item = book.schedules.get(mark.lane)?;
+            Some(TimelineMark {
+                schedule_id: item.id.clone(),
+                schedule_name: item.name.clone(),
+                at: mark.at,
+                kind: mark.kind,
+            })
+        })
+        .collect()
+}
+
+/// One mark on the swimlane graph, placed by row: `lane` is the task's index
+/// in the list the marks were made from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaneMark {
+    pub lane: usize,
+    pub at: Timestamp,
+    pub kind: TimelineMarkKind,
+}
+
+/// [`timeline_marks`] over borrowed lists, with each mark's row instead of a
+/// copy of the task's id and name: the page redraws this on each render.
+pub fn lane_marks(
+    schedules: &[ScheduleItem],
+    runs: &[ScheduleRun],
+    now: Timestamp,
+    range: TimelineRange,
+) -> Vec<LaneMark> {
     let span = range.duration_ms();
     let start = Timestamp(now.0.saturating_sub(span));
     let end = Timestamp(now.0.saturating_add(span));
-    // One lookup table instead of a scan of every task per run: the page
-    // redraws this on each render.
-    let by_id: std::collections::HashMap<&str, &ScheduleItem> = book
-        .schedules
-        .iter()
-        .map(|item| (item.id.as_str(), item))
-        .collect();
-    let mut marks = Vec::with_capacity(book.runs.len() + book.schedules.len());
-    for run in &book.runs {
+    // One lookup table instead of a scan of every task per run. The first row
+    // wins for a repeated id, as a search from the top would.
+    let mut by_id: std::collections::HashMap<&str, usize> =
+        std::collections::HashMap::with_capacity(schedules.len());
+    for (lane, item) in schedules.iter().enumerate() {
+        by_id.entry(item.id.as_str()).or_insert(lane);
+    }
+    let mut marks = Vec::with_capacity(runs.len() + schedules.len());
+    for run in runs {
         if run.started_at.0 < start.0 || run.started_at.0 > end.0 {
             continue;
         }
-        let Some(item) = by_id.get(run.schedule_id.as_str()) else {
+        let Some(lane) = by_id.get(run.schedule_id.as_str()).copied() else {
             continue;
         };
         let kind = match run.outcome {
@@ -1403,27 +1456,36 @@ pub fn timeline_marks(
             Some(RunOutcome::Skipped) => TimelineMarkKind::Skipped,
             None => TimelineMarkKind::InFlight,
         };
-        marks.push(TimelineMark {
-            schedule_id: item.id.clone(),
-            schedule_name: item.name.clone(),
+        marks.push(LaneMark {
+            lane,
             at: run.started_at,
             kind,
         });
     }
-    for item in &book.schedules {
+    for (lane, item) in schedules.iter().enumerate() {
         if item.status == ScheduleStatus::Paused {
             continue;
         }
         if item.next_run_at.0 >= start.0 && item.next_run_at.0 <= end.0 {
-            marks.push(TimelineMark {
-                schedule_id: item.id.clone(),
-                schedule_name: item.name.clone(),
+            marks.push(LaneMark {
+                // Same row as this task's runs, also for a repeated id.
+                lane: by_id.get(item.id.as_str()).copied().unwrap_or(lane),
                 at: item.next_run_at,
                 kind: TimelineMarkKind::Next,
             });
         }
     }
     marks
+}
+
+/// The newest recorded run of every task, by task id, in one pass.
+pub fn latest_runs(runs: &[ScheduleRun]) -> std::collections::HashMap<&str, &ScheduleRun> {
+    let mut latest = std::collections::HashMap::new();
+    for run in runs {
+        // Runs are kept oldest first, so a later one replaces an earlier one.
+        latest.insert(run.schedule_id.as_str(), run);
+    }
+    latest
 }
 
 pub fn snapshot_event(book: &ScheduleBook, zone: &LocalZone) -> ScheduleEvent {
@@ -2693,6 +2755,46 @@ mod tests {
         assert_eq!(stats.active_schedules, 1);
         assert_eq!(stats.runs_today, 3);
         assert_eq!(stats.success_rate_pct, 66);
+        assert_eq!(stats.success_rate(), Some(66));
+        // No finished run yet is "no rate", not 0%.
+        let mut unfinished = book.clone();
+        for run in &mut unfinished.runs {
+            run.outcome = None;
+            run.finished_at = None;
+        }
+        let none = compute_stats(&unfinished, Timestamp(NINE + 3 * HOUR_MS), &utc());
+        assert_eq!(none.success_rate(), None);
+        assert_eq!(
+            compute_stats(&ScheduleBook::default(), Timestamp(0), &utc()).success_rate(),
+            None
+        );
+        // The row-placed marks agree with the named ones, and the newest run
+        // per task is found in one pass.
+        let lanes = lane_marks(
+            &book.schedules,
+            &book.runs,
+            Timestamp(NINE + 3 * HOUR_MS),
+            TimelineRange::Hours24,
+        );
+        let named = timeline_marks(&book, Timestamp(NINE + 3 * HOUR_MS), TimelineRange::Hours24);
+        assert_eq!(lanes.len(), named.len());
+        assert!(lanes.iter().zip(&named).all(|(lane, mark)| lane.lane == 0
+            && lane.at == mark.at
+            && lane.kind == mark.kind
+            && mark.schedule_name == "Brief"));
+        assert_eq!(
+            latest_runs(&book.runs)
+                .get("sched-1")
+                .map(|run| run.id.as_str()),
+            Some("r3")
+        );
+        assert_eq!(
+            ScheduleItem::result_label(
+                latest_runs(&book.runs).get("sched-1").copied(),
+                Timestamp(NINE + 3 * HOUR_MS)
+            ),
+            book.schedules[0].last_result_label(&book.runs, Timestamp(NINE + 3 * HOUR_MS))
+        );
         let marks = timeline_marks(&book, Timestamp(NINE + 3 * HOUR_MS), TimelineRange::Hours24);
         assert!(
             marks

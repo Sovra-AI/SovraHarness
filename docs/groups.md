@@ -358,11 +358,36 @@ restarts without a goodbye, its first message arrives on a new connection and
 the other side answers on that one instead of dialling the address it had,
 which can hang for about thirty seconds. Computers on `sovra/group/1` still
 use one connection each way. Catching up runs with every computer at once, in rounds of
-at most 1 MiB of shared items, and allows five minutes per exchange. Frames are
+at most 1 MiB of shared items, and allows five minutes per exchange. Each round
+starts with a short question (`PeerRequest::SyncCheck`: a count and a hash of
+the membership history and of each lane's items); when both computers hold the
+same, nothing else is sent. Only when they differ does the asker send the list
+of everything it holds (`PeerRequest::Sync`). A computer on a Sovra from before
+the short question cannot read it and answers "malformed"; it is then sent the
+full list, as before, and asked the short question again an hour later. Frames are
 deflated when both computers offer `sovra/group/2`; a computer that only knows
 `sovra/group/1` is still served plain JSON. An item already on its way to a
 computer is not sent to it a second time by a catch-up that starts meanwhile. Hole punching and relay fallback are iroh's, on the
 Internet preset.
+
+Anyone who knows a computer's device key can connect to it (the key is in
+every invitation and announced on the local network), so `sovra-mesh` limits
+what a connection can make this computer hold before it knows who is asking
+(`Limits` in `crates/sovra-mesh/src/lib.rs`):
+
+| Limit | Value |
+| --- | --- |
+| Incoming connections at once | 256; further ones are refused when they arrive. |
+| Requests at once on one connection | 16 two-way streams; further requests wait, they are not refused. |
+| Time for a request to arrive | 60 seconds plus 60 seconds for each MiB already received. A stream that stalls or trickles is reset. |
+| Requests still arriving or being unpacked, all connections together | 128 MiB (16 messages of the 8 MiB maximum); beyond it a stream is reset and the sender may try again. |
+| A computer no group here knows (`PeerHandler::knows`) | Its requests are read one at a time and only up to 64 KiB, on the wire and unpacked. That is enough to ask to join, which is all such a computer may do. |
+
+One-way streams are left at iroh's default because iroh-gossip, on the same
+endpoint, uses them. A message of 256 KiB or more is deflated, inflated and
+parsed on the runtime's blocking threads (`GroupTransport::offload_with`), not
+on an async worker, so other group traffic does not wait behind it.
+
 There is no Sovra server in the path, and there is no promise that packets
 stay on the local network unless every participant was launched with `local`.
 

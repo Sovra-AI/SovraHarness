@@ -294,13 +294,19 @@ fn the_book_folds_events_and_forgets_removed_places() {
     });
     assert!(book.browsing.as_ref().is_some_and(|b| b.listing.is_some()));
 
-    book.apply(&StorageEvent::SaveRefused("bad keys".into()));
+    book.apply(&StorageEvent::SaveRefused {
+        message: "bad keys".into(),
+        token: 4,
+    });
     assert_eq!(book.refused.as_deref(), Some("bad keys"));
+    assert_eq!(book.answered, Some(4));
     book.apply(&StorageEvent::Saved {
         id: "place-1".into(),
         name: "Family photos".into(),
+        token: 5,
     });
     assert_eq!(book.refused, None);
+    assert_eq!(book.answered, Some(5));
     assert!(
         book.notice
             .as_deref()

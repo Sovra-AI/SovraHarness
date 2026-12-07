@@ -732,27 +732,35 @@ impl ModelsView {
             let refresh_id = connection.id.clone();
             let remove_id = connection.id.clone();
             let manual_id = connection.id.clone();
-            let status = self.state.catalogs.get(&connection.id).map_or_else(
-                || "Not checked yet".to_owned(),
-                |catalog| {
-                    if catalog.loading {
-                        "Checking…".to_owned()
-                    } else if catalog.error.is_some() {
-                        "Can't connect right now · choose Edit to fix it".to_owned()
-                    } else {
-                        let count = catalog.snapshot.models.len();
-                        format!(
-                            "{count} AI model{} available{}",
-                            if count == 1 { "" } else { "s" },
-                            if catalog.cached {
-                                " · last known list"
-                            } else {
-                                ""
-                            }
-                        )
-                    }
-                },
-            );
+            let unchecked = || match &connection.problem {
+                // Kept in the list so it can be fixed or removed, never used.
+                Some(problem) => {
+                    format!("Can't be used as it is · {problem} Choose Edit to fix it, or Remove.")
+                }
+                None => "Not checked yet".to_owned(),
+            };
+            let status =
+                self.state
+                    .catalogs
+                    .get(&connection.id)
+                    .map_or_else(unchecked, |catalog| {
+                        if catalog.loading {
+                            "Checking…".to_owned()
+                        } else if catalog.error.is_some() {
+                            "Can't connect right now · choose Edit to fix it".to_owned()
+                        } else {
+                            let count = catalog.snapshot.models.len();
+                            format!(
+                                "{count} AI model{} available{}",
+                                if count == 1 { "" } else { "s" },
+                                if catalog.cached {
+                                    " · last known list"
+                                } else {
+                                    ""
+                                }
+                            )
+                        }
+                    });
             let key_status = if connection.has_credential {
                 self.active_key_preview(connection).map_or_else(
                     || "Key saved on this computer".to_owned(),

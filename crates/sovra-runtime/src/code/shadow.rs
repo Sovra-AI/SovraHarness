@@ -55,6 +55,47 @@ fn operation_lock(path: &Path) -> Arc<tokio::sync::Mutex<()>> {
     lock
 }
 
+/// Lets a test hold one folder's snapshots, standing in for a folder so big
+/// that git takes minutes over it.
+#[cfg(test)]
+pub(super) mod hold {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+
+    type Gate = Arc<tokio::sync::Semaphore>;
+    static HELD: LazyLock<Mutex<HashMap<PathBuf, Gate>>> = LazyLock::new(Mutex::default);
+
+    /// Snapshots of `folder` wait until [`release`] is called for it.
+    pub(in super::super) fn hold(folder: &Path) {
+        HELD.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(folder.to_owned(), Arc::new(tokio::sync::Semaphore::new(0)));
+    }
+
+    pub(in super::super) fn release(folder: &Path) {
+        if let Some(gate) = HELD
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(folder)
+        {
+            gate.close();
+        }
+    }
+
+    pub(super) async fn wait(folder: &Path) {
+        let gate = HELD
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(folder)
+            .cloned();
+        if let Some(gate) = gate {
+            // Closing the gate is the release; no permit is ever handed out.
+            let _ = gate.acquire().await;
+        }
+    }
+}
+
 impl Shadow {
     /// `data` is the Code data directory; the shadow lives under `snapshot/<hash>`.
     pub(super) fn new(data: &Path, project: &Path) -> Self {
@@ -136,6 +177,8 @@ impl Shadow {
     /// Records the folder as it is now and returns the tree id. Files the shadow
     /// doesn't track yet and larger than [`MAX_UNTRACKED_FILE_BYTES`] are left out.
     pub(super) async fn snapshot(&self) -> Result<String, String> {
+        #[cfg(test)]
+        hold::wait(&self.work_tree).await;
         let _operation = self.operation.lock().await;
         self.snapshot_locked().await
     }

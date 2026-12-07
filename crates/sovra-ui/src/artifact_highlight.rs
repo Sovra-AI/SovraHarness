@@ -35,7 +35,8 @@ pub struct SavedWorkHighlight {
 struct Recorded {
     language: Rc<str>,
     code: Rc<str>,
-    styles: Vec<(Range<usize>, HighlightStyle)>,
+    /// Shared with the caller that draws them: recording copies no styles.
+    styles: Rc<[(Range<usize>, HighlightStyle)]>,
 }
 
 /// One parsed piece of source. Parsing is the slow part and does not depend on
@@ -67,7 +68,7 @@ pub fn take_saved_work_highlight() -> Option<SavedWorkHighlight> {
         .map(|last| SavedWorkHighlight {
             language: last.language.as_ref().to_owned(),
             code: last.code.as_ref().to_owned(),
-            styles: last.styles,
+            styles: last.styles.to_vec(),
         })
 }
 
@@ -113,7 +114,7 @@ pub(crate) fn highlight_code(
     language: &str,
     code: &str,
     theme: &HighlightTheme,
-) -> Vec<(Range<usize>, HighlightStyle)> {
+) -> Rc<[(Range<usize>, HighlightStyle)]> {
     CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
     // This runs on every draw of a source piece. The parse is kept between
     // draws; only the theme's colours are applied again, so a theme change shows.
@@ -121,11 +122,14 @@ pub(crate) fn highlight_code(
     // A blank or unknown language stays uncoloured, but the call is still
     // recorded so a test can tell a code block with no language from a block
     // that never reached the highlighter.
-    let styles = parsed
+    let styles: Rc<[(Range<usize>, HighlightStyle)]> = parsed
         .spans
         .as_ref()
         .map(|spans| resolve_styles(spans, &(0..code.len()), theme))
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into();
+    // Kept for `take_saved_work_highlight`; the source and the styles are
+    // shared, so this costs three reference counts per draw.
     LAST.with(|slot| {
         *slot.borrow_mut() = Some(Recorded {
             language: parsed.language,
@@ -448,7 +452,7 @@ mod tests {
         let recorded = take_saved_work_highlight().expect("recorded");
         assert_eq!(recorded.code, code);
         assert_eq!(recorded.language, "rust");
-        assert_eq!(recorded.styles, dark_styles);
+        assert_eq!(recorded.styles, dark_styles.to_vec());
         // Other source is other work, and old pieces drop off the end.
         for index in 0..=KEPT_PARSES {
             let _ = highlight_code("rust", &format!("fn f{index}() {{}}"), dark.as_ref());

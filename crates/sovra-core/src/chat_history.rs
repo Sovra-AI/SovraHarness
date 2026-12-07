@@ -94,6 +94,33 @@ pub fn recency_bucket(updated_at: Timestamp, now: Timestamp) -> RecencyBucket {
     }
 }
 
+/// [`recency_bucket`] by calendar day on the person's own clock: "Today" is
+/// since midnight there, not the last 24 hours, so at 9am a chat from 2pm the
+/// day before is under "Yesterday".
+pub fn recency_bucket_in(
+    updated_at: Timestamp,
+    now: Timestamp,
+    zone: &crate::LocalZone,
+) -> RecencyBucket {
+    bucket_for_days_ago(zone.local(now).days - zone.local(updated_at).days)
+}
+
+/// The heading for something last changed `days_ago` calendar days back. A
+/// change dated after "now" (a clock that moved) counts as today.
+fn bucket_for_days_ago(days_ago: i64) -> RecencyBucket {
+    if days_ago <= 0 {
+        RecencyBucket::Today
+    } else if days_ago == 1 {
+        RecencyBucket::Yesterday
+    } else if days_ago < 7 {
+        RecencyBucket::Previous7Days
+    } else if days_ago < 30 {
+        RecencyBucket::Previous30Days
+    } else {
+        RecencyBucket::Older
+    }
+}
+
 /// Formats a compact relative timestamp (`"now"`, `"5m"`, `"3h"`, `"2d"`, `"2w"`).
 pub fn format_relative_time(updated_at: Timestamp, now: Timestamp) -> String {
     let diff_ms = (now.millis() - updated_at.millis()).max(0);
@@ -365,7 +392,18 @@ impl ChatThread {
         if !self.is_active() || !self.kind.matches_filter(filter) {
             return false;
         }
-        let needle = crate::text_search::Needle::new(query);
+        self.matches_needle(filter, &crate::text_search::Needle::new(query))
+    }
+
+    /// [`Self::matches`] with the search term prepared once for many threads.
+    pub fn matches_needle(
+        &self,
+        filter: ChatHistoryFilter,
+        needle: &crate::text_search::Needle,
+    ) -> bool {
+        if !self.is_active() || !self.kind.matches_filter(filter) {
+            return false;
+        }
         needle.is_empty()
             || needle.found_in(&self.title)
             || needle.found_in(&self.last_message_preview)
@@ -409,15 +447,44 @@ impl GroupedHistory<'_> {
 }
 
 /// Filters, sorts (newest `updated_at` first), partitions pinned threads, and buckets the rest by recency.
+/// Buckets are rolling 24-hour windows; [`group_threads_in`] uses calendar days.
 pub fn group_threads<'a>(
     threads: &'a [ChatThread],
     filter: ChatHistoryFilter,
     query: &str,
     now: Timestamp,
 ) -> GroupedHistory<'a> {
+    group_by(threads, filter, query, |updated_at| {
+        recency_bucket(updated_at, now)
+    })
+}
+
+/// [`group_threads`] with "Today" and "Yesterday" as calendar days on the
+/// person's own clock.
+pub fn group_threads_in<'a>(
+    threads: &'a [ChatThread],
+    filter: ChatHistoryFilter,
+    query: &str,
+    now: Timestamp,
+    zone: &crate::LocalZone,
+) -> GroupedHistory<'a> {
+    let today = zone.local(now).days;
+    group_by(threads, filter, query, |updated_at| {
+        bucket_for_days_ago(today - zone.local(updated_at).days)
+    })
+}
+
+fn group_by<'a>(
+    threads: &'a [ChatThread],
+    filter: ChatHistoryFilter,
+    query: &str,
+    bucket_of: impl Fn(Timestamp) -> RecencyBucket,
+) -> GroupedHistory<'a> {
+    // The term is lowercased once for the whole list, not once per thread.
+    let needle = crate::text_search::Needle::new(query);
     let mut matching: Vec<&'a ChatThread> = threads
         .iter()
-        .filter(|t| t.matches(filter, query))
+        .filter(|t| t.matches_needle(filter, &needle))
         .collect();
     matching.sort_by(|a, b| {
         b.updated_at
@@ -426,26 +493,27 @@ pub fn group_threads<'a>(
     });
 
     let mut pinned = Vec::new();
-    let mut unpinned = Vec::new();
+    // One pass: newest first means each bucket's threads arrive together and
+    // the buckets arrive in heading order, except where a clock moved, so a
+    // late arrival is put with its own heading.
+    let mut groups: Vec<(RecencyBucket, Vec<&'a ChatThread>)> = Vec::new();
     for thread in matching {
         if thread.pinned {
             pinned.push(thread);
-        } else {
-            unpinned.push(thread);
+            continue;
+        }
+        let bucket = bucket_of(thread.updated_at);
+        match groups.iter_mut().find(|(known, _)| *known == bucket) {
+            Some((_, items)) => items.push(thread),
+            None => groups.push((bucket, vec![thread])),
         }
     }
-
-    let mut groups = Vec::new();
-    for bucket in RecencyBucket::ALL {
-        let items: Vec<&'a ChatThread> = unpinned
+    groups.sort_by_key(|(bucket, _)| {
+        RecencyBucket::ALL
             .iter()
-            .copied()
-            .filter(|t| recency_bucket(t.updated_at, now) == bucket)
-            .collect();
-        if !items.is_empty() {
-            groups.push((bucket, items));
-        }
-    }
+            .position(|known| known == bucket)
+            .unwrap_or(usize::MAX)
+    });
 
     GroupedHistory { pinned, groups }
 }
@@ -517,5 +585,71 @@ mod tests {
         assert_eq!(searched.pinned, Vec::<&ChatThread>::new());
         assert_eq!(searched.groups.len(), 1);
         assert_eq!(searched.groups[0].1[0].id, "c-today");
+    }
+
+    #[test]
+    fn today_and_yesterday_are_calendar_days_on_the_persons_clock() {
+        let utc = crate::LocalZone::utc();
+        // 9am on day 10; a chat from 2pm on day 9 is 19 hours old.
+        let nine_am = Timestamp(10 * DAY_MS + 9 * HOUR_MS);
+        let two_pm_before = Timestamp(9 * DAY_MS + 14 * HOUR_MS);
+        assert_eq!(recency_bucket(two_pm_before, nine_am), RecencyBucket::Today);
+        assert_eq!(
+            recency_bucket_in(two_pm_before, nine_am, &utc),
+            RecencyBucket::Yesterday
+        );
+        assert_eq!(
+            recency_bucket_in(Timestamp(10 * DAY_MS + 1), nine_am, &utc),
+            RecencyBucket::Today
+        );
+        // The same two moments are one calendar day four hours east of UTC
+        // only when both fall after that zone's midnight.
+        let dubai = crate::LocalZone::fixed_offset(240);
+        let late = Timestamp(10 * DAY_MS + 21 * HOUR_MS); // 01:00 on day 11 there
+        let earlier = Timestamp(10 * DAY_MS + 19 * HOUR_MS); // 23:00 on day 10 there
+        assert_eq!(recency_bucket_in(earlier, late, &utc), RecencyBucket::Today);
+        assert_eq!(
+            recency_bucket_in(earlier, late, &dubai),
+            RecencyBucket::Yesterday
+        );
+        // A change dated after "now" (the clock moved) still counts as today.
+        assert_eq!(
+            recency_bucket_in(Timestamp(nine_am.0 + 3 * DAY_MS), nine_am, &utc),
+            RecencyBucket::Today
+        );
+        for (days, bucket) in [
+            (2, RecencyBucket::Previous7Days),
+            (6, RecencyBucket::Previous7Days),
+            (7, RecencyBucket::Previous30Days),
+            (29, RecencyBucket::Previous30Days),
+            (30, RecencyBucket::Older),
+        ] {
+            assert_eq!(
+                recency_bucket_in(Timestamp(nine_am.0 - days * DAY_MS), nine_am, &utc),
+                bucket,
+                "{days} days ago"
+            );
+        }
+
+        let mut old = ChatThread::new("c-old", two_pm_before);
+        old.title = "Budget plan".into();
+        let mut new = ChatThread::new("c-new", Timestamp(10 * DAY_MS + HOUR_MS));
+        new.title = "Budget review".into();
+        let threads = vec![old, new];
+        let grouped = group_threads_in(&threads, ChatHistoryFilter::Chats, "BUDGET", nine_am, &utc);
+        assert_eq!(
+            grouped
+                .groups
+                .iter()
+                .map(|(bucket, items)| (*bucket, items[0].id.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (RecencyBucket::Today, "c-new"),
+                (RecencyBucket::Yesterday, "c-old")
+            ]
+        );
+        let needle = crate::text_search::Needle::new("review");
+        assert!(threads[1].matches_needle(ChatHistoryFilter::Chats, &needle));
+        assert!(!threads[0].matches_needle(ChatHistoryFilter::Chats, &needle));
     }
 }

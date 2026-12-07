@@ -9,9 +9,10 @@
 mod servers;
 
 pub use servers::{
-    DraftSetup, ImportProblem, MAX_SERVICES, MAX_TOOL_NAME, McpSummary, McpTransport, ProgramNote,
-    SAMPLE_SERVER_FLAG, ServerDraft, approval_fingerprint, approval_fingerprint_with_values,
-    bounded_tool_alias, env_name_allowed, header_allowed, name_for_program, parse_server_settings,
+    DraftSetup, ImportHost, ImportProblem, MAX_SERVICES, MAX_TOOL_NAME, McpSummary, McpTransport,
+    ProgramNote, SAMPLE_SERVER_FLAG, ServerDraft, approval_fingerprint,
+    approval_fingerprint_with_values, bounded_tool_alias, count_new_services, env_name_allowed,
+    expand_home, header_allowed, name_for_program, parse_server_settings, parse_server_settings_on,
     program_display, program_from_command_line, program_from_command_line_on, program_id_for,
     program_notes,
 };
@@ -1063,6 +1064,16 @@ pub fn interpret_initialize(requested: &str, http_status: u16, body: &str) -> In
     }
 }
 
+/// The tools left out of a first reply that already held the tool list (see
+/// [`interpret_initialize`] and [`ToolList::left_out`]), so the person is told
+/// about them on that path too.
+pub fn first_reply_left_out(body: &str) -> Vec<String> {
+    let Some(value) = json_from_body(body) else {
+        return Vec::new();
+    };
+    parse_tool_list_bounded(value.get("result").unwrap_or(&value)).left_out
+}
+
 fn classify_rejection(requested: &str, status: u16, body: &str) -> InitializeOutcome {
     if requested != PROTOCOL_MODERN {
         return InitializeOutcome::Failed;
@@ -1769,6 +1780,16 @@ mod tests {
                 }])
             }
         );
+        // Two tools the chat model could not tell apart: the second is left out,
+        // and the first reply says so like a later list does.
+        let twins = r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"get_item"},{"name":"get-item"}]}}"#;
+        assert!(matches!(
+            interpret_initialize(PROTOCOL_MODERN, 200, twins),
+            InitializeOutcome::Modern { tools: Some(tools), .. } if tools.len() == 1
+        ));
+        assert_eq!(first_reply_left_out(twins), vec!["get-item".to_owned()]);
+        assert_eq!(first_reply_left_out(listed), [] as [String; 0]);
+        assert_eq!(first_reply_left_out("not json"), [] as [String; 0]);
         let list = tools_list_request(3, PROTOCOL_MODERN);
         assert_eq!(list["method"], "tools/list");
         assert_eq!(

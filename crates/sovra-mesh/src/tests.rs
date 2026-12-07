@@ -35,6 +35,7 @@ impl PeerHandler for Recorder {
             | PeerRequest::Work { .. }
             | PeerRequest::WorkNext { .. }
             | PeerRequest::WorkCancel { .. }
+            | PeerRequest::SyncCheck { .. }
             | PeerRequest::AuditSync { .. }
             | PeerRequest::Training { .. }
             | PeerRequest::Invites { .. } => PeerResponse::Refused {
@@ -305,7 +306,7 @@ async fn notes_and_artifacts_cross_the_real_network_in_complete_signed_rounds() 
                         title: format!("List {seq}"),
                         kind: sovra_core::artifacts::ArtifactKind::Checklist,
                         language: String::new(),
-                        content: content.clone(),
+                        content: content.clone().into(),
                         replaces: Vec::new(),
                         origin: String::new(),
                     }
@@ -1613,4 +1614,56 @@ fn a_small_frame_for_a_stranger_is_never_unpacked_past_its_own_limit() {
     let packed = frame(&big_question(400_000), true);
     assert!(unframe_within::<PeerRequest>(&packed, true, 64 * 1024).is_err());
     assert!(unframe_within::<PeerRequest>(&packed, true, MAX_PEER_MESSAGE_BYTES).is_ok());
+}
+
+/// Regression (14.16): a message of hundreds of kilobytes is packed and
+/// unpacked where the runtime says heavy work goes, and a small one is not
+/// sent there at all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn large_messages_are_packed_and_unpacked_off_the_async_threads() {
+    let a = Mesh::bind([81; 32], Reach::LocalOnly).await.expect("binds");
+    let b = Mesh::bind([82; 32], Reach::LocalOnly).await.expect("binds");
+    let counted = |count: Arc<AtomicUsize>| -> RunBlocking {
+        Arc::new(move |work| {
+            count.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                let _ = tokio::task::spawn_blocking(work).await;
+            })
+        })
+    };
+    let (sent_off, served_off) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    a.offload_with(counted(sent_off.clone()));
+    b.offload_with(counted(served_off.clone()));
+    let handler = recorder();
+    let mut server = serve(&b, handler.clone());
+
+    a.request(&b.address(), sync_request(&a))
+        .await
+        .expect("a small request is answered");
+    assert_eq!(sent_off.load(Ordering::SeqCst), 0, "small: done in place");
+    assert_eq!(served_off.load(Ordering::SeqCst), 0);
+
+    a.request(&b.address(), big_question(600_000))
+        .await
+        .expect("a large request is answered");
+    assert_eq!(handler.calls.load(Ordering::SeqCst), 2, "and understood");
+    assert_eq!(
+        sent_off.load(Ordering::SeqCst),
+        1,
+        "packed off the async threads"
+    );
+    assert_eq!(served_off.load(Ordering::SeqCst), 1, "unpacked there too");
+
+    a.close().await;
+    b.close().await;
+    while server.join_next().await.is_some() {}
+}
+
+/// Work handed over that never starts (a runtime shutting down) is done in
+/// place, so a message is never lost to it.
+#[tokio::test]
+async fn heavy_work_nobody_ran_is_done_in_place() {
+    let offload = Offload::default();
+    let _ = offload.0.set(Arc::new(|_work| Box::pin(async {})));
+    assert_eq!(offload.run(|| 7).await, Some(7));
 }

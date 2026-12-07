@@ -804,16 +804,27 @@ impl GroupsView {
 
     /// Other computers in the group: how many are online now, and how many there are.
     pub fn others_online(&self, now: Timestamp) -> (usize, usize) {
-        let others: Vec<ComputerRow> = self
-            .rows()
-            .into_iter()
-            .flat_map(|row| row.computers)
-            .filter(|computer| !computer.is_this_computer)
-            .collect();
-        (
-            others.iter().filter(|c| c.is_online(now)).count(),
-            others.len(),
-        )
+        // Counted straight off the roster: this runs on every draw of the group's
+        // header, and building the whole People list for two numbers is not worth it.
+        let me = self.this_computer;
+        let (mut online, mut total) = (0, 0);
+        for device in self
+            .group
+            .iter()
+            .flat_map(|group| group.people.values())
+            .flat_map(|member| member.devices.keys())
+            .filter(|device| Some(**device) != me)
+        {
+            total += 1;
+            if self
+                .last_seen
+                .get(device)
+                .is_some_and(|seen| now.0.saturating_sub(seen.0) < ONLINE_WINDOW_MS)
+            {
+                online += 1;
+            }
+        }
+        (online, total)
     }
 
     /// One line under the group's name: who is reachable right now.
@@ -856,7 +867,7 @@ impl GroupsView {
             .filter(|member| Some(member.person) != me)
             .map(|member| (member.person, member.name.clone()))
             .collect();
-        others.sort_by_key(|a| a.1.to_lowercase());
+        others.sort_by_cached_key(|a| a.1.to_lowercase());
         others
     }
 
@@ -961,12 +972,10 @@ impl GroupsView {
                     .collect(),
             })
             .collect();
-        rows.sort_by(|a, b| {
-            let mine = |row: &PersonRow| row.computers.iter().any(|c| c.is_this_computer);
-            b.role
-                .cmp(&a.role)
-                .then_with(|| mine(b).cmp(&mine(a)))
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        // One lowercase name per person, not two per comparison. Stable, as before.
+        rows.sort_by_cached_key(|row| {
+            let mine = row.computers.iter().any(|c| c.is_this_computer);
+            (std::cmp::Reverse(row.role), !mine, row.name.to_lowercase())
         });
         rows
     }

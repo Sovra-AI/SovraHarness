@@ -77,7 +77,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub use turns::{
     Activity, CallKind, CallState, CodeAnswer, CodeCall, CodeEntry, CodeTranscript, Live,
-    MAX_ENTRIES, MAX_OUTPUT_CHARS, MAX_PROMPT_BYTES, OutputTail, output_tail,
+    MAX_ENTRIES, MAX_OUTPUT_CHARS, MAX_PROMPT_BYTES, OutputTail, Transcripts, output_tail,
 };
 
 /// Bound text retained for an unsent turn, independently of the storage format.
@@ -358,6 +358,13 @@ pub enum CodeCommand {
     CheckBoardAccess {
         address: String,
     },
+    /// The person confirmed a board this computer had never met
+    /// (`BoardAccess::ConfirmIdentity`). Its identity is recorded only if the
+    /// board still answers with this `fingerprint`; then the check runs again.
+    TrustBoard {
+        address: String,
+        fingerprint: String,
+    },
     /// Adds this computer's SSH key to a board with its password, once, as
     /// `ssh-copy-id` does. The password is never stored or sent back.
     AddBoardKey {
@@ -633,7 +640,7 @@ pub struct CodeState {
     pub error: Option<String>,
     pub instructions: BTreeMap<String, Vec<ProjectInstruction>>,
     pub draft_errors: BTreeMap<String, String>,
-    pub transcripts: BTreeMap<String, CodeTranscript>,
+    pub transcripts: Transcripts,
     pub goals: BTreeMap<String, goal::GoalState>,
     pub git: BTreeMap<String, SessionGit>,
     /// Rules saved with "Always allow this" during this run, per session.
@@ -1018,7 +1025,7 @@ impl CodeState {
     }
 
     fn transcript(&mut self, session_id: &str) -> &mut CodeTranscript {
-        self.transcripts.entry(session_id.to_owned()).or_default()
+        self.transcripts.entry_mut(session_id)
     }
 
     /// The session the tab shows, when one is open.

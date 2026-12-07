@@ -221,4 +221,286 @@ mod tests {
             Command::SaveChatThread { thread } if thread.title.contains("unwanted")
         )));
     }
+
+    #[gpui_kit::test]
+    fn starting_a_command_keeps_what_is_typed(cx: &mut TestAppContext) {
+        let (window, shell, _commands) = open(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            // The Pi card's "Build a project" goes through this.
+            shell.update(cx, |shell, cx| {
+                shell.start_composer_command("/coding ", window, cx);
+            });
+            assert_eq!(
+                composer(&shell, cx),
+                "/coding ",
+                "an empty box gets the command"
+            );
+            shell.update(cx, |shell, cx| {
+                shell.fill_composer_draft("a blinking light on pin 17", window, cx);
+                shell.start_composer_command("/coding ", window, cx);
+            });
+            assert_eq!(composer(&shell, cx), "/coding a blinking light on pin 17");
+            shell.update(cx, |shell, cx| {
+                shell.fill_composer_draft("/research how relays work", window, cx);
+                shell.start_composer_command("/coding ", window, cx);
+            });
+            assert_eq!(
+                composer(&shell, cx),
+                "/research how relays work",
+                "a box that already starts with a command is left alone"
+            );
+        })
+        .unwrap();
+    }
+
+    /// Regression (4.4): "Run in chat" while the chat was busy queued the
+    /// prompt and never told the scheduler, so that run had no record; and a
+    /// press on a task already running did nothing, silently.
+    #[gpui_kit::test]
+    fn a_task_queued_behind_a_busy_chat_is_recorded_when_it_starts(cx: &mut TestAppContext) {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut shell = None;
+        let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.unwrap();
+        let run_now = |commands: &async_channel::Receiver<Command>| {
+            drain(commands)
+                .into_iter()
+                .filter_map(|command| match command {
+                    Command::Schedule(ScheduleCommand::RunNow { id, session_id }) => {
+                        Some((id, session_id))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let (task, session) = cx
+            .update_window(window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    let task = shell
+                        .state
+                        .create_schedule("Brief", "every day at 9", "Give me a briefing")
+                        .expect("a plain daily task is accepted")
+                        .id;
+                    shell.send_prompt_text("Something else first", window, cx);
+                    shell.run_schedule_in_chat(&task, window, cx);
+                    (task, shell.state.session_id.clone())
+                })
+            })
+            .unwrap();
+        assert_eq!(run_now(&commands), [], "nothing has run yet");
+        cx.update_window(window.into(), |_, window, cx| {
+            assert_eq!(shell.read(cx).state.queued_prompts.len(), 1);
+            // A second press while it waits says so and queues nothing more.
+            shell.update(cx, |shell, cx| {
+                shell.run_schedule_in_chat(&task, window, cx);
+            });
+            assert_eq!(shell.read(cx).state.queued_prompts.len(), 1);
+            assert_eq!(
+                shell.read(cx).schedule_error.as_deref(),
+                Some("That task is already running.")
+            );
+        })
+        .unwrap();
+
+        // The first answer ends: the waiting prompt goes out and the scheduler
+        // is told about the run, for the conversation it runs in.
+        events
+            .send_blocking(sovra_core::Event::AgentCompleted {
+                session_id: session.clone(),
+            })
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        assert_eq!(run_now(&commands), [(task.clone(), Some(session.clone()))]);
+        shell.read_with(cx, |shell, _| {
+            assert_eq!(shell.state.schedule_runs.len(), 1);
+            assert_eq!(shell.state.schedule_runs[0].session_id, session);
+        });
+    }
+
+    /// Regression (9.14, 9.15): every batch of streamed words rebuilt the whole
+    /// sidebar, with every conversation row, about a hundred times a second.
+    #[gpui_kit::test]
+    fn streamed_words_do_not_rebuild_the_sidebar_but_real_changes_do(cx: &mut TestAppContext) {
+        let (client, _commands, events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut shell = None;
+        let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.unwrap();
+        let session = shell.read_with(cx, |shell, _| shell.state.session_id.clone());
+        let built = |cx: &mut TestAppContext| {
+            shell.read_with(cx, |shell, cx| shell.sidebar.read(cx).renders)
+        };
+        // A real frame: `render_frame` forces every view to be built again,
+        // `draw` only builds what was told it changed.
+        let frame = |cx: &mut TestAppContext| {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+        };
+        let words = |text: &str, cx: &mut TestAppContext| {
+            events
+                .send_blocking(sovra_core::Event::AgentChunk {
+                    session_id: session.clone(),
+                    text: text.into(),
+                })
+                .unwrap();
+            frame(cx);
+        };
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.send_prompt_text("Hi", window, cx));
+            window.render_frame(cx);
+        })
+        .unwrap();
+        words("Hello", cx);
+        frame(cx);
+        let settled = built(cx);
+        assert!(settled > 0, "the sidebar is drawn");
+
+        for text in [" there.", " More", " words."] {
+            words(text, cx);
+        }
+        shell.read_with(cx, |shell, _| {
+            assert_eq!(
+                shell
+                    .state
+                    .messages
+                    .last()
+                    .map(|message| message.text.as_str()),
+                Some("Hello there. More words."),
+                "the words did arrive"
+            );
+        });
+        assert_eq!(
+            built(cx),
+            settled,
+            "streamed words reuse the cached sidebar"
+        );
+        // A frame nothing asked for (a blinking cursor) reuses it as well.
+        frame(cx);
+        assert_eq!(built(cx), settled);
+
+        // The end of the reply changes the conversation's row: built again.
+        events
+            .send_blocking(sovra_core::Event::AgentCompleted {
+                session_id: session.clone(),
+            })
+            .unwrap();
+        frame(cx);
+        let finished = built(cx);
+        assert!(finished > settled, "a finished reply redraws the sidebar");
+
+        // So does anything the person does to it.
+        shell.update(cx, |shell, cx| {
+            shell.set_history_filter(sovra_core::ChatHistoryFilter::Scheduled, cx);
+        });
+        frame(cx);
+        assert!(built(cx) > finished, "a changed filter redraws the sidebar");
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("chat-history-rail").visible());
+        })
+        .unwrap();
+    }
+
+    /// Regression (9.2): the Code page copied the whole conversation, with
+    /// every tool output and diff, once for every event while a helper worked.
+    #[gpui_kit::test]
+    fn a_code_event_changes_the_conversation_in_place_while_the_page_shows_it(
+        cx: &mut TestAppContext,
+    ) {
+        use sovra_core::code::{CodeEvent, CodeSessionSummary, PermissionMode};
+
+        let (client, _commands, events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut shell = None;
+        let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.unwrap();
+        let session = CodeSessionSummary {
+            thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
+            id: "s1".into(),
+            title: "Garden website".into(),
+            folder: "/projects/garden".into(),
+            mode: PermissionMode::Manual,
+            model: None,
+            draft: String::new(),
+            archived: false,
+            device: None,
+            language: None,
+            worktree_root: None,
+        };
+        let deliver = |event: CodeEvent, cx: &mut TestAppContext| {
+            events
+                .send_blocking(sovra_core::Event::Code(event))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+                .unwrap();
+        };
+        shell.update(cx, |shell, cx| {
+            shell.select_tab(sovra_core::NavTab::Code, cx);
+        });
+        deliver(
+            CodeEvent::Loaded {
+                sessions: vec![session.clone()],
+                sandboxed: false,
+            },
+            cx,
+        );
+        deliver(CodeEvent::Opened(session), cx);
+        deliver(
+            CodeEvent::TurnStarted {
+                session_id: "s1".into(),
+                prompt: "Tidy the home page".into(),
+            },
+            cx,
+        );
+        // Where the conversation lives, and how often the page let go of it.
+        let place = |cx: &mut TestAppContext| {
+            shell.read_with(cx, |shell, cx| {
+                let transcript = shell.state.code.transcripts.get("s1").expect("s1 is open");
+                (
+                    std::ptr::from_ref(transcript) as usize,
+                    transcript.entries.len(),
+                    shell.code_view.read(cx).transcript_releases,
+                )
+            })
+        };
+        let (before, _, released) = place(cx);
+        for text in ["I will ", "start with ", "the heading."] {
+            deliver(
+                CodeEvent::Delta {
+                    session_id: "s1".into(),
+                    thinking: false,
+                    text: text.into(),
+                },
+                cx,
+            );
+        }
+        let (after, entries, released_after) = place(cx);
+        assert!(entries >= 2, "the reply arrived");
+        assert_eq!(released_after, released + 3, "let go before each event");
+        assert_eq!(
+            after, before,
+            "the conversation was changed where it is, not copied"
+        );
+    }
 }

@@ -25,9 +25,9 @@ use gpui_kit::{
 };
 use sovra_core::Command;
 use sovra_core::mcp::{
-    DraftSetup, MAX_SERVICES, McpCommand, McpPhase, McpService, McpTransport,
-    check_service_address, parse_server_settings, program_from_command_line_on, program_id_for,
-    program_notes, service_id_for,
+    DraftSetup, ImportHost, MAX_SERVICES, McpCommand, McpPhase, McpService, McpTransport,
+    check_service_address, count_new_services, parse_server_settings_on,
+    program_from_command_line_on, program_id_for, program_notes, service_id_for,
 };
 
 use crate::RuntimeClient;
@@ -1217,12 +1217,10 @@ impl ModelsView {
         self.services.notice = None;
         let screen = &self.services_screen;
         let typed = screen.program_command.read(cx).value().to_string();
-        // The home folder turns `~/Documents` in the example into a real folder:
-        // the program is started directly, so no shell would fill it in.
-        let home = std::env::home_dir();
-        let home = home.as_deref().and_then(std::path::Path::to_str);
+        // `~/Documents` is sent as typed: the runtime, which is told where the
+        // home folder is, writes it out before the program is shown for approval.
         let os = sovra_core::terminal::HostOs::current();
-        let draft = match program_from_command_line_on(&typed, os, home) {
+        let draft = match program_from_command_line_on(&typed, os, None) {
             Ok(draft) => draft,
             Err(problem) => {
                 self.services_screen.form_problem = Some(problem.text().to_owned());
@@ -1284,9 +1282,32 @@ impl ModelsView {
     fn import_services(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.services.notice = None;
         let text = self.services_screen.paste.read(cx).value().to_string();
-        // Check here too, so a typo is explained before anything is sent.
-        if let Err(problem) = parse_server_settings(&text) {
-            self.services_screen.form_problem = Some(problem.text().to_owned());
+        // Check here too, so a typo is explained before anything is sent. Only
+        // the runtime can look at the disk, so a program path with spaces is
+        // taken here as it may turn out to be: one program.
+        let might_be_a_file = |_: &str| true;
+        let host = ImportHost {
+            is_file: &might_be_a_file,
+            ..ImportHost::unknown()
+        };
+        let drafts = match parse_server_settings_on(&text, &host) {
+            Ok(drafts) => drafts,
+            Err(problem) => {
+                self.services_screen.form_problem = Some(problem.text().to_owned());
+                cx.notify();
+                return;
+            }
+        };
+        // The runtime refuses what does not fit with only a notice; saying so
+        // here keeps the pasted settings in the box.
+        let known: Vec<&str> = self
+            .services
+            .services
+            .iter()
+            .map(|service| service.id.as_str())
+            .collect();
+        if known.len() + count_new_services(&drafts, &known) > MAX_SERVICES {
+            self.services_screen.form_problem = Some(FULL_TEXT.to_owned());
             cx.notify();
             return;
         }

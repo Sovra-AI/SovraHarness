@@ -411,6 +411,14 @@ impl Default for UserProfile {
     }
 }
 
+/// A task's prompt waiting behind the answer a conversation is still writing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct QueuedScheduleRun {
+    session_id: String,
+    schedule_id: String,
+    prompt: String,
+}
+
 /// Pure, deterministic state of the entire Sovra desktop UI.
 #[expect(
     clippy::struct_excessive_bools,
@@ -432,6 +440,8 @@ pub struct WorkspaceState {
     pub threads: Vec<ChatThread>,
     pub history_filter: ChatHistoryFilter,
     pub history_search: String,
+    /// Why saved conversations could not be read or written, while that lasts.
+    pub chat_history_notice: Option<String>,
     pub history_collapsed: bool,
     pub renaming_thread_id: Option<String>,
     pub queued_prompts: Vec<String>,
@@ -484,7 +494,10 @@ pub struct WorkspaceState {
     pub team: crate::teams::TeamRoster,
     /// Saved artifacts, folded from [`Event::Artifacts`].
     pub artifacts: crate::artifacts::ArtifactLibrary,
-    pub decisions: crate::decisions::DecisionBook,
+    /// Shared, so the Decisions page reads it on every redraw without
+    /// copying every record; a decision event copies it only while a reader
+    /// still holds the old one.
+    pub decisions: std::sync::Arc<crate::decisions::DecisionBook>,
     /// Personal channel connections (`WhatsApp` Personal companion state, QR pairing, bridged messages).
     pub connections: crate::connections::ConnectionsState,
     /// The Google account, folded from [`Event::Google`].
@@ -507,6 +520,12 @@ pub struct WorkspaceState {
     /// automatically once a model is ready, so nobody has to type it twice.
     prompt_awaiting_setup: Option<(String, String)>,
     background_conversations: std::collections::BTreeMap<String, ConversationRun>,
+    /// "Run in chat" presses that found the chat busy: their prompts wait in
+    /// that conversation's queue, and the run is recorded when one goes out.
+    queued_schedule_runs: Vec<QueuedScheduleRun>,
+    /// Queued task runs whose prompt has just gone out, as
+    /// `(schedule_id, session_id)`, until the UI tells the scheduler.
+    started_schedule_runs: Vec<(String, String)>,
     observed_at: Timestamp,
     next_msg_seq: u64,
     session_namespace: u128,
@@ -539,6 +558,7 @@ impl WorkspaceState {
             threads: vec![initial_thread],
             history_filter: ChatHistoryFilter::Chats,
             history_search: String::new(),
+            chat_history_notice: None,
             history_collapsed: false,
             renaming_thread_id: None,
             queued_prompts: Vec::new(),
@@ -575,7 +595,7 @@ impl WorkspaceState {
             model_connections: Vec::new(),
             team: crate::teams::TeamRoster::default(),
             artifacts: crate::artifacts::ArtifactLibrary::default(),
-            decisions: crate::decisions::DecisionBook::default(),
+            decisions: std::sync::Arc::default(),
             connections: crate::connections::ConnectionsState::default(),
             google: crate::google::GoogleConnection::default(),
             github: crate::github::GitHubConnection::default(),
@@ -589,6 +609,8 @@ impl WorkspaceState {
             active_model_problem: None,
             prompt_awaiting_setup: None,
             background_conversations: std::collections::BTreeMap::new(),
+            queued_schedule_runs: Vec::new(),
+            started_schedule_runs: Vec::new(),
             observed_at: at,
             next_msg_seq: 0,
             session_namespace,
@@ -1003,6 +1025,8 @@ impl WorkspaceState {
         };
         thread.deleted_at = Some(deleted_at.max(thread.updated_at));
         self.background_conversations.remove(session_id);
+        self.queued_schedule_runs
+            .retain(|queued| queued.session_id != session_id);
         if self.renaming_thread_id.as_deref() == Some(session_id) {
             self.renaming_thread_id = None;
         }
@@ -1269,6 +1293,9 @@ impl WorkspaceState {
     pub fn interrupt_generation(&mut self) {
         self.is_generating = false;
         self.queued_prompts.clear();
+        self.queued_schedule_runs
+            .retain(|queued| queued.session_id != self.session_id);
+        stop_unfinished_boards(&mut self.messages);
         self.sync_active_thread();
     }
 
@@ -1325,17 +1352,34 @@ impl WorkspaceState {
         self.apply_schedule_book(book);
     }
 
+    /// Whether task `schedule_id` has a run that has not ended, or is already
+    /// waiting its turn in a busy chat.
+    pub fn schedule_is_running(&self, schedule_id: &str) -> bool {
+        self.schedule_runs
+            .iter()
+            .any(|run| run.schedule_id == schedule_id && run.finished_at.is_none())
+            || self
+                .queued_schedule_runs
+                .iter()
+                .any(|queued| queued.schedule_id == schedule_id)
+    }
+
+    /// Task runs that waited in a busy chat and whose prompt has now gone out,
+    /// as `(schedule_id, session_id)`. The caller tells the scheduler about
+    /// each, so the run has a record there as well; taking them empties the list.
+    pub fn take_started_schedule_runs(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.started_schedule_runs)
+    }
+
     /// Runs a task in the open chat. Returns the prompt to send, or `None` when
-    /// nothing should be sent now: the task is already running, or the chat is
-    /// busy and the prompt waits its turn.
+    /// nothing should be sent now: the task is already running
+    /// ([`Self::schedule_is_running`]), or the chat is busy and the prompt waits
+    /// its turn. A waiting run is recorded when its prompt goes out
+    /// ([`Self::take_started_schedule_runs`]).
     pub fn trigger_schedule(&mut self, schedule_id: &str) -> Option<String> {
         let item = self.schedules.iter().find(|item| item.id == schedule_id)?;
         // A second run beside one still going would have no record of its own.
-        if self
-            .schedule_runs
-            .iter()
-            .any(|run| run.schedule_id == schedule_id && run.finished_at.is_none())
-        {
+        if self.schedule_is_running(schedule_id) {
             return None;
         }
         let schedule_name = item.name.clone();
@@ -1349,9 +1393,26 @@ impl WorkspaceState {
         }
         self.history_filter = ChatHistoryFilter::Scheduled;
         self.active_tab = NavTab::Chat;
-        let sent = self.submit_prompt(&prompt)?;
+        let waiting = self.queued_prompts.len();
+        let Some(sent) = self.submit_prompt(&prompt) else {
+            // The chat is busy and the prompt joined its queue: remember which
+            // task it belongs to, so the run is recorded when it is sent.
+            if self.queued_prompts.len() > waiting {
+                self.queued_schedule_runs.push(QueuedScheduleRun {
+                    session_id: self.session_id.clone(),
+                    schedule_id: schedule_id.to_owned(),
+                    prompt: prompt.trim().to_owned(),
+                });
+            }
+            return None;
+        };
         // The run is recorded only once its prompt really goes out, matching
         // the runtime, which is told about this run in the same case.
+        self.record_chat_run(schedule_id);
+        Some(sent)
+    }
+
+    fn record_chat_run(&mut self, schedule_id: &str) {
         let mut book = self.schedule_book();
         let _ = run_now_in_book(
             &mut book,
@@ -1360,7 +1421,6 @@ impl WorkspaceState {
             self.observed_at,
         );
         self.apply_schedule_book(book);
-        Some(sent)
     }
 
     pub fn schedule_stats(&self) -> ScheduleStats {
@@ -1412,6 +1472,10 @@ impl WorkspaceState {
             }
             Event::Memory(crate::MemoryEvent::Status(status)) => {
                 self.memory_status = status.clone();
+                None
+            }
+            Event::ChatHistoryNotice { message } => {
+                self.chat_history_notice.clone_from(message);
                 None
             }
             Event::ChatHistoryLoaded { threads } => {
@@ -1534,7 +1598,7 @@ impl WorkspaceState {
                 None
             }
             Event::Decisions(event) => {
-                self.decisions.apply(event);
+                std::sync::Arc::make_mut(&mut self.decisions).apply(event);
                 None
             }
             Event::Connections(connection_event) => {
@@ -1641,6 +1705,13 @@ impl WorkspaceState {
     fn apply_agui(&mut self, session_id: &str, event: &crate::agui::AgUiEvent) -> Option<String> {
         use crate::agui::AgUiEvent;
         if session_id != self.session_id {
+            // A run that failed while another conversation was open must not
+            // leave its board reading "in progress" when that one is reopened.
+            if matches!(event, AgUiEvent::RunError { .. })
+                && let Some(thread) = self.threads.iter_mut().find(|t| t.id == session_id)
+            {
+                stop_unfinished_boards(&mut thread.messages);
+            }
             return None;
         }
         match event {
@@ -1749,6 +1820,7 @@ impl WorkspaceState {
             AgUiEvent::RunError { message } => {
                 self.is_generating = false;
                 self.team_subagents.clear();
+                stop_unfinished_boards(&mut self.messages);
                 self.append_or_extend_assistant(&format!("Note: {message}"));
                 self.sync_active_thread();
                 self.dequeue_next_prompt()
@@ -1936,6 +2008,23 @@ impl WorkspaceState {
         }
         let next = self.queued_prompts.remove(0);
         self.append_user_turn(&next);
+        // A task's prompt that waited for this chat is a run from now on.
+        if let Some(index) = self
+            .queued_schedule_runs
+            .iter()
+            .position(|queued| queued.session_id == self.session_id && queued.prompt == next)
+        {
+            let queued = self.queued_schedule_runs.remove(index);
+            let still_there = self
+                .schedules
+                .iter()
+                .any(|item| item.id == queued.schedule_id);
+            if still_there && !self.schedule_is_running(&queued.schedule_id) {
+                self.record_chat_run(&queued.schedule_id);
+                self.started_schedule_runs
+                    .push((queued.schedule_id, queued.session_id));
+            }
+        }
         Some(next)
     }
 
@@ -1943,6 +2032,24 @@ impl WorkspaceState {
         self.ai_building = true;
         if let Some(first_assistant) = self.messages.get_mut(1) {
             first_assistant.widgets = vec![default_personal_ai_build_widget()];
+        }
+    }
+}
+
+/// Closes every team or research board still marked as running. A run that
+/// failed or was stopped sends no final board, and a board left open would
+/// read "in progress" for good and dock over later answers.
+fn stop_unfinished_boards(messages: &mut [ChatMessage]) {
+    const STOPPED: &str = "Stopped";
+    for message in messages {
+        for widget in &mut message.widgets {
+            match widget {
+                AgUiWidget::TeamActivity(activity) if !activity.finished => {
+                    activity.finish(STOPPED);
+                }
+                AgUiWidget::ResearchBoard(board) if !board.finished => board.finish(STOPPED),
+                _ => {}
+            }
         }
     }
 }
@@ -2005,6 +2112,78 @@ mod tests {
             None,
             "a card from a chat that is not open is not tied to this chat's messages"
         );
+    }
+
+    #[test]
+    fn a_failed_or_stopped_run_closes_its_board() {
+        let members = crate::teams::default_team();
+        let speaker = members[1].id.clone();
+        let live = |message: &str| crate::AgUiEvent::ActivitySnapshot {
+            message_id: message.into(),
+            activity: crate::LiveActivity::Team(crate::teams::TeamActivity::new(
+                1,
+                &members,
+                std::slice::from_ref(&speaker),
+            )),
+        };
+        let unfinished = |messages: &[ChatMessage]| {
+            messages
+                .iter()
+                .flat_map(|message| &message.widgets)
+                .filter(|widget| match widget {
+                    AgUiWidget::TeamActivity(activity) => !activity.finished,
+                    AgUiWidget::ResearchBoard(board) => !board.finished,
+                    _ => false,
+                })
+                .count()
+        };
+
+        // A run that reports an error.
+        let mut state = WorkspaceState::new(0);
+        let session = state.session_id.clone();
+        assert!(state.submit_prompt("/team plan the launch").is_some());
+        state.apply_event(&Event::AgUi {
+            session_id: session.clone(),
+            event: live("board"),
+        });
+        assert_eq!(unfinished(&state.messages), 1);
+        state.apply_event(&Event::AgUi {
+            session_id: session.clone(),
+            event: crate::AgUiEvent::RunError {
+                message: "Your team couldn't answer.".into(),
+            },
+        });
+        assert!(!state.is_generating);
+        assert_eq!(unfinished(&state.messages), 0);
+        let stored = &state
+            .threads
+            .iter()
+            .find(|thread| thread.id == session)
+            .unwrap()
+            .messages;
+        assert_eq!(unfinished(stored), 0, "the saved conversation agrees");
+
+        // A run the person stopped, with a research board as well.
+        let mut state = WorkspaceState::new(0);
+        let session = state.session_id.clone();
+        assert!(state.submit_prompt("/team plan the launch").is_some());
+        state.apply_event(&Event::AgUi {
+            session_id: session.clone(),
+            event: live("board"),
+        });
+        state.apply_event(&Event::AgUi {
+            session_id: session,
+            event: crate::AgUiEvent::ActivitySnapshot {
+                message_id: "research".into(),
+                activity: crate::LiveActivity::Research(crate::ResearchBoard::planning("Topic")),
+            },
+        });
+        assert_eq!(unfinished(&state.messages), 2);
+        state.interrupt_generation();
+        assert_eq!(unfinished(&state.messages), 0);
+        assert!(state.messages.iter().any(|message| message.widgets.iter().any(
+            |widget| matches!(widget, AgUiWidget::TeamActivity(activity) if activity.status == "Stopped")
+        )));
     }
 
     #[test]
@@ -2583,6 +2762,41 @@ mod tests {
         assert_eq!(state.trigger_schedule(&item.id), None, "the chat is busy");
         assert_eq!(state.schedule_runs, []);
         assert_eq!(state.queued_prompts.len(), 1);
+        assert!(
+            state.schedule_is_running(&item.id),
+            "it is waiting its turn"
+        );
+        assert_eq!(
+            state.trigger_schedule(&item.id),
+            None,
+            "a second press does not queue the task twice"
+        );
+        assert_eq!(state.queued_prompts.len(), 1);
+        // Stop throws the waiting prompt away, and the run with it.
+        state.interrupt_generation();
+        assert!(!state.schedule_is_running(&item.id));
+        assert_eq!(state.take_started_schedule_runs(), []);
+
+        // Busy again: this time the answer finishes and the waiting task runs.
+        state.submit_prompt("Something else again");
+        assert_eq!(state.trigger_schedule(&item.id), None, "the chat is busy");
+        let next = state.apply_event(&Event::AgentCompleted {
+            session_id: session.clone(),
+        });
+        assert!(
+            matches!(&next, Some(crate::Command::RunPrompt { prompt, .. })
+                if prompt == "[Schedule: Brief] Give me a briefing"),
+            "{next:?}"
+        );
+        assert_eq!(state.schedule_runs.len(), 1, "the queued run has a record");
+        assert_eq!(state.schedule_runs[0].session_id, session);
+        assert_eq!(
+            state.take_started_schedule_runs(),
+            [(item.id.clone(), session.clone())]
+        );
+        assert_eq!(state.take_started_schedule_runs(), []);
+        assert_eq!(state.trigger_schedule(&item.id), None, "already running");
+        state.schedule_runs.clear();
         state.interrupt_generation();
 
         let sent = state.trigger_schedule(&item.id).expect("the chat is free");

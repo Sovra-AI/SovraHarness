@@ -303,3 +303,68 @@ fn many_services_can_be_reviewed_switched_searched_and_added(cx: &mut TestAppCon
         }
     }
 }
+
+/// A full list refuses pasted settings in the form, with the paste still in the
+/// box, instead of sending them to be refused with only a notice.
+#[gpui_kit::test]
+fn pasted_settings_that_do_not_fit_stay_in_the_box(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.expect("shell");
+    let full = McpState {
+        services: (0..sovra_core::mcp::MAX_SERVICES)
+            .map(|number| McpService {
+                id: format!("service-{number}"),
+                name: format!("Service {number}"),
+                address: format!("https://s{number}.example.com/mcp"),
+                enabled: false,
+                ..McpService::default()
+            })
+            .collect(),
+        notice: None,
+    };
+    events
+        .send_blocking(Event::Mcp(McpEvent::Loaded(full)))
+        .expect("event");
+    settle(cx);
+    let _ = sent(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Connections, cx));
+        window.render_frame(cx);
+        assert!(reveal(window, "connection-action-web-address", cx), "card");
+        window.click("connection-action-web-address", cx);
+        window.render_frame(cx);
+        assert!(reveal(window, "mcp-add-open", cx), "add");
+        window.click("mcp-add-open", cx);
+        window.render_frame(cx);
+        assert!(reveal(window, "mcp-mode-paste", cx));
+        window.click("mcp-mode-paste", cx);
+        window.render_frame(cx);
+        assert!(reveal(window, "mcp-paste", cx), "paste box");
+        window.click("mcp-paste", cx);
+        window.input("https://one-more.example.com/mcp", cx);
+        assert!(reveal(window, "mcp-import", cx));
+        window.click("mcp-import", cx);
+        window.render_frame(cx);
+        assert!(reveal(window, "mcp-form-problem", cx), "problem shown");
+        // The form stays open with the paste in it (it closes once sent).
+        assert!(
+            reveal(window, "mcp-paste", cx),
+            "the paste box is still open"
+        );
+    })
+    .expect("window");
+    assert!(
+        !sent(&commands)
+            .iter()
+            .any(|command| matches!(command, McpCommand::Import { .. })),
+        "settings that do not fit are not sent"
+    );
+}

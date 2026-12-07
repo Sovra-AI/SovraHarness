@@ -552,6 +552,53 @@ async fn pasted_settings_add_many_services_and_hide_private_values() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_home_folder_and_a_program_path_with_spaces_are_read_as_meant() {
+    let fixture = fixture_in(temp_dir("home"));
+    fixture.runtime.set_home(Some(PathBuf::from("/home/ada")));
+    // Typed in the form: the view sends the words as written.
+    fixture.runtime.handle(McpCommand::AddProgram {
+        name: "files".into(),
+        command: "npx".into(),
+        args: vec!["server-filesystem".into(), "~/Documents".into()],
+        env: Vec::new(),
+        working_dir: Some("~".into()),
+    });
+    let added = fixture
+        .until(|event| match event {
+            McpEvent::Upsert(service) if service.name == "files" => Some(service.clone()),
+            _ => None,
+        })
+        .await;
+    let McpTransport::Program {
+        args, working_dir, ..
+    } = &added.transport
+    else {
+        panic!("{added:?}");
+    };
+    assert_eq!(args[1], "/home/ada/Documents");
+    assert_eq!(working_dir.as_deref(), Some("/home/ada"));
+
+    // Pasted settings: a program whose path has spaces, written without `args`.
+    let folder = fixture.dir.join("My Tool.app");
+    std::fs::create_dir_all(&folder).expect("folder");
+    let program = folder.join("server");
+    std::fs::write(&program, "").expect("program");
+    let text = json!({"mcpServers": {"tool": {"command": program}}}).to_string();
+    fixture.runtime.handle(McpCommand::Import { text });
+    let tool = fixture
+        .until(|event| match event {
+            McpEvent::Upsert(service) if service.name == "tool" => Some(service.clone()),
+            _ => None,
+        })
+        .await;
+    let McpTransport::Program { command, args, .. } = &tool.transport else {
+        panic!("{tool:?}");
+    };
+    assert_eq!(command, program.to_str().expect("path"));
+    assert!(args.is_empty(), "{args:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_old_keychain_list_moves_to_the_file() {
     let dir = temp_dir("migrate");
     let (events_tx, events) = async_channel::unbounded();
@@ -577,6 +624,9 @@ async fn the_old_keychain_list_moves_to_the_file() {
         board,
         next_rpc: 1,
         listeners: HashMap::new(),
+        connects: HashMap::new(),
+        retries: HashMap::new(),
+        home: None,
         programs: HashMap::new(),
         next_generation: 1,
         pi_searches: tokio::task::JoinSet::new(),

@@ -74,14 +74,20 @@ impl Actor {
                 }
             }
         }
-        outlets.bucket_key_saved = match self.outlets() {
-            Some(port) => tokio::task::spawn_blocking(move || port.bucket_secret())
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .flatten()
-                .is_some(),
-            None => false,
+        outlets.bucket_key_saved = match (self.bucket_key_known, self.outlets()) {
+            (Some(known), _) => known,
+            (None, Some(port)) => {
+                let asked = tokio::task::spawn_blocking(move || port.bucket_secret())
+                    .await
+                    .ok()
+                    .and_then(Result::ok);
+                // A keychain that did not answer is asked again next time.
+                if let Some(secret) = &asked {
+                    self.bucket_key_known = Some(secret.is_some());
+                }
+                asked.flatten().is_some()
+            }
+            (None, None) => false,
         };
         self.state.outlets = outlets;
     }
@@ -110,6 +116,7 @@ impl Actor {
                 .await
                 .map_err(|_| "The secret key could not be saved.".to_owned())??;
             self.state.outlets.bucket_key_saved = true;
+            self.bucket_key_known = Some(true);
         }
         self.state.outlets.bucket = Some(settings);
         self.save_outlets().await?;
@@ -129,6 +136,7 @@ impl Actor {
         }
         self.state.outlets.bucket = None;
         self.state.outlets.bucket_key_saved = false;
+        self.bucket_key_known = Some(false);
         self.state.outlets.backup_automatically = false;
         self.save_outlets().await?;
         self.state.notice = Some(
@@ -344,7 +352,14 @@ impl Actor {
                     at_unix_ms: unix_ms(),
                 }
             }
-            Err(why) => CopyState::Failed(why),
+            Err(why) => {
+                // The key may have been removed from the keychain outside
+                // Sovra: ask again the next time the page opens.
+                if sent.outlet == Outlet::Bucket {
+                    self.bucket_key_known = None;
+                }
+                CopyState::Failed(why)
+            }
         };
         self.state.outlets.record(sent.model, sent.outlet, state);
         if let Err(error) = self.save_outlets().await {

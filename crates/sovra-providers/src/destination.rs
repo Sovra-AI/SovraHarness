@@ -26,7 +26,7 @@ impl ModelRepository {
             .find(|c| c.id == target.key.connection_id)
             .ok_or_else(|| ModelError("The approved model connection was removed.".into()))?;
         let connection = validate_connection(connection)?;
-        let catalog = self.load_catalog(&connection.id)?;
+        let catalog = self.catalog_as_saved(&connection.id)?;
         let model = catalog
             .iter()
             .flat_map(|c| &c.models)

@@ -184,10 +184,16 @@ impl RemoteReferenceClient {
             };
             session.next += 1;
             if let Ok(response) = exchange(&session.connection, operation).await {
+                // An unknown outcome ends the session too: the desktop may get
+                // that answer out just before it hangs up, and input must never
+                // follow it without a fresh inspection.
                 if matches!(
                     &response,
                     RemoteResponse::Error {
-                        code: ErrorCode::StaleSession | ErrorCode::Disabled | ErrorCode::NotPaired,
+                        code: ErrorCode::StaleSession
+                            | ErrorCode::Disabled
+                            | ErrorCode::NotPaired
+                            | ErrorCode::OutcomeUnknown,
                         ..
                     }
                 ) {

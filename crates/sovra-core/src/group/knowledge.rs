@@ -76,7 +76,10 @@ pub enum KnowledgeBody {
         title: String,
         kind: ArtifactKind,
         language: String,
-        content: String,
+        /// Reference-counted: an operation, its opened copy and every view of it
+        /// share one text. In JSON it is a plain string, as it always was.
+        #[serde(with = "super::shared_artifact::shared_text")]
+        content: std::sync::Arc<str>,
         replaces: Vec<OpHash>,
         /// The sharer's own library id for it, so their later edits of that artifact
         /// are shared as its new versions. Not meaningful on other computers.
@@ -744,7 +747,7 @@ fn fold_lane<'a>(
         }
         if let Some(target) = view.artifacts.get_mut(&id) {
             target.title.clear();
-            target.content.clear();
+            target.content = std::sync::Arc::from("");
             target.status = DetailStatus::Redacted;
         }
         if let Some(target) = view.templates.get_mut(&id) {
@@ -1194,6 +1197,13 @@ impl KnowledgeView {
                 .then(b.id.cmp(&a.id))
         });
         templates
+    }
+
+    /// How many shared details and shared artifact versions this view holds
+    /// (the second is what [`Self::shared_artifacts`]`.len()` would say), without
+    /// copying or sorting anything.
+    pub fn shared_counts(&self) -> (usize, usize) {
+        (self.details.len(), self.artifacts.len())
     }
 
     /// Shared artifacts, newest first: the latest version of each (both, when two

@@ -6,8 +6,8 @@ use sovra_core::{
     file_index::{
         FileIndex, IndexError, IndexEvent, IndexPassage, IndexQuery,
         semantic::{
-            EmbeddingTarget, SearchReport, SemanticIndex, SemanticLeg, SemanticSetting,
-            SemanticStatus, TextEmbedder, retrieval_report,
+            EmbeddingTarget, PendingCursor, SearchReport, SemanticIndex, SemanticLeg,
+            SemanticSetting, SemanticStatus, TextEmbedder, retrieval_report,
         },
     },
 };
@@ -49,6 +49,8 @@ impl Runtime {
             async move {
                 let mut changes = service.changed.subscribe();
                 let mut errors = BTreeMap::<u64,String>::new();
+                // Where each folder's look for passages to embed stopped.
+                let mut places = BTreeMap::<u64, PendingCursor>::new();
                 // What the page was last told, so unchanged progress is not re-sent.
                 let mut told = None::<Vec<SemanticStatus>>;
                 // No folder has search by meaning set up: nothing to do until
@@ -59,7 +61,7 @@ impl Runtime {
                         if resting {
                             std::future::pending::<bool>().await
                         } else {
-                            cycle(service.clone(), &events, &mut errors, &mut told).await
+                            cycle(service.clone(), &events, &mut errors, &mut places, &mut told).await
                         }
                     };
                     tokio::select! {
@@ -301,6 +303,7 @@ async fn cycle(
     service: Arc<Service>,
     events: &Sender<Event>,
     errors: &mut BTreeMap<u64, String>,
+    places: &mut BTreeMap<u64, PendingCursor>,
     told: &mut Option<Vec<SemanticStatus>>,
 ) -> bool {
     let Ok(settings) = service.settings().await else {
@@ -308,6 +311,7 @@ async fn cycle(
     };
     let configured = !settings.is_empty();
     errors.retain(|id, _| settings.iter().any(|s| s.id == *id));
+    places.retain(|id, _| settings.iter().any(|s| s.id == *id));
     let mut statuses = vec![];
     // Publish consent and progress before the first HTTP request so Disable is
     // available even while a cold model is loading on the server.
@@ -329,7 +333,11 @@ async fn cycle(
         if let std::collections::btree_map::Entry::Vacant(entry) = errors.entry(setting.id) {
             let result = tokio::time::timeout(
                 Duration::from_secs(30),
-                batch(service.clone(), setting.clone()),
+                batch(
+                    service.clone(),
+                    setting.clone(),
+                    places.get(&setting.id).cloned(),
+                ),
             )
             .await
             .unwrap_or_else(|_| {
@@ -337,8 +345,18 @@ async fn cycle(
                     "Embedding timed out. Re-enable semantic search to rebuild.".into(),
                 ))
             });
-            if let Err(error) = result {
-                entry.insert(error.to_string());
+            match result {
+                // The place moves only once its passages are saved, so a batch
+                // that failed is offered again.
+                Ok(Some(place)) => {
+                    places.insert(setting.id, place);
+                }
+                Ok(None) => {
+                    places.remove(&setting.id);
+                }
+                Err(error) => {
+                    entry.insert(error.to_string());
+                }
             }
         }
         if let Ok(mut current) = status(service.clone(), setting.clone()).await {
@@ -359,12 +377,28 @@ async fn status(
     super::retrieve(move || capability(service.store.as_ref())?.status(&setting)).await
 }
 
-async fn batch(service: Arc<Service>, setting: SemanticSetting) -> Result<(), IndexError> {
+/// Embeds the next few passages of one folder. Returns where to look on from
+/// next time; nowhere means the folder was read to its end.
+async fn batch(
+    service: Arc<Service>,
+    setting: SemanticSetting,
+    after: Option<PendingCursor>,
+) -> Result<Option<PendingCursor>, IndexError> {
     let store = service.store.clone();
     let current = setting.clone();
-    let inputs = super::retrieve(move || capability(store.as_ref())?.pending(&current)).await?;
+    let (inputs, place) = super::retrieve(move || {
+        let index = capability(store.as_ref())?;
+        let found = index.pending_after(&current, after.as_ref())?;
+        // Past the last file with nothing found: look once from the beginning,
+        // for files that changed behind the place the last look had reached.
+        if found.0.is_empty() && after.is_some() {
+            return index.pending_after(&current, None);
+        }
+        Ok(found)
+    })
+    .await?;
     if inputs.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let embedder = service.embedder(&setting).await?;
     let texts: Vec<_> = inputs.iter().map(|i| i.text.clone()).collect();
@@ -375,5 +409,6 @@ async fn batch(service: Arc<Service>, setting: SemanticSetting) -> Result<(), In
         }
         capability(service.store.as_ref())?.commit(&setting, &inputs, &vectors)
     })
-    .await
+    .await?;
+    Ok(place)
 }

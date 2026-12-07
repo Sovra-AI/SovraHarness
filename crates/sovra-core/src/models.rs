@@ -92,6 +92,12 @@ pub struct ModelConnection {
     pub key_preview: String,
     #[serde(default)]
     pub manual_models: Vec<ModelInfo>,
+    /// Why this saved connection cannot be used as it is (for example an
+    /// address that no longer passes the checks). It is still listed, so the
+    /// person can fix or remove it. Set by the runtime when settings load and
+    /// never written to disk.
+    #[serde(skip)]
+    pub problem: Option<String>,
 }
 
 impl ModelConnection {
@@ -121,6 +127,7 @@ impl ModelConnection {
             environment_credential: false,
             key_preview: String::new(),
             manual_models: Vec::new(),
+            problem: None,
         }
     }
 

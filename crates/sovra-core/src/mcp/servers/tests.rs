@@ -541,3 +541,58 @@ fn approval_tells_options_from_setting_names_and_covers_setting_values() {
         None
     );
 }
+
+#[test]
+fn a_program_path_with_spaces_and_no_args_is_one_program_when_it_exists() {
+    use crate::terminal::HostOs;
+    let tool = "/Applications/My Tool.app/Contents/MacOS/server";
+    let text = format!(r#"{{"mcpServers":{{"tool":{{"command":"{tool}"}}}}}}"#);
+    let exists = |path: &str| path == tool;
+    let host = ImportHost {
+        os: HostOs::MacOs,
+        home: Some("/Users/ada"),
+        is_file: &exists,
+    };
+    let drafts = parse_server_settings_on(&text, &host).expect("whole path");
+    assert_eq!(program(&drafts[0]).0, tool);
+    assert_eq!(program(&drafts[0]).1, [] as [String; 0]);
+
+    // Nothing by that whole name on the disk: it is a program and its options.
+    let shorthand = r#"{"mcpServers":{"node":{"command":"/usr/bin/node ~/server.js"}}}"#;
+    let drafts = parse_server_settings_on(shorthand, &host).expect("split");
+    assert_eq!(program(&drafts[0]).0, "/usr/bin/node");
+    assert_eq!(program(&drafts[0]).1, ["/Users/ada/server.js".to_owned()]);
+
+    // A name that is not a full path is never looked up on the disk.
+    let anything = |_: &str| true;
+    let host = ImportHost {
+        is_file: &anything,
+        ..host
+    };
+    let relative = r#"{"mcpServers":{"memory":{"command":"npx -y server-memory"}}}"#;
+    let drafts = parse_server_settings_on(relative, &host).expect("relative");
+    assert_eq!(program(&drafts[0]).0, "npx");
+
+    // A typed line gets the home folder too.
+    let drafts = parse_server_settings_on("npx pkg ~/Documents", &host).expect("line");
+    assert_eq!(program(&drafts[0]).1[1], "/Users/ada/Documents");
+    assert_eq!(expand_home("~", Some("/Users/ada/")), "/Users/ada");
+    assert_eq!(expand_home("~x/y", Some("/Users/ada")), "~x/y");
+    assert_eq!(expand_home("~/y", None), "~/y");
+}
+
+#[test]
+fn only_new_services_take_room_in_the_list() {
+    let text = r#"{"mcpServers": {
+        "files": {"command": "npx", "args": ["server-filesystem"]},
+        "again": {"command": "npx", "args": ["server-filesystem"]},
+        "notes": {"url": "https://notes.example.com/mcp"},
+        "bad": {"url": "http://notes.example.com/mcp"}
+    }}"#;
+    let drafts = parse_server_settings(text).expect("settings");
+    assert_eq!(drafts.len(), 4);
+    // The repeat and the address that would be refused take no room.
+    assert_eq!(count_new_services(&drafts, &[]), 2);
+    let files = program_id_for("npx", &["server-filesystem".to_owned()]);
+    assert_eq!(count_new_services(&drafts, &[files.as_str()]), 1);
+}

@@ -111,26 +111,56 @@ async fn os_version(os: HostOs) -> Option<String> {
 /// started from a terminal (a development launch), a shell in a background process
 /// group stops itself waiting for it and the probe times out. So zsh is asked not
 /// to do job control (`+m`), and bash, which has no such switch, is started in a
-/// session of its own with no terminal, where `setsid` exists to do that.
+/// session of its own with no terminal: through `setsid` where the system has it
+/// (Linux), else through the system's Perl (macOS has no `setsid` program).
 pub(super) async fn login_environment(host: &HostSystem) -> Vec<(OsString, OsString)> {
-    let flags = login_flags(host.shell);
-    if flags.is_empty() {
-        return Vec::new();
-    }
     let new_session = match host.shell {
         ShellKind::Bash => new_session_program().await,
         ShellKind::Zsh | ShellKind::Sh | ShellKind::PowerShell => None,
     };
-    // `setsid` makes the shell the leader of a new session and group, so the
-    // group can still be stopped by the shell's process id.
-    let mut command = if let Some(setsid) = new_session {
-        let mut command = tokio::process::Command::new(setsid);
-        command.arg(&host.shell_path);
-        command
-    } else {
-        let mut command = tokio::process::Command::new(&host.shell_path);
-        super::process::own_group(&mut command);
-        command
+    probe_login_environment(host, new_session).await
+}
+
+/// A program that starts the shell in a session of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NewSession {
+    Setsid(&'static str),
+    Perl(&'static str),
+}
+
+/// Leaves the terminal's session, then becomes the program named after it.
+const PERL_NEW_SESSION: &str = "use POSIX (); POSIX::setsid(); exec { $ARGV[0] } @ARGV; exit 127;";
+
+async fn probe_login_environment(
+    host: &HostSystem,
+    new_session: Option<NewSession>,
+) -> Vec<(OsString, OsString)> {
+    let flags = login_flags(host.shell);
+    if flags.is_empty() {
+        return Vec::new();
+    }
+    // Either launcher makes the shell the leader of a new session and group
+    // under the same process id, so the group can still be stopped by it. (It
+    // must not be given a group of its own first: a group leader cannot start
+    // a session.)
+    let mut command = match new_session {
+        Some(NewSession::Setsid(setsid)) => {
+            let mut command = tokio::process::Command::new(setsid);
+            command.arg(&host.shell_path);
+            command
+        }
+        Some(NewSession::Perl(perl)) => {
+            let mut command = tokio::process::Command::new(perl);
+            command
+                .args(["-e", PERL_NEW_SESSION, "--"])
+                .arg(&host.shell_path);
+            command
+        }
+        None => {
+            let mut command = tokio::process::Command::new(&host.shell_path);
+            super::process::own_group(&mut command);
+            command
+        }
     };
     command
         .args(flags)
@@ -178,17 +208,23 @@ fn login_flags(shell: ShellKind) -> &'static [&'static str] {
     }
 }
 
-/// The system's `setsid`, where there is one (Linux; macOS has none).
-async fn new_session_program() -> Option<&'static str> {
+/// The system's `setsid`, where there is one (Linux), else its Perl (macOS
+/// has no `setsid` program but ships Perl). `None` leaves the shell in the
+/// terminal's session, as before.
+async fn new_session_program() -> Option<NewSession> {
     if !cfg!(unix) {
         return None;
     }
     for candidate in ["/usr/bin/setsid", "/bin/setsid"] {
         if tokio::fs::try_exists(candidate).await.unwrap_or(false) {
-            return Some(candidate);
+            return Some(NewSession::Setsid(candidate));
         }
     }
-    None
+    let perl = "/usr/bin/perl";
+    tokio::fs::try_exists(perl)
+        .await
+        .unwrap_or(false)
+        .then_some(NewSession::Perl(perl))
 }
 
 /// Variables describing the probe shell itself, not the person's setup.
@@ -281,6 +317,47 @@ mod tests {
                 .any(|(key, value)| key == "SOVRA_PROBE" && value == "seen"),
             "{env:?}"
         );
+    }
+
+    /// Where there is no `setsid` program (macOS), Perl starts the shell in a
+    /// session of its own: the shell must then lead that session.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn perl_starts_the_shell_in_a_session_of_its_own() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let perl = "/usr/bin/perl";
+        if !Path::new(perl).exists() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("temp dir");
+        let shell = dir.path().join("stand-in-shell");
+        // `ps -o sid=,pid=` of the shell itself: equal when it leads its session.
+        std::fs::write(
+            &shell,
+            "#!/bin/sh\nSOVRA_SESSION=$(ps -o sid= -p $$ | tr -d ' ') SOVRA_SELF=$$ exec /bin/sh -c \"$3\"\n",
+        )
+        .expect("shell");
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        let host = HostSystem {
+            os: HostOs::current(),
+            os_version: String::new(),
+            arch: String::new(),
+            shell: ShellKind::Sh,
+            shell_path: shell.display().to_string(),
+            working_dir: dir.path().display().to_string(),
+        };
+        let value = |env: &[(OsString, OsString)], name: &str| {
+            env.iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.to_string_lossy().into_owned())
+        };
+        let env = probe_login_environment(&host, Some(NewSession::Perl(perl))).await;
+        let (session, own) = (value(&env, "SOVRA_SESSION"), value(&env, "SOVRA_SELF"));
+        assert!(session.is_some(), "{env:?}");
+        assert_eq!(session, own, "the shell leads a session of its own");
+        // Without a launcher the shell stays in the session it was started from.
+        let env = probe_login_environment(&host, None).await;
+        assert_ne!(value(&env, "SOVRA_SESSION"), value(&env, "SOVRA_SELF"));
     }
 
     #[test]

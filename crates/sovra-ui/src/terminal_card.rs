@@ -332,15 +332,25 @@ fn terminal_pane(
             }),
     );
     if total > 0 {
-        let copy_output = shown.join("\n");
+        // Joined when the button is pressed: a card keeps up to 500 long
+        // lines, and a running command redraws on every new line.
+        let call_id = call.call_id.clone();
         footer = footer.child(
             design::button(("terminal-copy-output", index), "Copy output", cx)
                 .ghost()
                 .xsmall()
                 .icon(IconName::Copy)
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copy_output.clone()));
-                }),
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    if let Some(output) = shell
+                        .state
+                        .terminal
+                        .calls()
+                        .find(|(_, view)| view.call.call_id == call_id)
+                        .map(|(_, view)| copy_text(view))
+                    {
+                        cx.write_to_clipboard(ClipboardItem::new_string(output));
+                    }
+                })),
         );
     }
     v_flex()
@@ -349,6 +359,23 @@ fn terminal_pane(
         .gap(t.space.hair)
         .child(pane)
         .child(footer)
+}
+
+/// Everything the card still holds of a command's output, one line per line.
+fn copy_text(view: &CallView) -> String {
+    joined_output(view.lines.iter().map(String::as_str), &view.partial)
+}
+
+/// `lines` and then the unfinished last line, joined with line breaks.
+fn joined_output<'a>(lines: impl Iterator<Item = &'a str>, partial: &'a str) -> String {
+    let mut text = String::new();
+    for line in lines.chain((!partial.is_empty()).then_some(partial)) {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(line);
+    }
+    text
 }
 
 /// `~/projects/app` for paths under the home folder; otherwise the last two parts.
@@ -459,7 +486,18 @@ fn approval_actions(
 
 #[cfg(test)]
 mod tests {
-    use super::short_folder;
+    use super::{joined_output, short_folder};
+
+    #[test]
+    fn copied_output_is_every_kept_line_and_the_unfinished_one() {
+        assert_eq!(
+            joined_output(["one", "two"].into_iter(), "thr"),
+            "one\ntwo\nthr"
+        );
+        assert_eq!(joined_output(["one", ""].into_iter(), ""), "one\n");
+        assert_eq!(joined_output(std::iter::empty(), "only"), "only");
+        assert_eq!(joined_output(std::iter::empty(), ""), "");
+    }
 
     #[test]
     fn folders_are_shortened_for_the_card() {

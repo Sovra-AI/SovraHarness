@@ -39,6 +39,8 @@ pub(crate) struct StorageForm {
     allow_saving: bool,
     /// Waiting for the runtime's answer to Save.
     pending: bool,
+    /// The token of this form's last Save; only that answer is this form's.
+    save_token: u64,
     name: Entity<InputState>,
     endpoint: Entity<InputState>,
     region: Entity<InputState>,
@@ -191,6 +193,7 @@ impl ModelsView {
             editing: existing.map(|place| place.id.clone()),
             allow_saving: place.allow_saving,
             pending: false,
+            save_token: 0,
             name: field(&place.name, "Family photos", window, cx),
             endpoint: field(&endpoint_value, example, window, cx),
             region: field(
@@ -231,39 +234,50 @@ impl ModelsView {
             allow_saving: form.allow_saving,
         };
         let secret = StorageSecret::new(text(&form.secret));
+        // Zero is never issued, so a form that has not saved matches no answer.
+        self.storage_save_token = self.storage_save_token.wrapping_add(1).max(1);
+        let token = self.storage_save_token;
         form.pending = true;
+        form.save_token = token;
         self.storage.refused = None;
-        self.send_storage(StorageCommand::Save { place, secret }, cx);
+        self.send_storage(
+            StorageCommand::Save {
+                place,
+                secret,
+                token,
+            },
+            cx,
+        );
     }
 
     /// Called by the shell after each storage event: a finished save closes the form.
     pub(crate) fn storage_changed(&mut self) {
-        let saved = self.storage.saved.take().is_some();
-        let refused = self.storage.refused.is_some();
-        if (saved || refused) && self.storage_cancelled_saves > 0 {
-            // The answer to a save whose form was cancelled. It says nothing about
-            // the form open now, which keeps what is typed in it.
-            self.storage_cancelled_saves -= 1;
-            if refused {
-                self.storage.refused = None;
-            }
+        let Some(token) = self.storage.answered.take() else {
             return;
-        }
-        if let Some(form) = &mut self.storage_form {
-            if saved {
-                self.storage_form = None;
-            } else if refused {
-                form.pending = false;
-            }
+        };
+        let saved = self.storage.saved.take().is_some();
+        let Some(form) = self
+            .storage_form
+            .as_mut()
+            .filter(|form| form.save_token == token)
+        else {
+            // The answer to a save whose form was cancelled. It says nothing
+            // about the form open now, which keeps what is typed in it and
+            // must not show another place's refusal.
+            self.storage.refused = None;
+            return;
+        };
+        if saved {
+            self.storage_form = None;
+        } else {
+            form.pending = false;
         }
     }
 
     /// Closes the storage form. A save still being checked answers later; that
     /// answer is then not taken for whichever form is open by then.
     pub(crate) fn drop_storage_form(&mut self) {
-        if self.storage_form.take().is_some_and(|form| form.pending) {
-            self.storage_cancelled_saves += 1;
-        }
+        self.storage_form = None;
         self.storage.refused = None;
     }
 

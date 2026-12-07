@@ -887,3 +887,80 @@ fn the_library_lists_only_whole_models_and_never_trusts_a_card_alone() {
     assert!(storage::read_model(&root, old.id).is_err());
     assert!(storage::read_model(&root, lonely.id).is_err());
 }
+
+/// A keychain that counts how often it is asked for the bucket's key.
+#[derive(Default)]
+struct CountingKeychain {
+    asked: AtomicU32,
+    secret: std::sync::Mutex<Option<String>>,
+}
+
+#[async_trait::async_trait]
+impl ModelOutlets for CountingKeychain {
+    fn bucket_secret(&self) -> Result<Option<String>, String> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        Ok(self.secret.lock().unwrap().clone())
+    }
+
+    fn set_bucket_secret(&self, secret: Option<&str>) -> Result<(), String> {
+        *self.secret.lock().unwrap() = secret.map(str::to_owned);
+        Ok(())
+    }
+
+    async fn put(
+        &self,
+        _: &sovra_core::training::BucketSettings,
+        _: &str,
+        _: sovra_core::training::BucketFile,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn add_to_ollama(&self, _: sovra_core::training::OllamaModel) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn opening_the_page_again_does_not_ask_the_keychain_again() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().join("training");
+    let keychain = Arc::new(CountingKeychain::default());
+    *keychain.secret.lock().unwrap() = Some("a secret key".into());
+    let client = crate::start_with_services(
+        "test",
+        AgentConfig::default(),
+        crate::RuntimeServices {
+            training: Some(TrainingConfig {
+                engine: Arc::new(Engine::new(2)),
+                directory: root.clone(),
+                outlets: Some(keychain.clone()),
+                tuner: None,
+            }),
+            ..crate::RuntimeServices::default()
+        },
+    )
+    .unwrap();
+    let first = state(&client, |s| s.phase == TrainingPhase::Ready).await;
+    assert!(first.outlets.bucket_key_saved);
+    for _ in 0..3 {
+        send(&client, TrainingCommand::Load);
+        let again = state(&client, |_| true).await;
+        assert!(again.outlets.bucket_key_saved);
+    }
+    // Forgetting the bucket changes the answer without asking. Commands are
+    // handled in order, so every Load above has been handled by now.
+    send(&client, TrainingCommand::ForgetBucket);
+    let forgotten = state(&client, |s| !s.outlets.bucket_key_saved).await;
+    assert_eq!(forgotten.error, None);
+    assert_eq!(
+        keychain.asked.load(Ordering::SeqCst),
+        1,
+        "the key is looked up once, not each time the page opens"
+    );
+    send(&client, TrainingCommand::Load);
+    let after = state(&client, |_| true).await;
+    assert!(!after.outlets.bucket_key_saved);
+    assert_eq!(keychain.asked.load(Ordering::SeqCst), 1);
+    stop(client).await;
+}

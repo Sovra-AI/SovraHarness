@@ -109,6 +109,9 @@ pub enum TeamEvent {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TeamRoster {
     pub members: Vec<TeamMember>,
+    /// Helpers the person removed since the app started, newest last, kept so
+    /// a removal can be undone. Not saved: the runtime no longer has them.
+    pub removed: Vec<TeamMember>,
     pub loaded: bool,
     pub error: Option<String>,
 }
@@ -118,14 +121,23 @@ impl TeamRoster {
         match event {
             TeamEvent::Loaded { members } => {
                 self.members.clone_from(members);
+                // A helper that is on the team again is not also "removed".
+                self.removed
+                    .retain(|gone| members.iter().all(|m| m.id != gone.id));
                 self.loaded = true;
                 self.error = None;
             }
             TeamEvent::MemberSaved(member) => {
+                self.removed.retain(|gone| gone.id != member.id);
                 upsert(&mut self.members, member.clone());
                 self.error = None;
             }
-            TeamEvent::MemberRemoved { id } => self.members.retain(|m| m.id != *id),
+            TeamEvent::MemberRemoved { id } => {
+                if let Some(index) = self.members.iter().position(|m| m.id == *id) {
+                    let member = self.members.remove(index);
+                    upsert(&mut self.removed, member);
+                }
+            }
             TeamEvent::Error(message) => self.error = Some(message.clone()),
         }
     }

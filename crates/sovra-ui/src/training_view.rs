@@ -87,6 +87,8 @@ struct TuneUi {
     clear_talk: bool,
     /// The model whose Remove download asks for a second press.
     confirm_remove: Option<ModelKey>,
+    /// "Start over" on a paused teaching run asks for a second press.
+    confirm_discard: bool,
     /// The last finished teaching run seen, so a new one opens its talk panel.
     seen_result: Option<TunedId>,
 }

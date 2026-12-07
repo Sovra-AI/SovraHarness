@@ -195,3 +195,86 @@ fn knowledge_point_cloud(bencher: Bencher, n: u32) {
             .expect("finite fixture points")
     });
 }
+
+/// 500 priced chat models as an online catalogue lists them: a few prices each,
+/// one in ten free.
+fn priced_models(count: usize) -> ModelsState {
+    let mut state = models(count);
+    let mut snapshot = state
+        .catalogs
+        .get("router")
+        .expect("the fixture's catalogue")
+        .snapshot
+        .clone();
+    for (i, model) in snapshot.models.iter_mut().enumerate() {
+        let (prompt, completion) = if i % 10 == 0 {
+            ("0".to_owned(), "0".to_owned())
+        } else {
+            (
+                format!("0.{:08}", 15 + i % 900),
+                format!("0.{:08}", 60 + i % 2_400),
+            )
+        };
+        model.created = Some(1_700_000_000 + i as u64 * 3_600);
+        model.pricing = [
+            ("prompt", prompt),
+            ("completion", completion),
+            ("image", "0".to_owned()),
+            ("request", "0".to_owned()),
+            ("web_search", "0".to_owned()),
+            ("internal_reasoning", "0".to_owned()),
+        ]
+        .into_iter()
+        .map(|(name, price)| (name.to_owned(), price))
+        .collect();
+    }
+    state.apply(&ModelEvent::CatalogLoaded {
+        connection_id: "router".into(),
+        snapshot,
+        cached: false,
+    });
+    state
+}
+
+/// The model home's three suggestions, worked out when the catalogue changes.
+#[divan::bench]
+fn models_recommended_cards(bencher: Bencher) {
+    let state = priced_models(500);
+    bencher.bench(|| black_box(&state).recommended_model_cards());
+}
+
+struct NeverCancelled;
+
+impl sovra_core::file_index::clustering::ClusterObserver for NeverCancelled {
+    fn cancelled(&self) -> bool {
+        false
+    }
+}
+
+/// Grouping a folder's passages: the mixture fit at its largest input, 512
+/// points in 16 dimensions, trying up to 8 groups. The points sit around eight
+/// centres and are made without a random source, so every run fits the same data.
+#[divan::bench(sample_count = 10)]
+fn knowledge_mixture_fit(bencher: Bencher) {
+    use sovra_core::file_index::clustering::{RaptorOptions, select_mixture};
+    let points: Vec<Vec<f64>> = (0..512u32)
+        .map(|i| {
+            let centre = f64::from(i % 8);
+            (0..16u32)
+                .map(|d| {
+                    let wobble = f64::from((i * 31 + d * 17) % 97) / 97.0 - 0.5;
+                    centre * f64::from(d % 3 + 1) + wobble
+                })
+                .collect()
+        })
+        .collect();
+    let options = RaptorOptions {
+        dimensions: 16,
+        max_components: 8,
+        ..RaptorOptions::default()
+    };
+    bencher.bench(|| {
+        select_mixture(black_box(&points), &options, &NeverCancelled)
+            .expect("finite fixture points")
+    });
+}

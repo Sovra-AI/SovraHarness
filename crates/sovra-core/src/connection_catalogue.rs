@@ -566,6 +566,7 @@ mod tests {
         browsing: None,
         refused: None,
         saved: None,
+        answered: None,
         notice: None,
     };
 

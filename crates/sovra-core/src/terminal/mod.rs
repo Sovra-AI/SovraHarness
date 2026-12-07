@@ -643,6 +643,9 @@ pub enum TerminalEvent {
         policy: TerminalPolicy,
     },
     PolicyChanged(TerminalPolicy),
+    /// Something the person should know about their saved rules, in plain words:
+    /// the file could not be read and was kept aside, so the rules start again.
+    Notice(String),
     /// A call appeared or changed status.
     Call(TerminalCall),
     /// New output for a running call. `partial` is the unfinished last line;
@@ -676,6 +679,8 @@ pub struct CallView {
 pub struct TerminalState {
     pub host: Option<HostSystem>,
     pub policy: TerminalPolicy,
+    /// The latest [`TerminalEvent::Notice`], shown with the terminal's settings.
+    pub notice: Option<String>,
     calls: VecDeque<CallView>,
 }
 
@@ -688,6 +693,7 @@ impl TerminalState {
                 self.policy = policy.clone();
             }
             TerminalEvent::PolicyChanged(policy) => self.policy = policy.clone(),
+            TerminalEvent::Notice(text) => self.notice = Some(text.clone()),
             TerminalEvent::Call(call) => {
                 if let Some(index) = self.position(&call.call_id) {
                     self.calls[index].call = call.clone();

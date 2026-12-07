@@ -6,9 +6,8 @@ use crate::{
 };
 use gpui_kit::component::{Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, Context, Focusable as _, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, div,
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
 use sovra_core::raspberry_pi::Board;
 
@@ -247,15 +246,7 @@ pub(crate) fn render_chat_card(
         design::primary_button(("pi-chat-build", index), "Build a project", cx).on_click(
             cx.listener(|shell, _, window, cx| {
                 // What is already typed is what they want to build: keep it.
-                let typed = shell.composer_input.read(cx).value().to_string();
-                if let Some(draft) = build_draft(&typed) {
-                    shell.fill_composer_draft(&draft, window, cx);
-                }
-                shell
-                    .composer_input
-                    .read(cx)
-                    .focus_handle(cx)
-                    .focus(window, cx);
+                shell.start_composer_command("/coding ", window, cx);
             }),
         ),
     );
@@ -277,30 +268,4 @@ pub(crate) fn render_chat_card(
         ));
     }
     card.into_any_element()
-}
-
-/// The message box after "Build a project": the coding command in front of what
-/// is typed. `None` leaves the box alone, when it already starts with a command.
-fn build_draft(typed: &str) -> Option<String> {
-    let words = typed.trim_start();
-    if words.starts_with('/') {
-        return None;
-    }
-    Some(format!("/coding {words}"))
-}
-
-#[cfg(test)]
-mod build_draft_tests {
-    use super::build_draft;
-
-    #[test]
-    fn build_a_project_keeps_what_is_typed() {
-        assert_eq!(build_draft("").as_deref(), Some("/coding "));
-        assert_eq!(
-            build_draft("a blinking light on pin 17").as_deref(),
-            Some("/coding a blinking light on pin 17")
-        );
-        assert_eq!(build_draft("/research how relays work"), None);
-        assert_eq!(build_draft("/coding a clock"), None);
-    }
 }

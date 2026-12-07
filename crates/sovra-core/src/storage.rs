@@ -639,6 +639,16 @@ pub trait StorageConnector: Send + Sync + std::fmt::Debug {
         path: &str,
         max_bytes: usize,
     ) -> Result<Vec<u8>, StorageError>;
+    /// Whether a file is already at `path`, asked about that exact file and
+    /// not read from a folder listing (a listing shows only its first page).
+    /// A refusal is an error, never "not there": the caller must not take it
+    /// as permission to overwrite.
+    async fn exists(
+        &self,
+        place: &StoragePlace,
+        secret: &StorageSecret,
+        path: &str,
+    ) -> Result<bool, StorageError>;
     /// Saves `bytes` as the file at `path`, replacing one already there.
     async fn write(
         &self,
@@ -685,9 +695,13 @@ pub enum StorageCommand {
     /// Read the saved places and check each one.
     Load,
     /// Check, then add or replace a place. `secret: None` keeps the saved one.
+    /// `token` comes back in the answer ([`StorageEvent::Saved`] or
+    /// [`StorageEvent::SaveRefused`]), so the page can tell which form's save
+    /// was answered.
     Save {
         place: StoragePlace,
         secret: Option<StorageSecret>,
+        token: u64,
     },
     /// Forget a place and its secret on this computer. Files in it are untouched.
     Remove {
@@ -712,13 +726,18 @@ pub enum StorageEvent {
         id: String,
         status: PlaceStatus,
     },
-    /// A save worked; the form can close.
+    /// A save worked; the form that sent `token` can close.
     Saved {
         id: String,
         name: String,
+        token: u64,
     },
-    /// A save was refused; the form stays open with this message.
-    SaveRefused(String),
+    /// A save was refused; the form that sent `token` stays open with this
+    /// message.
+    SaveRefused {
+        message: String,
+        token: u64,
+    },
     Listing {
         id: String,
         folder: String,
@@ -747,6 +766,9 @@ pub struct StorageBook {
     pub refused: Option<String>,
     /// Set by the last successful save, so the form closes.
     pub saved: Option<String>,
+    /// The token of the save that `saved` or `refused` answers. A form acts on
+    /// the answer only when this is the token it sent.
+    pub answered: Option<u64>,
     pub notice: Option<String>,
 }
 
@@ -769,13 +791,15 @@ impl StorageBook {
             StorageEvent::Status { id, status } => {
                 self.status.insert(id.clone(), status.clone());
             }
-            StorageEvent::Saved { id, name } => {
+            StorageEvent::Saved { id, name, token } => {
                 self.refused = None;
+                self.answered = Some(*token);
                 self.saved = Some(id.clone());
                 self.notice = Some(format!("{name} is linked. Sovra can use it now."));
             }
-            StorageEvent::SaveRefused(message) => {
+            StorageEvent::SaveRefused { message, token } => {
                 self.saved = None;
+                self.answered = Some(*token);
                 self.refused = Some(message.clone());
             }
             StorageEvent::Listing { id, folder, result } => {

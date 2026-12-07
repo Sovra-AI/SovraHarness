@@ -28,7 +28,8 @@ use sovra_core::group::{
     MAX_REPLY_KNOWLEDGE_BYTES, MembershipBody, MembershipOp, PairingFailure, PairingStep,
     PeerAddress, PeerHandler, PeerRequest, PeerResponse, PersonId, RedeemError, Refusal, Rejection,
     SharedArtifact, SharedDetail, SignatureVerifier, Spawn, UnsignedOp, admits_request,
-    check_artifact, check_share, fold, invite_proof, join_transcript, within_budget,
+    check_artifact, check_share, fold, invite_proof, join_transcript, take_within_budget,
+    within_budget,
 };
 use sovra_core::group::{
     GroupNetworkSettings, SHORT_CODE_LIFETIME_MS, ShortCodeWindow, check_relay, code_hint,
@@ -113,6 +114,10 @@ const JOIN_RETRY_WAITS: [Duration; 4] = [
 /// Most catch-up rounds with one computer per sync; each round carries up to
 /// `MAX_REPLY_KNOWLEDGE_BYTES`, so this bounds one sync at a few hundred megabytes.
 const MAX_SYNC_ROUNDS: usize = 192;
+/// How long a computer that could not read the short catch-up question (an
+/// older Sovra) is sent the full list before being asked it again, in case it
+/// has been updated meanwhile.
+const ASK_OLDER_AGAIN_MS: i64 = 60 * 60 * 1000;
 
 /// What the Groups screens show of the shared lane.
 struct SharedNow {
@@ -150,7 +155,8 @@ pub(crate) struct GroupKnowledge(
 struct VisibleGroup {
     name: String,
     id: String,
-    views: Vec<KnowledgeView>,
+    /// The same folded views the group's own state holds: shared, not copied.
+    views: Vec<Arc<KnowledgeView>>,
     members: std::collections::BTreeMap<PersonId, String>,
 }
 
@@ -515,7 +521,10 @@ impl Host {
             // document of every group just to print a number is not worth it.
             let now_holds: usize = std::iter::once(&inner.view)
                 .chain(inner.pairs.values())
-                .map(|view| view.details.len() + view.shared_artifacts().len())
+                .map(|view| {
+                    let (details, artifacts) = view.shared_counts();
+                    details + artifacts
+                })
                 .sum();
             let seen = &groups.seen;
             let order = std::sync::atomic::Ordering::SeqCst;
@@ -798,6 +807,7 @@ impl Host {
             }
             PeerRequest::Join { group, .. }
             | PeerRequest::Sync { group, .. }
+            | PeerRequest::SyncCheck { group, .. }
             | PeerRequest::Push { group, .. }
             | PeerRequest::Ask { group, .. }
             | PeerRequest::Work { group, .. }
@@ -955,6 +965,13 @@ impl GroupRuntime {
             let serving = host.clone();
             spawn(Box::pin(async move {
                 let handler: Arc<dyn PeerHandler> = Arc::new(Router(serving.clone()));
+                // Packing and unpacking a message of several megabytes takes a
+                // noticeable fraction of a second: off the async threads.
+                serving.shared.transport.offload_with(Arc::new(|work| {
+                    Box::pin(async move {
+                        let _ = tokio::task::spawn_blocking(work).await;
+                    })
+                }));
                 serving
                     .shared
                     .transport
@@ -1305,10 +1322,11 @@ fn random<const N: usize>() -> Option<[u8; N]> {
 struct Inner {
     record: GroupRecord,
     roster: Option<GroupState>,
-    /// The whole group's lane.
-    view: KnowledgeView,
+    /// The whole group's lane. Replaced whole on every fold, never changed in
+    /// place, so what helpers read (`GroupKnowledge`) shares it without a copy.
+    view: Arc<KnowledgeView>,
     /// Two-person spaces this computer's person is in.
-    pairs: std::collections::BTreeMap<Space, KnowledgeView>,
+    pairs: std::collections::BTreeMap<Space, Arc<KnowledgeView>>,
     invites: InviteBook,
     /// Questions other computers asked this one, newest first (not saved).
     asks: Vec<AskRecord>,
@@ -1337,6 +1355,19 @@ struct Inner {
     /// 32 wrong bytes; one that later fails to open an item is dropped and
     /// another copy is tried.
     provisional_keys: BTreeSet<OpHash>,
+    /// Computers that could not read the short "do we hold the same?" question
+    /// (a Sovra from before it), and until when each is sent the full list of
+    /// what this computer holds without being asked it again. Not saved.
+    full_sync_until: std::collections::BTreeMap<DeviceId, Timestamp>,
+    /// Other bytes this computer was handed under a key's id. Any member who may
+    /// add can sign a grant, so two of them can give the same id different keys
+    /// and seal items with each: every one is tried when opening. A key with
+    /// spares is never used for new items (not everyone holds the same bytes).
+    /// Not saved: rebuilt from the grants after a restart.
+    spare_keys: std::collections::BTreeMap<OpHash, Vec<[u8; 32]>>,
+    /// How many copies of each key had been looked at when `spare_keys` was last
+    /// worked out, so the copies are only unsealed again when a new one arrives.
+    copies_seen: std::collections::BTreeMap<OpHash, usize>,
     /// Plaintext of sealed operations already opened, by operation hash.
     opened: std::collections::BTreeMap<OpHash, KnowledgeBody>,
     /// The same-room code showing here, if any.
@@ -1390,7 +1421,7 @@ impl Inner {
         Self {
             record,
             roster: None,
-            view: KnowledgeView::default(),
+            view: Arc::default(),
             pairs: std::collections::BTreeMap::new(),
             invites: InviteBook::default(),
             join_run: 0,
@@ -1408,6 +1439,9 @@ impl Inner {
             jobs: std::collections::BTreeMap::new(),
             lane_keys: std::collections::BTreeMap::new(),
             provisional_keys: BTreeSet::new(),
+            full_sync_until: std::collections::BTreeMap::new(),
+            spare_keys: std::collections::BTreeMap::new(),
+            copies_seen: std::collections::BTreeMap::new(),
             opened: std::collections::BTreeMap::new(),
             short: None,
             pending_pair: None,
@@ -1827,8 +1861,11 @@ impl Groups {
             let me = roster.owner_of(&self.me()).map(|member| member.person);
             let spaces = me.map_or_else(|| vec![Space::Group], |me| spaces_of(&roster, &me));
             let mut views = self.fold_and_open(inner, &roster, &spaces);
-            inner.view = views.remove(&Space::Group).unwrap_or_default();
-            inner.pairs = views;
+            inner.view = Arc::new(views.remove(&Space::Group).unwrap_or_default());
+            inner.pairs = views
+                .into_iter()
+                .map(|(space, view)| (space, Arc::new(view)))
+                .collect();
             // Nothing is remembered about computers that are no longer in the group.
             inner.last_seen.retain(|device, _| roster.admits(device));
             inner.last_missed.retain(|device, _| roster.admits(device));
@@ -1844,13 +1881,17 @@ impl Groups {
             inner.quiet_until.clear();
             inner.lane_keys.clear();
             inner.provisional_keys.clear();
+            inner.spare_keys.clear();
+            inner.copies_seen.clear();
             inner.record.lane_keys.clear();
             inner.opened.clear();
-            inner.view = KnowledgeView::default();
+            inner.view = Arc::default();
             inner.pairs.clear();
         }
-        let mut all = vec![inner.view.clone()];
-        all.extend(inner.pairs.values().cloned());
+        // Pointer copies: the plaintext of every note and document is not
+        // duplicated for the helpers' recall on each fold.
+        let mut all = vec![Arc::clone(&inner.view)];
+        all.extend(inner.pairs.values().map(Arc::clone));
         let mut visible = self.knowledge.0.write().await;
         if let Some(roster) = &inner.roster
             && roster.owner_of(&self.me()).is_some()
@@ -1945,28 +1986,58 @@ impl Groups {
         };
         for view in views.values() {
             for (id, key) in &view.keys {
-                if inner.lane_keys.contains_key(id) {
+                let copies = key.copies_for(&me);
+                let held = inner.lane_keys.get(id).copied();
+                // One copy of a key already held has nothing to add; several are
+                // unsealed once each time another arrives.
+                if held.is_some()
+                    && (copies.len() < 2 || inner.copies_seen.get(id) == Some(&copies.len()))
+                {
                     continue;
                 }
-                let candidates: Vec<[u8; 32]> = key
-                    .copies_for(&me)
-                    .into_iter()
+                let mut candidates: Vec<[u8; 32]> = Vec::new();
+                for opened in copies
+                    .iter()
                     .filter_map(|sealed| self.cipher.open_sealed(&sealed.0))
                     .filter_map(|opened| <[u8; 32]>::try_from(opened.as_slice()).ok())
-                    .collect();
-                if candidates.is_empty() {
-                    continue;
-                }
-                let sealed = sealed_under(inner, id);
-                if sealed.is_empty() {
-                    inner.lane_keys.insert(*id, candidates[0]);
-                    inner.provisional_keys.insert(*id);
-                } else if let Some(proven) = candidates
-                    .iter()
-                    .find(|candidate| sealed.iter().any(|op| opens(candidate, op).is_some()))
                 {
-                    inner.lane_keys.insert(*id, *proven);
-                    inner.provisional_keys.remove(id);
+                    if !candidates.contains(&opened) {
+                        candidates.push(opened);
+                    }
+                }
+                inner.copies_seen.insert(*id, copies.len());
+                let trusted = held.filter(|_| !inner.provisional_keys.contains(id));
+                let chosen = if let Some(trusted) = trusted {
+                    Some(trusted)
+                } else if candidates.is_empty() {
+                    None
+                } else {
+                    let sealed = sealed_under(inner, id);
+                    if sealed.is_empty() {
+                        inner.provisional_keys.insert(*id);
+                        Some(held.unwrap_or(candidates[0]))
+                    } else {
+                        let proven = candidates
+                            .iter()
+                            .find(|candidate| {
+                                sealed.iter().any(|op| opens(candidate, op).is_some())
+                            })
+                            .copied();
+                        if proven.is_some() {
+                            inner.provisional_keys.remove(id);
+                        }
+                        proven.or(held)
+                    }
+                };
+                let Some(chosen) = chosen else {
+                    continue;
+                };
+                inner.lane_keys.insert(*id, chosen);
+                candidates.retain(|candidate| *candidate != chosen);
+                if candidates.is_empty() {
+                    inner.spare_keys.remove(id);
+                } else {
+                    inner.spare_keys.insert(*id, candidates);
                 }
             }
         }
@@ -1980,13 +2051,31 @@ impl Groups {
             if inner.opened.contains_key(&hash) {
                 continue;
             }
-            let Some(lane_key) = inner.lane_keys.get(key) else {
+            let Some(lane_key) = inner.lane_keys.get(key).copied() else {
                 continue;
             };
-            if let Some(body) = opens(lane_key, op) {
+            if let Some(body) = opens(&lane_key, op) {
                 inner.opened.insert(hash, body);
                 inner.provisional_keys.remove(key);
                 revealed = true;
+            } else if let Some((spare, body)) = inner
+                .spare_keys
+                .get(key)
+                .into_iter()
+                .flatten()
+                .find_map(|spare| opens(spare, op).map(|body| (*spare, body)))
+            {
+                // Sealed with the other bytes handed out under this id.
+                inner.opened.insert(hash, body);
+                revealed = true;
+                if inner.provisional_keys.remove(key) {
+                    // The copy taken on trust had opened nothing; this one has.
+                    inner.lane_keys.insert(*key, spare);
+                    if let Some(spares) = inner.spare_keys.get_mut(key) {
+                        spares.retain(|other| *other != spare);
+                        spares.push(lane_key);
+                    }
+                }
             } else if inner.provisional_keys.contains(key) {
                 failed.insert(*key);
             }
@@ -1997,6 +2086,8 @@ impl Groups {
         for id in failed {
             if inner.provisional_keys.remove(&id) {
                 inner.lane_keys.remove(&id);
+                inner.spare_keys.remove(&id);
+                inner.copies_seen.remove(&id);
                 dropped = true;
             }
         }
@@ -2030,7 +2121,9 @@ impl Groups {
     fn view_of<'a>(inner: &'a Inner, space: &Space) -> Option<&'a KnowledgeView> {
         match space {
             Space::Group => Some(&inner.view),
-            Space::Pair { .. } | Space::Department { .. } => inner.pairs.get(space),
+            Space::Pair { .. } | Space::Department { .. } => {
+                inner.pairs.get(space).map(AsRef::as_ref)
+            }
         }
     }
 
@@ -2079,7 +2172,10 @@ impl Groups {
         // A Contributor adds with a key of its own that the readers hold; everyone
         // else with the space's key (see `KnowledgeView::key_for`).
         let (usable, audience) = Self::view_of(inner, space)?.key_for(roster, &self.me());
-        let usable = usable.filter(|id| inner.lane_keys.contains_key(id));
+        // A key handed out with two different contents is read, never written
+        // with: whichever bytes were used, someone would hold the other.
+        let usable = usable
+            .filter(|id| inner.lane_keys.contains_key(id) && !inner.spare_keys.contains_key(id));
         let (id, key) = if let Some(id) = usable {
             (id, inner.lane_keys[&id])
         } else {
@@ -2105,13 +2201,30 @@ impl Groups {
         Some((id, key, added))
     }
 
+    /// Writes the record through the store. The file store does its work
+    /// (serialise, write, flush to disk, rename) without ever yielding, which
+    /// would hold one of the runtime's async threads for as long as the disk
+    /// takes; so the thread is handed over as a blocking one for the duration
+    /// and the other tasks carry on elsewhere.
+    async fn save_record(
+        &self,
+        record: &GroupRecord,
+    ) -> Result<(), sovra_core::group::GroupStoreError> {
+        let handle = tokio::runtime::Handle::current();
+        if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread {
+            tokio::task::block_in_place(|| handle.block_on(self.store.save(record)))
+        } else {
+            self.store.save(record).await
+        }
+    }
+
     async fn persist(&self, inner: &Inner) {
         if self.is_unreadable() {
             // What is in memory is an empty stand-in, not the saved group.
             tracing::warn!("group record not saved: the saved one could not be read");
             return;
         }
-        if let Err(error) = self.store.save(&inner.record).await {
+        if let Err(error) = self.save_record(&inner.record).await {
             tracing::warn!(%error, "group record not saved");
             self.emit(GroupEvent::Problem(GroupProblem::Other(error.to_string())))
                 .await;
@@ -2122,6 +2235,7 @@ impl Groups {
     fn shared(inner: &Inner) -> SharedNow {
         let views: Vec<&KnowledgeView> = std::iter::once(&inner.view)
             .chain(inner.pairs.values())
+            .map(AsRef::as_ref)
             .collect();
         let mut details: Vec<SharedDetail> = views
             .iter()
@@ -2705,13 +2819,22 @@ impl Groups {
 
     /// One exchange with `peer`. Returns whether it brought anything new.
     async fn sync_round(self: &Arc<Self>, peer: &PeerAddress) -> bool {
-        let (group, membership, knowledge) = {
+        let Some(group) = self.inner.lock().await.record.group else {
+            return false;
+        };
+        // First ask whether both hold the same, in a few bytes. Nearly every
+        // round of a group at rest ends here, without either side listing
+        // every operation it has.
+        if self.holds_the_same(group, peer).await == Some(true) {
+            self.sync_audit(group, peer).await;
+            return false;
+        }
+        let (membership, knowledge) = {
             let inner = self.inner.lock().await;
-            let Some(group) = inner.record.group else {
+            if inner.record.group != Some(group) {
                 return false;
-            };
+            }
             (
-                group,
                 inner
                     .record
                     .membership
@@ -2735,6 +2858,51 @@ impl Groups {
         let changed = self.sync_ops(group, peer, request).await;
         self.sync_audit(group, peer).await;
         changed
+    }
+
+    /// Asks `peer` whether it holds what this computer holds. `None` when that
+    /// could not be learned: the computer did not answer, or runs a Sovra from
+    /// before this question, which is then not asked it again for a while.
+    async fn holds_the_same(self: &Arc<Self>, group: GroupId, peer: &PeerAddress) -> Option<bool> {
+        let request = {
+            let mut inner = self.inner.lock().await;
+            let at = now();
+            if inner
+                .full_sync_until
+                .get(&peer.device)
+                .is_some_and(|until| at < *until)
+            {
+                return None;
+            }
+            inner.full_sync_until.remove(&peer.device);
+            PeerRequest::SyncCheck {
+                group,
+                membership: Self::membership_digest(&inner.record),
+                knowledge: sovra_core::group::knowledge_digests(&inner.record.knowledge),
+                from: self.transport.address(),
+            }
+        };
+        match self.ask_within(peer, request, REQUEST_TIMEOUT).await {
+            Ok(PeerResponse::SyncChecked { same }) => Some(same),
+            Ok(PeerResponse::Refused {
+                reason: Refusal::Malformed,
+            }) => {
+                // An older Sovra cannot read the question. Use the full list
+                // with it, and ask again later in case it has been updated.
+                self.inner.lock().await.full_sync_until.insert(
+                    peer.device,
+                    Timestamp(now().0.saturating_add(ASK_OLDER_AGAIN_MS)),
+                );
+                None
+            }
+            Ok(_) | Err(_) => None,
+        }
+    }
+
+    fn membership_digest(record: &GroupRecord) -> sovra_core::group::SetDigest {
+        sovra_core::group::SetDigest::of(
+            &record.membership.iter().map(MembershipOp::hash).collect(),
+        )
     }
 
     async fn cosign_checkpoint(&self, group: GroupId, signed: SignedCheckpoint, bytes: &[u8]) {
@@ -2855,18 +3023,18 @@ impl Groups {
                                 .filter(|op| want_membership.contains(&op.hash()))
                                 .cloned()
                                 .collect::<Vec<_>>(),
-                            inner
-                                .record
-                                .knowledge
-                                .iter()
-                                .filter(|op| want_knowledge.contains(&op.hash()))
-                                .cloned()
-                                .collect::<Vec<_>>(),
+                            // What does not fit is asked for again on the
+                            // peer's next sync; only what fits is copied.
+                            take_within_budget(
+                                inner
+                                    .record
+                                    .knowledge
+                                    .iter()
+                                    .filter(|op| want_knowledge.contains(&op.hash())),
+                                MAX_REPLY_KNOWLEDGE_BYTES,
+                            ),
                         )
                     };
-                    // What does not fit is asked for again on the peer's next sync.
-                    let (wanted_knowledge, _) =
-                        within_budget(wanted_knowledge, MAX_REPLY_KNOWLEDGE_BYTES);
                     self.broadcast(group, vec![peer.clone()], &wanted, &wanted_knowledge);
                 }
                 changed
@@ -3151,7 +3319,7 @@ impl Groups {
                         title,
                         kind,
                         language,
-                        content,
+                        content: content.into(),
                         replaces,
                         origin: local_id,
                     },
@@ -4129,9 +4297,12 @@ impl Groups {
         let op = unsigned
             .clone()
             .sign(self.transport.sign(&unsigned.signing_bytes()));
-        let mut trial_ops = inner.record.membership.clone();
-        trial_ops.push(op.clone());
-        let trial = fold(roster.group, &trial_ops, self.verifier.as_ref());
+        // Tried on top of the history where it lies: nothing is copied for it.
+        let trial = fold(
+            roster.group,
+            inner.record.membership.iter().chain(std::iter::once(&op)),
+            self.verifier.as_ref(),
+        );
         if !trial.applied.contains(&op.hash()) {
             let rejection = trial
                 .rejected
@@ -4255,12 +4426,12 @@ impl Groups {
         let rejection = match &op {
             Some(op) => {
                 inner.opened.insert(op.hash(), body);
-                let mut trial_ops = inner.record.knowledge.clone();
-                trial_ops.push(op.clone());
+                // Tried on top of the history where it lies: copying every
+                // sealed document of the group to test one note is not worth it.
                 let trial = fold_space(
                     &roster,
                     space,
-                    &trial_ops,
+                    inner.record.knowledge.iter().chain(std::iter::once(op)),
                     self.verifier.as_ref(),
                     &inner.opened,
                 );
@@ -4294,7 +4465,7 @@ impl Groups {
             }
         };
         let audit_changed = problem.is_none() && audited.is_some();
-        if let Err(error) = self.store.save(&inner.record).await {
+        if let Err(error) = self.save_record(&inner.record).await {
             tracing::warn!(%error, "group share not saved");
             let unsaved = inner.record.knowledge.split_off(saved_knowledge_len);
             for op in unsaved {
@@ -4502,10 +4673,16 @@ impl Groups {
             let op = unsigned
                 .clone()
                 .sign(self.transport.sign(&unsigned.signing_bytes()));
-            let mut trial_ops = inner.record.membership.clone();
-            trial_ops.extend(added.iter().cloned());
-            trial_ops.push(op.clone());
-            let trial = fold(group, &trial_ops, self.verifier.as_ref());
+            let trial = fold(
+                group,
+                inner
+                    .record
+                    .membership
+                    .iter()
+                    .chain(added.iter())
+                    .chain(std::iter::once(&op)),
+                self.verifier.as_ref(),
+            );
             if !trial.applied.contains(&op.hash()) {
                 tracing::info!(rejection = ?trial.rejected.get(&op.hash()), "invited computer could not be added");
                 return PeerResponse::Refused {
@@ -4679,6 +4856,31 @@ impl Groups {
                     .iter()
                     .map(KnowledgeOp::hash)
                     .collect();
+                // Looked at where they lie, oldest first, and copied only up to
+                // the round's size: a computer far behind must not make this one
+                // copy its whole history to keep a megabyte of it.
+                let sending = inner.pushing.get(&from);
+                let theirs = inner.roster.as_ref().map_or_else(Vec::new, |roster| {
+                    let lanes = sovra_core::group::lane_map(roster);
+                    take_within_budget(
+                        inner
+                            .record
+                            .knowledge
+                            .iter()
+                            .filter(|op| !knowledge.contains(&op.hash()))
+                            // Already being sent to this computer: it will
+                            // have it without a second copy.
+                            .filter(|op| {
+                                !sending.is_some_and(|sending| sending.contains(&op.hash()))
+                            })
+                            .filter(|op| {
+                                lanes
+                                    .get(&op.unsigned().lane)
+                                    .is_some_and(|space| space.reaches(roster, &from))
+                            }),
+                        MAX_REPLY_KNOWLEDGE_BYTES,
+                    )
+                });
                 PeerResponse::Synced {
                     membership: inner
                         .record
@@ -4687,34 +4889,35 @@ impl Groups {
                         .filter(|op| !membership.contains(&op.hash()))
                         .cloned()
                         .collect(),
-                    knowledge: within_budget(
-                        inner.roster.as_ref().map_or_else(Vec::new, |roster| {
-                            Self::reachable(
-                                roster,
-                                inner
-                                    .record
-                                    .knowledge
-                                    .iter()
-                                    .filter(|op| !knowledge.contains(&op.hash()))
-                                    // Already being sent to this computer: it
-                                    // will have it without a second copy.
-                                    .filter(|op| {
-                                        !inner
-                                            .pushing
-                                            .get(&from)
-                                            .is_some_and(|sending| sending.contains(&op.hash()))
-                                    })
-                                    .cloned()
-                                    .collect(),
-                                &from,
-                            )
-                        }),
-                        MAX_REPLY_KNOWLEDGE_BYTES,
-                    )
-                    .0,
+                    knowledge: theirs,
                     want_membership: membership.difference(&mine_membership).copied().collect(),
                     want_knowledge: knowledge.difference(&mine_knowledge).copied().collect(),
                 }
+            }
+            PeerRequest::SyncCheck {
+                membership,
+                knowledge,
+                from: address,
+                ..
+            } => {
+                let mut inner = self.inner.lock().await;
+                Self::remember_own(&mut inner.record, from, address);
+                // Something on its way to that computer is not there yet: say
+                // "different", and the full exchange that follows leaves it out.
+                let sending = inner.pushing.get(&from).is_some_and(|ops| !ops.is_empty());
+                let same = !sending
+                    && membership == Self::membership_digest(&inner.record)
+                    && inner.roster.as_ref().is_some_and(|roster| {
+                        sovra_core::group::same_knowledge(
+                            roster,
+                            (
+                                &self.me(),
+                                &sovra_core::group::knowledge_digests(&inner.record.knowledge),
+                            ),
+                            (&from, &knowledge),
+                        )
+                    });
+                PeerResponse::SyncChecked { same }
             }
             PeerRequest::Push {
                 membership,
@@ -5185,7 +5388,7 @@ mod tests {
                 VisibleGroup {
                     id: name.into(),
                     name: name.into(),
-                    views,
+                    views: views.into_iter().map(Arc::new).collect(),
                     members: std::collections::BTreeMap::new(),
                 },
             );
@@ -5220,7 +5423,7 @@ mod tests {
             VisibleGroup {
                 name: "Family".into(),
                 id: "group".into(),
-                views: vec![view_with_dads_detail()],
+                views: vec![Arc::new(view_with_dads_detail())],
                 members: std::collections::BTreeMap::new(),
             },
         );

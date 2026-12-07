@@ -35,6 +35,15 @@ pub struct SearchReport {
     pub notices: Vec<String>,
 }
 
+/// Where a look for passages to embed stopped: the file, and the passage in it.
+/// Kept by the caller between batches so a folder being filled is not read
+/// again from its first file for every batch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingCursor {
+    pub path: String,
+    pub ordinal: i64,
+}
+
 /// Text is intentionally omitted from Debug output.
 #[derive(Clone)]
 pub struct EmbeddingInput {
@@ -112,6 +121,18 @@ pub trait SemanticIndex: Send + Sync {
     fn configure(&self, root_id: &str, target: Option<&EmbeddingTarget>) -> Result<(), IndexError>;
     fn status(&self, setting: &SemanticSetting) -> Result<SemanticStatus, IndexError>;
     fn pending(&self, setting: &SemanticSetting) -> Result<Vec<EmbeddingInput>, IndexError>;
+    /// The next passages to embed, looking on from `after`, with where the look
+    /// stopped. No place to continue means the folder was read to its end; the
+    /// caller then starts again from the beginning, which is also when vectors of
+    /// passages no longer in the folder are dropped. An index that keeps no place
+    /// looks from the beginning every time.
+    fn pending_after(
+        &self,
+        setting: &SemanticSetting,
+        _after: Option<&PendingCursor>,
+    ) -> Result<(Vec<EmbeddingInput>, Option<PendingCursor>), IndexError> {
+        Ok((self.pending(setting)?, None))
+    }
     fn commit(
         &self,
         setting: &SemanticSetting,

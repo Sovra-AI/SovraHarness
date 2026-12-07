@@ -149,13 +149,59 @@ impl ImportProblem {
 /// object, a web address, or a command line such as
 /// `npx -y @modelcontextprotocol/server-filesystem ~/Documents`.
 pub fn parse_server_settings(text: &str) -> Result<Vec<ServerDraft>, ImportProblem> {
+    parse_server_settings_on(text, &ImportHost::unknown())
+}
+
+/// What is known about the computer the programs will run on. The reading
+/// itself stays pure: the adapter answers the one question about the disk.
+#[derive(Clone, Copy)]
+pub struct ImportHost<'a> {
+    pub os: crate::terminal::HostOs,
+    /// The person's home folder, for a leading `~/`.
+    pub home: Option<&'a str>,
+    /// Whether a full path names a file on this computer. It settles
+    /// `"command": "/Applications/My Tool.app/Contents/MacOS/server"` written
+    /// without `args`: one program whose path has spaces, not a program and its
+    /// arguments.
+    pub is_file: &'a dyn Fn(&str) -> bool,
+}
+
+fn no_file(_: &str) -> bool {
+    false
+}
+
+impl ImportHost<'_> {
+    /// This computer's system, no home folder and no look at the disk.
+    pub fn unknown() -> Self {
+        Self {
+            os: crate::terminal::HostOs::current(),
+            home: None,
+            is_file: &no_file,
+        }
+    }
+}
+
+impl std::fmt::Debug for ImportHost<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ImportHost")
+            .field("os", &self.os)
+            .finish_non_exhaustive()
+    }
+}
+
+/// As [`parse_server_settings`], for the computer `host` describes.
+pub fn parse_server_settings_on(
+    text: &str,
+    host: &ImportHost<'_>,
+) -> Result<Vec<ServerDraft>, ImportProblem> {
     let text = text.trim();
     if text.is_empty() {
         return Err(ImportProblem::Empty);
     }
     if text.starts_with('{') {
         let value: Value = serde_json::from_str(text).map_err(|_| ImportProblem::NotUnderstood)?;
-        return drafts_from_json(&value);
+        return drafts_from_json(&value, host);
     }
     if text.starts_with("http://") || text.starts_with("https://") {
         return Ok(vec![ServerDraft {
@@ -167,10 +213,55 @@ pub fn parse_server_settings(text: &str) -> Result<Vec<ServerDraft>, ImportProbl
             },
         }]);
     }
-    program_from_command_line(text).map(|draft| vec![draft])
+    program_from_command_line_on(text, host.os, host.home).map(|draft| vec![draft])
 }
 
-fn drafts_from_json(value: &Value) -> Result<Vec<ServerDraft>, ImportProblem> {
+/// How many of `drafts` would be new entries in a list that already holds the
+/// services `known` (by id). An entry the runtime would refuse (a bad address)
+/// or that replaces a known one takes no room, and neither does a repeat.
+pub fn count_new_services(drafts: &[ServerDraft], known: &[&str]) -> usize {
+    let mut seen = std::collections::HashSet::new();
+    drafts
+        .iter()
+        .filter_map(|draft| match &draft.setup {
+            DraftSetup::Web { address, .. } => super::check_service_address(address)
+                .ok()
+                .map(|checked| super::service_id_for(&checked.url)),
+            DraftSetup::Program { command, args, .. } => Some(program_id_for(command.trim(), args)),
+        })
+        .filter(|id| !known.contains(&id.as_str()) && seen.insert(id.clone()))
+        .count()
+}
+
+/// A leading `~/` (or a lone `~`) written out as the home folder. The program is
+/// started directly, so no shell would do it.
+pub fn expand_home(word: &str, home: Option<&str>) -> String {
+    let Some(home) = home.map(|home| home.trim_end_matches(['/', '\\'])) else {
+        return word.to_owned();
+    };
+    match word.strip_prefix("~/") {
+        Some(rest) => format!("{home}/{rest}"),
+        None if word == "~" => home.to_owned(),
+        None => word.to_owned(),
+    }
+}
+
+/// Whether `path` starts at the top of a disk (`/…`, `C:\…`, `\\server\…`).
+fn is_full_path(path: &str, os: crate::terminal::HostOs) -> bool {
+    let bytes = path.as_bytes();
+    path.starts_with('/')
+        || (os == crate::terminal::HostOs::Windows
+            && (path.starts_with("\\\\")
+                || (bytes.len() > 2
+                    && bytes[0].is_ascii_alphabetic()
+                    && bytes[1] == b':'
+                    && matches!(bytes[2], b'\\' | b'/'))))
+}
+
+fn drafts_from_json(
+    value: &Value,
+    host: &ImportHost<'_>,
+) -> Result<Vec<ServerDraft>, ImportProblem> {
     let root = value.as_object().ok_or(ImportProblem::NotUnderstood)?;
     let map = ["mcpServers", "servers", "context_servers"]
         .iter()
@@ -203,7 +294,7 @@ fn drafts_from_json(value: &Value) -> Result<Vec<ServerDraft>, ImportProblem> {
     }
     entries
         .into_iter()
-        .map(|(name, entry)| draft_from_entry(name, entry))
+        .map(|(name, entry)| draft_from_entry(name, entry, host))
         .collect()
 }
 
@@ -251,6 +342,7 @@ fn strings(value: Option<&Value>) -> Vec<String> {
 fn draft_from_entry(
     name: String,
     entry: &Map<String, Value>,
+    host: &ImportHost<'_>,
 ) -> Result<ServerDraft, ImportProblem> {
     let enabled = !entry
         .get("disabled")
@@ -300,8 +392,16 @@ fn draft_from_entry(
     // `"command": "npx -y pkg"` with no `args` at all: split it the way a shell
     // would. With `args` written, even empty, the command is the program's whole
     // path, spaces included (`C:\Program Files\nodejs\node.exe`).
-    let command = if !args_given && command.contains(' ') {
-        let parsed = program_from_command_line(&command)?;
+    let whole = expand_home(&command, host.home);
+    let command = if !args_given
+        && command.contains(' ')
+        && is_full_path(&whole, host.os)
+        && (host.is_file)(&whole)
+    {
+        // The whole text is a program that exists: its path has spaces in it.
+        whole
+    } else if !args_given && command.contains(' ') {
+        let parsed = program_from_command_line_on(&command, host.os, host.home)?;
         let DraftSetup::Program {
             command,
             args: parsed_args,
@@ -387,11 +487,6 @@ pub fn program_from_command_line_on(
     if simple.words.iter().any(|word| word.dynamic) {
         return Err(ImportProblem::UnfilledVariable);
     }
-    let expand = |word: String| match (home, word.strip_prefix("~/")) {
-        (Some(home), Some(rest)) => format!("{}/{rest}", home.trim_end_matches(['/', '\\'])),
-        (Some(home), None) if word == "~" => home.trim_end_matches(['/', '\\']).to_owned(),
-        _ => word,
-    };
     let mut all: Vec<String> = program.map(str::to_owned).into_iter().collect();
     all.extend(
         simple
@@ -399,7 +494,12 @@ pub fn program_from_command_line_on(
             .iter()
             .flat_map(|wrapper| wrapper.split(' ').map(str::to_owned)),
     );
-    all.extend(simple.words.iter().map(|word| expand(word.text.clone())));
+    all.extend(
+        simple
+            .words
+            .iter()
+            .map(|word| expand_home(&word.text, home)),
+    );
     let mut parts = all.into_iter();
     let command = parts.next().ok_or(ImportProblem::Empty)?;
     let env = simple

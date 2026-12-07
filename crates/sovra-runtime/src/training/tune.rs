@@ -320,13 +320,14 @@ impl Actor {
                 }
                 Ok(())
             }
-            TuneCommand::CancelDownload => self.cancel_download().await,
+            TuneCommand::CancelDownload(key) => self.cancel_download(key).await,
             TuneCommand::Pause => {
                 self.pause_tune();
                 Ok(())
             }
             TuneCommand::Resume => self.resume_tune().await,
             TuneCommand::Stop => self.stop_tune().await,
+            TuneCommand::Discard => self.discard_tune().await,
             TuneCommand::Talk {
                 model,
                 message,
@@ -543,32 +544,51 @@ impl Actor {
         }
     }
 
-    async fn cancel_download(&mut self) -> Result<(), String> {
-        // A run waiting for its model goes with that model's download, not with
-        // the download of some other model.
-        let running = self.tune.download.as_ref().map(|download| download.key);
-        let waiting_run = self.state.tune.run.as_ref().is_some_and(|run| {
-            run.phase == TunePhase::Downloading && running.is_none_or(|key| run.model == Some(key))
-        });
+    /// Cancels one model's download: the running one is stopped and deleted, a
+    /// paused one has what arrived deleted. Nothing of any other model is touched.
+    async fn cancel_download(&mut self, key: ModelKey) -> Result<(), String> {
+        // A run waiting for this model goes with its download, never with the
+        // download of some other model.
+        let waiting_run = self
+            .state
+            .tune
+            .run
+            .as_ref()
+            .is_some_and(|run| run.phase == TunePhase::Downloading && run.model == Some(key));
         if waiting_run {
             // The run never started learning: nothing of it is lost.
             self.forget_run().await;
         }
-        if let Some(download) = &self.tune.download {
+        if let Some(download) = &self.tune.download
+            && download.key == key
+        {
             download.signal.store(download::CANCEL, Ordering::SeqCst);
+            return Ok(());
+        }
+        if !matches!(self.state.tune.download(key), DownloadStatus::Paused { .. }) {
             return Ok(());
         }
         // A paused download: delete what arrived.
         let Some(root) = self.tune_root() else {
             return Ok(());
         };
-        for key in ModelKey::ALL {
-            if matches!(self.state.tune.download(key), DownloadStatus::Paused { .. }) {
-                let partial = download::partial_folder(&files::models(&root), key);
-                let _ = tokio::fs::remove_dir_all(partial).await;
-                self.set_download(key, DownloadStatus::Missing);
-            }
+        let partial = download::partial_folder(&files::models(&root), key);
+        let _ = tokio::fs::remove_dir_all(&partial).await;
+        // Said to be gone only when it is: a folder that could not be deleted
+        // still holds its gigabytes.
+        let wanted = download::Wanted::for_model(key);
+        let left = tokio::task::spawn_blocking(move || download::received(&partial, &wanted))
+            .await
+            .unwrap_or(0);
+        self.state.tune.free_disk_bytes = files::free_space(&root);
+        if left > 0 {
+            self.set_download(key, DownloadStatus::Paused { received: left });
+            return Err(
+                "Sovra could not delete what had arrived of that model. Close anything using its files, then try again."
+                    .into(),
+            );
         }
+        self.set_download(key, DownloadStatus::Missing);
         Ok(())
     }
 
@@ -719,7 +739,37 @@ impl Actor {
         Ok(())
     }
 
-    /// Drops a run that has not learned anything yet.
+    /// "Start over": throws a paused run away, with what it learned so far. The
+    /// way out when its saved files can no longer be opened, which would
+    /// otherwise leave it neither continuable nor finishable and block every
+    /// later run.
+    async fn discard_tune(&mut self) -> Result<(), String> {
+        let Some(phase) = self.state.tune.run.as_ref().map(|run| run.phase) else {
+            return Ok(());
+        };
+        if phase != TunePhase::Paused {
+            return Err(
+                "Only a paused teaching run can be started over. Pause it first, or wait for it to finish."
+                    .into(),
+            );
+        }
+        if self.tune.job.is_some() {
+            return Err(
+                "Sovra is still saving this run. Wait a moment, then press Start over again."
+                    .into(),
+            );
+        }
+        self.tune.session = None;
+        self.tune.next = Next::Continue;
+        self.tune.tokens = 0;
+        self.forget_run().await;
+        self.state.tune.notice =
+            Some("That teaching run was removed. You can start a new one.".into());
+        Ok(())
+    }
+
+    /// Drops a run: one that has not learned anything yet, or one the person
+    /// chose to start over.
     async fn forget_run(&mut self) {
         self.state.tune.run = None;
         self.tune.file = None;

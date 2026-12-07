@@ -11,9 +11,9 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    Context, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
-    prelude::FluentBuilder as _,
+    App, Context, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StatefulInteractiveElement as _, StyleRefinement, Styled as _,
+    TestSupportExt as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
 };
 use sovra_core::models::ChromeKey;
 use sovra_core::{NavTab, WorkspaceState};
@@ -41,6 +41,59 @@ const AI_SETUP_TABS: [NavTab; 6] = [
     NavTab::Connections,
     NavTab::Settings,
 ];
+
+/// The docked sidebar, rendered by its own entity so `Shell` can embed it with
+/// [`Entity::cached`]: GPUI then reuses its last layout and paint until it is
+/// notified. The window is redrawn for every batch of streamed words, every
+/// cursor blink and every animation frame, and none of those change this
+/// column; rebuilding every conversation row for each cost more than the
+/// drawing. It is notified whenever the shell or the Models page says it
+/// changed (`Shell::new`).
+pub(crate) struct Sidebar {
+    shell: WeakEntity<Shell>,
+    /// How often this view was built; tests check that streaming adds none.
+    #[cfg(test)]
+    pub(crate) renders: usize,
+}
+
+impl Sidebar {
+    pub(crate) fn new(shell: WeakEntity<Shell>) -> Self {
+        Self {
+            shell,
+            #[cfg(test)]
+            renders: 0,
+        }
+    }
+
+    /// The box the cached view fills, known without building it: the full
+    /// column, or the narrow rail when it is collapsed.
+    pub(crate) fn area(collapsed: bool, cx: &App) -> StyleRefinement {
+        let t = design::tokens(cx);
+        let mut area = StyleRefinement::default()
+            .w(if collapsed {
+                t.layout.history_compact_width
+            } else {
+                t.layout.sidebar_width
+            })
+            .h_full()
+            .min_h_0();
+        area.flex_shrink = Some(0.);
+        area
+    }
+}
+
+impl Render for Sidebar {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.renders += 1;
+        }
+        let Some(shell) = self.shell.upgrade() else {
+            return div().into_any_element();
+        };
+        shell.update(cx, Shell::render_docked_sidebar)
+    }
+}
 
 pub(crate) fn render_sidebar(
     state: &WorkspaceState,

@@ -567,6 +567,10 @@ pub struct ConnectionsState {
         crate::connection_catalogue::CatalogueKind,
         crate::connection_catalogue::LinkPhase,
     >,
+    /// Linked accounts Sovra has stopped reconnecting by itself. Not saved: a
+    /// restart tries every saved link again.
+    #[serde(default, skip)]
+    pub waiting_for_reconnect: std::collections::BTreeSet<ChannelKind>,
 }
 
 /// A `WhatsApp` group the linked account participates in. Not a person.
@@ -651,6 +655,12 @@ pub enum ConnectionCommand {
         recipient: String,
         trusted: bool,
     },
+    /// Bring a linked account that is not connected back now, keeping its
+    /// saved link (no new QR code or token). Does nothing for an account that
+    /// is not linked.
+    Reconnect {
+        channel: ChannelKind,
+    },
     /// Probe installed links at the same time. A later refresh replaces the previous one.
     Refresh,
     /// Drop every probe from the current refresh. A finished link keeps its result.
@@ -708,6 +718,12 @@ pub enum ConnectionEvent {
     GroupsChanged(Vec<SyncedGroup>),
     /// The chats Sovra may message without asking changed.
     TrustChanged(Vec<crate::communications::TrustedRecipient>),
+    /// Whether Sovra has stopped trying to bring a linked account back by
+    /// itself (`waiting: true`), so only Reconnect or a restart will.
+    WaitingForReconnect {
+        channel: ChannelKind,
+        waiting: bool,
+    },
 }
 
 impl ConnectionsState {
@@ -730,6 +746,10 @@ impl ConnectionsState {
                 if status.is_pairing() {
                     self.notice = None;
                 }
+                // Only a linked account that is not connected can be waiting.
+                if !matches!(status, WhatsAppStatus::Connected { online: false, .. }) {
+                    self.waiting_for_reconnect.remove(&ChannelKind::WhatsApp);
+                }
                 self.whatsapp = status.clone();
             }
             ConnectionEvent::SettingsUpdated(settings) => {
@@ -738,6 +758,9 @@ impl ConnectionsState {
             ConnectionEvent::TelegramStatusChanged(status) => {
                 self.probed
                     .remove(&crate::connection_catalogue::CatalogueKind::Telegram);
+                if !matches!(status, TelegramStatus::Connected { online: false, .. }) {
+                    self.waiting_for_reconnect.remove(&ChannelKind::Telegram);
+                }
                 self.telegram = status.clone();
             }
             ConnectionEvent::TelegramSettingsUpdated(settings) => {
@@ -792,6 +815,13 @@ impl ConnectionsState {
             }
             ConnectionEvent::GroupsChanged(groups) => {
                 self.groups.clone_from(groups);
+            }
+            ConnectionEvent::WaitingForReconnect { channel, waiting } => {
+                if *waiting {
+                    self.waiting_for_reconnect.insert(*channel);
+                } else {
+                    self.waiting_for_reconnect.remove(channel);
+                }
             }
         }
     }
@@ -1005,9 +1035,13 @@ pub enum ChannelEvent {
     LoggedOut {
         reason: String,
     },
-    /// The attempt is over and needs the person to act.
+    /// The session is over. With `retry_after` the cause passes on its own
+    /// (a short ban, a busy server): a linked account is tried again, no
+    /// sooner than that long from now. `None` needs the person to act
+    /// (update the app, link again), so trying again by itself would not help.
     Failed {
         message: String,
+        retry_after: Option<std::time::Duration>,
     },
     Message(IncomingMessage),
     /// Contacts the linked account synced. An empty list is not a wipe.
@@ -1026,6 +1060,16 @@ pub enum ChannelError {
     Unavailable(String),
     #[error("{0}")]
     Failed(String),
+    /// The service asked for a pause before it takes more. `unsent` is the
+    /// rest of the text, after the `sent_parts` parts that did go out; sending
+    /// it once `retry_after` has passed finishes the message.
+    #[error("{message}")]
+    SlowDown {
+        retry_after: std::time::Duration,
+        sent_parts: usize,
+        unsent: String,
+        message: String,
+    },
 }
 
 /// A personal messaging service the app can link (`WhatsApp` today).
@@ -1312,6 +1356,34 @@ mod tests {
     }
 
     #[test]
+    fn a_link_that_stopped_reconnecting_is_remembered_until_it_is_tried_again() {
+        let mut state = ConnectionsState::default();
+        state.apply(&ConnectionEvent::WaitingForReconnect {
+            channel: ChannelKind::WhatsApp,
+            waiting: true,
+        });
+        assert!(state.waiting_for_reconnect.contains(&ChannelKind::WhatsApp));
+        // Never saved: a restart tries every saved link again.
+        let json = serde_json::to_string(&state).unwrap();
+        let back: ConnectionsState = serde_json::from_str(&json).unwrap();
+        assert!(back.waiting_for_reconnect.is_empty());
+        state.apply(&ConnectionEvent::WaitingForReconnect {
+            channel: ChannelKind::WhatsApp,
+            waiting: false,
+        });
+        assert!(state.waiting_for_reconnect.is_empty());
+        // Unlinking (or coming back) ends the wait without being told.
+        state.apply(&ConnectionEvent::WaitingForReconnect {
+            channel: ChannelKind::WhatsApp,
+            waiting: true,
+        });
+        state.apply(&ConnectionEvent::StatusChanged(
+            WhatsAppStatus::Disconnected,
+        ));
+        assert!(state.waiting_for_reconnect.is_empty());
+    }
+
+    #[test]
     fn saved_state_round_trips_through_json() {
         let state = ConnectionsState {
             whatsapp: WhatsAppStatus::Connected {
@@ -1337,6 +1409,7 @@ mod tests {
             groups: Vec::new(),
             trusted_recipients: Vec::new(),
             probed: std::collections::BTreeMap::new(),
+            waiting_for_reconnect: std::collections::BTreeSet::new(),
         };
         let json = serde_json::to_string(&state).unwrap();
         let back: ConnectionsState = serde_json::from_str(&json).unwrap();

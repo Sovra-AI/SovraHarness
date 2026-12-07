@@ -1526,7 +1526,7 @@ fn artifact_sharing_and_keeping_wait_for_confirmation_and_allow_retry(cx: &mut T
     shared.title = letter.title;
     shared.kind = letter.kind;
     shared.language = letter.language;
-    shared.content = letter.content;
+    shared.content = letter.content.into();
     group_event(&events, GroupEvent::Artifacts(vec![dads_list(), shared]));
     settle(cx);
     cx.update_window(window.into(), |_, window, cx| {
@@ -1667,7 +1667,7 @@ fn changes_to_a_private_artifact_confirm_in_the_original_audience(cx: &mut TestA
     changed.title = local.title;
     changed.kind = local.kind;
     changed.language = local.language;
-    changed.content = local.content;
+    changed.content = local.content.into();
     group_event(&events, GroupEvent::Artifacts(vec![changed]));
     settle(cx);
     cx.update_window(window.into(), |_, window, cx| {

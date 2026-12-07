@@ -106,6 +106,22 @@ impl TeamView {
             .unwrap_or_default()
     }
 
+    /// Helpers removed since the app started, which can still be put back.
+    fn removed(&self, cx: &Context<Self>) -> Vec<TeamMember> {
+        self.shell
+            .upgrade()
+            .map(|shell| shell.read(cx).workspace().team.removed.clone())
+            .unwrap_or_default()
+    }
+
+    /// Everyone a new helper's handle must differ from: a helper that can
+    /// still be put back keeps its handle, so a new one must not take it.
+    fn taken(&self, cx: &Context<Self>) -> Vec<TeamMember> {
+        let mut taken = self.members(cx);
+        taken.extend(self.removed(cx));
+        taken
+    }
+
     fn send(command: TeamCommand, cx: &mut Context<Self>) {
         let _ = cx.global::<RuntimeClient>().0.send(Command::Teams(command));
     }
@@ -267,7 +283,7 @@ impl TeamView {
             .trim()
             .clone_into(&mut member.instructions);
         if member.id.is_empty() {
-            member.id = member_id_for(&member.name, &self.members(cx));
+            member.id = member_id_for(&member.name, &self.taken(cx));
         }
         let id = member.id.clone();
         if cx
@@ -287,7 +303,7 @@ impl TeamView {
     }
 
     fn add_from(&mut self, template: TeamMember, window: &mut Window, cx: &mut Context<Self>) {
-        let members = self.members(cx);
+        let members = self.taken(cx);
         let mut member = template;
         member.id = if members.iter().any(|m| m.id == member.id) {
             member_id_for(&member.name, &members)
@@ -362,6 +378,7 @@ impl Render for TeamView {
                     )
                 })),
         );
+        page = page.children(self.removed_section(cx));
         page = page.child(how_it_works(cx));
         page = page.child(self.add_section(&members, cx));
         v_flex()
@@ -384,6 +401,53 @@ impl TeamView {
             .upgrade()
             .and_then(|shell| shell.read(cx).workspace().team.error.clone())?;
         (self.error.as_deref() != Some(error.as_str())).then_some(error)
+    }
+
+    /// Helpers removed since the app started, each with a way back. Nothing a
+    /// person wrote for a helper is lost to one slip.
+    fn removed_section(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let removed = self.removed(cx);
+        if removed.is_empty() {
+            return None;
+        }
+        let t = design::tokens(cx);
+        Some(
+            v_flex()
+                .id("team-removed")
+                .test_support()
+                .w_full()
+                .gap(t.space.small)
+                .children(removed.into_iter().enumerate().map(|(index, member)| {
+                    let line = format!("You removed {}.", member.name);
+                    h_flex()
+                        .w_full()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(t.space.small)
+                        .child(
+                            div()
+                                .id(("team-removed-line", index))
+                                .test_support()
+                                .aria_label(line.clone())
+                                .min_w_0()
+                                .sovra_text(TextRole::Caption, cx)
+                                .text_color(t.text_secondary)
+                                .child(line),
+                        )
+                        .child(
+                            design::button(("team-member-restore", index), "Put back", cx)
+                                .small()
+                                .flex_shrink_0()
+                                .accessibility_label(format!(
+                                    "Put {} back on your team",
+                                    member.name
+                                ))
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    Self::send(TeamCommand::SaveMember(member.clone()), cx);
+                                })),
+                        )
+                })),
+        )
     }
 
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

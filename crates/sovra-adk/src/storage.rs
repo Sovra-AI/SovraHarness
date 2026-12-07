@@ -98,7 +98,8 @@ impl Kind {
                 "Save text as a file in a storage place, such as notes/summary.md or \
                  data/table.csv. Only when the user asks, and only in places that allow saving. \
                  An existing file is kept unless `replace` is true, which needs the user's \
-                 agreement first."
+                 agreement first. A replaced file is first copied to the `backup` path in the \
+                 result; tell the user that path."
             }
         }
     }

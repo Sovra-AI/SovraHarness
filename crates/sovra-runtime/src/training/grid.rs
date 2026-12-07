@@ -144,7 +144,35 @@ impl Actor {
             | TrainingPeerRequest::Received { .. }
             | TrainingPeerRequest::Announce { .. } => self.serve_delivery(group, from, work).await,
         };
-        let _ = reply.send(response);
+        self.answer(from, reply, response);
+    }
+
+    /// Sends the answer. A packet whose asker gave up while it was being made
+    /// ready never left: it is taken back at once, so its stretch of text is
+    /// not locked until the lease runs out and the helper is not counted as
+    /// holding a packet it never received.
+    fn answer(
+        &mut self,
+        from: DeviceId,
+        reply: tokio::sync::oneshot::Sender<TrainingPeerResponse>,
+        response: TrainingPeerResponse,
+    ) {
+        let assigned = matches!(response, TrainingPeerResponse::Assigned(_));
+        if reply.send(response).is_ok() || !assigned {
+            return;
+        }
+        if let Some(session) = &mut self.session {
+            session.abandon(from);
+        }
+        self.leases.remove(&from);
+        if let Some(unanswered) = self.unanswered.get_mut(&from) {
+            unanswered.0 = unanswered.0.saturating_sub(1);
+            if unanswered.0 == 0 {
+                self.unanswered.remove(&from);
+            }
+        }
+        self.apply_peer_status();
+        self.unpublished = true;
     }
 
     /// Whether `from` may be given work of the current run: the run was started
@@ -206,7 +234,7 @@ impl Actor {
             } else {
                 TrainingPeerResponse::Unavailable
             };
-            let _ = reply.send(response);
+            self.answer(from, reply, response);
         }
     }
 

@@ -226,3 +226,90 @@ async fn a_tier_model_that_is_not_a_chat_model_is_refused() {
     assert!(matches!(refused, Event::Models(ModelEvent::Error(m)) if m.contains("batch")));
     stop(client).await;
 }
+
+/// Regression: every finished catalogue refresh built a new harness for each
+/// tier. A phone chat's earlier turns live in its harness (it sends no history
+/// of its own), so the conversation started over.
+#[tokio::test]
+async fn a_catalogue_refresh_does_not_make_a_tier_forget_the_conversation() {
+    let server = Server::concurrent(|request| {
+        if request.path == "/v1/models" {
+            return Reply::json(&json!({"data":[{"id":"small"}, {"id":"big"}]}));
+        }
+        reply(request.body["model"].as_str().unwrap_or("unknown"))
+    });
+    let mut connection = ModelConnection::new("local", ProviderKind::OpenAiCompatible);
+    connection.base_url = format!("{}/v1", server.url());
+    let fixture = Fixture::new(connection, None);
+    let client = fixture.start();
+    catalog(&client).await;
+    send(&client, ModelCommand::Activate { key: key("small") });
+    event(&client, |e| {
+        matches!(e, Event::Models(ModelEvent::PreferencesChanged(p)) if p.active == Some(key("small")))
+    })
+    .await;
+    let mut routing = TierRouting {
+        enabled: true,
+        ..TierRouting::default()
+    };
+    routing.tiers.insert(
+        ModelTier::Deep,
+        TierChoice {
+            model: Some(key("big")),
+            thinking: ThinkingLevel::High,
+        },
+    );
+    send(
+        &client,
+        ModelCommand::SetTierRouting {
+            routing: routing.clone(),
+        },
+    );
+    event(&client, |e| {
+        matches!(e, Event::Models(ModelEvent::PreferencesChanged(p)) if p.tier_routing == routing)
+    })
+    .await;
+
+    let first = "Why does this fail?\n```rust\nfn main() { let x: u8 = 300; }\n```";
+    assert_eq!(ask(&client, "phone", first).await.model_id, "big");
+
+    // Something unrelated finishes in the background, as happens at every
+    // launch and whenever the model list is opened.
+    send(
+        &client,
+        ModelCommand::Refresh {
+            connection_id: "local".into(),
+        },
+    );
+    catalog(&client).await;
+    // The models actor answers in order, so by this answer it has finished
+    // whatever the refresh made it rebuild.
+    send(
+        &client,
+        ModelCommand::TestTierDecision {
+            prompt: "hi".into(),
+        },
+    );
+    event(&client, |e| {
+        matches!(e, Event::Models(ModelEvent::TierTested { .. }))
+    })
+    .await;
+
+    let second = "And why does this one fail?\n```rust\nfn main() { let y: i8 = 200; }\n```";
+    assert_eq!(ask(&client, "phone", second).await.model_id, "big");
+    let to_big: Vec<Value> = server
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.path.ends_with("/chat/completions") && r.body["model"] == "big")
+        .map(|r| r.body.clone())
+        .collect();
+    assert_eq!(to_big.len(), 2);
+    let remembered = to_big[1]["messages"].to_string();
+    assert!(
+        remembered.contains("let x: u8 = 300") && remembered.contains("let y: i8 = 200"),
+        "the second turn still carries the first: {remembered}"
+    );
+    stop(client).await;
+}

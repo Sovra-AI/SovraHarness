@@ -119,9 +119,10 @@ pub struct ModelsView {
     pub(crate) storage_form: Option<crate::storage_view::StorageForm>,
     /// The place whose Unlink was pressed once; a second press unlinks it.
     pub(crate) storage_remove_confirm: Option<String>,
-    /// Saves whose form was closed before the runtime answered. Their answers
-    /// are not taken for whichever storage form is open when they arrive.
-    pub(crate) storage_cancelled_saves: u32,
+    /// The last token sent with a storage Save. Each save gets its own, so an
+    /// answer to a save whose form was closed is not taken for the form open
+    /// when it arrives.
+    pub(crate) storage_save_token: u64,
     /// "All connections" was pressed over a half-filled form; a second press
     /// throws the typing away.
     pub(crate) discard_confirm: bool,
@@ -137,6 +138,12 @@ pub struct ModelsView {
     /// Goes up whenever the services or their model lists change, so lists made
     /// from them are rebuilt then and not on every draw.
     catalog_revision: u64,
+    /// Where each of `rows` sits in its service's model list, so drawing a row
+    /// does not search the list. Checked against the row's key when used.
+    row_places: Vec<usize>,
+    /// How many chat models every service lists together, counted when the
+    /// lists change and not on every draw.
+    chat_total: usize,
     /// Goes up with every model error, so a view that sent a change can tell
     /// that it may have been refused.
     error_count: u64,
@@ -363,7 +370,7 @@ impl ModelsView {
             storage: sovra_core::storage::StorageBook::default(),
             storage_form: None,
             storage_remove_confirm: None,
-            storage_cancelled_saves: 0,
+            storage_save_token: 0,
             discard_confirm: false,
             microsoft: sovra_core::microsoft::MicrosoftConnection::default(),
             connection_form: None,
@@ -374,6 +381,8 @@ impl ModelsView {
             pending_context_sync: None,
             context_shown: None,
             catalog_revision: 0,
+            row_places: Vec::new(),
+            chat_total: 0,
             error_count: 0,
             listed_chat: std::cell::RefCell::new(None),
             recommended: std::cell::RefCell::new(None),
@@ -475,6 +484,13 @@ impl ModelsView {
                 | ModelEvent::ConnectionDeleted { .. }
         ) {
             self.catalog_revision += 1;
+            self.chat_total = self
+                .state
+                .catalogs
+                .values()
+                .flat_map(|catalog| &catalog.snapshot.models)
+                .filter(|model| model.kind() == ModelKind::Chat)
+                .count();
         }
         if matches!(event, ModelEvent::Error(_)) {
             self.error_count += 1;
@@ -602,22 +618,65 @@ impl ModelsView {
 
     pub(crate) fn rebuild_rows(&mut self) {
         let purpose = self.choosing_purpose;
-        let rows = self
+        // Looked up once per service and once per model, not once per row.
+        let kinds: std::collections::BTreeMap<&str, ProviderKind> = self
+            .state
+            .connections
+            .iter()
+            .map(|connection| (connection.id.as_str(), connection.kind))
+            .collect();
+        let places: std::collections::HashMap<(&str, &str), usize> = self
+            .state
+            .catalogs
+            .iter()
+            .flat_map(|(connection, catalog)| {
+                catalog
+                    .snapshot
+                    .models
+                    .iter()
+                    .enumerate()
+                    .map(move |(place, model)| ((connection.as_str(), model.id.as_str()), place))
+            })
+            .collect();
+        let (rows, row_places) = self
             .state
             .filtered_models(&self.filter)
             .into_iter()
             .filter(|(key, model)| {
                 purpose.is_none_or(|purpose| {
-                    self.state
-                        .connections
-                        .iter()
-                        .find(|connection| connection.id == key.connection_id)
-                        .is_some_and(|connection| purpose.accepts(model, connection.kind))
+                    kinds
+                        .get(key.connection_id.as_str())
+                        .is_some_and(|kind| purpose.accepts(model, *kind))
                 })
             })
-            .map(|(key, _)| key)
-            .collect();
+            .map(|(key, _)| {
+                // A place that is missing is found by searching when the row is drawn.
+                let place = places
+                    .get(&(key.connection_id.as_str(), key.model_id.as_str()))
+                    .copied()
+                    .unwrap_or(usize::MAX);
+                (key, place)
+            })
+            .unzip();
         self.rows = rows;
+        self.row_places = row_places;
+    }
+
+    /// The model shown in row `index`, without searching its service's list.
+    fn row_model(&self, index: usize) -> Option<&sovra_core::models::ModelInfo> {
+        let key = self.rows.get(index)?;
+        self.row_places
+            .get(index)
+            .and_then(|place| {
+                self.state
+                    .catalogs
+                    .get(&key.connection_id)?
+                    .snapshot
+                    .models
+                    .get(*place)
+            })
+            .filter(|model| model.id == key.model_id)
+            .or_else(|| self.state.model(key))
     }
 
     pub fn open_for_purpose(
@@ -1048,18 +1107,7 @@ impl ModelsView {
 
     fn header(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
-        let total: usize = self
-            .state
-            .catalogs
-            .values()
-            .map(|c| {
-                c.snapshot
-                    .models
-                    .iter()
-                    .filter(|m| m.kind() == ModelKind::Chat)
-                    .count()
-            })
-            .sum();
+        let total = self.chat_total;
         let loading = self.state.catalogs.values().any(|c| c.loading);
         let (scope_title, scope_desc) = self.scope_guide();
 
@@ -1323,8 +1371,7 @@ impl ModelsView {
         let t = design::tokens(cx);
         let key = self.rows[index].clone();
         let model = self
-            .state
-            .model(&key)
+            .row_model(index)
             .expect("rows derive from the current catalog");
         let favorite = self.state.preferences.favorites.contains(&key);
         let active = self.choosing_purpose.map_or_else(

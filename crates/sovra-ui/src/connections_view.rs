@@ -22,8 +22,8 @@ use sovra_core::connection_catalogue::{
     LinkPhase, catalogue_from, whatsapp_phase,
 };
 use sovra_core::connections::{
-    ConnectionCommand, ConnectionsState, TelegramSettings, TelegramStatus, WhatsAppQrTicket,
-    WhatsAppSettings, WhatsAppStatus,
+    ChannelKind, ConnectionCommand, ConnectionsState, TelegramSettings, TelegramStatus,
+    WhatsAppQrTicket, WhatsAppSettings, WhatsAppStatus,
 };
 use sovra_core::models::ProviderKind;
 
@@ -152,6 +152,7 @@ impl ModelsView {
 
         if let WhatsAppStatus::Connected { device, online } = &state.whatsapp {
             let settings = state.settings;
+            let waiting_whatsapp = state.waiting_for_reconnect.contains(&ChannelKind::WhatsApp);
             section = section
                 .child(
                     v_flex()
@@ -172,11 +173,16 @@ impl ModelsView {
                                     "Shows as “{}” under Linked devices on your phone. Messages are end-to-end encrypted.",
                                     device.companion_name
                                 )
+                            } else if waiting_whatsapp {
+                                "Not connected. Press Reconnect to try again.".to_owned()
                             } else {
                                 "Reconnecting to WhatsApp…".to_owned()
                             },
                             cx,
                         ))
+                        .children((!*online).then(|| {
+                            reconnect_button("whatsapp-reconnect", ChannelKind::WhatsApp, cx)
+                        }))
                         .child(
                             h_flex()
                                 .w_full()
@@ -507,11 +513,16 @@ impl ModelsView {
                         .child(caption(
                             if *online {
                                 "Message your bot in Telegram and Sovra replies there.".to_owned()
+                            } else if state.waiting_for_reconnect.contains(&ChannelKind::Telegram) {
+                                "Not connected. Press Reconnect to try again.".to_owned()
                             } else {
                                 "Reconnecting to Telegram…".to_owned()
                             },
                             cx,
                         ))
+                        .children((!*online).then(|| {
+                            reconnect_button("telegram-reconnect", ChannelKind::Telegram, cx)
+                        }))
                         .child(
                             h_flex()
                                 .w_full()
@@ -747,6 +758,22 @@ impl ModelsView {
                     ),
             )
     }
+}
+
+/// Brings a linked account that is not connected back now, keeping its link.
+fn reconnect_button(
+    id: &'static str,
+    channel: ChannelKind,
+    cx: &mut Context<ModelsView>,
+) -> impl IntoElement + use<> {
+    h_flex().child(
+        design::button(id, "Reconnect", cx)
+            .small()
+            .accessibility_label(format!("Reconnect {}", channel.label()))
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.send_connection(ConnectionCommand::Reconnect { channel }, cx);
+            })),
+    )
 }
 
 /// QR codes have at most 177 modules a side, so the count always fits exactly.

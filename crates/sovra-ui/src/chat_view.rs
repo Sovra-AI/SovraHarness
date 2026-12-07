@@ -929,7 +929,7 @@ fn render_user_message(
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let chat = &t.chat;
-    let copy_text = msg.text.clone();
+    let copy_id = msg.id.clone();
     let shortcut = crate::widgets::skill_pill::leading_skill(&shell.skills, &msg.text);
     let body = shortcut.as_ref().map_or(msg.text.as_str(), |(_, range)| {
         msg.text[range.end..]
@@ -942,7 +942,12 @@ fn render_user_message(
         .justify_end()
         .items_start()
         .gap(chat.row_gap)
-        .children(shell.chat.share.control(&msg.id, &msg.text, index, cx))
+        .children(
+            shell
+                .chat
+                .share
+                .control(&msg.id, !msg.text.trim().is_empty(), index, cx),
+        )
         .child(
             design::button(("copy-user-message", index), "", cx)
                 .ghost()
@@ -955,9 +960,13 @@ fn render_user_message(
                 .px(t.space.compact)
                 .accessibility_label("Copy message")
                 .opacity(chat.action_idle_opacity)
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
-                }),
+                // The words are read when the button is pressed, so drawing
+                // the row copies nothing.
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    if let Some(text) = message_words(&shell.state, &copy_id) {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    }
+                })),
         )
         .child(
             div()
@@ -1424,18 +1433,17 @@ fn render_assistant_segment(
                     &citations, index, cx,
                 ));
             }
-            // One copy of the reply per frame, shared by every button below.
-            let copy_text = gpui_kit::SharedString::from(
-                sovra_core::hide_memory_citation_tokens(&msg.text).into_owned(),
-            );
+            // Every button below holds only the reply's id and reads its
+            // words when pressed, so drawing the row copies nothing.
+            let has_words = !sovra_core::hide_memory_citation_tokens(&msg.text)
+                .trim()
+                .is_empty();
+            let (copy_id, save_id, decision_id) = (msg.id.clone(), msg.id.clone(), msg.id.clone());
             let saved = state
                 .artifacts
                 .artifacts
                 .iter()
                 .any(|artifact| artifact.source.message_id == msg.id);
-            let save_text = copy_text.clone();
-            let share_text = copy_text.clone();
-            let decision_text = copy_text.clone();
             let decision_reference = format!("Chat {} / reply {}", state.session_id, msg.id);
             let source = sovra_core::artifacts::ArtifactSource {
                 session_id: state.session_id.clone(),
@@ -1466,11 +1474,11 @@ fn render_assistant_segment(
                             )
                             .px(t.space.compact)
                             .accessibility_label("Copy response")
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                    copy_text.to_string(),
-                                ));
-                            })
+                            .on_click(cx.listener(move |shell, _, _, cx| {
+                                if let Some(text) = message_words(&shell.state, &copy_id) {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                                }
+                            }))
                     }))
                     .children(answering.then(|| {
                         design::button(
@@ -1492,7 +1500,10 @@ fn render_assistant_segment(
                             "Save this answer to Artifacts"
                         })
                         .tooltip("Keep this in Artifacts")
-                        .on_click(move |_, _, cx| {
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            let Some(save_text) = message_words(&shell.state, &save_id) else {
+                                return;
+                            };
                             let draft = sovra_core::artifacts::draft_from_reply(
                                 &save_text,
                                 source.clone(),
@@ -1503,11 +1514,11 @@ fn render_assistant_segment(
                                     sovra_core::artifacts::ArtifactCommand::Save(draft),
                                 ),
                             );
-                        })
+                        }))
                     }))
                     .children(
                         answering
-                            .then(|| chat.share.control(&msg.id, &share_text, index, cx))
+                            .then(|| chat.share.control(&msg.id, has_words, index, cx))
                             .flatten(),
                     )
                     .children(
@@ -1521,11 +1532,15 @@ fn render_assistant_segment(
                             .xsmall()
                             .on_click(cx.listener(move |shell, _, window, cx| {
                                 // Built when asked for, not on every frame.
+                                let Some(decision_text) = message_words(&shell.state, &decision_id)
+                                else {
+                                    return;
+                                };
                                 let draft = sovra_core::decisions::DecisionDraft {
-                                    decision: decision_text.to_string(),
+                                    decision: decision_text.clone(),
                                     chat: Some(sovra_core::decisions::DecisionEvidence {
                                         reference: decision_reference.clone(),
-                                        passage: decision_text.to_string(),
+                                        passage: decision_text,
                                     }),
                                     ..Default::default()
                                 };
@@ -1553,6 +1568,22 @@ fn render_assistant_segment(
         .gap(t.chat.row_gap)
         .child(gutter)
         .child(content)
+}
+
+/// The words of chat message `id` as the reader sees them: a reply without
+/// its hidden memory references, something the person wrote as written.
+/// Looked up when a button is pressed, so drawing a row copies no text.
+pub(crate) fn message_words(state: &WorkspaceState, id: &str) -> Option<String> {
+    let message = state
+        .messages
+        .iter()
+        .rev()
+        .find(|message| message.id == id)?;
+    Some(if message.role == MessageRole::User {
+        message.text.clone()
+    } else {
+        sovra_core::hide_memory_citation_tokens(&message.text).into_owned()
+    })
 }
 
 fn render_model_pill(

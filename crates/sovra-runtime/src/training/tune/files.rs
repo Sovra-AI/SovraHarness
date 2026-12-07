@@ -263,10 +263,10 @@ pub(super) fn scan_taught(root: &Path) -> Vec<TaughtModel> {
             continue;
         };
         let path = entry.path();
-        let card = read_own(&path, (16 + MAX_HEADER_BYTES) as u64)
-            .or_else(|_| {
-                // Larger than the head: read just the head.
-                private_file(&path)?;
+        // Only the head holds the card, and a taught model is nearly always
+        // larger than that: read the head once, whatever the file's size.
+        let card = private_file(&path)
+            .and_then(|()| {
                 let mut head = Vec::new();
                 std::fs::File::open(&path)
                     .and_then(|file| {

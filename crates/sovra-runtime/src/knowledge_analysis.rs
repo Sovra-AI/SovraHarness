@@ -186,10 +186,9 @@ impl Sources {
                 .search_source_language(query, crate::now(), language)
                 .await
                 .map_err(|e| e.to_string())?;
-            MemoryContext {
-                sources,
-                ..Default::default()
-            }
+            let mut found = MemoryContext::default();
+            found.sources = sources;
+            found
         } else {
             reader.search(query).await.map_err(|e| e.to_string())?
         };

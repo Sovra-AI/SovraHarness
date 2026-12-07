@@ -5,8 +5,8 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use sovra_core::file_index::{
     IndexError, IndexPassage, IndexQuery,
     semantic::{
-        EMBEDDING_BATCH, EmbeddingInput, EmbeddingTarget, EmbeddingVector, SemanticIndex,
-        SemanticSetting, SemanticStatus,
+        EMBEDDING_BATCH, EmbeddingInput, EmbeddingTarget, EmbeddingVector, PendingCursor,
+        SemanticIndex, SemanticSetting, SemanticStatus,
     },
 };
 
@@ -56,6 +56,12 @@ fn approved(db: &Connection, setting: &SemanticSetting) -> Result<(), IndexError
     }
     Ok(())
 }
+
+/// Passages of the folder's current files that have no vector yet, in file then
+/// passage order, after the place given. The order is the one the two indexes
+/// already hold (`index_files(root_id,path)` and the passages of a version), so
+/// the rows are read as they are needed and nothing is sorted or gathered first.
+pub(super) const PENDING_AFTER: &str = "SELECT c.id,c.body,f.path,vc.ordinal FROM index_files f JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_chunks c ON c.id=vc.chunk_id WHERE f.root_id=?1 AND f.available=1 AND f.path>=?3 AND (f.path>?3 OR vc.ordinal>?4) AND NOT EXISTS (SELECT 1 FROM index_embeddings e WHERE e.setting_id=?2 AND e.chunk_id=c.id) ORDER BY f.path,vc.ordinal";
 
 impl SemanticIndex for LocalFileIndex {
     fn settings(&self) -> Result<Vec<SemanticSetting>, IndexError> {
@@ -127,6 +133,14 @@ impl SemanticIndex for LocalFileIndex {
     }
 
     fn pending(&self, setting: &SemanticSetting) -> Result<Vec<EmbeddingInput>, IndexError> {
+        Ok(self.pending_after(setting, None)?.0)
+    }
+
+    fn pending_after(
+        &self,
+        setting: &SemanticSetting,
+        after: Option<&PendingCursor>,
+    ) -> Result<(Vec<EmbeddingInput>, Option<PendingCursor>), IndexError> {
         let _guard = self
             .writes
             .lock()
@@ -139,11 +153,15 @@ impl SemanticIndex for LocalFileIndex {
         // 20,000) or stop at the batch size. Building the folder's whole current
         // passage set here, once per batch of eight, made filling a large folder
         // quadratic and eventually slower than this connection's time limit.
-        tx.execute(
-            "DELETE FROM index_embeddings WHERE setting_id=?2 AND NOT EXISTS (SELECT 1 FROM index_version_chunks vc JOIN index_files f ON f.current_version=vc.version_id WHERE vc.chunk_id=index_embeddings.chunk_id AND f.root_id=?1 AND f.available=1)",
-            params![setting.root_id, sql_id(setting.id)?],
-        )
-        .map_err(|e| db_error(&e))?;
+        // Vectors of passages that left the folder are dropped when a look starts
+        // from the beginning, once per pass rather than once per batch.
+        if after.is_none() {
+            tx.execute(
+                "DELETE FROM index_embeddings WHERE setting_id=?2 AND NOT EXISTS (SELECT 1 FROM index_version_chunks vc JOIN index_files f ON f.current_version=vc.version_id WHERE vc.chunk_id=index_embeddings.chunk_id AND f.root_id=?1 AND f.available=1)",
+                params![setting.root_id, sql_id(setting.id)?],
+            )
+            .map_err(|e| db_error(&e))?;
+        }
         let count: i64 = tx
             .query_row(
                 "SELECT COUNT(*) FROM index_embeddings WHERE setting_id=?1",
@@ -155,17 +173,28 @@ impl SemanticIndex for LocalFileIndex {
             .saturating_sub(count)
             .min(i64::try_from(EMBEDDING_BATCH).expect("batch fits i64"));
         let wanted = usize::try_from(limit.max(1)).expect("batch size fits usize");
-        let inputs = {
-            let mut statement = tx.prepare("SELECT c.id,c.body FROM index_files f JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_chunks c ON c.id=vc.chunk_id WHERE f.root_id=?1 AND f.available=1 AND NOT EXISTS (SELECT 1 FROM index_embeddings e WHERE e.setting_id=?2 AND e.chunk_id=c.id)").map_err(|e| db_error(&e))?;
+        // No path sorts before the empty one and no passage is numbered below zero.
+        let (path, ordinal) =
+            after.map_or(("", -1), |cursor| (cursor.path.as_str(), cursor.ordinal));
+        let (inputs, next) = {
+            let mut statement = tx.prepare(PENDING_AFTER).map_err(|e| db_error(&e))?;
             let mut rows = statement
-                .query(params![setting.root_id, sql_id(setting.id)?])
+                .query(params![setting.root_id, sql_id(setting.id)?, path, ordinal])
                 .map_err(|e| db_error(&e))?;
             // The same passage can sit in several files; it is embedded once.
             let mut inputs: Vec<EmbeddingInput> = Vec::with_capacity(wanted);
-            while inputs.len() < wanted
-                && let Some(row) = rows.next().map_err(|e| db_error(&e))?
-            {
+            let mut reached = None;
+            while inputs.len() < wanted {
+                let Some(row) = rows.next().map_err(|e| db_error(&e))? else {
+                    // Read to the end of the folder: the next look starts over.
+                    reached = None;
+                    break;
+                };
                 let chunk_id: String = row.get(0).map_err(|e| db_error(&e))?;
+                reached = Some(PendingCursor {
+                    path: row.get(2).map_err(|e| db_error(&e))?,
+                    ordinal: row.get(3).map_err(|e| db_error(&e))?,
+                });
                 if inputs.iter().all(|input| input.chunk_id != chunk_id) {
                     inputs.push(EmbeddingInput {
                         chunk_id,
@@ -173,13 +202,13 @@ impl SemanticIndex for LocalFileIndex {
                     });
                 }
             }
-            inputs
+            (inputs, reached)
         };
         tx.commit().map_err(|e| db_error(&e))?;
         if limit == 0 && !inputs.is_empty() {
             return Err(IndexError("Semantic indexing reached 20,000 unique passages for this folder. Keyword search still covers its indexed text.".into()));
         }
-        Ok(inputs)
+        Ok((inputs, next))
     }
 
     fn commit(

@@ -1347,3 +1347,113 @@ async fn local_startup_is_explicit_and_inference_reports_readiness_failures() {
     );
     stop(client).await;
 }
+
+/// Regression: one saved connection that no longer passed the checks blocked
+/// every model setting; then it was silently left out, so it could be neither
+/// seen nor removed.
+#[tokio::test]
+async fn a_saved_connection_that_cannot_be_used_is_shown_and_can_be_removed() {
+    let server = Server::new(|_| {
+        Reply::json(&json!({"data":[
+            {"id":"a/chat","architecture":{"output_modalities":["text"]},
+             "pricing":{"prompt":"0","completion":"0"}}
+        ]}))
+    });
+    let mut good = ModelConnection::new("openrouter", ProviderKind::OpenRouter);
+    good.base_url = format!("{}/api/v1", server.url());
+    good.has_credential = true;
+    let fixture = Fixture::new(good, Some("key"));
+    let mut broken = ModelConnection::new("broken", ProviderKind::OpenAiCompatible);
+    broken.name = "Old server".into();
+    broken.base_url = "not an address".into();
+    let mut saved = fixture.repo.load().unwrap();
+    saved.connections.push(broken);
+    fixture.repo.save(&saved).unwrap();
+
+    let client = fixture.start();
+    let mut state = ModelsState::default();
+    let Event::Models(loaded) = event(&client, |e| {
+        matches!(e, Event::Models(ModelEvent::Loaded { .. }))
+    })
+    .await
+    else {
+        unreachable!()
+    };
+    state.apply(&loaded);
+    assert_eq!(state.connections.len(), 2, "nothing is left out");
+    assert_eq!(state.connections[0].problem, None);
+    assert!(
+        state.connections[1].problem.is_some(),
+        "the one that cannot be used says why"
+    );
+    let told = event(&client, |e| {
+        matches!(e, Event::Models(ModelEvent::Error(_)))
+    })
+    .await;
+    assert!(
+        matches!(&told, Event::Models(ModelEvent::Error(m)) if m.contains("Old server")),
+        "{told:?}"
+    );
+
+    // Everything else works as usual.
+    catalog(&client).await;
+    send(
+        &client,
+        ModelCommand::Activate {
+            key: ModelKey {
+                connection_id: "openrouter".into(),
+                model_id: "a/chat".into(),
+            },
+        },
+    );
+    event(&client, |e| {
+        matches!(
+            e,
+            Event::Models(ModelEvent::ActiveModelStatus { problem: None })
+        )
+    })
+    .await;
+    // It is never used, and never dropped from the settings file either.
+    send(
+        &client,
+        ModelCommand::Refresh {
+            connection_id: "broken".into(),
+        },
+    );
+    let refused = event(&client, |e| {
+        matches!(e, Event::Models(ModelEvent::Error(_)))
+    })
+    .await;
+    assert!(
+        matches!(&refused, Event::Models(ModelEvent::Error(m)) if m.contains("cannot be used")),
+        "{refused:?}"
+    );
+    assert_eq!(fixture.repo.load().unwrap().connections.len(), 2);
+
+    send(
+        &client,
+        ModelCommand::DeleteConnection {
+            id: "broken".into(),
+        },
+    );
+    event(
+        &client,
+        |e| matches!(e, Event::Models(ModelEvent::ConnectionDeleted { id }) if id == "broken"),
+    )
+    .await;
+    let after = event(&client, |e| {
+        matches!(
+            e,
+            Event::Models(ModelEvent::Notice(_) | ModelEvent::Error(_))
+        )
+    })
+    .await;
+    assert!(
+        matches!(after, Event::Models(ModelEvent::Notice(_))),
+        "removing it is not an error: {after:?}"
+    );
+    let left = fixture.repo.load().unwrap().connections;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, "openrouter");
+    stop(client).await;
+}

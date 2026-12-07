@@ -1340,7 +1340,7 @@ fn viewers_cannot_add_and_only_the_sharer_or_an_admin_can_remove_an_artifact() {
     let view = shared.view();
     assert_eq!(view.artifacts[&list].status, DetailStatus::Redacted);
     assert_eq!(
-        view.artifacts[&list].content, "",
+        &*view.artifacts[&list].content, "",
         "erased on every computer"
     );
     assert!(!view.artifacts[&list].is_latest());
@@ -3734,7 +3734,7 @@ fn many_saved_artifacts_are_judged_against_many_shared_ones_as_before() {
             c.is_latest()
                 && lineage_ids(c.id, shared).contains(&link)
                 && c.title == title.trim()
-                && c.content == content
+                && &*c.content == content
         }) {
             SharingState::UpToDate
         } else {
@@ -3759,7 +3759,7 @@ fn many_saved_artifacts_are_judged_against_many_shared_ones_as_before() {
                         title: format!("List {n}"),
                         kind: crate::artifacts::ArtifactKind::Checklist,
                         language: String::new(),
-                        content: format!("list {n} version {version}"),
+                        content: format!("list {n} version {version}").into(),
                         replaces: previous.clone(),
                         origin: if author == me {
                             format!("art-{n}")
@@ -3798,4 +3798,198 @@ fn many_saved_artifacts_are_judged_against_many_shared_ones_as_before() {
         });
     }
     assert_eq!(seen.len(), 3, "the cases cover all three answers");
+}
+
+/// The text of a shared artifact is reference-counted in memory, and is still
+/// written and read as the plain string older versions and saved groups use.
+#[test]
+fn a_shared_artifacts_text_is_shared_in_memory_and_plain_on_disk() {
+    let body = KnowledgeBody::ShareArtifact {
+        title: "Packing list".into(),
+        kind: crate::artifacts::ArtifactKind::Document,
+        language: "markdown".into(),
+        content: "- passports\n- chargers".into(),
+        replaces: Vec::new(),
+        origin: String::new(),
+    };
+    let json = serde_json::to_value(&body).expect("encodes");
+    assert_eq!(json["content"], "- passports\n- chargers");
+    let old = r#"{"op":"share_artifact","title":"Packing list","kind":"document","language":"markdown","content":"- passports\n- chargers","replaces":[]}"#;
+    assert_eq!(
+        serde_json::to_string(&body).expect("encodes"),
+        old,
+        "byte for byte what was written before"
+    );
+    let back: KnowledgeBody = serde_json::from_str(old).expect("an older record still reads");
+    assert_eq!(back, body);
+    let KnowledgeBody::ShareArtifact { content, .. } = &body else {
+        unreachable!()
+    };
+    let copy = content.clone();
+    assert!(
+        std::sync::Arc::ptr_eq(content, &copy),
+        "a copy is a pointer"
+    );
+}
+
+/// A catch-up starts by comparing what each side holds in a few bytes; only
+/// lanes both computers may hold count, and any difference is noticed.
+#[test]
+fn two_computers_compare_what_they_hold_without_listing_it() {
+    let log = family_of_three();
+    let roster = log.state();
+    let mut shared = Shared::new(&log);
+    shared.share(
+        device(2),
+        3_000,
+        "The boiler is serviced in March",
+        Vec::new(),
+    );
+    shared.share(device(3), 3_100, "Bins go out on Tuesday", Vec::new());
+    let group_ops = shared.ops.clone();
+
+    // Something just between people 1 and 2, which computer 3 never holds.
+    let pair = Space::pair(person(1), person(2));
+    let private = sign_knowledge(UnsignedKnowledge {
+        group: log.group,
+        lane: pair.lane(&log.group),
+        author: device(1),
+        seq: 1,
+        prev: None,
+        deps: Vec::new(),
+        at: Timestamp(3_200),
+        body: share_body("A surprise for person 3", Vec::new()),
+    });
+    let with_private: Vec<KnowledgeOp> = group_ops.iter().cloned().chain([private]).collect();
+
+    let ones = knowledge_digests(&with_private);
+    let twos = knowledge_digests(&with_private);
+    let threes = knowledge_digests(&group_ops);
+    assert_eq!(ones.len(), 2, "one digest per lane");
+    assert!(same_knowledge(
+        &roster,
+        (&device(1), &ones),
+        (&device(2), &twos)
+    ));
+    // Computer 3 lacks the private lane, and that is as it should be.
+    assert!(same_knowledge(
+        &roster,
+        (&device(1), &ones),
+        (&device(3), &threes)
+    ));
+    assert!(same_knowledge(
+        &roster,
+        (&device(3), &threes),
+        (&device(1), &ones)
+    ));
+
+    // One note short in the group's lane: noticed from either side.
+    let behind = knowledge_digests(&group_ops[..1]);
+    assert!(!same_knowledge(
+        &roster,
+        (&device(1), &ones),
+        (&device(3), &behind)
+    ));
+    assert!(!same_knowledge(
+        &roster,
+        (&device(3), &behind),
+        (&device(1), &ones)
+    ));
+    // Nothing at all on one side, and the private lane missing where it belongs.
+    let nothing = std::collections::BTreeMap::new();
+    assert!(!same_knowledge(
+        &roster,
+        (&device(1), &ones),
+        (&device(3), &nothing)
+    ));
+    assert!(!same_knowledge(
+        &roster,
+        (&device(1), &ones),
+        (&device(2), &threes)
+    ));
+
+    // The same set gives the same digest in any order; a different one does not.
+    let hashes: BTreeSet<OpHash> = group_ops.iter().map(KnowledgeOp::hash).collect();
+    let digest = SetDigest::of(&hashes);
+    assert_eq!(digest.count, 2);
+    let fewer: BTreeSet<OpHash> = hashes.iter().take(1).copied().collect();
+    assert_ne!(SetDigest::of(&fewer), digest);
+    assert_eq!(SetDigest::of(&BTreeSet::new()).count, 0);
+}
+
+/// The check travels as JSON like every other message, and a Sovra from before
+/// it cannot read it, which is how the asker learns to send the full list.
+#[test]
+fn the_sync_check_round_trips_and_older_versions_cannot_read_it() {
+    let log = family_of_three();
+    let mut shared = Shared::new(&log);
+    shared.share(
+        device(2),
+        3_000,
+        "The boiler is serviced in March",
+        Vec::new(),
+    );
+    let request = PeerRequest::SyncCheck {
+        group: log.group,
+        membership: SetDigest::of(&log.ops.iter().map(MembershipOp::hash).collect()),
+        knowledge: knowledge_digests(&shared.ops),
+        from: PeerAddress {
+            device: device(2),
+            relay: None,
+            addrs: Vec::new(),
+        },
+    };
+    let json = serde_json::to_string(&request).expect("encodes");
+    assert!(json.contains(r#""request":"sync_check""#));
+    assert_eq!(
+        serde_json::from_str::<PeerRequest>(&json).expect("decodes"),
+        request
+    );
+    assert!(
+        json.len() < 1_000,
+        "small whatever the history: {}",
+        json.len()
+    );
+    let answer = PeerResponse::SyncChecked { same: true };
+    let json = serde_json::to_string(&answer).expect("encodes");
+    assert_eq!(
+        serde_json::from_str::<PeerResponse>(&json).expect("decodes"),
+        answer
+    );
+    // What an older Sovra knows of: the old requests still read as they did.
+    let old = PeerRequest::Sync {
+        group: log.group,
+        membership: BTreeSet::new(),
+        knowledge: BTreeSet::new(),
+        from: PeerAddress {
+            device: device(2),
+            relay: None,
+            addrs: Vec::new(),
+        },
+    };
+    let old_json = serde_json::to_string(&old).expect("encodes");
+    assert_eq!(
+        serde_json::from_str::<PeerRequest>(&old_json).expect("decodes"),
+        old
+    );
+}
+
+/// Answering a catch-up copies only what fits the round, in order.
+#[test]
+fn a_round_copies_only_the_operations_it_keeps() {
+    let log = family_of_three();
+    let mut shared = Shared::new(&log);
+    for n in 0..4_i64 {
+        shared.share_artifact(device(2), 3_000 + n, &"x".repeat(1_000), Vec::new());
+    }
+    let ops = shared.ops.clone();
+    let size = |op: &KnowledgeOp| serde_json::to_vec(op).expect("plain data").len();
+    let budget = size(&ops[0]) + size(&ops[1]) + 10;
+    assert_eq!(
+        take_within_budget(&ops, budget),
+        within_budget(ops.clone(), budget).0
+    );
+    assert_eq!(take_within_budget(&ops, 1).len(), 1, "always progress");
+    assert_eq!(take_within_budget(&ops, usize::MAX), ops);
+    assert_eq!(take_within_budget(&[], 10), Vec::new());
 }

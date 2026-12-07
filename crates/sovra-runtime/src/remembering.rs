@@ -29,6 +29,8 @@ pub(crate) struct MemoryControl {
     sender: watch::Sender<Selection>,
     requested: Arc<AtomicBool>,
     recall_changes: watch::Sender<u64>,
+    /// Moves when something other than the worker put a job in the queue.
+    work: watch::Sender<u64>,
     standing: crate::recalling::StandingCache,
 }
 impl MemoryControl {
@@ -38,6 +40,7 @@ impl MemoryControl {
             sender,
             requested: Arc::new(AtomicBool::new(true)),
             recall_changes: watch::channel(0).0,
+            work: watch::channel(0).0,
             standing: crate::recalling::StandingCache::default(),
         }
     }
@@ -95,6 +98,15 @@ impl MemoryControl {
     }
     pub(crate) fn subscribe_recall(&self) -> watch::Receiver<u64> {
         self.recall_changes.subscribe()
+    }
+    /// Tells the worker that a job was queued or made due without going through
+    /// it, so the job does not wait for the next look at the clock.
+    pub(crate) fn work_added(&self) {
+        self.work
+            .send_modify(|count| *count = count.wrapping_add(1));
+    }
+    fn subscribe_work(&self) -> watch::Receiver<u64> {
+        self.work.subscribe()
     }
 }
 
@@ -294,8 +306,11 @@ impl Worker {
         let mut ready = self.reconcile(&selection).await;
         let mut dispatch_pending = ready;
         let mut foreground = crate::model_priority::subscribe();
-        let mut tick = tokio::time::interval(RECOVERY_POLL);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut work = self.control.subscribe_work();
+        // When to look for work that nothing announces. The store says when a
+        // delayed retry or an abandoned claim comes due; until it has been asked,
+        // look after the retry delay.
+        let mut look = tokio::time::Instant::now() + RECOVERY_POLL;
         loop {
             tokio::select! {
                 biased;
@@ -332,12 +347,16 @@ impl Worker {
                     dispatch_pending = true;
                     if self.config.has_changed().unwrap_or(true) || !self.control.enabled() { continue; }
                     if let Err(message) = outcome {
-                        let _ = self.store.fail_memory(&claim, &message, crate::now()).await;
-                        // Giving way to a chat is not a failure worth showing;
-                        // the job is simply tried again.
+                        // Giving way to a chat is not a failure worth showing or
+                        // counting: the job goes back in line as it was. A store
+                        // that cannot do that records a retry instead.
                         if message == WAITED_FOR_CHAT {
+                            if self.store.release_memory(&claim, crate::now()).await.is_err() {
+                                let _ = self.store.fail_memory(&claim, &message, crate::now()).await;
+                            }
                             if self.jobs.is_empty() { self.status(MemoryStatus::Ready).await; }
                         } else {
+                            let _ = self.store.fail_memory(&claim, &message, crate::now()).await;
                             self.status(MemoryStatus::Failed(message)).await;
                         }
                     } else if self.jobs.is_empty() {
@@ -351,18 +370,28 @@ impl Worker {
                     if changed.is_err() { break; }
                     dispatch_pending = true;
                 }
-                _ = tick.tick() => {
-                    if !ready { ready = self.reconcile(&selection).await; }
-                    // Poll only for delayed retries, expired leases or permits held
-                    // by another worker. New evidence and free slots wake directly.
+                changed = work.changed() => {
+                    if changed.is_err() { break; }
                     dispatch_pending = true;
+                }
+                () = tokio::time::sleep_until(look) => {
+                    if !ready { ready = self.reconcile(&selection).await; }
+                    // Only for delayed retries, expired leases, permits held by
+                    // another worker or work queued by another copy of the app.
+                    // New evidence and free slots wake directly.
+                    dispatch_pending = true;
+                    look = tokio::time::Instant::now() + if ready { IDLE_LOOK } else { RECOVERY_POLL };
                 }
                 () = std::future::ready(()), if dispatch_pending && ready
                     && selection.enabled && self.control.enabled()
                     && self.jobs.len() < self.slots && !crate::model_priority::busy() => {
                     dispatch_pending = false;
                     let Some(harness) = selection.harness.clone() else { continue; };
-                    let Ok(permit) = self.permits.clone().try_acquire_owned() else { continue; };
+                    let Ok(permit) = self.permits.clone().try_acquire_owned() else {
+                        // Nothing says when another worker frees a permit.
+                        look = look.min(tokio::time::Instant::now() + RECOVERY_POLL);
+                        continue;
+                    };
                     match self.store.claim_memory(crate::now()).await {
                         Ok(Some(claim)) => {
                             let store = self.store.clone();
@@ -371,17 +400,37 @@ impl Worker {
                             let limit = job_limit(&claim, crate::now());
                             let task = self.jobs.spawn(async move {
                                 let _permit = permit;
-                                let progress = Arc::new(JobProgress::default());
-                                tokio::time::timeout(limit, process_chunk(store, harness, task_claim, progress.clone()))
-                                    .await.unwrap_or_else(|_| Err(progress.timed_out_message().into()))
+                                let progress = Arc::new(JobProgress::new(limit));
+                                let work = process_chunk(store, harness, task_claim, progress.clone());
+                                tokio::pin!(work);
+                                loop {
+                                    tokio::select! {
+                                        biased;
+                                        outcome = &mut work => break outcome,
+                                        // The limit moves when a waiting job renews its claim.
+                                        () = tokio::time::sleep_until(progress.deadline()) => {
+                                            if progress.deadline() <= tokio::time::Instant::now() {
+                                                break Err(progress.timed_out_message().into());
+                                            }
+                                        }
+                                    }
+                                }
                             });
                             self.active.insert(task.id(), claim);
                             // One claim per select turn keeps capture and pause ahead
                             // of dispatch while filling every available slot.
                             dispatch_pending = true;
                         }
-                        Ok(None) => {}
-                        Err(_) => self.status(MemoryStatus::Failed("Remembering could not read its pending work.".into())).await,
+                        Ok(None) => {
+                            // Nothing to do now: ask when the clock next changes that.
+                            let now = crate::now();
+                            let due = self.store.memory_next_due(now).await.ok().flatten();
+                            look = tokio::time::Instant::now() + look_after(due, now);
+                        }
+                        Err(_) => {
+                            look = look.min(tokio::time::Instant::now() + RECOVERY_POLL);
+                            self.status(MemoryStatus::Failed("Remembering could not read its pending work.".into())).await;
+                        }
                     }
                 }
             }
@@ -401,14 +450,38 @@ impl Worker {
     }
 }
 
-/// How often to look for work nothing announces: a retry that has come due,
-/// or a job another copy abandoned. New messages, finished jobs and the end of
-/// a chat turn wake the worker directly, so this only needs the retry delay.
+/// How soon to look again when the store could not say what is waiting: the
+/// retry delay. New messages, finished jobs and the end of a chat turn wake
+/// the worker directly.
 const RECOVERY_POLL: Duration = Duration::from_millis(MEMORY_RETRY_MILLIS.unsigned_abs());
+/// How often an idle worker looks anyway, for work queued by another copy of
+/// the app on the same saved data.
+const IDLE_LOOK: Duration = Duration::from_secs(30);
+/// Never look again sooner than this, so a clock that jumped cannot make the
+/// worker spin.
+const SOONEST_LOOK: Duration = Duration::from_millis(250);
+/// How often a job that is standing in line renews its claim.
+const KEEP_CLAIM_EVERY: Duration = Duration::from_millis((MEMORY_LEASE_MILLIS / 3).unsigned_abs());
+/// A wait shorter than this is not worth renewing the claim for.
+const SHORT_WAIT: Duration = Duration::from_secs(5);
+
+/// How long to sleep before looking for work, given when the store says the
+/// next job comes due (`None`: nothing is waiting on the clock).
+fn look_after(due: Option<sovra_core::Timestamp>, now: sovra_core::Timestamp) -> Duration {
+    due.map_or(IDLE_LOOK, |due| {
+        Duration::from_millis(
+            due.millis()
+                .saturating_sub(now.millis())
+                .max(0)
+                .unsigned_abs(),
+        )
+        .clamp(SOONEST_LOOK, IDLE_LOOK)
+    })
+}
 /// Kept free at the end of a claim, so a result is saved before the store
 /// hands the job to someone else.
 const LEASE_MARGIN_MILLIS: i64 = 5_000;
-const WAITED_FOR_CHAT: &str = "Remembering waited for a chat to finish and will retry.";
+const WAITED_FOR_CHAT: &str = "Remembering waited for its turn and will retry.";
 
 /// How long one job may take: as long as the store keeps it claimed. A job
 /// that runs past its claim would be started a second time beside itself.
@@ -424,21 +497,75 @@ fn job_limit(claim: &MemoryClaim, now: sovra_core::Timestamp) -> Duration {
 }
 
 /// What a job spent its time on, so running out of time can be told apart:
-/// the AI was slow, or the job was only standing in line behind a chat.
-#[derive(Default)]
+/// the AI was slow, or the job was only standing in line behind a chat or
+/// behind other jobs. Also when the job must stop, which moves each time the
+/// job renews its claim while it waits.
 struct JobProgress {
-    waiting_for_chat: AtomicBool,
+    standing_in_line: AtomicBool,
+    deadline: std::sync::Mutex<tokio::time::Instant>,
 }
 
 impl JobProgress {
-    async fn wait_for_chat(&self) {
-        self.waiting_for_chat.store(true, Ordering::SeqCst);
-        crate::model_priority::background_ready().await;
-        self.waiting_for_chat.store(false, Ordering::SeqCst);
+    fn new(limit: Duration) -> Self {
+        Self {
+            standing_in_line: AtomicBool::new(false),
+            deadline: std::sync::Mutex::new(tokio::time::Instant::now() + limit),
+        }
+    }
+
+    fn deadline(&self) -> tokio::time::Instant {
+        *self
+            .deadline
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Waits for `turn` without doing any work. The claim is renewed while the
+    /// wait lasts and once more when it ends, so standing in line neither runs
+    /// the job out of time nor eats into the time its real work gets. A store
+    /// that cannot renew a claim leaves the job with the time it started with.
+    async fn stand_in_line<T>(
+        &self,
+        store: &dyn MemoryStore,
+        claim: &mut MemoryClaim,
+        turn: impl Future<Output = T>,
+    ) -> T {
+        self.standing_in_line.store(true, Ordering::SeqCst);
+        let started = tokio::time::Instant::now();
+        let mut renews = true;
+        tokio::pin!(turn);
+        let reached = loop {
+            tokio::select! {
+                biased;
+                reached = &mut turn => break reached,
+                () = tokio::time::sleep(KEEP_CLAIM_EVERY), if renews => {
+                    renews = self.renew(store, claim).await;
+                }
+            }
+        };
+        if renews && started.elapsed() >= SHORT_WAIT {
+            self.renew(store, claim).await;
+        }
+        self.standing_in_line.store(false, Ordering::SeqCst);
+        reached
+    }
+
+    async fn renew(&self, store: &dyn MemoryStore, claim: &mut MemoryClaim) -> bool {
+        let now = crate::now();
+        let Ok(until) = store.extend_memory_claim(claim, now).await else {
+            return false;
+        };
+        claim.lease_until = until;
+        *self
+            .deadline
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            tokio::time::Instant::now() + job_limit(claim, now);
+        true
     }
 
     fn timed_out_message(&self) -> &'static str {
-        if self.waiting_for_chat.load(Ordering::SeqCst) {
+        if self.standing_in_line.load(Ordering::SeqCst) {
             WAITED_FOR_CHAT
         } else {
             "Remembering took too long and will retry."
@@ -453,7 +580,13 @@ async fn process_chunk(
     progress: Arc<JobProgress>,
 ) -> Result<(), String> {
     static CONSOLIDATION: OnceLock<Mutex<()>> = OnceLock::new();
-    progress.wait_for_chat().await;
+    progress
+        .stand_in_line(
+            store.as_ref(),
+            &mut claim,
+            crate::model_priority::background_ready(),
+        )
+        .await;
     let source = claim.chunk().map_err(|error| error.to_string())?;
     // Independent extraction never assumes that a fact ID remains current.
     let mut context = store
@@ -503,8 +636,22 @@ async fn process_chunk(
     for _ in 0..3 {
         // Wait for the chat before taking the lock, never while holding it:
         // a job standing in line must not make every other job stand behind it.
-        progress.wait_for_chat().await;
-        let _ordered = CONSOLIDATION.get_or_init(|| Mutex::new(())).lock().await;
+        progress
+            .stand_in_line(
+                store.as_ref(),
+                &mut claim,
+                crate::model_priority::background_ready(),
+            )
+            .await;
+        // Other jobs' turns are waited for the same way: a job that queues
+        // behind them has not started its own work yet.
+        let _ordered = progress
+            .stand_in_line(
+                store.as_ref(),
+                &mut claim,
+                CONSOLIDATION.get_or_init(|| Mutex::new(())).lock(),
+            )
+            .await;
         if store
             .memory_job(&claim.episode.id)
             .await

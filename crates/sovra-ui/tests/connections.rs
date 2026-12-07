@@ -603,3 +603,133 @@ fn github_card_fits_minimum_wide_and_double_size(cx: &mut TestAppContext) {
         cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
     }
 }
+
+fn storage(
+    events: &async_channel::Sender<Event>,
+    event: sovra_core::storage::StorageEvent,
+    cx: &mut TestAppContext,
+) {
+    events
+        .send_blocking(Event::Storage(event))
+        .expect("headless test fixture is available");
+    settle(cx);
+}
+
+/// Fills the new-place form for Amazon S3 and presses "Check and link".
+fn link_a_bucket(window: &mut Window, name: &str, cx: &mut App) {
+    reveal(window, "storage-add", cx);
+    window.click("storage-add", cx);
+    reveal(window, "storage-service-amazon-s3", cx);
+    window.click("storage-service-amazon-s3", cx);
+    for (field, text) in [
+        ("storage-field-name", name),
+        ("storage-field-bucket", "family-photos"),
+        ("storage-field-user", "AKIDEXAMPLE"),
+        ("storage-field-secret", "s3cret"),
+    ] {
+        reveal(window, field, cx);
+        window.click(field, cx);
+        window.input(text, cx);
+    }
+}
+
+/// Regression: the answer to a save whose form was cancelled closed whichever
+/// storage form was open when it arrived, or showed its refusal there.
+#[gpui_kit::test]
+fn an_answer_to_a_cancelled_storage_save_leaves_the_next_form_alone(cx: &mut TestAppContext) {
+    use sovra_core::storage::{StorageCommand, StorageEvent};
+
+    let (window, shell, commands, events) = open(cx, 1200., 900.);
+    cx.update_window(window.into(), |_, _, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Connections, cx));
+    })
+    .expect("headless test fixture is available");
+    storage(&events, StorageEvent::Places(Vec::new()), cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal(window, "connection-action-storage", cx);
+        window.click("connection-action-storage", cx);
+        link_a_bucket(window, "First", cx);
+        reveal(window, "storage-save", cx);
+        window.click("storage-save", cx);
+    })
+    .expect("headless test fixture is available");
+    settle(cx);
+    let mut first = None;
+    while let Ok(command) = commands.try_recv() {
+        if let Command::Storage(StorageCommand::Save { token, .. }) = command {
+            first = Some(token);
+        }
+    }
+    let first = first.expect("the first form's save was sent");
+
+    // Cancel while it is being checked, then start a second place.
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal(window, "storage-form-cancel", cx);
+        window.click("storage-form-cancel", cx);
+        link_a_bucket(window, "Second", cx);
+    })
+    .expect("headless test fixture is available");
+    settle(cx);
+
+    storage(
+        &events,
+        StorageEvent::SaveRefused {
+            message: "The bucket was not found.".into(),
+            token: first,
+        },
+        cx,
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("storage-form").is_some());
+        assert!(
+            window.try_find("storage-form-error").is_none(),
+            "another place's refusal is not this form's"
+        );
+    })
+    .expect("headless test fixture is available");
+    storage(
+        &events,
+        StorageEvent::Saved {
+            id: "place-1".into(),
+            name: "First".into(),
+            token: first,
+        },
+        cx,
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("storage-form").is_some(),
+            "the second form keeps what was typed"
+        );
+        // The second form's own save still closes it.
+        reveal(window, "storage-save", cx);
+        window.click("storage-save", cx);
+    })
+    .expect("headless test fixture is available");
+    settle(cx);
+    let mut second = None;
+    while let Ok(command) = commands.try_recv() {
+        if let Command::Storage(StorageCommand::Save { token, place, .. }) = command {
+            assert_eq!(place.name, "Second");
+            second = Some(token);
+        }
+    }
+    let second = second.expect("the second form's save was sent");
+    assert_ne!(first, second);
+    storage(
+        &events,
+        StorageEvent::Saved {
+            id: "place-2".into(),
+            name: "Second".into(),
+            token: second,
+        },
+        cx,
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("storage-form").is_none());
+    })
+    .expect("headless test fixture is available");
+}

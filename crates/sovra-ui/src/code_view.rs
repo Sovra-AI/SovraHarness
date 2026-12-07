@@ -199,12 +199,12 @@ struct ControlRefresh {
     selection: bool,
 }
 
-/// The conversation copy a frame renders from; see `CodeView::session_transcript`.
+/// The shared conversation a frame renders from; see `CodeView::session_transcript`.
 struct TranscriptCache {
     session_id: String,
     /// Code revision, entry count, entries dropped from the front, running.
     stamp: (u64, usize, usize, bool),
-    transcript: std::rc::Rc<CodeTranscript>,
+    transcript: std::sync::Arc<CodeTranscript>,
 }
 
 pub(crate) struct CodeView {
@@ -253,6 +253,10 @@ pub(crate) struct CodeView {
     written_address: Option<(Option<String>, String)>,
     code_revision: u64,
     transcript_cache: Option<TranscriptCache>,
+    /// How often the conversation handle was let go; a test checks the shell
+    /// does it before every Code event.
+    #[cfg(test)]
+    pub(crate) transcript_releases: usize,
     files_cache: std::cell::RefCell<Option<(String, u64, std::rc::Rc<files::FilesView>)>>,
     /// A request carried over from chat, placed in the next open session's composer.
     carried: Option<String>,
@@ -509,6 +513,8 @@ impl CodeView {
             written_address: None,
             code_revision: 0,
             transcript_cache: None,
+            #[cfg(test)]
+            transcript_releases: 0,
             files_cache: std::cell::RefCell::new(None),
             carried: None,
             git,
@@ -1634,16 +1640,18 @@ impl CodeView {
     }
 
     /// The session's conversation for this frame. The shell owns it and cannot be
-    /// borrowed across the calls that build the page, so a copy is kept and made
-    /// again only after a Code event (or when it visibly differs).
+    /// borrowed across the calls that build the page, so a shared handle to it
+    /// is kept (no copy) and taken again only after a Code event (or when it
+    /// visibly differs). The handle is let go before the next event is folded
+    /// in ([`Self::release_transcript`]), so that change copies nothing either.
     fn session_transcript(
         &mut self,
         session_id: &str,
         cx: &App,
-    ) -> Option<std::rc::Rc<CodeTranscript>> {
+    ) -> Option<std::sync::Arc<CodeTranscript>> {
         let shell = self.shell.upgrade()?;
-        let live = shell.read(cx).state.code.transcripts.get(session_id);
-        let Some(live) = live else {
+        let transcripts = &shell.read(cx).state.code.transcripts;
+        let Some(live) = transcripts.get(session_id) else {
             self.transcript_cache = None;
             return None;
         };
@@ -1659,13 +1667,24 @@ impl CodeView {
         {
             return Some(cache.transcript.clone());
         }
-        let transcript = std::rc::Rc::new(live.clone());
+        let transcript = transcripts.shared(session_id)?;
         self.transcript_cache = Some(TranscriptCache {
             session_id: session_id.to_owned(),
             stamp,
             transcript: transcript.clone(),
         });
         Some(transcript)
+    }
+
+    /// Lets go of the conversation handle kept for drawing. Called before a
+    /// Code event is folded into the state: with no reader left, the change is
+    /// made in place instead of on a copy of the whole conversation.
+    pub(crate) fn release_transcript(&mut self) {
+        self.transcript_cache = None;
+        #[cfg(test)]
+        {
+            self.transcript_releases += 1;
+        }
     }
 
     /// Where the project runs. With a session it changes that session's target; on

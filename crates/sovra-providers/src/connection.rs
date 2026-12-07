@@ -42,6 +42,8 @@ pub fn model_turn_timeout(connection: &ModelConnection) -> Duration {
 
 pub fn validate_connection(connection: &ModelConnection) -> Result<ModelConnection, ModelError> {
     let mut connection = connection.clone();
+    // Whatever was wrong when it was loaded, the copy that passes is usable.
+    connection.problem = None;
     let trimmed_name = connection.name.trim().to_owned();
     connection.name = trimmed_name;
     if connection.name.is_empty() {

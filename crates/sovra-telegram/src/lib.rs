@@ -326,35 +326,45 @@ fn retry_wait(failures: u32) -> Duration {
         .min(RETRY_AT_MOST)
 }
 
+/// The wait used when Telegram says "slow down" without saying for how long.
+const SLOW_DOWN_WAIT: Duration = Duration::from_secs(1);
+
 /// Why `send_text` stopped, saying how much of the answer did reach the chat.
-fn send_failed(error: ApiError, sent: usize, total: usize) -> ChannelError {
-    let reason = match &error {
+/// A "slow down" carries the wait Telegram asked for and the parts not sent
+/// yet, so the caller can wait and send exactly the rest.
+fn send_failed(error: ApiError, sent: usize, parts: &[String]) -> ChannelError {
+    let total = parts.len();
+    let progress = |reason: String| {
+        if sent == 0 {
+            reason
+        } else {
+            format!("Only the first {sent} of {total} parts of this answer were sent. {reason}")
+        }
+    };
+    match &error {
         ApiError::Rejected {
             code: 429,
             retry_after,
             ..
-        } => match retry_after {
-            Some(seconds) => {
-                format!("Telegram asked Sovra to slow down. Try again in {seconds} seconds.")
-            }
-            None => "Telegram asked Sovra to slow down. Try again in a moment.".into(),
+        } => ChannelError::SlowDown {
+            retry_after: retry_after.map_or(SLOW_DOWN_WAIT, Duration::from_secs),
+            sent_parts: sent,
+            // Splitting loses nothing, so the parts left are the text left.
+            unsent: parts.get(sent..).unwrap_or_default().concat(),
+            message: progress(match retry_after {
+                Some(seconds) => {
+                    format!("Telegram asked Sovra to slow down. Try again in {seconds} seconds.")
+                }
+                None => "Telegram asked Sovra to slow down. Try again in a moment.".into(),
+            }),
         },
         ApiError::Rejected { .. } | ApiError::Transport(_) => {
-            return if sent == 0 {
+            if sent == 0 {
                 error.into()
             } else {
-                ChannelError::Failed(format!(
-                    "Only the first {sent} of {total} parts of this answer were sent. {error}"
-                ))
-            };
+                ChannelError::Failed(progress(error.to_string()))
+            }
         }
-    };
-    if sent == 0 {
-        ChannelError::Failed(reason)
-    } else {
-        ChannelError::Failed(format!(
-            "Only the first {sent} of {total} parts of this answer were sent. {reason}"
-        ))
     }
 }
 
@@ -461,7 +471,7 @@ impl ChannelSession for Session {
                     &serde_json::json!({ "chat_id": chat_id, "text": part }),
                 )
                 .await
-                .map_err(|error| send_failed(error, sent, parts.len()))?;
+                .map_err(|error| send_failed(error, sent, &parts))?;
             last_id = message.id.to_string();
         }
         Ok(last_id)
@@ -981,6 +991,24 @@ mod tests {
         assert!(message.contains("first 1 of 3 parts"), "{message}");
         assert!(message.contains("7 seconds"), "{message}");
         assert_eq!(script.calls.lock().expect("not poisoned").len(), 2);
+        // The error says how long to wait and holds exactly what is left, so
+        // the runtime can finish the answer instead of leaving it half sent.
+        let ChannelError::SlowDown {
+            retry_after,
+            sent_parts,
+            unsent,
+            ..
+        } = error
+        else {
+            panic!("a slow-down is its own kind of error: {error:?}");
+        };
+        assert_eq!(retry_after, Duration::from_secs(7));
+        assert_eq!(sent_parts, 1);
+        assert_eq!(
+            unsent,
+            format!("{}\n{}", "b".repeat(3000), "c".repeat(3000))
+        );
+        assert!(text.ends_with(&unsent));
 
         // Nothing sent yet: the plain reason, with the wait Telegram asked for.
         let (session, _script, _seen) = session_refusing_first();

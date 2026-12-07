@@ -81,8 +81,9 @@ pub use template::{
 pub use wire::{
     GossipHandler, GroupRecord, GroupStore, GroupStoreError, GroupStores, GroupTransport,
     MAX_PEER_MESSAGE_BYTES, MAX_REPLY_KNOWLEDGE_BYTES, PEER_ALPN, PEER_ALPN_DEFLATE, PeerAddress,
-    PeerHandler, PeerRequest, PeerResponse, Reachability, Refusal, Route, Spawn, TransportError,
-    admits_request, join_transcript, within_budget,
+    PeerHandler, PeerRequest, PeerResponse, Reachability, Refusal, Route, RunBlocking, SetDigest,
+    Spawn, TransportError, admits_request, join_transcript, knowledge_digests, same_knowledge,
+    take_within_budget, within_budget,
 };
 pub use work::{
     ChatJob, JOBS_PER_MINUTE, JobAnswer, JobBuffer, JobId, JobTurn, MAX_JOB_BYTES, MAX_JOB_TURNS,

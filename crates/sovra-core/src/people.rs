@@ -82,38 +82,32 @@ impl Person {
     /// saved number or address, or an app name. Digits match a number however it
     /// was written, so "07398 923" and "+44 7398923" both find +447398923102.
     pub fn matches(&self, query: &str) -> bool {
-        let words: Vec<_> = query
-            .split_whitespace()
-            .map(crate::text_search::Needle::new)
-            .collect();
-        if words.is_empty() {
+        self.matches_query(&PeopleQuery::new(query))
+    }
+
+    /// [`Self::matches`] with the query prepared once for a whole list.
+    pub fn matches_query(&self, query: &PeopleQuery) -> bool {
+        if query.words.is_empty() {
             return true;
         }
-        let name = self.title();
-        let numbers: Vec<String> = self
-            .handles
-            .iter()
-            .map(|handle| digits_only(&handle.label))
-            .filter(|digits| !digits.is_empty())
-            .collect();
+        // Read in place: no list of digit strings is built per person.
+        let number_holds = |digits: &str| {
+            self.handles
+                .iter()
+                .any(|handle| digits_contain(&handle.label, digits))
+        };
         // A query that is only a number may be typed with spaces or a leading 0.
-        let query_digits = digits_only(query);
-        if !query.chars().any(char::is_alphabetic) && query_digits.len() >= 3 {
-            let trimmed = query_digits.trim_start_matches('0');
-            return numbers.iter().any(|number| {
-                number.contains(&query_digits) || (!trimmed.is_empty() && number.contains(trimmed))
-            });
+        if let Some(digits) = &query.number {
+            let trimmed = digits.trim_start_matches('0');
+            return number_holds(digits) || (!trimmed.is_empty() && number_holds(trimmed));
         }
-        let words_typed = query.split_whitespace();
-        words.iter().zip(words_typed).all(|(word, typed)| {
+        let name = self.title();
+        query.words.iter().all(|(word, digits)| {
             word.found_in(&name)
                 || self.handles.iter().any(|handle| {
                     word.found_in(&handle.label) || word.found_in(handle.reach.label())
                 })
-                || {
-                    let digits = digits_only(typed);
-                    digits.len() >= 3 && numbers.iter().any(|number| number.contains(&digits))
-                }
+                || digits.as_deref().is_some_and(number_holds)
         })
     }
 
@@ -196,12 +190,89 @@ fn digits_only(text: &str) -> String {
     text.chars().filter(char::is_ascii_digit).collect()
 }
 
+/// Whether the digits of `label`, ignoring everything between them, contain
+/// `wanted` (digits only, not empty). Same answer as
+/// `digits_only(label).contains(wanted)` without building the string.
+fn digits_contain(label: &str, wanted: &str) -> bool {
+    let wanted = wanted.as_bytes();
+    let digits = || label.bytes().filter(u8::is_ascii_digit);
+    let count = digits().count();
+    if wanted.is_empty() || count < wanted.len() {
+        return false;
+    }
+    (0..=count - wanted.len()).any(|start| {
+        digits()
+            .skip(start)
+            .take(wanted.len())
+            .eq(wanted.iter().copied())
+    })
+}
+
+/// A People search, prepared once and then matched against every person: the
+/// typed words lowercased, and the digits worth matching against numbers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeopleQuery {
+    /// Each typed word, with its digits when it has three or more.
+    words: Vec<(crate::text_search::Needle, Option<String>)>,
+    /// The query's digits when it is only a number of three or more digits.
+    number: Option<String>,
+}
+
+impl PeopleQuery {
+    pub fn new(query: &str) -> Self {
+        let digits = digits_only(query);
+        Self {
+            words: query
+                .split_whitespace()
+                .map(|typed| {
+                    let digits = digits_only(typed);
+                    (
+                        crate::text_search::Needle::new(typed),
+                        (digits.len() >= 3).then_some(digits),
+                    )
+                })
+                .collect(),
+            number: (!query.chars().any(char::is_alphabetic) && digits.len() >= 3)
+                .then_some(digits),
+        }
+    }
+
+    /// An empty query finds everyone.
+    pub fn is_empty(&self) -> bool {
+        self.words.is_empty()
+    }
+}
+
 impl PeopleBook {
     /// Everyone `query` finds, in list order; an empty query finds everyone.
     pub fn search(&self, query: &str) -> Vec<&Person> {
+        let query = PeopleQuery::new(query);
         self.people
             .iter()
-            .filter(|person| person.matches(query))
+            .filter(|person| person.matches_query(&query))
+            .collect()
+    }
+
+    /// [`Self::search`] as places in `people`, so a page can keep the answer
+    /// for as long as the list and the query stay the same.
+    pub fn search_places(&self, query: &str) -> Vec<usize> {
+        let query = PeopleQuery::new(query);
+        if query.is_empty() {
+            return (0..self.people.len()).collect();
+        }
+        self.people
+            .iter()
+            .enumerate()
+            .filter(|(_, person)| person.matches_query(&query))
+            .map(|(place, _)| place)
+            .collect()
+    }
+
+    /// [`Self::possible_duplicates`] as places in `people`.
+    pub fn possible_duplicate_places(&self, id: &str, limit: usize) -> Vec<usize> {
+        self.possible_duplicates(id, limit)
+            .into_iter()
+            .filter_map(|found| self.people.iter().position(|person| person.id == found.id))
             .collect()
     }
 
@@ -704,6 +775,47 @@ mod tests {
             names("12").is_empty(),
             "two digits are too short to match a number"
         );
+        assert_eq!(
+            names("aiden 7398"),
+            ["Aiden Hall"],
+            "a name and part of a number"
+        );
+        // The places agree with the people for every query above.
+        for query in [
+            "",
+            "dan",
+            "+44 7398",
+            "07398 923",
+            "whatsapp",
+            "zebra",
+            "12",
+            "  ",
+        ] {
+            let places = book.search_places(query);
+            let found: Vec<&str> = book.search(query).iter().map(|p| p.id.as_str()).collect();
+            let by_place: Vec<&str> = places
+                .iter()
+                .map(|at| book.people[*at].id.as_str())
+                .collect();
+            assert_eq!(by_place, found, "{query:?}");
+        }
+        // Reading a number's digits in place gives the same answer as writing
+        // them out first.
+        for (label, wanted) in [
+            ("+44 7398-923 102", "7398923"),
+            ("+44 7398-923 102", "447"),
+            ("+44 7398-923 102", "102"),
+            ("+44 7398-923 102", "1020"),
+            ("+44 7398-923 102", "99"),
+            ("no digits", "123"),
+            ("12", "123"),
+        ] {
+            assert_eq!(
+                digits_contain(label, wanted),
+                digits_only(label).contains(wanted),
+                "{label:?} {wanted:?}"
+            );
+        }
     }
 
     #[test]
@@ -730,6 +842,13 @@ mod tests {
             names,
             ["Ben Dans Mate"],
             "a word on many cards is no evidence"
+        );
+        assert_eq!(
+            book.possible_duplicate_places(&aaron, 5)
+                .iter()
+                .map(|at| book.people[*at].title())
+                .collect::<Vec<_>>(),
+            names
         );
         for (number, name) in [
             ("+447000000005", "Dan Barney"),

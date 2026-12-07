@@ -31,6 +31,7 @@ use whatsapp_rust::pair_code::PairCodeOptions;
 use whatsapp_rust::proto_helpers::MessageExt as _;
 use whatsapp_rust::store::{AppSyncStore, SqliteStore};
 use whatsapp_rust::sync_task::MajorSyncTask;
+use whatsapp_rust::types::events::ConnectFailureReason;
 use whatsapp_rust::types::events::Event;
 use whatsapp_rust::types::events::LazyHistorySync;
 use whatsapp_rust::wacore::appstate::hash::HashState;
@@ -327,6 +328,12 @@ impl ChannelSession for Session {
     }
 }
 
+/// Whether a refused connection is worth trying again without the person:
+/// the service is busy or broken, or the account is paused for a while.
+fn connect_failure_passes(reason: ConnectFailureReason) -> bool {
+    reason.should_reconnect() || reason == ConnectFailureReason::TempBanned
+}
+
 /// Turns the client's events into channel events. Many client events are irrelevant
 /// here (receipts, presence, calls); they map to nothing.
 fn map_event(event: &Event, client: &Client, book: &Mutex<map::LearnedBook>) -> Vec<ChannelEvent> {
@@ -350,9 +357,11 @@ fn map_event(event: &Event, client: &Client, book: &Mutex<map::LearnedBook>) -> 
         }],
         Event::PairingQrCodesExhausted(_) => vec![ChannelEvent::Failed {
             message: "The QR code expired before it was scanned. Click Connect WhatsApp to get a new one.".into(),
+            retry_after: None,
         }],
         Event::QrScannedWithoutMultidevice(_) => vec![ChannelEvent::Failed {
             message: "Your phone's WhatsApp needs the multi-device feature. Update WhatsApp on the phone and try again.".into(),
+            retry_after: None,
         }],
         Event::PairSuccess(pair) => vec![ChannelEvent::Scanned {
             device_label: if pair.platform.is_empty() {
@@ -363,6 +372,7 @@ fn map_event(event: &Event, client: &Client, book: &Mutex<map::LearnedBook>) -> 
         }],
         Event::PairError(error) => vec![ChannelEvent::Failed {
             message: format!("The phone did not finish linking: {}", error.error),
+            retry_after: None,
         }],
         Event::Connected(_) => vec![ChannelEvent::Connected {
             device: linked_device(client),
@@ -379,9 +389,11 @@ fn map_event(event: &Event, client: &Client, book: &Mutex<map::LearnedBook>) -> 
         }],
         Event::StreamReplaced(_) => vec![ChannelEvent::Failed {
             message: "WhatsApp was linked from another computer, so this link closed. Click Connect WhatsApp to link again.".into(),
+            retry_after: None,
         }],
         Event::ClientOutdated(_) => vec![ChannelEvent::Failed {
             message: "WhatsApp no longer accepts this version of the link. Update Sovra and try again.".into(),
+            retry_after: None,
         }],
         Event::TemporaryBan(ban) => vec![ChannelEvent::Failed {
             message: format!(
@@ -389,12 +401,18 @@ fn map_event(event: &Event, client: &Client, book: &Mutex<map::LearnedBook>) -> 
                 ban.expire.num_minutes(),
                 ban.code
             ),
+            // The pause ends by itself; the link is tried again then.
+            retry_after: Some(ban.expire.to_std().unwrap_or_default()),
         }],
         Event::ConnectFailure(failure) => vec![ChannelEvent::Failed {
             message: match &failure.message {
                 Some(text) if !text.is_empty() => format!("WhatsApp refused the connection: {text}"),
                 _ => format!("WhatsApp refused the connection ({:?}).", failure.reason),
             },
+            // A busy or broken server passes; a refusal of this account or
+            // this app does not.
+            retry_after: connect_failure_passes(failure.reason)
+                .then_some(std::time::Duration::ZERO),
         }],
         Event::Messages(batch) => {
             let own = own_users(client);
@@ -850,6 +868,26 @@ pub fn qr_matrix(payload: &str) -> Vec<Vec<bool>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A busy service or a paused account passes by itself; an outdated app,
+    /// a refused device or an unknown answer needs the person.
+    #[test]
+    fn only_a_refusal_that_passes_by_itself_is_tried_again() {
+        for passes in [
+            ConnectFailureReason::ServiceUnavailable,
+            ConnectFailureReason::InternalServerError,
+            ConnectFailureReason::TempBanned,
+        ] {
+            assert!(connect_failure_passes(passes), "{passes:?}");
+        }
+        for lasting in [
+            ConnectFailureReason::ClientOutdated,
+            ConnectFailureReason::BadUserAgent,
+            ConnectFailureReason::Generic,
+        ] {
+            assert!(!connect_failure_passes(lasting), "{lasting:?}");
+        }
+    }
 
     #[test]
     fn the_phone_lists_this_link_as_sovra_connection_and_is_asked_for_full_history() {

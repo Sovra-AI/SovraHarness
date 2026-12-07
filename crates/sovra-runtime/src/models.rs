@@ -54,7 +54,6 @@ pub(crate) enum ModelExecution {
 
 #[derive(Debug, Clone)]
 pub(crate) struct FileModel {
-    key: ModelKey,
     pub(crate) model: ModelInfo,
     pub(crate) provider: ProviderKind,
     pub(crate) execution: ModelExecution,
@@ -161,6 +160,8 @@ impl ModelsRuntime {
             laya: laya.clone(),
             laya_install: None,
             laya_loading: false,
+            built: Vec::new(),
+            details_in_flight: std::collections::BTreeSet::new(),
             laya_progress: async_channel::bounded(16),
             memory_control: memory_control.clone(),
             repository: config.repository,
@@ -212,8 +213,16 @@ impl ModelsRuntime {
     /// The execution for this message when choosing by difficulty; `None` uses the
     /// single chat model.
     pub(crate) async fn route(&self, prompt: &str) -> Option<ModelExecution> {
-        let state = self.tiers.read().await.clone();
-        crate::ai_tiers::route(&state, &self.laya, prompt).await
+        self.router().route(prompt).await
+    }
+
+    /// What choosing by difficulty reads, for a prompt's own task: sorting a
+    /// message can take over a second, and the command loop must not wait.
+    pub(crate) fn router(&self) -> Router {
+        Router {
+            tiers: self.tiers.clone(),
+            laya: self.laya.clone(),
+        }
     }
 
     pub(crate) fn harness_source(&self) -> HarnessSource {
@@ -232,6 +241,22 @@ impl ModelsRuntime {
             }
         }
         let _ = self.commands.try_send(command);
+    }
+}
+
+/// Chooses the AI for one message by its difficulty. Cheap to clone.
+#[derive(Clone)]
+pub(crate) struct Router {
+    tiers: Arc<RwLock<TierState>>,
+    laya: Arc<Laya>,
+}
+
+impl Router {
+    /// The execution for this message when choosing by difficulty; `None` uses
+    /// the single chat model.
+    pub(crate) async fn route(&self, prompt: &str) -> Option<ModelExecution> {
+        let state = self.tiers.read().await.clone();
+        crate::ai_tiers::route(&state, &self.laya, prompt).await
     }
 }
 
@@ -304,6 +329,37 @@ struct ModelActor {
     laya_loading: bool,
     laya_progress: LayaProgressChannel,
     events: Sender<Event>,
+    /// Harnesses already built for tiers and file kinds, newest last. A phone
+    /// chat's earlier turns live in its harness, so one is built again only
+    /// when what it was built from changed.
+    built: Vec<Built>,
+    /// Models whose details are being fetched, so browsing the list does not
+    /// ask for the same one twice.
+    details_in_flight: std::collections::BTreeSet<ModelKey>,
+}
+
+/// One harness and everything it was built from, apart from the saved key
+/// (a changed key drops the connection's entries instead; see
+/// [`ModelActor::forget_built`]).
+struct Built {
+    key: ModelKey,
+    thinking: ThinkingLevel,
+    connection: ModelConnection,
+    model: ModelInfo,
+    instruction: String,
+    execution: ModelExecution,
+}
+
+/// More than every tier and every file kind at once.
+const MAX_BUILT: usize = 16;
+
+/// A model checked and ready to have a harness built for it. Making one reads
+/// no key and builds nothing.
+struct Prepared {
+    connection: ModelConnection,
+    /// The model as the harness sees it (tools left out when they are off).
+    model: ModelInfo,
+    agent: AgentConfig,
 }
 
 async fn blocking<T: Send + 'static>(
@@ -426,21 +482,21 @@ impl ModelActor {
             std::sync::atomic::Ordering::Relaxed,
         );
         // One saved connection that no longer passes the checks must not block
-        // every other setting (and chatting) for good. It is left out, by name;
-        // the rest load as usual.
-        let mut refused = Vec::new();
-        self.saved
-            .connections
-            .retain(|connection| match validate_connection(connection) {
-                Ok(_) => true,
-                Err(error) => {
-                    tracing::warn!(id = %connection.id, %error, "saved connection left out");
-                    refused.push(format!("\"{}\" ({})", connection.name, error.0));
-                    false
-                }
-            });
+        // every other setting (and chatting) for good. It stays in the list,
+        // marked with what is wrong, so the person can fix or remove it; it is
+        // never used, and it is written back to the settings file unchanged.
+        let mut problems = Vec::new();
         for index in 0..self.saved.connections.len() {
-            let mut connection = validate_connection(&self.saved.connections[index])?;
+            let saved = &mut self.saved.connections[index];
+            let mut connection = match validate_connection(saved) {
+                Ok(connection) => connection,
+                Err(error) => {
+                    tracing::warn!(id = %saved.id, %error, "saved connection cannot be used");
+                    problems.push(format!("\"{}\" ({})", saved.name, error.0));
+                    saved.problem = Some(error.0);
+                    continue;
+                }
+            };
             connection.environment_credential = self.repository.has_environment_key(&connection);
             match self.secret(&connection).await {
                 Ok(secret) if connection.has_credential && secret.0.is_empty() => {
@@ -466,14 +522,17 @@ impl ModelActor {
         }
         self.loaded = true;
         self.publish().await;
-        if !refused.is_empty() {
+        if !problems.is_empty() {
             self.emit(ModelEvent::Error(format!(
-                "A saved connection could not be used and was left out: {}. Add it again in Settings.",
-                refused.join(", ")
+                "A saved connection cannot be used as it is: {}. Fix or remove it in Settings.",
+                problems.join(", ")
             )))
             .await;
         }
         for connection in self.saved.connections.clone() {
+            if connection.problem.is_some() {
+                continue;
+            }
             let repository = self.repository.clone();
             let id = connection.id.clone();
             if let Ok(Some(mut snapshot)) = blocking(move || repository.load_catalog(&id)).await {
@@ -556,7 +615,7 @@ impl ModelActor {
 
     /// Builds one harness per tier. A tier whose model cannot be prepared is left
     /// out, so its messages go to the chat model instead of failing.
-    async fn rebuild_tiers(&self) {
+    async fn rebuild_tiers(&mut self) {
         let routing = self.saved.preferences.tier_routing.clone();
         let active = self.saved.preferences.active.clone();
         let mut tiers = BTreeMap::new();
@@ -570,11 +629,8 @@ impl ModelActor {
                 {
                     self.execution.read().await.clone()
                 } else {
-                    match self.configure_model(&key, thinking).await {
-                        Ok((harness, _, connection)) => ModelExecution::Selected {
-                            harness: Box::new(harness),
-                            timeout: sovra_providers::model_turn_timeout(&connection),
-                        },
+                    match self.execution_for(&key, thinking).await {
+                        Ok((execution, _, _)) => execution,
                         Err(error) => {
                             tracing::warn!(?tier, model = %key.model_id, %error, "tier model unavailable; using the chat model");
                             continue;
@@ -652,13 +708,22 @@ impl ModelActor {
         .await;
     }
 
+    /// The connection `id`, for using it. One marked with a problem is never
+    /// handed out: it can only be edited or removed.
     fn connection(&self, id: &str) -> Result<ModelConnection, ModelError> {
-        self.saved
+        let connection = self
+            .saved
             .connections
             .iter()
             .find(|c| c.id == id)
-            .cloned()
-            .ok_or_else(|| ModelError("This connection no longer exists.".into()))
+            .ok_or_else(|| ModelError("This connection no longer exists.".into()))?;
+        match &connection.problem {
+            Some(problem) => Err(ModelError(format!(
+                "\"{}\" cannot be used as it is: {problem} Fix or remove it in Settings.",
+                connection.name
+            ))),
+            None => Ok(connection.clone()),
+        }
     }
 
     fn provider(&self, kind: ProviderKind) -> Result<Arc<dyn ModelProvider>, ModelError> {
@@ -977,9 +1042,11 @@ impl ModelActor {
             ModelCommand::FetchDetails { key } => {
                 let connection = self.connection(&key.connection_id)?;
                 let model = self.find_model(&key)?;
-                if !model.details_loaded {
+                // One fetch per model at a time, however often it scrolls into view.
+                if !model.details_loaded && !self.details_in_flight.contains(&key) {
                     let provider = self.provider(connection.kind)?;
                     let secret = self.secret(&connection).await?;
+                    self.details_in_flight.insert(key.clone());
                     let generation = *self.generations.get(&connection.id).unwrap_or(&0);
                     let readiness = self.readiness.clone();
                     self.jobs.spawn(async move {
@@ -1067,44 +1134,119 @@ impl ModelActor {
             .ok_or_else(|| ModelError("This model is no longer in the catalog. Refresh the connection and select a model.".into()))
     }
 
-    async fn configure_model(
-        &self,
-        key: &ModelKey,
-        thinking: ThinkingLevel,
-    ) -> Result<(AdkHarness, ModelInfo, ModelConnection), ModelError> {
+    /// Checks that `key` names a chat model on a usable connection and works
+    /// out what its harness would be built from.
+    fn prepare(&self, key: &ModelKey) -> Result<Prepared, ModelError> {
         let connection = self.connection(&key.connection_id)?;
-        let model = self.find_model(key)?;
+        let mut model = self.find_model(key)?;
         if let Some(reason) = model.chat_unavailable_reason() {
             return Err(ModelError(reason.into()));
         }
-        let secret = self.secret(&connection).await?;
+        let mut agent = self.agent.clone();
+        agent.instruction = self
+            .saved
+            .preferences
+            .agent_settings
+            .compose_system_instruction(&self.agent.instruction, &self.saved.preferences.language);
+        if !self.saved.preferences.agent_settings.tools_enabled {
+            model.supported_parameters.retain(|p| p != "tools");
+        }
+        Ok(Prepared {
+            connection,
+            model,
+            agent,
+        })
+    }
+
+    /// Reads the saved key and builds the harness.
+    async fn build(
+        &self,
+        prepared: &Prepared,
+        thinking: ThinkingLevel,
+    ) -> Result<AdkHarness, ModelError> {
+        let connection = &prepared.connection;
+        let secret = self.secret(connection).await?;
         if connection.authentication != Authentication::None && secret.0.is_empty() {
             return Err(ModelError(format!(
                 "Add an API key to {} before using this model.",
                 connection.name
             )));
         }
-        let mut effective_agent = self.agent.clone();
-        effective_agent.instruction = self
-            .saved
-            .preferences
-            .agent_settings
-            .compose_system_instruction(&self.agent.instruction, &self.saved.preferences.language);
-        let mut effective_model = model.clone();
-        if !self.saved.preferences.agent_settings.tools_enabled {
-            effective_model
-                .supported_parameters
-                .retain(|p| p != "tools");
+        AdkHarness::from_selected_model_with_readiness(
+            &prepared.agent,
+            connection,
+            &prepared.model,
+            &secret,
+            thinking,
+            self.readiness.clone(),
+        )
+        .map_err(|_| {
+            ModelError(
+                "Could not configure this model. Check its connection URL and authentication settings."
+                    .into(),
+            )
+        })
+    }
+
+    async fn configure_model(
+        &self,
+        key: &ModelKey,
+        thinking: ThinkingLevel,
+    ) -> Result<(AdkHarness, ModelInfo, ModelConnection), ModelError> {
+        let prepared = self.prepare(key)?;
+        let harness = self.build(&prepared, thinking).await?;
+        Ok((harness, prepared.model, prepared.connection))
+    }
+
+    /// The harness for `key` at `thinking`, built only when there is none yet
+    /// from the same connection, model details and instructions. Every finished
+    /// catalogue refresh asks for these again; handing back the one in use
+    /// keeps a phone chat's earlier turns and saves a keychain read.
+    async fn execution_for(
+        &mut self,
+        key: &ModelKey,
+        thinking: ThinkingLevel,
+    ) -> Result<(ModelExecution, ModelInfo, ModelConnection), ModelError> {
+        let prepared = self.prepare(key)?;
+        let found = self.built.iter().position(|built| {
+            built.key == *key
+                && built.thinking == thinking
+                && built.connection == prepared.connection
+                && built.model == prepared.model
+                && built.instruction == prepared.agent.instruction
+        });
+        let built = if let Some(at) = found {
+            self.built.remove(at)
+        } else {
+            let harness = self.build(&prepared, thinking).await?;
+            Built {
+                key: key.clone(),
+                thinking,
+                connection: prepared.connection.clone(),
+                model: prepared.model.clone(),
+                instruction: prepared.agent.instruction.clone(),
+                execution: ModelExecution::Selected {
+                    harness: Box::new(harness),
+                    timeout: sovra_providers::model_turn_timeout(&prepared.connection),
+                },
+            }
+        };
+        let execution = built.execution.clone();
+        // An older build of the same choice is of no more use.
+        self.built
+            .retain(|other| other.key != *key || other.thinking != thinking);
+        self.built.push(built);
+        if self.built.len() > MAX_BUILT {
+            self.built.remove(0);
         }
-        let harness =
-            AdkHarness::from_selected_model_with_readiness(&effective_agent, &connection, &effective_model, &secret, thinking, self.readiness.clone())
-                .map_err(|_| {
-                    ModelError(
-                        "Could not configure this model. Check its connection URL and authentication settings."
-                            .into(),
-                    )
-                })?;
-        Ok((harness, effective_model, connection))
+        Ok((execution, prepared.model, prepared.connection))
+    }
+
+    /// Drops what was built for a connection whose key or details were saved
+    /// again: the key is not compared, so a kept harness could hold the old one.
+    fn forget_built(&mut self, connection_id: &str) {
+        self.built
+            .retain(|built| built.key.connection_id != connection_id);
     }
 
     async fn activate(&mut self, key: &ModelKey, persist: bool) -> Result<(), ModelError> {
@@ -1139,42 +1281,46 @@ impl ModelActor {
         Ok(())
     }
 
-    async fn rebuild_file_models(&self) {
-        let previous = self.file_models.read().await.clone();
+    async fn rebuild_file_models(&mut self) {
         let mut executions = BTreeMap::new();
         for purpose in ModelPurpose::ALL {
-            let key = self.saved.preferences.purposes.get(&purpose).or_else(|| {
-                (purpose == ModelPurpose::Documents)
-                    .then_some(self.saved.preferences.active.as_ref())
-                    .flatten()
-            });
+            let key = self
+                .saved
+                .preferences
+                .purposes
+                .get(&purpose)
+                .or_else(|| {
+                    (purpose == ModelPurpose::Documents)
+                        .then_some(self.saved.preferences.active.as_ref())
+                        .flatten()
+                })
+                .cloned();
             let Some(key) = key else {
                 continue;
             };
-            if let Ok((harness, model, connection)) =
-                self.configure_model(key, ThinkingLevel::ModelDefault).await
+            // The chat model's own harness serves a file kind that uses it.
+            let active = self.saved.preferences.active.as_ref() == Some(&key);
+            let ready = if active {
+                match self.prepare(&key) {
+                    Ok(prepared) => Ok((
+                        self.execution.read().await.clone(),
+                        prepared.model,
+                        prepared.connection,
+                    )),
+                    Err(error) => Err(error),
+                }
+            } else {
+                self.execution_for(&key, ThinkingLevel::ModelDefault).await
+            };
+            if let Ok((execution, model, connection)) = ready
                 && purpose.accepts(&model, connection.kind)
             {
                 executions.insert(
                     purpose,
                     FileModel {
-                        key: key.clone(),
-                        model: model.clone(),
+                        model,
                         provider: connection.kind,
-                        execution: if self.saved.preferences.active.as_ref() == Some(key) {
-                            self.execution.read().await.clone()
-                        } else if let Some(prior) = previous.get(&purpose).filter(|prior| {
-                            prior.key == *key
-                                && prior.model == model
-                                && prior.provider == connection.kind
-                        }) {
-                            prior.execution.clone()
-                        } else {
-                            ModelExecution::Selected {
-                                harness: Box::new(harness),
-                                timeout: sovra_providers::model_turn_timeout(&connection),
-                            }
-                        },
+                        execution,
                     },
                 );
             }
@@ -1327,6 +1473,7 @@ impl ModelActor {
         .await?;
         self.saved = saved;
         self.file_models.write().await.clear();
+        self.forget_built(&connection.id);
         if let Some(job) = self.refreshes.remove(&connection.id) {
             job.abort();
         }
@@ -1381,6 +1528,13 @@ impl ModelActor {
     }
 
     async fn delete_connection(&mut self, id: &str) -> Result<(), ModelError> {
+        // A connection that could not be used may have nothing to clean up
+        // (its id may not even name a file); removing it must still succeed.
+        let unusable = self
+            .saved
+            .connections
+            .iter()
+            .any(|c| c.id == id && c.problem.is_some());
         let mut saved = self.saved.clone();
         saved.connections.retain(|c| c.id != id);
         saved
@@ -1414,6 +1568,8 @@ impl ModelActor {
         self.generations.remove(id);
         self.cancel_connection_pull(id).await;
         self.catalogs.remove(id);
+        self.forget_built(id);
+        self.details_in_flight.retain(|key| key.connection_id != id);
         let repository = self.repository.clone();
         let id_owned = id.to_owned();
         // The key first, and both whatever happens to the other: a model list
@@ -1428,7 +1584,12 @@ impl ModelActor {
         self.emit(ModelEvent::ConnectionDeleted { id: id.to_owned() })
             .await;
         self.publish().await;
-        cleanup?;
+        match cleanup {
+            Err(error) if unusable => {
+                tracing::warn!(%id, %error, "nothing to clean up for an unusable connection");
+            }
+            other => other?,
+        }
         self.emit(ModelEvent::Notice(
             "Connection removed. Nothing was deleted from the service itself.".into(),
         ))
@@ -1563,6 +1724,7 @@ impl ModelActor {
                 generation,
                 result,
             } => {
+                self.details_in_flight.remove(&key);
                 if self
                     .generations
                     .get(&key.connection_id)

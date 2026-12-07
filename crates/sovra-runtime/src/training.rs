@@ -163,6 +163,11 @@ struct Actor {
     ending: Ending,
     /// The saved run could not be reopened at start. Do not retry on every Load.
     unreadable: bool,
+    /// Whether the keychain holds the bucket's secret key, once it has been
+    /// asked. Only saving or forgetting the bucket changes the answer, so the
+    /// keychain is not asked again each time the page opens (it can be slow,
+    /// or prompt, and the key itself is not needed to show a tick).
+    bucket_key_known: Option<bool>,
 
     /// Group requests that need the run while a slice has it.
     waiting: VecDeque<grid::PeerWork>,
@@ -255,6 +260,7 @@ impl Actor {
             unpublished: false,
             ending: Ending::default(),
             unreadable: false,
+            bucket_key_known: None,
             waiting: VecDeque::new(),
             leases: BTreeMap::new(),
             peer_rounds: BTreeMap::new(),

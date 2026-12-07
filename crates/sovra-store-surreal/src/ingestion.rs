@@ -462,6 +462,87 @@ impl SurrealStore {
         Ok(())
     }
 
+    /// Puts a claimed job back in line with the attempt it was charged taken off
+    /// again. Only the holder of the claim may do it; a claim that ran out and
+    /// was taken by someone else is refused, since the token no longer matches.
+    pub(super) async fn release(
+        &self,
+        claim: &MemoryClaim,
+        at: Timestamp,
+    ) -> Result<(), MemoryError> {
+        self.query(
+            "BEGIN TRANSACTION;
+            LET $job = (SELECT * FROM ONLY $job_id);
+            IF $job.generation != $generation OR $job.state != 'processing' OR $job.token != $lease_token {
+                THROW 'memory lease is stale or remembering is paused';
+            };
+            UPDATE $job_id SET state = 'pending', attempts = math::max([attempts - 1, 0]),
+                retry_at = $now, token = NONE;
+            COMMIT TRANSACTION;",
+            (
+                "job_id",
+                job_id(&claim.episode.id)?,
+                "lease_token",
+                claim.token.clone(),
+                "generation",
+                claim.generation,
+                "now",
+                at.millis(),
+            ),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Moves the end of a live claim to a full lease after `at`. A claim that
+    /// already ran out is not revived: someone else may be about to take it.
+    pub(super) async fn extend_claim(
+        &self,
+        claim: &MemoryClaim,
+        at: Timestamp,
+    ) -> Result<Timestamp, MemoryError> {
+        let lease = at
+            .millis()
+            .checked_add(MEMORY_LEASE_MILLIS)
+            .ok_or_else(|| MemoryError::InvalidInput("invalid memory lease time".into()))?;
+        self.query(
+            "BEGIN TRANSACTION;
+            LET $job = (SELECT * FROM ONLY $job_id);
+            LET $policy = (SELECT * FROM ONLY meta:remembering);
+            IF !$policy.enabled OR $policy.generation != $generation OR $job.generation != $generation
+                OR $job.state != 'processing' OR $job.token != $lease_token OR $job.lease_until <= $now {
+                THROW 'memory lease is stale or remembering is paused';
+            };
+            UPDATE $job_id SET lease_until = math::max([lease_until, $lease]);
+            COMMIT TRANSACTION;",
+            ExtendBindings {
+                job_id: job_id(&claim.episode.id)?,
+                lease_token: claim.token.clone(),
+                generation: claim.generation,
+                now: at.millis(),
+                lease,
+            },
+        )
+        .await?;
+        Ok(Timestamp(lease.max(claim.lease_until.millis())))
+    }
+
+    /// The earliest moment the clock makes a job claimable: a retry that is not
+    /// due yet, or a claim that has not run out yet. Both reads use the state
+    /// indexes and only see jobs that are still waiting or being worked on.
+    pub(super) async fn next_due(&self, at: Timestamp) -> Result<Option<Timestamp>, MemoryError> {
+        let mut found = self
+            .query(
+                "SELECT VALUE retry_at FROM memory_job WHERE state = 'pending' AND retry_at > $now;
+                 SELECT VALUE lease_until FROM memory_job WHERE state = 'processing' AND lease_until > $now;",
+                ("now", at.millis()),
+            )
+            .await?;
+        let retries: Vec<i64> = found.take(0).map_err(|error| backend(&error))?;
+        let leases: Vec<i64> = found.take(1).map_err(|error| backend(&error))?;
+        Ok(retries.into_iter().chain(leases).min().map(Timestamp))
+    }
+
     pub(super) async fn read_job(&self, episode: &EpisodeId) -> Result<MemoryJob, MemoryError> {
         let row: Option<JobRow> = self
             .query(
@@ -615,6 +696,15 @@ struct FinishBindings {
     now: i64,
     writes: Vec<facts::FactWrite>,
 }
+#[derive(Debug, SurrealValue)]
+struct ExtendBindings {
+    job_id: RecordId,
+    lease_token: String,
+    generation: u64,
+    now: i64,
+    lease: i64,
+}
+
 #[derive(Debug, SurrealValue)]
 struct FailBindings {
     job_id: RecordId,

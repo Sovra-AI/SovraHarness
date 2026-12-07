@@ -1,16 +1,21 @@
 //! Lets a board accept this computer's SSH key, so the Code workspace's **Deploy**
 //! (plain `ssh` in batch mode) copies and starts projects without a password. It
 //! follows the official Raspberry Pi and `BeagleBoard` guides: use the computer's
-//! existing key (create one with `ssh-keygen` only when there is none), record the
-//! board the first time it answers as `ssh` does, then add the key once with the
-//! board's password, as `ssh-copy-id` does. The rules are in
+//! existing key (create one with `ssh-keygen` only when there is none), then add
+//! the key once with the board's password, as `ssh-copy-id` does. A board this
+//! computer has never met is recorded only after the person has seen its
+//! fingerprint and said it is theirs, as `ssh` asks on first contact; nothing,
+//! least of all the password, is sent to it before that. The rules are in
 //! `sovra_core::code::board_access`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use russh::{ChannelMsg, client, keys::PublicKeyOrCertificate};
+use russh::{
+    ChannelMsg, client,
+    keys::{HashAlg, PublicKeyOrCertificate},
+};
 use sovra_core::code::board_access::{
     BoardAccess, install_command, split_address, valid_public_key,
 };
@@ -56,12 +61,13 @@ pub(super) async fn public_key(home: &Path) -> Result<String, String> {
 }
 
 /// What `ssh` says about reaching `address` with this computer's key, exactly as
-/// Deploy will connect (batch mode, no password), recording a new board's
-/// identity the first time it answers.
+/// Deploy will connect (batch mode, no password). A board `ssh` has no record of
+/// is not recorded: its fingerprint is read and shown for the person to confirm.
 pub(super) async fn check(home: &Path, address: &str) -> BoardAccess {
-    if let Err(message) = split_address(address) {
-        return BoardAccess::Failed(message);
-    }
+    let host = match split_address(address) {
+        Ok((_, host)) => host.to_owned(),
+        Err(message) => return BoardAccess::Failed(message),
+    };
     let key = match public_key(home).await {
         Ok(key) => key,
         Err(message) => return BoardAccess::Failed(message),
@@ -73,7 +79,7 @@ pub(super) async fn check(home: &Path, address: &str) -> BoardAccess {
             "-o",
             "ConnectTimeout=8",
             "-o",
-            "StrictHostKeyChecking=accept-new",
+            "StrictHostKeyChecking=yes",
             "-o",
             "PasswordAuthentication=no",
             address.trim(),
@@ -90,20 +96,178 @@ pub(super) async fn check(home: &Path, address: &str) -> BoardAccess {
     if output.status.success() {
         return BoardAccess::Ready;
     }
-    classify(&String::from_utf8_lossy(&output.stderr), key)
+    match classify(&String::from_utf8_lossy(&output.stderr), key) {
+        Some(access) => access,
+        // `ssh` has never met this board: ask before anything is recorded.
+        None => match tokio::time::timeout(STEP, observe(&host, &Record::system())).await {
+            Ok(Ok(Seen::Unknown { fingerprint, .. })) => {
+                BoardAccess::ConfirmIdentity { fingerprint }
+            }
+            // The two programs read the same record; if they disagree, the
+            // safe answer is the one that changes nothing.
+            Ok(Ok(Seen::Known)) => BoardAccess::Failed(IDENTITY_CHANGED.to_owned()),
+            Ok(Err(message)) => BoardAccess::Failed(message),
+            Err(_) => BoardAccess::Failed(UNREACHABLE.to_owned()),
+        },
+    }
 }
 
-/// Reads `ssh`'s complaint: a board that answered but refused the key needs it added.
-fn classify(stderr: &str, key: String) -> BoardAccess {
-    if stderr.contains("IDENTIFICATION HAS CHANGED")
-        || stderr.contains("Host key verification failed")
-    {
+/// The person confirmed the board whose identity shows as `fingerprint`. It is
+/// recorded only if the board still answers with exactly that identity, then
+/// the sign-in is checked again.
+pub(super) async fn trust(home: &Path, address: &str, fingerprint: &str) -> BoardAccess {
+    let host = match split_address(address) {
+        Ok((_, host)) => host.to_owned(),
+        Err(message) => return BoardAccess::Failed(message),
+    };
+    match tokio::time::timeout(STEP, admit(&host, fingerprint, &Record::system())).await {
+        Ok(Ok(())) => check(home, address).await,
+        Ok(Err(access)) => access,
+        Err(_) => BoardAccess::Failed(UNREACHABLE.to_owned()),
+    }
+}
+
+/// Records the board at `host` if it still answers as `fingerprint`; otherwise
+/// says where things stand instead.
+async fn admit(host: &str, fingerprint: &str, record: &Record) -> Result<(), BoardAccess> {
+    match observe(host, record).await {
+        Ok(Seen::Known) => Ok(()),
+        // Not the board the person looked at: ask again, with this one.
+        Ok(Seen::Unknown {
+            fingerprint: seen, ..
+        }) if seen != fingerprint => Err(BoardAccess::ConfirmIdentity { fingerprint: seen }),
+        Ok(Seen::Unknown { key, .. }) => {
+            let (record, host) = (record.clone(), host.to_owned());
+            let recorded = tokio::task::spawn_blocking(move || record.learn(&host, &key))
+                .await
+                .unwrap_or(false);
+            if recorded {
+                Ok(())
+            } else {
+                Err(BoardAccess::Failed(KNOWN_BOARDS_UNREADABLE.to_owned()))
+            }
+        }
+        Err(message) => Err(BoardAccess::Failed(message)),
+    }
+}
+
+/// Where the boards this computer has met are recorded, and the port a board
+/// answers on. Always `ssh`'s own (`known_hosts`, 22) outside tests.
+#[derive(Debug, Clone)]
+struct Record {
+    path: Option<PathBuf>,
+    port: u16,
+}
+
+impl Record {
+    const fn system() -> Self {
+        Self {
+            path: None,
+            port: 22,
+        }
+    }
+
+    fn check(&self, host: &str, key: &russh::keys::PublicKey) -> Result<bool, Refusal> {
+        judge_known_host(&match &self.path {
+            Some(path) => {
+                russh::keys::known_hosts::check_known_hosts_path(host, self.port, key, path)
+            }
+            None => russh::keys::check_known_hosts(host, self.port, key),
+        })
+    }
+
+    fn learn(&self, host: &str, key: &russh::keys::PublicKey) -> bool {
+        match &self.path {
+            Some(path) => {
+                russh::keys::known_hosts::learn_known_hosts_path(host, self.port, key, path)
+            }
+            None => russh::keys::known_hosts::learn_known_hosts(host, self.port, key),
+        }
+        .is_ok()
+    }
+}
+
+/// What this computer's record says about the board that answers at a name.
+enum Seen {
+    Known,
+    /// Never met: its identity, to show the person and to record on their say-so.
+    Unknown {
+        fingerprint: String,
+        key: russh::keys::PublicKey,
+    },
+}
+
+/// Looks at the identity a board answers with and hangs up before signing in:
+/// nothing is sent to it and nothing is recorded.
+struct Observer {
+    host: String,
+    record: Record,
+    seen: Arc<std::sync::Mutex<Option<Result<Seen, Refusal>>>>,
+}
+
+impl client::Handler for Observer {
+    type Error = russh::Error;
+
+    async fn check_server_key(
+        &mut self,
+        key: &PublicKeyOrCertificate,
+    ) -> Result<bool, Self::Error> {
+        let key = key.public_key();
+        let fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
+        let (host, record, checked) = (self.host.clone(), self.record.clone(), key.clone());
+        let judged = tokio::task::spawn_blocking(move || record.check(&host, &checked))
+            .await
+            .unwrap_or(Err(Refusal::Unreadable));
+        *self
+            .seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(match judged {
+            Ok(true) => Ok(Seen::Known),
+            Ok(false) => Ok(Seen::Unknown { fingerprint, key }),
+            Err(refusal) => Err(refusal),
+        });
+        // Always hang up here: this connection only looks.
+        Ok(false)
+    }
+}
+
+async fn observe(host: &str, record: &Record) -> Result<Seen, String> {
+    let seen = Arc::new(std::sync::Mutex::new(None));
+    let config = Arc::new(client::Config {
+        inactivity_timeout: Some(Duration::from_secs(15)),
+        ..Default::default()
+    });
+    let handler = Observer {
+        host: host.to_owned(),
+        record: record.clone(),
+        seen: Arc::clone(&seen),
+    };
+    // Refusing the key ends the connection, so this is always an error; what
+    // matters is what the handler saw before it hung up.
+    drop(client::connect(config, (host, record.port), handler).await);
+    let seen = seen
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    match seen {
+        Some(Ok(seen)) => Ok(seen),
+        Some(Err(refusal)) => Err(refusal.text().to_owned()),
+        None => Err(UNREACHABLE.to_owned()),
+    }
+}
+
+/// Reads `ssh`'s complaint: a board that answered but refused the key needs it
+/// added. `None` when `ssh` has no record of the board at all.
+fn classify(stderr: &str, key: String) -> Option<BoardAccess> {
+    Some(if stderr.contains("IDENTIFICATION HAS CHANGED") {
         BoardAccess::Failed(IDENTITY_CHANGED.to_owned())
+    } else if stderr.contains("Host key verification failed") {
+        return None;
     } else if stderr.contains("Permission denied") {
         BoardAccess::NeedsKey { public_key: key }
     } else {
         BoardAccess::Failed(UNREACHABLE.to_owned())
-    }
+    })
 }
 
 /// Adds this computer's key to the board with its password, then checks that the
@@ -127,28 +291,57 @@ pub(super) async fn add_key(home: &Path, address: &str, password: &ModelSecret) 
             "This computer's SSH key isn't in a form Sovra can add.".to_owned(),
         );
     };
-    let added = tokio::time::timeout(STEP, install(user, host, &password.0, &command)).await;
+    let record = Record::system();
+    let added =
+        tokio::time::timeout(STEP, install(user, host, &password.0, &command, &record)).await;
     match added {
         Ok(Ok(())) => check(home, address).await,
-        Ok(Err(message)) => BoardAccess::Failed(message),
+        Ok(Err(Refusal::Unknown)) => {
+            // Never met, so the password stayed here. Show who answered.
+            match tokio::time::timeout(STEP, observe(host, &record)).await {
+                Ok(Ok(Seen::Unknown { fingerprint, .. })) => {
+                    BoardAccess::ConfirmIdentity { fingerprint }
+                }
+                Ok(Err(message)) => BoardAccess::Failed(message),
+                Ok(Ok(Seen::Known)) | Err(_) => BoardAccess::Failed(UNREACHABLE.to_owned()),
+            }
+        }
+        Ok(Err(refusal)) => BoardAccess::Failed(refusal.text().to_owned()),
         Err(_) => BoardAccess::Failed(UNREACHABLE.to_owned()),
     }
 }
 
-/// Accepts the board only under the identity `ssh` recorded for it (or records it,
-/// as `ssh` does the first time), never a changed one.
+/// Accepts the board only under the identity already recorded for it: never a
+/// changed one, and never one this computer has not met (the person confirms
+/// that first, see [`trust`]).
 struct KnownHost {
     host: String,
+    record: Record,
     /// Why the board was refused, for the message.
     refused: Arc<std::sync::Mutex<Option<Refusal>>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Refusal {
     /// The board answers with a different identity than the one recorded.
     Changed,
     /// The record of known boards could not be read at all.
     Unreadable,
+    /// This computer has never met the board.
+    Unknown,
+    /// Anything else, already in words for the person.
+    Other(String),
+}
+
+impl Refusal {
+    fn text(&self) -> &str {
+        match self {
+            Self::Changed => IDENTITY_CHANGED,
+            Self::Unreadable => KNOWN_BOARDS_UNREADABLE,
+            Self::Unknown => UNREACHABLE,
+            Self::Other(message) => message,
+        }
+    }
 }
 
 /// What the recorded identities say about `key`: `Ok(known)`, or why to refuse.
@@ -169,20 +362,16 @@ impl client::Handler for KnownHost {
     ) -> Result<bool, Self::Error> {
         // known_hosts is a file; read and append it off the async workers.
         let key = key.public_key();
-        let host = self.host.clone();
-        let known = tokio::task::spawn_blocking(move || {
-            match judge_known_host(&russh::keys::check_known_hosts(&host, 22, &key)) {
-                Ok(true) => Ok(true),
-                Ok(false) => {
-                    Ok(russh::keys::known_hosts::learn_known_hosts(&host, 22, &key).is_ok())
-                }
-                Err(refusal) => Err(refusal),
-            }
+        let (host, record) = (self.host.clone(), self.record.clone());
+        let known = tokio::task::spawn_blocking(move || match record.check(&host, &key) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(Refusal::Unknown),
+            Err(refusal) => Err(refusal),
         })
         .await
-        .unwrap_or(Ok(false));
+        .unwrap_or(Err(Refusal::Unreadable));
         match known {
-            Ok(known) => Ok(known),
+            Ok(()) => Ok(true),
             Err(refusal) => {
                 *self
                     .refused
@@ -194,7 +383,14 @@ impl client::Handler for KnownHost {
     }
 }
 
-async fn install(user: &str, host: &str, password: &str, command: &str) -> Result<(), String> {
+async fn install(
+    user: &str,
+    host: &str,
+    password: &str,
+    command: &str,
+    record: &Record,
+) -> Result<(), Refusal> {
+    let unreachable = || Refusal::Other(UNREACHABLE.to_owned());
     let refused = Arc::new(std::sync::Mutex::new(None));
     let config = Arc::new(client::Config {
         inactivity_timeout: Some(Duration::from_secs(30)),
@@ -202,36 +398,33 @@ async fn install(user: &str, host: &str, password: &str, command: &str) -> Resul
     });
     let handler = KnownHost {
         host: host.to_owned(),
+        record: record.clone(),
         refused: Arc::clone(&refused),
     };
-    let Ok(mut session) = client::connect(config, (host, 22), handler).await else {
-        let refusal = *refused
+    let Ok(mut session) = client::connect(config, (host, record.port), handler).await else {
+        let refusal = refused
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        return Err(match refusal {
-            Some(Refusal::Changed) => IDENTITY_CHANGED,
-            Some(Refusal::Unreadable) => KNOWN_BOARDS_UNREADABLE,
-            None => UNREACHABLE,
-        }
-        .to_owned());
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        return Err(refusal.unwrap_or_else(unreachable));
     };
     let signed_in = session
         .authenticate_password(user, password)
         .await
-        .map_err(|_| UNREACHABLE.to_owned())?;
+        .map_err(|_| unreachable())?;
     if !signed_in.success() {
-        return Err(format!(
+        return Err(Refusal::Other(format!(
             "The board didn't accept that username and password ({user}). Check the name before the @ in the address is the username you chose when you prepared the board, and use its password (the guide shows the default)."
-        ));
+        )));
     }
     let mut channel = session
         .channel_open_session()
         .await
-        .map_err(|_| UNREACHABLE.to_owned())?;
+        .map_err(|_| unreachable())?;
     channel
         .exec(true, command)
         .await
-        .map_err(|_| UNREACHABLE.to_owned())?;
+        .map_err(|_| unreachable())?;
     let mut exit = None;
     while let Some(message) = channel.wait().await {
         if let ChannelMsg::ExitStatus { exit_status } = message {
@@ -243,16 +436,28 @@ async fn install(user: &str, host: &str, password: &str, command: &str) -> Resul
         .await;
     match exit {
         Some(0) => Ok(()),
-        _ => Err(
+        _ => Err(Refusal::Other(
             "The board couldn't save the key. Check there is free space on it, then try again."
                 .to_owned(),
-        ),
+        )),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{BoardAccess, Refusal, classify, judge_known_host, public_key};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use russh::{
+        keys::{Algorithm, HashAlg, PrivateKey},
+        server,
+    };
+
+    use super::{
+        BoardAccess, Record, Refusal, Seen, admit, classify, install, judge_known_host, observe,
+        public_key,
+    };
 
     #[test]
     fn ssh_complaints_become_plain_states() {
@@ -261,18 +466,134 @@ mod tests {
                 "debian@beaglebone.local: Permission denied (publickey,password).",
                 "ssh-ed25519 AAAA k".into()
             ),
-            BoardAccess::NeedsKey {
+            Some(BoardAccess::NeedsKey {
                 public_key: "ssh-ed25519 AAAA k".into()
-            }
+            })
         );
+        // What `ssh` prints for a changed identity ends with the same last line
+        // as for a board it has never met; only the first is a changed one.
         assert!(matches!(
-            classify("WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!", String::new()),
-            BoardAccess::Failed(message) if message.contains("identity has changed")
+            classify(
+                "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\nHost key verification failed.",
+                String::new()
+            ),
+            Some(BoardAccess::Failed(message)) if message.contains("identity has changed")
         ));
         assert!(matches!(
             classify("ssh: Could not resolve hostname raspberrypi.local", String::new()),
-            BoardAccess::Failed(message) if message.contains("Couldn't find your board")
+            Some(BoardAccess::Failed(message)) if message.contains("Couldn't find your board")
         ));
+    }
+
+    #[test]
+    fn a_board_never_met_is_asked_about_not_recorded() {
+        // `StrictHostKeyChecking=yes` on first contact.
+        let never_met = "No ED25519 host key is known for raspberrypi.local and you have requested strict checking.\nHost key verification failed.";
+        assert_eq!(classify(never_met, String::new()), None);
+        // The password path refuses it too, with nothing for the person to
+        // misread as a changed identity.
+        assert_eq!(judge_known_host(&Ok(false)), Ok(false));
+        assert_ne!(Refusal::Unknown.text(), Refusal::Changed.text());
+    }
+
+    /// A stand-in board: counts password attempts and accepts none.
+    struct Board {
+        attempts: Arc<AtomicUsize>,
+    }
+
+    impl server::Handler for Board {
+        type Error = russh::Error;
+        fn auth_password(
+            &mut self,
+            _: &str,
+            _: &str,
+        ) -> impl Future<Output = Result<server::Auth, Self::Error>> + Send {
+            self.attempts.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(Ok(server::Auth::reject()))
+        }
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test owns the stand-in board's tasks and stops them"
+    )]
+    async fn board() -> (u16, String, Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
+        let key = PrivateKey::random(&mut russh::keys::key::safe_rng(), Algorithm::Ed25519)
+            .expect("host key");
+        let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
+        let config = Arc::new(server::Config {
+            keys: vec![key],
+            auth_rejection_time: Duration::ZERO,
+            auth_rejection_time_initial: Some(Duration::ZERO),
+            ..Default::default()
+        });
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("listener");
+        let port = listener.local_addr().expect("address").port();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&attempts);
+        let task = tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                let handler = Board {
+                    attempts: Arc::clone(&counter),
+                };
+                let config = Arc::clone(&config);
+                tokio::spawn(async move {
+                    if let Ok(session) = server::run_stream(config, socket, handler).await {
+                        let _ = session.await;
+                    }
+                });
+            }
+        });
+        (port, fingerprint, attempts, task)
+    }
+
+    #[tokio::test]
+    async fn an_unknown_board_gets_no_password_until_the_person_confirms_it() {
+        let home = tempfile::tempdir().expect("home");
+        let (port, fingerprint, attempts, server) = board().await;
+        let record = Record {
+            path: Some(home.path().join("known_hosts")),
+            port,
+        };
+        let recorded = || std::fs::read_to_string(home.path().join("known_hosts")).ok();
+
+        // First contact: the identity is shown, nothing is recorded.
+        match observe("127.0.0.1", &record).await {
+            Ok(Seen::Unknown {
+                fingerprint: seen, ..
+            }) => assert_eq!(seen, fingerprint),
+            _ => panic!("expected a board never met"),
+        }
+        assert_eq!(recorded(), None);
+
+        // The password path refuses it before signing in.
+        let refused = install("pi", "127.0.0.1", "secret", "true", &record).await;
+        assert_eq!(refused, Err(Refusal::Unknown));
+        assert_eq!(attempts.load(Ordering::SeqCst), 0, "the password was sent");
+        assert_eq!(recorded(), None);
+
+        // Confirming some other identity records nothing and asks again.
+        assert_eq!(
+            admit("127.0.0.1", "SHA256:somebody-else", &record).await,
+            Err(BoardAccess::ConfirmIdentity {
+                fingerprint: fingerprint.clone()
+            })
+        );
+        assert_eq!(recorded(), None);
+
+        // Confirming this one records it; only now does the password go out.
+        assert_eq!(admit("127.0.0.1", &fingerprint, &record).await, Ok(()));
+        assert!(recorded().is_some());
+        assert!(matches!(
+            observe("127.0.0.1", &record).await,
+            Ok(Seen::Known)
+        ));
+        let signed_in = install("pi", "127.0.0.1", "secret", "true", &record).await;
+        assert!(matches!(signed_in, Err(Refusal::Other(_))), "{signed_in:?}");
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        server.abort();
     }
 
     #[test]

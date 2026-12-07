@@ -8,10 +8,9 @@ use std::time::Duration;
 
 use async_channel::Sender;
 use sovra_core::{
-    Event, MEMORY_EMBEDDING_BATCH, MemoryCursor, MemoryError, MemoryEvent, MemoryListQuery,
-    MemorySearch, MemorySemanticPhase, MemorySemanticSetting, MemorySemanticState,
-    MemorySemanticStatus, MemoryStore, MemoryVector, Timestamp,
-    file_index::semantic::TextEmbedder as _, models::ModelDestination,
+    Event, MemoryCursor, MemoryError, MemoryEvent, MemorySearch, MemorySemanticPhase,
+    MemorySemanticSetting, MemorySemanticState, MemorySemanticStatus, MemoryStore, MemoryVector,
+    Timestamp, file_index::semantic::TextEmbedder as _, models::ModelDestination,
 };
 use sovra_providers::{HttpEmbedder, ModelRepository};
 use tokio::sync::watch;
@@ -165,25 +164,9 @@ impl SemanticMemory {
         setting: &MemorySemanticSetting,
         cursor: Option<MemoryCursor>,
     ) -> Result<(Option<MemoryCursor>, bool), MemoryError> {
-        let page = self
-            .store
-            .list_memories(MemoryListQuery {
-                limit: MEMORY_EMBEDDING_BATCH,
-                before: cursor,
-                include_history: true,
-                // Only the ids are used; the totals would be counted per page.
-                with_overview: false,
-                ..Default::default()
-            })
-            .await?;
-        let ids = page
-            .facts
-            .into_iter()
-            .map(|fact| fact.id)
-            .collect::<Vec<_>>();
-        let inputs = self.store.memory_embedding_inputs(setting, &ids).await?;
+        let (inputs, next) = self.store.memory_embedding_backlog(setting, cursor).await?;
         if inputs.is_empty() {
-            return Ok((page.next, false));
+            return Ok((next, false));
         }
         let policy = self.store.memory_policy().await?;
         let revision = *self.changes.borrow();
@@ -222,7 +205,7 @@ impl SemanticMemory {
         self.store
             .commit_memory_vectors(setting, policy, vectors)
             .await?;
-        Ok((page.next, true))
+        Ok((next, true))
     }
 }
 
@@ -388,8 +371,8 @@ mod tests {
     use sovra_core::models::{ModelError, ModelKey, ModelSecret, ProviderKind};
     use sovra_core::{
         Episode, EpisodeId, FactId, MemoryCandidate, MemoryClaim, MemoryEmbeddingInput,
-        MemoryExtractedChunk, MemoryInput, MemoryJob, MemoryPage, MemoryPolicy, NewEpisode,
-        NewFact, RecallQuery, RecalledFact,
+        MemoryExtractedChunk, MemoryInput, MemoryJob, MemoryListQuery, MemoryPage, MemoryPolicy,
+        NewEpisode, NewFact, RecallQuery, RecalledFact,
     };
 
     use super::*;

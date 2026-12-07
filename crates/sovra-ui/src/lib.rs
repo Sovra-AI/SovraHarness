@@ -104,11 +104,12 @@ pub fn init(client: Client, cx: &mut App) {
     code_view::init(cx);
     cx.set_global(RuntimeClient(client));
     cx.on_app_quit(|cx| {
-        let _ = cx
-            .global::<RuntimeClient>()
-            .0
-            .send(sovra_core::Command::Shutdown);
-        async {}
+        let client = cx.global::<RuntimeClient>().0.clone();
+        let _ = client.send(sovra_core::Command::Shutdown);
+        // Where the event loop never returns (macOS exits from the terminate
+        // callback), this hook is the only wait the runtime gets. GPUI bounds
+        // the wait, so a slow drain cannot hold the quit.
+        client.stopped()
     })
     .detach();
     app_menu::init(PRODUCT_NAME, cx);

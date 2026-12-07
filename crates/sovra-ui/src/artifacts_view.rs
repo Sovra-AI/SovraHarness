@@ -424,8 +424,16 @@ pub(crate) struct ArtifactsView {
     pending_share: Option<PendingShare>,
     pending_keep: Option<ArtifactDraft>,
     pending_withdraw: Option<OpHash>,
+    /// Gives up on an answer that never comes, so "Saving…" cannot stay for good.
+    answer_wait: Option<Task<()>>,
+    /// Which wait is the current one; an older timer that fires does nothing.
+    answer_wait_round: u64,
     _search_events: Subscription,
 }
+
+/// How long a save, a copy or a share waits for its answer before the page
+/// says so and lets the person try again.
+const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl ArtifactsView {
     pub(crate) fn new(
@@ -467,6 +475,8 @@ impl ArtifactsView {
             pending_share: None,
             pending_keep: None,
             pending_withdraw: None,
+            answer_wait: None,
+            answer_wait_round: 0,
             _search_events: search_events,
         }
     }
@@ -731,6 +741,7 @@ impl ArtifactsView {
                 before,
                 notice,
             });
+            self.wait_for_answer(cx);
         } else {
             self.share_error =
                 Some("Sharing couldn't start. Your saved artifact is safe. Try again.".into());
@@ -746,7 +757,7 @@ impl ArtifactsView {
             title: artifact.title.clone(),
             kind: artifact.kind,
             language: artifact.language.clone(),
-            content: artifact.content.clone(),
+            content: artifact.content.to_string(),
             source: ArtifactSource {
                 session_id: String::new(),
                 message_id: String::new(),
@@ -762,6 +773,7 @@ impl ArtifactsView {
         if sent.is_ok() {
             self.pending_keep = Some(draft);
             self.share_error = None;
+            self.wait_for_answer(cx);
         } else {
             self.share_error = Some(
                 "Couldn't start saving a copy. The shared artifact is still here. Try again."
@@ -786,7 +798,7 @@ impl ArtifactsView {
                         && item.title == pending.title
                         && item.kind == pending.kind
                         && item.language == pending.language
-                        && item.content == pending.content
+                        && *item.content == *pending.content
                         && !pending.before.contains(&item.id)
                 })
             {
@@ -901,9 +913,49 @@ impl ArtifactsView {
                 saved_title: expected.title,
                 content,
             });
+            self.wait_for_answer(cx);
         } else {
             self.save_error =
                 Some("Sovra could not start saving. Your changes are still here.".into());
+        }
+        cx.notify();
+    }
+
+    /// Starts (or restarts) the bounded wait for the answer to what was just
+    /// sent. Answers carry no id, and one that is lost would otherwise leave
+    /// "Saving…" and its disabled buttons until the app is restarted.
+    fn wait_for_answer(&mut self, cx: &mut Context<Self>) {
+        self.answer_wait_round += 1;
+        let round = self.answer_wait_round;
+        self.answer_wait = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ANSWER_WAIT).await;
+            let _ = this.update(cx, |view, cx| view.answer_wait_ran_out(round, cx));
+        }));
+    }
+
+    fn answer_wait_ran_out(&mut self, round: u64, cx: &mut Context<Self>) {
+        if round != self.answer_wait_round {
+            return;
+        }
+        self.answer_wait = None;
+        if self.pending_save.take().is_some() {
+            self.save_error = Some(
+                "Sovra has not confirmed the save yet. Your changes are still here. Try saving again."
+                    .into(),
+            );
+        }
+        if self.pending_keep.take().is_some() {
+            self.share_notice = None;
+            self.share_error = Some(
+                "Sovra has not confirmed the copy yet. The shared artifact is still here. Try again."
+                    .into(),
+            );
+        }
+        if self.pending_share.take().is_some() | self.pending_withdraw.take().is_some() {
+            self.share_notice = None;
+            self.share_error = Some(
+                "Your group has not answered yet. Your saved artifact is safe. Try again.".into(),
+            );
         }
         cx.notify();
     }
@@ -1944,7 +1996,9 @@ impl ArtifactsView {
                 design::button("shared-artifact-copy", "Copy", cx)
                     .icon(Icon::new(IconName::Copy))
                     .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(copied.content.clone()));
+                        cx.write_to_clipboard(ClipboardItem::new_string(
+                            copied.content.to_string(),
+                        ));
                     }),
             );
         actions = match my_copy {
@@ -1987,6 +2041,7 @@ impl ArtifactsView {
                         if sent.is_ok() {
                             view.pending_withdraw = Some(id);
                             view.share_error = None;
+                            view.wait_for_answer(cx);
                         } else {
                             view.share_error = Some("Couldn't stop sharing. Try again.".into());
                         }
