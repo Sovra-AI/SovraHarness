@@ -95,6 +95,13 @@ connected when the job fires. A disconnected WhatsApp records a failed run and
 sends nothing. A second fire while that run is still going is recorded as
 **Skipped** and does not send again.
 
+A timed message or search note is only sent within an hour of its time. If
+Sovra was closed or the computer was off for longer, it is not sent late: the
+run is recorded as **Didn't finish** ("Sovra was not open at the set time"), a
+repeating message waits for its next time, and a one-off is finished. Ordinary
+tasks are different: they catch up once when Sovra opens, however late, because
+only you see the result.
+
 A failed send keeps its reason on the run. Inspect the result before scheduling
 another message; service acceptance does not establish delivery or reading.
 

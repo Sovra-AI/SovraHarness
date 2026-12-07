@@ -14,6 +14,11 @@ package version.
 
 ## [Unreleased]
 
+- **A timed message is never sent long after its time.** If Sovra was closed at the
+  set time, a timed WhatsApp or Telegram message (or search note) used to go out
+  whenever Sovra next opened, even days later. It now goes out only within an hour of
+  its time; later than that it is recorded as **Didn't finish** with the reason, and a
+  repeating message waits for its next time. Ordinary tasks still catch up once.
 - **Two open copies of Sovra no longer run a task twice.** Only one running Sovra owns
   the schedules. A second copy on the same data says so in plain words, runs no tasks
   and saves nothing, so a timed message cannot go out twice and one copy cannot replace

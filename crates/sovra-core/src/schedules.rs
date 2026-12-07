@@ -20,6 +20,12 @@ const MAX_RUNS: usize = 200;
 const MAX_RUN_MS: i64 = 2 * HOUR_MS;
 const OVERDUE_REASON: &str = "It took more than two hours, so Sovra stopped waiting for it.";
 const CLOSED_REASON: &str = "Sovra was closed before this finished.";
+/// How late a timed message or search note may still go out. A prompt run
+/// catches up once however late, because only its owner sees it; a message
+/// reaches someone else, and "good morning" three days on is worse than none.
+const MESSAGE_GRACE_MS: i64 = 3_600_000;
+const TOO_LATE_REASON: &str =
+    "Sovra was not open at the set time. This was more than an hour late, so it was not sent.";
 
 /// Operational state of a scheduled routine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -405,12 +411,17 @@ pub struct TickEffect {
     pub skipped: Vec<String>,
     /// Session ids of runs closed as failed because they never reported an end.
     pub timed_out: Vec<String>,
+    /// Ids of message tasks whose time passed too long ago to send now.
+    pub too_late: Vec<String>,
 }
 
 impl TickEffect {
     /// Whether the tick changed the book, so the caller must save and publish it.
     pub fn changed(&self) -> bool {
-        !(self.fire.is_empty() && self.skipped.is_empty() && self.timed_out.is_empty())
+        !(self.fire.is_empty()
+            && self.skipped.is_empty()
+            && self.timed_out.is_empty()
+            && self.too_late.is_empty())
     }
 }
 
@@ -624,6 +635,25 @@ pub fn tick(book: &mut ScheduleBook, now: Timestamp) -> TickEffect {
         let Some(item) = book.schedules.iter().find(|item| item.id == id).cloned() else {
             continue;
         };
+        if (item.send.is_some() || item.research.is_some())
+            && now.0 - item.next_run_at.0 > MESSAGE_GRACE_MS
+        {
+            let run_id = book.alloc_id("sched-run");
+            book.push_run(ScheduleRun {
+                id: run_id,
+                schedule_id: id.clone(),
+                session_id: String::new(),
+                started_at: now,
+                finished_at: Some(now),
+                outcome: Some(RunOutcome::Failed),
+                error: Some(TOO_LATE_REASON.to_owned()),
+            });
+            if let Some(item) = book.schedules.iter_mut().find(|item| item.id == id) {
+                follow_on_after_run(item, now);
+            }
+            effect.too_late.push(id);
+            continue;
+        }
         let session_id = format!("{}-at-{}", item.id, now.0);
         let fire = due_fire(&item, session_id.clone());
         let run_id = book.alloc_id("sched-run");
@@ -2654,5 +2684,78 @@ mod tests {
             Timestamp(24 * HOUR + 90 * 60_000),
             "next is 01:30 by the new clock the next day"
         );
+    }
+
+    /// A message reaches someone else, so it is not sent long after its time.
+    /// A prompt run still catches up once, as before.
+    #[test]
+    fn a_message_more_than_an_hour_late_is_not_sent_but_a_prompt_still_catches_up() {
+        const HOUR: i64 = 3_600_000;
+        let send = || {
+            Some(ScheduledSend {
+                channel: ChannelKind::WhatsApp,
+                recipient: "+971500000000".into(),
+                text: "Good morning".into(),
+            })
+        };
+        let mut book = ScheduleBook::default();
+        for (name, cadence, send) in [
+            ("Greeting", "every day at 9", send()),
+            ("One greeting", "in 1 minute", send()),
+            ("Briefing", "every day at 9", None),
+        ] {
+            create_in_book(
+                &mut book,
+                name,
+                cadence,
+                "Good morning",
+                send,
+                Timestamp(0),
+                0,
+            )
+            .expect("create");
+        }
+        // Sovra was closed at 9:00 and opened at 10:30.
+        let late = Timestamp(10 * HOUR + 30 * 60_000);
+        let effect = tick(&mut book, late);
+        assert_eq!(effect.fire.len(), 1, "only the prompt catches up");
+        assert_eq!(effect.fire[0].name, "Briefing");
+        assert_eq!(effect.too_late.len(), 2);
+        assert!(effect.changed());
+        let missed: Vec<_> = book
+            .runs
+            .iter()
+            .filter(|run| run.error.as_deref() == Some(TOO_LATE_REASON))
+            .collect();
+        assert_eq!(missed.len(), 2);
+        assert!(
+            missed
+                .iter()
+                .all(|run| run.outcome == Some(RunOutcome::Failed))
+        );
+        let greeting = &book.schedules[0];
+        assert_eq!(greeting.status, ScheduleStatus::Active);
+        assert_eq!(greeting.next_run_at, Timestamp(33 * HOUR), "tomorrow at 9");
+        assert_eq!(
+            book.schedules[1].status,
+            ScheduleStatus::Paused,
+            "one-off is done"
+        );
+
+        // Within the hour (a laptop that slept through 9:00) it still goes out.
+        let mut book = ScheduleBook::default();
+        create_in_book(
+            &mut book,
+            "Greeting",
+            "every day at 9",
+            "Hi",
+            send(),
+            Timestamp(0),
+            0,
+        )
+        .expect("create");
+        let effect = tick(&mut book, Timestamp(9 * HOUR + 59 * 60_000));
+        assert_eq!(effect.fire.len(), 1);
+        assert_eq!(effect.too_late, Vec::<String>::new());
     }
 }
