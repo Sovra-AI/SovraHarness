@@ -72,10 +72,19 @@ fn job_activity(phase: JobPhase) -> PoolActivity {
 
 fn reveal(window: &mut Window, target: impl Into<ElementId>, cx: &mut gpui_kit::App) -> bool {
     let target = target.into();
-    for _ in 0..600 {
+    for attempt in 0..600 {
         window.render_frame(cx);
         let Some(found) = window.try_find(target.clone()) else {
-            return false;
+            // The native list draws only rows near the view, and a short pane (the
+            // macOS title bar takes room) leaves later cards undrawn. Look further
+            // down first, then back up for an earlier card.
+            let delta = if attempt < 300 { px(-100.) } else { px(100.) };
+            window.scroll(
+                "chat-scroll-area",
+                ScrollDelta::Pixels(point(px(0.), delta)),
+                cx,
+            );
+            continue;
         };
         let pane = window.find("chat-scroll-area").bounds();
         let bounds = found.bounds();
@@ -87,12 +96,9 @@ fn reveal(window: &mut Window, target: impl Into<ElementId>, cx: &mut gpui_kit::
         if found.visible() && across && (inside || (taller && overlaps)) {
             return true;
         }
-        let step = px(24.);
-        let delta = if bounds.top() < pane.top() {
-            step
-        } else {
-            -step
-        };
+        // Centre it: fixed steps can jump past both edges when a card nearly fills
+        // a tiny pane (200% text in the minimum window under the macOS title bar).
+        let delta = pane.center().y - bounds.center().y;
         window.scroll(
             "chat-scroll-area",
             ScrollDelta::Pixels(point(px(0.), delta)),
