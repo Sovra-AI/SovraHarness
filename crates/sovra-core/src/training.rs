@@ -20,6 +20,7 @@ mod outlets;
 mod plan;
 mod repeats;
 mod sample;
+pub mod tune;
 mod work;
 
 use crate::group::{ContentHash, DeviceId, GroupId};
@@ -123,6 +124,8 @@ pub enum TrainingCommand {
     CheckKnowledge,
     /// Write the text marked OK to train on to a folder a computer pool can use.
     PrepareForPool,
+    /// Teach a real AI model, or talk to one that was taught.
+    Tune(tune::TuneCommand),
 }
 
 impl TrainingCommand {
@@ -140,6 +143,9 @@ impl TrainingCommand {
                 }
             }
             Self::Try { prompt, .. } => check_trial_prompt(prompt),
+            Self::Tune(command) => command
+                .validate()
+                .map_err(|error| TrainingError::InvalidSetting(error.to_string())),
             Self::SaveBucket { settings, secret } => {
                 settings.validate()?;
                 secret.as_deref().map_or(Ok(()), check_bucket_secret)
@@ -248,6 +254,8 @@ pub struct TrainingState {
     pub knowledge_busy: bool,
     /// The folder last made ready for a computer pool.
     pub pool_set: Option<PoolSet>,
+    /// Teaching real AI models: downloads, the run, taught models and talking.
+    pub tune: tune::TuneState,
 }
 
 /// Another computer of the group, as the page lists it.

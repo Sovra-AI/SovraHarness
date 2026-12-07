@@ -30,6 +30,7 @@ sovra-adk = { path = "crates/sovra-adk" }
 sovra-core = { path = "crates/sovra-core" }
 sovra-laya = { path = "crates/sovra-laya" }
 sovra-train = { path = "crates/sovra-train" }
+sovra-tune = { path = "crates/sovra-tune" }
 sovra-files = { path = "crates/sovra-files" }
 sovra-github = { path = "crates/sovra-github" }
 sovra-google = { path = "crates/sovra-google" }
@@ -175,6 +176,16 @@ url = "2.5.9"
 # pure-Rust tensor stack compiled into the executable. No server or Python. Library only:
 # no CLI, and no hf-hub client (the runtime downloads and verifies the weights itself).
 laya-candle = { version = "=0.1.2", default-features = false }
+# Teaching real AI models (sovra-tune only): the same candle tensors, tokenizer and
+# safetensors reader Laya already compiles into the executable, so real models add
+# no second tensor library. Processor only (no CUDA/Metal features): data files
+# only, nothing downloaded is ever run as code.
+candle-core = { version = "=0.11.1", default-features = false }
+candle-nn = { version = "=0.11.1", default-features = false }
+safetensors = { version = "=0.8.0", default-features = false, features = ["std"] }
+tokenizers = { version = "=0.22.2", default-features = false, features = ["fancy-regex"] }
+# Free disk space before a model download (sovra-runtime); already built for surrealkv.
+fs2 = "=0.4.3"
 # Sealed-box plugin code (sovra-wasm only). A pure-Rust interpreter: no machine
 # code is generated, fuel bounds every call. The text format is left out of the
 # app; `wat` is only for tests that write modules by hand.

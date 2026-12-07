@@ -156,6 +156,10 @@ fn a_snapshot_carries_the_whole_page_and_replaces_what_was_there() {
             bytes: 4096,
             written_at_ms: 7,
         }),
+        tune: tune::TuneState {
+            available: true,
+            ..tune::TuneState::default()
+        },
     };
     let mut state = TrainingState::default();
     state.apply(&TrainingEvent::new(full.clone()));

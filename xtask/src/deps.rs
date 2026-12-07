@@ -59,6 +59,11 @@ const LAYERS: &[(&str, &[&str])] = &[
     // a tokenizer and 640 MB of weights are a distinct dependency set behind the core
     // DifficultyJudge/LayaLoader ports; runtime receives the loader from the root.
     ("sovra-laya", &["sovra-core"]),
+    // Teaching real AI models: candle tensors, a tokenizer and a safetensors reader
+    // (the same crates Laya compiles in) are a distinct dependency set behind the core
+    // TuneEngine port. Kept apart from sovra-train so Burn and candle never meet in one
+    // crate; runtime receives the engine from the composition root.
+    ("sovra-tune", &["sovra-core"]),
     (
         "sovra-ui",
         &[
@@ -93,6 +98,8 @@ const LAYERS: &[(&str, &[&str])] = &[
             "sovra-wasm",
             // Composition root supplies the Laya loader through its core port.
             "sovra-laya",
+            // Composition root supplies the real-model teaching engine through its core port.
+            "sovra-tune",
         ],
     ),
     ("xtask", &[]),
@@ -150,6 +157,26 @@ const EXTERNAL_OWNERS: &[(&str, &str, &str)] = &[
         "laya-candle",
         "sovra-laya",
         "the decision model and its candle tensors stay behind the core DifficultyJudge port",
+    ),
+    (
+        "candle-core",
+        "sovra-tune",
+        "real models' tensors stay behind the core TuneEngine port; Laya reaches candle only through laya-candle",
+    ),
+    (
+        "candle-nn",
+        "sovra-tune",
+        "real models' tensors stay behind the core TuneEngine port",
+    ),
+    (
+        "tokenizers",
+        "sovra-tune",
+        "turning text into a real model's pieces is the tune engine's job",
+    ),
+    (
+        "safetensors",
+        "sovra-tune",
+        "downloaded weights are read only by the tune engine",
     ),
     (
         "velopack",
