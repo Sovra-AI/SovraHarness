@@ -480,6 +480,27 @@ impl MemoryStore for SurrealStore {
         .map_err(|error| backend(&error))?
         .ok_or_else(|| MemoryError::Backend("missing fact revision".into()))
     }
+    async fn profile_facts(&self, limit: usize) -> Result<Vec<Fact>, MemoryError> {
+        if limit > sovra_core::MAX_RECALL_RESULTS {
+            return Err(MemoryError::InvalidInput(
+                "too many profile details requested".into(),
+            ));
+        }
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        // Typed notes have no extractor; extracted details name the person `user`.
+        // Core re-checks every row (`is_about_person`, validity) before use.
+        let sql = format!(
+            "SELECT {} FROM fact WHERE stopped_at IS NONE AND invalid_at IS NONE \
+             AND expired_at IS NONE AND (extractor IS NONE OR entities CONTAINSANY \
+             ['user', 'User', 'USER', 'you', 'You']) ORDER BY created_at DESC LIMIT {limit};",
+            facts::FIELDS
+        );
+        self.fact_leg(&sql, surrealdb::types::Object::default())
+            .await
+    }
+
     async fn memory_connections(
         &self,
         id: &FactId,

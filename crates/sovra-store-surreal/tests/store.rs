@@ -24,6 +24,10 @@ mod growth;
 mod retrieval_evaluation;
 
 #[cfg(test)]
+#[path = "store/recall_timings.rs"]
+mod recall_timings;
+
+#[cfg(test)]
 #[path = "store/profile.rs"]
 mod profile;
 

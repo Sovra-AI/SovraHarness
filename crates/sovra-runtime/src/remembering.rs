@@ -28,6 +28,7 @@ pub(crate) struct MemoryControl {
     sender: watch::Sender<Selection>,
     requested: Arc<AtomicBool>,
     recall_changes: watch::Sender<u64>,
+    standing: crate::recalling::StandingCache,
 }
 impl MemoryControl {
     pub(crate) fn new() -> Self {
@@ -36,11 +37,13 @@ impl MemoryControl {
             sender,
             requested: Arc::new(AtomicBool::new(true)),
             recall_changes: watch::channel(0).0,
+            standing: crate::recalling::StandingCache::default(),
         }
     }
     pub(crate) fn request(&self, enabled: bool) {
         self.requested.store(enabled, Ordering::SeqCst);
         if !enabled {
+            self.standing.clear();
             self.sender.send_modify(|selection| {
                 selection.initialized = true;
                 selection.enabled = false;
@@ -81,6 +84,10 @@ impl MemoryControl {
     pub(crate) fn invalidate_recall(&self) {
         self.recall_changes
             .send_modify(|revision| *revision = revision.wrapping_add(1));
+    }
+    /// Question-independent recall shared across turns; see `StandingCache`.
+    pub(crate) fn standing(&self) -> &crate::recalling::StandingCache {
+        &self.standing
     }
     pub(crate) fn recall_revision(&self) -> u64 {
         *self.recall_changes.borrow()

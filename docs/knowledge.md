@@ -19,6 +19,13 @@ stored on this computer.
 learn from your current saved details. It starts off. Folders under **Files** and
 written saved work each have their own switch, which also starts off.
 
+Your helpers keep the lasting details about you in mind in every private chat,
+whatever you ask: your name, what you like, where you live, the people in your life.
+These are the notes you typed under **About you** first, then details from chats
+that are about you (up to 20, newest first). They shape the reply without being
+read back to you. A detail about someone else is used only when a question
+mentions it. Correct or stop a detail here and the next reply uses the change.
+
 Search saved details by a name, topic or project, then choose **Search / refresh**.
 Open a detail to inspect its wording, dates and supporting record. An original
 record can be saved even when no useful detail was extracted from it. Extraction

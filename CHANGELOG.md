@@ -32,6 +32,18 @@ package version.
   Kubernetes ConfigMap. The Skills page lists it as **Teach an AI only from what
   you marked**.
 
+- **Your helpers keep who you are in mind in every chat.** The lasting details about
+  you (your name, what you like, where you live, the people in your life) now go with
+  every private chat, whatever you ask, instead of only when your words happened to
+  match. Notes you typed under **About you** come first, then details from your chats,
+  up to 20. Helpers use them quietly rather than reading them back, and the extractor
+  now always catches details like your name, family, pets, diet and how you like
+  replies. Correcting or stopping a detail changes the next reply.
+- **Recall does less repeated work.** A turn that uses tools no longer searches your
+  saved details again before every step, and the "About you" and recent-detail reads
+  are shared across turns until a detail changes. On a 2,000-detail store those reads
+  took about 17 ms and 12 ms each turn; when nothing changed they are now skipped.
+
 - **A release waits for the tests.** A version is published only after the same
   checks that run on every push pass on that revision. Version 0.9.0 was published
   from a revision whose tests had failed. The checks also became steadier: a run left

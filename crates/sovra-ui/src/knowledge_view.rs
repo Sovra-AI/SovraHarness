@@ -990,7 +990,7 @@ fn render_memory_status(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElem
                 .aria_label(format!("Conversation memory. {} Messages may be sent to your selected AI service. Saved details are stored on this computer.", shell.workspace().memory_status.label()))
                 .w_full().min_w_0().sovra_surface(Surface::Matte, cx)
                 .p(t.space.medium).gap(t.space.small)
-                .child(design::page_header("What I know about you", "Your preferences, important people, work and plans — with sources you can check.", cx))
+                .child(design::page_header("What I know about you", "Your helpers keep these in mind in every chat: your preferences, important people, work and plans, with sources you can check.", cx))
                 .child(div().id("memory-working-status").role(gpui_kit::Role::Status)
                     .aria_label(shell.workspace().memory_status.label().to_owned())
                     .sovra_text(TextRole::Body, cx).child(shell.workspace().memory_status.label().to_owned()))
