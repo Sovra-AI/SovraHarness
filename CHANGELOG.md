@@ -14,6 +14,42 @@ package version.
 
 ## [Unreleased]
 
+- **Scheduled times are read the way you wrote them.** "Every day at 9.30 pm" (with a
+  dot) used to be saved as 9:30 in the morning; it is now 9:30 in the evening. "Every
+  night at 12", "12 midnight" and "tonight at 12" used to mean noon; they now mean
+  midnight, and "tonight at 12" is the midnight coming up tonight. "At 12" alone and
+  "12 noon" still mean noon.
+- **Several days, or every day but one, are refused instead of guessed.** "Mondays and
+  Fridays at 9" used to run on Mondays only, and "every day except Sunday" ran on
+  Sundays only. Sovra now says in plain words that it can run a task on one day of the
+  week, and suggests making one task for each day. Nothing is saved.
+- **"Today at 9" is no longer refused by mistake.** In a time zone ahead of UTC, early
+  in the morning, the Schedules form could say "That time has already passed" for a
+  time later today and not save it. The form now uses this computer's own time zone,
+  as Sovra's scheduler reports it.
+- **Dates are shown on your own day.** The Knowledge pages (when a detail or source was
+  saved, when a relationship was recorded or replaced, the day a saved answer was read)
+  now show the day by your clock, not by UTC, so something saved late in the evening no
+  longer shows tomorrow's or yesterday's date. A decision's **Review on** date now falls
+  due at your own midnight. Outlook calendar events are shown on your own clock, so a
+  9:00 meeting reads as 9:00 (with your time zone named), and an all-day event keeps
+  its date.
+- **Sovra's AI knows your local date, time and time zone.** Every chat, helper and team
+  reply is now told the time on your clock and where you are, so "what day is it",
+  "tomorrow" and "this week" mean your day, not one worked out in UTC. Web searches
+  for "today", looking up what you said on a given date, and Google Tasks due "today"
+  use your own day too.
+- **Scheduled tasks follow your real time zone, by name.** Sovra now uses your
+  computer's time zone (for example Dubai or London) with its own daylight-saving
+  rules, and the Schedules page says which ("Times are in London time"). A task at
+  9:00 runs at 9:00 by your clock on both sides of a clock change, even if Sovra was
+  closed when the clocks changed, and "tomorrow at 9" or "next Friday at 4pm" set
+  before a change still runs at that time. A time the clocks skip runs straight after
+  the jump, and a time that happens twice runs once. If you travel or change your
+  computer's zone, tasks keep their time on the new clock, like a phone alarm. "In 3
+  hours" is still three hours. Half-hour zones such as India work too. Tasks saved by
+  older versions carry over without losing or repeating a run. A one-off can also
+  name a date, such as "on 25 Dec at 9", and the task list shows that date.
 - **A scheduled task can ask your team of helpers.** Start the task with `/team`, like
   `/team plan this week's meals`, and it goes to your helpers the same way it does in
   chat. Before, `/team` in a task was refused. `/team` with nothing after it is refused

@@ -232,11 +232,14 @@ fn confirm_schedule(
         prompt,
         None,
         sovra_core::Timestamp(1),
-        0,
+        &sovra_core::LocalZone::utc(),
     )
     .expect("schedule test fixture is available");
     events
-        .send_blocking(Event::Schedule(sovra_core::snapshot_event(&book)))
+        .send_blocking(Event::Schedule(sovra_core::snapshot_event(
+            &book,
+            &sovra_core::LocalZone::utc(),
+        )))
         .expect("schedule test fixture is available");
     events
         .send_blocking(Event::Schedule(sovra_core::ScheduleEvent::Created {
@@ -2944,11 +2947,14 @@ fn schedule_save_keeps_the_draft_until_confirmed_and_can_retry(cx: &mut TestAppC
         "Check the garden",
         None,
         sovra_core::Timestamp(1),
-        0,
+        &sovra_core::LocalZone::utc(),
     )
     .unwrap();
     events
-        .send_blocking(Event::Schedule(sovra_core::snapshot_event(&book)))
+        .send_blocking(Event::Schedule(sovra_core::snapshot_event(
+            &book,
+            &sovra_core::LocalZone::utc(),
+        )))
         .unwrap();
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(16));
@@ -3029,7 +3035,7 @@ fn a_dated_one_off_save_is_acknowledged_though_the_runtime_placed_it(cx: &mut Te
         "Say good morning",
         None,
         sovra_core::Timestamp(1_800_000_123_456),
-        240,
+        &sovra_core::LocalZone::fixed_offset(240),
     )
     .unwrap();
     events
@@ -3048,4 +3054,133 @@ fn a_dated_one_off_save_is_acknowledged_though_the_runtime_placed_it(cx: &mut Te
         );
     })
     .unwrap();
+}
+
+/// Regression: the form checked a one-off against the newest saved task's
+/// time zone, or UTC with none, so "today at 9" at 03:00 in UTC+4 was refused
+/// as already passed and never sent. Only the runtime knows the computer's
+/// clock, so until it says which zone this is, the form leaves timing to it.
+#[gpui_kit::test]
+fn a_one_off_is_not_refused_by_a_guessed_time_zone(cx: &mut TestAppContext) {
+    let (client, commands, _events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(1000.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    // Midnight today has always passed in UTC, but not in every zone's "today".
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Schedules, cx));
+        window.render_frame(cx);
+        window.click("schedule-empty-create-btn", cx);
+        window.click("schedule-name-input", cx);
+        window.input("Night note", cx);
+        window.click("schedule-cadence-input", cx);
+        window.input("today at 0:00", cx);
+        window.click("schedule-prompt-input", cx);
+        window.input("Write the night note", cx);
+        window.click("schedule-save-btn", cx);
+        assert!(window.try_find("schedule-error").is_none());
+    })
+    .unwrap();
+    assert!(
+        std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+            command,
+            Command::Schedule(sovra_core::ScheduleCommand::Create { .. })
+        )),
+        "the runtime, which knows the computer's clock, decides"
+    );
+}
+
+/// Once the runtime has said which time zone this computer is in, the form
+/// checks a one-off against that zone, not against UTC.
+#[gpui_kit::test]
+fn the_form_checks_a_one_off_in_the_time_zone_the_runtime_reports(cx: &mut TestAppContext) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|time| i64::try_from(time.as_millis()).unwrap())
+        .unwrap();
+    // Find a zone and a time whose answer differs from UTC's and will not
+    // change while the test runs, whatever the time of day.
+    let accepted = |phrase: &str, at: i64, offset: i32| {
+        sovra_core::parse_cadence(
+            phrase,
+            sovra_core::Timestamp(at),
+            &sovra_core::LocalZone::fixed_offset(offset),
+        )
+        .is_ok()
+    };
+    let (offset, phrase, here) = (-12 * 60..=14 * 60)
+        .step_by(30)
+        .flat_map(|offset| {
+            (0..48).map(move |half| {
+                (
+                    offset,
+                    format!("today at {}:{:02}", half / 2, half % 2 * 30),
+                )
+            })
+        })
+        .find_map(|(offset, phrase)| {
+            let here = accepted(&phrase, now, offset);
+            let utc = accepted(&phrase, now, 0);
+            let settled = here == accepted(&phrase, now + 600_000, offset)
+                && utc == accepted(&phrase, now + 600_000, 0);
+            (settled && here != utc).then_some((offset, phrase, here))
+        })
+        .expect("some zone disagrees with UTC about today");
+
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(1000.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    events
+        .send_blocking(Event::Schedule(sovra_core::snapshot_event(
+            &sovra_core::ScheduleBook::default(),
+            &sovra_core::LocalZone::fixed_offset(offset),
+        )))
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        assert_eq!(
+            shell.read(cx).workspace().local_zone,
+            Some(sovra_core::LocalZone::fixed_offset(offset))
+        );
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Schedules, cx));
+        window.render_frame(cx);
+        assert!(
+            window.find("schedules-time-zone").visible(),
+            "the page says which clock its times are on"
+        );
+        window.click("schedule-empty-create-btn", cx);
+        window.click("schedule-name-input", cx);
+        window.input("Note", cx);
+        window.click("schedule-cadence-input", cx);
+        window.input(&phrase, cx);
+        window.click("schedule-prompt-input", cx);
+        window.input("Write the note", cx);
+        window.click("schedule-save-btn", cx);
+        assert_eq!(
+            window.try_find("schedule-error").is_some(),
+            !here,
+            "{phrase} at offset {offset}"
+        );
+    })
+    .unwrap();
+    let sent = std::iter::from_fn(|| commands.try_recv().ok()).any(|command| {
+        matches!(
+            command,
+            Command::Schedule(sovra_core::ScheduleCommand::Create { .. })
+        )
+    });
+    assert_eq!(sent, here, "{phrase} at offset {offset}");
 }

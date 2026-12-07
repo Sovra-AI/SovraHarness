@@ -1,9 +1,14 @@
 //! Local automations: one-shot delays, repeating cadence, next-run, and ticks.
 //!
-//! Pure and clock-free. Callers supply [`Timestamp`] and a timezone offset in
-//! minutes east of UTC. The runtime owns sleeping, persistence, and dispatch.
+//! Pure and clock-free. Callers supply [`Timestamp`] and the person's
+//! [`LocalZone`]. A clock-time task is kept as wall-clock intent and placed on
+//! the timeline by the zone's rules. The runtime owns sleeping, persistence,
+//! dispatch and finding the zone.
 
 use serde::{Deserialize, Serialize};
+
+use crate::time_zone::{LocalTime, LocalZone};
+use crate::time_zone::{civil_from_days, days_from_civil};
 
 use crate::chat_history::format_relative_time;
 use crate::communications::{concrete_scheduled_recipient, validate_message};
@@ -119,6 +124,11 @@ pub enum ScheduleCadence {
     Once {
         delay_ms: i64,
     },
+    /// A single fire at a time on the clock ("tomorrow at 9", "next Friday at
+    /// 4pm"), in the person's zone whatever the date's daylight saving.
+    OnceAt {
+        at: LocalTime,
+    },
 }
 
 impl ScheduleCadence {
@@ -134,11 +144,16 @@ impl ScheduleCadence {
             Self::EveryHours { hours: 1 } => "Every hour".to_owned(),
             Self::EveryHours { hours } => format!("Every {hours} hours"),
             Self::Once { delay_ms } => once_label(delay_ms),
+            Self::OnceAt { at } => format!(
+                "Once, on {} at {}",
+                civil_date(at.days),
+                clock(at.hour, at.minute)
+            ),
         }
     }
 
     fn is_one_shot(self) -> bool {
-        matches!(self, Self::Once { .. })
+        matches!(self, Self::Once { .. } | Self::OnceAt { .. })
     }
 }
 
@@ -187,8 +202,16 @@ pub struct ScheduleItem {
     pub research: Option<ResearchSend>,
     pub status: ScheduleStatus,
     pub created_at: Timestamp,
+    /// When it runs next. Worked out from [`Self::due_local`] and the zone
+    /// for clock-time tasks, so it is never shifted by offset arithmetic.
     pub next_run_at: Timestamp,
+    /// The zone's UTC offset at `next_run_at`. Books written before zones were
+    /// kept place their clock times with it once, when first read.
     pub tz_offset_minutes: i32,
+    /// The next run as a time on the clock, for daily, weekday, weekly and
+    /// dated one-off tasks. Delays and "every N hours" are instants and have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_local: Option<LocalTime>,
 }
 
 impl ScheduleItem {
@@ -196,15 +219,16 @@ impl ScheduleItem {
         self.cadence.label()
     }
 
-    pub fn next_run_label(&self, now: Timestamp) -> String {
+    /// When it runs next, on the clock of `zone` (the person's).
+    pub fn next_run_label(&self, now: Timestamp, zone: &LocalZone) -> String {
         if self.status == ScheduleStatus::Paused {
             return "Paused".to_owned();
         }
         if self.next_run_at.0 <= now.0 {
             return "Due now".to_owned();
         }
-        let next = civil_clock(self.next_run_at, self.tz_offset_minutes);
-        let today = civil_clock(now, self.tz_offset_minutes);
+        let next = zone.local(self.next_run_at);
+        let today = zone.local(now);
         if next.days == today.days {
             format!("Today at {}", clock(next.hour, next.minute))
         } else if next.days == today.days + 1 {
@@ -301,28 +325,33 @@ impl ScheduleBook {
         })
     }
 
-    /// Moves every task to the computer's current UTC offset (daylight saving
-    /// or travel). Clock-time tasks keep their wall-clock time: 9:00 stays 9:00.
-    /// Returns whether anything changed.
-    pub fn adopt_timezone(&mut self, tz_offset_minutes: i32) -> bool {
+    /// Places every task on the clock of `zone`, the person's zone now: at
+    /// startup, and when the zone changes (travel, or a new zone in settings).
+    /// Clock-time tasks keep their wall-clock time, phone-alarm style: 9:00
+    /// stays 9:00 in the new zone. Delays and "every N hours" keep their
+    /// instant. Daylight saving needs no call here: the zone's rules already
+    /// put each run on the right side of a change. Returns whether anything moved.
+    pub fn follow_zone(&mut self, zone: &LocalZone) -> bool {
         let mut changed = false;
         for item in &mut self.schedules {
-            if item.tz_offset_minutes == tz_offset_minutes {
-                continue;
-            }
-            let shift = i64::from(item.tz_offset_minutes) - i64::from(tz_offset_minutes);
-            match item.cadence {
+            let due = match item.cadence {
+                ScheduleCadence::OnceAt { at } => Some(at),
                 ScheduleCadence::Daily { .. }
                 | ScheduleCadence::Weekdays { .. }
-                | ScheduleCadence::Weekly { .. } => {
-                    item.next_run_at =
-                        Timestamp(item.next_run_at.0.saturating_add(shift * MINUTE_MS));
-                }
-                // Elapsed-time tasks run at the same instant whatever the clock says.
-                ScheduleCadence::EveryHours { .. } | ScheduleCadence::Once { .. } => {}
+                | ScheduleCadence::Weekly { .. } => Some(item.due_local.unwrap_or_else(|| {
+                    // A book from before zones were kept: its next run was
+                    // placed at this fixed offset, so that is its clock time.
+                    LocalZone::fixed_offset(item.tz_offset_minutes).local(item.next_run_at)
+                })),
+                ScheduleCadence::EveryHours { .. } | ScheduleCadence::Once { .. } => None,
+            };
+            let before = (item.due_local, item.next_run_at, item.tz_offset_minutes);
+            if let Some(due) = due {
+                item.due_local = Some(due);
+                item.next_run_at = zone.instant(due);
             }
-            item.tz_offset_minutes = tz_offset_minutes;
-            changed = true;
+            item.tz_offset_minutes = zone.offset_minutes_at(item.next_run_at);
+            changed |= before != (item.due_local, item.next_run_at, item.tz_offset_minutes);
         }
         changed
     }
@@ -477,6 +506,9 @@ pub enum ScheduleEvent {
     Snapshot {
         schedules: Vec<ScheduleItem>,
         runs: Vec<ScheduleRun>,
+        /// The zone tasks run in: this computer's, as the runtime found it.
+        /// The page shows times and checks a one-off in it, never a guess.
+        zone: LocalZone,
     },
     Fired {
         schedule_id: String,
@@ -508,7 +540,7 @@ pub fn default_schedules() -> Vec<ScheduleItem> {
 /// Parses plain-words cadence. Empty or `"daily"` means every day at 9:00.
 /// Delay phrases (`"in 1 minute"`, `"just once"`) and dated phrases
 /// (`"tomorrow at 9"`, `"tonight"`, `"next Friday at 4pm"`) are a single fire,
-/// never a repeat. `now` and the offset place the dated ones on the clock.
+/// never a repeat. `now` and the person's zone place the dated ones on the clock.
 ///
 /// Wording Sovra cannot honour (`"every 30 minutes"`, `"monthly"`, `"weekly"`
 /// with no day) is refused in plain words rather than guessed as every day at
@@ -516,7 +548,7 @@ pub fn default_schedules() -> Vec<ScheduleItem> {
 pub fn parse_cadence(
     input: &str,
     now: Timestamp,
-    tz_offset_minutes: i32,
+    zone: &LocalZone,
 ) -> Result<ScheduleCadence, ScheduleError> {
     let raw = input.trim();
     if raw.is_empty() {
@@ -531,7 +563,10 @@ pub fn parse_cadence(
     if let Some(once) = parse_once_cadence(&compact) {
         return Ok(once);
     }
-    if let Some(once) = parse_dated_once(&words, now, tz_offset_minutes)? {
+    if let Some(reason) = unsupported_days(&words) {
+        return Err(ScheduleError(reason.to_owned()));
+    }
+    if let Some(once) = parse_dated_once(&words, now, zone)? {
         return Ok(once);
     }
     if let Some(hours) = parse_every_hours(&words) {
@@ -573,37 +608,79 @@ pub fn parse_cadence(
 const NOT_UNDERSTOOD: &str = "Sovra didn't understand when to run that. Try \"every day at 9\", \
      \"weekdays at 8:30\", \"Fridays at 4pm\", \"every 4 hours\", \"tomorrow at 9\" or \"in 10 minutes\".";
 
-/// Next instant for `cadence` after `from` in the given offset.
+/// Next instant for `cadence` after `from`, by the rules of `zone`.
 ///
-/// Repeating civil cadences are strictly after `from`. A one-shot is `from`
-/// plus its delay (`0` means due at `from`).
-pub fn next_run_after(
-    cadence: ScheduleCadence,
-    tz_offset_minutes: i32,
-    from: Timestamp,
-) -> Timestamp {
+/// Repeating clock-time cadences are strictly after `from`. A delay one-shot
+/// is `from` plus its delay (`0` means due at `from`); a dated one is its time.
+pub fn next_run_after(cadence: ScheduleCadence, zone: &LocalZone, from: Timestamp) -> Timestamp {
     match cadence {
         ScheduleCadence::EveryHours { hours } => {
             let step = i64::from(hours.max(1)) * HOUR_MS;
             Timestamp(from.0.saturating_add(step))
         }
-        ScheduleCadence::Daily { hour, minute } => {
-            next_civil_after(from, tz_offset_minutes, hour, minute, None, false)
+        ScheduleCadence::Once { delay_ms } => Timestamp(from.0.saturating_add(delay_ms.max(0))),
+        ScheduleCadence::Daily { .. }
+        | ScheduleCadence::Weekdays { .. }
+        | ScheduleCadence::Weekly { .. }
+        | ScheduleCadence::OnceAt { .. } => {
+            next_on_clock(cadence, zone, from, None).map_or(from, |(_, at)| at)
         }
-        ScheduleCadence::Weekdays { hour, minute } => {
-            next_civil_after(from, tz_offset_minutes, hour, minute, None, true)
-        }
+    }
+}
+
+/// The next run of a clock-time cadence as a time on the clock and the instant
+/// it happens, strictly after `from` and after `not_before` (the run that just
+/// fired, so a time that happens twice in a fall-back hour runs once). `None`
+/// for delays and "every N hours", which are instants.
+fn next_on_clock(
+    cadence: ScheduleCadence,
+    zone: &LocalZone,
+    from: Timestamp,
+    not_before: Option<LocalTime>,
+) -> Option<(LocalTime, Timestamp)> {
+    let (hour, minute, weekday, weekdays_only) = match cadence {
+        ScheduleCadence::Daily { hour, minute } => (hour, minute, None, false),
+        ScheduleCadence::Weekdays { hour, minute } => (hour, minute, None, true),
         ScheduleCadence::Weekly {
             weekday,
             hour,
             minute,
-        } => next_civil_after(from, tz_offset_minutes, hour, minute, Some(weekday), false),
-        ScheduleCadence::Once { delay_ms } => Timestamp(from.0.saturating_add(delay_ms.max(0))),
+        } => (hour, minute, Some(weekday), false),
+        ScheduleCadence::OnceAt { at } => return Some((at, zone.instant(at))),
+        ScheduleCadence::EveryHours { .. } | ScheduleCadence::Once { .. } => return None,
+    };
+    let mut after = zone.local(from);
+    if let Some(fired) = not_before {
+        after = after.max(fired);
     }
+    // A clock time inside a fold maps to its first instant, which can already
+    // be behind `from`; the next day's is not. A few steps always suffice.
+    let mut next = next_local(after, hour, minute, weekday, weekdays_only);
+    for _ in 0..4 {
+        let at = zone.instant(next);
+        if at.0 > from.0 {
+            return Some((next, at));
+        }
+        next = next_local(next, hour, minute, weekday, weekdays_only);
+    }
+    Some((next, zone.instant(next)))
+}
+
+/// Plans the next run of `item` after `now`: a clock-time task gets its next
+/// time on the clock and the instant `zone` puts it at.
+fn plan_next(item: &mut ScheduleItem, zone: &LocalZone, now: Timestamp) {
+    if let Some((due, at)) = next_on_clock(item.cadence, zone, now, item.due_local) {
+        item.due_local = Some(due);
+        item.next_run_at = at;
+    } else {
+        item.due_local = None;
+        item.next_run_at = next_run_after(item.cadence, zone, now);
+    }
+    item.tz_offset_minutes = zone.offset_minutes_at(item.next_run_at);
 }
 
 /// Fires due **Active** jobs, skips overlapping in-flight work, ignores **Paused**.
-pub fn tick(book: &mut ScheduleBook, now: Timestamp) -> TickEffect {
+pub fn tick(book: &mut ScheduleBook, now: Timestamp, zone: &LocalZone) -> TickEffect {
     let mut effect = TickEffect {
         timed_out: close_overdue_runs(book, now),
         ..TickEffect::default()
@@ -627,7 +704,7 @@ pub fn tick(book: &mut ScheduleBook, now: Timestamp) -> TickEffect {
                 error: None,
             });
             if let Some(item) = book.schedules.iter_mut().find(|item| item.id == id) {
-                follow_on_after_run(item, now);
+                follow_on_after_run(item, zone, now);
             }
             effect.skipped.push(id);
             continue;
@@ -649,7 +726,7 @@ pub fn tick(book: &mut ScheduleBook, now: Timestamp) -> TickEffect {
                 error: Some(TOO_LATE_REASON.to_owned()),
             });
             if let Some(item) = book.schedules.iter_mut().find(|item| item.id == id) {
-                follow_on_after_run(item, now);
+                follow_on_after_run(item, zone, now);
             }
             effect.too_late.push(id);
             continue;
@@ -658,7 +735,7 @@ pub fn tick(book: &mut ScheduleBook, now: Timestamp) -> TickEffect {
         let fire = due_fire(&item, session_id.clone());
         let run_id = book.alloc_id("sched-run");
         if let Some(item) = book.schedules.iter_mut().find(|item| item.id == id) {
-            follow_on_after_run(item, now);
+            follow_on_after_run(item, zone, now);
         }
         book.push_run(ScheduleRun {
             id: run_id,
@@ -683,7 +760,7 @@ pub fn create_in_book(
     prompt: &str,
     send: Option<ScheduledSend>,
     now: Timestamp,
-    tz_offset_minutes: i32,
+    zone: &LocalZone,
 ) -> Result<ScheduleItem, ScheduleError> {
     let name = name.trim();
     let prompt = prompt.trim();
@@ -696,9 +773,9 @@ pub fn create_in_book(
         Some(send) => Some(validated_send(send)?),
         None => None,
     };
-    let cadence = parse_cadence(cadence, now, tz_offset_minutes)?;
+    let cadence = parse_cadence(cadence, now, zone)?;
     let id = book.alloc_id("sched");
-    let item = ScheduleItem {
+    let mut item = ScheduleItem {
         id,
         name: name.to_owned(),
         cadence,
@@ -707,9 +784,11 @@ pub fn create_in_book(
         research: None,
         status: ScheduleStatus::Active,
         created_at: now,
-        next_run_at: next_run_after(cadence, tz_offset_minutes, now),
-        tz_offset_minutes,
+        next_run_at: now,
+        tz_offset_minutes: 0,
+        due_local: None,
     };
+    plan_next(&mut item, zone, now);
     book.schedules.push(item.clone());
     Ok(item)
 }
@@ -728,7 +807,7 @@ pub fn create_research_in_book(
     request: ResearchRequest,
     groups: &[SyncedGroup],
     now: Timestamp,
-    tz_offset_minutes: i32,
+    zone: &LocalZone,
 ) -> Result<ScheduleItem, ScheduleError> {
     let ResearchRequest {
         channel,
@@ -748,9 +827,9 @@ pub fn create_research_in_book(
     }
     let recipient = crate::communications::resolve_scheduled_group(groups, channel, &recipient)
         .map_err(|error| ScheduleError(error.to_string()))?;
-    let cadence = parse_cadence(cadence, now, tz_offset_minutes)?;
+    let cadence = parse_cadence(cadence, now, zone)?;
     let id = book.alloc_id("sched");
-    let item = ScheduleItem {
+    let mut item = ScheduleItem {
         id,
         name: name.to_owned(),
         cadence,
@@ -763,9 +842,11 @@ pub fn create_research_in_book(
         }),
         status: ScheduleStatus::Active,
         created_at: now,
-        next_run_at: next_run_after(cadence, tz_offset_minutes, now),
-        tz_offset_minutes,
+        next_run_at: now,
+        tz_offset_minutes: 0,
+        due_local: None,
     };
+    plan_next(&mut item, zone, now);
     book.schedules.push(item.clone());
     Ok(item)
 }
@@ -784,6 +865,7 @@ pub fn resume_in_book(
     book: &mut ScheduleBook,
     id: &str,
     now: Timestamp,
+    zone: &LocalZone,
 ) -> Result<(), ScheduleError> {
     let item = book
         .schedules
@@ -791,7 +873,11 @@ pub fn resume_in_book(
         .find(|item| item.id == id)
         .ok_or_else(|| ScheduleError("That repeating task is no longer here.".into()))?;
     item.status = ScheduleStatus::Active;
-    item.next_run_at = next_run_after(item.cadence, item.tz_offset_minutes, now);
+    plan_next(item, zone, now);
+    // A dated one-off resumed after its time runs soon, not as "too late".
+    if item.next_run_at.0 < now.0 {
+        item.next_run_at = now;
+    }
     Ok(())
 }
 
@@ -962,12 +1048,12 @@ fn validated_send(send: ScheduledSend) -> Result<ScheduledSend, ScheduleError> {
 }
 
 /// One-shots pause after they fire so a later tick cannot run them again.
-fn follow_on_after_run(item: &mut ScheduleItem, now: Timestamp) {
+fn follow_on_after_run(item: &mut ScheduleItem, zone: &LocalZone, now: Timestamp) {
     if item.cadence.is_one_shot() {
         item.status = ScheduleStatus::Paused;
         return;
     }
-    item.next_run_at = next_run_after(item.cadence, item.tz_offset_minutes, now);
+    plan_next(item, zone, now);
 }
 
 /// Marks unfinished runs as failed so a later tick can fire. Returns whether any changed.
@@ -1046,23 +1132,19 @@ pub fn complete_run(
     }
 }
 
-pub fn compute_stats(book: &ScheduleBook, now: Timestamp) -> ScheduleStats {
+pub fn compute_stats(book: &ScheduleBook, now: Timestamp, zone: &LocalZone) -> ScheduleStats {
     let total_schedules = book.schedules.len();
     let active_schedules = book
         .schedules
         .iter()
         .filter(|item| item.status == ScheduleStatus::Active)
         .count();
-    let offset = book
-        .schedules
-        .first()
-        .map_or(0, |item| item.tz_offset_minutes);
-    let today = civil_clock(now, offset).days;
+    let today = zone.local(now).days;
     let month_ago = Timestamp(now.0.saturating_sub(30 * DAY_MS));
     let runs_today = u32::try_from(
         book.runs
             .iter()
-            .filter(|run| civil_clock(run.started_at, offset).days == today)
+            .filter(|run| zone.local(run.started_at).days == today)
             .count(),
     )
     .unwrap_or(u32::MAX);
@@ -1147,10 +1229,11 @@ pub fn timeline_marks(
     marks
 }
 
-pub fn snapshot_event(book: &ScheduleBook) -> ScheduleEvent {
+pub fn snapshot_event(book: &ScheduleBook, zone: &LocalZone) -> ScheduleEvent {
     ScheduleEvent::Snapshot {
         schedules: book.schedules.clone(),
         runs: book.runs.clone(),
+        zone: zone.clone(),
     }
 }
 
@@ -1159,7 +1242,7 @@ fn clock(hour: u8, minute: u8) -> String {
 }
 
 /// Lower-case words with punctuation, zone names and "o'clock" removed, and a
-/// detached "pm"/"p.m." joined to its number so "9 pm" reads as 21:00.
+/// detached "pm"/"p.m." joined to its number so "9 pm" and "9.30 pm" read as p.m.
 fn cadence_words(raw: &str) -> Vec<String> {
     let lowered = raw.to_lowercase().replace(['·', ',', ';', '!', '?'], " ");
     let mut words: Vec<String> = Vec::new();
@@ -1169,12 +1252,14 @@ fn cadence_words(raw: &str) -> Vec<String> {
             continue;
         }
         let bare = word.replace('.', "");
+        // "9:30 pm" and "9.30 pm" are both times; the dot is how many people
+        // outside the US write one.
         if matches!(bare.as_str(), "am" | "pm")
             && let Some(previous) = words.last_mut()
             && previous
                 .bytes()
-                .all(|byte| byte.is_ascii_digit() || byte == b':')
-            && !previous.is_empty()
+                .all(|byte| byte.is_ascii_digit() || byte == b':' || byte == b'.')
+            && previous.bytes().any(|byte| byte.is_ascii_digit())
         {
             previous.push_str(&bare);
             continue;
@@ -1186,19 +1271,20 @@ fn cadence_words(raw: &str) -> Vec<String> {
     words
 }
 
-/// "today at 5pm", "tonight", "tomorrow morning", "next Friday at 4pm": one
-/// fire at that civil time. A time that has already passed is refused rather
+/// "today at 5pm", "tonight", "tomorrow morning", "next Friday at 4pm", "on
+/// 25 Dec at 9": one fire at that time on the clock, kept as that time so the
+/// zone's rules place it. A time that has already passed is refused rather
 /// than silently moved to another day.
 fn parse_dated_once(
     words: &[String],
     now: Timestamp,
-    tz_offset_minutes: i32,
+    zone: &LocalZone,
 ) -> Result<Option<ScheduleCadence>, ScheduleError> {
     let has = |wanted: &str| words.iter().any(|word| word == wanted);
     if has("every") || has("each") {
         return Ok(None);
     }
-    let today = civil_clock(now, tz_offset_minutes).days;
+    let today = zone.local(now).days;
     // "this evening" is today's evening, not every evening.
     let this_part_of_day = has("this")
         && ["morning", "afternoon", "evening", "night"]
@@ -1213,33 +1299,168 @@ fn parse_dated_once(
                 ));
             }
             // "tomorrow" alone means tomorrow morning.
-            return Ok(Some(once_at(
-                from_civil(day, 9, 0, tz_offset_minutes),
-                now,
-            )?));
+            return Ok(Some(once_at(LocalTime::new(day, 9, 0), zone, now)?));
         };
-        from_civil(day, hour, minute, tz_offset_minutes)
+        // "Tonight at 12" and "today at midnight" are the coming midnight, at
+        // the end of the day named; the night's small hours belong to it too.
+        let after_midnight =
+            hour < 6 && (has("tonight") || has("night") || (has("today") && has("midnight")));
+        let day = if after_midnight { day + 1 } else { day };
+        LocalTime::new(day, hour, minute)
+    } else if let Some((day, date_word)) = parse_calendar_date(words, today) {
+        // The day of the month is not a clock time: "on 8 Dec at 9" is 9:00.
+        let rest: Vec<String> = words
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != date_word)
+            .map(|(_, word)| word.clone())
+            .collect();
+        let (hour, minute) = parse_clock(&rest).unwrap_or((9, 0));
+        LocalTime::new(day, hour, minute)
     } else if has("next") || has("this") || has("coming") {
         let Some(weekday) = parse_weekday(words) else {
             return Ok(None);
         };
         let (hour, minute) = parse_clock(words).unwrap_or((9, 0));
-        next_civil_after(now, tz_offset_minutes, hour, minute, Some(weekday), false)
+        let weekly = ScheduleCadence::Weekly {
+            weekday,
+            hour,
+            minute,
+        };
+        let Some((at, _)) = next_on_clock(weekly, zone, now, None) else {
+            return Ok(None);
+        };
+        at
     } else {
         return Ok(None);
     };
-    Ok(Some(once_at(at, now)?))
+    Ok(Some(once_at(at, zone, now)?))
 }
 
-fn once_at(at: Timestamp, now: Timestamp) -> Result<ScheduleCadence, ScheduleError> {
-    if at.0 <= now.0 {
+fn once_at(
+    at: LocalTime,
+    zone: &LocalZone,
+    now: Timestamp,
+) -> Result<ScheduleCadence, ScheduleError> {
+    if zone.instant(at).0 <= now.0 {
         return Err(ScheduleError(
             "That time has already passed. Pick a later time, or say \"tomorrow at …\".".into(),
         ));
     }
-    Ok(ScheduleCadence::Once {
-        delay_ms: at.0 - now.0,
-    })
+    Ok(ScheduleCadence::OnceAt { at })
+}
+
+/// "25 Dec", "Dec 25", "25th of December": the next such date from `today`
+/// (this year, or next year once it has gone), and which word held the day.
+fn parse_calendar_date(words: &[String], today: i64) -> Option<(i64, usize)> {
+    for (index, word) in words.iter().enumerate() {
+        let Some(month) = month_number(word) else {
+            continue;
+        };
+        let before = index.checked_sub(1).and_then(|at| {
+            // "25th of December" puts "of" between the two.
+            let at = if words.get(at).is_some_and(|word| word == "of") {
+                at.checked_sub(1)?
+            } else {
+                at
+            };
+            Some((at, day_of_month(words.get(at)?)?))
+        });
+        let after = words
+            .get(index + 1)
+            .and_then(|word| day_of_month(word))
+            .map(|day| (index + 1, day));
+        let Some((day_word, day)) = before.or(after) else {
+            continue;
+        };
+        let (year, _, _) = civil_from_days(today);
+        let this_year = days_from_civil(year, month, day);
+        // 31 Apr would roll into May; that is not a date.
+        if civil_from_days(this_year).1 != month {
+            return None;
+        }
+        let days = if this_year < today {
+            days_from_civil(year + 1, month, day)
+        } else {
+            this_year
+        };
+        return Some((days, day_word));
+    }
+    None
+}
+
+/// 1–12 for "dec", "dec." or "december".
+fn month_number(word: &str) -> Option<i64> {
+    const MONTHS: [(&str, &str); 12] = [
+        ("jan", "january"),
+        ("feb", "february"),
+        ("mar", "march"),
+        ("apr", "april"),
+        ("may", "may"),
+        ("jun", "june"),
+        ("jul", "july"),
+        ("aug", "august"),
+        ("sep", "september"),
+        ("oct", "october"),
+        ("nov", "november"),
+        ("dec", "december"),
+    ];
+    let word = word.trim_end_matches('.');
+    MONTHS
+        .iter()
+        .position(|(short, long)| {
+            word == *short || word == *long || (*short == "sep" && word == "sept")
+        })
+        .and_then(|index| i64::try_from(index + 1).ok())
+}
+
+/// 1–31 for "8", "8th" or "22nd".
+fn day_of_month(word: &str) -> Option<i64> {
+    let digits = word.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    let day: i64 = digits.parse().ok()?;
+    let suffix = word.get(digits.len()..)?;
+    ((1..=31).contains(&day) && matches!(suffix, "" | "st" | "nd" | "rd" | "th")).then_some(day)
+}
+
+/// Several days, or every day but one, are not one task. Read loosely they
+/// ran on the first day named, or only on the day left out, so they are refused.
+fn unsupported_days(words: &[String]) -> Option<&'static str> {
+    let follows = |first: &str, second: &str| {
+        words
+            .windows(2)
+            .any(|pair| pair[0] == first && pair[1] == second)
+    };
+    if words
+        .iter()
+        .any(|word| matches!(word.as_str(), "except" | "excluding"))
+        || follows("but", "not")
+        || follows("other", "than")
+        || follows("apart", "from")
+    {
+        return Some(
+            "Sovra can't skip days. Try \"weekdays at 9\", or make one task for each day you \
+             want, for example \"Mondays at 9\".",
+        );
+    }
+    let mut days: Vec<Weekday> = Vec::new();
+    for day in words.iter().filter_map(|word| weekday_name(word)) {
+        if !days.contains(&day) {
+            days.push(day);
+        }
+    }
+    let weekdays = words.iter().any(|word| {
+        matches!(
+            word.as_str(),
+            "weekday" | "weekdays" | "workday" | "workdays"
+        )
+    });
+    if days.len() > 1 || (weekdays && !days.is_empty()) {
+        return Some(
+            "Sovra can run a task on one day of the week. Make one task for each day, for \
+             example \"Mondays at 9\" and another for \"Fridays at 9\".",
+        );
+    }
+    None
 }
 
 /// Repeats the cadence model cannot express. Each answer says what does work.
@@ -1416,6 +1637,10 @@ fn number_word(word: &str) -> Option<u32> {
 }
 
 fn parse_weekday(words: &[String]) -> Option<Weekday> {
+    words.iter().find_map(|word| weekday_name(word))
+}
+
+fn weekday_name(word: &str) -> Option<Weekday> {
     const NAMES: &[(&str, Weekday)] = &[
         ("mondays", Weekday::Monday),
         ("monday", Weekday::Monday),
@@ -1439,29 +1664,26 @@ fn parse_weekday(words: &[String]) -> Option<Weekday> {
         ("sunday", Weekday::Sunday),
         ("sun", Weekday::Sunday),
     ];
-    for (name, day) in NAMES {
-        if words.iter().any(|word| word == name) {
-            return Some(*day);
-        }
-    }
-    None
+    NAMES
+        .iter()
+        .find(|(name, _)| *name == word)
+        .map(|(_, day)| *day)
 }
 
 /// The clock time in the words. A written number wins over a part of the day;
-/// with "evening", "night" or "afternoon" a bare 1–11 is read as p.m.
+/// with "evening", "night" or "afternoon" a bare 1–11 is read as p.m., and
+/// with "night" or "midnight" a bare 12 is midnight. A written am/pm is kept.
 fn parse_clock(words: &[String]) -> Option<(u8, u8)> {
     let has = |wanted: &[&str]| words.iter().any(|word| wanted.contains(&word.as_str()));
-    let later_in_day = has(&[
-        "afternoon",
-        "evening",
-        "evenings",
-        "night",
-        "nights",
-        "tonight",
-    ]);
+    let night = &["night", "nights", "nightly", "tonight"];
+    let later_in_day = has(&["afternoon", "evening", "evenings"]) || has(night);
+    let twelve_is_midnight = has(night) || has(&["midnight"]);
     for word in words {
         if let Some((hour, minute)) = parse_hhmm(word) {
             let written_meridiem = word.ends_with("am") || word.ends_with("pm");
+            if !written_meridiem && hour == 12 && twelve_is_midnight {
+                return Some((0, minute));
+            }
             if later_in_day && !written_meridiem && (1..12).contains(&hour) {
                 return Some((hour + 12, minute));
             }
@@ -1533,37 +1755,12 @@ fn clock_parts(digits: &str) -> Option<(&str, &str)> {
     }
 }
 
-struct CivilClock {
-    days: i64,
-    hour: u8,
-    minute: u8,
-}
-
-fn civil_clock(at: Timestamp, tz_offset_minutes: i32) -> CivilClock {
-    let local = at.0 + i64::from(tz_offset_minutes) * MINUTE_MS;
-    let days = local.div_euclid(DAY_MS);
-    let tod = local.rem_euclid(DAY_MS);
-    CivilClock {
-        days,
-        hour: u8::try_from(tod / HOUR_MS).unwrap_or(0),
-        minute: u8::try_from((tod % HOUR_MS) / MINUTE_MS).unwrap_or(0),
-    }
-}
-
 /// "5 Jan" for a day count since 1970-01-01 (proleptic Gregorian).
 fn civil_date(days: i64) -> String {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    // Howard Hinnant's days-to-civil algorithm, shifted so years start in March.
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let (_, month, day) = civil_from_days(days);
     let name = usize::try_from(month - 1)
         .ok()
         .and_then(|index| MONTHS.get(index))
@@ -1572,27 +1769,21 @@ fn civil_date(days: i64) -> String {
     format!("{day} {name}")
 }
 
-fn from_civil(days: i64, hour: u8, minute: u8, tz_offset_minutes: i32) -> Timestamp {
-    let local = days * DAY_MS + i64::from(hour) * HOUR_MS + i64::from(minute) * MINUTE_MS;
-    Timestamp(local - i64::from(tz_offset_minutes) * MINUTE_MS)
-}
-
-fn next_civil_after(
-    from: Timestamp,
-    tz_offset_minutes: i32,
+/// The first time on the clock at `hour:minute` strictly after `after`, on
+/// the given weekday, or on a Monday to Friday when asked.
+fn next_local(
+    after: LocalTime,
     hour: u8,
     minute: u8,
     weekday: Option<Weekday>,
     weekdays_only: bool,
-) -> Timestamp {
-    let start = civil_clock(from, tz_offset_minutes);
-    for add in 0..14 {
-        let days = start.days + add;
-        let candidate = from_civil(days, hour, minute, tz_offset_minutes);
-        if candidate.0 <= from.0 {
+) -> LocalTime {
+    for add in 0..8 {
+        let candidate = LocalTime::new(after.days + add, hour, minute);
+        if candidate <= after {
             continue;
         }
-        let day = Weekday::from_unix_days(days);
+        let day = Weekday::from_unix_days(candidate.days);
         if weekdays_only && matches!(day, Weekday::Saturday | Weekday::Sunday) {
             continue;
         }
@@ -1601,7 +1792,7 @@ fn next_civil_after(
         }
         return candidate;
     }
-    from_civil(start.days + 1, hour, minute, tz_offset_minutes)
+    LocalTime::new(after.days + 1, hour, minute)
 }
 
 #[cfg(test)]
@@ -1610,9 +1801,40 @@ mod tests {
 
     const NINE: i64 = 9 * HOUR_MS;
 
+    fn utc() -> LocalZone {
+        LocalZone::utc()
+    }
+
+    fn fixed(minutes: i32) -> LocalZone {
+        LocalZone::fixed_offset(minutes)
+    }
+
+    /// A zone with real daylight-saving rules, from a POSIX TZ string, so the
+    /// tests never depend on this computer's zone database.
+    fn rules(posix: &str) -> LocalZone {
+        LocalZone::new(jiff::tz::TimeZone::posix(posix).expect("valid zone rules"))
+    }
+
+    fn from_civil(days: i64, hour: u8, minute: u8, zone: &LocalZone) -> Timestamp {
+        zone.instant(LocalTime::new(days, hour, minute))
+    }
+
+    fn civil_clock(at: Timestamp, zone: &LocalZone) -> LocalTime {
+        zone.local(at)
+    }
+
+    /// The instant of a UTC date and time, written the way people read it.
+    fn utc_at(year: i64, month: i64, day: i64, hour: i64, minute: i64) -> Timestamp {
+        Timestamp(days_from_civil(year, month, day) * DAY_MS + hour * HOUR_MS + minute * MINUTE_MS)
+    }
+
+    fn date(year: i64, month: i64, day: i64) -> i64 {
+        days_from_civil(year, month, day)
+    }
+
     /// Wording whose meaning does not depend on today's date.
     fn parse(words: &str) -> ScheduleCadence {
-        parse_cadence(words, Timestamp(0), 0).expect("understood cadence")
+        parse_cadence(words, Timestamp(0), &utc()).expect("understood cadence")
     }
 
     fn book_with(item: ScheduleItem) -> ScheduleBook {
@@ -1626,7 +1848,7 @@ mod tests {
     #[test]
     fn a_new_workspace_has_no_schedules() {
         assert_eq!(default_schedules(), Vec::<ScheduleItem>::new());
-        let stats = compute_stats(&ScheduleBook::default(), Timestamp(0));
+        let stats = compute_stats(&ScheduleBook::default(), Timestamp(0), &utc());
         assert_eq!(stats.total_schedules, 0);
         assert_eq!(stats.active_schedules, 0);
         assert_eq!(stats.runs_today, 0);
@@ -1756,7 +1978,7 @@ mod tests {
                 "{phrase} became {cadence:?}"
             );
             assert_eq!(
-                next_run_after(cadence, 0, now),
+                next_run_after(cadence, &utc(), now),
                 Timestamp(now.0 + MINUTE_MS)
             );
             let label = cadence.label();
@@ -1765,7 +1987,7 @@ mod tests {
         }
         let once = parse("just once");
         assert_eq!(once, ScheduleCadence::Once { delay_ms: 0 });
-        let once_next = next_run_after(once, 0, now);
+        let once_next = next_run_after(once, &utc(), now);
         assert_eq!(once_next, now);
         assert!(once_next.0 - now.0 < MINUTE_MS);
         assert_eq!(once.label(), "Once, soon");
@@ -1783,7 +2005,7 @@ mod tests {
             "text Ryan: wake up from sovra",
             None,
             now,
-            0,
+            &utc(),
         )
         .expect("create");
         assert_eq!(
@@ -1796,10 +2018,10 @@ mod tests {
         assert!(!item.cadence_label().contains("Every day"));
         assert_eq!(item.next_run_at, Timestamp(MINUTE_MS));
 
-        let too_soon = tick(&mut book, Timestamp(MINUTE_MS - 1));
+        let too_soon = tick(&mut book, Timestamp(MINUTE_MS - 1), &utc());
         assert_eq!(too_soon.fire, Vec::new());
 
-        let due = tick(&mut book, Timestamp(MINUTE_MS));
+        let due = tick(&mut book, Timestamp(MINUTE_MS), &utc());
         assert_eq!(due.fire.len(), 1);
         assert!(due.fire[0].prompt.contains("wake up from sovra"));
         let session = due.fire[0].session_id.clone();
@@ -1812,7 +2034,7 @@ mod tests {
             Timestamp(MINUTE_MS + 1)
         ));
 
-        let later = tick(&mut book, Timestamp(MINUTE_MS * 10));
+        let later = tick(&mut book, Timestamp(MINUTE_MS * 10), &utc());
         assert_eq!(later.fire, Vec::new(), "one-shot must not fire again");
         assert_eq!(later.skipped, Vec::<String>::new());
         assert_eq!(book.schedules[0].status, ScheduleStatus::Paused);
@@ -1833,7 +2055,7 @@ mod tests {
             "Send Ryan a WhatsApp: wake up from sovra",
             Some(send.clone()),
             Timestamp(0),
-            0,
+            &utc(),
         )
         .expect("create");
         assert_eq!(item.send.as_ref(), Some(&send));
@@ -1847,7 +2069,7 @@ mod tests {
         assert_eq!(missing.send, None);
         assert_eq!(missing.research, None);
 
-        let due = tick(&mut book, Timestamp(MINUTE_MS));
+        let due = tick(&mut book, Timestamp(MINUTE_MS), &utc());
         assert_eq!(due.fire.len(), 1);
         assert_eq!(due.fire[0].send.as_ref(), Some(&send));
         assert_eq!(
@@ -1866,7 +2088,7 @@ mod tests {
                     text: "hi".into(),
                 }),
                 Timestamp(0),
-                0,
+                &utc(),
             )
             .is_err()
         );
@@ -1881,7 +2103,7 @@ mod tests {
                 text: "wake up from sovra".into(),
             }),
             Timestamp(0),
-            0,
+            &utc(),
         );
         let err = name_only.expect_err("first name is not a timed-send recipient");
         assert!(err.to_string().contains("first name"), "{err}");
@@ -1898,10 +2120,10 @@ mod tests {
                 text: "wake up from sovra".into(),
             }),
             Timestamp(0),
-            0,
+            &utc(),
         )
         .expect("phone is concrete");
-        let due_failed = tick(&mut failed_book, Timestamp(MINUTE_MS));
+        let due_failed = tick(&mut failed_book, Timestamp(MINUTE_MS), &utc());
         assert_eq!(due_failed.fire.len(), 1);
         assert!(complete_run(
             &mut failed_book,
@@ -1924,11 +2146,11 @@ mod tests {
             "Say hello",
             None,
             Timestamp(5_000),
-            0,
+            &utc(),
         )
         .expect("create soon");
         assert_eq!(soon.cadence_label(), "Once, soon");
-        let first = tick(&mut soon_book, Timestamp(5_000));
+        let first = tick(&mut soon_book, Timestamp(5_000), &utc());
         assert_eq!(first.fire.len(), 1);
         assert!(complete_run(
             &mut soon_book,
@@ -1937,7 +2159,7 @@ mod tests {
             None,
             Timestamp(5_001)
         ));
-        let again = tick(&mut soon_book, Timestamp(5_000 + DAY_MS));
+        let again = tick(&mut soon_book, Timestamp(5_000 + DAY_MS), &utc());
         assert_eq!(again.fire, Vec::new());
     }
 
@@ -1954,12 +2176,12 @@ mod tests {
                 },
                 "{phrase}"
             );
-            let midnight = from_civil(20_000, 0, 0, DUBAI);
-            let next = next_run_after(cadence, DUBAI, midnight);
-            assert_eq!(next, from_civil(20_000, 6, 15, DUBAI), "{phrase}");
-            let utc = civil_clock(next, 0);
+            let midnight = from_civil(20_000, 0, 0, &fixed(DUBAI));
+            let next = next_run_after(cadence, &fixed(DUBAI), midnight);
+            assert_eq!(next, from_civil(20_000, 6, 15, &fixed(DUBAI)), "{phrase}");
+            let utc = civil_clock(next, &utc());
             assert_eq!((utc.hour, utc.minute), (2, 15), "{phrase}");
-            let dubai = civil_clock(next, DUBAI);
+            let dubai = civil_clock(next, &fixed(DUBAI));
             assert_eq!((dubai.hour, dubai.minute), (6, 15), "{phrase}");
         }
     }
@@ -1967,16 +2189,16 @@ mod tests {
     #[test]
     fn next_run_advances_from_the_supplied_timestamp() {
         let daily = ScheduleCadence::Daily { hour: 9, minute: 0 };
-        assert_eq!(next_run_after(daily, 0, Timestamp(0)), Timestamp(NINE));
+        assert_eq!(next_run_after(daily, &utc(), Timestamp(0)), Timestamp(NINE));
         assert_eq!(
-            next_run_after(daily, 0, Timestamp(NINE)),
+            next_run_after(daily, &utc(), Timestamp(NINE)),
             Timestamp(NINE + DAY_MS)
         );
         let weekdays = ScheduleCadence::Weekdays { hour: 9, minute: 0 };
         // Friday 15:00 UTC 1970-01-02 → Monday 09:00.
         let friday_afternoon = Timestamp(DAY_MS + 15 * HOUR_MS);
         assert_eq!(
-            next_run_after(weekdays, 0, friday_afternoon),
+            next_run_after(weekdays, &utc(), friday_afternoon),
             Timestamp(4 * DAY_MS + NINE)
         );
         let fridays = ScheduleCadence::Weekly {
@@ -1985,11 +2207,15 @@ mod tests {
             minute: 0,
         };
         assert_eq!(
-            next_run_after(fridays, 0, Timestamp(0)),
+            next_run_after(fridays, &utc(), Timestamp(0)),
             Timestamp(DAY_MS + 16 * HOUR_MS)
         );
         assert_eq!(
-            next_run_after(ScheduleCadence::EveryHours { hours: 4 }, 0, Timestamp(0)),
+            next_run_after(
+                ScheduleCadence::EveryHours { hours: 4 },
+                &utc(),
+                Timestamp(0)
+            ),
             Timestamp(4 * HOUR_MS)
         );
     }
@@ -2007,8 +2233,9 @@ mod tests {
             created_at: Timestamp(0),
             next_run_at: Timestamp(NINE),
             tz_offset_minutes: 0,
+            due_local: None,
         });
-        let effect = tick(&mut book, Timestamp(NINE));
+        let effect = tick(&mut book, Timestamp(NINE), &utc());
         assert_eq!(effect.fire, Vec::new());
         assert_eq!(effect.skipped, Vec::<String>::new());
     }
@@ -2026,20 +2253,21 @@ mod tests {
             created_at: Timestamp(0),
             next_run_at: Timestamp(NINE),
             tz_offset_minutes: 0,
+            due_local: None,
         });
-        let first = tick(&mut book, Timestamp(NINE));
+        let first = tick(&mut book, Timestamp(NINE), &utc());
         assert_eq!(first.fire.len(), 1);
         assert_eq!(first.fire[0].prompt, "[Schedule: Brief] Say hello");
         assert!(book.in_flight("sched-1"));
         book.schedules[0].next_run_at = Timestamp(NINE);
-        let second = tick(&mut book, Timestamp(NINE));
+        let second = tick(&mut book, Timestamp(NINE), &utc());
         assert_eq!(second.fire, Vec::new());
         assert_eq!(second.skipped, ["sched-1"]);
         let now = Timestamp(NINE + DAY_MS);
         assert!(fail_stale_runs(&mut book, now));
         assert!(!book.in_flight("sched-1"));
         let next = book.schedules[0].next_run_at;
-        let third = tick(&mut book, next);
+        let third = tick(&mut book, next, &utc());
         assert_eq!(third.fire.len(), 1);
         assert_eq!(third.skipped, Vec::<String>::new());
     }
@@ -2057,6 +2285,7 @@ mod tests {
             created_at: Timestamp(0),
             next_run_at: Timestamp(NINE + DAY_MS),
             tz_offset_minutes: 0,
+            due_local: None,
         });
         book.runs = vec![
             ScheduleRun {
@@ -2087,7 +2316,7 @@ mod tests {
                 error: None,
             },
         ];
-        let stats = compute_stats(&book, Timestamp(NINE + 3 * HOUR_MS));
+        let stats = compute_stats(&book, Timestamp(NINE + 3 * HOUR_MS), &utc());
         assert_eq!(stats.total_schedules, 1);
         assert_eq!(stats.active_schedules, 1);
         assert_eq!(stats.runs_today, 3);
@@ -2121,7 +2350,7 @@ mod tests {
             request,
             std::slice::from_ref(&group),
             Timestamp(0),
-            240,
+            &fixed(240),
         )
         .expect("unique group");
         assert!(item.send.is_none());
@@ -2149,7 +2378,7 @@ mod tests {
             },
             std::slice::from_ref(&group),
             Timestamp(0),
-            240,
+            &fixed(240),
         )
         .expect("exact id");
         assert_eq!(by_id.research.expect("bound").recipient, group.id);
@@ -2171,7 +2400,7 @@ mod tests {
             },
             &[group.clone(), twin],
             Timestamp(0),
-            240,
+            &fixed(240),
         )
         .expect_err("ambiguous name");
         assert!(err.0.contains("More than one"), "{err}");
@@ -2190,7 +2419,7 @@ mod tests {
             },
             std::slice::from_ref(&group),
             Timestamp(0),
-            240,
+            &fixed(240),
         )
         .expect_err("unknown group");
         assert!(err.0.contains("can't find"), "{err}");
@@ -2208,7 +2437,7 @@ mod tests {
             },
             std::slice::from_ref(&group),
             Timestamp(0),
-            240,
+            &fixed(240),
         )
         .expect_err("telegram");
         assert!(err.0.contains("WhatsApp"), "{err}");
@@ -2225,7 +2454,7 @@ mod tests {
             },
             std::slice::from_ref(&group),
             Timestamp(0),
-            240,
+            &fixed(240),
         )
         .expect_err("empty query");
         assert!(err.0.contains("Say what to search for"), "{err}");
@@ -2267,9 +2496,13 @@ mod tests {
             created_at: Timestamp(0),
             next_run_at: Timestamp(7 * HOUR_MS + 30 * MINUTE_MS + DAY_MS),
             tz_offset_minutes: 0,
+            due_local: None,
         };
         assert_eq!(item.cadence_label(), "Every day at 7:30");
-        assert_eq!(item.next_run_label(Timestamp(0)), "Tomorrow at 7:30");
+        assert_eq!(
+            item.next_run_label(Timestamp(0), &utc()),
+            "Tomorrow at 7:30"
+        );
         assert_eq!(item.last_result_label(&[], Timestamp(0)), "Never run");
         assert!(!item.cadence_label().contains("GST"));
     }
@@ -2321,7 +2554,7 @@ mod tests {
             "whenever you like",
             "soonish",
         ] {
-            let refused = parse_cadence(phrase, Timestamp(0), 0);
+            let refused = parse_cadence(phrase, Timestamp(0), &utc());
             assert!(refused.is_err(), "{phrase} became {refused:?}");
         }
         let mut book = ScheduleBook::default();
@@ -2332,7 +2565,7 @@ mod tests {
             "Remind me to stretch",
             None,
             Timestamp(0),
-            0,
+            &utc(),
         )
         .expect_err("a refused cadence saves nothing");
         assert!(error.0.contains("every hour"), "{error}");
@@ -2344,34 +2577,37 @@ mod tests {
         // A Friday, 10:00 in Dubai.
         let friday = 20_000;
         assert_eq!(Weekday::from_unix_days(friday), Weekday::Friday);
-        let tz = 240;
-        let now = from_civil(friday, 10, 0, tz);
-        let once_at = |phrase: &str| match parse_cadence(phrase, now, tz) {
-            Ok(ScheduleCadence::Once { delay_ms }) => Timestamp(now.0 + delay_ms),
+        let tz = fixed(240);
+        let now = from_civil(friday, 10, 0, &tz);
+        let once_at = |phrase: &str| match parse_cadence(phrase, now, &tz) {
+            Ok(ScheduleCadence::OnceAt { at }) => tz.instant(at),
             other => panic!("{phrase} became {other:?}"),
         };
-        assert_eq!(once_at("tomorrow at 9"), from_civil(friday + 1, 9, 0, tz));
-        assert_eq!(once_at("tomorrow"), from_civil(friday + 1, 9, 0, tz));
+        assert_eq!(once_at("tomorrow at 9"), from_civil(friday + 1, 9, 0, &tz));
+        assert_eq!(once_at("tomorrow"), from_civil(friday + 1, 9, 0, &tz));
         assert_eq!(
             once_at("tomorrow evening at 7"),
-            from_civil(friday + 1, 19, 0, tz)
+            from_civil(friday + 1, 19, 0, &tz)
         );
-        assert_eq!(once_at("today at 5 pm"), from_civil(friday, 17, 0, tz));
-        assert_eq!(once_at("tonight"), from_civil(friday, 21, 0, tz));
-        assert_eq!(once_at("this evening at 7"), from_civil(friday, 19, 0, tz));
-        assert_eq!(once_at("this afternoon"), from_civil(friday, 15, 0, tz));
+        assert_eq!(once_at("today at 5 pm"), from_civil(friday, 17, 0, &tz));
+        assert_eq!(once_at("tonight"), from_civil(friday, 21, 0, &tz));
+        assert_eq!(once_at("this evening at 7"), from_civil(friday, 19, 0, &tz));
+        assert_eq!(once_at("this afternoon"), from_civil(friday, 15, 0, &tz));
         assert_eq!(
             once_at("next Monday at 8"),
-            from_civil(friday + 3, 8, 0, tz)
+            from_civil(friday + 3, 8, 0, &tz)
         );
-        assert_eq!(once_at("this friday at 4pm"), from_civil(friday, 16, 0, tz));
+        assert_eq!(
+            once_at("this friday at 4pm"),
+            from_civil(friday, 16, 0, &tz)
+        );
         assert!(
-            parse_cadence("today at 9", now, tz).is_err(),
+            parse_cadence("today at 9", now, &tz).is_err(),
             "already passed"
         );
-        assert!(parse_cadence("today", now, tz).is_err(), "needs a time");
+        assert!(parse_cadence("today", now, &tz).is_err(), "needs a time");
         assert_eq!(
-            parse_cadence("every friday at 4pm", now, tz),
+            parse_cadence("every friday at 4pm", now, &tz),
             Ok(ScheduleCadence::Weekly {
                 weekday: Weekday::Friday,
                 hour: 16,
@@ -2388,12 +2624,12 @@ mod tests {
             "Call mum",
             None,
             now,
-            tz,
+            &tz,
         )
         .expect("create");
-        assert_eq!(item.next_run_at, from_civil(friday + 1, 9, 0, tz));
-        assert_eq!(item.cadence_label(), "Once, in 23 hours");
-        assert_eq!(item.next_run_label(now), "Tomorrow at 9:00");
+        assert_eq!(item.next_run_at, from_civil(friday + 1, 9, 0, &tz));
+        assert_eq!(item.cadence_label(), "Once, on 5 Oct at 9:00");
+        assert_eq!(item.next_run_label(now, &tz), "Tomorrow at 9:00");
         let uneven = create_in_book(
             &mut book,
             "Lunch",
@@ -2401,15 +2637,11 @@ mod tests {
             "Lunch",
             None,
             now,
-            tz,
+            &tz,
         )
         .expect("create");
-        assert_eq!(
-            uneven.cadence_label(),
-            "Once",
-            "the next-run time says when"
-        );
-        let fired = tick(&mut book, item.next_run_at);
+        assert_eq!(uneven.cadence_label(), "Once, on 5 Oct at 12:15");
+        let fired = tick(&mut book, item.next_run_at, &tz);
         assert_eq!(fired.fire.len(), 1);
         assert_eq!(book.schedules[0].status, ScheduleStatus::Paused);
         assert_eq!(book.schedules[1].status, ScheduleStatus::Active);
@@ -2425,18 +2657,22 @@ mod tests {
             "Check the news",
             None,
             Timestamp(0),
-            0,
+            &utc(),
         )
         .expect("create");
-        let first = tick(&mut book, item.next_run_at);
+        let first = tick(&mut book, item.next_run_at, &utc());
         assert_eq!(first.fire.len(), 1);
         let stuck = first.fire[0].session_id.clone();
 
-        let second = tick(&mut book, Timestamp(item.next_run_at.0 + HOUR_MS));
+        let second = tick(&mut book, Timestamp(item.next_run_at.0 + HOUR_MS), &utc());
         assert_eq!(second.skipped, vec![item.id.clone()], "still running");
         assert_eq!(second.timed_out, Vec::<String>::new());
 
-        let third = tick(&mut book, Timestamp(item.next_run_at.0 + MAX_RUN_MS));
+        let third = tick(
+            &mut book,
+            Timestamp(item.next_run_at.0 + MAX_RUN_MS),
+            &utc(),
+        );
         assert_eq!(third.timed_out, vec![stuck.clone()]);
         assert_eq!(third.fire.len(), 1, "the task runs again");
         assert!(third.changed());
@@ -2453,7 +2689,14 @@ mod tests {
                 .is_some_and(|why| why.contains("two hours")),
             "{closed:?}"
         );
-        assert!(!tick(&mut book, Timestamp(item.next_run_at.0 + MAX_RUN_MS)).changed());
+        assert!(
+            !tick(
+                &mut book,
+                Timestamp(item.next_run_at.0 + MAX_RUN_MS),
+                &utc()
+            )
+            .changed()
+        );
     }
 
     #[test]
@@ -2467,17 +2710,25 @@ mod tests {
             "Brief me",
             None,
             now,
-            60,
+            &fixed(60),
         )
         .expect("daily");
-        let hourly = create_in_book(&mut book, "Ping", "every 4 hours", "Ping", None, now, 60)
-            .expect("hourly");
-        assert!(book.adopt_timezone(0));
-        assert!(!book.adopt_timezone(0), "already on this offset");
+        let hourly = create_in_book(
+            &mut book,
+            "Ping",
+            "every 4 hours",
+            "Ping",
+            None,
+            now,
+            &fixed(60),
+        )
+        .expect("hourly");
+        assert!(book.follow_zone(&utc()));
+        assert!(!book.follow_zone(&utc()), "already in this zone");
         let moved = &book.schedules[0];
         assert_eq!(moved.tz_offset_minutes, 0);
         assert_eq!(moved.next_run_at, Timestamp(daily.next_run_at.0 + HOUR_MS));
-        let wall = civil_clock(moved.next_run_at, 0);
+        let wall = civil_clock(moved.next_run_at, &utc());
         assert_eq!((wall.hour, wall.minute), (9, 0));
         assert_eq!(book.schedules[1].next_run_at, hourly.next_run_at);
     }
@@ -2492,11 +2743,11 @@ mod tests {
             "Renew",
             None,
             Timestamp(0),
-            0,
+            &utc(),
         )
         .expect("create");
         assert_eq!(item.cadence_label(), "Once, in 30 days");
-        assert_eq!(item.next_run_label(Timestamp(0)), "31 Jan at 0:00");
+        assert_eq!(item.next_run_label(Timestamp(0), &utc()), "31 Jan at 0:00");
         assert_eq!(civil_date(0), "1 Jan");
         assert_eq!(civil_date(20_000), "4 Oct");
         assert_eq!(civil_date(11_016), "29 Feb");
@@ -2539,7 +2790,7 @@ mod tests {
             assert_eq!(parse(&label), cadence, "{label}");
         }
         assert_eq!(parse("Once"), ScheduleCadence::Once { delay_ms: 0 });
-        assert!(parse_cadence("twice a day", Timestamp(0), 0).is_err());
+        assert!(parse_cadence("twice a day", Timestamp(0), &utc()).is_err());
         assert_eq!(
             parse("once a week on monday"),
             ScheduleCadence::Weekly {
@@ -2564,11 +2815,15 @@ mod tests {
                 text: "hello".into(),
             }),
             Timestamp(0),
-            0,
+            &utc(),
         )
         .expect("create");
-        assert_eq!(tick(&mut book, item.next_run_at).fire.len(), 1);
-        let later = tick(&mut book, Timestamp(item.next_run_at.0 + 3 * HOUR_MS));
+        assert_eq!(tick(&mut book, item.next_run_at, &utc()).fire.len(), 1);
+        let later = tick(
+            &mut book,
+            Timestamp(item.next_run_at.0 + 3 * HOUR_MS),
+            &utc(),
+        );
         assert_eq!(later.timed_out, Vec::<String>::new());
         assert_eq!(
             later.fire,
@@ -2596,10 +2851,10 @@ mod tests {
             "/web-search top headlines",
             None,
             Timestamp(0),
-            0,
+            &utc(),
         )
         .expect("create");
-        let effect = tick(&mut book, Timestamp(2 * 3_600_000));
+        let effect = tick(&mut book, Timestamp(2 * 3_600_000), &utc());
         assert_eq!(effect.fire[0].prompt, "/web-search top headlines");
     }
 
@@ -2636,73 +2891,6 @@ mod tests {
         assert!(empty.contains("Say what your team should do"), "{empty}");
     }
 
-    /// The rules cron settled on for a clock change: a task inside the hour
-    /// that never happens runs soon after the change, and one inside the hour
-    /// that happens twice runs once.
-    #[test]
-    fn a_skipped_hour_runs_soon_after_and_a_repeated_hour_runs_once() {
-        const HOUR: i64 = 3_600_000;
-        let run = |book: &mut ScheduleBook, at: i64| {
-            let effect = tick(book, Timestamp(at));
-            for fire in &effect.fire {
-                complete_run(book, &fire.session_id, true, None, Timestamp(at));
-            }
-            effect.fire.len()
-        };
-
-        // Spring forward: at 02:00 the clock jumps to 03:00, so 02:30 never comes.
-        let mut book = ScheduleBook::default();
-        create_in_book(
-            &mut book,
-            "Spring",
-            "every day at 2:30",
-            "Hi",
-            None,
-            Timestamp(0),
-            0,
-        )
-        .expect("create");
-        assert_eq!(run(&mut book, 2 * HOUR - 1), 0, "not due before the change");
-        assert!(book.adopt_timezone(60));
-        assert_eq!(
-            run(&mut book, 2 * HOUR),
-            1,
-            "runs straight after the change"
-        );
-        assert_eq!(
-            book.schedules[0].next_run_at,
-            Timestamp(24 * HOUR + 90 * 60_000),
-            "then 02:30 by the new clock the next day"
-        );
-
-        // Fall back: at 02:00 the clock returns to 01:00, so 01:30 comes twice.
-        let mut book = ScheduleBook::default();
-        create_in_book(
-            &mut book,
-            "Autumn",
-            "every day at 1:30",
-            "Hi",
-            None,
-            Timestamp(0),
-            60,
-        )
-        .expect("create");
-        let first = 30 * 60_000;
-        assert_eq!(book.schedules[0].next_run_at, Timestamp(first));
-        assert_eq!(run(&mut book, first), 1, "the first 01:30");
-        assert!(book.adopt_timezone(0));
-        assert_eq!(
-            run(&mut book, first + HOUR),
-            0,
-            "the second 01:30 does not run again"
-        );
-        assert_eq!(
-            book.schedules[0].next_run_at,
-            Timestamp(24 * HOUR + 90 * 60_000),
-            "next is 01:30 by the new clock the next day"
-        );
-    }
-
     /// A message reaches someone else, so it is not sent long after its time.
     /// A prompt run still catches up once, as before.
     #[test]
@@ -2728,13 +2916,13 @@ mod tests {
                 "Good morning",
                 send,
                 Timestamp(0),
-                0,
+                &utc(),
             )
             .expect("create");
         }
         // Sovra was closed at 9:00 and opened at 10:30.
         let late = Timestamp(10 * HOUR + 30 * 60_000);
-        let effect = tick(&mut book, late);
+        let effect = tick(&mut book, late, &utc());
         assert_eq!(effect.fire.len(), 1, "only the prompt catches up");
         assert_eq!(effect.fire[0].name, "Briefing");
         assert_eq!(effect.too_late.len(), 2);
@@ -2768,11 +2956,403 @@ mod tests {
             "Hi",
             send(),
             Timestamp(0),
-            0,
+            &utc(),
         )
         .expect("create");
-        let effect = tick(&mut book, Timestamp(9 * HOUR + 59 * 60_000));
+        let effect = tick(&mut book, Timestamp(9 * HOUR + 59 * 60_000), &utc());
         assert_eq!(effect.fire.len(), 1);
         assert_eq!(effect.too_late, Vec::<String>::new());
+    }
+
+    /// Regression: "9.30 pm" was saved as 9:30 in the morning, because a
+    /// separate "pm" was only joined to a time written with a colon.
+    #[test]
+    fn a_time_written_with_a_dot_keeps_its_pm() {
+        let daily = |hour, minute| ScheduleCadence::Daily { hour, minute };
+        assert_eq!(parse("every day at 9.30 pm"), daily(21, 30));
+        assert_eq!(parse("every day at 4.15 pm"), daily(16, 15));
+        assert_eq!(parse("every day at 9.30pm"), daily(21, 30));
+        assert_eq!(parse("every day at 9.30 p.m."), daily(21, 30));
+        assert_eq!(parse("every day at 7.45 am"), daily(7, 45));
+        assert_eq!(parse("every day at 9.30"), daily(9, 30));
+        assert_eq!(parse("every day at 9:30."), daily(9, 30));
+    }
+
+    /// Regression: "12 midnight" and "every night at 12" were read as noon.
+    #[test]
+    fn twelve_at_night_is_midnight_and_twelve_alone_is_noon() {
+        let daily = |hour, minute| ScheduleCadence::Daily { hour, minute };
+        assert_eq!(parse("every day at 12 midnight"), daily(0, 0));
+        assert_eq!(parse("every night at 12"), daily(0, 0));
+        assert_eq!(parse("nightly at 12"), daily(0, 0));
+        assert_eq!(parse("every night at 12:30"), daily(0, 30));
+        assert_eq!(parse("nightly at 10"), daily(22, 0));
+        assert_eq!(parse("every day at 12 noon"), daily(12, 0));
+        assert_eq!(parse("every day at 12"), daily(12, 0));
+        assert_eq!(parse("every day at 12am"), daily(0, 0));
+        assert_eq!(parse("every day at 12pm"), daily(12, 0));
+        assert_eq!(parse("every night at 12pm"), daily(12, 0), "as written");
+
+        // A Friday, 22:00 in Dubai: "tonight at 12" is the coming midnight.
+        let friday = 20_000;
+        let tz = fixed(240);
+        let now = from_civil(friday, 22, 0, &tz);
+        let once_at = |phrase: &str| match parse_cadence(phrase, now, &tz) {
+            Ok(ScheduleCadence::OnceAt { at }) => tz.instant(at),
+            other => panic!("{phrase} became {other:?}"),
+        };
+        let coming_midnight = from_civil(friday + 1, 0, 0, &tz);
+        assert_eq!(once_at("tonight at 12"), coming_midnight);
+        assert_eq!(once_at("tonight at midnight"), coming_midnight);
+        assert_eq!(once_at("today at midnight"), coming_midnight);
+        assert_eq!(
+            once_at("tonight at 12:30"),
+            from_civil(friday + 1, 0, 30, &tz)
+        );
+        assert_eq!(
+            once_at("tomorrow night at 12"),
+            from_civil(friday + 2, 0, 0, &tz)
+        );
+        assert_eq!(once_at("tonight at 11"), from_civil(friday, 23, 0, &tz));
+        assert!(
+            parse_cadence("today at 12", now, &tz).is_err(),
+            "noon today has passed"
+        );
+    }
+
+    /// Regression: "Mondays and Fridays" ran on Mondays only, and "every day
+    /// except Sunday" ran on Sundays only. Sovra cannot follow these, so it says so.
+    #[test]
+    fn several_days_or_a_day_left_out_are_refused_not_guessed() {
+        for phrase in [
+            "Mondays and Fridays at 9",
+            "Tuesdays and Thursdays",
+            "every monday, wednesday and friday at 8",
+            "every day except Sunday",
+            "every day except sundays at 9",
+            "every day but not Saturday",
+            "daily other than Sunday",
+            "every day apart from Friday",
+            "weekdays except Friday",
+            "weekdays and Saturdays at 10",
+            "next Monday and Friday at 9",
+        ] {
+            let refused = parse_cadence(phrase, Timestamp(0), &utc());
+            assert!(refused.is_err(), "{phrase} became {refused:?}");
+        }
+        let several = parse_cadence("Mondays and Fridays at 9", Timestamp(0), &utc())
+            .expect_err("several days");
+        assert!(several.0.contains("one task for each day"), "{several}");
+        let except =
+            parse_cadence("every day except Sunday", Timestamp(0), &utc()).expect_err("except");
+        assert!(except.0.contains("skip"), "{except}");
+        assert_eq!(
+            parse("mondays and mondays at 9"),
+            ScheduleCadence::Weekly {
+                weekday: Weekday::Monday,
+                hour: 9,
+                minute: 0
+            },
+            "one day said twice is still one day"
+        );
+    }
+
+    const NEW_YORK: &str = "EST5EDT,M3.2.0,M11.1.0";
+    const LONDON: &str = "GMT0BST,M3.5.0/1,M10.5.0";
+    const SYDNEY: &str = "AEST-10AEDT,M10.1.0,M4.1.0/3";
+    const KOLKATA: &str = "IST-5:30";
+    const LORD_HOWE: &str = "<+1030>-10:30<+11>-11,M10.1.0,M4.1.0";
+    const DUBAI_RULES: &str = "<+04>-4";
+
+    fn daily_task(book: &mut ScheduleBook, cadence: &str, now: Timestamp, zone: &LocalZone) {
+        create_in_book(book, cadence, cadence, "Hi", None, now, zone).expect("create");
+    }
+
+    /// Ticks at `at` and finishes what fired. Returns how many fired.
+    fn run_at(book: &mut ScheduleBook, at: Timestamp, zone: &LocalZone) -> usize {
+        let effect = tick(book, at, zone);
+        for fire in &effect.fire {
+            complete_run(book, &fire.session_id, true, None, at);
+        }
+        effect.fire.len()
+    }
+
+    /// New York springs forward at 02:00 on 8 March 2026: 02:30 never
+    /// happens. The task runs at the first moment after the gap, 03:00, and is
+    /// not skipped; the next day it is back at 02:30.
+    #[test]
+    fn a_time_the_clocks_skip_runs_straight_after_the_gap() {
+        let zone = rules(NEW_YORK);
+        let mut book = ScheduleBook::default();
+        daily_task(
+            &mut book,
+            "every day at 2:30",
+            utc_at(2026, 3, 7, 17, 0),
+            &zone,
+        );
+        let jump = utc_at(2026, 3, 8, 7, 0);
+        assert_eq!(book.schedules[0].next_run_at, jump, "03:00 EDT");
+        assert_eq!(run_at(&mut book, Timestamp(jump.0 - 1), &zone), 0);
+        assert_eq!(run_at(&mut book, jump, &zone), 1);
+        assert_eq!(
+            book.schedules[0].next_run_at,
+            utc_at(2026, 3, 9, 6, 30),
+            "02:30 EDT the next day"
+        );
+    }
+
+    /// New York falls back at 02:00 on 1 November 2026: 01:30 happens twice.
+    /// The task runs once, at the first, even when Sovra only wakes during the
+    /// second.
+    #[test]
+    fn a_time_that_happens_twice_runs_once_at_the_first() {
+        let zone = rules(NEW_YORK);
+        let created = utc_at(2026, 10, 31, 16, 0);
+        let first = utc_at(2026, 11, 1, 5, 30);
+        let second = utc_at(2026, 11, 1, 6, 30);
+        let next_day = utc_at(2026, 11, 2, 6, 30);
+
+        let mut book = ScheduleBook::default();
+        daily_task(&mut book, "every day at 1:30", created, &zone);
+        assert_eq!(book.schedules[0].next_run_at, first, "01:30 EDT");
+        assert_eq!(run_at(&mut book, first, &zone), 1);
+        assert_eq!(
+            run_at(&mut book, second, &zone),
+            0,
+            "not again at 01:30 EST"
+        );
+        assert_eq!(book.schedules[0].next_run_at, next_day);
+
+        // Asleep through the first 01:30; it catches up once in the second hour.
+        let mut book = ScheduleBook::default();
+        daily_task(&mut book, "every day at 1:30", created, &zone);
+        assert_eq!(run_at(&mut book, utc_at(2026, 11, 1, 6, 20), &zone), 1);
+        assert_eq!(run_at(&mut book, second, &zone), 0);
+        assert_eq!(book.schedules[0].next_run_at, next_day);
+    }
+
+    /// London's clocks change on a Sunday; a Monday 9:00 task is 9:00 on the
+    /// wall on both sides of it, worked out before the change happens.
+    #[test]
+    fn a_weekly_task_keeps_its_time_across_daylight_saving() {
+        let zone = rules(LONDON);
+        let mut book = ScheduleBook::default();
+        daily_task(&mut book, "Mondays at 9", utc_at(2026, 3, 27, 12, 0), &zone);
+        assert_eq!(
+            book.schedules[0].next_run_at,
+            utc_at(2026, 3, 30, 8, 0),
+            "9:00 BST is 08:00 UTC"
+        );
+        assert_eq!(run_at(&mut book, utc_at(2026, 3, 30, 8, 0), &zone), 1);
+        assert_eq!(book.schedules[0].next_run_at, utc_at(2026, 4, 6, 8, 0));
+
+        let mut book = ScheduleBook::default();
+        daily_task(
+            &mut book,
+            "Mondays at 9",
+            utc_at(2026, 10, 23, 12, 0),
+            &zone,
+        );
+        assert_eq!(
+            book.schedules[0].next_run_at,
+            utc_at(2026, 10, 26, 9, 0),
+            "9:00 GMT after the clocks go back"
+        );
+    }
+
+    /// "Tomorrow at 9" set the evening before the clocks change runs at 9:00
+    /// by the new clock, even when Sovra is closed over the change: the saved
+    /// task is read back later and nothing has to notice the change.
+    #[test]
+    fn a_one_off_across_daylight_saving_runs_at_its_clock_time_after_a_restart() {
+        let zone = rules(LONDON);
+        let mut book = ScheduleBook::default();
+        let now = utc_at(2026, 3, 28, 20, 0);
+        let item = create_in_book(&mut book, "Call", "tomorrow at 9", "Call", None, now, &zone)
+            .expect("create");
+        let nine_bst = utc_at(2026, 3, 29, 8, 0);
+        assert_eq!(item.next_run_at, nine_bst);
+        assert_eq!(item.next_run_label(now, &zone), "Tomorrow at 9:00");
+        let monday = create_in_book(
+            &mut book,
+            "Bins",
+            "next Monday at 9",
+            "Bins",
+            None,
+            now,
+            &zone,
+        )
+        .expect("create");
+        assert_eq!(monday.next_run_at, utc_at(2026, 3, 30, 8, 0));
+
+        // Closed overnight; opened again after the change.
+        let saved = serde_json::to_string(&book).expect("save");
+        let mut reopened: ScheduleBook = serde_json::from_str(&saved).expect("load");
+        assert!(!reopened.follow_zone(&zone), "nothing needs moving");
+        assert_eq!(run_at(&mut reopened, Timestamp(nine_bst.0 - 1), &zone), 0);
+        assert_eq!(run_at(&mut reopened, nine_bst, &zone), 1);
+        assert_eq!(
+            run_at(&mut reopened, utc_at(2026, 3, 29, 9, 0), &zone),
+            0,
+            "once"
+        );
+    }
+
+    /// Travelling from Dubai to London: clock-time tasks follow the new wall
+    /// clock, like a phone alarm; "in 3 hours" keeps its moment.
+    #[test]
+    fn moving_zone_keeps_clock_times_and_delays() {
+        let dubai = rules(DUBAI_RULES);
+        let london = rules(LONDON);
+        let now = utc_at(2026, 12, 7, 6, 0);
+        let mut book = ScheduleBook::default();
+        daily_task(&mut book, "every day at 9", now, &dubai);
+        let tea = create_in_book(&mut book, "Tea", "in 3 hours", "Tea", None, now, &dubai)
+            .expect("delay");
+        let call = create_in_book(
+            &mut book,
+            "Call",
+            "tomorrow at 18:00",
+            "Call",
+            None,
+            now,
+            &dubai,
+        )
+        .expect("dated");
+        assert_eq!(book.schedules[0].next_run_at, utc_at(2026, 12, 8, 5, 0));
+        assert_eq!(call.next_run_at, utc_at(2026, 12, 8, 14, 0));
+
+        assert!(book.follow_zone(&london));
+        assert_eq!(book.schedules[0].next_run_at, utc_at(2026, 12, 8, 9, 0));
+        assert_eq!(
+            book.schedules[0].next_run_label(now, &london),
+            "Tomorrow at 9:00"
+        );
+        assert_eq!(book.schedules[1].next_run_at, tea.next_run_at);
+        assert_eq!(book.schedules[2].next_run_at, utc_at(2026, 12, 8, 18, 0));
+        assert!(!book.follow_zone(&london), "already there");
+    }
+
+    /// A book saved before zones were kept has only a fixed offset per task.
+    /// It loads, its clock-time tasks are placed in the person's zone, a run
+    /// missed while closed catches up exactly once, and delays keep their moment.
+    #[test]
+    fn an_older_book_with_only_offsets_moves_to_the_zone_without_losing_runs() {
+        let missed = utc_at(2026, 12, 7, 3, 0);
+        let brief = utc_at(2026, 12, 8, 5, 0);
+        let tea = utc_at(2026, 12, 7, 9, 0);
+        let old = format!(
+            r#"{{"schedules":[
+              {{"id":"sched-1","name":"Brief","cadence":{{"daily":{{"hour":9,"minute":0}}}},
+                "prompt":"Brief me","status":"active","created_at":0,
+                "next_run_at":{brief},"tz_offset_minutes":240}},
+              {{"id":"sched-2","name":"Tea","cadence":{{"once":{{"delay_ms":10800000}}}},
+                "prompt":"Tea","status":"active","created_at":0,
+                "next_run_at":{tea},"tz_offset_minutes":240}},
+              {{"id":"sched-3","name":"Walk","cadence":{{"daily":{{"hour":7,"minute":0}}}},
+                "prompt":"Walk","status":"active","created_at":0,
+                "next_run_at":{missed},"tz_offset_minutes":240}}
+            ],"runs":[],"next_seq":3}}"#,
+            brief = brief.0,
+            tea = tea.0,
+            missed = missed.0,
+        );
+        let mut book: ScheduleBook = serde_json::from_str(&old).expect("an older book loads");
+        let dubai = rules(DUBAI_RULES);
+        book.follow_zone(&dubai);
+        assert_eq!(
+            book.schedules[0].due_local,
+            Some(LocalTime::new(date(2026, 12, 8), 9, 0))
+        );
+        assert_eq!(book.schedules[0].next_run_at, brief);
+        assert_eq!(book.schedules[1].due_local, None);
+        assert_eq!(book.schedules[1].next_run_at, tea);
+
+        let now = utc_at(2026, 12, 7, 6, 0);
+        assert_eq!(run_at(&mut book, now, &dubai), 1, "the missed walk, once");
+        assert_eq!(run_at(&mut book, Timestamp(now.0 + MINUTE_MS), &dubai), 0);
+        assert_eq!(book.schedules[2].next_run_at, utc_at(2026, 12, 8, 3, 0));
+
+        book.follow_zone(&rules(LONDON));
+        assert_eq!(book.schedules[0].next_run_at, utc_at(2026, 12, 8, 9, 0));
+        assert_eq!(book.schedules[1].next_run_at, tea);
+    }
+
+    /// Sydney's daylight saving starts in October and ends in April.
+    #[test]
+    fn southern_hemisphere_daylight_saving_is_followed() {
+        let zone = rules(SYDNEY);
+        let mut book = ScheduleBook::default();
+        daily_task(
+            &mut book,
+            "every day at 9",
+            utc_at(2026, 10, 3, 0, 0),
+            &zone,
+        );
+        assert_eq!(
+            book.schedules[0].next_run_at,
+            utc_at(2026, 10, 3, 22, 0),
+            "9:00 AEDT on 4 October"
+        );
+        let mut book = ScheduleBook::default();
+        daily_task(&mut book, "every day at 9", utc_at(2026, 4, 4, 0, 0), &zone);
+        assert_eq!(
+            book.schedules[0].next_run_at,
+            utc_at(2026, 4, 4, 23, 0),
+            "9:00 AEST on 5 April"
+        );
+    }
+
+    /// Kolkata is UTC+5:30 all year; Lord Howe Island moves by half an hour.
+    #[test]
+    fn half_hour_zones_and_half_hour_daylight_saving() {
+        let mut book = ScheduleBook::default();
+        daily_task(
+            &mut book,
+            "every day at 9",
+            utc_at(2026, 12, 7, 0, 0),
+            &rules(KOLKATA),
+        );
+        assert_eq!(book.schedules[0].next_run_at, utc_at(2026, 12, 7, 3, 30));
+
+        let zone = rules(LORD_HOWE);
+        let mut book = ScheduleBook::default();
+        let now = utc_at(2026, 10, 3, 0, 0);
+        daily_task(&mut book, "every day at 2:15", now, &zone);
+        daily_task(&mut book, "every day at 9", now, &zone);
+        assert_eq!(
+            book.schedules[0].next_run_at,
+            utc_at(2026, 10, 3, 15, 30),
+            "02:15 is skipped (02:00 → 02:30); it runs at 02:30"
+        );
+        assert_eq!(
+            book.schedules[1].next_run_at,
+            utc_at(2026, 10, 3, 22, 0),
+            "9:00 at +11"
+        );
+    }
+
+    /// A dated one-off's label names its date, and reads back as the same task.
+    #[test]
+    fn a_dated_one_off_says_its_date_and_a_date_can_be_written() {
+        let zone = rules(DUBAI_RULES);
+        let now = utc_at(2026, 12, 7, 6, 0);
+        let dated = parse_cadence("tomorrow at 9", now, &zone).expect("dated");
+        assert_eq!(dated.label(), "Once, on 8 Dec at 9:00");
+        assert_eq!(parse_cadence(&dated.label(), now, &zone), Ok(dated));
+        let christmas = ScheduleCadence::OnceAt {
+            at: LocalTime::new(date(2026, 12, 25), 9, 0),
+        };
+        for phrase in ["on 25 Dec", "25th of December at 9am", "Dec 25 at 9"] {
+            assert_eq!(parse_cadence(phrase, now, &zone), Ok(christmas), "{phrase}");
+        }
+        assert_eq!(
+            parse_cadence("on 1 Jan at 10", now, &zone),
+            Ok(ScheduleCadence::OnceAt {
+                at: LocalTime::new(date(2027, 1, 1), 10, 0)
+            }),
+            "a date already gone this year is next year's"
+        );
+        assert!(parse_cadence("on 31 Apr", now, &zone).is_err());
     }
 }

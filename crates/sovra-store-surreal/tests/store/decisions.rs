@@ -53,7 +53,12 @@ async fn decision_history_and_acceptance_round_trip_and_stale_writes_fail_atomic
         .expect("decision test operation succeeds");
     assert!(store.save_decision(&original, 0).await.is_err());
     let accepted = original
-        .accept(1, person("reviewer"), Timestamp(2))
+        .accept(
+            1,
+            person("reviewer"),
+            Timestamp(2),
+            &sovra_core::LocalZone::utc(),
+        )
         .expect("decision test operation succeeds");
     store
         .save_decision(&accepted, 1)

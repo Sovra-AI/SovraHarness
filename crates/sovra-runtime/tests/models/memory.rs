@@ -1144,7 +1144,7 @@ async fn ordinary_and_team_turns_can_plan_historical_memory_queries_over_real_ht
                     .contains("memory:fact:tea"),
                 "current recall must exclude this old version"
             );
-            let args = json!({"query":"tea", "entity":"User", "valid_at":"2020-06-01", "known_at":"2020-12-01"}).to_string();
+            let args = json!({"query":"tea", "entity":"User", "valid_at":"2020-06-01T00:00:00Z", "known_at":"2020-12-01T00:00:00Z"}).to_string();
             (
                 json!({"role":"assistant", "tool_calls":[{"index":0,"id":"lookup-history","type":"function","function":{"name":"search_saved_details", "arguments":args}}]}),
                 "tool_calls",

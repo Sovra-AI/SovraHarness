@@ -57,6 +57,7 @@ pub mod swarm;
 pub mod teams;
 pub mod terminal;
 pub mod text_search;
+mod time_zone;
 mod tool_calls;
 pub mod training;
 mod web_search;
@@ -174,6 +175,7 @@ pub use schedules::{
 };
 pub use specialists::{SpecialistAgentSpec, default_sovra_srx_agents, specialist_id_for_route_key};
 pub use status::RuntimeStatus;
+pub use time_zone::{LocalTime, LocalZone};
 pub use tool_calls::{
     TextToolCall, may_be_text_tool_call, parse_text_tool_call, split_text_tool_call,
     text_tool_call_start,

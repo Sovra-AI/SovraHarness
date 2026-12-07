@@ -433,7 +433,7 @@ pub(super) fn expand(store: &dyn FileIndex, branch: Branch, history: bool) -> Re
                     Layer::Files,
                     format!("quote:{}", passage_key(r)),
                     q.wording(),
-                    q.screen_words(),
+                    q.screen_words(&crate::user_zone()),
                 );
                 page.link("quotes", &id, "contains", true);
                 page.link(&id, &file, "quoted from", false);

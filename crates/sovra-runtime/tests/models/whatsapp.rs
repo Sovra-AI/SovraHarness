@@ -510,7 +510,11 @@ async fn confirmed_search_sends_one_summary_to_the_gentlemen_group() {
     assert_eq!(research.query, "investments in AI in the UAE");
     assert_eq!(channel.session.sent.lock().unwrap().as_slice(), &[]);
     let due = item.next_run_at;
-    let due_again = next_run_after(item.cadence, item.tz_offset_minutes, due);
+    let due_again = next_run_after(
+        item.cadence,
+        &sovra_core::LocalZone::fixed_offset(item.tz_offset_minutes),
+        due,
+    );
 
     client
         .send(Command::Schedule(sovra_core::ScheduleCommand::Tick {

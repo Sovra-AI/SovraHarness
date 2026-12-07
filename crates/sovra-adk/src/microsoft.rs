@@ -63,7 +63,7 @@ specifications![
         Calendar,
         false,
         ["from", "to"],
-        "Read calendar occurrences in a date range, including recurring events. from and to require RFC3339 timestamps with UTC offsets."
+        "Read calendar occurrences in a date range, including recurring events. from and to require RFC3339 timestamps with UTC offsets. Listed start and end times are on the user's clock, with offset and zone name; all-day events give a date only."
     ),
     (
         "microsoft_add_event",

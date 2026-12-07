@@ -123,7 +123,10 @@ impl AdkHarness {
         let mut base = self.clone();
         let mut tools = self.base_tools.clone();
         tools.retain(|tool| tool.name() != lookup::NAME);
-        let lookup = self.tools_enabled.then(|| Arc::new(lookup::Lookup::new()));
+        let zone = crate::local_time::system_zone();
+        let lookup = self
+            .tools_enabled
+            .then(|| Arc::new(lookup::Lookup::new(zone.clone())));
         if let Some(lookup) = &lookup {
             tools.push(lookup.clone());
         }
@@ -132,7 +135,7 @@ impl AdkHarness {
             reader,
             prompt: prompt.into(),
             lookup,
-            now: lookup::format_time(now),
+            now: lookup::format_time(now, &zone),
         });
         base.rebuild(self.base_instruction.clone(), tools)
     }

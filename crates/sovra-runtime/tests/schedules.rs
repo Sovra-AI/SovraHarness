@@ -60,7 +60,9 @@ async fn wait_snapshot(
 ) -> (Vec<sovra_core::ScheduleItem>, Vec<sovra_core::ScheduleRun>) {
     loop {
         match wait_schedule(events).await {
-            ScheduleEvent::Snapshot { schedules, runs } if pred(&schedules, &runs) => {
+            ScheduleEvent::Snapshot {
+                schedules, runs, ..
+            } if pred(&schedules, &runs) => {
                 return (schedules, runs);
             }
             _ => {}

@@ -445,6 +445,11 @@ pub struct WorkspaceState {
     pub config_cards: Vec<PersonalAiConfigCard>,
     pub schedules: Vec<ScheduleItem>,
     pub schedule_runs: Vec<ScheduleRun>,
+    /// This computer's time zone, as the runtime reports it (with the
+    /// schedules list, at startup and whenever it changes). Every page that
+    /// shows a day or a clock time uses it; `None` until reported, when pages
+    /// fall back to UTC. Only the runtime finds the zone; the UI never guesses.
+    pub local_zone: Option<crate::time_zone::LocalZone>,
     /// This computer's group, folded from [`Event::Group`](crate::Event::Group).
     pub groups: crate::group::GroupsView,
     pub specialists: Vec<SpecialistAgentSpec>,
@@ -552,6 +557,7 @@ impl WorkspaceState {
             training: crate::training::TrainingState::default(),
             groups: crate::group::GroupsView::default(),
             schedule_runs: Vec::new(),
+            local_zone: None,
             specialists,
             routing,
             last_route_evaluation: None,
@@ -1044,8 +1050,16 @@ impl WorkspaceState {
         prompt: &str,
     ) -> Option<ScheduleItem> {
         let mut book = self.schedule_book();
-        let item =
-            create_in_book(&mut book, name, cadence, prompt, None, self.observed_at, 0).ok()?;
+        let item = create_in_book(
+            &mut book,
+            name,
+            cadence,
+            prompt,
+            None,
+            self.observed_at,
+            &self.local_zone_or_utc(),
+        )
+        .ok()?;
         self.apply_schedule_book(book);
         Some(item)
     }
@@ -1078,9 +1092,14 @@ impl WorkspaceState {
 
     fn apply_schedule_event(&mut self, event: &ScheduleEvent) {
         match event {
-            ScheduleEvent::Snapshot { schedules, runs } => {
+            ScheduleEvent::Snapshot {
+                schedules,
+                runs,
+                zone,
+            } => {
                 self.schedules.clone_from(schedules);
                 self.schedule_runs.clone_from(runs);
+                self.local_zone = Some(zone.clone());
             }
             ScheduleEvent::Fired {
                 schedule_id,
@@ -1275,7 +1294,12 @@ impl WorkspaceState {
         if paused {
             let _ = pause_in_book(&mut book, schedule_id);
         } else {
-            let _ = resume_in_book(&mut book, schedule_id, self.observed_at);
+            let _ = resume_in_book(
+                &mut book,
+                schedule_id,
+                self.observed_at,
+                &self.local_zone_or_utc(),
+            );
         }
         self.apply_schedule_book(book);
     }
@@ -1310,7 +1334,18 @@ impl WorkspaceState {
     }
 
     pub fn schedule_stats(&self) -> ScheduleStats {
-        compute_stats(&self.schedule_book(), self.observed_at)
+        compute_stats(
+            &self.schedule_book(),
+            self.observed_at,
+            &self.local_zone_or_utc(),
+        )
+    }
+
+    /// This computer's zone, or UTC before the runtime has reported it.
+    pub fn local_zone_or_utc(&self) -> crate::time_zone::LocalZone {
+        self.local_zone
+            .clone()
+            .unwrap_or_else(crate::time_zone::LocalZone::utc)
     }
 
     fn fold_event(&mut self, event: &Event) -> Option<String> {

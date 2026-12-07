@@ -5,12 +5,10 @@ use sovra_core::{Fact, MemoryDetail, Timestamp};
 
 use crate::design::FitsPane as _;
 
-pub(super) fn date(stamp: Timestamp) -> String {
+/// The day `stamp` falls on by the person's clock.
+pub(super) fn date(stamp: Timestamp, zone: &sovra_core::LocalZone) -> String {
     time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(stamp.millis()) * 1_000_000)
-        .map_or_else(
-            |_| "Date unavailable".into(),
-            |value| format!("{} {} {}", value.day(), value.month(), value.year()),
-        )
+        .map_or_else(|_| "Date unavailable".into(), |_| zone.day_words(stamp))
 }
 
 pub(super) fn source_excerpt(content: &str) -> (String, bool) {
@@ -118,7 +116,7 @@ impl MemoryView {
                 .child(
                     div()
                         .sovra_text(TextRole::Caption, cx)
-                        .child(format!("· Saved {}", date(fact.created_at))),
+                        .child(format!("· Saved {}", date(fact.created_at, &self.zone))),
                 ),
         )
         .child(
@@ -184,7 +182,7 @@ impl MemoryView {
                     .child(div().sovra_text(TextRole::Caption, cx).child(format!(
                         "{} · {}",
                         standing(&link.fact),
-                        date(link.fact.created_at)
+                        date(link.fact.created_at, &self.zone)
                     )))
                     .child(
                         design::button(
@@ -240,8 +238,19 @@ mod tests {
 
     #[test]
     fn dates_are_readable_and_do_not_expose_epoch_numbers() {
-        assert_eq!(date(Timestamp(0)), "1 January 1970");
-        assert_eq!(date(Timestamp(-86_400_000)), "31 December 1969");
-        assert_eq!(date(Timestamp(i64::MAX)), "Date unavailable");
+        let utc = sovra_core::LocalZone::utc();
+        assert_eq!(date(Timestamp(0), &utc), "1 January 1970");
+        assert_eq!(date(Timestamp(-86_400_000), &utc), "31 December 1969");
+        assert_eq!(date(Timestamp(i64::MAX), &utc), "Date unavailable");
+        // Saved at 22:00 UTC on 7 December: the 8th in Dubai, the 7th in New York.
+        let late = Timestamp(1_796_680_800_000);
+        assert_eq!(
+            date(late, &sovra_core::LocalZone::fixed_offset(240)),
+            "8 December 2026"
+        );
+        assert_eq!(
+            date(late, &sovra_core::LocalZone::fixed_offset(-300)),
+            "7 December 2026"
+        );
     }
 }

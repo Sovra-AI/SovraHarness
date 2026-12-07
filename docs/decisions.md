@@ -11,7 +11,7 @@ page, as does `/decisions`.
 3. Add the source reference and exact wording of each cited passage. Include
    the file, page or lines, and date where useful. These are quotations entered
    by the person saving the record; Sovra does not certify their accuracy.
-4. Set **Review on** as `YYYY-MM-DD`. Dates use UTC. Write what would make the
+4. Set **Review on** as `YYYY-MM-DD`, a day on your own clock. Write what would make the
    decision no longer valid.
 5. Add any company-written hard stops. Check **This condition has been met**
    only when it has. A check applies to the exact wording reviewed; check a
@@ -53,7 +53,8 @@ organisation-wide approval service.
 The new version is a draft and needs fresh acceptance. A person who edits the
 record becomes one of its writers, so they cannot then accept it.
 
-At the start of the UTC review day, an accepted record is **Review due** and
+At midnight at the start of the review day, in this computer's time zone, an
+accepted record is **Review due** and
 no longer counts as an accepted current position. Save a reviewed version
 with a future date and have another person accept it.
 

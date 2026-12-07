@@ -63,6 +63,8 @@ struct SupportingDetail {
 )]
 pub(crate) struct MemoryView {
     state: MemoryReviewState,
+    /// The person's zone, from the runtime via the shell; UTC until reported.
+    zone: sovra_core::LocalZone,
     navigation_request: Option<u64>,
     models: Entity<ModelsView>,
     embedding_search: Entity<InputState>,
@@ -105,6 +107,14 @@ pub(crate) struct MemoryView {
 }
 
 impl MemoryView {
+    /// Dates on this page are shown on the person's own day.
+    pub(crate) fn set_zone(&mut self, zone: sovra_core::LocalZone, cx: &mut Context<Self>) {
+        if self.zone != zone {
+            self.zone = zone;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn new(
         models: Entity<ModelsView>,
         window: &mut Window,
@@ -164,6 +174,7 @@ impl MemoryView {
             ),
         ];
         Self {
+            zone: sovra_core::LocalZone::utc(),
             models,
             embedding_search,
             choosing: false,
@@ -707,12 +718,12 @@ impl Render for MemoryView {
                         .test_support()
                         .aria_label(format!(
                             "Saved {} · dates shown in UTC",
-                            exploration::date(detail.fact.created_at)
+                            exploration::date(detail.fact.created_at, &self.zone)
                         ))
                         .sovra_text(TextRole::Caption, cx)
                         .child(format!(
                             "Saved {} · dates shown in UTC",
-                            exploration::date(detail.fact.created_at)
+                            exploration::date(detail.fact.created_at, &self.zone)
                         )),
                 )
                 .child(

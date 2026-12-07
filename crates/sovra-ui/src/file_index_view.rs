@@ -490,8 +490,9 @@ fn render_search(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + u
                 .sovra_text(TextRole::SectionTitle, cx)
                 .child("Answers you saved"),
         );
+        let zone = shell.state.local_zone_or_utc();
         for (index, answer) in state.saved_answers.iter().enumerate() {
-            let words = answer.screen_words();
+            let words = answer.screen_words(&zone);
             let preview: String = answer.wording().chars().take(800).collect();
             panel = panel.child(
                 v_flex()
@@ -516,7 +517,7 @@ fn render_search(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + u
                     .child(
                         div()
                             .sovra_text(TextRole::Caption, cx)
-                            .child(answer.read_date_sentence()),
+                            .child(answer.read_date_sentence(&zone)),
                     )
                     .child(
                         div()

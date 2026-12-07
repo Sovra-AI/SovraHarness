@@ -69,6 +69,9 @@ enum Confirmation {
 
 pub(crate) struct DecisionsView {
     shell: WeakEntity<Shell>,
+    /// The person's zone, from the runtime via the shell: a review falls due
+    /// at their own midnight. UTC until reported.
+    zone: sovra_core::LocalZone,
     page: Page,
     editor: Option<Editor>,
     end_reason: Entity<TextareaState>,
@@ -205,6 +208,7 @@ impl DecisionsView {
     ) -> Self {
         Self {
             shell,
+            zone: sovra_core::LocalZone::utc(),
             page: Page::List,
             editor: None,
             end_reason: textarea("", window, cx),
@@ -281,6 +285,14 @@ impl DecisionsView {
             self.scroll.set_offset(gpui_kit::Point::default());
         }
         cx.notify();
+    }
+
+    /// Review dates fall due at the person's own midnight.
+    pub(crate) fn set_zone(&mut self, zone: sovra_core::LocalZone, cx: &mut Context<Self>) {
+        if self.zone != zone {
+            self.zone = zone;
+            cx.notify();
+        }
     }
 
     pub(crate) fn apply(&mut self, event: &DecisionEvent, cx: &mut Context<Self>) {
@@ -404,8 +416,8 @@ impl DecisionsView {
                             .child(record.question.clone()),
                     )
                     .child(format!(
-                        "{} · Review on {} (UTC)",
-                        record.status(now()).label(),
+                        "{} · Review on {}",
+                        record.status(now(), &self.zone).label(),
                         record.review_on
                     ))
                     .child(
@@ -450,7 +462,7 @@ impl DecisionsView {
             .child(input_field("Question", "decision-question", &editor.question, self.pending, cx))
             .child(text_field("Decision", "decision-outcome", &editor.decision, self.pending, cx))
             .child(text_field("Our criteria", "decision-criteria", &editor.criteria, self.pending, cx))
-            .child(input_field("Review on (YYYY-MM-DD, UTC)", "decision-review", &editor.review_on, self.pending, cx))
+            .child(input_field("Review on (YYYY-MM-DD)", "decision-review", &editor.review_on, self.pending, cx))
             .child(text_field("What would end this decision?", "decision-ends-when", &editor.ends_when, self.pending, cx))
             .child("Cited passages — include the file or source, page or lines, and the wording you relied on. These are the quotations you enter; Sovra does not certify them.");
         for (index, evidence) in editor.evidence.iter().enumerate() {
@@ -571,19 +583,20 @@ impl DecisionsView {
             return div().child("This record has no saved version.");
         };
         let status = record.summary().map_or("Could not read status", |summary| {
-            summary.status(now()).label()
+            summary.status(now(), &self.zone).label()
         });
         let acceptance_error = self.person(cx).map_or_else(
             || Some("Sign in to accept a decision.".into()),
             |by| {
                 record
-                    .can_accept(&by, now())
+                    .can_accept(&by, now(), &self.zone)
                     .err()
                     .map(|error| error.to_string())
             },
         );
         let edit = record.clone();
         let copy = record.clone();
+        let zone = self.zone.clone();
         let mut detail = v_flex()
             .w_full()
             .min_w_0()
@@ -624,7 +637,9 @@ impl DecisionsView {
                     .child(
                         design::button("decision-copy", "Copy record and history", cx).on_click(
                             move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copy.text(now())));
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    copy.text(now(), &zone),
+                                ));
                             },
                         ),
                     )
@@ -727,7 +742,7 @@ fn version_view(version: &sovra_core::decisions::DecisionVersion, cx: &App) -> g
         .child(reading("Question", &draft.question, cx))
         .child(reading("Decision", &draft.decision, cx))
         .child(reading("Our criteria", &draft.criteria, cx))
-        .child(reading("Review on (UTC)", &draft.review_on, cx))
+        .child(reading("Review on", &draft.review_on, cx))
         .child(reading(
             "What would end this decision",
             &draft.ends_when,

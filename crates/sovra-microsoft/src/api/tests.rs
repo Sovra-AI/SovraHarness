@@ -8,6 +8,62 @@ fn id(value: &str) -> ResourceId {
     value.to_owned().try_into().unwrap()
 }
 
+fn listed(start: &str, end: &str, all_day: bool) -> Value {
+    json!({"value":[{
+        "subject":"Stand-up",
+        "isAllDay":all_day,
+        "start":{"dateTime":start,"timeZone":"UTC"},
+        "end":{"dateTime":end,"timeZone":"UTC"}
+    }]})
+}
+
+/// Graph lists times in UTC; they are shown on the person's clock with the
+/// same instant: 05:00Z is 09:00 in Dubai and midnight in New York.
+#[test]
+fn listed_event_times_are_on_the_persons_clock() {
+    let dubai = jiff::tz::TimeZone::get("Asia/Dubai").unwrap();
+    let new_york = jiff::tz::TimeZone::get("America/New_York").unwrap();
+    let mut events = listed(
+        "2026-12-08T05:00:00.0000000",
+        "2026-12-08T05:30:00.0000000",
+        false,
+    );
+    localize_events(&mut events, &dubai);
+    assert_eq!(
+        events["value"][0]["start"],
+        "2026-12-08T09:00:00+04:00 (Asia/Dubai)"
+    );
+    assert_eq!(
+        events["value"][0]["end"],
+        "2026-12-08T09:30:00+04:00 (Asia/Dubai)"
+    );
+    let mut events = listed(
+        "2026-12-08T05:00:00.0000000",
+        "2026-12-08T05:30:00.0000000",
+        false,
+    );
+    localize_events(&mut events, &new_york);
+    assert_eq!(
+        events["value"][0]["start"],
+        "2026-12-08T00:00:00-05:00 (America/New_York)"
+    );
+    assert_eq!(events["value"][0]["subject"], "Stand-up");
+}
+
+/// An all-day event is a day: it keeps its date in any zone.
+#[test]
+fn an_all_day_event_keeps_its_date() {
+    let new_york = jiff::tz::TimeZone::get("America/New_York").unwrap();
+    let mut events = listed(
+        "2026-12-08T00:00:00.0000000",
+        "2026-12-09T00:00:00.0000000",
+        true,
+    );
+    localize_events(&mut events, &new_york);
+    assert_eq!(events["value"][0]["start"], json!({"date":"2026-12-08"}));
+    assert_eq!(events["value"][0]["end"], json!({"date":"2026-12-09"}));
+}
+
 #[test]
 fn writes_have_no_send_endpoint_or_attendees() {
     let draft = request(
