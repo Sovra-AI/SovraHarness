@@ -14,9 +14,8 @@ use crate::providers::ModelTier;
 use crate::routing_eval::evaluate_routing;
 use crate::routing_tree::{DecisionBackend, RouteEvaluation, RoutingConfig, SelectionMode};
 use crate::schedules::{
-    ScheduleEvent, ScheduleItem, ScheduleRun, ScheduleStats, ScheduleStatus, compute_stats,
-    create_in_book, default_schedules, delete_in_book, pause_in_book, resume_in_book,
-    run_now_in_book,
+    ScheduleEvent, ScheduleItem, ScheduleRun, ScheduleStats, ScheduleStatus, create_in_book,
+    default_schedules, delete_in_book, pause_in_book, resume_in_book, run_now_in_book,
 };
 use crate::specialists::{SpecialistAgentSpec, default_sovra_srx_agents};
 use crate::status::RuntimeStatus;
@@ -1107,12 +1106,28 @@ impl WorkspaceState {
                 name,
             } => {
                 if !self.threads.iter().any(|thread| thread.id == *session_id) {
-                    self.threads.push(ChatThread::new_scheduled(
+                    let mut thread = ChatThread::new_scheduled(
                         session_id.clone(),
                         schedule_id.clone(),
                         name,
                         self.observed_at,
-                    ));
+                    );
+                    // The chat shows what was asked, as it does when the person
+                    // asks. A message or search task sends text and asks nothing.
+                    let asked = self
+                        .schedules
+                        .iter()
+                        .find(|item| item.id == *schedule_id)
+                        .filter(|item| item.send.is_none() && item.research.is_none())
+                        .map(|item| crate::schedules::fire_prompt(&item.name, &item.prompt));
+                    if let Some(asked) = asked {
+                        let id = self.fresh_message_id("user");
+                        let mut message = ChatMessage::user(id, asked, "Just now");
+                        message.occurred_at = Some(self.observed_at);
+                        thread.messages.push(message);
+                        thread.refresh_summary(self.observed_at);
+                    }
+                    self.threads.push(thread);
                 }
             }
             ScheduleEvent::RunRecorded { run } => {
@@ -1205,6 +1220,12 @@ impl WorkspaceState {
             return None;
         }
         if self.models_loaded && !self.has_active_llm && !self.group_can_answer {
+            // One message already waits for setup: a second one queues behind
+            // it instead of replacing it, so both are sent, in order.
+            if self.prompt_awaiting_setup.is_some() {
+                self.queued_prompts.push(prompt.to_owned());
+                return None;
+            }
             self.append_user_turn(prompt);
             self.is_generating = false;
             self.prompt_awaiting_setup = Some((self.session_id.clone(), prompt.to_owned()));
@@ -1304,23 +1325,21 @@ impl WorkspaceState {
         self.apply_schedule_book(book);
     }
 
+    /// Runs a task in the open chat. Returns the prompt to send, or `None` when
+    /// nothing should be sent now: the task is already running, or the chat is
+    /// busy and the prompt waits its turn.
     pub fn trigger_schedule(&mut self, schedule_id: &str) -> Option<String> {
-        let mut book = self.schedule_book();
-        let fire = run_now_in_book(
-            &mut book,
-            schedule_id,
-            Some(self.session_id.clone()),
-            self.observed_at,
-        )
-        .ok()
-        .flatten();
-        self.apply_schedule_book(book);
         let item = self.schedules.iter().find(|item| item.id == schedule_id)?;
+        // A second run beside one still going would have no record of its own.
+        if self
+            .schedule_runs
+            .iter()
+            .any(|run| run.schedule_id == schedule_id && run.finished_at.is_none())
+        {
+            return None;
+        }
         let schedule_name = item.name.clone();
-        let prompt = fire.map_or_else(
-            || crate::schedules::fire_prompt(&item.name, &item.prompt),
-            |fire| fire.prompt,
-        );
+        let prompt = crate::schedules::fire_prompt(&item.name, &item.prompt);
         if let Some(thread) = self.threads.iter_mut().find(|t| t.id == self.session_id)
             && thread.messages.is_empty()
         {
@@ -1330,12 +1349,24 @@ impl WorkspaceState {
         }
         self.history_filter = ChatHistoryFilter::Scheduled;
         self.active_tab = NavTab::Chat;
-        self.submit_prompt(&prompt)
+        let sent = self.submit_prompt(&prompt)?;
+        // The run is recorded only once its prompt really goes out, matching
+        // the runtime, which is told about this run in the same case.
+        let mut book = self.schedule_book();
+        let _ = run_now_in_book(
+            &mut book,
+            schedule_id,
+            Some(self.session_id.clone()),
+            self.observed_at,
+        );
+        self.apply_schedule_book(book);
+        Some(sent)
     }
 
     pub fn schedule_stats(&self) -> ScheduleStats {
-        compute_stats(
-            &self.schedule_book(),
+        crate::schedules::compute_stats_for(
+            &self.schedules,
+            &self.schedule_runs,
             self.observed_at,
             &self.local_zone_or_utc(),
         )
@@ -1558,6 +1589,10 @@ impl WorkspaceState {
                 None
             }
             Event::AgentResponseStarted { model, .. } => {
+                // A reply nobody typed for (a scheduled task) is running too.
+                // Without this its chat, when not on screen, dropped the text of
+                // every chunk and kept only an empty reply.
+                self.is_generating = true;
                 self.append_or_extend_assistant("");
                 if let Some(message) = self.messages.last_mut() {
                     message.model.get_or_insert_with(|| model.clone());
@@ -1874,10 +1909,11 @@ impl WorkspaceState {
         if !self.has_active_llm || self.is_generating {
             return None;
         }
-        let (session_id, prompt) = self.prompt_awaiting_setup.take()?;
-        if session_id != self.session_id {
-            return None;
-        }
+        // Left in place when it belongs to another conversation, so it is
+        // still sent when that conversation is next asked.
+        let (_, prompt) = self
+            .prompt_awaiting_setup
+            .take_if(|(session_id, _)| *session_id == self.session_id)?;
         if let Some(last) = self.messages.last_mut()
             && last.role == crate::agui::MessageRole::Assistant
         {
@@ -2534,6 +2570,33 @@ mod tests {
         assert!(state.active_thread().unwrap().is_untouched_draft());
     }
 
+    /// Regression: "Run in chat" on a task that was already running started a
+    /// second run with no record, and a busy chat left a run that never ended.
+    #[test]
+    fn run_in_chat_records_a_run_only_when_its_prompt_goes_out() {
+        let mut state = WorkspaceState::new_at(1, Timestamp(100));
+        let item = state
+            .create_schedule("Brief", "every day at 9", "Give me a briefing")
+            .expect("a plain daily task is accepted");
+        let session = state.session_id.clone();
+        state.submit_prompt("Something else first");
+        assert_eq!(state.trigger_schedule(&item.id), None, "the chat is busy");
+        assert_eq!(state.schedule_runs, []);
+        assert_eq!(state.queued_prompts.len(), 1);
+        state.interrupt_generation();
+
+        let sent = state.trigger_schedule(&item.id).expect("the chat is free");
+        assert_eq!(sent, "[Schedule: Brief] Give me a briefing");
+        assert_eq!(state.schedule_runs.len(), 1);
+        assert_eq!(state.schedule_runs[0].session_id, session);
+        let turns = state.messages.len();
+        assert_eq!(state.trigger_schedule(&item.id), None, "already running");
+        assert_eq!(state.schedule_runs.len(), 1);
+        assert_eq!(state.messages.len(), turns);
+        assert_eq!(state.queued_prompts, [] as [String; 0]);
+        assert_eq!(state.schedule_stats().total_schedules, 1);
+    }
+
     #[test]
     fn manages_multiple_chat_threads_and_scheduled_runs() {
         let mut state = WorkspaceState::new(0);
@@ -2744,6 +2807,48 @@ mod tests {
                 .is_none(),
             "it is sent only once"
         );
+    }
+
+    /// Regression: a second message typed before setup replaced the first,
+    /// which was then never sent.
+    #[test]
+    fn every_message_typed_before_setup_is_sent_in_order() {
+        let mut state = WorkspaceState::new(0);
+        let mut router =
+            crate::models::ModelConnection::new("router", crate::models::ProviderKind::OpenRouter);
+        router.has_credential = true;
+        state.apply_event(&Event::Models(crate::models::ModelEvent::Loaded {
+            connections: vec![router],
+            preferences: crate::models::ModelPreferences::default(),
+        }));
+        assert!(state.submit_prompt("First question").is_none());
+        assert!(state.submit_prompt("Second question").is_none());
+        assert_eq!(
+            state.messages.len(),
+            2,
+            "the first message and a setup card"
+        );
+        assert_eq!(state.queued_prompts, ["Second question"]);
+
+        let preferences = crate::models::ModelPreferences {
+            active: Some(ModelKey {
+                connection_id: "router".into(),
+                model_id: "chat".into(),
+            }),
+            ..crate::models::ModelPreferences::default()
+        };
+        let first = state.apply_event(&Event::Models(
+            crate::models::ModelEvent::PreferencesChanged(preferences),
+        ));
+        assert!(
+            matches!(first, Some(crate::Command::RunPrompt { prompt, .. }) if prompt == "First question")
+        );
+        let session_id = state.session_id.clone();
+        let second = state.apply_event(&Event::AgentCompleted { session_id });
+        assert!(
+            matches!(second, Some(crate::Command::RunPrompt { prompt, .. }) if prompt == "Second question")
+        );
+        assert_eq!(state.queued_prompts, [] as [String; 0]);
     }
 
     #[test]

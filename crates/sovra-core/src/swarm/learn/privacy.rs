@@ -119,15 +119,38 @@ pub fn discrete_gaussian(sigma_sq: u64, rng: &mut dyn RandomSource) -> i64 {
 // ---------------------------------------------------------------------------
 
 /// Scales `update` down so its L2 norm is at most `bound`. Returns the norm before.
+///
+/// An update with a number that is not finite (a diverged training step) is
+/// zeroed whole and reported as norm 0: its norm cannot be measured, so nothing
+/// of it may leave at a size the round's noise was not chosen for.
 pub fn clip_l2(update: &mut [f32], bound: f32) -> f32 {
-    let norm = update.iter().map(|x| x * x).sum::<f32>().sqrt();
-    if norm > bound && norm > 0.0 {
+    if update.iter().any(|x| !x.is_finite()) || bound.is_nan() || bound <= 0.0 {
+        let whole = update.iter().all(|x| x.is_finite());
+        // Summed in f64: f32 squares overflow and lose small terms in long updates.
+        let norm = if whole { l2_norm(update) } else { 0.0 };
+        update.fill(0.0);
+        return norm;
+    }
+    let norm = l2_norm(update);
+    if norm > bound {
         let factor = bound / norm;
         for x in update.iter_mut() {
             *x *= factor;
         }
     }
     norm
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a norm too large for f32 becomes infinity, which clips to zero"
+)]
+fn l2_norm(update: &[f32]) -> f32 {
+    update
+        .iter()
+        .map(|x| f64::from(*x).powi(2))
+        .sum::<f64>()
+        .sqrt() as f32
 }
 
 /// How a clipped float update becomes integers.
@@ -214,7 +237,17 @@ pub fn rho_for(epsilon: f64, delta: f64) -> f64 {
 
 /// The per-share integer variance so a round costs at most `rho` with at least
 /// `min_shares` honest shares.
+///
+/// A budget that is not a positive number (nothing left, or a broken sum) gets the
+/// most noise there is, never the least: a caller must refuse the round instead
+/// (see `RoundPlan::new`), and this keeps a missed check from sending updates
+/// with no cover.
 pub fn calibrate_sigma_sq(rho: f64, sensitivity: f64, min_shares: usize, dimension: usize) -> u64 {
+    /// The cap on the variance, as in the clamp below.
+    const MOST: u64 = 1_000_000_000_000_000_000;
+    if !(rho.is_finite() && rho > 0.0 && sensitivity.is_finite()) {
+        return MOST;
+    }
     let delta = sensitivity;
     #[expect(clippy::cast_precision_loss, reason = "share counts are small")]
     let n = min_shares.max(1) as f64;
@@ -258,8 +291,11 @@ impl PrivacyBudget {
         (self.limit_rho - self.spent_rho).max(0.0)
     }
 
+    /// Spends `rho` of the budget. A cost that is not a positive number is refused
+    /// like one that is too large: a negative cost would hand budget back, and one
+    /// that is not a number would make every later comparison pass.
     pub fn charge(&mut self, rho: f64) -> Result<(), BudgetExhausted> {
-        if rho > self.left() + 1e-12 {
+        if !(rho.is_finite() && rho > 0.0) || rho > self.left() + 1e-12 {
             return Err(BudgetExhausted {
                 wanted: rho,
                 left: self.left(),
@@ -343,5 +379,50 @@ mod tests {
         assert!(epsilon_for(budget.spent_rho, delta) <= 4.0 + 1e-9);
         // Fewer honest shares means each costs more.
         assert!(rho_per_round(sens, s2, 2, 64) > cost_true);
+    }
+
+    #[test]
+    fn an_update_with_a_broken_number_never_leaves_larger_than_the_bound() {
+        let norm = |update: &[f32]| {
+            update
+                .iter()
+                .map(|x| f64::from(*x).powi(2))
+                .sum::<f64>()
+                .sqrt()
+        };
+        for broken in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut update = vec![broken, 1e30, 0.5];
+            assert!(clip_l2(&mut update, 1.0).abs() < f32::EPSILON);
+            assert!(update.iter().all(|x| x.is_finite()));
+            assert!(norm(&update) <= 1.0, "{update:?}");
+            let q = Quantiser {
+                clip: 1.0,
+                scale: 1000.0,
+            };
+            assert_eq!(q.quantise(&[broken, 1e30, 0.5]), [0, 0, 0]);
+        }
+        // Squares too large for f32 still clip to the bound instead of to nothing.
+        let mut huge = vec![3e30_f32, 4e30];
+        clip_l2(&mut huge, 1.0);
+        assert!((norm(&huge) - 1.0).abs() < 1e-5, "{huge:?}");
+        // A bound that is not a positive number lets nothing through.
+        let mut any = vec![0.3_f32, 0.4];
+        clip_l2(&mut any, f32::NAN);
+        assert_eq!(any, [0.0, 0.0]);
+    }
+
+    #[test]
+    fn the_budget_refuses_costs_that_are_not_positive_numbers() {
+        let mut budget = PrivacyBudget::for_epsilon(4.0, 1e-6);
+        let before = budget;
+        for bad in [-1.0, 0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(budget.charge(bad).is_err(), "{bad}");
+            assert_eq!(budget, before, "a refused cost changes nothing");
+        }
+        // No budget, or a broken one, never means no noise.
+        for bad in [f64::NAN, 0.0, -1.0, f64::INFINITY] {
+            assert!(calibrate_sigma_sq(bad, 1024.0, 3, 64) >= 1_000_000_000_000_000_000);
+        }
+        assert!(calibrate_sigma_sq(0.01, f64::NAN, 3, 64) >= 1_000_000_000_000_000_000);
     }
 }

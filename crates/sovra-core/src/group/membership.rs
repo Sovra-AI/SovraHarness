@@ -99,12 +99,25 @@ pub struct UnsignedOp {
 }
 
 /// A signed membership operation as stored and sent between computers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MembershipOp {
     #[serde(flatten)]
     pub unsigned: UnsignedOp,
     pub signature: Signature,
+    /// Whether the signature checked out, remembered after the first fold with the
+    /// hash and signature it was checked for (the fields are public, so a changed
+    /// operation is checked again). Each computer checks with one verifier.
+    #[serde(skip)]
+    signed: std::sync::OnceLock<(OpHash, Signature, bool)>,
 }
+
+impl PartialEq for MembershipOp {
+    fn eq(&self, other: &Self) -> bool {
+        self.unsigned == other.unsigned && self.signature == other.signature
+    }
+}
+
+impl Eq for MembershipOp {}
 
 impl UnsignedOp {
     /// The exact bytes a device signs: a domain tag followed by the canonical JSON of
@@ -125,6 +138,7 @@ impl UnsignedOp {
         MembershipOp {
             unsigned: self,
             signature,
+            signed: std::sync::OnceLock::new(),
         }
     }
 }
@@ -136,6 +150,21 @@ impl MembershipOp {
 
     pub fn signing_bytes(&self) -> Vec<u8> {
         self.unsigned.signing_bytes()
+    }
+
+    /// Whether its author really signed it. The answer is remembered, so folding
+    /// the same history again does not check every signature again.
+    pub fn signed_by_author(&self, verifier: &dyn super::keys::SignatureVerifier) -> bool {
+        let bytes = self.signing_bytes();
+        let hash = OpHash(Sha256::digest(&bytes).into());
+        let check = || verifier.verify(&self.unsigned.author, &bytes, &self.signature);
+        let (for_hash, for_signature, signed) =
+            *self.signed.get_or_init(|| (hash, self.signature, check()));
+        if for_hash == hash && for_signature == self.signature {
+            signed
+        } else {
+            check()
+        }
     }
 
     pub const fn author(&self) -> DeviceId {

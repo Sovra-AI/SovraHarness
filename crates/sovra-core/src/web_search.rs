@@ -115,7 +115,13 @@ fn web_search_mentions(prompt: &str) -> impl Iterator<Item = bool> {
 
 /// Whether the words just before a mention refuse it ("do not", "never", "no need to").
 fn refused_before(text: &str) -> bool {
-    let words: Vec<&str> = text
+    // Only the clause the mention is in: "Do you know or not? Search the web." asks
+    // for a search, although "not" is the word before it.
+    let clause = text
+        .rsplit(['.', '?', '!', ';', ',', '\n'])
+        .next()
+        .unwrap_or(text);
+    let words: Vec<&str> = clause
         .split(|c: char| !(c.is_alphanumeric() || c == '\''))
         .filter(|word| !word.is_empty())
         .collect();
@@ -177,6 +183,13 @@ pub fn canonical_http_url(raw: &str) -> Option<String> {
         (_, Some(port)) => format!(":{port}"),
     };
     let path_query = normalize_path_query(&path_query);
+    // `split_host_port` hands back an IPv6 address without its brackets; a URL needs
+    // them, or the address runs into the port.
+    let host = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host
+    };
     Some(format!("{scheme}://{host}{port_suffix}{path_query}"))
 }
 
@@ -694,6 +707,37 @@ mod tests {
                 .iter()
                 .all(|hit| hit.url.contains("kept.example"))
         );
+    }
+
+    #[test]
+    fn canonical_url_keeps_the_brackets_of_an_ipv6_host() {
+        let once = canonical_http_url("http://[::1]:8080/a").expect("ipv6 url");
+        assert_eq!(once, "http://[::1]:8080/a");
+        assert_eq!(canonical_http_url(&once).as_deref(), Some(once.as_str()));
+        assert_eq!(
+            canonical_http_url("https://[2001:DB8::1]/").as_deref(),
+            Some("https://[2001:db8::1]")
+        );
+    }
+
+    #[test]
+    fn a_refusal_in_an_earlier_sentence_does_not_cancel_a_search_request() {
+        for asked in [
+            "Do you know this or not? Search the web for it.",
+            "If not, search the web.",
+        ] {
+            assert!(is_explicit_web_search(asked), "{asked}");
+            assert!(!refuses_web_search(asked), "{asked}");
+        }
+        for refused in [
+            "do not search the web",
+            "Please don't search the web for this",
+            "No need to search the web.",
+            "Answer from memory. Never google it",
+        ] {
+            assert!(refuses_web_search(refused), "{refused}");
+            assert!(!is_explicit_web_search(refused), "{refused}");
+        }
     }
 
     #[test]

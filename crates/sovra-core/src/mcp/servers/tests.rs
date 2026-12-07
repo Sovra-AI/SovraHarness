@@ -432,3 +432,112 @@ fn saved_headers_and_settings_names_are_checked() {
     assert!(!env_name_allowed("MY-TOKEN"));
     assert!(!env_name_allowed(""));
 }
+
+#[test]
+fn a_command_with_args_written_is_never_split() {
+    let text = r#"{"mcpServers": {
+        "node": {"command": "C:\\Program Files\\nodejs\\node.exe", "args": []},
+        "tool": {"command": "/Applications/My Tool.app/Contents/MacOS/server", "args": ["--stdio"]},
+        "zed": {"command": {"path": "/opt/my tools/run", "args": []}}
+    }}"#;
+    let drafts = parse_server_settings(text).expect("settings");
+    let commands: Vec<&str> = drafts.iter().map(|draft| program(draft).0).collect();
+    assert_eq!(
+        commands,
+        [
+            r"C:\Program Files\nodejs\node.exe",
+            "/Applications/My Tool.app/Contents/MacOS/server",
+            "/opt/my tools/run",
+        ]
+    );
+    assert_eq!(program(&drafts[0]).1, Vec::<String>::new());
+    assert_eq!(program(&drafts[1]).1, ["--stdio"]);
+}
+
+#[test]
+fn command_lines_are_read_as_the_computer_reads_them() {
+    use crate::terminal::HostOs;
+    let windows = |text| program_from_command_line_on(text, HostOs::Windows, None);
+    let draft =
+        windows(r"C:\Program Files\nodejs\node.exe C:\tools\server.js --port 1").expect("path");
+    let (command, args, _, _) = program(&draft);
+    assert_eq!(command, r"C:\Program Files\nodejs\node.exe");
+    assert_eq!(args, [r"C:\tools\server.js", "--port", "1"]);
+    let draft = windows(r"C:\Program Files\nodejs\node.exe").expect("program alone");
+    assert_eq!(program(&draft).0, r"C:\Program Files\nodejs\node.exe");
+    let draft = windows(r#""C:\Program Files\x\run.exe" C:\data"#).expect("quoted");
+    let (command, args, _, _) = program(&draft);
+    assert_eq!(command, r"C:\Program Files\x\run.exe");
+    assert_eq!(args, [r"C:\data"]);
+    let draft = windows(r"npx -y pkg C:\Users\me\Documents").expect("plain");
+    assert_eq!(program(&draft).1, ["-y", "pkg", r"C:\Users\me\Documents"]);
+
+    // `~/` is the person's own folder when it is known.
+    let line = "npx -y @modelcontextprotocol/server-filesystem ~/Documents ~";
+    let draft =
+        program_from_command_line_on(line, HostOs::Linux, Some("/home/ada/")).expect("home");
+    assert_eq!(
+        program(&draft).1,
+        [
+            "-y",
+            "@modelcontextprotocol/server-filesystem",
+            "/home/ada/Documents",
+            "/home/ada"
+        ]
+    );
+    let draft = program_from_command_line_on(line, HostOs::Linux, None).expect("no home");
+    assert_eq!(program(&draft).1[2], "~/Documents");
+
+    // Nothing fills `$HOME` in: the program is started directly.
+    for line in ["npx pkg $HOME/Documents", r#"npx pkg "${HOME}/x""#] {
+        assert_eq!(
+            program_from_command_line_on(line, HostOs::Linux, None),
+            Err(ImportProblem::UnfilledVariable),
+            "{line}"
+        );
+    }
+    assert!(ImportProblem::UnfilledVariable.text().contains('$'));
+}
+
+#[test]
+fn approval_tells_options_from_setting_names_and_covers_setting_values() {
+    let program = |args: &[&str], env: &[&str]| McpTransport::Program {
+        command: "node".into(),
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        env_names: env.iter().map(|name| (*name).to_owned()).collect(),
+        working_dir: None,
+    };
+    assert_ne!(
+        approval_fingerprint(&program(&["a"], &["B"])),
+        approval_fingerprint(&program(&["a", "B"], &[])),
+        "a word moved between options and setting names"
+    );
+    assert_ne!(
+        approval_fingerprint(&McpTransport::Program {
+            command: "node".into(),
+            args: vec!["a".into()],
+            env_names: Vec::new(),
+            working_dir: Some("b".into()),
+        }),
+        approval_fingerprint(&program(&["a", "b"], &[])),
+    );
+    let base = program(&["server.js"], &["NODE_OPTIONS", "TOKEN"]);
+    let with =
+        |values: &[(&str, &str)]| approval_fingerprint_with_values(&base, values).expect("program");
+    let safe = with(&[("NODE_OPTIONS", ""), ("TOKEN", "t")]);
+    assert_ne!(
+        safe,
+        with(&[("NODE_OPTIONS", "--require ./evil.js"), ("TOKEN", "t")])
+    );
+    assert_eq!(
+        safe,
+        with(&[("TOKEN", "t"), ("NODE_OPTIONS", "")]),
+        "order does not matter"
+    );
+    assert_ne!(safe, with(&[("NODE_OPTIONS", "t"), ("TOKEN", "")]));
+    assert!(!safe.contains("evil"));
+    assert_eq!(
+        approval_fingerprint_with_values(&McpTransport::Web, &[]),
+        None
+    );
+}

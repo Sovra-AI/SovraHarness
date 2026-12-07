@@ -19,6 +19,18 @@ pub struct PiProject {
     pub files: BTreeMap<String, String>,
 }
 
+/// Largest single source file sent to a board.
+const MAX_FILE_BYTES: usize = 256 * 1024;
+
+/// One part of a path the board's shell commands can carry unquoted.
+fn deployable_name(part: &str) -> bool {
+    !part.is_empty()
+        && !part.starts_with('.')
+        && part
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+}
+
 impl PiProject {
     pub fn validate(&self, board: &Board) -> Result<(), String> {
         if self.files.is_empty()
@@ -29,14 +41,8 @@ impl PiProject {
         }
         for (path, content) in &self.files {
             if path.len() > 160
-                || path.split('/').any(|part| {
-                    part.is_empty()
-                        || part.starts_with('.')
-                        || !part
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-                })
-                || content.len() > 256 * 1024
+                || !path.split('/').all(deployable_name)
+                || content.len() > MAX_FILE_BYTES
             {
                 return Err("Use relative source file names, with each file under 256 KB.".into());
             }
@@ -59,11 +65,26 @@ impl PiProject {
     }
 
     pub fn from_workspace(workspace: &crate::CodeWorkspace, board: &Board) -> Result<Self, String> {
-        let files: BTreeMap<String, String> = workspace
-            .list()
-            .into_iter()
-            .map(|path| workspace.read(&path).map(|content| (path, content)))
-            .collect::<Result<_, _>>()?;
+        let mut files = BTreeMap::new();
+        for path in workspace.list() {
+            // Hidden files (`.gitignore`, `.env.example`) are for the computer the
+            // code is written on; the board never needs them.
+            if path.split('/').any(|part| part.starts_with('.')) {
+                continue;
+            }
+            if !path.split('/').all(deployable_name) {
+                return Err(format!(
+                    "{path} can't be copied to the Pi: use only letters, numbers, - and _ in file names."
+                ));
+            }
+            let content = workspace.read(&path)?;
+            if content.len() > MAX_FILE_BYTES {
+                return Err(format!(
+                    "{path} can't be copied to the Pi: it is larger than 256 KB."
+                ));
+            }
+            files.insert(path, content);
+        }
         let kind = if board.family == Family::Pico {
             ProjectKind::MicroPython
         } else if files.contains_key("main.py") {
@@ -152,5 +173,35 @@ mod tests {
                 .unwrap()
                 .matches_device_model("Raspberry Pi Pico 2 W with RP2350")
         );
+    }
+
+    #[test]
+    fn hidden_files_stay_behind_and_an_unusable_name_is_named() {
+        let board = super::super::board("pi-5").unwrap();
+        let mut workspace = crate::CodeWorkspace::default();
+        workspace.write("main.py", "print('Hi')").unwrap();
+        workspace.write(".gitignore", "__pycache__/").unwrap();
+        workspace.write(".vscode/settings.json", "{}").unwrap();
+        workspace.write("lib/.env.example", "KEY=").unwrap();
+        workspace.write("lib/util.py", "x = 1").unwrap();
+        let project = PiProject::from_workspace(&workspace, board).unwrap();
+        let sent: Vec<&str> = project.files.keys().map(String::as_str).collect();
+        assert_eq!(sent, ["lib/util.py", "main.py"]);
+
+        workspace.write("my notes.txt", "todo").unwrap();
+        let problem = PiProject::from_workspace(&workspace, board).unwrap_err();
+        assert!(
+            problem.starts_with("my notes.txt can't be copied to the Pi"),
+            "{problem}"
+        );
+        // A project built by hand is still held to the same names.
+        let hidden = PiProject {
+            kind: ProjectKind::Python,
+            files: BTreeMap::from([
+                ("main.py".into(), String::new()),
+                (".gitignore".into(), String::new()),
+            ]),
+        };
+        assert!(hidden.validate(board).is_err());
     }
 }

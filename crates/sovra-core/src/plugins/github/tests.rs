@@ -639,3 +639,62 @@ fn an_update_names_new_tools_and_new_addresses() {
     assert!(first_code.code.code_added && first_code.code.needs_approval());
     assert_eq!(first_code.code.tools_added, ["Add days to a date"]);
 }
+
+#[test]
+fn a_repository_with_far_too_many_skills_is_refused_quickly() {
+    let mut paths: Vec<(String, u64)> = (0..10_000)
+        .map(|index| (format!("skills/s{index}/SKILL.md"), 10))
+        .collect();
+    paths.extend((0..100_000).map(|index| (format!("skills/s{}/f{index}.md", index % 10_000), 10)));
+    let borrowed: Vec<(&str, u64)> = paths
+        .iter()
+        .map(|(path, size)| (path.as_str(), *size))
+        .collect();
+    let started = std::time::Instant::now();
+    let error = plan_repository(&tree_of(&borrowed)).unwrap_err();
+    assert!(error.0.contains("10000 skills"), "{}", error.0);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}
+
+#[test]
+fn files_belong_to_the_deepest_skill_folder_and_same_named_skills_are_reported() {
+    let plan = plan_repository(&tree_of(&[
+        ("SKILL.md", 10),
+        ("notes.md", 10),
+        ("tools/review/SKILL.md", 10),
+        ("tools/review/checklist.md", 10),
+        ("tools/review/deep/SKILL.md", 10),
+        ("tools/review/deep/a/b/guide.md", 10),
+        ("tools/other.md", 10),
+        // The same skill mirrored for Claude is one skill, silently.
+        (".claude/skills/format/SKILL.md", 10),
+        ("skills/format/SKILL.md", 10),
+        // A different skill that happens to share a folder name is reported.
+        ("extras/review/SKILL.md", 10),
+    ]))
+    .unwrap();
+    let resources = |path: &str| -> Vec<&str> {
+        plan.skills
+            .iter()
+            .find(|skill| skill.path == path)
+            .unwrap_or_else(|| panic!("{path} missing from {:?}", plan.skills))
+            .resources
+            .iter()
+            .map(|(_, inside)| inside.as_str())
+            .collect()
+    };
+    assert_eq!(
+        resources("SKILL.md"),
+        ["notes.md", "tools/other.md", "tools/review/checklist.md"]
+    );
+    assert_eq!(resources("tools/review/deep/SKILL.md"), ["a/b/guide.md"]);
+    assert_eq!(resources("extras/review/SKILL.md"), Vec::<&str>::new());
+    assert_eq!(plan.skills.len(), 4, "{:?}", plan.skills);
+    assert_eq!(plan.left_out.len(), 1, "{:?}", plan.left_out);
+    assert!(
+        plan.left_out[0].contains("tools/review")
+            && plan.left_out[0].contains("another skill in this repository has the same name"),
+        "{:?}",
+        plan.left_out
+    );
+}

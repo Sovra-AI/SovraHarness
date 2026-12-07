@@ -50,6 +50,32 @@ pub fn root(leaves: &[ContentHash]) -> ContentHash {
     }
 }
 
+/// The roots of the perfect subtrees a tree splits into, left to right, each with
+/// its number of leaves (one per set bit of the tree's size). Adding a leaf updates
+/// it in place, so the current root costs a few hashes instead of one per leaf.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Frontier(Vec<(u64, ContentHash)>);
+
+impl Frontier {
+    /// Adds the next leaf's hash.
+    pub fn push(&mut self, leaf: ContentHash) {
+        let mut node = (1, leaf);
+        while let Some(left) = self.0.pop_if(|left| left.0 == node.0) {
+            node = (left.0 * 2, node_hash(&left.1, &node.1));
+        }
+        self.0.push(node);
+    }
+
+    /// The same root [`root`] computes over every leaf pushed so far.
+    pub fn root(&self) -> ContentHash {
+        let mut subtrees = self.0.iter().rev();
+        let Some((_, last)) = subtrees.next() else {
+            return root(&[]);
+        };
+        subtrees.fold(*last, |right, (_, left)| node_hash(left, &right))
+    }
+}
+
 /// The audit path for leaf `index`, or `None` when it is outside the tree.
 pub fn inclusion_proof(index: usize, leaves: &[ContentHash]) -> Option<Vec<ContentHash>> {
     (index < leaves.len()).then(|| path(index, leaves))
@@ -222,6 +248,17 @@ mod tests {
                     ));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_running_frontier_gives_the_same_root_as_hashing_every_leaf() {
+        let tree = leaves(70);
+        let mut frontier = Frontier::default();
+        assert_eq!(frontier.root(), root(&[]));
+        for (n, leaf) in tree.iter().enumerate() {
+            frontier.push(*leaf);
+            assert_eq!(frontier.root(), root(&tree[..=n]), "{} leaves", n + 1);
         }
     }
 

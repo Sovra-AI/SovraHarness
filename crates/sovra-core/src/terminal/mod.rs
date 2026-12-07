@@ -25,11 +25,11 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-pub use classify::{Risk, always_asks, is_read_only, suggested_rule};
+pub use classify::{Launched, Risk, always_asks, is_read_only, launched, suggested_rule};
 pub use output::{LineDecoder, MAX_LINE_BYTES, MODEL_HEAD_BYTES, MODEL_TAIL_BYTES, OutputCapture};
 pub use parse::{
     CommandAnalysis, Joiner, MAX_ANALYSED_COMMAND_BYTES, Opaque, Redirect, SimpleCommand, Word,
-    analyse, program_name,
+    analyse, analyse_for, program_name,
 };
 
 /// The tool name the assistant calls.
@@ -256,9 +256,14 @@ impl AllowRule {
     }
 
     /// Whether this rule approves `command`. Commands that always ask, set unusual
-    /// environment variables, or hide their words behind variables never match.
+    /// environment variables, hide their words behind variables, or have the shell
+    /// write a file for them (`> file`) never match: a rule approves what a program
+    /// does, not where the shell sends its output.
     pub fn matches(&self, command: &SimpleCommand, os: HostOs) -> bool {
-        if always_asks(command) || !parse::assignments_are_safe(command) {
+        if always_asks(command)
+            || !parse::assignments_are_safe(command)
+            || command.writes_by_redirect()
+        {
             return false;
         }
         if command.words.len() < self.words.len() {
@@ -334,10 +339,10 @@ pub struct ApprovalPrompt {
 impl TerminalPolicy {
     /// Decides whether `command` runs now or asks first.
     pub fn evaluate(&self, command: &str, os: HostOs) -> Verdict {
-        let analysis = analyse(command);
+        let analysis = analyse_for(command, os);
         let mut risks = Vec::new();
         for simple in &analysis.commands {
-            classify::risks(simple, &mut risks);
+            classify::risks(simple, os, &mut risks);
         }
         if classify::pipes_download_into_code(&analysis.commands) {
             risks.push(Risk::RunsDownloadedCode);

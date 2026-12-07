@@ -10,9 +10,10 @@ mod servers;
 
 pub use servers::{
     DraftSetup, ImportProblem, MAX_SERVICES, MAX_TOOL_NAME, McpSummary, McpTransport, ProgramNote,
-    SAMPLE_SERVER_FLAG, ServerDraft, approval_fingerprint, bounded_tool_alias, env_name_allowed,
-    header_allowed, name_for_program, parse_server_settings, program_display,
-    program_from_command_line, program_id_for, program_notes,
+    SAMPLE_SERVER_FLAG, ServerDraft, approval_fingerprint, approval_fingerprint_with_values,
+    bounded_tool_alias, env_name_allowed, header_allowed, name_for_program, parse_server_settings,
+    program_display, program_from_command_line, program_from_command_line_on, program_id_for,
+    program_notes,
 };
 
 use serde::{Deserialize, Serialize};
@@ -1142,15 +1143,43 @@ pub fn json_from_body(body: &str) -> Option<Value> {
         .or_else(|| json_from_sse(trimmed))
 }
 
+/// The reply in an event-stream body. A service may send notifications and its
+/// own requests in the same stream, before or after the reply, so the reply is the
+/// last event carrying a `result` or an `error`; only a stream with none falls
+/// back to its last event.
 pub fn json_from_sse(body: &str) -> Option<Value> {
+    json_from_sse_for(body, None)
+}
+
+/// As [`json_from_sse`], for a request sent with `id`: the reply is the first
+/// event answering that id.
+pub fn json_from_sse_for(body: &str, id: Option<&Value>) -> Option<Value> {
+    let is_reply = |value: &Value| {
+        value.get("method").is_none()
+            && (value.get("result").is_some() || value.get("error").is_some())
+    };
     let mut data = String::new();
-    let mut parsed = None;
+    let mut reply = None;
+    let mut last = None;
+    let mut finish = |data: &mut String| -> Option<Value> {
+        let value = finish_sse_event(data);
+        data.clear();
+        let value = value?;
+        if is_reply(&value) {
+            match id {
+                Some(id) if value.get("id") == Some(id) => return Some(value),
+                Some(_) => {}
+                None => reply = Some(value.clone()),
+            }
+        }
+        last = Some(value);
+        None
+    };
     for line in body.lines() {
         if line.is_empty() {
-            if let Some(value) = finish_sse_event(&data) {
-                parsed = Some(value);
+            if let Some(answer) = finish(&mut data) {
+                return Some(answer);
             }
-            data.clear();
             continue;
         }
         if let Some(payload) = line.strip_prefix("data:") {
@@ -1160,10 +1189,14 @@ pub fn json_from_sse(body: &str) -> Option<Value> {
             data.push_str(payload.trim_start());
         }
     }
-    if let Some(value) = finish_sse_event(&data) {
-        parsed = Some(value);
+    if let Some(answer) = finish(&mut data) {
+        return Some(answer);
     }
-    parsed
+    // An id was asked for and nothing answered it: no reply, not someone else's.
+    if id.is_some() {
+        return None;
+    }
+    reply.or(last)
 }
 
 fn finish_sse_event(data: &str) -> Option<Value> {
@@ -1301,50 +1334,102 @@ pub fn rpc_result(value: &Value) -> Option<&Value> {
 /// Longest tool title kept from a service; the work log clips further.
 const MAX_TOOL_TITLE_CHARS: usize = 80;
 
+/// Most tools kept from one service. A model can't choose well among more, and a
+/// service's list is not trusted to be reasonable.
+pub const MAX_SERVICE_TOOLS: usize = 256;
+/// Longest tool description kept, in characters.
+pub const MAX_TOOL_DESCRIPTION_CHARS: usize = 2_000;
+/// Largest input description (JSON schema) kept, in bytes of JSON.
+pub const MAX_TOOL_SCHEMA_BYTES: usize = 32 * 1024;
+
+/// A service's tools, bounded, with the names of those that were not kept.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ToolList {
+    pub tools: Vec<McpToolInfo>,
+    /// Tools left out: past [`MAX_SERVICE_TOOLS`], an input description larger than
+    /// [`MAX_TOOL_SCHEMA_BYTES`], or a name the chat model could not tell from an
+    /// earlier tool's (`get-item` after `get_item`).
+    pub left_out: Vec<String>,
+}
+
+/// The tools a service offers. See [`parse_tool_list_bounded`] for what is kept.
 pub fn parse_tool_list(result: &Value) -> Vec<McpToolInfo> {
-    result
-        .get("tools")
-        .and_then(Value::as_array)
-        .map(|tools| {
-            tools
-                .iter()
-                .filter_map(|tool| {
-                    let name = tool.get("name")?.as_str()?.trim();
-                    if name.is_empty() {
-                        return None;
-                    }
-                    let description = tool
-                        .get("description")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|text| !text.is_empty())
-                        .unwrap_or("Does one job for this service.")
-                        .to_owned();
-                    let input_schema = tool
-                        .get("inputSchema")
-                        .cloned()
-                        .unwrap_or_else(|| json!({"type": "object", "properties": {}}));
-                    // MCP puts a display name in `title`; older servers use
-                    // `annotations.title`.
-                    let title = tool
-                        .get("title")
-                        .or_else(|| tool.pointer("/annotations/title"))
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .unwrap_or_default()
-                        .chars()
-                        .take(MAX_TOOL_TITLE_CHARS)
-                        .collect();
-                    Some(McpToolInfo {
-                        name: name.to_owned(),
-                        title,
-                        description,
-                        input_schema,
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+    parse_tool_list_bounded(result).tools
+}
+
+/// The tools a service offers, within bounds: a service is not trusted, and every
+/// tool it names is put in front of the chat model.
+pub fn parse_tool_list_bounded(result: &Value) -> ToolList {
+    let mut list = ToolList::default();
+    let mut seen = std::collections::HashSet::new();
+    let Some(tools) = result.get("tools").and_then(Value::as_array) else {
+        return list;
+    };
+    for tool in tools {
+        let Some(name) = tool
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        else {
+            continue;
+        };
+        let leave_out = |list: &mut ToolList| {
+            if list.left_out.len() < MAX_SERVICE_TOOLS {
+                list.left_out.push(clip_chars(name, MAX_TOOL_NAME));
+            }
+        };
+        if list.tools.len() >= MAX_SERVICE_TOOLS {
+            leave_out(&mut list);
+            continue;
+        }
+        let input_schema = tool
+            .get("inputSchema")
+            .cloned()
+            .unwrap_or_else(|| json!({"type": "object", "properties": {}}));
+        let schema_bytes =
+            serde_json::to_vec(&input_schema).map_or(usize::MAX, |bytes| bytes.len());
+        // The chat model sees one cleaned-up name per tool; two tools that clean to
+        // the same name would be one tool to it.
+        if schema_bytes > MAX_TOOL_SCHEMA_BYTES || !seen.insert(tool_alias("", name)) {
+            leave_out(&mut list);
+            continue;
+        }
+        let description = tool
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .unwrap_or("Does one job for this service.");
+        // MCP puts a display name in `title`; older servers use
+        // `annotations.title`.
+        let title = tool
+            .get("title")
+            .or_else(|| tool.pointer("/annotations/title"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+            .chars()
+            .take(MAX_TOOL_TITLE_CHARS)
+            .collect();
+        list.tools.push(McpToolInfo {
+            name: name.to_owned(),
+            title,
+            description: clip_chars(description, MAX_TOOL_DESCRIPTION_CHARS),
+            input_schema,
+        });
+    }
+    list
+}
+
+/// `text` cut to `max` characters, ending in `…` when anything was cut.
+fn clip_chars(text: &str, max: usize) -> String {
+    if text.char_indices().nth(max).is_none() {
+        return text.to_owned();
+    }
+    let mut clipped: String = text.chars().take(max.saturating_sub(1)).collect();
+    clipped.push('…');
+    clipped
 }
 
 /// Text the service returned from a tool. Empty when the body has none.
@@ -1825,5 +1910,58 @@ mod tests {
         let message = workspace.messages.last().expect("reply");
         assert_eq!(message.author, "Sovra sample tools");
         assert_eq!(message.widgets, vec![widget]);
+    }
+
+    #[test]
+    fn the_reply_is_found_among_other_events_in_a_stream() {
+        let body = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{}}\n\n\
+                    data: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"ok\":true}}\n\n\
+                    data: {\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"sampling/createMessage\"}\n\n\
+                    data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{}}\n";
+        let reply = json_from_sse(body).expect("reply");
+        assert_eq!(reply["result"]["ok"], json!(true));
+        assert_eq!(json_from_body(body).expect("reply")["id"], json!(7));
+        let reply = json_from_sse_for(body, Some(&json!(7))).expect("reply");
+        assert_eq!(reply["result"]["ok"], json!(true));
+        assert_eq!(json_from_sse_for(body, Some(&json!(8))), None);
+        // Two replies in one stream: the one that answers the request.
+        let two = "data: {\"id\":1,\"result\":1}\n\ndata: {\"id\":2,\"error\":{\"code\":-1}}\n\n";
+        assert_eq!(
+            json_from_sse_for(two, Some(&json!(1))).expect("first")["result"],
+            json!(1)
+        );
+        assert_eq!(json_from_sse(two).expect("last")["id"], json!(2));
+        // A stream with no reply still gives its last event.
+        let only = "data: {\"method\":\"a\"}\n\ndata: {\"method\":\"b\"}\n\n";
+        assert_eq!(json_from_sse(only).expect("last")["method"], json!("b"));
+    }
+
+    #[test]
+    fn a_tool_list_is_bounded() {
+        let many: Vec<Value> = (0..MAX_SERVICE_TOOLS + 5)
+            .map(|index| json!({"name": format!("tool{index}")}))
+            .collect();
+        let list = parse_tool_list_bounded(&json!({ "tools": many }));
+        assert_eq!(list.tools.len(), MAX_SERVICE_TOOLS);
+        assert_eq!(list.left_out.len(), 5);
+        assert_eq!(
+            parse_tool_list(&json!({ "tools": many })).len(),
+            MAX_SERVICE_TOOLS
+        );
+
+        let list = parse_tool_list_bounded(&json!({"tools": [
+            {"name": "get_item", "description": "x".repeat(1_000_000)},
+            {"name": "get-item"},
+            {"name": "huge", "inputSchema": {"type": "object", "description": "y".repeat(MAX_TOOL_SCHEMA_BYTES)}},
+            {"name": "list"},
+        ]}));
+        let names: Vec<&str> = list.tools.iter().map(|tool| tool.name.as_str()).collect();
+        assert_eq!(names, ["get_item", "list"]);
+        assert_eq!(list.left_out, ["get-item", "huge"]);
+        assert_eq!(
+            list.tools[0].description.chars().count(),
+            MAX_TOOL_DESCRIPTION_CHARS
+        );
+        assert!(list.tools[0].description.ends_with('…'));
     }
 }

@@ -76,8 +76,11 @@ pub fn channel_of_session(session_id: &str) -> Option<ChannelKind> {
     }
 }
 
-/// Six digits the owner sends to the Telegram bot to prove the bot is theirs. Derived from
-/// the moment the link started; it only has to be unguessable for a few minutes.
+/// Six digits derived from the moment the link started.
+///
+/// Predictable from the clock, so it must not guard ownership: new links use
+/// [`telegram_link_code_from_random`] with [`TelegramLinkGuard`]. Kept only so existing
+/// callers still build.
 pub fn telegram_link_code(seed_ms: i64) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in seed_ms.to_le_bytes() {
@@ -85,6 +88,134 @@ pub fn telegram_link_code(seed_ms: i64) -> String {
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
     format!("{:06}", hash % 1_000_000)
+}
+
+/// How many digits a link code from [`telegram_link_code_from_random`] has.
+pub const TELEGRAM_LINK_CODE_DIGITS: usize = 8;
+
+/// How long one link code is accepted.
+pub const TELEGRAM_LINK_CODE_TTL_MS: i64 = 10 * 60 * 1000;
+
+/// Wrong codes accepted before the code is thrown away and a new one is needed.
+pub const TELEGRAM_LINK_MAX_WRONG_ATTEMPTS: u8 = 5;
+
+/// The bot tells one chat how to link it at most this often, so it cannot be used to
+/// test guesses quickly or to send unwanted messages on someone's behalf.
+pub const TELEGRAM_ASK_REPLY_GAP_MS: i64 = 60 * 1000;
+
+/// Chats whose last "send the code" reply is remembered. Old ones fall off first.
+const TELEGRAM_ASK_REPLY_CHATS: usize = 64;
+
+/// The code the owner sends to the Telegram bot to prove the bot is theirs.
+///
+/// Core has no randomness: the runtime passes eight bytes from the operating system's
+/// secure random source, so the code cannot be worked out from when the link started.
+pub fn telegram_link_code_from_random(random: [u8; 8]) -> String {
+    // 2^64 is not a multiple of 10^8, but the bias is under one part in 10^11.
+    let code = u64::from_le_bytes(random) % 100_000_000;
+    format!("{code:0TELEGRAM_LINK_CODE_DIGITS$}")
+}
+
+/// What to do with a Telegram message while the link code is guarded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TelegramLinkDecision {
+    /// The sender typed the current code in time: they are the owner now.
+    LinkOwner,
+    /// A wrong code. Tell the sender how to link the bot only when `reply` is true.
+    AskForCode { reply: bool },
+    /// The code is too old or was guessed at too often. Nobody is linked; the runtime
+    /// makes a new code, shows it in Settings and calls [`TelegramLinkGuard::rotate`].
+    /// Tell the sender only when `reply` is true.
+    RotateCode { reply: bool },
+    /// Not for Sovra.
+    Ignore,
+    /// Keep it, and answer it when `answer` is true.
+    Record { answer: bool },
+}
+
+/// The expiry and attempt limit of one Telegram link code.
+///
+/// Lives in the runtime's memory only, never in saved state: after a restart the runtime
+/// issues a fresh code with a fresh guard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TelegramLinkGuard {
+    issued_at: Timestamp,
+    wrong_attempts: u8,
+    /// When each chat was last told how to link the bot, oldest first.
+    asked: Vec<(String, Timestamp)>,
+}
+
+impl TelegramLinkGuard {
+    /// A guard for a code issued at `issued_at`.
+    pub const fn new(issued_at: Timestamp) -> Self {
+        Self {
+            issued_at,
+            wrong_attempts: 0,
+            asked: Vec::new(),
+        }
+    }
+
+    /// Starts the clock and the attempt count again for a new code. The record of who
+    /// was already answered is kept, so rotating does not let the bot be made to repeat
+    /// itself.
+    pub const fn rotate(&mut self, now: Timestamp) {
+        self.issued_at = now;
+        self.wrong_attempts = 0;
+    }
+
+    /// True when the code may no longer link anyone at `now`.
+    pub const fn is_spent(&self, now: Timestamp) -> bool {
+        // A clock that moved backwards must not keep an old code alive.
+        let age = now.0.saturating_sub(self.issued_at.0);
+        age < 0
+            || age > TELEGRAM_LINK_CODE_TTL_MS
+            || self.wrong_attempts >= TELEGRAM_LINK_MAX_WRONG_ATTEMPTS
+    }
+
+    /// Decides what happens to a Telegram message, enforcing the code's expiry and
+    /// attempt limit. Use this in place of [`telegram_action`].
+    pub fn decide(
+        &mut self,
+        message: &IncomingMessage,
+        status: &TelegramStatus,
+        settings: &TelegramSettings,
+        now: Timestamp,
+    ) -> TelegramLinkDecision {
+        match telegram_action(message, status, settings) {
+            TelegramAction::Ignore => TelegramLinkDecision::Ignore,
+            TelegramAction::Record { answer } => TelegramLinkDecision::Record { answer },
+            TelegramAction::LinkOwner if self.is_spent(now) => TelegramLinkDecision::RotateCode {
+                reply: self.may_reply(&message.chat_jid, now),
+            },
+            TelegramAction::LinkOwner => TelegramLinkDecision::LinkOwner,
+            TelegramAction::AskForCode => {
+                let spent = self.is_spent(now);
+                self.wrong_attempts = self.wrong_attempts.saturating_add(1);
+                let reply = self.may_reply(&message.chat_jid, now);
+                if spent {
+                    TelegramLinkDecision::RotateCode { reply }
+                } else {
+                    TelegramLinkDecision::AskForCode { reply }
+                }
+            }
+        }
+    }
+
+    /// True at most once per chat per [`TELEGRAM_ASK_REPLY_GAP_MS`], and records it.
+    fn may_reply(&mut self, chat: &str, now: Timestamp) -> bool {
+        if let Some(at) = self.asked.iter().position(|(known, _)| known == chat) {
+            let since = now.0.saturating_sub(self.asked[at].1.0);
+            if (0..TELEGRAM_ASK_REPLY_GAP_MS).contains(&since) {
+                return false;
+            }
+            self.asked.remove(at);
+        }
+        if self.asked.len() >= TELEGRAM_ASK_REPLY_CHATS {
+            self.asked.remove(0);
+        }
+        self.asked.push((chat.to_owned(), now));
+        true
+    }
 }
 
 /// A pasted bot token must look like Telegram's `<bot id>:<secret>` before it is tried.
@@ -393,7 +524,12 @@ pub fn is_owner_message(
 }
 
 /// What the bot answers someone who writes before it is linked.
-pub const TELEGRAM_ASK_FOR_CODE_REPLY: &str = "This bot belongs to a Sovra user. To link it, send the six-digit code shown in Sovra's Settings.";
+pub const TELEGRAM_ASK_FOR_CODE_REPLY: &str =
+    "This bot belongs to a Sovra user. To link it, send the code shown in Sovra's Settings.";
+
+/// What the bot answers when the code was too old or was tried too many times.
+pub const TELEGRAM_CODE_EXPIRED_REPLY: &str =
+    "That code is no longer valid. Sovra's Settings now shows a new one; send that instead.";
 
 /// What the bot answers its owner once the code matched.
 pub const TELEGRAM_LINKED_REPLY: &str =
@@ -1236,6 +1372,138 @@ mod tests {
         assert_eq!(code.len(), 6);
         assert!(code.chars().all(|c| c.is_ascii_digit()));
         assert_ne!(code, telegram_link_code(1_793_080_000_001));
+    }
+
+    fn waiting_for(code: &str) -> TelegramStatus {
+        TelegramStatus::AwaitingOwner {
+            bot_username: "sovra_bot".into(),
+            code: code.into(),
+        }
+    }
+
+    fn telegram_text(chat: &str, text: &str) -> IncomingMessage {
+        let mut incoming = message(chat, false, false);
+        incoming.text = text.into();
+        incoming
+    }
+
+    #[test]
+    fn link_codes_come_from_the_random_bytes_not_the_clock() {
+        let first = telegram_link_code_from_random([1, 2, 3, 4, 5, 6, 7, 8]);
+        let second = telegram_link_code_from_random([8, 7, 6, 5, 4, 3, 2, 1]);
+        assert_eq!(first.len(), TELEGRAM_LINK_CODE_DIGITS);
+        assert!(first.chars().all(|c| c.is_ascii_digit()));
+        // Two links started in the same millisecond still get different codes.
+        assert_ne!(first, second);
+        assert_eq!(telegram_link_code_from_random([0; 8]), "00000000");
+        assert_eq!(telegram_link_code_from_random([0xff; 8]).len(), 8);
+    }
+
+    #[test]
+    fn a_correct_code_after_it_expired_links_nobody() {
+        let settings = TelegramSettings::default();
+        let waiting = waiting_for("48291377");
+        let right = telegram_text("777", "48291377");
+        let mut guard = TelegramLinkGuard::new(Timestamp(1_000));
+        assert_eq!(
+            guard.decide(&right, &waiting, &settings, Timestamp(1_000 + 60_000)),
+            TelegramLinkDecision::LinkOwner
+        );
+        let late = Timestamp(1_000 + TELEGRAM_LINK_CODE_TTL_MS + 1);
+        assert_eq!(
+            guard.decide(&right, &waiting, &settings, late),
+            TelegramLinkDecision::RotateCode { reply: true }
+        );
+        // A clock that jumped backwards does not revive the code either.
+        assert!(guard.is_spent(Timestamp(0)));
+        // The runtime made a new code: the clock starts again.
+        guard.rotate(late);
+        assert_eq!(
+            guard.decide(&right, &waiting, &settings, Timestamp(late.0 + 5)),
+            TelegramLinkDecision::LinkOwner
+        );
+    }
+
+    #[test]
+    fn the_sixth_wrong_code_asks_for_a_new_code_and_the_right_one_no_longer_links() {
+        let settings = TelegramSettings::default();
+        let waiting = waiting_for("48291377");
+        let mut guard = TelegramLinkGuard::new(Timestamp(0));
+        for attempt in 0..i64::from(TELEGRAM_LINK_MAX_WRONG_ATTEMPTS) {
+            let wrong = telegram_text(&format!("stranger-{attempt}"), "00000000");
+            assert_eq!(
+                guard.decide(&wrong, &waiting, &settings, Timestamp(attempt)),
+                TelegramLinkDecision::AskForCode { reply: true }
+            );
+        }
+        let sixth = telegram_text("stranger-6", "00000001");
+        assert_eq!(
+            guard.decide(&sixth, &waiting, &settings, Timestamp(10)),
+            TelegramLinkDecision::RotateCode { reply: true }
+        );
+        let right = telegram_text("stranger-7", "48291377");
+        assert_eq!(
+            guard.decide(&right, &waiting, &settings, Timestamp(11)),
+            TelegramLinkDecision::RotateCode { reply: true }
+        );
+    }
+
+    #[test]
+    fn one_chat_is_told_how_to_link_at_most_once_a_minute() {
+        let settings = TelegramSettings::default();
+        let waiting = waiting_for("48291377");
+        let wrong = telegram_text("999", "hello");
+        let mut guard = TelegramLinkGuard::new(Timestamp(0));
+        assert_eq!(
+            guard.decide(&wrong, &waiting, &settings, Timestamp(0)),
+            TelegramLinkDecision::AskForCode { reply: true }
+        );
+        assert_eq!(
+            guard.decide(&wrong, &waiting, &settings, Timestamp(30_000)),
+            TelegramLinkDecision::AskForCode { reply: false }
+        );
+        assert_eq!(
+            guard.decide(
+                &wrong,
+                &waiting,
+                &settings,
+                Timestamp(TELEGRAM_ASK_REPLY_GAP_MS)
+            ),
+            TelegramLinkDecision::AskForCode { reply: true }
+        );
+        // Rotating keeps the record, so a new code is not a way to make the bot repeat.
+        guard.rotate(Timestamp(TELEGRAM_ASK_REPLY_GAP_MS + 1));
+        assert_eq!(
+            guard.decide(
+                &wrong,
+                &waiting,
+                &settings,
+                Timestamp(TELEGRAM_ASK_REPLY_GAP_MS + 2)
+            ),
+            TelegramLinkDecision::AskForCode { reply: false }
+        );
+    }
+
+    #[test]
+    fn the_guard_leaves_linked_and_ignored_messages_alone() {
+        let settings = TelegramSettings::default();
+        let linked = TelegramStatus::Connected {
+            bot_username: "sovra_bot".into(),
+            owner_chat_id: "777".into(),
+            owner_name: "Sam".into(),
+            linked_at: Timestamp(1),
+            online: true,
+        };
+        let mut guard = TelegramLinkGuard::new(Timestamp(0));
+        let far_future = Timestamp(TELEGRAM_LINK_CODE_TTL_MS * 100);
+        assert_eq!(
+            guard.decide(&telegram_text("777", "hi"), &linked, &settings, far_future),
+            TelegramLinkDecision::Record { answer: true }
+        );
+        assert_eq!(
+            guard.decide(&telegram_text("1", "hi"), &linked, &settings, far_future),
+            TelegramLinkDecision::Ignore
+        );
     }
 
     #[test]

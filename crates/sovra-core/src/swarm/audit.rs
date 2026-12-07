@@ -54,6 +54,11 @@ pub fn shared_item(body: &KnowledgeBody) -> Option<(ContentHash, ItemKind)> {
 /// The most entries one audit sync reply carries; the rest come on the next sync.
 pub const MAX_AUDIT_REPLY_ENTRIES: usize = 500;
 
+/// The most entries kept of any one other computer's history. Far more than a
+/// computer records in years of use; it bounds what one computer can make every
+/// other computer store and pass on.
+pub const MAX_AUDIT_ENTRIES_PER_COMPUTER: usize = 50_000;
+
 /// Verified copies of the other computers' audit histories, so the group shares one
 /// append-only record and no single computer can quietly rewrite its past.
 ///
@@ -68,18 +73,52 @@ pub const MAX_AUDIT_REPLY_ENTRIES: usize = 500;
 pub struct FleetAudit {
     ledgers: std::collections::BTreeMap<DeviceId, AuditLedger>,
     forked: std::collections::BTreeSet<DeviceId>,
+    /// For each computer caught rewriting its history, the signed entry that
+    /// contradicts the kept one. It is saved with the copies
+    /// ([`Self::all_entries`]), so the warning is found again after a restart.
+    evidence: std::collections::BTreeMap<DeviceId, super::ledger::LedgerEntry>,
 }
 
 impl FleetAudit {
     /// Rebuilds the copies from saved entries, re-checking each one.
+    ///
+    /// This keeps a history from any key. Prefer [`Self::restore_known`], which
+    /// keeps only the group's own computers and remembers who rewrote history.
     pub fn restore(
         me: &DeviceId,
         entries: Vec<super::ledger::LedgerEntry>,
         verifier: &dyn crate::group::SignatureVerifier,
     ) -> Self {
+        Self::restore_known(me, entries, verifier, &|_| true, [])
+    }
+
+    /// Rebuilds the copies from saved entries, re-checking each one and keeping
+    /// only histories of computers `known` to the group (so rubbish saved by an
+    /// older version is dropped on the next load). `forked` is the saved list of
+    /// computers caught rewriting their history: the kept history alone cannot
+    /// show it again, so the warning would otherwise be lost on restart.
+    pub fn restore_known(
+        me: &DeviceId,
+        entries: Vec<super::ledger::LedgerEntry>,
+        verifier: &dyn crate::group::SignatureVerifier,
+        known: &dyn Fn(&DeviceId) -> bool,
+        forked: impl IntoIterator<Item = DeviceId>,
+    ) -> Self {
         let mut fleet = Self::default();
-        fleet.merge(me, entries, verifier);
+        fleet.merge_known(me, entries, verifier, known);
+        fleet.forked.extend(
+            forked
+                .into_iter()
+                .filter(|device| device != me && known(device)),
+        );
         fleet
+    }
+
+    /// Drops every history (and warning) of a computer the group does not know.
+    pub fn retain_known(&mut self, known: &dyn Fn(&DeviceId) -> bool) {
+        self.ledgers.retain(|device, _| known(device));
+        self.forked.retain(|device| known(device));
+        self.evidence.retain(|device, _| known(device));
     }
 
     /// How far this computer's copy of each history goes.
@@ -114,16 +153,35 @@ impl FleetAudit {
     /// Keeps every entry that verifies and extends its author's history. Returns how
     /// many were new. Entries claiming to be from `me` are ignored: only this
     /// computer writes its own history.
+    ///
+    /// This accepts a history from any key, so whoever sends the entries decides
+    /// how many computers there seem to be. Use [`Self::merge_known`] for entries
+    /// that came from another computer.
     pub fn merge(
         &mut self,
         me: &DeviceId,
         entries: Vec<super::ledger::LedgerEntry>,
         verifier: &dyn crate::group::SignatureVerifier,
     ) -> usize {
+        self.merge_known(me, entries, verifier, &|_| true)
+    }
+
+    /// [`Self::merge`], keeping only histories of computers `known` to the group
+    /// (in it now, or once in it), and at most
+    /// [`MAX_AUDIT_ENTRIES_PER_COMPUTER`] entries of each. A signature only proves
+    /// which key wrote an entry; anyone can make keys, so without this one member
+    /// could hand every computer any number of made-up histories to store and relay.
+    pub fn merge_known(
+        &mut self,
+        me: &DeviceId,
+        entries: Vec<super::ledger::LedgerEntry>,
+        verifier: &dyn crate::group::SignatureVerifier,
+        known: &dyn Fn(&DeviceId) -> bool,
+    ) -> usize {
         let mut added = 0;
         for entry in entries {
             let author = entry.body.author;
-            if author == *me || entry.body.origin != origin_for(&author) {
+            if author == *me || entry.body.origin != origin_for(&author) || !known(&author) {
                 continue;
             }
             let ledger = self
@@ -141,13 +199,16 @@ impl FleetAudit {
                 {
                     // Two signed entries for the same place: a rewritten history.
                     self.forked.insert(author);
+                    self.evidence.entry(author).or_insert(entry);
                 }
                 continue;
             }
-            if matches!(
-                ledger.append(entry, verifier),
-                Ok(super::ledger::Appended::New(_))
-            ) {
+            if ledger.entries().len() < MAX_AUDIT_ENTRIES_PER_COMPUTER
+                && matches!(
+                    ledger.append(entry, verifier),
+                    Ok(super::ledger::Appended::New(_))
+                )
+            {
                 added += 1;
             }
         }
@@ -155,11 +216,20 @@ impl FleetAudit {
         added
     }
 
-    /// Every kept entry, for saving.
+    /// Every kept entry, for saving. After them comes, for each computer caught
+    /// rewriting its history, the one signed entry that proves it: restoring from
+    /// this list meets the contradiction again and raises the warning again.
     pub fn all_entries(&self) -> Vec<super::ledger::LedgerEntry> {
         self.ledgers
             .values()
-            .flat_map(|ledger| ledger.entries().iter().cloned())
+            .flat_map(|ledger| ledger.entries().iter())
+            .chain(
+                self.evidence
+                    .iter()
+                    .filter(|(author, _)| self.ledgers.contains_key(*author))
+                    .map(|(_, entry)| entry),
+            )
+            .cloned()
             .collect()
     }
 
@@ -468,6 +538,8 @@ pub fn summarize(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::group::{OpHash, PersonId};
     use crate::swarm::ledger::UnsignedEntry;
@@ -614,6 +686,130 @@ mod tests {
                 .expect("one copy")
                 .contains("1 other computer")
         );
+    }
+
+    #[test]
+    fn histories_from_keys_outside_the_group_are_never_kept_or_passed_on() {
+        let (me, sam, ana) = (DeviceId([1; 32]), DeviceId([2; 32]), DeviceId([3; 32]));
+        let roster = [me, sam, ana];
+        let known = |device: &DeviceId| roster.contains(device);
+        let mine = history(me, 1, 0);
+        // Sam's computer answers a sync with histories for keys it just made up,
+        // each one validly signed by its own key, beside its real one.
+        let mut reply = history(sam, 2, 0).entries().to_vec();
+        for stranger in 50..90 {
+            reply.extend(history(DeviceId([stranger; 32]), 5, 0).entries().to_vec());
+        }
+        let mut fleet = FleetAudit::default();
+        assert_eq!(
+            fleet.merge_known(&me, reply.clone(), &FakeVerifier, &known),
+            2,
+            "only the group's own computer"
+        );
+        assert_eq!((fleet.computers(), fleet.records()), (1, 2));
+        assert_eq!(fleet.all_entries().len(), 2);
+        let relayed = fleet.entries_after(&mine, &me, &BTreeMap::new());
+        assert!(
+            relayed.iter().all(|entry| known(&entry.body.author)),
+            "nothing made up is passed to the next computer"
+        );
+        assert_eq!(relayed.len(), 3);
+
+        // A record saved by a version that kept everything is cleaned on load.
+        let mut old = FleetAudit::default();
+        assert_eq!(old.merge(&me, reply, &FakeVerifier), 202);
+        let loaded = FleetAudit::restore_known(&me, old.all_entries(), &FakeVerifier, &known, []);
+        assert_eq!((loaded.computers(), loaded.records()), (1, 2));
+        // And one already in memory can be cleaned when the roster is known.
+        old.retain_known(&known);
+        assert_eq!(old, loaded);
+        // The honest path is untouched: a member's history relayed by another.
+        let mut honest = FleetAudit::default();
+        let both: Vec<_> = history(sam, 3, 0)
+            .entries()
+            .iter()
+            .chain(history(ana, 2, 0).entries())
+            .cloned()
+            .collect();
+        assert_eq!(honest.merge_known(&me, both, &FakeVerifier, &known), 5);
+        assert_eq!((honest.computers(), honest.records()), (2, 5));
+    }
+
+    #[test]
+    fn one_computers_history_is_kept_only_up_to_the_limit() {
+        let (me, sam) = (DeviceId([1; 32]), DeviceId([2; 32]));
+        let mut ledger = AuditLedger::new(origin_for(&sam));
+        for n in 0..MAX_AUDIT_ENTRIES_PER_COMPUTER + 3 {
+            let (seq, prev) = ledger.next_for(&sam);
+            let body = UnsignedEntry {
+                origin: origin_for(&sam),
+                author: sam,
+                seq,
+                prev,
+                at: Timestamp(i64::try_from(n).expect("small")),
+                event: AuditEvent::Purged {
+                    item: ContentHash([0; 32]),
+                    department: DepartmentId::new("legal").expect("valid"),
+                    device: sam,
+                },
+            };
+            let signature = fake_sign(&sam, &body.signing_bytes());
+            ledger
+                .append(body.sign_with(signature), &FakeVerifier)
+                .expect("valid");
+        }
+        let mut fleet = FleetAudit::default();
+        let added = fleet.merge_known(&me, ledger.entries().to_vec(), &FakeVerifier, &|_| true);
+        assert_eq!(added, MAX_AUDIT_ENTRIES_PER_COMPUTER);
+        assert_eq!(fleet.records(), MAX_AUDIT_ENTRIES_PER_COMPUTER as u64);
+        assert!(fleet.forked().is_empty());
+    }
+
+    #[test]
+    fn the_warning_that_a_history_was_rewritten_survives_a_restart() {
+        let (me, sam, ana) = (DeviceId([1; 32]), DeviceId([2; 32]), DeviceId([3; 32]));
+        let mut fleet = FleetAudit::default();
+        fleet.merge(&me, history(sam, 2, 0).entries().to_vec(), &FakeVerifier);
+        fleet.merge(&me, history(ana, 2, 0).entries().to_vec(), &FakeVerifier);
+        fleet.merge(&me, history(sam, 2, 9).entries().to_vec(), &FakeVerifier);
+        assert!(fleet.forked().contains(&sam));
+        // What is saved is enough to find the rewrite again, with no extra field.
+        let saved = fleet.all_entries();
+        assert_eq!(saved.len(), 5, "four kept entries and one proof");
+        let restored = FleetAudit::restore(&me, saved.clone(), &FakeVerifier);
+        assert_eq!(restored.forked(), fleet.forked());
+        assert_eq!(
+            restored.records(),
+            4,
+            "the proof is not part of the history"
+        );
+        assert_eq!(
+            restored.all_entries(),
+            saved,
+            "and it is kept on the next save"
+        );
+        // The proof is never offered as part of anyone's history.
+        let offered = restored.entries_after(&history(me, 0, 0), &me, &BTreeMap::new());
+        assert_eq!(offered.len(), 4);
+        // A rewrite caught another way (a checkpoint) is restored from its saved id.
+        let known = |device: &DeviceId| [me, sam, ana].contains(device);
+        let listed = FleetAudit::restore_known(
+            &me,
+            history(ana, 2, 0).entries().to_vec(),
+            &FakeVerifier,
+            &known,
+            [ana, me, DeviceId([77; 32])],
+        );
+        assert_eq!(
+            listed.forked().iter().copied().collect::<Vec<_>>(),
+            [ana],
+            "only other computers of the group"
+        );
+        // A computer nobody rewrote stays clean after a restart.
+        let mut clean = FleetAudit::default();
+        clean.merge(&me, history(sam, 2, 0).entries().to_vec(), &FakeVerifier);
+        let clean = FleetAudit::restore(&me, clean.all_entries(), &FakeVerifier);
+        assert!(clean.forked().is_empty());
     }
 
     fn signed_checkpoint(

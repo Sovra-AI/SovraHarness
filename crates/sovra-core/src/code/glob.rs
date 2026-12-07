@@ -27,16 +27,31 @@ impl PathPattern {
 
     /// Whether `relative` (a `/`-separated project-relative path) matches.
     pub fn matches(&self, relative: &str) -> bool {
-        if !self.0.contains(['*', '?']) {
-            return self.0 == relative;
+        Self::matches_text(&self.0, relative)
+    }
+
+    /// As [`Self::matches`], for a file system that ignores letter case (macOS and
+    /// Windows) when `ignore_case` is set: there `prod.ENV` is the file `prod.env`,
+    /// so a rule about one must cover the other.
+    pub fn matches_folding(&self, relative: &str, ignore_case: bool) -> bool {
+        if ignore_case {
+            Self::matches_text(&self.0.to_lowercase(), &relative.to_lowercase())
+        } else {
+            self.matches(relative)
         }
-        if self.0 == "**" {
+    }
+
+    fn matches_text(pattern: &str, relative: &str) -> bool {
+        if !pattern.contains(['*', '?']) {
+            return pattern == relative;
+        }
+        if pattern == "**" {
             return true;
         }
         let path: Vec<&str> = relative.split('/').collect();
         let mut reachable = vec![false; path.len() + 1];
         reachable[0] = true;
-        for segment in self.0.split('/') {
+        for segment in pattern.split('/') {
             if segment == "**" {
                 for i in 1..reachable.len() {
                     reachable[i] |= reachable[i - 1];
@@ -92,6 +107,18 @@ pub(super) fn wildcard(pattern: &str, text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::PathPattern;
+
+    #[test]
+    fn letter_case_is_ignored_only_when_asked() {
+        let env = pattern("**/*.env");
+        assert!(!env.matches("config/prod.ENV"));
+        assert!(!env.matches_folding("config/prod.ENV", false));
+        assert!(env.matches_folding("config/prod.ENV", true));
+        let secrets = pattern("secrets/**");
+        assert!(secrets.matches_folding("Secrets/key.pem", true));
+        assert!(pattern("Secrets/key.pem").matches_folding("secrets/KEY.pem", true));
+        assert!(!secrets.matches_folding("Secrets/key.pem", false));
+    }
 
     fn pattern(text: &str) -> PathPattern {
         PathPattern::new(text).expect("valid pattern")

@@ -267,3 +267,77 @@ fn every_thinking_level_has_plain_copy() {
     assert_eq!(ThinkingLevel::ModelDefault.wire_name(), None);
     assert_eq!(ThinkingLevel::Max.wire_name(), Some("max"));
 }
+
+#[test]
+fn a_passing_quickly_does_not_send_code_or_a_long_paste_to_the_simple_ai() {
+    let crash = "My service crashes quickly after start, here is the code:\n\
+        fn main() {\n    let server = Server::bind(addr);\n    server.run().await;\n}";
+    let sorted = decide_tier(crash, None);
+    assert_eq!(sorted.tier, ModelTier::Deep);
+    assert_ne!(sorted.source, DecisionSource::Asked);
+
+    let short = decide_tier("tl;dr of this?", None);
+    assert_eq!(short.tier, ModelTier::Fast);
+    assert_eq!(short.source, DecisionSource::Asked);
+
+    let paste = format!(
+        "Find the risks in this contract. {} The supplier shall briefly notify the buyer. {}",
+        "The parties agree to the terms set out below. ".repeat(30),
+        "Each party keeps its own records for seven years. ".repeat(30)
+    );
+    let sorted = decide_tier(&paste, None);
+    assert_ne!(sorted.source, DecisionSource::Asked);
+    assert_ne!(sorted.tier, ModelTier::Fast);
+}
+
+#[test]
+fn careful_wording_inside_pasted_text_or_another_word_is_not_an_instruction() {
+    let recipe = format!(
+        "Can you shorten this recipe? {} Mix thoroughly, then go step by step through the folds. {}",
+        "Weigh the flour and the butter into a bowl. ".repeat(12),
+        "Rest the dough in the fridge before rolling. ".repeat(12)
+    );
+    assert_ne!(decide_tier(&recipe, None).source, DecisionSource::Asked);
+    // "thoroughfare" contains "thorough" but does not ask for care.
+    assert_ne!(
+        decide_tier("Which thoroughfare is nearest?", None).source,
+        DecisionSource::Asked
+    );
+    // Said as an instruction at the end of a long message, it still counts.
+    let long_ask = format!(
+        "{} Please think step by step.",
+        "Here are my notes on the move. ".repeat(20)
+    );
+    let asked = decide_tier(&long_ask, None);
+    assert_eq!(asked.source, DecisionSource::Asked);
+    assert_eq!(asked.tier, ModelTier::Deep);
+}
+
+#[test]
+fn indented_lists_are_not_code_but_unfenced_programs_are() {
+    let list = "Tidy this list:\n    milk;\n    eggs;\n    bread;\n    two onions;";
+    let sorted = quick_sort(list);
+    assert!(
+        !(sorted.tier == ModelTier::Deep && sorted.confidence >= QUICK_SURE),
+        "{sorted:?}"
+    );
+    let rust = "Why is this slow?\nfn total(items: &[u32]) -> u32 {\n    let mut sum = 0;\n    for item in items { sum += item; }\n    sum\n}";
+    let sorted = quick_sort(rust);
+    assert_eq!(sorted.tier, ModelTier::Deep);
+    assert!(sorted.confidence >= QUICK_SURE);
+    let python =
+        "def total(items):\n    for item in items:\n        print(item)\n    return sum(items)";
+    assert_eq!(quick_sort(python).tier, ModelTier::Deep);
+}
+
+#[test]
+fn long_requests_without_spaces_between_words_are_not_sorted_as_simple() {
+    let chinese = "请为一个在线书店设计数据库结构包括用户订单库存和评论".repeat(16);
+    assert!(chinese.chars().count() >= 400);
+    assert_ne!(quick_sort(&chinese).tier, ModelTier::Fast);
+    let thai = "ช่วยออกแบบฐานข้อมูลสำหรับร้านหนังสือออนไลน์".repeat(8);
+    assert!(thai.chars().count() >= 300);
+    assert_ne!(quick_sort(&thai).tier, ModelTier::Fast);
+    let hello = quick_sort("你好");
+    assert_eq!(hello.tier, ModelTier::Fast);
+}

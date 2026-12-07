@@ -54,6 +54,7 @@ fn permissions_match_the_pinned_opencode_fixtures() {
             "shell" => ToolAction::Command {
                 command: case.resource,
                 directories: Vec::new(),
+                reads: Vec::new(),
             },
             _ => ToolAction::Tool {
                 action: case.action,

@@ -14,6 +14,63 @@ package version.
 
 ## [Unreleased]
 
+- **A scheduled task's answer is no longer lost when you are in another chat.** A
+  task that ran while a different chat was on screen left an empty reply in its own
+  chat, though the run was marked as finished. Its chat now shows what was asked and
+  the full answer.
+- **Scheduled tasks: smaller fixes.** "Run in chat" on a one-time message no longer
+  cancels the message, and no longer starts a second run beside one already going.
+  Switching a paused one-time task back on keeps its time, and one that already ran
+  cannot be switched on again by mistake. "Every N hours" no longer drifts later with
+  each run. A long run is no longer pushed out of a full history, so it cannot start
+  twice.
+- **The Code helper asks before more commands.** It now asks before a command reads
+  a `.env` file or anything outside your project, before commands that look harmless
+  but can write files or start programs (`sort -o`, `uniq in out`, `tree -o`,
+  `git grep -O`, `git reflog expire`), and before commands hidden inside another
+  (`sh -c`, `xargs`, `find -exec`, `python -c`, `${ … }`). "Always allow" no longer
+  covers sending a command's output into a file. A rule that blocks a command also
+  blocks other spellings of it (`/usr/bin/git push`, `git -C . push`). On Windows,
+  commands are read the way PowerShell reads them. Auto mode also stops for more Git
+  commands that lose work, such as `git push --force-with-lease` and deleting
+  branches.
+- **A connected program asks for approval once more after this update.** How Sovra
+  remembers an approved program changed so that later changes to it are noticed more
+  reliably. A connected service can no longer flood Sovra with thousands of tools.
+- **Password and key files are never read from a connected folder.** Files such as
+  `.ssh`, `.env`, `.aws`, `id_rsa`, `*.pem`, `*.key` and `*.kdbx` are skipped even when
+  hidden files are switched on.
+- **Groups are harder to break.** A member's computer can no longer make others lose
+  the key to notes the group already shared by sending a bad copy of it. A group can
+  no longer be left with nobody able to manage it: the last admin who still has a
+  computer cannot leave, step down or remove that computer while others remain.
+  Circles can be named in any language. An invite link with long names and many
+  addresses is shortened so it always works, and a link from a newer Sovra says to
+  update instead of "damaged". In private shared training, a broken number in a
+  contribution drops it whole, and a round only finishes when most computers confirm
+  they saw the same list of who took part.
+- **Messages reach the right helper and the right AI.** Ordinary words no longer
+  misroute a message ("current" is not "rent", "trust" is not "Rust", "improve" is
+  not "prove", "Stockholm" is not "stock"). "How are you today?" and "Remind me
+  tomorrow" no longer force a web search. Housing questions go to the housing helper.
+  Long messages in Chinese, Japanese, Thai, Lao, Khmer and Burmese are no longer
+  treated as short simple questions, and a passing "quickly" no longer sends code to
+  the simple AI.
+- **Connections page shows the right status.** A new install no longer shows "Needs
+  you" for an online AI or "Linked" for a local AI nobody set up, Anthropic
+  connections show their status, and one switched-off server no longer hides a
+  working one. The masked preview of a saved key never shows more than a quarter of
+  it.
+- **Chat and saved work: smaller fixes.** A helper that chose to say nothing no
+  longer shows a `<pass/>` bubble. Saving a table keeps cells such as "Smith, John"
+  whole. A reply that mentions "[memory:" in ordinary words is shown in full. Two
+  messages typed before setup finished are both sent, in order. The "Sources" list
+  shows the right title with numbered markers. Emails show apostrophes and dashes,
+  not codes such as `&#8217;`. TypeScript files are no longer counted as videos.
+- **Less repeated work.** Searching shared group notes, opening and syncing large
+  groups, the Models page, schedule figures, team reply streaming and reading skill
+  lists from GitHub all do less copying and recomputing.
+
 - **A run missed while Sovra was closed still catches up after you travel.** If
   Sovra was closed when a task was due and you open it in another time zone, the
   missed run now still happens once (a message more than an hour late is marked as

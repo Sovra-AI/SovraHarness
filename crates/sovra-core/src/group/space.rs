@@ -4,7 +4,8 @@
 //! that space's computers ever get them), and its own audience when computers sync.
 //! A pair's or a department's history never reaches anyone else's computer.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -181,26 +182,76 @@ pub fn spaces_of(roster: &GroupState, me: &PersonId) -> Vec<Space> {
 
 /// Which space a lane belongs to, among every pair of people the group has known.
 pub fn space_of_lane(roster: &GroupState, lane: &LaneId) -> Option<Space> {
-    lanes_of(roster).remove(lane)
+    lane_map(roster).get(lane).copied()
 }
 
 /// Every space the group has had (the whole group, each pair of people current or
 /// former, and each department), by lane, for routing many operations at once.
-pub fn lanes_of(roster: &GroupState) -> std::collections::BTreeMap<LaneId, Space> {
-    let mut people: BTreeSet<PersonId> = roster.people.keys().copied().collect();
-    people.extend(roster.former_devices.values().map(|(person, _)| *person));
-    let people: Vec<PersonId> = people.into_iter().collect();
-    let mut lanes =
-        std::collections::BTreeMap::from([(LaneId::whole_group(&roster.group), Space::Group)]);
-    for (index, a) in people.iter().enumerate() {
-        for b in &people[index + 1..] {
-            let space = Space::pair(*a, *b);
-            lanes.insert(space.lane(&roster.group), space);
+/// A copy of [`lane_map`]; prefer that when the map is only read.
+pub fn lanes_of(roster: &GroupState) -> BTreeMap<LaneId, Space> {
+    (*lane_map(roster)).clone()
+}
+
+/// [`lanes_of`] without a copy. Naming a pair's lane is a hash, and there is a
+/// pair for every two people, so the map is worked out once per roster and kept
+/// with it.
+pub fn lane_map(roster: &GroupState) -> Arc<BTreeMap<LaneId, Space>> {
+    let key = LaneKeyed::of(roster);
+    let cached = roster.lanes.0.get_or_init(|| build_lanes(key.clone()));
+    if cached.0 == key {
+        Arc::clone(&cached.1)
+    } else {
+        // The roster's public fields were changed after the map was made.
+        build_lanes(key).1
+    }
+}
+
+/// What the lane map depends on: the group, everyone it has known, its departments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LaneKeyed {
+    group: GroupId,
+    people: Vec<PersonId>,
+    departments: Vec<OpHash>,
+}
+
+impl LaneKeyed {
+    fn of(roster: &GroupState) -> Self {
+        let mut people: BTreeSet<PersonId> = roster.people.keys().copied().collect();
+        people.extend(roster.former_devices.values().map(|(person, _)| *person));
+        Self {
+            group: roster.group,
+            people: people.into_iter().collect(),
+            departments: roster.departments.keys().copied().collect(),
         }
     }
-    for id in roster.departments.keys() {
-        let space = Space::Department { id: *id };
-        lanes.insert(space.lane(&roster.group), space);
-    }
-    lanes
 }
+
+type Lanes = (LaneKeyed, Arc<BTreeMap<LaneId, Space>>);
+
+fn build_lanes(key: LaneKeyed) -> Lanes {
+    let mut lanes = BTreeMap::from([(LaneId::whole_group(&key.group), Space::Group)]);
+    for (index, a) in key.people.iter().enumerate() {
+        for b in &key.people[index + 1..] {
+            let space = Space::pair(*a, *b);
+            lanes.insert(space.lane(&key.group), space);
+        }
+    }
+    for id in &key.departments {
+        let space = Space::Department { id: *id };
+        lanes.insert(space.lane(&key.group), space);
+    }
+    (key, Arc::new(lanes))
+}
+
+/// The lane map kept beside a roster. It is derived from the roster, so it takes
+/// no part in comparing or saving one.
+#[derive(Debug, Clone, Default)]
+pub(super) struct LaneCache(OnceLock<Lanes>);
+
+impl PartialEq for LaneCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for LaneCache {}

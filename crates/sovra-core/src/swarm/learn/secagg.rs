@@ -14,6 +14,14 @@
 //!   for the same peer would unmask a late upload; answering two different lists is
 //!   how a dishonest aggregator would try that, so the second is refused. It also
 //!   refuses a list shorter than the round's threshold.
+//! - That alone does not stop the aggregator showing **different computers
+//!   different lists** (one is told everyone survived and reveals its `bᵢ`; the
+//!   rest are told it dropped and reveal their `sᵢⱼ` with it). So the paper adds a
+//!   consistency round, and so does this: each survivor signs the list it was shown
+//!   ([`MaskingClient::agree`]) and reveals only when more than half the roster
+//!   signed that same list ([`MaskingClient::reveal_agreed`]). A computer signs one
+//!   list per round and the threshold is always more than half the roster, so two
+//!   different lists can never both gather enough signatures.
 //!
 //! Masks are expanded from seeds with BLAKE3's keyed XOF: deterministic, so both
 //! members of a pair derive the same mask. Values are two's-complement integers, so
@@ -21,7 +29,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::group::{ContentHash, DeviceId};
+use crate::group::{ContentHash, DeviceId, Signature, SignatureVerifier};
 
 /// A mask stream for `round` and `len` coordinates from a 32-byte seed.
 pub fn expand_mask(seed: &[u8; 32], round: u64, len: usize) -> Vec<u64> {
@@ -56,6 +64,13 @@ pub fn survivors_hash(round: u64, survivors: &BTreeSet<DeviceId>) -> ContentHash
         bytes.extend_from_slice(device.as_bytes());
     }
     ContentHash::of(&bytes)
+}
+
+/// The bytes a survivor signs to say "this is the survivor list I was shown".
+pub fn agreement_bytes(round: u64, survivors: &BTreeSet<DeviceId>) -> Vec<u8> {
+    let mut bytes = b"sovra-secagg-agree-v1\n".to_vec();
+    bytes.extend_from_slice(survivors_hash(round, survivors).as_bytes());
+    bytes
 }
 
 /// One computer's side of a round.
@@ -97,6 +112,10 @@ pub enum SecAggError {
     WrongLength,
     #[error("a survivor's reveal is missing or doesn't match the list")]
     BadReveal,
+    #[error("too few of the other computers confirmed the same survivor list")]
+    NoAgreement,
+    #[error("a survivor didn't hand over its seed for a computer that dropped out")]
+    MissingSeed,
 }
 
 /// Key agreement for masks, implemented by the adapter that holds the device key
@@ -147,11 +166,14 @@ impl MaskingClient {
         {
             return Err(SecAggError::MissingPairSeed);
         }
+        // Always more than half the roster, so two different survivor lists can
+        // never both be confirmed by enough computers.
+        let threshold = threshold.max(2).max(roster.len() / 2 + 1);
         Ok(Self {
             me,
             round,
             roster,
-            threshold: threshold.max(2),
+            threshold,
             self_seed,
             pair_seeds,
             answered: None,
@@ -180,8 +202,8 @@ impl MaskingClient {
         out
     }
 
-    /// Answers the aggregator's survivor list once.
-    pub fn reveal(&mut self, survivors: &BTreeSet<DeviceId>) -> Result<Reveal, SecAggError> {
+    /// Checks a survivor list and settles on it for this round.
+    fn settle(&mut self, survivors: &BTreeSet<DeviceId>) -> Result<ContentHash, SecAggError> {
         let hash = survivors_hash(self.round, survivors);
         if self.answered.is_some_and(|seen| seen != hash) {
             return Err(SecAggError::Equivocation);
@@ -193,6 +215,46 @@ impl MaskingClient {
             return Err(SecAggError::TooFewSurvivors);
         }
         self.answered = Some(hash);
+        Ok(hash)
+    }
+
+    /// Settles on the aggregator's survivor list and returns the bytes this
+    /// computer signs to tell the others which list it was shown. It signs one
+    /// list per round: a different one afterwards is refused.
+    pub fn agree(&mut self, survivors: &BTreeSet<DeviceId>) -> Result<Vec<u8>, SecAggError> {
+        self.settle(survivors)?;
+        Ok(agreement_bytes(self.round, survivors))
+    }
+
+    /// Reveals for `survivors` only when at least the threshold of them signed
+    /// this same list (`agreed`: each survivor's signature of [`Self::agree`]'s
+    /// bytes). Use this whenever the list comes from an aggregator that is not
+    /// trusted: it is what stops different computers being shown different lists.
+    pub fn reveal_agreed(
+        &mut self,
+        survivors: &BTreeSet<DeviceId>,
+        agreed: &BTreeMap<DeviceId, Signature>,
+        verifier: &dyn SignatureVerifier,
+    ) -> Result<Reveal, SecAggError> {
+        let bytes = agreement_bytes(self.round, survivors);
+        let confirmed = agreed
+            .iter()
+            .filter(|(device, _)| survivors.contains(*device) && self.roster.contains(*device))
+            .filter(|(device, signature)| verifier.verify(device, &bytes, signature))
+            .count();
+        if confirmed < self.threshold {
+            return Err(SecAggError::NoAgreement);
+        }
+        self.reveal(survivors)
+    }
+
+    /// Answers the aggregator's survivor list once.
+    ///
+    /// On its own this trusts that every computer was shown the same list. When
+    /// the list comes from an aggregator that might lie, use
+    /// [`Self::reveal_agreed`].
+    pub fn reveal(&mut self, survivors: &BTreeSet<DeviceId>) -> Result<Reveal, SecAggError> {
+        let hash = self.settle(survivors)?;
         let dropped_pairs = self
             .pair_seeds
             .iter()
@@ -206,6 +268,35 @@ impl MaskingClient {
             dropped_pairs,
         })
     }
+}
+
+/// [`unmask_sum`] for a known `roster`: every survivor must have handed over its
+/// seed for exactly the computers of the roster that dropped out.
+pub fn unmask_sum_for(
+    round: u64,
+    roster: &BTreeSet<DeviceId>,
+    uploads: &BTreeMap<DeviceId, Vec<u64>>,
+    reveals: &[Reveal],
+    threshold: usize,
+) -> Result<Vec<i64>, SecAggError> {
+    let dropped: BTreeSet<DeviceId> = roster
+        .iter()
+        .copied()
+        .filter(|device| !uploads.contains_key(device))
+        .collect();
+    let hash = survivors_hash(round, &uploads.keys().copied().collect());
+    let incomplete = reveals
+        .iter()
+        .filter(|reveal| reveal.survivors == hash && uploads.contains_key(&reveal.from))
+        .any(|reveal| {
+            dropped
+                .iter()
+                .any(|d| !reveal.dropped_pairs.contains_key(d))
+        });
+    if incomplete {
+        return Err(SecAggError::MissingSeed);
+    }
+    unmask_sum(round, uploads, reveals, threshold)
 }
 
 /// Adds up masked uploads from `survivors` and removes the masks using their
@@ -232,6 +323,25 @@ pub fn unmask_sum(
         .collect();
     if survivors.iter().any(|s| !by_sender.contains_key(s)) {
         return Err(SecAggError::BadReveal);
+    }
+    // Every survivor shares a seed with every computer that dropped, so they must
+    // all name the same ones. A reveal that leaves one out would leave that pair's
+    // mask in the sum: rubbish that looks like an answer.
+    let dropped: BTreeSet<DeviceId> = by_sender
+        .iter()
+        .filter(|(sender, _)| survivors.contains(*sender))
+        .flat_map(|(_, reveal)| reveal.dropped_pairs.keys().copied())
+        .collect();
+    if by_sender
+        .iter()
+        .filter(|(sender, _)| survivors.contains(*sender))
+        .any(|(_, reveal)| {
+            dropped
+                .iter()
+                .any(|d| !reveal.dropped_pairs.contains_key(d))
+        })
+    {
+        return Err(SecAggError::MissingSeed);
     }
     let mut sum = vec![0u64; len];
     for upload in uploads.values() {
@@ -342,6 +452,81 @@ mod tests {
             Err(SecAggError::TooFewSurvivors)
         );
         assert_eq!(cs[2].reveal(&fewer), Err(SecAggError::NotASurvivor));
+    }
+
+    #[test]
+    fn an_aggregator_cannot_show_different_computers_different_survivor_lists() {
+        use crate::swarm::testing::{FakeVerifier, fake_sign};
+        let mut cs = clients(4, 9);
+        assert!(
+            cs.iter().all(|c| c.threshold == 3),
+            "more than half of four"
+        );
+        let all: BTreeSet<DeviceId> = (1..=4).map(device).collect();
+        let without_one: BTreeSet<DeviceId> = (2..=4).map(device).collect();
+        // The attack: computer 1 is told everyone survived (to get its own seed);
+        // the rest are told computer 1 dropped (to get their seeds with it).
+        let from_one = cs[0].agree(&all).expect("a valid list");
+        let mut for_all = BTreeMap::from([(device(1), fake_sign(&device(1), &from_one))]);
+        let mut for_rest = BTreeMap::new();
+        for c in cs.iter_mut().skip(1) {
+            let bytes = c.agree(&without_one).expect("a valid list");
+            for_rest.insert(c.me, fake_sign(&c.me, &bytes));
+            // Having signed one list, it signs no other.
+            assert_eq!(c.agree(&all), Err(SecAggError::Equivocation));
+        }
+        // Computer 1 sees only its own signature for its list: it reveals nothing.
+        assert_eq!(
+            cs[0].reveal_agreed(&all, &for_all, &FakeVerifier),
+            Err(SecAggError::NoAgreement)
+        );
+        // Signatures for the other list, or forged ones, do not count for this one.
+        for_all.extend(for_rest.clone());
+        for_all.insert(device(9), fake_sign(&device(9), &from_one));
+        for_all.insert(device(2), fake_sign(&device(3), &from_one));
+        assert_eq!(
+            cs[0].reveal_agreed(&all, &for_all, &FakeVerifier),
+            Err(SecAggError::NoAgreement)
+        );
+        // The honest path: the three who agree reveal for the list they all signed.
+        for c in cs.iter_mut().skip(1) {
+            let reveal = c
+                .reveal_agreed(&without_one, &for_rest, &FakeVerifier)
+                .expect("three of four signed this list");
+            assert!(reveal.dropped_pairs.contains_key(&device(1)));
+        }
+    }
+
+    #[test]
+    fn a_survivor_that_keeps_back_a_seed_is_an_error_not_a_wrong_sum() {
+        let mut cs = clients(4, 1);
+        let mut uploads: BTreeMap<DeviceId, Vec<u64>> =
+            cs.iter().map(|c| (c.me, c.mask(&[1, 2]))).collect();
+        uploads.remove(&device(3));
+        let survivors: BTreeSet<DeviceId> = uploads.keys().copied().collect();
+        let roster: BTreeSet<DeviceId> = (1..=4).map(device).collect();
+        let mut reveals: Vec<Reveal> = cs
+            .iter_mut()
+            .filter(|c| survivors.contains(&c.me))
+            .map(|c| c.reveal(&survivors).expect("valid list"))
+            .collect();
+        assert_eq!(
+            unmask_sum_for(1, &roster, &uploads, &reveals, 2),
+            Ok(vec![3, 6])
+        );
+        reveals[0].dropped_pairs.clear();
+        assert_eq!(
+            unmask_sum(1, &uploads, &reveals, 2),
+            Err(SecAggError::MissingSeed)
+        );
+        // Even if every survivor kept it back, the roster shows what is missing.
+        for reveal in &mut reveals {
+            reveal.dropped_pairs.clear();
+        }
+        assert_eq!(
+            unmask_sum_for(1, &roster, &uploads, &reveals, 2),
+            Err(SecAggError::MissingSeed)
+        );
     }
 
     #[test]

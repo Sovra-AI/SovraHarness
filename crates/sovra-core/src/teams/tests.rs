@@ -503,6 +503,57 @@ fn visible_stream_never_shows_a_pass_or_the_tail() {
     assert_eq!(shown, "Café ☕");
 }
 
+/// Regression: a pass that ended with a new line, or was written `<pass>`,
+/// went out as text and showed as a bubble.
+#[test]
+fn a_pass_with_space_around_it_or_the_short_spelling_is_never_shown() {
+    let streams: [&[&str]; 6] = [
+        &["<pass/>\n"],
+        &[" <pass/> "],
+        &["<PASS/>\n"],
+        &["<pa", "ss", ">"],
+        &["<pass/>", "\n", "\n"],
+        &["\n", "<pass", "/> \n"],
+    ];
+    for deltas in streams {
+        let mut stream = VisibleStream::default();
+        let shown: String = deltas.iter().map(|delta| stream.push(delta)).collect();
+        assert_eq!(shown + &stream.finish(), "", "{deltas:?}");
+        assert!(is_pass(stream.full_text()), "{deltas:?}");
+    }
+    // Text that only starts like a pass is a real reply and is shown whole.
+    let mut reply = VisibleStream::default();
+    let mut shown = reply.push("<pass");
+    assert_eq!(shown, "");
+    shown.push_str(&reply.push("word> is a tag"));
+    shown.push_str(&reply.finish());
+    assert_eq!(shown, "<password> is a tag");
+}
+
+/// A long reply fed in small pieces comes out unchanged, and a tail that
+/// arrives split after much text is still hidden.
+#[test]
+fn a_long_stream_is_shown_whole_and_hides_a_late_tail() {
+    let mut stream = VisibleStream::default();
+    let mut shown = String::new();
+    let mut expected = String::new();
+    for index in 0..500 {
+        let delta = format!("word{index} é[ ");
+        expected.push_str(&delta);
+        shown.push_str(&stream.push(&delta));
+    }
+    for delta in [
+        "[",
+        "[CONDUCT",
+        "OR: {\"verdict\":\"CONTINUE\"}]]",
+        " after",
+    ] {
+        shown.push_str(&stream.push(delta));
+    }
+    shown.push_str(&stream.finish());
+    assert_eq!(shown, expected);
+}
+
 #[test]
 fn a_later_round_stays_with_the_helpers_in_that_chat() {
     let members = team();

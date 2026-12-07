@@ -246,6 +246,26 @@ pub fn worktree_folder(repository_root: &Path, branch: &str) -> std::path::PathB
         .join(branch.replace('/', "-"))
 }
 
+/// A second folder for `branch`, beside `folder` (the one [`worktree_folder`] or
+/// [`configured_worktree_folder`] gave), for when that one is taken. Flattening
+/// `/` to `-` gives `feat/login` and `feat-login` the same folder; this name ends
+/// in a few characters taken from the exact branch name, so the two differ.
+pub fn alternative_worktree_folder(folder: &Path, branch: &str) -> std::path::PathBuf {
+    use sha2::{Digest as _, Sha256};
+    let digest = Sha256::digest(branch.as_bytes());
+    let tag = digest[..4].iter().fold(String::new(), |mut tag, byte| {
+        use std::fmt::Write as _;
+        // Writing to a `String` cannot fail.
+        let _ = write!(tag, "{byte:02x}");
+        tag
+    });
+    let name = folder
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    folder.with_file_name(format!("{name}-{tag}"))
+}
+
 /// Resolves a configured worktree parent relative to the main repository or home.
 /// Git metadata is never a workspace destination, even through a relative path.
 pub fn configured_worktree_folder(
@@ -324,6 +344,29 @@ pub fn valid_commit_message(message: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn branches_that_flatten_to_one_folder_have_distinct_second_choices() {
+        let root = Path::new("/repo");
+        let slash = worktree_folder(root, "feat/login");
+        let dash = worktree_folder(root, "feat-login");
+        assert_eq!(slash, dash, "the plain folders collide");
+        let slash_other = alternative_worktree_folder(&slash, "feat/login");
+        let dash_other = alternative_worktree_folder(&dash, "feat-login");
+        assert_ne!(slash_other, dash_other);
+        assert_ne!(slash_other, slash);
+        assert_eq!(slash_other.parent(), slash.parent());
+        let name = slash_other
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert!(name.starts_with("feat-login-") && name.len() == "feat-login-".len() + 8);
+        assert_eq!(
+            slash_other,
+            alternative_worktree_folder(&slash, "feat/login")
+        );
+    }
 
     #[test]
     fn worktree_configuration_resolves_local_and_home_paths_without_git_metadata() {

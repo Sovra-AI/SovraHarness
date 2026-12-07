@@ -66,9 +66,24 @@ impl UiLanguage {
 
     #[must_use]
     pub fn info(&self) -> Option<&'static LanguageInfo> {
-        world_languages()
-            .iter()
-            .find(|info| info.tag.eq_ignore_ascii_case(&self.0))
+        // Asked for every label that is drawn. A chosen language carries its catalog
+        // spelling, so the sorted table answers in a few steps; the scan is only for a
+        // tag written in another case.
+        static BY_TAG: std::sync::OnceLock<Vec<&'static LanguageInfo>> = std::sync::OnceLock::new();
+        let by_tag = BY_TAG.get_or_init(|| {
+            let mut sorted: Vec<&'static LanguageInfo> = world_languages().iter().collect();
+            sorted.sort_by_key(|info| info.tag);
+            sorted
+        });
+        by_tag
+            .binary_search_by(|info| info.tag.cmp(self.0.as_str()))
+            .ok()
+            .map(|at| by_tag[at])
+            .or_else(|| {
+                world_languages()
+                    .iter()
+                    .find(|info| info.tag.eq_ignore_ascii_case(&self.0))
+            })
     }
 
     #[must_use]
@@ -244,7 +259,32 @@ pub enum ChromeKey {
     LoginGuestHint,
 }
 
+/// For each key, by its declaration number, its place in [`ChromeKey::ALL`]. Worked out
+/// when the app is built, so finding a key's wording never walks the list. A key
+/// missing from `ALL` stops the build.
+const CHROME_PLACES: [u8; ChromeKey::ALL.len()] = {
+    const UNSET: u8 = u8::MAX;
+    let mut places = [UNSET; ChromeKey::ALL.len()];
+    // Counted beside `at` as a `u8`: adding past 255 keys stops the build here.
+    let mut place: u8 = 0;
+    let mut at = 0;
+    while at < ChromeKey::ALL.len() {
+        let declared = ChromeKey::ALL[at] as usize;
+        assert!(places[declared] == UNSET, "a key is listed twice in ALL");
+        places[declared] = place;
+        place += 1;
+        at += 1;
+    }
+    places
+};
+
 impl ChromeKey {
+    /// This key's place in [`Self::ALL`] and in every language's row of wording.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        CHROME_PLACES[self as usize] as usize
+    }
+
     pub const ALL: [Self; 100] = [
         Self::LoginWelcomeTitle,
         Self::LoginWelcomeSubtitle,
@@ -1301,6 +1341,33 @@ mod tests {
         assert_eq!(
             chrome(&UiLanguage::english(), ChromeKey::SettingsLightA11y),
             "Light appearance"
+        );
+    }
+
+    #[test]
+    fn fast_lookups_find_what_walking_the_lists_finds() {
+        for (at, key) in ChromeKey::ALL.iter().enumerate() {
+            assert_eq!(key.index(), at);
+        }
+        for info in world_languages() {
+            let exact = UiLanguage(info.tag.to_owned());
+            assert_eq!(exact.info().map(|found| found.tag), Some(info.tag));
+            // A tag typed in another case still finds its language.
+            let shouted = UiLanguage(info.tag.to_ascii_uppercase());
+            let scanned = world_languages()
+                .iter()
+                .find(|other| other.tag.eq_ignore_ascii_case(info.tag));
+            assert_eq!(shouted.info(), scanned);
+            assert_eq!(exact.is_rtl(), info.rtl);
+        }
+        assert_eq!(UiLanguage("xx-unknown".to_owned()).info(), None);
+        assert_eq!(
+            chrome_catalog::localized("xx-unknown", ChromeKey::SettingsTitle),
+            None
+        );
+        assert_eq!(
+            chrome_catalog::localized("tr", ChromeKey::SettingsTitle),
+            Some("Ayarlar")
         );
     }
 

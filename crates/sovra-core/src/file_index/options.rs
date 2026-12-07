@@ -80,6 +80,10 @@ impl ScanOptions {
                 | "system volume information"
         ) {
             Some("protected credential or system folder")
+        } else if holds_secrets(&lower) {
+            // Not a choice: switching hidden files on must not read sign-in
+            // keys into search, the model's context or an embedding service.
+            Some("passwords and sign-in keys are never read")
         } else if !self.include_hidden && name.starts_with('.') {
             Some("hidden files and folders are switched off")
         } else if !self.include_generated
@@ -93,6 +97,33 @@ impl ScanOptions {
             None
         }
     }
+}
+
+/// Folders and files that exist to hold passwords, tokens or private keys.
+/// `lower` is one lower-cased path component.
+fn holds_secrets(lower: &str) -> bool {
+    const NAMES: [&str; 12] = [
+        ".ssh",
+        ".gnupg",
+        ".aws",
+        ".kube",
+        ".docker",
+        ".password-store",
+        ".env",
+        ".netrc",
+        "_netrc",
+        ".npmrc",
+        ".pypirc",
+        ".git-credentials",
+    ];
+    const KEY_FILES: [&str; 4] = ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"];
+    const EXTENSIONS: [&str; 5] = ["pem", "key", "p12", "pfx", "kdbx"];
+    NAMES.contains(&lower)
+        || lower.starts_with(".env.")
+        || KEY_FILES.iter().any(|name| lower.starts_with(name))
+        || lower
+            .rsplit_once('.')
+            .is_some_and(|(stem, extension)| !stem.is_empty() && EXTENSIONS.contains(&extension))
 }
 
 #[cfg(test)]
@@ -150,5 +181,58 @@ mod tests {
             assert!(all.exclusion_reason(name).is_some());
         }
         assert_eq!(serde_json::from_str::<ScanOptions>("{}").unwrap(), default);
+    }
+
+    /// Regression: with hidden files switched on, sign-in keys and password
+    /// files were read like any document; plain key files always were.
+    #[test]
+    fn passwords_and_keys_are_never_read_whatever_is_switched_on() {
+        let all = ScanOptions {
+            include_hidden: true,
+            include_generated: true,
+            ..ScanOptions::default()
+        };
+        for name in [
+            ".ssh",
+            ".gnupg",
+            ".aws",
+            ".kube",
+            ".docker",
+            ".password-store",
+            ".env",
+            ".env.local",
+            ".ENV.production",
+            ".netrc",
+            ".npmrc",
+            ".pypirc",
+            ".git-credentials",
+            "id_rsa",
+            "id_rsa.pub",
+            "id_ed25519",
+            "id_ed25519-work",
+            "server.pem",
+            "Site.KEY",
+            "cert.p12",
+            "cert.pfx",
+            "Passwords.kdbx",
+        ] {
+            for options in [all, ScanOptions::default()] {
+                assert_eq!(
+                    options.exclusion_reason(name),
+                    Some("passwords and sign-in keys are never read"),
+                    "{name}"
+                );
+            }
+        }
+        for name in [
+            "notes.txt",
+            "keys.md",
+            "environment.txt",
+            ".notes",
+            "pem",
+            "identity.doc",
+        ] {
+            assert_eq!(all.exclusion_reason(name), None, "{name}");
+        }
     }
 }

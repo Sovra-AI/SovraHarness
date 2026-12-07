@@ -159,6 +159,37 @@ fn tables_export_as_csv_and_parse_from_either_form() {
     assert_eq!(artifact.preview(), "Day | Meal");
 }
 
+/// Regression: a table already written as CSV was re-read by splitting on
+/// commas, so `"Smith, John"` became two cells in the saved file.
+#[test]
+fn a_csv_table_is_saved_as_written_and_an_escaped_pipe_stays_in_its_cell() {
+    let table = |content: &str| {
+        Artifact::from_draft(
+            "a".into(),
+            ArtifactDraft {
+                title: "People".into(),
+                kind: ArtifactKind::Table,
+                language: String::new(),
+                content: content.into(),
+                source: source(),
+            },
+            Timestamp(1),
+        )
+    };
+    let csv = "Name,Age\n\"Smith, John\",42\n\"Said \"\"hi\"\"\",7\n";
+    assert_eq!(table(csv).export_text(), csv);
+    let prose = "First, do this.\nThen, do that.\n";
+    assert_eq!(table(prose).export_text(), prose);
+    let piped = "| Rule | Means |\n|---|---|\n| a \\| b | either |\n";
+    assert_eq!(table(piped).export_text(), "Rule,Means\na | b,either\n");
+    let (headers, rows) = parse_markdown_table(piped).expect("markdown");
+    assert_eq!(headers, ["Rule", "Means"]);
+    assert_eq!(rows, [["a | b", "either"]]);
+    let (headers, rows) = parse_markdown_table("Day | Meal\n--- | ---\nMon | Soup").expect("bare");
+    assert_eq!(headers, ["Day", "Meal"]);
+    assert_eq!(rows, [["Mon", "Soup"]]);
+}
+
 #[test]
 fn code_cards_show_short_source_lines() {
     let html = "<!DOCTYPE html> <html lang=\"en\"> <head> <meta charset=\"UTF-8\"> <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"> <title>Cyber Council</title></head></html>";

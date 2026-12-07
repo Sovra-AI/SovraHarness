@@ -431,25 +431,103 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn looks_like_code(text: &str) -> bool {
-    text.contains("```")
-        || text
-            .lines()
-            .filter(|line| {
-                let line = line.trim_end();
-                line.ends_with(';') || line.ends_with('{') || line.starts_with("    ")
-            })
-            .count()
-            >= 3
+/// A rough word count for writing that has no spaces between words.
+///
+/// Chinese and Japanese characters, and Thai, Lao, Khmer and Burmese letters, all count
+/// as letters and run together, so a whole sentence would otherwise be one "word" and
+/// every length rule would see a long request as a short one. About two Chinese or
+/// Japanese characters, or four letters of the others, make one word.
+pub(crate) fn unspaced_words(text: &str) -> usize {
+    let (mut wide, mut narrow) = (0_usize, 0_usize);
+    for c in text.chars() {
+        match u32::from(c) {
+            // Hiragana, Katakana, CJK ideographs (and extension A), compatibility forms.
+            0x3040..=0x30FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xF900..=0xFAFF
+            | 0x2_0000..=0x2_FA1F => wide += 1,
+            // Thai, Lao, Myanmar, Khmer.
+            0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF => narrow += 1,
+            _ => {}
+        }
+    }
+    wide.div_ceil(2) + narrow.div_ceil(4)
 }
+
+/// True when `phrase` appears in `text` with no letter or digit touching either end, so
+/// "thorough" is not found inside another word.
+fn has_phrase(text: &str, phrase: &str) -> bool {
+    text.match_indices(phrase).any(|(at, found)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + found.len()..].chars().next();
+        !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+    })
+}
+
+/// The start and end of a long message, where a person says what they want. The middle
+/// of a long message is usually pasted material whose wording is not an instruction.
+fn instruction_part(text: &str) -> (&str, &str) {
+    const EDGE_CHARS: usize = 200;
+    let head_end = text
+        .char_indices()
+        .nth(EDGE_CHARS)
+        .map_or(text.len(), |(at, _)| at);
+    let tail_start = text
+        .char_indices()
+        .rev()
+        .nth(EDGE_CHARS - 1)
+        .map_or(0, |(at, _)| at);
+    (&text[..head_end], &text[tail_start..])
+}
+
+/// A line shaped like program text, not merely indented or ending in a semicolon:
+/// copied lists and letters are often indented, and prose can end clauses with `;`.
+fn is_code_line(line: &str) -> bool {
+    let line = line.trim();
+    let symbol = ["(", "=", "::", "->"].iter().any(|s| line.contains(s));
+    if symbol && (line.ends_with(';') || line.ends_with('{') || line.ends_with('}')) {
+        return true;
+    }
+    let block_start = [
+        "def ", "class ", "if ", "for ", "while ", "elif ", "else", "try", "except", "with ",
+    ]
+    .iter()
+    .any(|start| line.starts_with(start));
+    (block_start && line.ends_with(':'))
+        || (line.starts_with("return ") && symbol)
+        || line
+            .strip_prefix("import ")
+            .is_some_and(|rest| !rest.contains(' ') || rest.contains(" as "))
+        || (line.starts_with("from ") && line.contains(" import "))
+}
+
+fn looks_like_code(text: &str) -> bool {
+    text.contains("```") || text.lines().filter(|line| is_code_line(line)).count() >= 3
+}
+
+/// Messages up to this many words are read whole for "quickly" / "think hard" wording.
+const ASK_WHOLE_MESSAGE_WORDS: usize = 60;
 
 /// Instant rules: what the message asks for, its shape, and telling words.
 pub fn quick_sort(prompt: &str) -> QuickSort {
     let lower = prompt.trim().to_lowercase();
     let words = words(&lower);
-    let count = words.len();
+    // Length rules use `count`; the greeting rule needs the real number of words.
+    let spaced = words.len();
+    let count = spaced.max(unspaced_words(&lower));
     let has = |list: &[&str]| words.iter().any(|w| list.contains(&w.as_str()));
-    let phrase = |list: &[&str]| list.iter().any(|p| lower.contains(p));
+    let code = looks_like_code(prompt);
+    let short = count <= ASK_WHOLE_MESSAGE_WORDS && !code;
+    let asks = |list: &[&str]| {
+        if short {
+            list.iter().any(|p| has_phrase(&lower, p))
+        } else {
+            let (head, tail) = instruction_part(&lower);
+            list.iter()
+                .any(|p| has_phrase(head, p) || has_phrase(tail, p))
+        }
+    };
 
     let sort = |tier, confidence, reason| QuickSort {
         tier,
@@ -457,22 +535,27 @@ pub fn quick_sort(prompt: &str) -> QuickSort {
         asked: false,
         reason,
     };
-    if phrase(ASK_DEEP) {
+    if asks(ASK_DEEP) {
         return QuickSort {
             asked: true,
             ..sort(ModelTier::Deep, 1.0, "you asked for a careful answer")
         };
     }
-    if phrase(ASK_QUICK) {
+    if code {
+        return sort(ModelTier::Deep, 0.95, "it contains code");
+    }
+    if count > 150 {
+        return sort(ModelTier::Deep, 0.9, "it is a long, detailed request");
+    }
+    // A passing "quickly" must never send code or a long document to the simple AI, so
+    // this comes after both and only reads short messages.
+    if short && ASK_QUICK.iter().any(|p| has_phrase(&lower, p)) {
         return QuickSort {
             asked: true,
             ..sort(ModelTier::Fast, 1.0, "you asked for a quick answer")
         };
     }
-    if looks_like_code(prompt) {
-        return sort(ModelTier::Deep, 0.95, "it contains code");
-    }
-    if count == 0
+    if spaced == 0
         || (count <= 4
             && words
                 .iter()
@@ -480,13 +563,10 @@ pub fn quick_sort(prompt: &str) -> QuickSort {
     {
         return sort(ModelTier::Fast, 0.95, "it is a short greeting");
     }
-    if count > 150 {
-        return sort(ModelTier::Deep, 0.9, "it is a long, detailed request");
-    }
     if has(STRONG_HARD_WORDS) {
         return sort(ModelTier::Deep, 0.8, "it asks for a proof or derivation");
     }
-    let questions = lower.matches('?').count();
+    let questions = lower.matches(['?', '？']).count();
     let hard = has(HARD_WORDS);
     if hard && (count > 12 || questions > 1) {
         return sort(

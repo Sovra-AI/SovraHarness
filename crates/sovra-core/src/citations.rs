@@ -46,18 +46,25 @@ fn links(text: &str) -> Vec<(Option<&str>, &str)> {
     // link is not found twice.
     let mut spans = Vec::new();
     let mut from = 0;
-    while let Some(open) = text[from..].find('[').map(|index| from + index) {
-        let Some(close) = text[open..].find("](").map(|index| open + index) else {
-            break;
-        };
+    // Find the `](` first and take the nearest `[` before it: a `[1]` marker
+    // earlier in the sentence is not the start of a later link's title.
+    while let Some(close) = text[from..].find("](").map(|index| from + index) {
         let target_start = close + 2;
-        let Some(target_end) = balanced_close(&text[target_start..]).map(|end| target_start + end)
-        else {
-            break;
+        let open = text[from..close].rfind('[').map(|index| from + index);
+        let target_end = balanced_close(&text[target_start..]).map(|end| target_start + end);
+        let (Some(open), Some(target_end)) = (open, target_end) else {
+            // Not a link; later ones still count.
+            from = target_start;
+            continue;
         };
+        let title = &text[open + 1..close];
+        if title.contains([']', '\n']) {
+            from = target_start;
+            continue;
+        }
         let url = text[target_start..target_end].trim();
         if url.starts_with("http://") || url.starts_with("https://") {
-            found.push((Some(&text[open + 1..close]), url));
+            found.push((Some(title), url));
             spans.push(open..=target_end);
         }
         from = target_end + 1;
@@ -143,6 +150,25 @@ mod tests {
         assert!(footer.contains("- <https://doc.rust-lang.org/releases.html>"));
         assert!(footer.contains("(https://en.wikipedia.org/wiki/Rust_(programming_language))"));
         assert_eq!(footer.matches("\n- ").count(), 3, "{footer}");
+    }
+
+    /// Regression: a `[1]` marker before a link became part of its title, and
+    /// a `](` with no link after it hid every later link.
+    #[test]
+    fn numbered_markers_and_broken_links_do_not_spoil_later_links() {
+        let reply = "Paris [1] is lovely. [Wikipedia](https://en.wikipedia.org/wiki/Paris)";
+        assert_eq!(
+            sources_footer("Paris is lovely.", [reply]).expect("footer"),
+            "\n\nSources:\n- [Wikipedia](https://en.wikipedia.org/wiki/Paris)"
+        );
+        let broken = "See [this](\nnot a link) and [Docs](https://docs.example/a).";
+        assert_eq!(
+            sources_footer("Answer.", [broken]).expect("footer"),
+            "\n\nSources:\n- [Docs](https://docs.example/a)"
+        );
+        let nested = "As in [a] b](https://one.example) then [Two](https://two.example).";
+        let footer = sources_footer("Answer.", [nested]).expect("footer");
+        assert_eq!(footer, "\n\nSources:\n- [Two](https://two.example)");
     }
 
     #[test]

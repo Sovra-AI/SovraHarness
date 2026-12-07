@@ -177,11 +177,24 @@ pub fn sharing_state(
     let Some(link) = link else {
         return SharingState::NotShared;
     };
+    // This runs for every card on screen. The cheap comparisons go first, and the
+    // index of versions is built at most once, only for a candidate that already
+    // says what this copy says (walking every candidate's history is quadratic).
+    let title = title.trim();
+    let mut by_id: Option<std::collections::BTreeMap<OpHash, &SharedArtifact>> = None;
     let up_to_date = shared.iter().any(|candidate| {
-        candidate.is_latest()
-            && lineage_ids(candidate.id, shared).contains(&link)
-            && candidate.title == title.trim()
-            && candidate.content == content
+        candidate.is_latest() && candidate.title == title && candidate.content == content && {
+            let by_id = by_id.get_or_insert_with(|| {
+                shared
+                    .iter()
+                    .map(|artifact| (artifact.id, artifact))
+                    .collect()
+            });
+            walk(candidate.id, |id| {
+                by_id.get(id).map(|artifact| artifact.replaces.as_slice())
+            })
+            .contains(&link)
+        }
     });
     if up_to_date {
         SharingState::UpToDate

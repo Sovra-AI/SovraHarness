@@ -46,9 +46,12 @@ pub use knowledge::{
     UnsignedKnowledge, check_share, fold_knowledge, fold_knowledge_opened, fold_space,
 };
 pub use lane_keys::{
-    Bytes, GroupCipher, LaneKey, contributor_key, current_devices, sealed_aad, usable_key,
+    Bytes, GroupCipher, LaneKey, MAX_GRANT_COPIES, MAX_KEY_GRANTS, MAX_SEALED_KEY_BYTES,
+    contributor_key, current_devices, sealed_aad, usable_key,
 };
-pub use link::{InvitePreview, JOIN_LINK_PREFIX, JoinLink, LinkError, MAX_JOIN_LINK_CHARS};
+pub use link::{
+    FITTED_LINK_ADDRS, InvitePreview, JOIN_LINK_PREFIX, JoinLink, LinkError, MAX_JOIN_LINK_CHARS,
+};
 pub use membership::{MembershipBody, MembershipOp, Role, UnsignedOp};
 pub use pairing::{
     INVITE_LIFETIME_MS, Invite, InviteBook, InviteHandover, InviteId, InviteKind, MAX_LINK_BACKUPS,
@@ -70,7 +73,7 @@ pub use shared_artifact::{
     MAX_SHARED_TITLE_CHARS, SharedArtifact, SharingState, check_artifact, lineage_ids,
     sharing_state,
 };
-pub use space::{Space, department_ref, lanes_of, space_of_lane, spaces_of};
+pub use space::{Space, department_ref, lane_map, lanes_of, space_of_lane, spaces_of};
 pub use template::{
     MAX_TEMPLATE_INSTRUCTIONS_CHARS, MAX_TEMPLATE_LINE_CHARS, MAX_TEMPLATE_TOPICS, SharedTemplate,
     Template, TemplateError, check_template,

@@ -293,9 +293,32 @@ pub fn classify(media_type: Option<&str>, path: &str) -> FileKind {
     let by_type = media_type
         .map(|m| m.split(';').next().unwrap_or(m).trim().to_ascii_lowercase())
         .and_then(|m| kind_for_media_type(&m));
-    let kind = match (by_type, extension.as_deref().and_then(kind_for_extension)) {
+    let by_extension = match extension.as_deref() {
+        // `.key` is a Keynote slide show only when the file is the package Keynote
+        // writes. Otherwise it is a private key or a licence key, which is data.
+        Some("key") => Some(
+            if matches!(by_type, Some(FileKind::Presentation | FileKind::Archive)) {
+                FileKind::Presentation
+            } else {
+                FileKind::Data
+            },
+        ),
+        Some(extension) => kind_for_extension(extension),
+        None => None,
+    };
+    let kind = match (by_type, by_extension) {
         // Plain text is a container for code and data as often as for prose.
         (Some(FileKind::Document), Some(ext @ (FileKind::Code | FileKind::Data))) => ext,
+        // A text file has no signature, so its type is guessed from the name, and
+        // the guess for `.ts` is a video stream. On a personal computer `.ts` is
+        // TypeScript far more often, and code must not be read as prose.
+        (Some(FileKind::Video), Some(FileKind::Code)) => FileKind::Code,
+        // A Keynote file is a zip package; the name says which kind of package.
+        (Some(FileKind::Archive), Some(FileKind::Presentation))
+            if extension.as_deref() == Some("key") =>
+        {
+            FileKind::Presentation
+        }
         (Some(kind), _) | (None, Some(kind)) => kind,
         (None, None) => FileKind::Other,
     };
@@ -1033,6 +1056,34 @@ mod tests {
             FileKind::Audio
         );
         assert_eq!(classify(None, "Holiday.MOV"), FileKind::Video);
+        // The type guessed from a `.ts` name is a video stream; it is TypeScript.
+        assert_eq!(
+            classify(Some("video/vnd.dlna.mpeg-tts"), "src/app.ts"),
+            FileKind::Code
+        );
+        assert!(
+            !classify(Some("video/vnd.dlna.mpeg-tts"), "src/app.ts").sentences_describe_the_world()
+        );
+        assert_eq!(classify(Some("video/mp4"), "clip.mp4"), FileKind::Video);
+        // A private key or licence key is not a slide show; a Keynote package is.
+        assert_eq!(classify(None, "server.key"), FileKind::Data);
+        assert_eq!(classify(Some("text/plain"), "id_rsa.key"), FileKind::Data);
+        assert_eq!(
+            classify(Some("application/octet-stream"), "licence.key"),
+            FileKind::Data
+        );
+        assert_eq!(
+            classify(Some("application/vnd.apple.keynote"), "talk.key"),
+            FileKind::Presentation
+        );
+        assert_eq!(
+            classify(Some("application/zip"), "talk.key"),
+            FileKind::Presentation
+        );
+        assert_eq!(
+            classify(Some("application/zip"), "photos.zip"),
+            FileKind::Archive
+        );
         assert_eq!(classify(None, "mystery.blob"), FileKind::Other);
         assert_eq!(
             classify(

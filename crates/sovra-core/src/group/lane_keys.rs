@@ -61,7 +61,24 @@ pub struct LaneKey {
     /// Every computer that signed a grant of it. A key someone outside the
     /// readers ever handed out may be known to them, so readers stop using it.
     pub granted_by: BTreeSet<DeviceId>,
+    /// Every sealed copy offered to each computer, by the computer that signed the
+    /// grant (at most [`MAX_GRANT_COPIES`] each). `grants` holds only one of them,
+    /// and anyone in the space can sign a grant, so a copy that does not open must
+    /// never be the only one kept: see [`LaneKey::copies_for`].
+    pub copies: BTreeMap<DeviceId, BTreeMap<DeviceId, Bytes>>,
 }
+
+/// The most sealed copies of one key kept for one computer (one per granting
+/// computer). Honest groups hand a computer its copy once or twice.
+pub const MAX_GRANT_COPIES: usize = 8;
+
+/// The most computers one grant may name. A fixed number, not the roster's size:
+/// a grant must be judged the same on a computer whose roster is a step behind.
+pub const MAX_KEY_GRANTS: usize = 1_024;
+
+/// The longest sealed copy of a lane key in a grant, in bytes. A real one is a
+/// 32-byte key plus the sealing overhead (under 100 bytes).
+pub const MAX_SEALED_KEY_BYTES: usize = 256;
 
 impl LaneKey {
     /// Whether it may encrypt new content: every computer that holds it, and every
@@ -73,6 +90,26 @@ impl LaneKey {
                 .granted_by
                 .iter()
                 .all(|device| audience.contains(device))
+    }
+
+    /// Every sealed copy of this key offered to `device`, the fold's preferred one
+    /// first. A computer opening its key should try each until one opens and
+    /// decrypts what was sealed with the key: a group member can sign a grant whose
+    /// copy is rubbish, and that must not hide an honest copy.
+    pub fn copies_for(&self, device: &DeviceId) -> Vec<&Bytes> {
+        let preferred = self.grants.get(device);
+        let mut copies: Vec<&Bytes> = preferred.into_iter().collect();
+        for copy in self
+            .copies
+            .get(device)
+            .into_iter()
+            .flat_map(BTreeMap::values)
+        {
+            if Some(copy) != preferred && !copies.contains(&copy) {
+                copies.push(copy);
+            }
+        }
+        copies
     }
 
     /// Computers in `audience` that still need a copy.

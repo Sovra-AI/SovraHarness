@@ -189,9 +189,15 @@ impl MemoryClaim {
     /// Contiguous bounded chunks retain exact offsets in the immutable source.
     pub fn chunk(&self) -> Result<Episode, MemoryError> {
         let end = memory_chunk_end(&self.episode.content, self.cursor)?;
-        let mut chunk = self.episode.clone();
-        chunk.content = chunk.content[self.cursor..end].to_owned();
-        Ok(chunk)
+        // Field by field: cloning the episode first copied the whole source
+        // just to replace it with this one piece, once per chunk.
+        Ok(Episode {
+            id: self.episode.id.clone(),
+            session_id: self.episode.session_id.clone(),
+            kind: self.episode.kind,
+            content: self.episode.content[self.cursor..end].to_owned(),
+            occurred_at: self.episode.occurred_at,
+        })
     }
 }
 

@@ -135,7 +135,11 @@ pub fn source_claim(
     wording: &str,
 ) -> Option<GraphDraft> {
     use EntityKind::{Category, Document, Organization, Person, Project, Section, Task, Topic};
-    let predicate = claim.predicate.to_lowercase().replace([' ', '-'], "_");
+    let raw = claim.predicate.to_lowercase();
+    // Spaces and hyphens are folded only to reach a built-in name ("part of",
+    // "part-of"). A declared name keeps its hyphen: `food:grown-by` saved as
+    // `food:grown_by` would be a name nobody declared and nobody could look up.
+    let predicate = raw.replace([' ', '-'], "_");
     let (left, right) = match predicate.as_str() {
         "part_of" => (Section, Document),
         "depends_on" => (Task, Task),
@@ -154,7 +158,13 @@ pub fn source_claim(
     {
         Some(kind) => kind.clone(),
         None => RelationKind::Property(DomainProperty {
-            id: predicate.try_into().ok()?,
+            id: if raw.contains(':') {
+                raw.replace(' ', "_")
+            } else {
+                predicate
+            }
+            .try_into()
+            .ok()?,
             subject: left.clone(),
             object: right.clone(),
         }),
@@ -236,5 +246,45 @@ mod tests {
         assert!(
             matches!(&custom.relations[0].relation,RelationKind::Property(p) if p.subject==custom.entities[0].kind)
         );
+    }
+
+    #[test]
+    fn a_declared_relationship_name_keeps_its_hyphen_and_built_ins_still_fold() {
+        let reference = PassageRef {
+            root_id: "r".into(),
+            file_id: "f".into(),
+            version_id: "v".into(),
+            ordinal: 0,
+        };
+        let mut claim = Statement {
+            subject: "Orange".into(),
+            subject_type: Some("crop".into()),
+            object_type: None,
+            predicate: "ag:grown-by".into(),
+            object: "Grove Farm".into(),
+            line: 1,
+            explicit: true,
+        };
+        let custom = source_claim(&claim, &reference, "row").unwrap();
+        let RelationKind::Property(property) = &custom.relations[0].relation else {
+            panic!("a declared name is a property");
+        };
+        assert_eq!(property.id.as_ref(), "ag:grown-by");
+        // Without a namespace the wording is folded as before.
+        claim.predicate = "Grown-By".into();
+        let plain = source_claim(&claim, &reference, "row").unwrap();
+        assert!(
+            matches!(&plain.relations[0].relation, RelationKind::Property(p) if p.id.as_ref() == "grown_by")
+        );
+        for spelling in ["Part Of", "part-of", "part_of"] {
+            claim.predicate = spelling.into();
+            claim.subject_type = None;
+            let built_in = source_claim(&claim, &reference, "row").unwrap();
+            assert_eq!(
+                built_in.relations[0].relation,
+                RelationKind::PartOf,
+                "{spelling}"
+            );
+        }
     }
 }

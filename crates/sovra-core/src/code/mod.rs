@@ -47,15 +47,15 @@ pub use devices::{
     DEVICE_MODELS, DeviceKind, DeviceModel, DeviceTarget, MAX_ADDRESS_CHARS, device_model,
     exact_models,
 };
-pub use diff::{DiffLine, DiffLineKind, FileChange, MAX_DIFF_LINES};
+pub use diff::{DiffLine, DiffLineKind, FileChange, MAX_DIFF_LINE_CHARS, MAX_DIFF_LINES};
 pub use formatter::{
     BUILTIN_FORMATTERS, BuiltinFormatter, Detection, Formatter, FormatterConfig, FormatterOverride,
     command_line, formatters_for,
 };
 pub use git::{
     FileState, GitFile, GitStatus, GitWorktree, MAX_BRANCH_CHARS, MAX_COMMIT_MESSAGE_BYTES,
-    MAX_STATUS_FILES, WORKTREES_DIR, configured_worktree_folder, sovra_worktree, valid_branch_name,
-    valid_commit_message, valid_worktree_root, worktree_folder,
+    MAX_STATUS_FILES, WORKTREES_DIR, alternative_worktree_folder, configured_worktree_folder,
+    sovra_worktree, valid_branch_name, valid_commit_message, valid_worktree_root, worktree_folder,
 };
 pub use glob::PathPattern;
 pub use headless::{
@@ -77,7 +77,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub use turns::{
     Activity, CallKind, CallState, CodeAnswer, CodeCall, CodeEntry, CodeTranscript, Live,
-    MAX_ENTRIES, MAX_OUTPUT_CHARS, MAX_PROMPT_BYTES, output_tail,
+    MAX_ENTRIES, MAX_OUTPUT_CHARS, MAX_PROMPT_BYTES, OutputTail, output_tail,
 };
 
 /// Bound text retained for an unsent turn, independently of the storage format.

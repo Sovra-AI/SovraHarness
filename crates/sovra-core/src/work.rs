@@ -605,14 +605,18 @@ fn clip_to(text: &str, max: usize) -> String {
 /// change course. Bounded: only the most recent invocations are remembered.
 #[derive(Debug, Default)]
 pub struct RepeatGuard {
-    invocations: VecDeque<(String, HashMap<String, u32>)>,
+    invocations: VecDeque<(String, HashMap<CallDigest, u32>)>,
 }
+
+/// A fingerprint of one call (tool name and arguments). Keeping the arguments
+/// themselves held every file a coding task wrote in memory a second time.
+type CallDigest = (u64, u64);
 
 impl RepeatGuard {
     /// Records a call; returns `false` when it exceeds [`REPEAT_LIMIT`] and should
     /// be refused with [`REPEATED_CALL_MESSAGE`].
     pub fn allow(&mut self, invocation: &str, tool: &str, args: &Value) -> bool {
-        let key = format!("{tool}\u{1f}{}", canonical_json(args));
+        let key = call_digest(tool, args);
         let index =
             if let Some(index) = self.invocations.iter().position(|(id, _)| id == invocation) {
                 index
@@ -630,23 +634,46 @@ impl RepeatGuard {
     }
 }
 
-/// JSON with object keys sorted, so `{"a":1,"b":2}` and `{"b":2,"a":1}` match.
-fn canonical_json(value: &Value) -> String {
+/// Two differently seeded hashes of the call, with object keys taken in sorted
+/// order so `{"a":1,"b":2}` and `{"b":2,"a":1}` match. 128 bits make two
+/// different calls in one task sharing a fingerprint a non-event.
+fn call_digest(tool: &str, args: &Value) -> CallDigest {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let digest = |seed: u8| {
+        let mut hasher = DefaultHasher::new();
+        seed.hash(&mut hasher);
+        tool.hash(&mut hasher);
+        hash_canonical(args, &mut hasher);
+        hasher.finish()
+    };
+    (digest(0), digest(1))
+}
+
+/// Feeds `value` to `hasher` with a tag per kind and a length per container,
+/// so values of different shapes never feed it the same bytes.
+fn hash_canonical(value: &Value, hasher: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
     match value {
+        Value::Null => 0_u8.hash(hasher),
+        Value::Bool(flag) => (1_u8, flag).hash(hasher),
+        // As written, so `1` and `1.0` stay different calls.
+        Value::Number(number) => (2_u8, number.to_string()).hash(hasher),
+        Value::String(text) => (3_u8, text).hash(hasher),
+        Value::Array(items) => {
+            (4_u8, items.len()).hash(hasher);
+            for item in items {
+                hash_canonical(item, hasher);
+            }
+        }
         Value::Object(object) => {
             let mut keys: Vec<&String> = object.keys().collect();
             keys.sort();
-            let fields: Vec<String> = keys
-                .into_iter()
-                .map(|key| format!("{key:?}:{}", canonical_json(&object[key])))
-                .collect();
-            format!("{{{}}}", fields.join(","))
+            (5_u8, keys.len()).hash(hasher);
+            for key in keys {
+                key.hash(hasher);
+                hash_canonical(&object[key], hasher);
+            }
         }
-        Value::Array(items) => {
-            let items: Vec<String> = items.iter().map(canonical_json).collect();
-            format!("[{}]", items.join(","))
-        }
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => value.to_string(),
     }
 }
 
@@ -864,6 +891,40 @@ mod tests {
         assert_eq!(
             log.total_steps(),
             u32::try_from(MAX_SHOWN_STEPS + 15).unwrap()
+        );
+    }
+
+    #[test]
+    fn calls_that_differ_in_any_way_are_counted_apart() {
+        let variants = [
+            json!({"a": "1"}),
+            json!({"a": 1}),
+            json!({"a": 1.0}),
+            json!({"a": [1]}),
+            json!({"a": [[1]]}),
+            json!({"a": {"b": 1}}),
+            json!({"a": null}),
+            json!({"a": true}),
+            json!({"a": "", "b": ""}),
+            json!({"a": ["", ""]}),
+            json!({"ab": ""}),
+            json!([]),
+            json!({}),
+        ];
+        let digests: std::collections::HashSet<_> = variants
+            .iter()
+            .map(|args| call_digest("tool", args))
+            .collect();
+        assert_eq!(digests.len(), variants.len());
+        assert_ne!(
+            call_digest("tool", &variants[0]),
+            call_digest("other", &variants[0])
+        );
+        let nested = json!({"x": {"b": [1, {"d": 2, "c": 3}], "a": "y"}});
+        let reordered = json!({"x": {"a": "y", "b": [1, {"c": 3, "d": 2}]}});
+        assert_eq!(
+            call_digest("tool", &nested),
+            call_digest("tool", &reordered)
         );
     }
 

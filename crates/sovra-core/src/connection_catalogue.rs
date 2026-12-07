@@ -16,7 +16,7 @@ use crate::github::GitHubState;
 use crate::google::GoogleState;
 use crate::mcp::{McpPhase, McpService};
 use crate::microsoft::MicrosoftState;
-use crate::models::{CatalogState, ModelConnection, ProviderKind};
+use crate::models::{Authentication, CatalogState, ModelConnection, ProviderKind};
 use crate::storage::{PlaceStatus, StorageBook};
 
 /// How many installed links a refresh may probe at once.
@@ -350,23 +350,26 @@ pub fn catalogue_from(sources: &CatalogueSources<'_>) -> ConnectionCatalogue {
     let derived = [
         (
             CatalogueKind::OnlineAi,
-            provider_phase(
-                sources.connections,
-                sources.catalogs,
-                ProviderKind::OpenRouter,
-            ),
+            provider_phase(sources.connections, sources.catalogs, |kind| {
+                kind == ProviderKind::OpenRouter
+            }),
         ),
         (
             CatalogueKind::LocalAi,
-            provider_phase(sources.connections, sources.catalogs, ProviderKind::Ollama),
+            provider_phase(sources.connections, sources.catalogs, |kind| {
+                kind == ProviderKind::Ollama
+            }),
         ),
         (
             CatalogueKind::CompatibleService,
-            provider_phase(
-                sources.connections,
-                sources.catalogs,
-                ProviderKind::OpenAiCompatible,
-            ),
+            // The same grouping as `CatalogScope::Custom`: the app opens an Anthropic
+            // connection under this card too.
+            provider_phase(sources.connections, sources.catalogs, |kind| {
+                matches!(
+                    kind,
+                    ProviderKind::OpenAiCompatible | ProviderKind::Anthropic
+                )
+            }),
         ),
         (CatalogueKind::WhatsApp, whatsapp_phase(sources.whatsapp)),
         (CatalogueKind::Telegram, telegram_phase(sources.telegram)),
@@ -383,39 +386,43 @@ pub fn catalogue_from(sources: &CatalogueSources<'_>) -> ConnectionCatalogue {
     catalogue
 }
 
+/// One card's status from every connection of its kind.
+///
+/// A working connection decides the card: one switched-off server must not hide a
+/// working one. A connection nobody has set up (the two that ship with a new install:
+/// an online service with no key, a local server never found) is not a link at all.
 fn provider_phase(
     connections: &[ModelConnection],
     catalogs: &BTreeMap<String, CatalogState>,
-    kind: ProviderKind,
+    of_kind: impl Fn(ProviderKind) -> bool,
 ) -> LinkPhase {
-    let matching: Vec<_> = connections.iter().filter(|c| c.kind == kind).collect();
-    if matching.is_empty() {
-        return LinkPhase::NotLinked;
-    }
-    let mut ready = false;
+    let mut linked = false;
     let mut loading = false;
-    let mut failed = false;
-    let mut needs_key = false;
-    for connection in matching {
+    let mut needs_you = false;
+    for connection in connections.iter().filter(|c| of_kind(c.kind)) {
         let catalog = catalogs.get(&connection.id);
-        if catalog.is_some_and(|catalog| catalog.loading) {
+        let failed = catalog.is_some_and(|catalog| catalog.error.is_some());
+        let has_models = catalog.is_some_and(|catalog| !catalog.snapshot.models.is_empty());
+        let needs_key = connection.authentication != Authentication::None;
+        if failed {
+            needs_you = true;
+        } else if needs_key && !connection.is_ready() {
+            // No key and nothing went wrong: nobody has linked this yet. An online
+            // service lists its AI choices to anyone, so a list is not a link.
+        } else if needs_key || has_models {
+            // A saved key, or a keyless server that answered with its AI list. A
+            // keyless server that has listed nothing may not be there at all.
+            linked = true;
+        } else if catalog.is_some_and(|catalog| catalog.loading) {
             loading = true;
         }
-        if catalog.is_some_and(|catalog| catalog.error.is_some()) {
-            failed = true;
-        }
-        if connection.is_ready() {
-            ready = true;
-        } else {
-            needs_key = true;
-        }
     }
-    if failed || needs_key {
-        LinkPhase::NeedsYou
-    } else if loading && !ready {
-        LinkPhase::Working
-    } else if ready {
+    if linked {
         LinkPhase::Linked
+    } else if needs_you {
+        LinkPhase::NeedsYou
+    } else if loading {
+        LinkPhase::Working
     } else {
         LinkPhase::NotLinked
     }
@@ -710,6 +717,116 @@ mod tests {
         }
     }
 
+    /// A catalog that answered with `models` AI choices.
+    fn listed(models: usize) -> CatalogState {
+        CatalogState {
+            snapshot: crate::models::CatalogSnapshot {
+                models: vec![crate::models::ModelInfo::default(); models],
+                fetched_at: 1,
+            },
+            loading: false,
+            cached: false,
+            error: None,
+        }
+    }
+
+    fn failed() -> CatalogState {
+        CatalogState {
+            error: Some("Could not reach it.".into()),
+            ..listed(0)
+        }
+    }
+
+    fn ai_phases(
+        connections: &[ModelConnection],
+        catalogs: &BTreeMap<String, CatalogState>,
+    ) -> (ConnectionCatalogue, [LinkPhase; 3]) {
+        let probed = BTreeMap::new();
+        let catalogue = catalogue_from(&sources(
+            connections,
+            catalogs,
+            &WhatsAppStatus::Disconnected,
+            &TelegramStatus::Disconnected,
+            &GoogleState::NotConnected,
+            &[],
+            &probed,
+        ));
+        let phases = [
+            catalogue.card(CatalogueKind::OnlineAi).phase,
+            catalogue.card(CatalogueKind::LocalAi).phase,
+            catalogue.card(CatalogueKind::CompatibleService).phase,
+        ];
+        (catalogue, phases)
+    }
+
+    #[test]
+    fn a_new_install_shows_no_ai_link_and_counts_none() {
+        // What a new install saves: an online service with no key, a local server.
+        let connections = [
+            ModelConnection::new("openrouter", ProviderKind::OpenRouter),
+            ModelConnection::new("ollama", ProviderKind::Ollama),
+        ];
+        let (catalogue, phases) = ai_phases(&connections, &BTreeMap::new());
+        assert_eq!(phases, [LinkPhase::NotLinked; 3]);
+        assert_eq!(catalogue.nav_summary(), None);
+        // Still nothing once the online service's public list has loaded and the
+        // local server has listed no AI.
+        let empty = BTreeMap::from([
+            ("openrouter".to_owned(), listed(300)),
+            ("ollama".to_owned(), listed(0)),
+        ]);
+        let (catalogue, phases) = ai_phases(&connections, &empty);
+        assert_eq!(phases, [LinkPhase::NotLinked; 3]);
+        assert_eq!(catalogue.nav_summary(), None);
+        // The local server is linked once it has listed an AI, and asks for
+        // attention once reaching it failed.
+        let found = BTreeMap::from([("ollama".to_owned(), listed(2))]);
+        assert_eq!(ai_phases(&connections, &found).1[1], LinkPhase::Linked);
+        let unreachable = BTreeMap::from([("ollama".to_owned(), failed())]);
+        assert_eq!(
+            ai_phases(&connections, &unreachable).1[1],
+            LinkPhase::NeedsYou
+        );
+    }
+
+    #[test]
+    fn an_anthropic_connection_shows_on_the_compatible_service_card() {
+        let mut claude = ModelConnection::new("claude", ProviderKind::Anthropic);
+        assert_ne!(claude.authentication, Authentication::None);
+        // Fetched without a key: the card asks for one.
+        let failed_fetch = BTreeMap::from([("claude".to_owned(), failed())]);
+        assert_eq!(
+            ai_phases(std::slice::from_ref(&claude), &failed_fetch).1[2],
+            LinkPhase::NeedsYou
+        );
+        claude.has_credential = true;
+        assert_eq!(
+            ai_phases(std::slice::from_ref(&claude), &BTreeMap::new()).1,
+            [
+                LinkPhase::NotLinked,
+                LinkPhase::NotLinked,
+                LinkPhase::Linked
+            ]
+        );
+    }
+
+    #[test]
+    fn one_switched_off_server_does_not_hide_a_working_one() {
+        let mut working = ModelConnection::new("office", ProviderKind::OpenAiCompatible);
+        working.authentication = Authentication::None;
+        let mut off = ModelConnection::new("garage", ProviderKind::OpenAiCompatible);
+        off.authentication = Authentication::None;
+        let catalogs = BTreeMap::from([
+            ("office".to_owned(), listed(3)),
+            ("garage".to_owned(), failed()),
+        ]);
+        let (catalogue, phases) = ai_phases(&[working, off.clone()], &catalogs);
+        assert_eq!(phases[2], LinkPhase::Linked);
+        assert!(catalogue.nav_summary().is_some());
+        // On its own, the switched-off server asks for attention.
+        assert_eq!(ai_phases(&[off], &catalogs).1[2], LinkPhase::NeedsYou);
+    }
+
     #[test]
     fn one_kind_error_leaves_every_other_kind_unchanged() {
         let mut connections = vec![ModelConnection::new("router", ProviderKind::OpenRouter)];
@@ -717,7 +834,7 @@ mod tests {
         let mut ollama = ModelConnection::new("local", ProviderKind::Ollama);
         ollama.base_url = ProviderKind::Ollama.default_url().into();
         connections.push(ollama);
-        let catalogs = BTreeMap::new();
+        let catalogs = BTreeMap::from([("local".to_owned(), listed(1))]);
         let whatsapp = WhatsAppStatus::Error {
             message: "The phone could not be reached.".into(),
         };

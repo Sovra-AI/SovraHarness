@@ -256,7 +256,7 @@ pub fn default_sovra_srx_tree() -> TreeSpec {
     TreeSpec {
         id: "sovra-srx-default".to_owned(),
         name: "SovraSRX + CogniRoute Complexity Tree".to_owned(),
-        version: 1,
+        version: 2,
         root: "guard_len".to_owned(),
         heuristic_floor: true,
         nodes: vec![
@@ -337,12 +337,16 @@ pub fn default_sovra_srx_tree() -> TreeSpec {
                         next: "leaf_web_search".to_owned(),
                     },
                     TreeBranch {
-                        label: "stock/housing -> Market Specialist (Tier 1)".to_owned(),
-                        op: BranchOp::In(vec![
-                            "stock_market".to_owned(),
-                            "housing_market".to_owned(),
-                        ]),
+                        label: "stock_market -> StockMarketAgent (Tier 1)".to_owned(),
+                        op: BranchOp::Eq("stock_market".to_owned()),
                         next: "leaf_market".to_owned(),
+                    },
+                    // Housing has its own helper; sharing the stock leaf sent rent and
+                    // mortgage questions to the stock helper and ignored its model.
+                    TreeBranch {
+                        label: "housing_market -> HousingMarketAgent (Tier 1)".to_owned(),
+                        op: BranchOp::Eq("housing_market".to_owned()),
+                        next: "leaf_housing".to_owned(),
                     },
                 ],
                 default_next: Some("difficulty".to_owned()),
@@ -415,6 +419,20 @@ pub fn default_sovra_srx_tree() -> TreeSpec {
                         route_kind: "direct_dispatch".to_owned(),
                         tier: ModelTier::Standard,
                         specialist_id: Some("StockMarketAgent".to_owned()),
+                        preferred_models: Vec::new(),
+                    },
+                },
+                branches: Vec::new(),
+                default_next: None,
+            },
+            TreeNode {
+                id: "leaf_housing".to_owned(),
+                label: "Direct Dispatch · HousingMarketAgent".to_owned(),
+                kind: TreeNodeKind::Route {
+                    target: RouteTarget {
+                        route_kind: "direct_dispatch".to_owned(),
+                        tier: ModelTier::Standard,
+                        specialist_id: Some("HousingMarketAgent".to_owned()),
                         preferred_models: Vec::new(),
                     },
                 },

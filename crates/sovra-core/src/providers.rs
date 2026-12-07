@@ -122,11 +122,17 @@ pub fn suggest_model_tier(kind: ProviderKind, model: &ModelInfo) -> ModelTier {
         return ModelTier::Fast;
     }
     if cost_out_per_m <= 0.0 {
+        // Whole parts of the name only: "gemini" holds "mini" and "prompt" holds "pro".
         let lower = model.id.to_ascii_lowercase();
-        if lower.contains("flash") || lower.contains("haiku") || lower.contains("mini") {
+        let named = |names: &[&str]| {
+            lower
+                .split(['/', '-', ':', '.', '_'])
+                .any(|part| names.contains(&part))
+        };
+        if named(&["flash", "haiku", "mini"]) {
             return ModelTier::Fast;
         }
-        if lower.contains("opus") || lower.contains("pro") || lower.contains("reasoner") {
+        if named(&["opus", "pro", "reasoner"]) {
             return ModelTier::Deep;
         }
         return ModelTier::Standard;
@@ -203,5 +209,27 @@ mod tests {
             suggest_model_tier(ProviderKind::OpenRouter, &frontier),
             ModelTier::Deep
         );
+    }
+
+    #[test]
+    fn unpriced_models_are_sorted_by_whole_parts_of_their_name() {
+        let tier = |id: &str| {
+            suggest_model_tier(
+                ProviderKind::OpenAiCompatible,
+                &ModelInfo {
+                    id: id.into(),
+                    ..ModelInfo::default()
+                },
+            )
+        };
+        // "gemini" contains "mini" and must not make a pro model a simple one.
+        assert_eq!(tier("gemini-2.5-pro"), ModelTier::Deep);
+        assert_eq!(tier("google/gemini-2.5-flash"), ModelTier::Fast);
+        assert_eq!(tier("gpt-4o-mini"), ModelTier::Fast);
+        assert_eq!(tier("claude-opus-4.8"), ModelTier::Deep);
+        // "prompt" and "probe" contain "pro".
+        assert_eq!(tier("prompt-guard"), ModelTier::Standard);
+        assert_eq!(tier("llama-3-instruct-probe"), ModelTier::Standard);
+        assert_eq!(tier("gemini-2.5"), ModelTier::Standard);
     }
 }

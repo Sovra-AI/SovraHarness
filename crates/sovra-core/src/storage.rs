@@ -62,11 +62,17 @@ fn invalid(text: &str) -> StorageError {
 pub struct StorageSecret(String);
 
 impl StorageSecret {
-    /// Trims what was typed; `None` when nothing is left. A leading `?` on a
-    /// pasted shared access signature is dropped.
+    /// Trims what was typed; `None` when nothing is left. The one leading `?` on a
+    /// pasted shared access signature is dropped. Any other secret keeps its `?`:
+    /// a password may start with one.
     pub fn new(value: impl Into<String>) -> Option<Self> {
         let value: String = value.into();
-        let value = value.trim().trim_start_matches('?').trim();
+        let value = value.trim();
+        // A signature is a query string that always carries its `sig=` part.
+        let value = value
+            .strip_prefix('?')
+            .filter(|rest| rest.split('&').any(|part| part.starts_with("sig=")))
+            .unwrap_or(value);
         (!value.is_empty()).then(|| Self(value.to_owned()))
     }
 
@@ -483,7 +489,8 @@ impl Listing {
         self.entries.sort_by(|a, b| {
             b.folder
                 .cmp(&a.folder)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                // Same order as comparing lowercase copies, without building them.
+                .then_with(|| crate::text_search::cmp_ignore_case(&a.name, &b.name))
                 .then_with(|| a.path.cmp(&b.path))
         });
         self.entries.dedup_by(|a, b| a.path == b.path);

@@ -36,6 +36,7 @@ fn denied_command_is_not_downgraded_to_an_outside_folder_prompt() {
     let action = ToolAction::Command {
         command: "git push".into(),
         directories: vec![ProjectPath::Outside("/another/project".into())],
+        reads: Vec::new(),
     };
     assert_eq!(
         decide(&policy("shell", "git push *"), &action, context()),
@@ -51,6 +52,7 @@ fn every_directory_is_checked_even_when_the_first_needs_approval() {
             ProjectPath::Outside("/another/project".into()),
             ProjectPath::Outside("/private/key".into()),
         ],
+        reads: Vec::new(),
     };
     assert_eq!(
         decide(

@@ -165,26 +165,39 @@ fn default_api_key_header() -> String {
 pub struct ModelSecret(pub String);
 
 impl ModelSecret {
-    /// Produces a safe, non-reversible masked preview of the key (e.g. `sk-or-••••1234`
-    /// or `te••••ey`) so the user can verify which key is active without exposing the secret.
+    /// Produces a safe, non-reversible masked preview of the key (e.g. `sk-or-••••1234`)
+    /// so the user can verify which key is active without exposing the secret.
+    ///
+    /// At most a quarter of the secret's characters are shown, so a short key such as
+    /// a local server's shared password is never mostly on screen. `OpenRouter`'s
+    /// `sk-or-` marker is the same on every key and does not count as part of the secret.
     pub fn masked_preview(&self) -> String {
+        const MARKER: &str = "sk-or-";
+        const DOTS: &str = "••••";
         let trimmed = self.0.trim();
         if trimmed.is_empty() {
             return String::new();
         }
-        let chars: Vec<char> = trimmed.chars().collect();
-        if chars.len() <= 4 {
-            return "••••••••".to_owned();
+        let (marker, secret) = trimmed
+            .strip_prefix(MARKER)
+            .map_or(("", trimmed), |rest| (MARKER, rest));
+        let chars: Vec<char> = secret.chars().collect();
+        // Under eight characters even one shown is too large a share.
+        let budget = if chars.len() < 8 { 0 } else { chars.len() / 4 };
+        if budget == 0 {
+            return format!("{marker}{DOTS}{DOTS}");
         }
-        if chars.len() <= 10 {
-            let prefix: String = chars[..2].iter().collect();
-            let suffix: String = chars[chars.len() - 2..].iter().collect();
-            return format!("{prefix}••••{suffix}");
-        }
-        let prefix_len = if trimmed.starts_with("sk-or-") { 6 } else { 4 };
+        // The marker already says which service the key is for, so with one the
+        // whole allowance goes to the end of the key.
+        let (prefix_len, suffix_len) = if marker.is_empty() {
+            let suffix_len = budget.div_ceil(2).min(4);
+            ((budget - suffix_len).min(4), suffix_len)
+        } else {
+            (0, budget.min(4))
+        };
         let prefix: String = chars[..prefix_len].iter().collect();
-        let suffix: String = chars[chars.len() - 4..].iter().collect();
-        format!("{prefix}••••{suffix}")
+        let suffix: String = chars[chars.len() - suffix_len..].iter().collect();
+        format!("{marker}{prefix}{DOTS}{suffix}")
     }
 }
 
@@ -1147,31 +1160,35 @@ impl ModelsState {
 
         // Live catalog data only: paid (the free pick is above), priced, tool-capable
         // (Sovra's chat features need tools), affordable, then newest first.
+        // This runs while the model home is drawn, so the cheap checks come first and
+        // each candidate's price is worked out once, not again in every comparison.
         let suggest = |used: &BTreeSet<ModelKey>, reasoning: bool, max_cost: f64| {
             ready_models
                 .iter()
                 .copied()
-                .filter(|(c, m)| !used.contains(&m.key(&c.id)) && !m.is_free())
                 .filter(|(_, m)| m.supports("tools"))
                 .filter(|(_, m)| {
                     (m.supports("reasoning") || m.supports("include_reasoning")) == reasoning
                 })
-                .filter(|(_, m)| {
-                    m.typical_message_cost()
-                        .is_some_and(|cost| cost <= max_cost)
+                .filter(|(c, m)| {
+                    !used
+                        .iter()
+                        .any(|key| key.connection_id == c.id && key.model_id == m.id)
                 })
-                .max_by(|(left_connection, left), (right_connection, right)| {
-                    left.created
-                        .cmp(&right.created)
-                        .then_with(|| {
-                            right
-                                .typical_message_cost()
-                                .unwrap_or(f64::INFINITY)
-                                .total_cmp(&left.typical_message_cost().unwrap_or(f64::INFINITY))
-                        })
-                        .then_with(|| right.id.cmp(&left.id))
-                        .then_with(|| right_connection.id.cmp(&left_connection.id))
+                .filter_map(|(c, m)| {
+                    let cost = m.typical_message_cost().filter(|cost| *cost <= max_cost)?;
+                    (!m.is_free()).then_some((c, m, cost))
                 })
+                .max_by(
+                    |(left_connection, left, left_cost), (right_connection, right, right_cost)| {
+                        left.created
+                            .cmp(&right.created)
+                            .then_with(|| right_cost.total_cmp(left_cost))
+                            .then_with(|| right.id.cmp(&left.id))
+                            .then_with(|| right_connection.id.cmp(&left_connection.id))
+                    },
+                )
+                .map(|(connection, model, _)| (connection, model))
         };
         if let Some((conn, model)) = suggest(&used_keys, false, EVERYDAY_MAX_MESSAGE_COST) {
             let key = model.key(&conn.id);
@@ -1226,18 +1243,19 @@ impl ModelsState {
                                 .output_modalities
                                 .iter()
                                 .any(|output| output == "text")
-                            && model.is_free()
                             && model.pricing.contains_key("prompt")
                             && model.pricing.contains_key("completion")
+                            && model.is_free()
                     })
-                    .map(move |model| model.key(&connection.id))
+                    .map(move |model| (model.id.as_str(), connection.id.as_str()))
             })
-            .min_by_key(|key| {
-                (
-                    key.model_id != "openrouter/free",
-                    key.model_id.clone(),
-                    key.connection_id.clone(),
-                )
+            // Borrowed while comparing; only the winner is copied.
+            .min_by_key(|(model_id, connection_id)| {
+                (*model_id != "openrouter/free", *model_id, *connection_id)
+            })
+            .map(|(model_id, connection_id)| ModelKey {
+                connection_id: connection_id.to_owned(),
+                model_id: model_id.to_owned(),
             })
     }
 
@@ -1252,17 +1270,17 @@ impl ModelsState {
     /// need not look each one up again.
     pub fn filtered_models(&self, filter: &ModelFilter) -> Vec<(ModelKey, &ModelInfo)> {
         let mut matches = self.unsorted_matches(filter);
+        match filter.sort {
+            ModelSort::InputPrice => return sorted_by_price(matches, "prompt"),
+            ModelSort::OutputPrice => return sorted_by_price(matches, "completion"),
+            ModelSort::Name | ModelSort::Newest | ModelSort::Context => {}
+        }
         matches.sort_by(|(ka, a), (kb, b)| {
             let order = match filter.sort {
                 ModelSort::Name => crate::text_search::cmp_ignore_case(&a.name, &b.name),
                 ModelSort::Newest => b.created.cmp(&a.created),
                 ModelSort::Context => b.context_length.cmp(&a.context_length),
-                ModelSort::InputPrice => {
-                    compare_price(a.token_price("prompt"), b.token_price("prompt"))
-                }
-                ModelSort::OutputPrice => {
-                    compare_price(a.token_price("completion"), b.token_price("completion"))
-                }
+                ModelSort::InputPrice | ModelSort::OutputPrice => std::cmp::Ordering::Equal,
             };
             order.then_with(|| ka.cmp(kb))
         });
@@ -1271,12 +1289,25 @@ impl ModelsState {
 
     /// The models `filter` keeps, in catalog order.
     fn unsorted_matches(&self, filter: &ModelFilter) -> Vec<(ModelKey, &ModelInfo)> {
+        let mut matches = Vec::new();
+        self.for_each_match(filter, |connection, model| {
+            matches.push((model.key(&connection.id), model));
+        });
+        matches
+    }
+
+    /// Calls `found` for every model `filter` keeps, in catalog order. No key is built
+    /// here, so callers that only read the model pay nothing for one.
+    fn for_each_match<'a>(
+        &'a self,
+        filter: &ModelFilter,
+        mut found: impl FnMut(&'a ModelConnection, &'a ModelInfo),
+    ) {
         let words: Vec<_> = filter
             .search
             .split_whitespace()
             .map(crate::text_search::Needle::new)
             .collect();
-        let mut matches = Vec::new();
         for connection in &self.connections {
             if filter
                 .connection_id
@@ -1316,14 +1347,7 @@ impl ModelsState {
                 {
                     continue;
                 }
-                let key = model.key(&connection.id);
-                if filter.scope == CatalogScope::Favorites
-                    && !self.preferences.favorites.contains(&key)
-                {
-                    continue;
-                }
                 if filter.author.as_ref().is_some_and(|a| &model.author != a)
-                    || filter.author.as_ref().is_some_and(|a| &model.author != a)
                     || filter.kind.is_some_and(|kind| model.kind() != kind)
                     || filter
                         .input_modality
@@ -1342,6 +1366,10 @@ impl ModelsState {
                     || (filter.structured_output
                         && !model.supports("structured_outputs")
                         && !model.supports("response_format"))
+                    || (filter.scope == CatalogScope::Favorites
+                        && !self.preferences.favorites.iter().any(|favorite| {
+                            favorite.connection_id == connection.id && favorite.model_id == model.id
+                        }))
                     || (filter.price == PriceFilter::Free && !model.is_free())
                     || (filter.price == PriceFilter::Paid
                         && !model
@@ -1351,41 +1379,56 @@ impl ModelsState {
                 {
                     continue;
                 }
-                matches.push((key, model));
+                found(connection, model);
             }
         }
-        matches
     }
 
     pub fn facets(&self, scope: CatalogScope) -> CatalogFacets {
         let mut facets = CatalogFacets::default();
-        // The sets order themselves, so the matches need no sorting or lookup.
-        for (_, model) in self.unsorted_matches(&ModelFilter {
+        let filter = ModelFilter {
             scope,
             ..ModelFilter::default()
-        }) {
-            {
-                if !model.author.is_empty() {
-                    facets.authors.insert(model.author.clone());
-                }
-                facets.input_modalities.extend(
-                    model
-                        .input_modalities
-                        .iter()
-                        .filter(|m| !m.is_empty())
-                        .cloned(),
-                );
-                facets.output_modalities.extend(
-                    model
-                        .output_modalities
-                        .iter()
-                        .filter(|m| !m.is_empty())
-                        .cloned(),
-                );
+        };
+        // The sets order themselves, so the matches need no sorting or lookup.
+        self.for_each_match(&filter, |_, model| {
+            if !model.author.is_empty() {
+                facets.authors.insert(model.author.clone());
             }
-        }
+            facets.input_modalities.extend(
+                model
+                    .input_modalities
+                    .iter()
+                    .filter(|m| !m.is_empty())
+                    .cloned(),
+            );
+            facets.output_modalities.extend(
+                model
+                    .output_modalities
+                    .iter()
+                    .filter(|m| !m.is_empty())
+                    .cloned(),
+            );
+        });
         facets
     }
+}
+
+/// Orders models by one price, cheapest first and unpriced last. A price is text in
+/// the catalog, so each is read once here, not twice in every comparison.
+fn sorted_by_price<'a>(
+    matches: Vec<(ModelKey, &'a ModelInfo)>,
+    price: &str,
+) -> Vec<(ModelKey, &'a ModelInfo)> {
+    let mut priced: Vec<_> = matches
+        .into_iter()
+        .map(|(key, model)| (model.token_price(price), key, model))
+        .collect();
+    priced.sort_by(|(a, ka, _), (b, kb, _)| compare_price(*a, *b).then_with(|| ka.cmp(kb)));
+    priced
+        .into_iter()
+        .map(|(_, key, model)| (key, model))
+        .collect()
 }
 
 fn compare_price(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {

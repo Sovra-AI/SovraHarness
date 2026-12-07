@@ -150,7 +150,10 @@ pub fn shell_blocks(template: &str) -> Vec<String> {
 /// line. `outputs` replace the shell blocks in order; a missing output leaves the
 /// block's command text. `@path` is left as typed.
 pub fn expand(template: &str, arguments: &str, outputs: &[String]) -> String {
-    let mut text = String::with_capacity(template.len() + arguments.len());
+    // The template in order, each piece marked as the author's own text or a
+    // command's output. Only the author's text has placeholders: output and
+    // argument values go in exactly as they are, never read again.
+    let mut pieces: Vec<(&str, bool)> = Vec::new();
     let mut rest = template;
     let mut block = 0;
     while let Some(start) = rest.find("!`") {
@@ -158,49 +161,88 @@ pub fn expand(template: &str, arguments: &str, outputs: &[String]) -> String {
         let Some(end) = after.find('`') else {
             break;
         };
-        text.push_str(&rest[..start]);
+        pieces.push((&rest[..start], true));
         match outputs.get(block) {
-            Some(output) => text.push_str(output),
-            None => text.push_str(&after[..end]),
+            Some(output) => pieces.push((output, false)),
+            None => pieces.push((&after[..end], true)),
         }
         block += 1;
         rest = &after[end + 1..];
     }
-    text.push_str(rest);
+    pieces.push((rest, true));
+    let authored = || {
+        pieces
+            .iter()
+            .filter(|(_, authored)| *authored)
+            .map(|(text, _)| *text)
+    };
     let arguments = arguments.trim();
-    let highest = placeholders(&text).into_iter().max();
-    let has_all = text.contains("$ARGUMENTS");
+    let highest = authored().flat_map(placeholders).max();
+    let has_all = authored().any(|text| text.contains("$ARGUMENTS"));
+    let mut out = String::with_capacity(template.len() + arguments.len());
     if highest.is_none() && !has_all {
-        return if arguments.is_empty() {
-            text
-        } else {
-            format!("{text}\n\n{arguments}")
-        };
+        for (text, _) in &pieces {
+            out.push_str(text);
+        }
+        if !arguments.is_empty() {
+            out.push_str("\n\n");
+            out.push_str(arguments);
+        }
+        return out;
     }
     let words = split_words(arguments);
-    if let Some(highest) = highest {
-        for n in (1..=highest).rev() {
-            let value = if n == highest {
-                // The rest of the words, quotes removed, single-spaced.
-                words
-                    .get(n - 1..)
-                    .map(|rest| {
-                        rest.iter()
-                            .map(|(word, _)| word.as_str())
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    })
-                    .unwrap_or_default()
-            } else {
-                words
-                    .get(n - 1)
-                    .map(|(word, _)| word.clone())
-                    .unwrap_or_default()
-            };
-            text = text.replace(&format!("${n}"), &value);
+    for (text, authored) in pieces {
+        if authored {
+            fill(text, arguments, &words, highest, &mut out);
+        } else {
+            out.push_str(text);
         }
     }
-    text.replace("$ARGUMENTS", arguments)
+    out
+}
+
+/// Copies `text` to `out` with `$ARGUMENTS` and `$N` filled in, in one pass. The
+/// highest-numbered placeholder takes the rest of the words, quotes removed and
+/// single-spaced; a number past the last word is empty.
+fn fill(
+    text: &str,
+    arguments: &str,
+    words: &[(String, usize)],
+    highest: Option<usize>,
+    out: &mut String,
+) {
+    let mut rest = text;
+    while let Some(start) = rest.find('$') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        if let Some(tail) = after.strip_prefix("ARGUMENTS") {
+            out.push_str(arguments);
+            rest = tail;
+            continue;
+        }
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        match after[..digits].parse::<usize>() {
+            Ok(n) if n > 0 && !after.starts_with('0') => {
+                if Some(n) == highest {
+                    let tail = words.get(n - 1..).unwrap_or_default();
+                    for (index, (word, _)) in tail.iter().enumerate() {
+                        if index > 0 {
+                            out.push(' ');
+                        }
+                        out.push_str(word);
+                    }
+                } else if let Some((word, _)) = words.get(n - 1) {
+                    out.push_str(word);
+                }
+                rest = &after[digits..];
+            }
+            _ => {
+                out.push('$');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
 }
 
 /// The `$N` numbers in a template.
@@ -330,6 +372,39 @@ mod tests {
         assert_eq!(
             expand("Keep @src/lib.rs and $notanumber", "", &[]),
             "Keep @src/lib.rs and $notanumber"
+        );
+    }
+
+    #[test]
+    fn command_output_and_argument_text_are_never_filled_in_again() {
+        // `$5` in the output is not a placeholder, so `$1` still means every word.
+        assert_eq!(
+            expand(
+                "Diff:\n!`git diff`\nFix $1",
+                "the price bug",
+                &["cost = $5 for $1 and $ARGUMENTS".into()]
+            ),
+            "Diff:\ncost = $5 for $1 and $ARGUMENTS\nFix the price bug"
+        );
+        assert_eq!(
+            expand("Say $1 then $2", "$ARGUMENTS $1", &[]),
+            "Say $ARGUMENTS then $1"
+        );
+        assert_eq!(expand("All: $ARGUMENTS", "$1 $2", &[]), "All: $1 $2");
+        // Output alone has no placeholder, so the arguments still follow.
+        assert_eq!(expand("!`ls`", "extra", &["a $1".into()]), "a $1\n\nextra");
+    }
+
+    #[test]
+    fn a_huge_placeholder_number_returns_at_once() {
+        assert_eq!(expand("A $4000000000 $1 B", "x y", &[]), "A  x B");
+        assert_eq!(
+            expand("A $99999999999999999999999 B", "x", &[]),
+            "A $99999999999999999999999 B\n\nx"
+        );
+        assert_eq!(
+            expand("!`echo`", "", &["$2000000000".into()]),
+            "$2000000000"
         );
     }
 

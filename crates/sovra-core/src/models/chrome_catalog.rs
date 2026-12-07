@@ -4,9 +4,19 @@
 //! back to Arabic. Turkish is Latin script and left to right.
 
 pub(super) fn localized(tag: &str, key: super::ChromeKey) -> Option<&'static str> {
-    let index = super::ChromeKey::ALL.iter().position(|item| *item == key)?;
-    let row = CATALOGS.iter().find(|catalog| catalog.tag == tag)?;
-    row.strings.get(index).copied()
+    // Called for every label that is drawn, so neither the key nor the language is
+    // searched for by walking a list: the key knows its place, and the languages are
+    // sorted once.
+    static BY_TAG: std::sync::OnceLock<Vec<&'static Catalog>> = std::sync::OnceLock::new();
+    let by_tag = BY_TAG.get_or_init(|| {
+        let mut sorted: Vec<&'static Catalog> = CATALOGS.iter().collect();
+        // Stable, so the first of two rows with one tag still wins, as a scan would.
+        sorted.sort_by_key(|catalog| catalog.tag);
+        sorted
+    });
+    let at = by_tag.partition_point(|catalog| catalog.tag < tag);
+    let row = by_tag.get(at).filter(|catalog| catalog.tag == tag)?;
+    row.strings.get(key.index()).copied()
 }
 
 struct Catalog {

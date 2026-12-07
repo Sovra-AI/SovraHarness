@@ -88,6 +88,15 @@ impl MemoryGraph {
     /// are added, and the source graph remains available to return to the overview.
     #[must_use]
     pub fn around(&self, selected: &MemoryGraphNodeId) -> Self {
+        let mut around = self.around_links(selected);
+        around.points = layout_memory_graph(&around.nodes, &around.edges, MEMORY_GRAPH_SQUARE);
+        around
+    }
+
+    /// [`Self::around`] without placing anything (`points` is empty), for a
+    /// caller that lays the picture out itself for the shape it draws in.
+    #[must_use]
+    pub fn around_links(&self, selected: &MemoryGraphNodeId) -> Self {
         let edges: Vec<_> = self
             .edges
             .iter()
@@ -105,11 +114,10 @@ impl MemoryGraph {
             })
             .cloned()
             .collect();
-        let points = layout_memory_graph(&nodes, &edges, MEMORY_GRAPH_SQUARE);
         Self {
             nodes,
             edges,
-            points,
+            points: Vec::new(),
             omitted: self.omitted,
         }
     }
@@ -331,6 +339,18 @@ pub fn memory_graph(
     records: &[MemoryGraphRecord],
     versions: &[MemoryStatementPair],
 ) -> MemoryGraph {
+    let mut graph = memory_graph_links(records, versions);
+    graph.points = layout_memory_graph(&graph.nodes, &graph.edges, MEMORY_GRAPH_SQUARE);
+    graph
+}
+
+/// [`memory_graph`] without placing anything (`points` is empty). Placing is
+/// most of the work, so a view that lays the picture out for its own shape,
+/// and keeps that, should build from this and not pay for a layout it discards.
+pub(crate) fn memory_graph_links(
+    records: &[MemoryGraphRecord],
+    versions: &[MemoryStatementPair],
+) -> MemoryGraph {
     let mut records = records.to_vec();
     records.sort_by(|a, b| a.fact.id.0.cmp(&b.fact.id.0));
     records.dedup_by(|a, b| a.fact.id == b.fact.id);
@@ -406,13 +426,9 @@ pub fn memory_graph(
             .cmp(&b.rank)
             .then(node_sort_key(&a.edge.from).cmp(&node_sort_key(&b.edge.from)))
             .then(node_sort_key(&a.edge.to).cmp(&node_sort_key(&b.edge.to)))
-            .then_with(|| edge_name(&a.edge.kind).cmp(&edge_name(&b.edge.kind)))
+            .then_with(|| shared_names(&a.edge.kind).cmp(shared_names(&b.edge.kind)))
     });
-    candidates.dedup_by(|a, b| {
-        a.edge.from == b.edge.from
-            && a.edge.to == b.edge.to
-            && edge_name(&a.edge.kind) == edge_name(&b.edge.kind)
-    });
+    candidates.dedup_by(|a, b| a.edge == b.edge);
 
     let omitted_edges = candidates.len() > MAX_MEMORY_CONNECTIONS;
     candidates.truncate(MAX_MEMORY_CONNECTIONS);
@@ -447,11 +463,10 @@ pub fn memory_graph(
     }
     nodes.sort_by(|a, b| node_sort_key(&a.id).cmp(&node_sort_key(&b.id)));
     let edges: Vec<_> = candidates.into_iter().map(|item| item.edge).collect();
-    let points = layout_memory_graph(&nodes, &edges, MEMORY_GRAPH_SQUARE);
     MemoryGraph {
         edges,
         nodes,
-        points,
+        points: Vec::new(),
         omitted: omitted_edges || omitted_facts,
     }
 }
@@ -473,8 +488,16 @@ fn candidate(
     }
 }
 
-fn edge_name(kind: &MemoryGraphEdgeKind) -> String {
-    kind.label()
+/// Each rank holds one kind of link, so two links of the same rank between the
+/// same two details can differ only in the subjects they share. Comparing
+/// those directly keeps the order without writing a label out per comparison.
+fn shared_names(kind: &MemoryGraphEdgeKind) -> &[String] {
+    match kind {
+        MemoryGraphEdgeKind::SharedSubject(names) => names,
+        MemoryGraphEdgeKind::EarlierVersion
+        | MemoryGraphEdgeKind::SameMessage
+        | MemoryGraphEdgeKind::SavedFromChat => &[],
+    }
 }
 
 fn node_sort_key(id: &MemoryGraphNodeId) -> (u8, &str) {
@@ -560,18 +583,28 @@ pub fn check_memory_duplicates(facts: &[Fact]) -> MemoryDuplicateReport {
     ordered.sort_by(|a, b| a.fact_order().cmp(&b.fact_order()));
     ordered.dedup_by(|a, b| a.id == b.id);
 
+    // Worked out once per detail: the pair loop below would otherwise rebuild
+    // both for every pair it looks at.
+    let keys: Vec<String> = ordered
+        .iter()
+        .map(|fact| statement_key(&fact.content))
+        .collect();
+    let tokens: Vec<Vec<&str>> = keys.iter().map(|key| key_tokens(key)).collect();
+    let version_links: std::collections::HashSet<(&FactId, &FactId)> = ordered
+        .iter()
+        .filter_map(|fact| Some((&fact.id, fact.replaces.as_ref()?)))
+        .collect();
+
     let mut exact_groups: Vec<Vec<Fact>> = Vec::new();
-    for fact in &ordered {
-        let key = statement_key(&fact.content);
+    let mut group_of: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for (fact, key) in ordered.iter().zip(&keys) {
         if key.is_empty() {
             continue;
         }
-        if let Some(group) = exact_groups
-            .iter_mut()
-            .find(|group| statement_key(&group[0].content) == key)
-        {
-            group.push(fact.clone());
+        if let Some(&group) = group_of.get(key.as_str()) {
+            exact_groups[group].push(fact.clone());
         } else {
+            group_of.insert(key, exact_groups.len());
             exact_groups.push(vec![fact.clone()]);
         }
     }
@@ -610,10 +643,12 @@ pub fn check_memory_duplicates(facts: &[Fact]) -> MemoryDuplicateReport {
             {
                 continue;
             }
-            if stored_version_link(&ordered, &older.id, &newer.id) {
+            if version_links.contains(&(&older.id, &newer.id))
+                || version_links.contains(&(&newer.id, &older.id))
+            {
                 continue;
             }
-            if statements_are_close(&older.content, &newer.content) {
+            if keys[left] != keys[right] && tokens_are_close(&tokens[left], &tokens[right]) {
                 near.push(MemoryStatementPair {
                     newer: newer.id.clone(),
                     older: older.id.clone(),
@@ -676,18 +711,15 @@ pub fn statement_key(text: &str) -> String {
     out
 }
 
-fn statements_are_close(left: &str, right: &str) -> bool {
-    if statement_key(left) == statement_key(right) {
-        return false;
-    }
-    let left_tokens = content_tokens(left);
-    let right_tokens = content_tokens(right);
+/// Close wording: at least three content words in common, and those are at
+/// least three fifths of all the content words the two statements use.
+fn tokens_are_close(left_tokens: &[&str], right_tokens: &[&str]) -> bool {
     if left_tokens.is_empty() || right_tokens.is_empty() {
         return false;
     }
     let mut shared = 0;
     let mut used = vec![false; right_tokens.len()];
-    for token in &left_tokens {
+    for token in left_tokens {
         if let Some(index) = right_tokens
             .iter()
             .enumerate()
@@ -701,11 +733,10 @@ fn statements_are_close(left: &str, right: &str) -> bool {
     shared >= 3 && shared * 5 >= union * 3
 }
 
-fn content_tokens(text: &str) -> Vec<String> {
-    statement_key(text)
-        .split(' ')
+/// The content words of a [`statement_key`].
+fn key_tokens(key: &str) -> Vec<&str> {
+    key.split(' ')
         .filter(|word| !word.is_empty() && !is_light_word(word))
-        .map(str::to_owned)
         .collect()
 }
 
@@ -937,6 +968,19 @@ mod tests {
         );
         let laid_out = layout_memory_graph(&graph.nodes, &graph.edges, MEMORY_GRAPH_SQUARE);
         assert_eq!(laid_out, graph.points);
+        // The same picture without placing: identical details and links.
+        let links = memory_graph_links(&records, &[]);
+        assert_eq!(links.points, []);
+        assert_eq!((&links.nodes, &links.edges), (&graph.nodes, &graph.edges));
+        assert_eq!(links.omitted, graph.omitted);
+        let selected = graph.nodes[0].id.clone();
+        let (around, around_links) = (graph.around(&selected), links.around_links(&selected));
+        assert_eq!(around_links.points, []);
+        assert_eq!(around.points.len(), around.nodes.len());
+        assert_eq!(
+            (&around.nodes, &around.edges),
+            (&around_links.nodes, &around_links.edges)
+        );
         assert_eq!(
             layout_memory_graph(&graph.nodes, &graph.edges, MEMORY_GRAPH_SQUARE),
             laid_out

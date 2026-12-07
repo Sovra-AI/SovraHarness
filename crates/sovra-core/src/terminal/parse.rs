@@ -10,6 +10,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::HostOs;
+
 /// Commands longer than this are never analysed: they always ask.
 pub const MAX_ANALYSED_COMMAND_BYTES: usize = 10_000;
 
@@ -170,9 +172,18 @@ impl CommandAnalysis {
     }
 }
 
-/// Splits `command` into simple commands. Never fails: problems are recorded in
-/// [`CommandAnalysis::opaque`].
+/// Splits `command` into simple commands the way a POSIX shell reads it. Never
+/// fails: problems are recorded in [`CommandAnalysis::opaque`]. Use [`analyse_for`]
+/// when the computer is known: Windows runs commands in `PowerShell`, which quotes
+/// and escapes differently.
 pub fn analyse(command: &str) -> CommandAnalysis {
+    analyse_for(command, HostOs::Linux)
+}
+
+/// Splits `command` into simple commands as the shell on `os` reads it: `PowerShell`
+/// on Windows (backslash is an ordinary character, backtick escapes, quotes are
+/// doubled to escape them, `{ … }` is a script block), a POSIX shell elsewhere.
+pub fn analyse_for(command: &str, os: HostOs) -> CommandAnalysis {
     if command.len() > MAX_ANALYSED_COMMAND_BYTES {
         return CommandAnalysis {
             commands: Vec::new(),
@@ -180,6 +191,7 @@ pub fn analyse(command: &str) -> CommandAnalysis {
         };
     }
     let mut reader = Reader::new(command);
+    reader.powershell = os == HostOs::Windows;
     reader.run();
     let mut analysis = reader.finish();
     for simple in &mut analysis.commands {
@@ -237,6 +249,8 @@ struct Reader<'a> {
     opaque: Vec<Opaque>,
     /// The last joiner needs something after it (`&&`, `||`, `|`).
     needs_more: bool,
+    /// Read the text as `PowerShell` does instead of as a POSIX shell.
+    powershell: bool,
 }
 
 impl<'a> Reader<'a> {
@@ -257,6 +271,7 @@ impl<'a> Reader<'a> {
             commands: Vec::new(),
             opaque: Vec::new(),
             needs_more: false,
+            powershell: false,
         }
     }
 
@@ -271,6 +286,11 @@ impl<'a> Reader<'a> {
     }
 
     fn run(&mut self) {
+        // PowerShell reads typographic quotes and dashes as the plain ones, which
+        // moves where strings and options begin and end.
+        if self.powershell && self.source.contains(POWERSHELL_LOOKALIKES) {
+            mark(&mut self.opaque, Opaque::Malformed);
+        }
         while let Some(c) = self.peek(0) {
             match self.quote {
                 Quote::Single => self.single(c),
@@ -287,14 +307,42 @@ impl<'a> Reader<'a> {
 
     fn single(&mut self, c: char) {
         self.at += 1;
-        if c == '\'' {
-            self.quote = Quote::None;
-        } else {
+        if c != '\'' {
             self.word.push(c);
+        } else if self.powershell && self.peek(0) == Some('\'') {
+            // PowerShell writes a quote inside a quoted string by doubling it.
+            self.word.push(c);
+            self.at += 1;
+        } else {
+            self.quote = Quote::None;
+        }
+    }
+
+    /// `PowerShell`'s double-quoted string: backslash is ordinary, backtick escapes
+    /// the next character and `""` is one quote.
+    fn powershell_double(&mut self, c: char) {
+        self.at += 1;
+        match c {
+            '"' if self.peek(0) == Some('"') => {
+                self.word.push(c);
+                self.at += 1;
+            }
+            '"' => self.quote = Quote::None,
+            '`' => {
+                if let Some(next) = self.peek(0) {
+                    self.word.push(next);
+                    self.at += 1;
+                }
+            }
+            '$' => self.dollar(),
+            other => self.word.push(other),
         }
     }
 
     fn double(&mut self, c: char) {
+        if self.powershell {
+            return self.powershell_double(c);
+        }
         self.at += 1;
         match c {
             '"' => self.quote = Quote::None,
@@ -315,8 +363,15 @@ impl<'a> Reader<'a> {
     /// Called after consuming a `$` (inside or outside double quotes).
     fn dollar(&mut self) {
         match self.peek(0) {
-            Some('(') => mark(&mut self.opaque, Opaque::CommandSubstitution),
+            // `$(…)` runs a command; `$[…]` is old arithmetic, which evaluates
+            // subscripts and so can run one too.
+            Some('(' | '[') => mark(&mut self.opaque, Opaque::CommandSubstitution),
             Some('\'') if self.quote == Quote::None => mark(&mut self.opaque, Opaque::Malformed),
+            // Only `${NAME}` and `${NAME<op>…}` are plain values. Anything else in
+            // braces (bash `${ cmd; }`, zsh `${(e)…}`) can run code.
+            Some('{') if !self.plain_parameter() => {
+                mark(&mut self.opaque, Opaque::CommandSubstitution);
+            }
             Some(c) if c.is_ascii_alphanumeric() || "_{@*#?$!-".contains(c) => {
                 self.dynamic = true;
             }
@@ -326,8 +381,89 @@ impl<'a> Reader<'a> {
         self.in_word = true;
     }
 
+    /// Whether the `${…}` at the cursor (which is on its `{`) only reads a
+    /// parameter: an optional `#`/`!` prefix, a name, then `}` or an operator, with
+    /// nothing in the rest that could run a command.
+    fn plain_parameter(&self) -> bool {
+        let mut at = 1;
+        if matches!(self.peek(at), Some('#' | '!')) && self.peek(at + 1) != Some('}') {
+            at += 1;
+        }
+        match self.peek(at) {
+            Some(c) if c.is_ascii_alphabetic() || c == '_' => {
+                while self
+                    .peek(at)
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+                {
+                    at += 1;
+                }
+            }
+            Some(c) if c.is_ascii_digit() => {
+                while self.peek(at).is_some_and(|c| c.is_ascii_digit()) {
+                    at += 1;
+                }
+            }
+            Some('@' | '*' | '#' | '?' | '$' | '!' | '-') => at += 1,
+            _ => return false,
+        }
+        if !matches!(
+            self.peek(at),
+            Some('}' | ':' | '-' | '=' | '+' | '?' | '#' | '%' | '/' | '^' | ',' | '@' | '[')
+        ) {
+            return false;
+        }
+        let mut depth = 1_usize;
+        loop {
+            match self.peek(at) {
+                None | Some('`') => return false,
+                // `\$(` too: zsh can evaluate the text again.
+                Some('$') if matches!(self.peek(at + 1), Some('(' | '[')) => return false,
+                Some('{') => depth += 1,
+                Some('}') => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return true;
+                    }
+                }
+                Some(_) => {}
+            }
+            at += 1;
+        }
+    }
+
+    /// `PowerShell` outside quotes: `\` is a path separator, backtick escapes, and
+    /// braces are script blocks that run whatever they hold. Returns whether the
+    /// character was handled here.
+    fn powershell_unquoted(&mut self, c: char) -> bool {
+        match c {
+            '\\' => self.push(c),
+            '`' => {
+                if let Some(next) = self.peek(0) {
+                    if next != '\n' {
+                        self.push(next);
+                    }
+                    self.at += 1;
+                }
+            }
+            '{' | '}' => {
+                mark(&mut self.opaque, Opaque::Grouping);
+                self.push(c);
+            }
+            // `@"` / `@'` open a here-string, which ends only at a line start.
+            '@' if matches!(self.peek(0), Some('"' | '\'')) => {
+                mark(&mut self.opaque, Opaque::HereDocument);
+                self.push(c);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     fn unquoted(&mut self, c: char) {
         self.at += 1;
+        if self.powershell && self.powershell_unquoted(c) {
+            return;
+        }
         match c {
             ' ' | '\t' | '\r' => self.end_word(),
             '\n' => self.end_command(Joiner::Sequence, false),
@@ -545,6 +681,12 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// Characters `PowerShell` treats as `'`, `"` or `-`.
+const POWERSHELL_LOOKALIKES: [char; 11] = [
+    '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}', '\u{201C}', '\u{201D}', '\u{201E}', '\u{201F}',
+    '\u{2013}', '\u{2014}', '\u{2015}',
+];
+
 fn redirect_for(kind: PendingRedirect, target: &Word) -> Redirect {
     let text = target.text.as_str();
     let null_device = matches!(text, "/dev/null" | "NUL" | "nul" | "$null");
@@ -624,14 +766,33 @@ fn strip_prefixes(command: &mut SimpleCommand) {
     command.words.drain(..start);
 }
 
+/// Programs [`strip_prefixes`] removes. One still in the program position could not
+/// be unwrapped, so what it runs is unknown.
+pub(crate) fn is_wrapper(name: &str) -> bool {
+    matches!(
+        name,
+        "time" | "nohup" | "builtin" | "noglob" | "command" | "nice" | "stdbuf" | "timeout"
+    )
+}
+
 /// For a pass-through wrapper, how many of its own arguments precede the wrapped
 /// program; `None` when `name` is not a wrapper or its arguments cannot be read.
 fn wrapper_length(name: &str, rest: &[Word]) -> Option<usize> {
     let wrapped_exists = |skip: usize| rest.len() > skip;
     match name {
         "time" | "nohup" | "builtin" | "noglob" => wrapped_exists(0).then_some(0),
-        // `command -v x` looks a program up instead of running it.
-        "command" => (wrapped_exists(0) && !rest[0].text.starts_with('-')).then_some(0),
+        // `command -v x` looks a program up instead of running it; `-p` and `--`
+        // still run the program that follows.
+        "command" => {
+            let mut skip = 0;
+            if rest.get(skip).is_some_and(|word| word.text == "-p") {
+                skip += 1;
+            }
+            if rest.get(skip).is_some_and(|word| word.text == "--") {
+                skip += 1;
+            }
+            (wrapped_exists(skip) && !rest[skip].text.starts_with('-')).then_some(skip)
+        }
         "nice" => {
             let skip = match rest.first().map(|word| word.text.as_str()) {
                 Some("-n") => 2,

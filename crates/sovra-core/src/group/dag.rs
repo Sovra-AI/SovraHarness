@@ -108,6 +108,19 @@ pub(crate) fn order(nodes: &BTreeMap<OpHash, DagNode>) -> DagOrder {
         }
     }
 
+    // A parent rejected later in the pass above (its own parent was rejected, and
+    // it sorts after its child) must still take its descendants with it: otherwise
+    // they would wait for ever for history that is never coming.
+    let mut stack: Vec<OpHash> = out.rejected.keys().copied().collect();
+    while let Some(gone) = stack.pop() {
+        for child in children.get(&gone).into_iter().flatten() {
+            if waiting.remove(child).is_some() {
+                out.rejected.insert(*child, DagReject::ParentRejected);
+                stack.push(*child);
+            }
+        }
+    }
+
     while let Some((_, hash)) = ready.pop_first() {
         let node = &nodes[&hash];
         if let Some(prev) = node.prev {
@@ -201,6 +214,61 @@ mod tests {
         let mut bytes = [0; 32];
         bytes[..8].copy_from_slice(&n.to_le_bytes());
         OpHash(bytes)
+    }
+
+    #[test]
+    fn everything_built_on_a_rejected_node_is_rejected_whatever_the_hash_order() {
+        let (a, b) = (DeviceId([1; 32]), DeviceId([2; 32]));
+        // Device A signs two first operations (a fork). Device B builds a chain
+        // of three on one of them. Try every way their hashes can be ordered.
+        let mut places = [0_usize, 1, 2, 3, 4];
+        let mut orders = vec![places];
+        // Heap's algorithm, written out: all 120 orders of five things.
+        let mut counters = [0_usize; 5];
+        let mut i = 0;
+        while i < 5 {
+            if counters[i] < i {
+                places.swap(if i % 2 == 0 { 0 } else { counters[i] }, i);
+                orders.push(places);
+                counters[i] += 1;
+                i = 0;
+            } else {
+                counters[i] = 0;
+                i += 1;
+            }
+        }
+        assert_eq!(orders.len(), 120);
+        for places in orders {
+            let id = |n: usize| hash(u64::try_from(places[n]).expect("small") + 1);
+            let (x1, x2, y1, y2, y3) = (id(0), id(1), id(2), id(3), id(4));
+            let node = |author, seq, prev, deps| DagNode {
+                author,
+                seq,
+                prev,
+                deps,
+                at: Timestamp(0),
+            };
+            let nodes = BTreeMap::from([
+                (x1, node(a, 1, None, Vec::new())),
+                (x2, node(a, 1, None, vec![hash(99)])),
+                (y1, node(b, 1, None, vec![x1])),
+                (y2, node(b, 2, Some(y1), Vec::new())),
+                (y3, node(b, 3, Some(y2), Vec::new())),
+            ]);
+            let ordered = order(&nodes);
+            for forked in [x1, x2] {
+                assert_eq!(ordered.rejected.get(&forked), Some(&DagReject::Forked));
+            }
+            for built_on in [y1, y2, y3] {
+                assert_eq!(
+                    ordered.rejected.get(&built_on),
+                    Some(&DagReject::ParentRejected),
+                    "{places:?}"
+                );
+            }
+            assert!(ordered.pending.is_empty(), "{places:?}");
+            assert_eq!(ordered.order, Vec::<OpHash>::new());
+        }
     }
 
     #[test]

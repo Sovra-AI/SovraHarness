@@ -145,7 +145,7 @@ impl MemorySearch {
             // The common self label would turn one match into broad personal-history recall.
             if name.trim().is_empty()
                 || name.len() > 256
-                || name.eq_ignore_ascii_case("user")
+                || is_self_label(name)
                 || self
                     .entity
                     .as_ref()
@@ -313,6 +313,28 @@ pub struct MemoryContext {
     pub group: Vec<GroupEvidence>,
     pub notice: Option<String>,
 }
+/// Whether `value` written as JSON takes at most `cap` bytes. Counts the bytes
+/// without keeping them, and stops at the cap: every added item is checked
+/// against the whole context, which used to be written out in full each time.
+fn fits_json<T: serde::Serialize>(value: &T, cap: usize) -> bool {
+    struct Counter {
+        left: usize,
+    }
+    impl std::io::Write for Counter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.left = self
+                .left
+                .checked_sub(bytes.len())
+                .ok_or_else(|| std::io::Error::other("over the cap"))?;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    serde_json::to_writer(Counter { left: cap }, value).is_ok()
+}
+
 impl MemoryContext {
     pub fn unavailable() -> Self {
         Self {
@@ -345,8 +367,8 @@ impl MemoryContext {
             their_words: fact.extraction.is_none(),
             learned_at: fact.created_at,
         });
-        if serde_json::to_vec(&self.about_you).is_ok_and(|data| data.len() <= MAX_PROFILE_BYTES)
-            && serde_json::to_vec(self).is_ok_and(|data| data.len() <= MAX_MEMORY_CONTEXT_BYTES)
+        if fits_json(&self.about_you, MAX_PROFILE_BYTES)
+            && fits_json(self, MAX_MEMORY_CONTEXT_BYTES)
         {
             true
         } else {
@@ -367,7 +389,7 @@ impl MemoryContext {
             return false;
         }
         self.group.push(evidence);
-        if serde_json::to_vec(self).is_ok_and(|data| data.len() <= MAX_MEMORY_CONTEXT_BYTES) {
+        if fits_json(self, MAX_MEMORY_CONTEXT_BYTES) {
             true
         } else {
             self.group.pop();
@@ -384,7 +406,7 @@ impl MemoryContext {
             return false;
         }
         self.sources.push(source);
-        if serde_json::to_vec(self).is_ok_and(|data| data.len() <= MAX_MEMORY_CONTEXT_BYTES) {
+        if fits_json(self, MAX_MEMORY_CONTEXT_BYTES) {
             true
         } else {
             self.sources.pop();
@@ -411,8 +433,8 @@ impl MemoryContext {
             return false;
         }
         self.background.extend(grounded.memories);
-        if serde_json::to_vec(&self.background).is_ok_and(|data| data.len() <= MAX_BACKGROUND_BYTES)
-            && serde_json::to_vec(self).is_ok_and(|data| data.len() <= MAX_MEMORY_CONTEXT_BYTES)
+        if fits_json(&self.background, MAX_BACKGROUND_BYTES)
+            && fits_json(self, MAX_MEMORY_CONTEXT_BYTES)
         {
             true
         } else {
@@ -462,7 +484,7 @@ impl MemoryContext {
             invalid_at: fact.invalid_at,
             superseded_at: fact.expired_at,
         });
-        if serde_json::to_vec(self).is_ok_and(|data| data.len() <= MAX_MEMORY_CONTEXT_BYTES) {
+        if fits_json(self, MAX_MEMORY_CONTEXT_BYTES) {
             true
         } else {
             self.memories.pop();
@@ -578,10 +600,22 @@ mod tests {
         assert!(search.validate().is_err());
     }
     #[test]
+    fn the_size_check_agrees_with_the_written_size_at_the_exact_cap() {
+        let value = vec!["Café ☕ \"quoted\"".to_owned(); 40];
+        let written = serde_json::to_vec(&value).unwrap().len();
+        assert!(fits_json(&value, written));
+        assert!(fits_json(&value, written + 1));
+        assert!(!fits_json(&value, written - 1));
+        assert!(!fits_json(&value, 0));
+    }
+
+    #[test]
     fn related_queries_keep_scope_and_do_not_expand_self_or_missing_matches() {
         let (mut seed, _) = pair();
         seed.entities = vec![
             "user".into(),
+            // "you" is the person too: it must not widen recall either.
+            "You".into(),
             "Mira".into(),
             "Mira".into(),
             "Nora".into(),

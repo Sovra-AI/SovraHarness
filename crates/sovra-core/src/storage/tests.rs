@@ -245,6 +245,21 @@ fn secrets_never_print_and_a_pasted_sas_loses_its_question_mark() {
     assert_eq!(secret.as_str(), "sv=2024&sig=abc");
     assert!(!format!("{secret:?}").contains("abc"));
     assert_eq!(StorageSecret::new("   "), None);
+    // Only one question mark goes, and only from a signature.
+    assert_eq!(
+        StorageSecret::new("??sv=1&sig=abc")
+            .expect("secret")
+            .as_str(),
+        "?sv=1&sig=abc"
+    );
+    // A password that starts with a question mark is kept as typed.
+    assert_eq!(
+        StorageSecret::new(" ?Winter2026 ")
+            .expect("secret")
+            .as_str(),
+        "?Winter2026"
+    );
+    assert_eq!(StorageSecret::new("?").expect("secret").as_str(), "?");
     let place = s3_place();
     assert!(!format!("{place:?}").contains("sig"));
 }

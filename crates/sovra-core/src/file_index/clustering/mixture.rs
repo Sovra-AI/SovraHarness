@@ -68,8 +68,16 @@ impl Gaussian {
         })
     }
 
+    #[cfg(test)]
     fn log_probability(&self, point: &[f64]) -> f64 {
-        let mut solved = vec![0.; point.len()];
+        self.log_probability_with(point, &mut Vec::new())
+    }
+
+    /// As `log_probability`, with working space the caller keeps between calls: this
+    /// runs once for every point and component of every round of fitting.
+    fn log_probability_with(&self, point: &[f64], solved: &mut Vec<f64>) -> f64 {
+        solved.clear();
+        solved.resize(point.len(), 0.);
         for (i, value) in point.iter().enumerate() {
             solved[i] = (value
                 - self.mean[i]
@@ -96,21 +104,31 @@ fn distance(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(a, b)| (a - b).powi(2)).sum()
 }
 
+/// The weighted covariance of `points` about `mean`, lower triangle only: the matrix
+/// is symmetric and `Gaussian::new` reads nothing above the diagonal, which stays zero.
+///
+/// One pass over the points. Each cell adds the same products in the same order as a
+/// pass of its own would, so the values are the same to the last bit.
 fn covariance(points: &[Vec<f64>], weights: &[f64], mean: &[f64], mass: f64) -> Vec<Vec<f64>> {
     let dimensions = mean.len();
     let mut result = vec![vec![0.; dimensions]; dimensions];
-    for (row, values) in result.iter_mut().enumerate() {
-        for (column, value) in values.iter_mut().enumerate() {
-            *value = points
-                .iter()
-                .zip(weights)
-                .map(|(p, w)| w * (p[row] - mean[row]) * (p[column] - mean[column]))
-                .sum::<f64>()
-                / mass;
-            if row == column {
-                *value += REGULARIZATION;
+    let mut difference = vec![0.; dimensions];
+    for (point, weight) in points.iter().zip(weights) {
+        for ((slot, value), centre) in difference.iter_mut().zip(point).zip(mean) {
+            *slot = value - centre;
+        }
+        for (row, values) in result.iter_mut().enumerate() {
+            let weighted = weight * difference[row];
+            for (value, other) in values[..=row].iter_mut().zip(&difference) {
+                *value += weighted * other;
             }
         }
+    }
+    for (row, values) in result.iter_mut().enumerate() {
+        for value in &mut values[..=row] {
+            *value /= mass;
+        }
+        values[row] += REGULARIZATION;
     }
     result
 }
@@ -151,9 +169,13 @@ fn expectation(
 ) -> Result<(f64, Vec<Vec<f64>>), FitFailure> {
     let mut likelihood = 0.;
     let mut probabilities = Vec::with_capacity(points.len());
+    let mut solved = Vec::new();
     for point in points {
         check(observer)?;
-        let logs: Vec<_> = model.iter().map(|g| g.log_probability(point)).collect();
+        let logs: Vec<_> = model
+            .iter()
+            .map(|g| g.log_probability_with(point, &mut solved))
+            .collect();
         let maximum = logs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         let total = logs.iter().map(|p| (p - maximum).exp()).sum::<f64>();
         if !maximum.is_finite() || !total.is_finite() || total <= 0. {
@@ -294,6 +316,74 @@ mod tests {
         assert!((g.log_probability(&[2., 1.]) - expected).abs() < 1e-12);
         assert!(Gaussian::new(1., vec![0., 0.], &[vec![1., 2.], vec![2., 1.]]).is_err());
     }
+    /// The covariance as it was first written: one pass over the points per cell.
+    fn covariance_cell_by_cell(
+        points: &[Vec<f64>],
+        weights: &[f64],
+        mean: &[f64],
+        mass: f64,
+    ) -> Vec<Vec<f64>> {
+        let dimensions = mean.len();
+        let mut result = vec![vec![0.; dimensions]; dimensions];
+        for (row, values) in result.iter_mut().enumerate() {
+            for (column, value) in values.iter_mut().enumerate() {
+                *value = points
+                    .iter()
+                    .zip(weights)
+                    .map(|(p, w)| w * (p[row] - mean[row]) * (p[column] - mean[column]))
+                    .sum::<f64>()
+                    / mass;
+                if row == column {
+                    *value += REGULARIZATION;
+                }
+            }
+        }
+        result
+    }
+
+    #[test]
+    fn one_pass_covariance_gives_the_same_model_as_a_pass_per_cell() {
+        // Deterministic, uneven points in five dimensions with uneven weights.
+        let points: Vec<Vec<f64>> = (0..60_u32)
+            .map(|n| {
+                (0..5_u32)
+                    .map(|d| f64::from((n * 37 + d * 101) % 53) / 7.3 - f64::from(d * n % 11))
+                    .collect()
+            })
+            .collect();
+        let weights: Vec<f64> = (0..60_u32).map(|n| 0.05 + f64::from(n % 9) / 10.).collect();
+        let mass = weights.iter().sum::<f64>();
+        let mean: Vec<f64> = (0..5)
+            .map(|d| {
+                points
+                    .iter()
+                    .zip(&weights)
+                    .map(|(p, w)| w * p[d])
+                    .sum::<f64>()
+                    / mass
+            })
+            .collect();
+        let fast = covariance(&points, &weights, &mean, mass);
+        let slow = covariance_cell_by_cell(&points, &weights, &mean, mass);
+        for row in 0..5 {
+            for column in 0..=row {
+                assert_eq!(fast[row][column], slow[row][column], "{row},{column}");
+            }
+        }
+        let fast = Gaussian::new(0.5, mean.clone(), &fast).unwrap();
+        let slow = Gaussian::new(0.5, mean, &slow).unwrap();
+        assert_eq!(fast.lower, slow.lower);
+        assert_eq!(fast.log_determinant, slow.log_determinant);
+        // The reused working space does not carry anything from one point to the next.
+        let mut solved = vec![9.; 12];
+        for point in &points {
+            assert_eq!(
+                fast.log_probability_with(point, &mut solved),
+                slow.log_probability(point)
+            );
+        }
+    }
+
     #[test]
     fn likelihood_remains_finite_for_distant_points_and_normalizes_posteriors() {
         let model = vec![

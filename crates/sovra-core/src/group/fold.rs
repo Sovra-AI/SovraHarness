@@ -110,6 +110,9 @@ pub struct GroupState {
     pub departments: BTreeMap<OpHash, GroupDepartment>,
     /// The latest structurally valid operation per device, for chaining the next one.
     chain_tips: BTreeMap<DeviceId, (u64, OpHash)>,
+    /// Every space's lane, worked out once per roster (see `space::lane_map`).
+    #[serde(skip)]
+    pub(super) lanes: super::space::LaneCache,
 }
 
 impl GroupState {
@@ -129,6 +132,7 @@ impl GroupState {
             heads: Vec::new(),
             departments: BTreeMap::new(),
             chain_tips: BTreeMap::new(),
+            lanes: super::space::LaneCache::default(),
         }
     }
 
@@ -157,11 +161,20 @@ impl GroupState {
         self.owner_of(device).is_some()
     }
 
+    /// How many people can manage the group right now: admins with at least one
+    /// computer. An admin with no computer can sign nothing, so they do not count.
     pub fn admin_count(&self) -> usize {
         self.people
             .values()
-            .filter(|member| member.role.manages())
+            .filter(|member| member.role.manages() && !member.devices.is_empty())
             .count()
+    }
+
+    /// Whether anyone but `person` can manage the group right now.
+    fn another_admin(&self, person: &PersonId) -> bool {
+        self.people.values().any(|member| {
+            member.person != *person && member.role.manages() && !member.devices.is_empty()
+        })
     }
 
     /// The UI asks for a second admin so nobody is ever locked out.
@@ -211,7 +224,7 @@ pub fn fold<'a>(
         let unsigned = &op.unsigned;
         let rejection = if unsigned.group != group {
             Some(Rejection::WrongGroup)
-        } else if !verifier.verify(&unsigned.author, &op.signing_bytes(), &op.signature) {
+        } else if !op.signed_by_author(verifier) {
             Some(Rejection::BadSignature)
         } else if unsigned.seq == 0 || (unsigned.seq == 1) != unsigned.prev.is_none() {
             Some(Rejection::BrokenChain)
@@ -248,7 +261,7 @@ pub fn fold<'a>(
 
     // 3. Causal order (Kahn), deterministic ties.
     let order = causal_order(&candidates, &mut state);
-    let ancestors = ancestor_sets(&order, &candidates);
+    let ancestors = Causality::of(&order, &candidates);
     for hash in &order {
         let op = candidates[hash];
         let tip = state.chain_tips.entry(op.author()).or_insert((0, *hash));
@@ -270,13 +283,12 @@ pub fn fold<'a>(
                     continue;
                 }
                 let op = candidates[hash];
-                let seen_by_removal = ancestors[&removal.op].contains(hash);
                 let verdict = removal_verdict(
                     op,
                     removal,
                     &applied.device_owner,
-                    seen_by_removal,
-                    &ancestors[hash],
+                    ancestors.saw(&removal.op, hash),
+                    ancestors.saw(hash, &removal.op),
                 );
                 if let Some(rejection) = verdict {
                     void.insert(*hash, rejection);
@@ -335,6 +347,14 @@ fn causal_order(
         }
     }
 
+    // A parent rejected later in the pass above (its own parent was rejected, and
+    // it sorts after its child) must still take its descendants with it: otherwise
+    // they would wait for ever for history that is never coming.
+    let rejected: Vec<OpHash> = state.rejected.keys().copied().collect();
+    for hash in rejected {
+        reject_descendants(hash, &children, &mut waiting, state);
+    }
+
     let mut order = Vec::new();
     while let Some(next) = ready.pop_first() {
         let hash = next.1;
@@ -379,22 +399,51 @@ fn reject_descendants(
     }
 }
 
-fn ancestor_sets(
-    order: &[OpHash],
-    candidates: &BTreeMap<OpHash, &MembershipOp>,
-) -> BTreeMap<OpHash, BTreeSet<OpHash>> {
-    let mut sets: BTreeMap<OpHash, BTreeSet<OpHash>> = BTreeMap::new();
-    for hash in order {
-        let mut set = BTreeSet::new();
-        for parent in candidates[hash].parents() {
-            set.insert(parent);
-            if let Some(grand) = sets.get(&parent) {
-                set.extend(grand.iter().copied());
+/// What each ordered operation had seen, as one number per device.
+///
+/// Forks are excluded before ordering and every own-chain is contiguous, so a
+/// device's highest seen `seq` stands for its whole chain up to there. That keeps
+/// this linear in the history, where a set of ancestor hashes per operation is
+/// quadratic.
+#[derive(Default)]
+struct Causality {
+    clocks: BTreeMap<OpHash, BTreeMap<DeviceId, u64>>,
+    positions: BTreeMap<OpHash, (DeviceId, u64)>,
+}
+
+impl Causality {
+    fn of(order: &[OpHash], candidates: &BTreeMap<OpHash, &MembershipOp>) -> Self {
+        let mut out = Self::default();
+        for hash in order {
+            let op = candidates[hash];
+            let mut clock = BTreeMap::<DeviceId, u64>::new();
+            for parent in op.parents() {
+                let parent_op = candidates[&parent];
+                let seen = clock.entry(parent_op.author()).or_default();
+                *seen = (*seen).max(parent_op.unsigned.seq);
+                if let Some(grand) = out.clocks.get(&parent) {
+                    for (author, seq) in grand {
+                        let seen = clock.entry(*author).or_default();
+                        *seen = (*seen).max(*seq);
+                    }
+                }
             }
+            out.positions.insert(*hash, (op.author(), op.unsigned.seq));
+            out.clocks.insert(*hash, clock);
         }
-        sets.insert(*hash, set);
+        out
     }
-    sets
+
+    /// Whether `ancestor` is in the history `node` was built on.
+    fn saw(&self, node: &OpHash, ancestor: &OpHash) -> bool {
+        let Some((author, seq)) = self.positions.get(ancestor) else {
+            return false;
+        };
+        self.clocks
+            .get(node)
+            .and_then(|clock| clock.get(author))
+            .is_some_and(|seen| seen >= seq)
+    }
 }
 
 fn heads(applied: &[OpHash], candidates: &BTreeMap<OpHash, &MembershipOp>) -> Vec<OpHash> {
@@ -435,7 +484,7 @@ fn removal_verdict(
     removal: &Removal,
     device_owner: &BTreeMap<DeviceId, PersonId>,
     seen_by_removal: bool,
-    op_ancestors: &BTreeSet<OpHash>,
+    saw_removal: bool,
 ) -> Option<Rejection> {
     let author_person = device_owner.get(&op.author()).copied();
     let authored_by_target = match removal.target {
@@ -444,7 +493,7 @@ fn removal_verdict(
     };
     // Neither saw the other. Operations causally *after* a removal are left to the
     // authority check, so someone added back can act again.
-    let concurrent = !seen_by_removal && !op_ancestors.contains(&removal.op);
+    let concurrent = !seen_by_removal && !saw_removal;
     if !concurrent {
         return None;
     }
@@ -478,7 +527,7 @@ fn apply_in_order(
     group: GroupId,
     order: &[OpHash],
     candidates: &BTreeMap<OpHash, &MembershipOp>,
-    ancestors: &BTreeMap<OpHash, BTreeSet<OpHash>>,
+    ancestors: &Causality,
     void: &BTreeMap<OpHash, Rejection>,
 ) -> Applied {
     let mut out = Applied {
@@ -496,7 +545,7 @@ fn apply_in_order(
         let op = candidates[hash];
         let result = match genesis {
             None => apply_genesis(group, op, &mut out),
-            Some(root) if !ancestors[hash].contains(&root) => Err(Rejection::NotFromGenesis),
+            Some(root) if !ancestors.saw(hash, &root) => Err(Rejection::NotFromGenesis),
             Some(_) => apply_change(op, *hash, &mut out),
         };
         match result {
@@ -626,6 +675,15 @@ fn apply_change(op: &MembershipOp, hash: OpHash, out: &mut Applied) -> Result<()
             if !manages && owner != author_person {
                 return Err(Rejection::NotAllowed);
             }
+            // An admin's last computer is their only way to manage: taking it away
+            // from the last admin who has one would leave the others stranded.
+            let strands = state
+                .people
+                .get(&owner)
+                .is_some_and(|member| member.role.manages() && member.devices.len() == 1);
+            if strands && state.people.len() > 1 && !state.another_admin(&owner) {
+                return Err(Rejection::WouldLeaveNoAdmin);
+            }
             if let Some(member) = state.people.get_mut(&owner) {
                 member.devices.remove(device);
                 state
@@ -645,7 +703,7 @@ fn apply_change(op: &MembershipOp, hash: OpHash, out: &mut Applied) -> Result<()
                 return Err(Rejection::NotAllowed);
             }
             let target = state.people.get(person).ok_or(Rejection::UnknownTarget)?;
-            if target.role.manages() && state.admin_count() == 1 && state.people.len() > 1 {
+            if target.role.manages() && state.people.len() > 1 && !state.another_admin(person) {
                 return Err(Rejection::WouldLeaveNoAdmin);
             }
             if let Some(member) = state.people.remove(person) {
@@ -671,12 +729,12 @@ fn apply_change(op: &MembershipOp, hash: OpHash, out: &mut Applied) -> Result<()
             if !manages {
                 return Err(Rejection::NotAllowed);
             }
-            let admins = state.admin_count();
+            let alone = !state.another_admin(person);
             let target = state
                 .people
                 .get_mut(person)
                 .ok_or(Rejection::UnknownTarget)?;
-            if target.role.manages() && !role.manages() && admins == 1 {
+            if target.role.manages() && !role.manages() && alone {
                 return Err(Rejection::WouldLeaveNoAdmin);
             }
             target.role = *role;

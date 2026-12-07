@@ -395,11 +395,26 @@ impl ScheduleBook {
         changed
     }
 
+    /// Whether task `schedule_id` has a run that has not reported its end.
+    pub fn is_running(&self, schedule_id: &str) -> bool {
+        self.in_flight(schedule_id)
+    }
+
     fn push_run(&mut self, run: ScheduleRun) {
         self.runs.push(run);
-        let extra = self.runs.len().saturating_sub(MAX_RUNS);
+        let mut extra = self.runs.len().saturating_sub(MAX_RUNS);
         if extra > 0 {
-            self.runs.drain(0..extra);
+            // Only finished runs make room. Dropping an open run would let its
+            // task fire again while the first is still working (a message
+            // could be sent twice) and its end would match nothing.
+            self.runs.retain(|run| {
+                if extra > 0 && run.finished_at.is_some() {
+                    extra -= 1;
+                    false
+                } else {
+                    true
+                }
+            });
         }
     }
 }
@@ -954,7 +969,31 @@ pub fn resume_in_book(
         .iter_mut()
         .find(|item| item.id == id)
         .ok_or_else(|| ScheduleError("That repeating task is no longer here.".into()))?;
+    if item.cadence.is_one_shot() {
+        // A one-off that already went out is finished: switching it on again
+        // would send its message a second time. One whose run failed, or that
+        // was only tried in chat, can still be switched on.
+        let (at, run_now) = (format!("{id}-at-"), format!("{id}-now-"));
+        let already_ran = book.runs.iter().any(|run| {
+            run.schedule_id == id
+                && (run.session_id.starts_with(&at) || run.session_id.starts_with(&run_now))
+                && (run.finished_at.is_none() || run.outcome == Some(RunOutcome::Succeeded))
+        });
+        if already_ran {
+            return Err(ScheduleError(
+                "This one-time task has already run. Make a new task to run it again.".into(),
+            ));
+        }
+    }
+    let waiting = item.status == ScheduleStatus::Paused
+        && matches!(item.cadence, ScheduleCadence::Once { .. })
+        && item.next_run_at.0 > now.0;
     item.status = ScheduleStatus::Active;
+    if waiting {
+        // "In 3 hours" paused and switched back on keeps the moment it was
+        // set for; counting the delay again from now would run it late.
+        return Ok(());
+    }
     plan_next(item, zone, now, &BTreeSet::new());
     // A dated one-off resumed after its time runs soon, not as "too late".
     if item.next_run_at.0 < now.0 {
@@ -999,7 +1038,11 @@ pub fn run_now_in_book(
         error: None,
         planned_at: None,
     });
+    // Trying a message or search task in chat only asks the AI about it:
+    // nothing is sent, so the one-off must still go out at its time.
+    let only_tried_in_chat = !dispatch && (item.send.is_some() || item.research.is_some());
     if item.cadence.is_one_shot()
+        && !only_tried_in_chat
         && let Some(stored) = book.schedules.iter_mut().find(|row| row.id == item.id)
     {
         stored.status = ScheduleStatus::Paused;
@@ -1142,6 +1185,21 @@ fn follow_on_after_run(
         item.status = ScheduleStatus::Paused;
         return;
     }
+    if let ScheduleCadence::EveryHours { hours } = item.cadence {
+        // Step from when the run was due, not from when the tick noticed it:
+        // counting from the tick slid "every hour" later with each run. Slots
+        // missed while closed are skipped, not run one after another.
+        let step = i64::from(hours.max(1)) * HOUR_MS;
+        let late = now.0.saturating_sub(item.next_run_at.0).max(0);
+        item.next_run_at = Timestamp(
+            item.next_run_at
+                .0
+                .saturating_add((late / step + 1).saturating_mul(step)),
+        );
+        item.due_local = None;
+        item.tz_offset_minutes = zone.offset_minutes_at(item.next_run_at);
+        return;
+    }
     plan_next(item, zone, now, ran_on);
 }
 
@@ -1222,23 +1280,31 @@ pub fn complete_run(
 }
 
 pub fn compute_stats(book: &ScheduleBook, now: Timestamp, zone: &LocalZone) -> ScheduleStats {
-    let total_schedules = book.schedules.len();
-    let active_schedules = book
-        .schedules
+    compute_stats_for(&book.schedules, &book.runs, now, zone)
+}
+
+/// [`compute_stats`] over borrowed lists, so a page that redraws often does
+/// not have to build a book first.
+pub(crate) fn compute_stats_for(
+    schedules: &[ScheduleItem],
+    runs: &[ScheduleRun],
+    now: Timestamp,
+    zone: &LocalZone,
+) -> ScheduleStats {
+    let total_schedules = schedules.len();
+    let active_schedules = schedules
         .iter()
         .filter(|item| item.status == ScheduleStatus::Active)
         .count();
     let today = zone.local(now).days;
     let month_ago = Timestamp(now.0.saturating_sub(30 * DAY_MS));
     let runs_today = u32::try_from(
-        book.runs
-            .iter()
+        runs.iter()
             .filter(|run| zone.local(run.started_at).days == today)
             .count(),
     )
     .unwrap_or(u32::MAX);
-    let window: Vec<_> = book
-        .runs
+    let window: Vec<_> = runs
         .iter()
         .filter(|run| run.started_at.0 >= month_ago.0)
         .filter_map(|run| run.outcome)
@@ -2081,6 +2147,178 @@ mod tests {
         assert!(once_next.0 - now.0 < MINUTE_MS);
         assert_eq!(once.label(), "Once, soon");
         assert!(!once.label().contains("Every day"));
+    }
+
+    fn one_off_send(book: &mut ScheduleBook, cadence: &str, now: Timestamp) -> ScheduleItem {
+        let send = ScheduledSend {
+            channel: ChannelKind::WhatsApp,
+            recipient: "+44 7000 000000".into(),
+            text: "on my way".into(),
+        };
+        create_in_book(
+            book,
+            "Text Mum",
+            cadence,
+            "Text Mum",
+            Some(send),
+            now,
+            &utc(),
+        )
+        .expect("create")
+    }
+
+    /// Regression: trying a one-off message in chat paused it, so it was
+    /// never sent at its time.
+    #[test]
+    fn trying_a_one_off_message_in_chat_does_not_cancel_it() {
+        let mut book = ScheduleBook::default();
+        let item = one_off_send(&mut book, "in 2 hours", Timestamp(0));
+        let fire = run_now_in_book(&mut book, &item.id, Some("chat-1".into()), Timestamp(5))
+            .expect("run now");
+        assert_eq!(fire, None, "the chat already asked");
+        assert_eq!(book.schedules[0].status, ScheduleStatus::Active);
+        assert_eq!(book.schedules[0].next_run_at, item.next_run_at);
+        assert!(book.is_running(&item.id));
+        assert!(complete_run(&mut book, "chat-1", true, None, Timestamp(9)));
+        let due = tick(&mut book, item.next_run_at, &utc());
+        assert_eq!(due.fire.len(), 1, "the message still goes out at its time");
+
+        // A one-off question tried in chat has been answered: it is done.
+        let mut book = ScheduleBook::default();
+        let asked = create_in_book(
+            &mut book,
+            "Brief",
+            "in 2 hours",
+            "Give me a briefing",
+            None,
+            Timestamp(0),
+            &utc(),
+        )
+        .expect("create");
+        run_now_in_book(&mut book, &asked.id, Some("chat-2".into()), Timestamp(5))
+            .expect("run now");
+        assert_eq!(book.schedules[0].status, ScheduleStatus::Paused);
+        // A run still going is not started a second time.
+        assert_eq!(
+            run_now_in_book(&mut book, &asked.id, None, Timestamp(6)).expect("busy"),
+            None
+        );
+        assert_eq!(book.runs.len(), 1);
+    }
+
+    /// Regression: switching a paused one-off back on counted its delay again
+    /// from now, and a one-off that had already sent could be sent again.
+    #[test]
+    fn switching_a_one_off_back_on_keeps_its_time_and_never_sends_twice() {
+        let mut book = ScheduleBook::default();
+        let item = one_off_send(&mut book, "in 15 hours", Timestamp(0));
+        let due = item.next_run_at;
+        pause_in_book(&mut book, &item.id).expect("pause");
+        resume_in_book(&mut book, &item.id, Timestamp(14 * HOUR_MS), &utc()).expect("resume");
+        assert_eq!(book.schedules[0].status, ScheduleStatus::Active);
+        assert_eq!(book.schedules[0].next_run_at, due);
+
+        let fired = tick(&mut book, due, &utc());
+        let session = fired.fire[0].session_id.clone();
+        assert_eq!(book.schedules[0].status, ScheduleStatus::Paused);
+        // Still sending: not armed again.
+        assert!(resume_in_book(&mut book, &item.id, Timestamp(due.0 + 1), &utc()).is_err());
+        assert!(complete_run(&mut book, &session, true, None, due));
+        let refused = resume_in_book(&mut book, &item.id, Timestamp(due.0 + 5), &utc())
+            .expect_err("it already sent");
+        assert!(refused.0.contains("already run"), "{refused}");
+        assert_eq!(book.schedules[0].status, ScheduleStatus::Paused);
+        assert_eq!(
+            tick(&mut book, Timestamp(due.0 + DAY_MS), &utc()).fire,
+            vec![]
+        );
+
+        // A send that failed can be switched on to try again.
+        let mut book = ScheduleBook::default();
+        let item = one_off_send(&mut book, "in 1 minute", Timestamp(0));
+        let fired = tick(&mut book, item.next_run_at, &utc());
+        assert!(complete_run(
+            &mut book,
+            &fired.fire[0].session_id,
+            false,
+            Some("No connection".into()),
+            item.next_run_at
+        ));
+        resume_in_book(&mut book, &item.id, Timestamp(5 * MINUTE_MS), &utc()).expect("retry");
+        assert_eq!(book.schedules[0].status, ScheduleStatus::Active);
+    }
+
+    /// Regression: each run was counted from the tick that noticed it, so
+    /// "every hour" slid up to a minute later with every run.
+    #[test]
+    fn every_hour_stays_on_its_hour_when_ticks_arrive_late() {
+        let mut book = ScheduleBook::default();
+        let item = create_in_book(
+            &mut book,
+            "Check",
+            "every hour",
+            "Check the inbox",
+            None,
+            Timestamp(0),
+            &utc(),
+        )
+        .expect("create");
+        assert_eq!(item.next_run_at, Timestamp(HOUR_MS));
+        for run in 1..=24 {
+            let late = Timestamp(run * HOUR_MS + 50_000);
+            let effect = tick(&mut book, late, &utc());
+            assert_eq!(effect.fire.len(), 1, "run {run}");
+            assert!(complete_run(
+                &mut book,
+                &effect.fire[0].session_id,
+                true,
+                None,
+                late
+            ));
+            assert_eq!(
+                book.schedules[0].next_run_at,
+                Timestamp((run + 1) * HOUR_MS)
+            );
+        }
+        // Closed for a while: the missed hours are skipped, not run in a row.
+        let back = Timestamp(30 * HOUR_MS + 10 * MINUTE_MS);
+        assert_eq!(tick(&mut book, back, &utc()).fire.len(), 1);
+        assert_eq!(book.schedules[0].next_run_at, Timestamp(31 * HOUR_MS));
+    }
+
+    /// Regression: a full history pushed out a run that was still going, so
+    /// its task could fire again beside it.
+    #[test]
+    fn a_run_still_going_is_never_pushed_out_of_a_full_history() {
+        let mut book = ScheduleBook::default();
+        let run = |id: usize, open: bool| ScheduleRun {
+            id: format!("sched-run-{id}"),
+            schedule_id: if open { "sched-1" } else { "sched-2" }.into(),
+            session_id: format!("session-{id}"),
+            started_at: Timestamp(0),
+            finished_at: (!open).then_some(Timestamp(1)),
+            outcome: (!open).then_some(RunOutcome::Succeeded),
+            error: None,
+            planned_at: None,
+        };
+        book.push_run(run(0, true));
+        for id in 1..=MAX_RUNS + 20 {
+            book.push_run(run(id, false));
+        }
+        assert_eq!(book.runs.len(), MAX_RUNS);
+        assert_eq!(book.runs[0].id, "sched-run-0");
+        assert!(book.is_running("sched-1"));
+        assert_eq!(
+            book.runs[1].id, "sched-run-22",
+            "the oldest finished go first"
+        );
+        assert!(complete_run(
+            &mut book,
+            "session-0",
+            true,
+            None,
+            Timestamp(2)
+        ));
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{FileIndex, IndexError, IndexPassage, IndexQuery};
+use super::{FileIndex, IndexError, IndexPassage, IndexQuery, PassageRef};
 pub use crate::models::ModelDestination as EmbeddingTarget;
 
 pub const EMBEDDING_BATCH: usize = 8;
@@ -209,15 +209,7 @@ pub fn answer_from_index(
     if let Some(semantic) = semantic_index {
         for (setting, vector) in vectors {
             match semantic.nearest(setting, query, vector) {
-                Ok(passages) => {
-                    let status = semantic.status(setting)?;
-                    legs.push(SemanticLeg {
-                        passages,
-                        embedded: status.embedded,
-                        total: status.total,
-                        unavailable: None,
-                    });
-                }
+                Ok(passages) => legs.push(ranked_leg(passages, semantic.status(setting))),
                 Err(error) => legs.push(SemanticLeg {
                     passages: Vec::new(),
                     embedded: 0,
@@ -228,12 +220,41 @@ pub fn answer_from_index(
         }
     }
     let mut report = retrieval_report(lexical, legs, query.limit, configured);
-    report.passages = report
+    let references: Vec<PassageRef> = report
         .passages
+        .iter()
+        .map(|passage| passage.reference.clone())
+        .collect();
+    report.passages = index
+        .read_many(&references)
         .into_iter()
-        .filter_map(|passage| index.read(&passage.reference).ok())
+        .filter_map(Result::ok)
         .collect();
     Ok(report)
+}
+
+/// A ranking that succeeded keeps its passages even when the count of how much
+/// has been vectorised cannot be read: that failure used to fail the whole
+/// search. The coverage is then unknown, so the notice says so and never
+/// implies the folder is fully vectorised.
+fn ranked_leg(
+    passages: Vec<IndexPassage>,
+    status: Result<SemanticStatus, IndexError>,
+) -> SemanticLeg {
+    match status {
+        Ok(status) => SemanticLeg {
+            passages,
+            embedded: status.embedded,
+            total: status.total,
+            unavailable: None,
+        },
+        Err(error) => SemanticLeg {
+            passages,
+            embedded: 0,
+            total: 0,
+            unavailable: Some(format!("its progress could not be checked: {error}")),
+        },
+    }
 }
 
 /// Each retrieval method gets one vote per passage. Raw BM25 and cosine scores
@@ -270,6 +291,25 @@ pub fn fuse_passages(legs: Vec<Vec<IndexPassage>>, limit: usize) -> Vec<IndexPas
 mod tests {
     use super::*;
     use crate::models::{ModelConnection, ModelInfo, ProviderKind};
+
+    /// Regression: a ranking that worked was thrown away, and the search
+    /// failed, when only the progress count could not be read.
+    #[test]
+    fn a_ranking_is_kept_when_only_its_progress_cannot_be_read() {
+        let leg = ranked_leg(Vec::new(), Err(IndexError("store busy".into())));
+        let reason = leg.unavailable.clone().expect("coverage is unknown");
+        assert!(reason.contains("store busy"), "{reason}");
+        let report = retrieval_report(Vec::new(), vec![leg], 5, true);
+        assert!(
+            report
+                .notices
+                .iter()
+                .any(|notice| notice.contains("not fully vectorised")),
+            "{:?}",
+            report.notices
+        );
+    }
+
     #[test]
     fn catalog_metadata_overrides_incomplete_manual_embedding_entries() {
         use crate::models::{CatalogSnapshot, CatalogState, ModelsState};
@@ -300,7 +340,7 @@ mod tests {
     }
     fn passage(id: &str) -> IndexPassage {
         IndexPassage {
-            reference: super::super::PassageRef {
+            reference: PassageRef {
                 root_id: "root".into(),
                 file_id: id.into(),
                 version_id: "version".into(),

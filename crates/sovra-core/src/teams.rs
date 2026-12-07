@@ -428,14 +428,33 @@ impl VisibleStream {
         if self.hidden {
             return String::new();
         }
-        let trimmed = self.received.trim_start();
-        if PASS_TOKEN.starts_with(&trimmed.to_ascii_lowercase()) || trimmed.is_empty() {
-            return String::new();
+        // Nothing shown yet: the reply may still be a pass. Space around the
+        // token (a model often ends its pass with a new line) is still a pass,
+        // and both spellings `is_pass` accepts are held. Text longer than the
+        // token cannot be one, so a long reply is not copied on every delta.
+        if self.shown == 0 {
+            let seen = self.received.trim();
+            if seen.is_empty()
+                || (seen.len() <= PASS_TOKEN.len() && {
+                    let seen = seen.to_ascii_lowercase();
+                    [PASS_TOKEN, "<pass>"]
+                        .iter()
+                        .any(|token| token.starts_with(&seen))
+                })
+            {
+                return String::new();
+            }
         }
-        let safe_end = match self.received.find(CONDUCTOR_TAIL) {
+        // Everything before `shown` was already searched, bar a tail that
+        // straddles it.
+        let mut from = self.shown.saturating_sub(CONDUCTOR_TAIL.len());
+        while !self.received.is_char_boundary(from) {
+            from -= 1;
+        }
+        let safe_end = match self.received[from..].find(CONDUCTOR_TAIL) {
             Some(at) => {
                 self.hidden = true;
-                at
+                from + at
             }
             None => self.received.len() - partial_suffix(&self.received, CONDUCTOR_TAIL),
         };

@@ -667,6 +667,8 @@ impl GroupsView {
                     std::mem::replace(&mut self.pairing, PairingStage::Idle).advance(step);
                 if finished {
                     self.invite = None;
+                    // The picture of the link goes with the link.
+                    self.invite_qr.clear();
                     self.short_code = None;
                     self.join_waiting = None;
                 }
@@ -756,6 +758,7 @@ impl GroupsView {
         self.last_seen.clear();
         self.recent_work.clear();
         self.invite = None;
+        self.invite_qr.clear();
         self.short_code = None;
         self.pairing = PairingStage::Idle;
         self.pending_invites.clear();
@@ -976,28 +979,47 @@ pub const FIND_NOTES_FROM: usize = 8;
 /// How many notes the page shows before "Show more".
 pub const NOTES_PAGE: usize = 20;
 
-/// Whether `text` holds every word typed into a find box (any case, any order).
-fn holds(text: &str, wanted: &str) -> bool {
+/// The words typed into a find box, lowercased once for the whole list.
+fn wanted_words(wanted: &str) -> Vec<String> {
+    wanted.split_whitespace().map(str::to_lowercase).collect()
+}
+
+/// Whether `text` holds every one of `words` (any case, any order).
+fn holds(text: &str, words: &[String]) -> bool {
     let text = text.to_lowercase();
-    wanted
-        .to_lowercase()
-        .split_whitespace()
-        .all(|word| text.contains(word))
+    words.iter().all(|word| text.contains(word.as_str()))
+}
+
+/// Whether every one of `words` is in at least one of `fields` (any case, any
+/// order). Fields are read one at a time and only until every word is found, so
+/// nothing is joined together first.
+fn held_across<'a>(fields: impl IntoIterator<Item = &'a str>, words: &[String]) -> bool {
+    let mut missing: Vec<&str> = words.iter().map(String::as_str).collect();
+    for field in fields {
+        if missing.is_empty() {
+            break;
+        }
+        let field = field.to_lowercase();
+        missing.retain(|word| !field.contains(word));
+    }
+    missing.is_empty()
 }
 
 impl GroupsView {
     /// The people whose name, or one of whose computers, matches what was typed,
     /// each with its place in [`Self::rows`]. Everyone when nothing is typed.
     pub fn people_matching(&self, wanted: &str) -> Vec<(usize, PersonRow)> {
+        let words = wanted_words(wanted);
         self.rows()
             .into_iter()
             .enumerate()
             .filter(|(_, row)| {
-                holds(&row.name, wanted)
+                words.is_empty()
+                    || holds(&row.name, &words)
                     || row
                         .computers
                         .iter()
-                        .any(|computer| holds(&computer.name, wanted))
+                        .any(|computer| holds(&computer.name, &words))
             })
             .collect()
     }
@@ -1006,19 +1028,24 @@ impl GroupsView {
     /// their words, who shared them, or what they are about. All of them when
     /// nothing is typed. Newest first, as the list is kept.
     pub fn notes_matching(&self, wanted: &str) -> Vec<usize> {
+        let words = wanted_words(wanted);
+        if words.is_empty() {
+            // This runs on every draw of the page: an empty box reads no note.
+            return (0..self.knowledge.len()).collect();
+        }
         self.knowledge
             .iter()
             .enumerate()
             .filter(|(_, detail)| {
-                holds(
-                    &format!(
-                        "{} {} {} {}",
-                        detail.text,
-                        detail.shared_by,
-                        detail.computer,
-                        detail.about.join(" ")
-                    ),
-                    wanted,
+                held_across(
+                    [
+                        detail.text.as_str(),
+                        detail.shared_by.as_str(),
+                        detail.computer.as_str(),
+                    ]
+                    .into_iter()
+                    .chain(detail.about.iter().map(String::as_str)),
+                    &words,
                 )
             })
             .map(|(index, _)| index)

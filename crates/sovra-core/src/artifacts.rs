@@ -354,10 +354,12 @@ impl Artifact {
         format!("{stem}.{}", file_extension(self.kind, &self.language))
     }
 
-    /// The file contents for saving: tables become CSV so spreadsheets open them.
+    /// The file contents for saving: Markdown tables become CSV so spreadsheets
+    /// open them. Anything else, CSV included, is saved exactly as it is:
+    /// re-reading CSV by splitting on commas broke cells such as `"Smith, John"`.
     pub fn export_text(&self) -> String {
         if self.kind == ArtifactKind::Table
-            && let Some((headers, rows)) = parse_markdown_table(&self.content)
+            && let Some((headers, rows)) = markdown_table(&self.content)
         {
             let mut out = csv_line(&headers);
             for row in rows {
@@ -424,21 +426,28 @@ const SOURCE_CARD_SCAN: usize = 4_000;
 /// picture is split before each tag and indented, so the card is not one long
 /// sentence. This only rearranges text. It does not run or draw the page.
 pub fn source_card_lines(content: &str) -> Vec<String> {
-    let logical: Vec<&str> = content
+    // Only the first lines are shown, so only those are read: a card is drawn
+    // on every redraw, and a long document has thousands of lines.
+    let mut logical = content
         .lines()
         .map(str::trim_end)
-        .filter(|line| !line.trim().is_empty())
-        .collect();
-    match logical.as_slice() {
-        [] => Vec::new(),
-        [only] if looks_like_markup(only) => format_markup(only.trim()),
-        [only] => wrap_plain(only.trim()),
-        many => many
-            .iter()
-            .take(SOURCE_CARD_LINES)
-            .map(|line| truncate(line, SOURCE_CARD_WIDTH))
-            .collect(),
-    }
+        .filter(|line| !line.trim().is_empty());
+    let Some(first) = logical.next() else {
+        return Vec::new();
+    };
+    let Some(second) = logical.next() else {
+        return if looks_like_markup(first) {
+            format_markup(first.trim())
+        } else {
+            wrap_plain(first.trim())
+        };
+    };
+    [first, second]
+        .into_iter()
+        .chain(logical)
+        .take(SOURCE_CARD_LINES)
+        .map(|line| truncate(line, SOURCE_CARD_WIDTH))
+        .collect()
 }
 
 fn looks_like_markup(text: &str) -> bool {
@@ -675,26 +684,14 @@ pub fn clean_title(title: &str, kind: ArtifactKind) -> String {
 
 /// Headers and rows of a Markdown pipe table, or of CSV text.
 pub fn parse_markdown_table(text: &str) -> Option<(Vec<String>, Vec<Vec<String>>)> {
+    if let Some(table) = markdown_table(text) {
+        return Some(table);
+    }
     let lines: Vec<&str> = text
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .collect();
-    let split = |line: &str| -> Vec<String> {
-        line.trim_matches('|')
-            .split('|')
-            .map(|c| c.trim().to_owned())
-            .collect()
-    };
-    if lines.len() >= 2 && lines[0].contains('|') && is_separator(lines[1]) {
-        let headers = split(lines[0]);
-        let rows = lines[2..]
-            .iter()
-            .take_while(|l| l.contains('|'))
-            .map(|l| split(l))
-            .collect();
-        return Some((headers, rows));
-    }
     if lines.len() >= 2 && lines.iter().all(|l| l.contains(',')) {
         let split_csv = |l: &str| {
             l.split(',')
@@ -706,6 +703,43 @@ pub fn parse_markdown_table(text: &str) -> Option<(Vec<String>, Vec<Vec<String>>
         return Some((headers, rows));
     }
     None
+}
+
+/// Headers and rows of a Markdown pipe table only (a header line, then a
+/// separator line). CSV text is not one.
+fn markdown_table(text: &str) -> Option<(Vec<String>, Vec<Vec<String>>)> {
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let header = lines.next().filter(|line| line.contains('|'))?;
+    lines.next().filter(|line| is_separator(line))?;
+    let rows = lines
+        .take_while(|line| line.contains('|'))
+        .map(pipe_cells)
+        .collect();
+    Some((pipe_cells(header), rows))
+}
+
+/// The cells of one pipe-table row. `\|` is a pipe inside a cell, not a divider.
+fn pipe_cells(line: &str) -> Vec<String> {
+    let mut cells = vec![String::new()];
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' && chars.peek() == Some(&'|') {
+            chars.next();
+            cells.last_mut().expect("starts with one cell").push('|');
+        } else if c == '|' {
+            cells.push(String::new());
+        } else {
+            cells.last_mut().expect("starts with one cell").push(c);
+        }
+    }
+    // The pipes that frame the row are not cells.
+    if cells.len() > 1 && cells.last().is_some_and(|cell| cell.trim().is_empty()) {
+        cells.pop();
+    }
+    if cells.len() > 1 && cells[0].trim().is_empty() {
+        cells.remove(0);
+    }
+    cells.iter().map(|cell| cell.trim().to_owned()).collect()
 }
 
 fn is_separator(line: &str) -> bool {

@@ -521,13 +521,61 @@ impl CodeTranscript {
 
 /// Keeps the end of `output` within [`MAX_OUTPUT_CHARS`], on a character boundary.
 pub fn output_tail(output: &str) -> String {
-    let count = output.chars().count();
-    if count <= MAX_OUTPUT_CHARS {
+    tail_with_note(output, 0)
+}
+
+/// The last [`MAX_OUTPUT_CHARS`] characters of `output`, found from its end, with a
+/// note counting what came before: the part of `output` left out plus `earlier`
+/// characters already dropped.
+fn tail_with_note(output: &str, earlier: usize) -> String {
+    let start = output
+        .char_indices()
+        .rev()
+        .nth(MAX_OUTPUT_CHARS - 1)
+        .map_or(0, |(offset, _)| offset);
+    let skip = earlier + output[..start].chars().count();
+    if skip == 0 {
         return output.to_owned();
     }
-    let skip = count - MAX_OUTPUT_CHARS;
-    let tail: String = output.chars().skip(skip).collect();
-    format!("… {skip} earlier characters not shown\n{tail}")
+    format!(
+        "… {skip} earlier characters not shown\n{}",
+        &output[start..]
+    )
+}
+
+/// The end of a command's output, kept as the output arrives. Gives what
+/// [`output_tail`] gives for the whole output without holding the whole output or
+/// reading it again for every chunk.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OutputTail {
+    /// At least the last [`MAX_OUTPUT_CHARS`] characters received.
+    kept: String,
+    /// Characters dropped from the front of `kept`.
+    dropped: usize,
+}
+
+impl OutputTail {
+    /// Adds the next piece of output.
+    pub fn push(&mut self, chunk: &str) {
+        self.kept.push_str(chunk);
+        // Trimming on every chunk would copy the tail each time; letting it grow to
+        // a few times the limit first keeps the cost proportional to the output.
+        if self.kept.len() > MAX_OUTPUT_CHARS * 8 {
+            let start = self
+                .kept
+                .char_indices()
+                .rev()
+                .nth(MAX_OUTPUT_CHARS - 1)
+                .map_or(0, |(offset, _)| offset);
+            self.dropped += self.kept[..start].chars().count();
+            self.kept.drain(..start);
+        }
+    }
+
+    /// What the call's row shows now.
+    pub fn shown(&self) -> String {
+        tail_with_note(&self.kept, self.dropped)
+    }
 }
 
 #[cfg(test)]
@@ -851,5 +899,28 @@ mod tests {
         let tail = super::output_tail(&long);
         assert!(tail.ends_with("END"));
         assert!(tail.starts_with("… 13 earlier"));
+    }
+
+    #[test]
+    fn a_rolling_tail_shows_what_the_whole_output_would() {
+        let piece = "line é of output\n";
+        let mut whole = String::new();
+        let mut tail = super::OutputTail::default();
+        assert_eq!(tail.shown(), "");
+        for round in 0..20_000 {
+            whole.push_str(piece);
+            tail.push(piece);
+            if round % 997 == 0 {
+                assert_eq!(tail.shown(), super::output_tail(&whole), "{round}");
+            }
+        }
+        assert_eq!(tail.shown(), super::output_tail(&whole));
+        assert!(tail.kept.len() <= super::MAX_OUTPUT_CHARS * 8 + piece.len());
+        let exact = "y".repeat(super::MAX_OUTPUT_CHARS);
+        assert_eq!(super::output_tail(&exact), exact);
+        assert!(
+            super::output_tail(&format!("é{exact}"))
+                .starts_with("… 1 earlier characters not shown\ny")
+        );
     }
 }

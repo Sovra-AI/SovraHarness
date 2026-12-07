@@ -562,7 +562,9 @@ impl IndexState {
                     let train_ok = current.train_ok;
                     current.clone_from(root);
                     current.train_ok = train_ok;
-                } else {
+                } else if !self.revoked_roots.contains(&root.id) {
+                    // A scan's last report can arrive after its folder was
+                    // removed; it must not put the folder back on the list.
                     self.roots.push(root.clone());
                 }
                 self.roots.sort_by(|a, b| a.path.cmp(&b.path));
@@ -723,6 +725,15 @@ pub trait FileIndex: Send + Sync + std::fmt::Debug {
         self.search(query)
     }
     fn read(&self, reference: &PassageRef) -> Result<IndexPassage, IndexError>;
+    /// Reads several passages, one result per reference in the same order.
+    /// A search re-reads every passage it is about to return; a store can
+    /// answer that in one query instead of one per passage.
+    fn read_many(&self, references: &[PassageRef]) -> Vec<Result<IndexPassage, IndexError>> {
+        references
+            .iter()
+            .map(|reference| self.read(reference))
+            .collect()
+    }
     /// Read a keyset page without recounting a large folder on every expansion.
     fn map_folder(
         &self,
@@ -1121,6 +1132,42 @@ mod tests {
             state.capture_summary(),
             "7 folders connected. 1 reading now. 1 waiting to be read. 1 paused. 1 checked. 4 with items to review."
         );
+    }
+
+    /// Regression: a removed folder's last scan report put it back on the list.
+    #[test]
+    fn a_late_scan_report_does_not_bring_back_a_removed_folder() {
+        let root = IndexedRoot {
+            id: "chosen".into(),
+            path: "/chosen".into(),
+            status: IndexStatus::Scanning,
+            progress: IndexProgress::default(),
+            issues: vec![],
+            completed_at: None,
+            auto_refresh: true,
+            scan_options: ScanOptions::default(),
+            train_ok: false,
+        };
+        let mut state = IndexState::default();
+        state.apply(&IndexEvent::Roots(vec![root.clone()]));
+        state.apply(&IndexEvent::Roots(vec![]));
+        state.apply(&IndexEvent::Progress(IndexedRoot {
+            status: IndexStatus::Cancelled,
+            ..root.clone()
+        }));
+        assert_eq!(state.roots, []);
+        // A folder never listed is still shown from its first report, and one
+        // added again is shown again.
+        state.apply(&IndexEvent::Progress(IndexedRoot {
+            id: "new".into(),
+            path: "/new".into(),
+            ..root.clone()
+        }));
+        assert_eq!(state.roots.len(), 1);
+        state.apply(&IndexEvent::Roots(vec![root.clone()]));
+        state.apply(&IndexEvent::Progress(root));
+        assert_eq!(state.roots.len(), 1);
+        assert_eq!(state.roots[0].id, "chosen");
     }
 
     #[test]
