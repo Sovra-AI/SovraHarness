@@ -808,11 +808,45 @@ pub fn run_now_in_book(
     if dispatch { Ok(Some(fire)) } else { Ok(None) }
 }
 
+/// The text a due task sends. A task that starts with a skill (`/name …`) is
+/// sent as written, because a skill is only recognised at the very start of a
+/// message; any other task carries its name so the reply says what ran.
+pub fn fire_prompt(name: &str, prompt: &str) -> String {
+    let prompt = prompt.trim_start();
+    if prompt.starts_with('/') {
+        prompt.to_owned()
+    } else {
+        format!("[Schedule: {name}] {prompt}")
+    }
+}
+
+/// Refuses, before anything is saved, a task whose skill could never run by
+/// itself: an unknown or switched-off skill, one missing its details, or one
+/// that only opens a page. Tasks that start with no skill always pass.
+pub fn check_scheduled_skill(
+    catalog: &crate::skills::SkillCatalog,
+    prompt: &str,
+) -> Result<(), ScheduleError> {
+    match catalog.resolve(prompt) {
+        Ok(None) => Ok(()),
+        Ok(Some(invocation)) => match invocation.skill.kind {
+            crate::skills::SkillKind::Procedure => Ok(()),
+            crate::skills::SkillKind::Action(_) => Err(ScheduleError(format!(
+                "/{} opens a page in Sovra, so it cannot run by itself. Write what you want done in plain words, or start with a skill that does the work.",
+                invocation.skill.name
+            ))),
+        },
+        Err(error) => Err(ScheduleError(format!(
+            "This task starts with a skill Sovra cannot run. {error}"
+        ))),
+    }
+}
+
 fn due_fire(item: &ScheduleItem, session_id: String) -> DueFire {
     DueFire {
         schedule_id: item.id.clone(),
         name: item.name.clone(),
-        prompt: format!("[Schedule: {}] {}", item.name, item.prompt),
+        prompt: fire_prompt(&item.name, &item.prompt),
         session_id,
         send: item.send.clone(),
         research: item.research.clone(),
@@ -2504,5 +2538,121 @@ mod tests {
             "no second send while the first is open"
         );
         assert_eq!(later.skipped, vec![item.id]);
+    }
+
+    #[test]
+    fn a_task_that_starts_with_a_skill_fires_as_written() {
+        assert_eq!(
+            fire_prompt("Brief", "Say hello"),
+            "[Schedule: Brief] Say hello"
+        );
+        assert_eq!(
+            fire_prompt("News", "  /web-search top headlines"),
+            "/web-search top headlines"
+        );
+        let mut book = ScheduleBook::default();
+        create_in_book(
+            &mut book,
+            "News",
+            "every hour",
+            "/web-search top headlines",
+            None,
+            Timestamp(0),
+            0,
+        )
+        .expect("create");
+        let effect = tick(&mut book, Timestamp(2 * 3_600_000));
+        assert_eq!(effect.fire[0].prompt, "/web-search top headlines");
+    }
+
+    #[test]
+    fn a_skill_that_cannot_run_alone_is_refused_in_plain_words() {
+        let catalog = crate::skills::SkillCatalog::new(crate::skills::builtin_skills())
+            .expect("built-in skills");
+        for fine in [
+            "Give me a short briefing",
+            "/web-search top headlines",
+            "/home/me/notes.txt needs a summary",
+        ] {
+            assert_eq!(check_scheduled_skill(&catalog, fine), Ok(()), "{fine}");
+        }
+        let unknown = check_scheduled_skill(&catalog, "/no-such-skill tidy up")
+            .expect_err("unknown")
+            .0;
+        assert!(
+            unknown.contains("Unknown skill /no-such-skill"),
+            "{unknown}"
+        );
+        let page = check_scheduled_skill(&catalog, "/schedules")
+            .expect_err("page")
+            .0;
+        assert!(page.contains("opens a page"), "{page}");
+    }
+
+    /// The rules cron settled on for a clock change: a task inside the hour
+    /// that never happens runs soon after the change, and one inside the hour
+    /// that happens twice runs once.
+    #[test]
+    fn a_skipped_hour_runs_soon_after_and_a_repeated_hour_runs_once() {
+        const HOUR: i64 = 3_600_000;
+        let run = |book: &mut ScheduleBook, at: i64| {
+            let effect = tick(book, Timestamp(at));
+            for fire in &effect.fire {
+                complete_run(book, &fire.session_id, true, None, Timestamp(at));
+            }
+            effect.fire.len()
+        };
+
+        // Spring forward: at 02:00 the clock jumps to 03:00, so 02:30 never comes.
+        let mut book = ScheduleBook::default();
+        create_in_book(
+            &mut book,
+            "Spring",
+            "every day at 2:30",
+            "Hi",
+            None,
+            Timestamp(0),
+            0,
+        )
+        .expect("create");
+        assert_eq!(run(&mut book, 2 * HOUR - 1), 0, "not due before the change");
+        assert!(book.adopt_timezone(60));
+        assert_eq!(
+            run(&mut book, 2 * HOUR),
+            1,
+            "runs straight after the change"
+        );
+        assert_eq!(
+            book.schedules[0].next_run_at,
+            Timestamp(24 * HOUR + 90 * 60_000),
+            "then 02:30 by the new clock the next day"
+        );
+
+        // Fall back: at 02:00 the clock returns to 01:00, so 01:30 comes twice.
+        let mut book = ScheduleBook::default();
+        create_in_book(
+            &mut book,
+            "Autumn",
+            "every day at 1:30",
+            "Hi",
+            None,
+            Timestamp(0),
+            60,
+        )
+        .expect("create");
+        let first = 30 * 60_000;
+        assert_eq!(book.schedules[0].next_run_at, Timestamp(first));
+        assert_eq!(run(&mut book, first), 1, "the first 01:30");
+        assert!(book.adopt_timezone(0));
+        assert_eq!(
+            run(&mut book, first + HOUR),
+            0,
+            "the second 01:30 does not run again"
+        );
+        assert_eq!(
+            book.schedules[0].next_run_at,
+            Timestamp(24 * HOUR + 90 * 60_000),
+            "next is 01:30 by the new clock the next day"
+        );
     }
 }

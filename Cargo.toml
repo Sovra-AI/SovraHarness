@@ -166,6 +166,11 @@ sysinfo = { version = "0.37.2", default-features = false, features = ["system"] 
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting"] }
+# This computer's time zone, readable from any thread at any moment, so a
+# daylight-saving change is seen while the app stays open (sovra-runtime only).
+# Already compiled for other crates; Windows carries its own zone data, so the
+# app stays one file.
+jiff = "1.1.0"
 # `process`: the terminal tool runs shell commands (sovra-runtime only).
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "io-std", "fs", "process"] }
 tracing = "0.1.44"

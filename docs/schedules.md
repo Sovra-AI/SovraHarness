@@ -27,6 +27,18 @@ than guessed as every day at 9:00. You can also ask the
 schedule helper in chat to create or manage a task. Check the saved task rather
 than treating a conversational promise as confirmation.
 
+### Use a skill in a task
+
+A task can use any skill that does work by itself. Start the prompt with the
+skill's name, exactly as you would in chat: `/web-search today's headlines` or
+`/deep-research electric car prices`. The skill must be the very first thing in
+the prompt. A task that starts this way is sent as written; other tasks are sent
+with the task's name in front, so the reply says what ran. Before saving, Sovra
+refuses a task whose skill is unknown, switched off, missing the details it needs,
+or one that only opens a page in Sovra (such as `/schedules`), and says why.
+Skills that need you there (a file you attach, a Send button, an approval card)
+cannot finish unattended: the run is recorded as **Didn't finish** with the reason.
+
 The page shows active and paused tasks, recent results and a timeline. Use
 **Run in chat**, **Pause**, **Resume**, or **Delete** on a task. Pause prevents future
 scheduled starts; it does not cancel work already running. One-shot tasks pause
@@ -55,9 +67,11 @@ Each task stores the UTC offset it runs in. The runtime reads the computer's
 offset at startup. When it differs from a task's saved offset (daylight saving
 or travel), the task moves to the new offset and keeps its wall-clock time:
 9:00 stays 9:00. "Every N hours" and one-shot tasks keep their exact instant.
+Sovra checks the offset again at least once a minute, so a change while it stays
+open is followed too. A task set inside the hour that a clock change skips runs
+straight after the change; one inside the hour that happens twice runs once.
 If the offset cannot be read, new tasks use the newest saved task's offset (UTC
-when there are none) and saved tasks are left alone. A change while Sovra stays
-open is picked up at the next start. Runs more than a week ahead show their date.
+when there are none) and saved tasks are left alone. Runs more than a week ahead show their date.
 The run history retains at most 200 entries across the schedule book.
 
 ## Timed messages
@@ -88,9 +102,15 @@ another message; service acceptance does not establish delivery or reading.
 
 Tasks and run history live in `schedules.json` under the [app data directory](configuration.md).
 The file contains prompt and timed-message text. Writes go to a temporary file
-that is flushed to disk before it replaces the old one. If the file cannot be
-read, Sovra keeps a copy named `schedules.unreadable-<time>.json` beside it
-before anything is saved over it, and says so. The runtime restores the previous schedule book after a failed save and
+that is flushed to disk before it replaces the old one, and the folder is flushed
+after (where the system needs it), so a power cut cannot bring back the old file. If the file cannot be
+read, Sovra moves it aside as `schedules.unreadable-<time>.json`, says so, and
+starts clean. If it cannot even be opened, nothing is saved over it and Sovra
+tries again at its next wake. Only one running Sovra owns the schedules at a
+time (it holds `schedules.lock`): a second copy on the same data says so, runs
+no tasks and saves nothing, so a task never runs twice and one copy never
+replaces the other's tasks. When the first copy closes, the second takes over
+within a minute. The runtime restores the previous schedule book after a failed save and
 does not dispatch a run until its run record has been saved. This prevents a
 failed persistence operation from silently starting an unsaved task; it does not
 guarantee exactly-once delivery by an external messaging service.

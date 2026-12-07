@@ -61,6 +61,9 @@ such as 3:53 — that would make a daily repeat. Other examples: \"every morning
 \"weekdays at 9\", \"every 4 hours\", \"Fridays at 16:00\", \"tomorrow at 9\", \"tonight\". \
 Wording Sovra cannot repeat (every few minutes, monthly, every other day) is refused: \
 tell them what the error says and offer a supported time instead of guessing one. \
+A task can use a skill: when they name one, start the prompt with it, such as \
+\"/web-search today's headlines\"; the skill only works as the very first thing in the prompt. \
+A skill that only opens a page, or one that is unknown or switched off, is refused. \
 Never invent a run: list first, never invent when, who, or next-run. \
 Then create, pause, resume, or run now only when the person asked. \
 When they confirmed who, which app, the exact words, and when, create_schedule with \
@@ -122,7 +125,9 @@ impl Kind {
                     "cadence": string(
                         "How often, in the person's own words. Examples: in 1 minute, just once, every morning at 7:30. Pass delay phrases unchanged.",
                     ),
-                    "prompt": string("What Sovra should do when it runs."),
+                    "prompt": string(
+                        "What Sovra should do when it runs. To use a skill, start with it: /web-search today's headlines.",
+                    ),
                     "send_channel": {
                         "type": "string",
                         "enum": ["whats_app", "telegram"],

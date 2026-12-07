@@ -188,8 +188,9 @@ has the first run, group steps, every setting, privacy details and limits.
   official first steps, type a network board's password once, then **Start developing**
   opens the Code workspace for that board.
   See [Starting from a board](docs/code-tab.md#starting-from-a-board).
-- **Schedule tasks:** run a prompt once ("tomorrow at 9") or on repeat, confirm
-  timed messages, or send a scheduled search note to a WhatsApp group.
+- **Schedule tasks:** run a prompt once ("tomorrow at 9") or on repeat, start a
+  task with a skill (`/web-search today's headlines`) to use it, confirm timed
+  messages, or send a scheduled search note to a WhatsApp group.
 - **Share with a group:** share selected knowledge, artifacts, helpers, and
   schedules across computers, with a signed history of sharing activity. The
   computers can be on different networks or in different countries: an invite

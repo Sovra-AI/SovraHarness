@@ -14,6 +14,21 @@ package version.
 
 ## [Unreleased]
 
+- **Two open copies of Sovra no longer run a task twice.** Only one running Sovra owns
+  the schedules. A second copy on the same data says so in plain words, runs no tasks
+  and saves nothing, so a timed message cannot go out twice and one copy cannot replace
+  the other's tasks. It takes over within a minute of the first one closing. A schedules
+  file that could not be opened is never replaced by an empty one; Sovra retries instead.
+- **A scheduled task can use a skill.** Start the task with the skill's name, like
+  `/web-search today's headlines`, and it runs with that skill, the same as in chat.
+  Before, every task was sent with its name in front, so the skill was never picked up.
+  A skill that is unknown, switched off, or only opens a page is refused in plain words
+  before anything is saved. The Schedules form and the chat helper both say how.
+- **Clock changes are followed while Sovra stays open.** The time zone is now read at
+  least once a minute instead of only at startup, so after daylight saving a 9:00 task
+  still runs at 9:00 without a restart. A task in the skipped hour runs straight after
+  the change; one in the repeated hour runs once. Saving also flushes the folder, so a
+  power cut right after a save cannot bring back the old schedules file.
 - **Saving a one-off task no longer sticks on "Saving…".** A task like "tomorrow at 9"
   was saved, but the Schedules form waited forever with a greyed-out button, because the
   page placed the time in UTC while Sovra placed it on this computer's clock. The form now

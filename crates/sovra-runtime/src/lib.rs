@@ -419,9 +419,6 @@ pub fn start_with_services(
     let commands_tx = client.commands.clone();
     let (stopped, completion) = async_channel::bounded(1);
     client.completion = Some(completion);
-    // Civil-time offset must be read before this thread starts tokio workers;
-    // `time::UtcOffset::current_local_offset` can fail once other threads exist.
-    let tz_offset_minutes = local_offset_minutes();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("sovra-runtime-worker")
@@ -440,7 +437,6 @@ pub fn start_with_services(
                 handle,
                 commands,
                 events.clone(),
-                tz_offset_minutes,
             ));
             // Adapters may schedule asynchronous cleanup when their final handle
             // drops. Keep the executor alive for that work before cancelling it.
@@ -468,10 +464,6 @@ async fn drain_adapter_tasks(metrics: tokio::runtime::RuntimeMetrics) {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the runtime thread owns adapters, channels, and the local civil-time offset"
-)]
 async fn serve(
     version: String,
     agent_config: AgentConfig,
@@ -481,7 +473,6 @@ async fn serve(
     handle: tokio::runtime::Handle,
     commands: Receiver<Command>,
     ui_events: Sender<Event>,
-    tz_offset_minutes: Option<i32>,
 ) {
     let RuntimeServices {
         code,
@@ -730,10 +721,13 @@ async fn serve(
         schedule_store,
         events,
         commands_tx,
-        tz_offset_minutes,
         &handle,
-        known_groups,
-        schedule_search_override.unwrap_or_else(|| search.clone()),
+        schedules::Surroundings {
+            offset_clock: Arc::new(local_offset_minutes),
+            groups: known_groups,
+            search: schedule_search_override.unwrap_or_else(|| search.clone()),
+            skills: Arc::clone(&skills.catalog),
+        },
     );
     while let Ok(command) = commands.recv().await {
         tracing::debug!("command received");
@@ -1433,10 +1427,12 @@ async fn open_memory(factory: Option<MemoryFactory>) -> Option<Arc<dyn MemorySto
     Some(store)
 }
 
+/// This computer's offset from UTC right now. Read fresh each time so a
+/// daylight-saving change is seen while the app stays open. `None` when the
+/// time zone cannot be found, rather than a silent guess of UTC.
 fn local_offset_minutes() -> Option<i32> {
-    time::UtcOffset::current_local_offset()
-        .ok()
-        .map(|offset| i32::from(offset.whole_minutes()))
+    let zone = jiff::tz::TimeZone::try_system().ok()?;
+    Some(zone.to_offset(jiff::Timestamp::now()).seconds() / 60)
 }
 
 fn now() -> Timestamp {

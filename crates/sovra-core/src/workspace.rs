@@ -1294,7 +1294,7 @@ impl WorkspaceState {
         let item = self.schedules.iter().find(|item| item.id == schedule_id)?;
         let schedule_name = item.name.clone();
         let prompt = fire.map_or_else(
-            || format!("[Schedule: {}] {}", item.name, item.prompt),
+            || crate::schedules::fire_prompt(&item.name, &item.prompt),
             |fire| fire.prompt,
         );
         if let Some(thread) = self.threads.iter_mut().find(|t| t.id == self.session_id)

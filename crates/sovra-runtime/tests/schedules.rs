@@ -570,3 +570,46 @@ async fn wording_sovra_cannot_honour_saves_nothing_and_says_why() {
     assert!(schedules.is_empty(), "nothing was guessed and saved");
     client.shutdown_blocking().expect("shutdown");
 }
+
+/// A task may start with a skill. One Sovra could never run by itself (unknown,
+/// or one that only opens a page) is refused before anything is saved.
+#[tokio::test]
+async fn a_task_naming_a_skill_that_cannot_run_alone_saves_nothing_and_says_why() {
+    let fixture = Fixture::new();
+    let client = fixture.start();
+    let events = client.events();
+    wait_ready(&events).await;
+    for (prompt, expected) in [
+        ("/no-such-skill tidy up", "Unknown skill"),
+        ("/schedules", "opens a page"),
+    ] {
+        send(
+            &client,
+            ScheduleCommand::Create {
+                name: "Skill".into(),
+                cadence: "every day at 9".into(),
+                prompt: prompt.into(),
+                send: None,
+            },
+        );
+        let error = loop {
+            if let ScheduleEvent::Error(error) = wait_schedule(&events).await {
+                break error;
+            }
+        };
+        assert!(error.contains(expected), "{prompt}: {error}");
+    }
+    send(
+        &client,
+        ScheduleCommand::Create {
+            name: "News".into(),
+            cadence: "every day at 9".into(),
+            prompt: "/web-search today's top headlines".into(),
+            send: None,
+        },
+    );
+    let (schedules, _) = wait_snapshot(&events, |schedules, _| !schedules.is_empty()).await;
+    assert_eq!(schedules.len(), 1, "only the runnable skill task was saved");
+    assert_eq!(schedules[0].prompt, "/web-search today's top headlines");
+    client.shutdown_blocking().expect("shutdown");
+}

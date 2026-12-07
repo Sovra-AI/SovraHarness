@@ -202,6 +202,8 @@ fn render_schedule_form(
             .text_color(t.text_secondary).child("Try: every weekday at 9, Fridays at 4pm, every 4 hours, tomorrow at 9, or in 10 minutes. Leave blank for every day at 9:00."))
         .child(div().id("schedule-prompt-label").test_support().sovra_text(TextRole::Caption, cx).child("What should Sovra do?"))
         .child(Input::new(form.prompt).id("schedule-prompt-input").aria_label("What should Sovra do?").disabled(form.status.saving()))
+        .child(div().id("schedule-prompt-help").test_support().sovra_text(TextRole::Caption, cx).text_color(t.text_secondary)
+            .child("Write it in plain words. To use a skill, start with its name, like /web-search today's headlines."))
         .child(div().sovra_text(TextRole::Caption, cx).text_color(t.text_secondary)
             .child("Keep Sovra open and your computer awake for the task to run."))
         .child(h_flex().w_full().flex_wrap().justify_end().child(

@@ -1883,7 +1883,7 @@ impl Shell {
             }
             sovra_core::ScheduleEvent::Error(message) => {
                 self.schedule_error = Some(if self.schedule_pending.take().is_some() {
-                    format!("Your task is still here. Try saving again. {message}")
+                    format!("It was not saved, and your task is still here. {message}")
                 } else {
                     message.clone()
                 });

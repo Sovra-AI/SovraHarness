@@ -34,36 +34,108 @@ enum Message {
 }
 
 /// JSON file behind [`ScheduleStore`]. Missing files start empty.
+///
+/// One running Sovra owns the file at a time. A second copy on the same data
+/// would run every task twice (and send every timed message twice) and save
+/// over the first copy's tasks, so it is refused until the first one closes.
 #[derive(Debug)]
 pub struct JsonScheduleStore {
     path: PathBuf,
+    state: std::sync::Mutex<FileState>,
 }
+
+#[derive(Debug, Default)]
+struct FileState {
+    /// Held open for as long as this store lives; the OS drops it with the process.
+    lock: Option<std::fs::File>,
+    /// The saved tasks were read (or there were none), so a save cannot wipe
+    /// tasks this copy never saw.
+    opened: bool,
+}
+
+const OPEN_ELSEWHERE: &str = "Sovra is already open in another window, and that one runs your \
+    schedules. Close the other one to manage schedules here.";
 
 impl JsonScheduleStore {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self {
+            path: path.into(),
+            state: std::sync::Mutex::default(),
+        }
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, FileState> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn hold_lock(&self, state: &mut FileState) -> Result<(), ScheduleError> {
+        if state.lock.is_some() {
+            return Ok(());
+        }
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| {
+                ScheduleError(format!("Could not prepare the schedules folder: {error}"))
+            })?;
+        }
+        let mut lock_path = self.path.clone();
+        lock_path.set_extension("lock");
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(|error| ScheduleError(format!("Could not open saved schedules: {error}")))?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(ScheduleError(OPEN_ELSEWHERE.into()));
+            }
+            // Some shared folders cannot lock at all. Schedules still work
+            // there; only the two-copies guard is missing.
+            Err(std::fs::TryLockError::Error(error)) => {
+                tracing::debug!(%error, "this folder cannot lock the schedules file");
+            }
+        }
+        state.lock = Some(file);
+        Ok(())
     }
 }
 
 impl ScheduleStore for JsonScheduleStore {
     fn load(&self) -> Result<ScheduleBook, ScheduleError> {
+        let mut state = self.state();
+        self.hold_lock(&mut state)?;
         match std::fs::read(&self.path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
-                // The next save replaces this file. Keep the damaged copy so
-                // the person's tasks can still be recovered by hand.
-                let copy = unreadable_copy_path(&self.path);
-                match std::fs::write(&copy, &bytes) {
-                    Ok(()) => ScheduleError(format!(
-                        "Saved schedules could not be read ({error}). A copy was kept at {}.",
-                        copy.display()
-                    )),
-                    Err(copy_error) => ScheduleError(format!(
-                        "Saved schedules could not be read ({error}), and no copy could be \
-                         kept ({copy_error})."
-                    )),
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(book) => {
+                    state.opened = true;
+                    Ok(book)
                 }
-            }),
+                Err(error) => {
+                    // Move the damaged file aside, so the person's tasks can
+                    // still be recovered by hand and the next start is clean.
+                    // If it cannot be moved, nothing may be saved over it.
+                    let copy = unreadable_copy_path(&self.path);
+                    match std::fs::rename(&self.path, &copy) {
+                        Ok(()) => {
+                            state.opened = true;
+                            Err(ScheduleError(format!(
+                                "Saved schedules could not be read ({error}). A copy was kept at {}.",
+                                copy.display()
+                            )))
+                        }
+                        Err(copy_error) => Err(ScheduleError(format!(
+                            "Saved schedules could not be read ({error}), and no copy could be \
+                             kept ({copy_error}). Nothing will be changed."
+                        ))),
+                    }
+                }
+            },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                state.opened = true;
                 Ok(ScheduleBook::default())
             }
             Err(error) => Err(ScheduleError(format!(
@@ -73,18 +145,28 @@ impl ScheduleStore for JsonScheduleStore {
     }
 
     fn save(&self, book: &ScheduleBook) -> Result<(), ScheduleError> {
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| {
-                ScheduleError(format!("Could not prepare the schedules folder: {error}"))
-            })?;
+        let mut state = self.state();
+        self.hold_lock(&mut state)?;
+        if !state.opened {
+            if self.path.exists() {
+                return Err(ScheduleError(
+                    "Your saved schedules could not be opened yet, so nothing was changed. \
+                     Sovra will try again in a moment."
+                        .into(),
+                ));
+            }
+            state.opened = true;
         }
         let bytes = serde_json::to_vec_pretty(book)
             .map_err(|error| ScheduleError(format!("Could not save schedules: {error}")))?;
         let tmp = tmp_path(&self.path);
         write_synced(&tmp, &bytes)
             .map_err(|error| ScheduleError(format!("Could not write schedules: {error}")))?;
-        std::fs::rename(&tmp, &self.path)
-            .map_err(|error| ScheduleError(format!("Could not replace saved schedules: {error}")))
+        std::fs::rename(&tmp, &self.path).map_err(|error| {
+            ScheduleError(format!("Could not replace saved schedules: {error}"))
+        })?;
+        sync_folder(&self.path);
+        Ok(())
     }
 }
 
@@ -100,6 +182,21 @@ fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut file = std::fs::File::create(path)?;
     file.write_all(bytes)?;
     file.sync_all()
+}
+
+/// The rename itself lives in the folder, so a power cut straight after it
+/// could bring the old file back unless the folder is flushed too. Best effort:
+/// the save already succeeded, and Windows records a rename without this.
+fn sync_folder(path: &Path) {
+    #[cfg(unix)]
+    if let Some(folder) = path.parent()
+        && let Ok(folder) = std::fs::File::open(folder)
+        && let Err(error) = folder.sync_all()
+    {
+        tracing::debug!(%error, "could not flush the schedules folder");
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 fn unreadable_copy_path(path: &Path) -> PathBuf {
@@ -132,6 +229,16 @@ impl ScheduleStore for MemoryScheduleStore {
     }
 }
 
+/// What the scheduler reads from the rest of the runtime. It changes none of it.
+pub(crate) struct Surroundings {
+    pub(crate) offset_clock: OffsetClock,
+    /// Groups the connections actor has stored. Create reads this; it does not send.
+    pub(crate) groups: Arc<RwLock<Vec<SyncedGroup>>>,
+    pub(crate) search: SearchClient,
+    /// The skills switched on now, so a task naming one is checked before it is saved.
+    pub(crate) skills: Arc<RwLock<Arc<sovra_core::skills::SkillCatalog>>>,
+}
+
 pub(crate) struct SchedulesRuntime {
     messages: Sender<Message>,
     events: Sender<Event>,
@@ -144,11 +251,15 @@ impl SchedulesRuntime {
         store: Option<Arc<dyn ScheduleStore>>,
         events: Sender<Event>,
         commands_tx: Sender<Command>,
-        tz_offset_minutes: Option<i32>,
         handle: &tokio::runtime::Handle,
-        groups: Arc<RwLock<Vec<SyncedGroup>>>,
-        search: SearchClient,
+        surroundings: Surroundings,
     ) -> (Self, Sender<Event>) {
+        let Surroundings {
+            offset_clock,
+            groups,
+            search,
+            skills,
+        } = surroundings;
         let store = store.unwrap_or_else(|| Arc::new(MemoryScheduleStore::default()));
         let (messages, inbox) = async_channel::bounded(64);
         let (tapped_tx, tapped_rx) = async_channel::unbounded();
@@ -157,9 +268,13 @@ impl SchedulesRuntime {
             book: ScheduleBook::default(),
             events: events.clone(),
             commands_tx,
-            detected_offset: tz_offset_minutes,
+            detected_offset: offset_clock(),
+            offset_clock,
+            loaded: false,
+            last_load_error: None,
             groups,
             search,
+            skills,
             inbox: messages.clone(),
             searches: tokio::task::JoinSet::new(),
         };
@@ -286,16 +401,25 @@ async fn tap_agent_lifecycle(
     }
 }
 
+/// Reads this computer's UTC offset in minutes, or `None` when it is unknown.
+pub(crate) type OffsetClock = Arc<dyn Fn() -> Option<i32> + Send + Sync>;
+
 struct Worker {
     store: Arc<dyn ScheduleStore>,
     book: ScheduleBook,
     events: Sender<Event>,
     commands_tx: Sender<Command>,
-    /// This computer's UTC offset, when the OS reported one at startup.
+    /// This computer's UTC offset, as last reported by `offset_clock`.
     detected_offset: Option<i32>,
+    offset_clock: OffsetClock,
+    /// The saved tasks are in `book`. Until then the worker keeps retrying and
+    /// the store refuses saves, so an unread file is never replaced by an empty one.
+    loaded: bool,
+    last_load_error: Option<String>,
     /// Groups the connections actor has stored. Create reads this; it does not send.
     groups: Arc<RwLock<Vec<SyncedGroup>>>,
     search: SearchClient,
+    skills: Arc<RwLock<Arc<sovra_core::skills::SkillCatalog>>>,
     /// The worker's own inbox, so a finished search reports back like any message.
     inbox: Sender<Message>,
     /// Searches for due research tasks. They run beside the worker so one slow
@@ -304,29 +428,29 @@ struct Worker {
 }
 
 impl Worker {
-    async fn run(mut self, inbox: Receiver<Message>) {
-        match tokio::task::spawn_blocking({
+    /// Reads the saved tasks. Returns whether they are now in `book`.
+    async fn load(&mut self) -> bool {
+        let loaded = tokio::task::spawn_blocking({
             let store = self.store.clone();
             move || store.load()
         })
         .await
-        {
-            Ok(Ok(book)) => self.book = book,
-            Ok(Err(error)) => {
-                let _ = self
-                    .events
-                    .send(Event::Schedule(ScheduleEvent::Error(error.to_string())))
-                    .await;
+        .unwrap_or_else(|_| Err(ScheduleError("Could not load saved schedules.".into())));
+        let book = match loaded {
+            Ok(book) => book,
+            Err(error) => {
+                // Retried at every wake; say each problem once, not every minute.
+                let message = error.to_string();
+                if self.last_load_error.as_ref() != Some(&message) {
+                    self.last_load_error = Some(message.clone());
+                    self.report_error(message).await;
+                }
+                return false;
             }
-            Err(_) => {
-                let _ = self
-                    .events
-                    .send(Event::Schedule(ScheduleEvent::Error(
-                        "Could not load saved schedules.".into(),
-                    )))
-                    .await;
-            }
-        }
+        };
+        self.book = book;
+        self.loaded = true;
+        self.last_load_error = None;
         let closed = fail_stale_runs(&mut self.book, now());
         // Daylight saving or travel since the last session: keep 9:00 at 9:00.
         let moved = self
@@ -337,6 +461,11 @@ impl Worker {
         {
             self.report_error(error).await;
         }
+        true
+    }
+
+    async fn run(mut self, inbox: Receiver<Message>) {
+        self.load().await;
         let mut retry_at: Option<tokio::time::Instant> = None;
         loop {
             let wait = next_wake(&self.book, now()).max(retry_at.map_or(Duration::ZERO, |at| {
@@ -349,6 +478,9 @@ impl Worker {
                 }
                 Some(_) = self.searches.join_next(), if !self.searches.is_empty() => {}
                 () = tokio::time::sleep(wait) => {
+                    if !self.loaded && self.load().await {
+                        self.publish_snapshot().await;
+                    }
                     if let Err(error) = self.apply_tick(now()).await {
                         self.report_error(error).await;
                         self.publish_snapshot().await;
@@ -388,6 +520,9 @@ impl Worker {
     }
 
     async fn apply_command(&mut self, command: ScheduleCommand) -> Result<ScheduleBook, String> {
+        if !self.loaded {
+            self.load().await;
+        }
         let previous = self.book.clone();
         let result = self.apply_command_inner(command).await;
         if let Err(error) = &result {
@@ -416,6 +551,12 @@ impl Worker {
                 prompt,
                 send,
             } => {
+                // A timed message carries its own words; only a prompt can name a skill.
+                if send.is_none() {
+                    let skills = Arc::clone(&*self.skills.read().await);
+                    sovra_core::check_scheduled_skill(&skills, &prompt)
+                        .map_err(|error| error.to_string())?;
+                }
                 created = Some(
                     create_in_book(&mut self.book, &name, &cadence, &prompt, send, at, offset)
                         .map_err(|error| error.to_string())?,
@@ -488,12 +629,15 @@ impl Worker {
 
     async fn apply_tick(&mut self, at: Timestamp) -> Result<(), String> {
         let previous = self.book.clone();
+        let previous_offset = self.detected_offset;
+        let moved = self.follow_clock_change();
         let effect = tick(&mut self.book, at);
-        if !effect.changed() {
+        if !effect.changed() && !moved {
             return Ok(());
         }
         if let Err(error) = self.persist_and_snapshot().await {
             self.book = previous;
+            self.detected_offset = previous_offset;
             return Err(error);
         }
         for fire in effect.fire {
@@ -558,6 +702,20 @@ impl Worker {
             },
         };
         let _ = self.commands_tx.send(command).await;
+    }
+
+    /// Daylight saving or travel while Sovra stays open: move clock-time tasks
+    /// to the new offset before deciding what is due, so 9:00 stays 9:00. An
+    /// unreadable clock keeps the last known offset.
+    fn follow_clock_change(&mut self) -> bool {
+        let Some(offset) = (self.offset_clock)() else {
+            return false;
+        };
+        if self.detected_offset == Some(offset) {
+            return false;
+        }
+        self.detected_offset = Some(offset);
+        self.book.adopt_timezone(offset)
     }
 
     /// The offset new tasks are saved with. Without an OS answer, follow the
@@ -633,6 +791,17 @@ fn now() -> Timestamp {
 mod tests {
     use super::*;
 
+    fn surroundings(offset_clock: OffsetClock, search: SearchClient) -> Surroundings {
+        let skills = sovra_core::skills::SkillCatalog::new(sovra_core::skills::builtin_skills())
+            .expect("built-in skills");
+        Surroundings {
+            offset_clock,
+            groups: Arc::new(RwLock::new(Vec::new())),
+            search,
+            skills: Arc::new(RwLock::new(Arc::new(skills))),
+        }
+    }
+
     #[test]
     fn missing_file_loads_an_empty_book() {
         let dir = std::env::temp_dir().join(format!(
@@ -656,6 +825,8 @@ mod tests {
         )
         .expect("create");
         store.save(&written).expect("save");
+        // The next start: the first copy has closed.
+        drop(store);
         let loaded = JsonScheduleStore::new(&path).load().expect("reload");
         assert_eq!(loaded.schedules.len(), 1);
         assert_eq!(loaded.schedules[0].name, "Weekday briefing");
@@ -675,6 +846,12 @@ mod tests {
         let store = JsonScheduleStore::new(&path);
         let error = store.load().expect_err("damaged file");
         assert!(error.0.contains("A copy was kept"), "{error}");
+        assert!(!path.exists(), "the damaged file was moved aside");
+        assert_eq!(
+            store.load(),
+            Ok(ScheduleBook::default()),
+            "then starts clean"
+        );
         store.save(&ScheduleBook::default()).expect("save");
         let kept: Vec<_> = std::fs::read_dir(&dir)
             .expect("list")
@@ -686,6 +863,72 @@ mod tests {
             std::fs::read(kept[0].path()).expect("copy"),
             b"{\"schedules\": [ cut off"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Two copies of Sovra on the same data would run every task twice and
+    /// save over each other. The second is refused until the first closes.
+    #[test]
+    fn a_second_copy_cannot_read_or_replace_the_first_copys_schedules() {
+        let dir = std::env::temp_dir().join(format!(
+            "sovra-sched-two-copies-{}-{}",
+            std::process::id(),
+            now().0
+        ));
+        let path = dir.join("schedules.json");
+        let first = JsonScheduleStore::new(&path);
+        let mut book = first.load().expect("first copy opens");
+        create_in_book(&mut book, "Mine", "every hour", "Hi", None, Timestamp(0), 0)
+            .expect("create");
+        first.save(&book).expect("first copy saves");
+
+        let second = JsonScheduleStore::new(&path);
+        let refused = second.load().expect_err("second copy").0;
+        assert!(
+            refused.contains("already open in another window"),
+            "{refused}"
+        );
+        let refused = second
+            .save(&ScheduleBook::default())
+            .expect_err("second copy must not save")
+            .0;
+        assert!(
+            refused.contains("already open in another window"),
+            "{refused}"
+        );
+        assert_eq!(first.load().expect("still there").schedules.len(), 1);
+
+        drop(first);
+        assert_eq!(
+            second
+                .load()
+                .expect("opens once the first closed")
+                .schedules
+                .len(),
+            1,
+            "and sees the first copy's tasks"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A file that exists but was never read must not be replaced.
+    #[test]
+    fn a_save_before_the_tasks_were_read_changes_nothing() {
+        let dir = std::env::temp_dir().join(format!(
+            "sovra-sched-unread-{}-{}",
+            std::process::id(),
+            now().0
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("schedules.json");
+        std::fs::write(&path, b"{\"schedules\":[],\"runs\":[]}").expect("existing");
+        let store = JsonScheduleStore::new(&path);
+        let refused = store.save(&ScheduleBook::default()).expect_err("unread").0;
+        assert!(refused.contains("nothing was changed"), "{refused}");
+        store.load().expect("read");
+        store
+            .save(&ScheduleBook::default())
+            .expect("now it may save");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -724,10 +967,8 @@ mod tests {
             Some(store),
             events_tx,
             commands_tx,
-            Some(0),
             &tokio::runtime::Handle::current(),
-            Arc::new(RwLock::new(Vec::new())),
-            never_answers,
+            surroundings(Arc::new(|| Some(0)), never_answers),
         );
         runtime.send(ScheduleCommand::Tick {
             now: Timestamp(HOUR),
@@ -752,5 +993,121 @@ mod tests {
         })
         .await
         .expect("the worker still answers while the search waits");
+    }
+
+    /// Daylight saving while Sovra stays open: the next tick moves a 9:00 task
+    /// to the new offset, so it still runs at 9:00 by the clock on the wall.
+    #[tokio::test]
+    async fn a_clock_change_while_open_keeps_the_wall_clock_time() {
+        const HOUR: i64 = 3_600_000;
+        let mut book = ScheduleBook::default();
+        create_in_book(
+            &mut book,
+            "Morning",
+            "every day at 9",
+            "Say hi",
+            None,
+            Timestamp(0),
+            0,
+        )
+        .expect("create");
+        assert_eq!(book.schedules[0].next_run_at, Timestamp(9 * HOUR));
+        let store = Arc::new(MemoryScheduleStore::default());
+        store.save(&book).expect("seed");
+
+        let offset = Arc::new(std::sync::atomic::AtomicI32::new(0));
+        let clock = Arc::clone(&offset);
+        let (events_tx, events) = async_channel::unbounded();
+        let (commands_tx, commands) = async_channel::unbounded();
+        let (runtime, _tapped) = SchedulesRuntime::start(
+            Some(Arc::clone(&store) as Arc<dyn ScheduleStore>),
+            events_tx,
+            commands_tx,
+            &tokio::runtime::Handle::current(),
+            surroundings(
+                Arc::new(move || Some(clock.load(std::sync::atomic::Ordering::SeqCst))),
+                SearchClient::from_fn(|_| std::future::pending()),
+            ),
+        );
+        // The clocks go forward an hour at 02:00; nothing is due yet.
+        offset.store(60, std::sync::atomic::Ordering::SeqCst);
+        runtime.send(ScheduleCommand::Tick {
+            now: Timestamp(2 * HOUR),
+        });
+        let moved = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Ok(event) = events.recv().await {
+                if let Event::Schedule(ScheduleEvent::Snapshot { schedules, .. }) = event
+                    && schedules
+                        .first()
+                        .is_some_and(|item| item.tz_offset_minutes == 60)
+                {
+                    return schedules;
+                }
+            }
+            Vec::new()
+        })
+        .await
+        .expect("the change is noticed at the next tick");
+        assert_eq!(moved[0].next_run_at, Timestamp(8 * HOUR), "9:00 at +1 hour");
+        assert_eq!(
+            store.load().expect("load").schedules[0].tz_offset_minutes,
+            60,
+            "the move is saved"
+        );
+        assert!(commands.try_recv().is_err(), "nothing ran early");
+    }
+
+    /// A skill is only recognised at the very start of a message, so a task
+    /// that starts with one is sent as written, with no label in front.
+    #[tokio::test]
+    async fn a_task_that_starts_with_a_skill_is_sent_as_written() {
+        const HOUR: i64 = 3_600_000;
+        let (events_tx, _events) = async_channel::unbounded();
+        let (commands_tx, commands) = async_channel::unbounded();
+        let (runtime, _tapped) = SchedulesRuntime::start(
+            None,
+            events_tx,
+            commands_tx,
+            &tokio::runtime::Handle::current(),
+            surroundings(
+                Arc::new(|| Some(0)),
+                SearchClient::from_fn(|_| std::future::pending()),
+            ),
+        );
+        runtime.send(ScheduleCommand::Create {
+            name: "News".into(),
+            cadence: "every hour".into(),
+            prompt: "/web-search today's top headlines".into(),
+            send: None,
+        });
+        // Far enough ahead to be due whatever the real clock says at creation.
+        runtime.send(ScheduleCommand::Tick {
+            now: Timestamp(now_ms() + 2 * HOUR),
+        });
+        let dispatched = tokio::time::timeout(Duration::from_secs(5), commands.recv())
+            .await
+            .expect("the task fires")
+            .expect("command");
+        let Command::RunPrompt { prompt, .. } = &dispatched else {
+            panic!("{dispatched:?}");
+        };
+        assert_eq!(prompt, "/web-search today's top headlines");
+        let skills = sovra_core::skills::SkillCatalog::new(sovra_core::skills::builtin_skills())
+            .expect("built-in skills");
+        let skill = crate::skills::resolve(&skills, prompt)
+            .expect("resolves")
+            .0
+            .expect("the run uses the skill");
+        assert_eq!(skill.name, "web-search");
+    }
+
+    fn now_ms() -> i64 {
+        i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_millis(),
+        )
+        .expect("fits")
     }
 }
