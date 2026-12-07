@@ -747,6 +747,8 @@ package version.
   Helpers are now told to quote only wording that appears in a passage and to
   describe a table row instead; the same model then answered plainly.
 
+- **Safer spreadsheet reading.** A damaged or deliberately crafted .xls, .xlsb or .ods attachment can no longer crash Sovra or use up its memory (spreadsheet reader updated for RUSTSEC-2026-0628).
+
 - **Work log clock.** A second report of a step that is already on the log leaves the clock where it was.
 
 - **Computer pool cards in chat.** Setting up a pool, adding a computer, checking the pool, and running a job each show a card on the reply. The card lists the setup steps, every computer and what it offers, or the job, where it was placed, and the files brought back. A computer that stopped responding is shown as lost. Helpers draw the card with the new **Show a computer pool card** skill, which the Computer pool plugin's instructions use, and anything that looks like the pool's join secret is left off it.
