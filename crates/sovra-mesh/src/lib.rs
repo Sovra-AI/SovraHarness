@@ -221,6 +221,9 @@ pub struct Mesh {
     serving: Serving,
     reach: Reach,
     started: std::time::Instant,
+    /// The relays this endpoint uses now: the standard ones, or the one its
+    /// person chose. Swapped in place by [`GroupTransport::use_relay`].
+    relays: Arc<std::sync::Mutex<Vec<RelayUrl>>>,
 }
 
 /// One computer heard on this network.
@@ -238,11 +241,37 @@ const PAIRING_TAG: &str = "sovra-pair-";
 impl Mesh {
     /// Binds the endpoint. Must run inside the runtime's async reactor.
     pub async fn bind(device_secret: [u8; 32], reach: Reach) -> Result<Self, MeshError> {
+        Self::bind_with_relay(device_secret, reach, None).await
+    }
+
+    /// Like [`Self::bind`], on the relay this computer's person chose instead of
+    /// the standard ones (`None`). A same-network computer uses no relay at all.
+    pub async fn bind_with_relay(
+        device_secret: [u8; 32],
+        reach: Reach,
+        relay: Option<&str>,
+    ) -> Result<Self, MeshError> {
         let secret = SecretKey::from_bytes(&device_secret);
+        let chosen = relay.map(RelayUrl::from_str).transpose().map_err(|error| {
+            MeshError::Bind(format!("that relay address can't be used: {error}"))
+        })?;
+        let relays: Vec<RelayUrl> = match (reach, &chosen) {
+            (Reach::LocalOnly, _) => Vec::new(),
+            (Reach::Internet | Reach::RelayOnly, Some(chosen)) => vec![chosen.clone()],
+            (Reach::Internet | Reach::RelayOnly, None) => {
+                iroh::RelayMode::Default.relay_map().urls()
+            }
+        };
         let builder = match reach {
             Reach::LocalOnly => Endpoint::builder(presets::Minimal),
             Reach::Internet => Endpoint::builder(presets::N0),
             Reach::RelayOnly => Endpoint::builder(presets::N0).clear_ip_transports(),
+        };
+        let builder = match (reach, chosen) {
+            (Reach::Internet | Reach::RelayOnly, Some(chosen)) => {
+                builder.relay_mode(iroh::RelayMode::Custom(iroh::RelayMap::from_iter([chosen])))
+            }
+            _ => builder,
         };
         let endpoint = builder
             .secret_key(secret.clone())
@@ -284,6 +313,7 @@ impl Mesh {
             serving: Serving::default(),
             reach,
             started: std::time::Instant::now(),
+            relays: Arc::new(std::sync::Mutex::new(relays)),
         })
     }
 
@@ -577,6 +607,39 @@ async fn listen_topic(
 
 #[async_trait::async_trait]
 impl GroupTransport for Mesh {
+    async fn use_relay(&self, relay: Option<String>) -> Result<(), String> {
+        if self.reach == Reach::LocalOnly {
+            return Err(
+                "this computer was started in same-network mode, which uses no relay".into(),
+            );
+        }
+        let wanted: Vec<RelayUrl> = match relay {
+            Some(relay) => vec![RelayUrl::from_str(&relay).map_err(|error| error.to_string())?],
+            None => iroh::RelayMode::Default.relay_map().urls(),
+        };
+        let current = self
+            .relays
+            .lock()
+            .expect("relay list lock is never poisoned")
+            .clone();
+        // Add the new relays before dropping the old, so this computer is never
+        // left without one in between.
+        for url in wanted.iter().filter(|url| !current.contains(url)) {
+            self.endpoint
+                .insert_relay(url.clone(), Arc::new(iroh::RelayConfig::from(url.clone())))
+                .await;
+        }
+        for url in current.iter().filter(|url| !wanted.contains(url)) {
+            self.endpoint.remove_relay(url).await;
+        }
+        tracing::info!(relays = wanted.len(), "group relays changed");
+        *self
+            .relays
+            .lock()
+            .expect("relay list lock is never poisoned") = wanted;
+        Ok(())
+    }
+
     async fn gossip_join(
         &self,
         topic: [u8; 32],

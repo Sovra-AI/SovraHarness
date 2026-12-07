@@ -120,20 +120,21 @@ impl Computer {
                 }),
                 memory,
                 groups: Some(GroupServices {
-                    transport: Box::new(move || {
+                    transport: Box::new(move |relay: Option<String>| {
                         Box::pin(async move {
-                            sovra_mesh::Mesh::bind(key, reach)
+                            sovra_mesh::Mesh::bind_with_relay(key, reach, relay.as_deref())
                                 .await
                                 .map(|mesh| {
                                     Arc::new(mesh) as Arc<dyn sovra_core::group::GroupTransport>
                                 })
-                                .map_err(|error| error.to_string())
+                                .map_err(|_| sovra_core::group::GroupProblem::NoNetwork)
                         })
                     }),
                     store: Arc::new(sovra_mesh::FileGroupStore::new(store_dir.clone())),
                     qr: None,
                     helper_model: None,
                     more: Some(Arc::new(sovra_mesh::FileGroupStores::new(store_dir))),
+                    network: None,
                 }),
                 ..RuntimeServices::default()
             },

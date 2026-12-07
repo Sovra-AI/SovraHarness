@@ -17,6 +17,7 @@ mod lane_keys;
 mod link;
 mod membership;
 mod pairing;
+mod relay;
 mod sas;
 mod session;
 mod shared_artifact;
@@ -44,20 +45,25 @@ pub use knowledge::{
     MAX_SHARED_DETAIL_CHARS, MAX_SHARED_TOPICS, ShareError, SharedDetail, SharedHit,
     UnsignedKnowledge, check_share, fold_knowledge, fold_knowledge_opened, fold_space,
 };
-pub use lane_keys::{Bytes, GroupCipher, LaneKey, current_devices, sealed_aad, usable_key};
+pub use lane_keys::{
+    Bytes, GroupCipher, LaneKey, contributor_key, current_devices, sealed_aad, usable_key,
+};
 pub use link::{InvitePreview, JOIN_LINK_PREFIX, JoinLink, LinkError, MAX_JOIN_LINK_CHARS};
 pub use membership::{MembershipBody, MembershipOp, Role, UnsignedOp};
 pub use pairing::{
-    INVITE_LIFETIME_MS, Invite, InviteBook, InviteId, InviteKind, PairingFailure, PairingStage,
-    PairingStep, PendingInvite, RedeemError, SHORT_CODE_LIFETIME_MS, SavedInvite, ShortCodeWindow,
-    code_hint, code_transcript, format_code, invite_proof, normalise_code, short_code_secret,
-    time_left_label,
+    INVITE_LIFETIME_MS, Invite, InviteBook, InviteHandover, InviteId, InviteKind, MAX_LINK_BACKUPS,
+    PairingFailure, PairingStage, PairingStep, PendingInvite, RedeemError, Redeemed,
+    SHORT_CODE_LIFETIME_MS, SavedInvite, ShortCodeWindow, backup_may_admit, code_hint,
+    code_transcript, format_code, invite_proof, may_hand_over_invites, normalise_code,
+    short_code_secret, time_left_label,
 };
+pub use relay::{GroupNetworkSettings, MAX_RELAY_CHARS, RelayProblem, check_relay, relay_summary};
 pub use sas::{SAS_EMOJI, ShortAuthString, short_auth_string};
 pub use session::{
     ComputerRow, FIND_NOTES_FROM, FIND_PEOPLE_FROM, GroupCommand, GroupEvent, GroupNetwork,
     GroupProblem, GroupSummary, GroupsView, JoinWaiting, NOTES_PAGE, ONLINE_WINDOW_MS, PersonRow,
-    presence_label, removal_warning, role_label, share_from_chat, shareable_text, shareable_topics,
+    ROLE_CHOICES, correction_targets, presence_label, removal_warning, role_explained, role_label,
+    role_name, share_from_chat, shareable_text, shareable_topics,
 };
 pub use shared_artifact::{
     ArtifactShareError, MAX_ORIGIN_CHARS, MAX_SHARED_ARTIFACT_BYTES, MAX_SHARED_LANGUAGE_CHARS,

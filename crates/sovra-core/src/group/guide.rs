@@ -156,19 +156,21 @@ impl GroupPage {
             Self::People => &[
                 "Each person can have more than one computer, like a laptop and a desktop.",
                 "An admin is someone in charge: they can invite and remove people. Make a second admin so the group is never stuck if a computer is lost.",
+                "An admin chooses what each person can do under their name: Member, Viewer (can read, can't add), Contributor (can add, can't read) or Admin.",
                 "To leave the group, press Leave this group at the bottom.",
             ],
             Self::Invite => &[
-                "Type their name and press Create invite link. The link is copied for you.",
+                "Type their name, choose what they can do, and press Create invite link. The link is copied for you.",
                 "Paste it into an email or a message and send it to them. (Right-click and choose Paste, or press Ctrl and V.) They can be anywhere: the link works over the internet for 7 days.",
                 "They need Sovra on their computer. Once it is installed, they open Groups, choose Join a group, and paste the link.",
-                "Have Sovra open on this computer when they join. If it's switched off, their computer keeps trying and joins as soon as yours is back.",
+                "Have Sovra open on this computer when they join. If it's off, another admin's computer can let them in. Otherwise theirs keeps trying and joins as soon as one of you is back.",
                 "Sitting next to them? Press They're sitting next to me instead, and read out the six numbers.",
             ],
             Self::Notes => &[
                 "Type something useful, like “The dentist is Dr Patel, 01234 567890”.",
                 "Choose who should see it: everyone, or just one person.",
                 "Press Share. Now when anyone asks Sovra in a chat, it can answer with your note and say it came from you.",
+                "Something wrong in a note? Press Correct under it and write the right words. Everyone then sees the corrected note.",
             ],
             Self::Helpers => &[
                 "A helper is a ready-made assistant for one kind of job, like planning meals. Read what it says first.",

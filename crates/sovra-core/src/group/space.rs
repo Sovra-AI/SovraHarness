@@ -92,6 +92,32 @@ impl Space {
         }
     }
 
+    /// Whether `person`'s role lets them read this space. Everyone reads a
+    /// two-person space they are in (it was shared with them by name); the whole
+    /// group and its departments are read only by roles that read, so a
+    /// Contributor adds to them without seeing them.
+    fn read_by(&self, roster: &GroupState, person: &PersonId) -> bool {
+        match self {
+            Self::Pair { .. } => true,
+            Self::Group | Self::Department { .. } => roster
+                .people
+                .get(person)
+                .is_some_and(|member| member.role.reads()),
+        }
+    }
+
+    /// When `me` belongs to this space but cannot read it (a Contributor): its own
+    /// person's computers, which hold the key it adds with. `None` otherwise.
+    pub fn contributor_devices(
+        &self,
+        roster: &GroupState,
+        me: &DeviceId,
+    ) -> Option<BTreeSet<DeviceId>> {
+        let member = roster.owner_of(me)?;
+        (self.includes_now(roster, &member.person) && !self.read_by(roster, &member.person))
+            .then(|| member.devices.keys().copied().collect())
+    }
+
     /// For a pair, the person who is not `me`.
     pub fn other(&self, me: &PersonId) -> Option<PersonId> {
         match self {
@@ -105,7 +131,9 @@ impl Space {
         roster
             .people
             .values()
-            .filter(|member| self.includes_now(roster, &member.person))
+            .filter(|member| {
+                self.includes_now(roster, &member.person) && self.read_by(roster, &member.person)
+            })
             .flat_map(|member| member.devices.keys().copied())
             .collect()
     }
@@ -115,15 +143,19 @@ impl Space {
     /// computers of its current members.
     pub fn reaches(&self, roster: &GroupState, device: &DeviceId) -> bool {
         match self {
-            Self::Group => true,
+            // A computer that is not in the roster (yet) is judged by the
+            // caller; one that is gets the group's history only if it reads.
+            Self::Group => roster
+                .owner_of(device)
+                .is_none_or(|member| member.role.reads()),
             Self::Pair { .. } => roster
                 .owner_of(device)
                 .map(|member| member.person)
                 .or_else(|| roster.former_devices.get(device).map(|(person, _)| *person))
                 .is_some_and(|person| self.includes(roster, &person)),
-            Self::Department { .. } => roster
-                .owner_of(device)
-                .is_some_and(|member| self.includes_now(roster, &member.person)),
+            Self::Department { .. } => roster.owner_of(device).is_some_and(|member| {
+                self.includes_now(roster, &member.person) && member.role.reads()
+            }),
         }
     }
 }

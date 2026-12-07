@@ -427,11 +427,15 @@ impl Computer {
             AgentConfig::default(),
             RuntimeServices {
                 groups: Some(GroupServices {
-                    transport: Box::new(move || Box::pin(async move { Ok(transport) })),
+                    transport: Box::new(move |_relay| {
+                        let transport = transport.clone();
+                        Box::pin(async move { Ok(transport) })
+                    }),
                     store: store.clone(),
                     qr: None,
                     helper_model: helper,
                     more: Some(more.clone()),
+                    network: None,
                 }),
                 training,
                 ..RuntimeServices::default()
@@ -3331,4 +3335,361 @@ async fn starting_another_group_can_be_abandoned_and_a_stranger_to_a_group_is_re
             "This computer isn't in that group any more.".into()
         )
     );
+}
+
+fn invite_as(name: &str, role: Role) -> GroupCommand {
+    GroupCommand::InvitePerson {
+        name: name.into(),
+        role,
+    }
+}
+
+async fn joined(net: &Arc<Network>, n: u8, link: String, people: usize) -> Computer {
+    let computer = Computer::start(net, n);
+    computer.send(GroupCommand::Join {
+        link,
+        computer_name: format!("Computer {n}"),
+    });
+    computer.roster(|state| state.people.len() == people).await;
+    computer
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_contributor_adds_what_the_family_reads_and_a_viewer_only_reads() {
+    let net = Arc::new(Network::default());
+    let mum = founded(&net, 91).await;
+    mum.send(invite_as("Grandad", Role::Viewer));
+    let grandad = joined(&net, 92, mum.link().await, 2).await;
+    mum.send(invite_as("Babysitter", Role::Contributor));
+    let babysitter = joined(&net, 93, mum.link().await, 3).await;
+    let roles = mum.roster(|state| state.people.len() == 3).await;
+    assert_eq!(roles.role_of(&grandad.device), Some(Role::Viewer));
+    assert_eq!(roles.role_of(&babysitter.device), Some(Role::Contributor));
+
+    mum.send(GroupCommand::Share {
+        text: "The spare key is under the blue pot".into(),
+        about: Vec::new(),
+        with: None,
+    });
+    grandad.knowledge(|details| has(details, "blue pot")).await;
+    let holders = lane_keys(&mum.store);
+    assert_eq!(holders.len(), 1);
+    assert!(
+        !holders[0].1.contains(&babysitter.device),
+        "the babysitter never gets the family's key"
+    );
+
+    babysitter.send(GroupCommand::Share {
+        text: "Milk is running low".into(),
+        about: Vec::new(),
+        with: None,
+    });
+    let own = babysitter.knowledge(|details| has(details, "Milk")).await;
+    assert!(!has(&own, "blue pot"));
+    mum.knowledge(|details| has(details, "Milk")).await;
+    grandad.knowledge(|details| has(details, "Milk")).await;
+    // Catching up still brings the babysitter nothing of the family's.
+    babysitter.send(GroupCommand::CheckNow);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let saved =
+        serde_json::to_string(&*babysitter.store.0.lock().expect("not poisoned")).expect("encodes");
+    let mums_ops = mum.store.0.lock().expect("not poisoned").knowledge.len();
+    let babysitters_ops = babysitter
+        .store
+        .0
+        .lock()
+        .expect("not poisoned")
+        .knowledge
+        .len();
+    assert!(babysitters_ops < mums_ops, "{saved}");
+
+    grandad.send(GroupCommand::Share {
+        text: "Grandad was here".into(),
+        about: Vec::new(),
+        with: None,
+    });
+    assert!(matches!(
+        grandad.problem().await,
+        sovra_core::group::GroupProblem::Other(_) | sovra_core::group::GroupProblem::NotAllowed
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_admin_lets_someone_in_while_the_inviting_computer_is_off() {
+    let net = Arc::new(Network::default());
+    let mum = founded(&net, 94).await;
+    mum.send(invite_as("Dad", Role::Admin));
+    let dad = joined(&net, 95, mum.link().await, 2).await;
+    mum.roster(|state| state.people.len() == 2).await;
+
+    mum.send(invite_as("Grandad", Role::Viewer));
+    let link = mum.link().await;
+    let parsed =
+        sovra_core::group::JoinLink::parse(&link, sovra_core::Timestamp(0)).expect("a valid link");
+    assert_eq!(
+        parsed.backups,
+        vec![dad.device],
+        "the link names Dad's computer"
+    );
+    // Dad's computer holds Mum's invite too.
+    tokio::time::timeout(WAIT, async {
+        while !dad
+            .store
+            .0
+            .lock()
+            .expect("not poisoned")
+            .invites
+            .iter()
+            .any(|saved| saved.issuer == Some(mum.device))
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("Dad holds the invite");
+
+    // Mum's computer is switched off; Dad's notices on its next catch-up.
+    net.off.lock().expect("not poisoned").insert(mum.device);
+    dad.send(GroupCommand::CheckNow);
+    // This catch-up starting, then ending: only then has Mum missed it.
+    dad.wait(|event| match event {
+        GroupEvent::Network(network) if network.checking => Some(()),
+        _ => None,
+    })
+    .await;
+    dad.wait(|event| match event {
+        GroupEvent::Network(network) if !network.checking => Some(()),
+        _ => None,
+    })
+    .await;
+
+    let grandad = joined(&net, 96, link.clone(), 3).await;
+    let roster = dad.roster(|state| state.people.len() == 3).await;
+    assert_eq!(roster.role_of(&grandad.device), Some(Role::Viewer));
+
+    // Mum comes back: she gets Grandad, and her copy of the link is spent.
+    net.off.lock().expect("not poisoned").remove(&mum.device);
+    mum.send(GroupCommand::CheckNow);
+    mum.roster(|state| state.people.len() == 3).await;
+    mum.invites(<[_]>::is_empty).await;
+    let again = Computer::start(&net, 97);
+    again.send(GroupCommand::Join {
+        link,
+        computer_name: "Someone else".into(),
+    });
+    assert_eq!(
+        again.problem().await,
+        sovra_core::group::GroupProblem::InviteUsed
+    );
+}
+
+type Tries = Arc<Mutex<Vec<Option<String>>>>;
+
+/// A computer whose group start fails with `NoKeychain` until `unlocked`, and
+/// that remembers the relay each start was asked for.
+fn start_flaky(
+    net: &Arc<Network>,
+    n: u8,
+    unlocked: Arc<std::sync::atomic::AtomicBool>,
+    tries: Tries,
+    network: Option<std::path::PathBuf>,
+) -> (Client, async_channel::Receiver<Event>) {
+    let device = DeviceId([n; 32]);
+    let transport: Arc<dyn GroupTransport> = Arc::new(LoopTransport {
+        me: device,
+        net: net.clone(),
+        closed: tokio::sync::Notify::new(),
+        cipher: Arc::new(FakeCipher {
+            me: device,
+            next: std::sync::atomic::AtomicU64::new(0),
+        }),
+    });
+    let client = sovra_runtime::start_with_services(
+        "group-test",
+        AgentConfig::default(),
+        RuntimeServices {
+            groups: Some(GroupServices {
+                transport: Box::new(move |relay| {
+                    tries.lock().expect("not poisoned").push(relay);
+                    let ready = unlocked.load(std::sync::atomic::Ordering::SeqCst);
+                    let transport = transport.clone();
+                    Box::pin(async move {
+                        if ready {
+                            Ok(transport)
+                        } else {
+                            Err(sovra_core::group::GroupProblem::NoKeychain)
+                        }
+                    })
+                }),
+                store: Arc::new(MemoryStore::default()),
+                qr: None,
+                helper_model: None,
+                more: None,
+                network,
+            }),
+            ..RuntimeServices::default()
+        },
+    )
+    .expect("runtime starts");
+    let events = client.events();
+    (client, events)
+}
+
+async fn next_group(
+    events: &async_channel::Receiver<Event>,
+    mut pred: impl FnMut(GroupEvent) -> Option<GroupEvent>,
+) -> GroupEvent {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if let Event::Group(event) = events.recv().await.expect("runtime running")
+                && let Some(found) = pred(*event)
+            {
+                return found;
+            }
+        }
+    })
+    .await
+    .expect("expected group event in time")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn groups_say_why_they_cannot_start_and_start_after_try_again() {
+    let net = Arc::new(Network::default());
+    let unlocked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let tries: Tries = Arc::default();
+    let (client, events) = start_flaky(&net, 98, unlocked.clone(), tries.clone(), None);
+    client
+        .send(Command::Group(GroupCommand::Load))
+        .expect("accepted");
+    let said = next_group(&events, |event| {
+        matches!(event, GroupEvent::Unavailable(_)).then_some(event)
+    })
+    .await;
+    assert_eq!(
+        said,
+        GroupEvent::Unavailable(sovra_core::group::GroupProblem::NoKeychain)
+    );
+    client
+        .send(Command::Group(GroupCommand::InviteComputer))
+        .expect("accepted");
+    let said = next_group(&events, |event| {
+        matches!(event, GroupEvent::Problem(_)).then_some(event)
+    })
+    .await;
+    assert_eq!(
+        said,
+        GroupEvent::Problem(sovra_core::group::GroupProblem::NoKeychain)
+    );
+    // The person unlocks the keychain and presses Try again.
+    unlocked.store(true, std::sync::atomic::Ordering::SeqCst);
+    client
+        .send(Command::Group(GroupCommand::Load))
+        .expect("accepted");
+    next_group(&events, |event| {
+        matches!(event, GroupEvent::Loaded { .. }).then_some(event)
+    })
+    .await;
+    assert!(tries.lock().expect("not poisoned").len() >= 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_without_groups_says_so_instead_of_waiting() {
+    let client = sovra_runtime::start_with_services(
+        "group-test",
+        AgentConfig::default(),
+        RuntimeServices::default(),
+    )
+    .expect("runtime starts");
+    let events = client.events();
+    client
+        .send(Command::Group(GroupCommand::Load))
+        .expect("accepted");
+    let said = next_group(&events, |event| {
+        matches!(event, GroupEvent::Unavailable(_)).then_some(event)
+    })
+    .await;
+    assert!(matches!(
+        said,
+        GroupEvent::Unavailable(sovra_core::group::GroupProblem::Other(_))
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn your_own_relay_is_checked_kept_and_used_from_the_next_start() {
+    let dir = std::env::temp_dir().join(format!(
+        "sovra-relay-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos())
+    ));
+    let file = dir.join("network.json");
+    let net = Arc::new(Network::default());
+    let unlocked = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let tries: Tries = Arc::default();
+    let relay_of = |event: GroupEvent| match event {
+        GroupEvent::Relay(_) => Some(event),
+        _ => None,
+    };
+    {
+        let (client, events) = start_flaky(
+            &net,
+            99,
+            unlocked.clone(),
+            tries.clone(),
+            Some(file.clone()),
+        );
+        client
+            .send(Command::Group(GroupCommand::Load))
+            .expect("accepted");
+        assert_eq!(next_group(&events, relay_of).await, GroupEvent::Relay(None));
+        client
+            .send(Command::Group(GroupCommand::SetRelay {
+                relay: "http://relay.example.com".into(),
+            }))
+            .expect("accepted");
+        let said = next_group(&events, |event| {
+            matches!(event, GroupEvent::Problem(_)).then_some(event)
+        })
+        .await;
+        assert!(matches!(said, GroupEvent::Problem(_)));
+        assert!(!file.exists(), "a refused address is never kept");
+        client
+            .send(Command::Group(GroupCommand::SetRelay {
+                relay: " relay.example.com ".into(),
+            }))
+            .expect("accepted");
+        assert_eq!(
+            next_group(&events, relay_of).await,
+            GroupEvent::Relay(Some("https://relay.example.com/".into()))
+        );
+        drop(client);
+    }
+    let saved = std::fs::read_to_string(&file).expect("kept");
+    assert!(saved.contains("https://relay.example.com/"));
+    let (client, events) = start_flaky(&net, 99, unlocked, tries.clone(), Some(file.clone()));
+    client
+        .send(Command::Group(GroupCommand::Load))
+        .expect("accepted");
+    assert_eq!(
+        next_group(&events, relay_of).await,
+        GroupEvent::Relay(Some("https://relay.example.com/".into()))
+    );
+    assert_eq!(
+        tries
+            .lock()
+            .expect("not poisoned")
+            .last()
+            .cloned()
+            .flatten(),
+        Some("https://relay.example.com/".to_owned()),
+        "the next start uses it"
+    );
+    client
+        .send(Command::Group(GroupCommand::SetRelay {
+            relay: String::new(),
+        }))
+        .expect("accepted");
+    assert_eq!(next_group(&events, relay_of).await, GroupEvent::Relay(None));
+    let _ = std::fs::remove_dir_all(&dir);
 }

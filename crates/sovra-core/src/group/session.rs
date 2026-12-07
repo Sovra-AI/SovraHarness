@@ -156,6 +156,11 @@ pub enum GroupCommand {
         /// stays in its original's space.
         with: Option<PersonId>,
     },
+    /// "Use my own relay": the address typed, checked by `group::check_relay`.
+    /// Empty goes back to the standard relays. Kept for this computer, every group.
+    SetRelay {
+        relay: String,
+    },
 }
 
 /// Something went wrong, in words a person can act on.
@@ -163,6 +168,8 @@ pub enum GroupCommand {
 pub enum GroupProblem {
     /// The OS keychain is unavailable, so this computer has no safe identity.
     NoKeychain,
+    /// The group network could not start on this computer (the log says why).
+    NoNetwork,
     /// The other computer could not be reached (offline, or the network blocks it).
     Unreachable,
     InviteExpired,
@@ -179,7 +186,10 @@ impl GroupProblem {
     pub fn message(&self) -> &str {
         match self {
             Self::NoKeychain => {
-                "This computer can't keep a safe key yet. Turn on the system keychain and try again."
+                "Sovra keeps this computer's group key in the computer's own password store (Keychain on a Mac, Credential Manager on Windows, the keyring on Linux), and it isn't available right now. Unlock it or turn it on, then press Try again."
+            }
+            Self::NoNetwork => {
+                "Groups couldn't start their connection on this computer. Check the internet is on, then press Try again."
             }
             Self::Unreachable => {
                 "Couldn't reach the other computer. Check both are online and try again."
@@ -259,8 +269,13 @@ pub enum GroupEvent {
     /// This computer was removed from, or left, its group.
     LeftGroup,
     Problem(GroupProblem),
+    /// Groups cannot start on this computer at all, and why. The page says so
+    /// instead of "Getting your group ready…"; `Load` tries again.
+    Unavailable(GroupProblem),
     /// This computer's audit history: what it shared and gave out, re-checked.
     Audit(crate::swarm::audit::AuditSummary),
+    /// The relay this computer uses: its own (`Some`), or the standard ones.
+    Relay(Option<String>),
 }
 
 /// One of this computer's groups, for the list to switch between them.
@@ -345,6 +360,9 @@ pub struct JoinWaiting {
     pub inviter_name: String,
     /// How many times this computer has tried so far.
     pub tries: u32,
+    /// How many other admin computers the link named, which can let this one in
+    /// too while the inviter's is off.
+    pub backups: usize,
 }
 
 impl JoinWaiting {
@@ -360,9 +378,15 @@ impl JoinWaiting {
         } else {
             format!("“{}”", self.group_name.trim())
         };
-        format!(
-            "Waiting for {who}'s computer to answer. Ask {who} to switch it on and open Sovra. You'll join {group} by itself as soon as it answers, so you can leave this open."
-        )
+        if self.backups == 0 {
+            format!(
+                "Waiting for {who}'s computer to answer. Ask {who} to switch it on and open Sovra. You'll join {group} by itself as soon as it answers, so you can leave this open."
+            )
+        } else {
+            format!(
+                "Waiting for {who}'s computer, or another admin's, to answer. Any of them can let you in: ask {who} or another admin of the group to open Sovra. You'll join {group} by itself as soon as one answers, so you can leave this open."
+            )
+        }
     }
 }
 
@@ -437,9 +461,50 @@ pub const fn role_label(role: Role) -> &'static str {
     match role {
         Role::Admin => "Admin — can add and remove people",
         Role::Member => "Member — can read and add",
-        Role::Viewer => "Viewer — can read",
-        Role::Contributor => "Contributor — can add, can't read",
+        Role::Viewer => "Viewer — can read, can't add",
+        Role::Contributor => "Contributor — can add, can't read the group's notes",
     }
+}
+
+/// The roles a person can be given, in the order the role picker shows them:
+/// the everyday one first, then less, then more.
+pub const ROLE_CHOICES: [Role; 4] = [Role::Member, Role::Viewer, Role::Contributor, Role::Admin];
+
+/// One word for a role, for the role picker's buttons.
+pub const fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::Admin => "Admin",
+        Role::Member => "Member",
+        Role::Viewer => "Viewer",
+        Role::Contributor => "Contributor",
+    }
+}
+
+/// One plain sentence saying what a role lets someone do, under the role picker.
+pub const fn role_explained(role: Role) -> &'static str {
+    match role {
+        Role::Admin => {
+            "Can do everything a member can, and also invite people, remove people and change what they can do."
+        }
+        Role::Member => "Can read what the group shares and add their own notes.",
+        Role::Viewer => {
+            "Can read what the group shares, but can't add, agree with or correct anything. Good for someone who just needs to know."
+        }
+        Role::Contributor => {
+            "Can add notes for the group, but can't read what the group shares, except things shared just with them. Good for a helper who only adds, like a babysitter. Things their computer already received stay on it."
+        }
+    }
+}
+
+/// The details a correction of `detail` replaces: the detail itself and, when
+/// people disagree about it, every other version still in that disagreement, so
+/// one correction settles it.
+pub fn correction_targets(detail: &SharedDetail) -> Vec<OpHash> {
+    let mut targets = vec![detail.id];
+    if let super::knowledge::DetailStatus::Disputed { with, .. } = &detail.status {
+        targets.extend(with.iter().copied().filter(|other| *other != detail.id));
+    }
+    targets
 }
 
 /// The honest message before removing a computer.
@@ -462,6 +527,10 @@ pub struct GroupsView {
     pub short_code: Option<(String, Timestamp)>,
     pub problem: Option<GroupProblem>,
     pub loaded: bool,
+    /// Why Groups cannot start on this computer, until a `Load` succeeds.
+    pub unavailable: Option<GroupProblem>,
+    /// This computer's own relay, when it uses one instead of the standard ones.
+    pub relay: Option<String>,
     /// Shared details, newest first.
     pub knowledge: Vec<SharedDetail>,
     /// Shared artifact versions, latest versions first.
@@ -508,6 +577,8 @@ impl Default for GroupsView {
             short_code: None,
             problem: None,
             loaded: false,
+            unavailable: None,
+            relay: None,
             knowledge: Vec::new(),
             artifacts: Vec::new(),
             templates: Vec::new(),
@@ -548,6 +619,7 @@ impl GroupsView {
                 self.this_computer = Some(this_computer);
                 self.group = group;
                 self.loaded = true;
+                self.unavailable = None;
                 self.problem = None;
             }
             GroupEvent::Changed(state) => {
@@ -664,7 +736,13 @@ impl GroupsView {
             GroupEvent::JoinWaiting(waiting) => self.join_waiting = waiting,
             GroupEvent::LeftGroup => self.leave(),
             GroupEvent::Problem(problem) => self.problem = Some(problem),
+            GroupEvent::Unavailable(problem) => {
+                self.unavailable = Some(problem);
+                // The page says what is wrong instead of waiting for ever.
+                self.loaded = false;
+            }
             GroupEvent::Audit(summary) => self.audit = summary,
+            GroupEvent::Relay(relay) => self.relay = relay,
         }
     }
 
@@ -822,6 +900,25 @@ impl GroupsView {
 
     pub fn can_manage(&self) -> bool {
         self.my_role().is_some_and(Role::manages)
+    }
+
+    /// Whether this computer's person may add to the group: share, agree, correct.
+    pub fn can_add(&self) -> bool {
+        self.my_role().is_some_and(Role::writes)
+    }
+
+    /// What this computer's person can't do here, said once at the top of the
+    /// notes page; `None` for members and admins.
+    pub fn role_notice(&self) -> Option<&'static str> {
+        match self.my_role()? {
+            Role::Admin | Role::Member => None,
+            Role::Viewer => Some(
+                "You're a viewer in this group: you can read what's shared, but not add to it. An admin can change that on the People page.",
+            ),
+            Role::Contributor => Some(
+                "You're a contributor in this group: you can add notes for everyone, but the group's notes stay hidden from you, except things shared just with you. An admin can change that on the People page.",
+            ),
+        }
     }
 
     /// Show "Add a second admin so you're never locked out."
