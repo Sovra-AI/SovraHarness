@@ -1909,20 +1909,20 @@ impl Shell {
         // time zone, which only the runtime reads: until it has said, check the
         // name and task here (a blank timing is always valid) and leave the
         // timing to the runtime, which refuses in plain words if it must.
-        let offset = self.state.schedule_tz_offset_minutes;
+        let zone = self.state.schedule_zone.clone();
         let expected = sovra_core::create_in_book(
             &mut sovra_core::ScheduleBook::default(),
             &name,
-            if offset.is_some() { &cadence } else { "" },
+            if zone.is_some() { &cadence } else { "" },
             &prompt,
             None,
             wall_time(),
-            offset.unwrap_or(0),
+            &zone.clone().unwrap_or_else(sovra_core::LocalZone::utc),
         )
         .map(|item| PendingSchedule {
             name: item.name,
             prompt: item.prompt,
-            cadence: offset.map(|_| item.cadence),
+            cadence: zone.map(|_| item.cadence),
         });
         match expected {
             Ok(expected) => {
@@ -2648,14 +2648,13 @@ struct PendingSchedule {
     cadence: Option<sovra_core::ScheduleCadence>,
 }
 
-/// A one-off's delay is fixed by the runtime at its own instant, so only the
-/// kind of timing can match; repeating rules must match exactly.
+/// A one-off is placed by the runtime at its own instant (a delay from then,
+/// or a date that can turn over at midnight), so only the kind of timing can
+/// match; repeating rules must match exactly.
 fn same_timing(expected: sovra_core::ScheduleCadence, saved: sovra_core::ScheduleCadence) -> bool {
+    use sovra_core::ScheduleCadence::{Once, OnceAt};
     matches!(
         (expected, saved),
-        (
-            sovra_core::ScheduleCadence::Once { .. },
-            sovra_core::ScheduleCadence::Once { .. }
-        )
+        (Once { .. }, Once { .. }) | (OnceAt { .. }, OnceAt { .. })
     ) || expected == saved
 }

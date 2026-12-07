@@ -86,6 +86,21 @@ pub(crate) fn render_schedules_view(
     if !form.compact || !form.open {
         page = page.child(render_stats(stats, form.compact, cx));
     }
+    // Which clock the times below are on, once the scheduler has said.
+    if let Some(zone) = &state.schedule_zone {
+        page = page.child(
+            div()
+                .id("schedules-time-zone")
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .sovra_text(TextRole::Caption, cx)
+                .child(design::paragraph(format!(
+                    "Times are in {}.",
+                    zone.label(state.now())
+                ))),
+        );
+    }
 
     if let Some(error) = form.error {
         page = page.child(
@@ -642,7 +657,7 @@ fn render_schedule_row(
         theme.muted_foreground
     };
     let cadence = item.cadence_label();
-    let next = item.next_run_label(state.now());
+    let next = item.next_run_label(state.now(), &state.schedule_zone_or_utc());
     let last = item.last_result_label(&state.schedule_runs, state.now());
 
     h_flex()

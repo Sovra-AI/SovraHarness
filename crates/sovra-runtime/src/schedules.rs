@@ -10,8 +10,8 @@ use serde_json::json;
 use sovra_adk::{ScheduleTools, SearchClient};
 use sovra_core::connections::{ConnectionCommand, SyncedGroup};
 use sovra_core::{
-    Command, DueFire, Event, ScheduleBook, ScheduleCommand, ScheduleError, ScheduleEvent,
-    ScheduleStore, Timestamp, complete_run, create_in_book, create_research_in_book,
+    Command, DueFire, Event, LocalZone, ScheduleBook, ScheduleCommand, ScheduleError,
+    ScheduleEvent, ScheduleStore, Timestamp, complete_run, create_in_book, create_research_in_book,
     delete_in_book, fail_stale_runs, pause_in_book, resume_in_book, run_now_in_book,
     snapshot_event, tick,
 };
@@ -24,7 +24,7 @@ const SEARCH_LIMIT: Duration = Duration::from_secs(120);
 enum Message {
     Command {
         command: ScheduleCommand,
-        reply: Option<oneshot::Sender<Result<ScheduleBook, String>>>,
+        reply: Option<oneshot::Sender<Result<(ScheduleBook, LocalZone), String>>>,
     },
     RunFinished {
         session_id: String,
@@ -231,7 +231,7 @@ impl ScheduleStore for MemoryScheduleStore {
 
 /// What the scheduler reads from the rest of the runtime. It changes none of it.
 pub(crate) struct Surroundings {
-    pub(crate) offset_clock: OffsetClock,
+    pub(crate) zone_clock: ZoneClock,
     /// Groups the connections actor has stored. Create reads this; it does not send.
     pub(crate) groups: Arc<RwLock<Vec<SyncedGroup>>>,
     pub(crate) search: SearchClient,
@@ -255,7 +255,7 @@ impl SchedulesRuntime {
         surroundings: Surroundings,
     ) -> (Self, Sender<Event>) {
         let Surroundings {
-            offset_clock,
+            zone_clock,
             groups,
             search,
             skills,
@@ -268,8 +268,9 @@ impl SchedulesRuntime {
             book: ScheduleBook::default(),
             events: events.clone(),
             commands_tx,
-            detected_offset: offset_clock(),
-            offset_clock,
+            detected_zone: zone_clock(),
+            zone_clock,
+            told_zone_unknown: false,
             loaded: false,
             last_load_error: None,
             groups,
@@ -329,17 +330,20 @@ impl SchedulesRuntime {
                     })
                     .await
                     .map_err(|_| "Schedules are not running in this session.".to_owned())?;
-                let book = wait
+                let (book, zone) = wait
                     .await
                     .map_err(|_| "The schedule helper stopped unexpectedly.".to_owned())??;
+                let at = now();
                 Ok(json!({
                     "ok": true,
+                    // Times below are on this clock, so "tomorrow" means the person's tomorrow.
+                    "time_zone": zone.label(at),
                     "schedules": book.schedules.iter().map(|item| json!({
                         "id": item.id,
                         "name": item.name,
                         "cadence": item.cadence_label(),
                         "status": item.status.label(),
-                        "next_run": item.next_run_label(now()),
+                        "next_run": item.next_run_label(at, &zone),
                         "prompt": item.prompt,
                         "send": item.send.as_ref().map(|send| json!({
                             "channel": send.channel,
@@ -405,17 +409,20 @@ async fn tap_agent_lifecycle(
     }
 }
 
-/// Reads this computer's UTC offset in minutes, or `None` when it is unknown.
-pub(crate) type OffsetClock = Arc<dyn Fn() -> Option<i32> + Send + Sync>;
+/// Finds this computer's time zone (with its daylight-saving rules), or
+/// `None` when it cannot be found.
+pub(crate) type ZoneClock = Arc<dyn Fn() -> Option<LocalZone> + Send + Sync>;
 
 struct Worker {
     store: Arc<dyn ScheduleStore>,
     book: ScheduleBook,
     events: Sender<Event>,
     commands_tx: Sender<Command>,
-    /// This computer's UTC offset, as last reported by `offset_clock`.
-    detected_offset: Option<i32>,
-    offset_clock: OffsetClock,
+    /// This computer's zone, as last reported by `zone_clock`.
+    detected_zone: Option<LocalZone>,
+    zone_clock: ZoneClock,
+    /// "The zone could not be found" is logged once, not every minute.
+    told_zone_unknown: bool,
     /// The saved tasks are in `book`. Until then the worker keeps retrying and
     /// the store refuses saves, so an unread file is never replaced by an empty one.
     loaded: bool,
@@ -456,10 +463,10 @@ impl Worker {
         self.loaded = true;
         self.last_load_error = None;
         let closed = fail_stale_runs(&mut self.book, now());
-        // Daylight saving or travel since the last session: keep 9:00 at 9:00.
-        let moved = self
-            .detected_offset
-            .is_some_and(|offset| self.book.adopt_timezone(offset));
+        // Place every task in this computer's zone: a move since the last
+        // session, or a book saved before zones were kept. 9:00 stays 9:00.
+        let zone = self.zone();
+        let moved = self.book.follow_zone(&zone);
         if (closed || moved)
             && let Err(error) = self.persist().await
         {
@@ -517,7 +524,7 @@ impl Worker {
             Message::Command { command, reply } => {
                 let result = self.apply_command(command).await;
                 if let Some(reply) = reply {
-                    let _ = reply.send(result);
+                    let _ = reply.send(result.map(|book| (book, self.zone())));
                 }
             }
         }
@@ -542,7 +549,7 @@ impl Worker {
         command: ScheduleCommand,
     ) -> Result<ScheduleBook, String> {
         let at = now();
-        let offset = self.offset();
+        let zone = self.zone();
         let mut created = None;
         match command {
             ScheduleCommand::Load => {
@@ -562,7 +569,7 @@ impl Worker {
                         .map_err(|error| error.to_string())?;
                 }
                 created = Some(
-                    create_in_book(&mut self.book, &name, &cadence, &prompt, send, at, offset)
+                    create_in_book(&mut self.book, &name, &cadence, &prompt, send, at, &zone)
                         .map_err(|error| error.to_string())?,
                 );
             }
@@ -582,7 +589,7 @@ impl Worker {
                         request,
                         &groups,
                         at,
-                        offset,
+                        &zone,
                     )
                     .map_err(|error| error.to_string())?,
                 );
@@ -591,7 +598,8 @@ impl Worker {
                 pause_in_book(&mut self.book, &id).map_err(|error| error.to_string())?;
             }
             ScheduleCommand::Resume { id } => {
-                resume_in_book(&mut self.book, &id, at).map_err(|error| error.to_string())?;
+                resume_in_book(&mut self.book, &id, at, &zone)
+                    .map_err(|error| error.to_string())?;
             }
             ScheduleCommand::Delete { id } => {
                 let _ = delete_in_book(&mut self.book, &id);
@@ -633,20 +641,21 @@ impl Worker {
 
     async fn apply_tick(&mut self, at: Timestamp) -> Result<(), String> {
         let previous = self.book.clone();
-        let previous_offset = self.detected_offset;
-        let moved = self.follow_clock_change();
-        let effect = tick(&mut self.book, at);
+        let previous_zone = self.detected_zone.clone();
+        let moved = self.follow_zone_change();
+        let zone = self.zone();
+        let effect = tick(&mut self.book, at, &zone);
         if !effect.changed() && !moved {
-            // With no task to move, the page still needs the new offset to
-            // check a one-off against this computer's clock.
-            if self.detected_offset != previous_offset {
+            // With no task to move, the page still needs the new zone to show
+            // times and check a one-off against this computer's clock.
+            if self.detected_zone != previous_zone {
                 self.publish_snapshot().await;
             }
             return Ok(());
         }
         if let Err(error) = self.persist_and_snapshot().await {
             self.book = previous;
-            self.detected_offset = previous_offset;
+            self.detected_zone = previous_zone;
             return Err(error);
         }
         for fire in effect.fire {
@@ -722,31 +731,44 @@ impl Worker {
         let _ = self.commands_tx.send(command).await;
     }
 
-    /// Daylight saving or travel while Sovra stays open: move clock-time tasks
-    /// to the new offset before deciding what is due, so 9:00 stays 9:00. An
-    /// unreadable clock keeps the last known offset.
-    fn follow_clock_change(&mut self) -> bool {
-        let Some(offset) = (self.offset_clock)() else {
+    /// Travel, or a new zone in the computer's settings, while Sovra stays
+    /// open: clock-time tasks follow the new zone's wall clock before deciding
+    /// what is due. Zones are compared whole (name and rules), not by today's
+    /// offset. Daylight saving needs nothing here: each run was placed by the
+    /// zone's rules. A zone that cannot be found keeps the last known one.
+    fn follow_zone_change(&mut self) -> bool {
+        let Some(zone) = (self.zone_clock)() else {
+            if !self.told_zone_unknown {
+                self.told_zone_unknown = true;
+                tracing::warn!(
+                    "this computer's time zone could not be found; schedules use the last known UTC offset"
+                );
+            }
             return false;
         };
-        if self.detected_offset == Some(offset) {
+        if self.detected_zone.as_ref() == Some(&zone) {
             return false;
         }
-        self.detected_offset = Some(offset);
-        self.book.adopt_timezone(offset)
+        tracing::info!(
+            zone = zone.name().unwrap_or("unnamed"),
+            "schedules follow this computer's time zone"
+        );
+        self.detected_zone = Some(zone.clone());
+        self.book.follow_zone(&zone)
     }
 
-    /// The offset new tasks are saved with. Without an OS answer, follow the
-    /// newest saved task rather than silently switching everything to UTC.
-    fn offset(&self) -> i32 {
-        self.detected_offset
-            .or_else(|| {
+    /// The zone tasks run in. Without an OS answer, a fixed offset stands in:
+    /// the newest saved task's, rather than silently switching to UTC. The page
+    /// says the zone could not be found.
+    fn zone(&self) -> LocalZone {
+        self.detected_zone.clone().unwrap_or_else(|| {
+            LocalZone::unknown(
                 self.book
                     .schedules
                     .last()
-                    .map(|item| item.tz_offset_minutes)
-            })
-            .unwrap_or(0)
+                    .map_or(0, |item| item.tz_offset_minutes),
+            )
+        })
     }
 
     async fn persist(&self) -> Result<(), String> {
@@ -774,7 +796,7 @@ impl Worker {
     async fn publish_snapshot(&self) {
         let _ = self
             .events
-            .send(Event::Schedule(snapshot_event(&self.book, self.offset())))
+            .send(Event::Schedule(snapshot_event(&self.book, &self.zone())))
             .await;
     }
 }
@@ -809,11 +831,11 @@ fn now() -> Timestamp {
 mod tests {
     use super::*;
 
-    fn surroundings(offset_clock: OffsetClock, search: SearchClient) -> Surroundings {
+    fn surroundings(zone_clock: ZoneClock, search: SearchClient) -> Surroundings {
         let skills = sovra_core::skills::SkillCatalog::new(sovra_core::skills::builtin_skills())
             .expect("built-in skills");
         Surroundings {
-            offset_clock,
+            zone_clock,
             groups: Arc::new(RwLock::new(Vec::new())),
             search,
             skills: Arc::new(RwLock::new(Arc::new(skills))),
@@ -839,7 +861,7 @@ mod tests {
             "Say hello",
             None,
             Timestamp(0),
-            0,
+            &LocalZone::utc(),
         )
         .expect("create");
         store.save(&written).expect("save");
@@ -896,8 +918,16 @@ mod tests {
         let path = dir.join("schedules.json");
         let first = JsonScheduleStore::new(&path);
         let mut book = first.load().expect("first copy opens");
-        create_in_book(&mut book, "Mine", "every hour", "Hi", None, Timestamp(0), 0)
-            .expect("create");
+        create_in_book(
+            &mut book,
+            "Mine",
+            "every hour",
+            "Hi",
+            None,
+            Timestamp(0),
+            &LocalZone::utc(),
+        )
+        .expect("create");
         first.save(&book).expect("first copy saves");
 
         let second = JsonScheduleStore::new(&path);
@@ -961,7 +991,7 @@ mod tests {
             "Say hi",
             None,
             Timestamp(0),
-            0,
+            &LocalZone::utc(),
         )
         .expect("plain");
         // Built directly: saving a research task (group lookup) is covered elsewhere.
@@ -986,7 +1016,7 @@ mod tests {
             events_tx,
             commands_tx,
             &tokio::runtime::Handle::current(),
-            surroundings(Arc::new(|| Some(0)), never_answers),
+            surroundings(Arc::new(|| Some(LocalZone::utc())), never_answers),
         );
         runtime.send(ScheduleCommand::Tick {
             now: Timestamp(HOUR),
@@ -1013,10 +1043,10 @@ mod tests {
         .expect("the worker still answers while the search waits");
     }
 
-    /// Daylight saving while Sovra stays open: the next tick moves a 9:00 task
-    /// to the new offset, so it still runs at 9:00 by the clock on the wall.
+    /// Moving to another zone while Sovra stays open: the next tick moves a
+    /// 9:00 task to the new zone, so it still runs at 9:00 by the wall clock.
     #[tokio::test]
-    async fn a_clock_change_while_open_keeps_the_wall_clock_time() {
+    async fn a_zone_change_while_open_keeps_the_wall_clock_time() {
         const HOUR: i64 = 3_600_000;
         let mut book = ScheduleBook::default();
         create_in_book(
@@ -1026,7 +1056,7 @@ mod tests {
             "Say hi",
             None,
             Timestamp(0),
-            0,
+            &LocalZone::utc(),
         )
         .expect("create");
         assert_eq!(book.schedules[0].next_run_at, Timestamp(9 * HOUR));
@@ -1043,11 +1073,15 @@ mod tests {
             commands_tx,
             &tokio::runtime::Handle::current(),
             surroundings(
-                Arc::new(move || Some(clock.load(std::sync::atomic::Ordering::SeqCst))),
+                Arc::new(move || {
+                    Some(LocalZone::fixed_offset(
+                        clock.load(std::sync::atomic::Ordering::SeqCst),
+                    ))
+                }),
                 SearchClient::from_fn(|_| std::future::pending()),
             ),
         );
-        // The clocks go forward an hour at 02:00; nothing is due yet.
+        // At 02:00 the computer moves an hour east; nothing is due yet.
         offset.store(60, std::sync::atomic::Ordering::SeqCst);
         runtime.send(ScheduleCommand::Tick {
             now: Timestamp(2 * HOUR),
@@ -1090,7 +1124,11 @@ mod tests {
             commands_tx,
             &tokio::runtime::Handle::current(),
             surroundings(
-                Arc::new(move || Some(clock.load(std::sync::atomic::Ordering::SeqCst))),
+                Arc::new(move || {
+                    Some(LocalZone::fixed_offset(
+                        clock.load(std::sync::atomic::Ordering::SeqCst),
+                    ))
+                }),
                 SearchClient::from_fn(|_| std::future::pending()),
             ),
         );
@@ -1099,10 +1137,8 @@ mod tests {
             async move {
                 tokio::time::timeout(Duration::from_secs(5), async {
                     while let Ok(event) = events.recv().await {
-                        if let Event::Schedule(ScheduleEvent::Snapshot {
-                            tz_offset_minutes, ..
-                        }) = event
-                            && tz_offset_minutes == wanted
+                        if let Event::Schedule(ScheduleEvent::Snapshot { zone, .. }) = event
+                            && zone == LocalZone::fixed_offset(wanted)
                         {
                             return;
                         }
@@ -1113,16 +1149,73 @@ mod tests {
             }
         };
         runtime.send(ScheduleCommand::Load);
-        assert!(
-            reported(240).await,
-            "the list carries the computer's offset"
-        );
+        assert!(reported(240).await, "the list carries the computer's zone");
         offset.store(300, std::sync::atomic::Ordering::SeqCst);
         runtime.send(ScheduleCommand::Tick { now: now() });
         assert!(
             reported(300).await,
             "a change is sent with no tasks to move"
         );
+    }
+
+    /// A schedules file written before zones were kept has only offsets. It
+    /// loads, each clock-time task is placed in this computer's zone, and that
+    /// is saved, with nothing run or lost on the way.
+    #[tokio::test]
+    async fn an_older_schedules_file_loads_into_the_computers_zone() {
+        let dir = std::env::temp_dir().join(format!(
+            "sovra-sched-old-{}-{}",
+            std::process::id(),
+            now().0
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("schedules.json");
+        // 9:00 at UTC+4 tomorrow, by the test's clock.
+        let nine = (now().0 / 86_400_000 + 1) * 86_400_000 + 5 * 3_600_000;
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"schedules":[{{"id":"sched-1","name":"Brief",
+                "cadence":{{"daily":{{"hour":9,"minute":0}}}},"prompt":"Brief me",
+                "status":"active","created_at":0,"next_run_at":{nine},
+                "tz_offset_minutes":240}}],"runs":[],"next_seq":1}}"#
+            ),
+        )
+        .expect("old file");
+        let store = Arc::new(JsonScheduleStore::new(&path));
+        let (events_tx, events) = async_channel::unbounded();
+        let (commands_tx, commands) = async_channel::unbounded();
+        let (runtime, _tapped) = SchedulesRuntime::start(
+            Some(Arc::clone(&store) as Arc<dyn ScheduleStore>),
+            events_tx,
+            commands_tx,
+            &tokio::runtime::Handle::current(),
+            surroundings(
+                Arc::new(|| Some(LocalZone::fixed_offset(240))),
+                SearchClient::from_fn(|_| std::future::pending()),
+            ),
+        );
+        runtime.send(ScheduleCommand::Load);
+        let loaded = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Ok(event) = events.recv().await {
+                if let Event::Schedule(ScheduleEvent::Snapshot { schedules, .. }) = event
+                    && !schedules.is_empty()
+                {
+                    return schedules;
+                }
+            }
+            Vec::new()
+        })
+        .await
+        .expect("the older file loads");
+        assert_eq!(loaded[0].next_run_at, Timestamp(nine), "the same run");
+        let due = loaded[0].due_local.map(String::from).unwrap_or_default();
+        assert!(due.ends_with("T09:00"), "{due}");
+        drop(runtime);
+        let saved = std::fs::read_to_string(&path).expect("saved");
+        assert!(saved.contains("due_local"), "{saved}");
+        assert!(commands.try_recv().is_err(), "nothing ran");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A skill is only recognised at the very start of a message, so a task
@@ -1138,7 +1231,7 @@ mod tests {
             commands_tx,
             &tokio::runtime::Handle::current(),
             surroundings(
-                Arc::new(|| Some(0)),
+                Arc::new(|| Some(LocalZone::utc())),
                 SearchClient::from_fn(|_| std::future::pending()),
             ),
         );
@@ -1200,7 +1293,7 @@ mod tests {
                 commands_tx,
                 &tokio::runtime::Handle::current(),
                 surroundings(
-                    Arc::new(|| Some(0)),
+                    Arc::new(|| Some(LocalZone::utc())),
                     SearchClient::from_fn(|_| std::future::pending()),
                 ),
             );
@@ -1255,7 +1348,7 @@ mod tests {
             commands_tx,
             &tokio::runtime::Handle::current(),
             surroundings(
-                Arc::new(|| Some(0)),
+                Arc::new(|| Some(LocalZone::utc())),
                 SearchClient::from_fn(|_| std::future::pending()),
             ),
         );

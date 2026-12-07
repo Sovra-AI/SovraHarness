@@ -361,12 +361,13 @@ fn workspace_pages_and_actions_fit_compact_windows(cx: &mut TestAppContext) {
         "Give me a short briefing of what's on today",
         None,
         sovra_core::Timestamp(1),
-        0,
+        &sovra_core::LocalZone::utc(),
     )
     .unwrap();
     events
         .send_blocking(sovra_core::Event::Schedule(sovra_core::snapshot_event(
-            &book, 0,
+            &book,
+            &sovra_core::LocalZone::utc(),
         )))
         .unwrap();
     events

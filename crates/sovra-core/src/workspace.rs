@@ -445,9 +445,9 @@ pub struct WorkspaceState {
     pub config_cards: Vec<PersonalAiConfigCard>,
     pub schedules: Vec<ScheduleItem>,
     pub schedule_runs: Vec<ScheduleRun>,
-    /// The UTC offset the scheduler saves new tasks with, once it has said.
-    /// Only the runtime reads the computer's clock; the page never guesses it.
-    pub schedule_tz_offset_minutes: Option<i32>,
+    /// The zone the scheduler runs tasks in, once it has said. Only the
+    /// runtime finds this computer's zone; the page never guesses it.
+    pub schedule_zone: Option<crate::schedules::LocalZone>,
     /// This computer's group, folded from [`Event::Group`](crate::Event::Group).
     pub groups: crate::group::GroupsView,
     pub specialists: Vec<SpecialistAgentSpec>,
@@ -555,7 +555,7 @@ impl WorkspaceState {
             training: crate::training::TrainingState::default(),
             groups: crate::group::GroupsView::default(),
             schedule_runs: Vec::new(),
-            schedule_tz_offset_minutes: None,
+            schedule_zone: None,
             specialists,
             routing,
             last_route_evaluation: None,
@@ -1048,8 +1048,16 @@ impl WorkspaceState {
         prompt: &str,
     ) -> Option<ScheduleItem> {
         let mut book = self.schedule_book();
-        let item =
-            create_in_book(&mut book, name, cadence, prompt, None, self.observed_at, 0).ok()?;
+        let item = create_in_book(
+            &mut book,
+            name,
+            cadence,
+            prompt,
+            None,
+            self.observed_at,
+            &self.schedule_zone_or_utc(),
+        )
+        .ok()?;
         self.apply_schedule_book(book);
         Some(item)
     }
@@ -1085,11 +1093,11 @@ impl WorkspaceState {
             ScheduleEvent::Snapshot {
                 schedules,
                 runs,
-                tz_offset_minutes,
+                zone,
             } => {
                 self.schedules.clone_from(schedules);
                 self.schedule_runs.clone_from(runs);
-                self.schedule_tz_offset_minutes = Some(*tz_offset_minutes);
+                self.schedule_zone = Some(zone.clone());
             }
             ScheduleEvent::Fired {
                 schedule_id,
@@ -1284,7 +1292,12 @@ impl WorkspaceState {
         if paused {
             let _ = pause_in_book(&mut book, schedule_id);
         } else {
-            let _ = resume_in_book(&mut book, schedule_id, self.observed_at);
+            let _ = resume_in_book(
+                &mut book,
+                schedule_id,
+                self.observed_at,
+                &self.schedule_zone_or_utc(),
+            );
         }
         self.apply_schedule_book(book);
     }
@@ -1319,7 +1332,19 @@ impl WorkspaceState {
     }
 
     pub fn schedule_stats(&self) -> ScheduleStats {
-        compute_stats(&self.schedule_book(), self.observed_at)
+        compute_stats(
+            &self.schedule_book(),
+            self.observed_at,
+            &self.schedule_zone_or_utc(),
+        )
+    }
+
+    /// The scheduler's zone, or UTC before it has said (there are no tasks
+    /// to show until it has).
+    pub fn schedule_zone_or_utc(&self) -> crate::schedules::LocalZone {
+        self.schedule_zone
+            .clone()
+            .unwrap_or_else(crate::schedules::LocalZone::utc)
     }
 
     fn fold_event(&mut self, event: &Event) -> Option<String> {

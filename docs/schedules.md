@@ -75,24 +75,40 @@ not start because no AI is connected, that you stopped, or whose search failed i
 recorded as **Didn't finish** with its reason, never as a success. A scheduled
 web search runs beside the scheduler, so a slow search does not delay other tasks.
 
-Each task stores the UTC offset it runs in. The runtime reads the computer's
-offset at startup. When it differs from a task's saved offset (daylight saving
-or travel), the task moves to the new offset and keeps its wall-clock time:
-9:00 stays 9:00. A one-off set for a time on the clock (`tomorrow at 9`,
-`tonight`, `next Friday at 4pm`) moves the same way, so it still runs at 9:00.
-"Every N hours" and delay one-offs (`in 3 hours`) keep their exact instant.
-Sovra checks the offset again at least once a minute, so a change while it stays
-open is followed too. A task set inside the hour that a clock change skips runs
-straight after the change; one inside the hour that happens twice runs once.
-Sovra knows only the computer's current offset, not a time-zone calendar: a
-task follows a change when the computer's clock makes it, which is why it must
-be open (or opened again) to notice.
-If the offset cannot be read, new tasks use the newest saved task's offset (UTC
-when there are none) and saved tasks are left alone. The scheduler tells the
-Schedules page which offset it uses, and the page checks a one-off against that
-offset; until the scheduler has said, the page leaves that check to the scheduler.
 Runs more than a week ahead show their date.
 The run history retains at most 200 entries across the schedule book.
+
+### Time zones
+
+Tasks run on the clock of the computer's own time zone, by name (for example
+`Asia/Dubai` or `Europe/London`), with that zone's rules for daylight saving and
+half-hour offsets. The Schedules page says which, for example "Times are in
+Dubai time." On Windows the system zone is mapped to its standard name and
+Sovra's bundled zone rules are used, so every platform agrees.
+
+- A repeating task is kept as its time on the clock ("9:00 on weekdays"), and
+  a dated one-off (`tomorrow at 9`, `next Friday at 4pm`, `tonight at 12`,
+  `on 25 Dec at 9`) as a date and time on the clock. The moment it runs is
+  worked out from the zone's rules for that date, so a run on the far side of
+  a daylight-saving change is right whether or not Sovra was open across it.
+  Only delays (`in 3 hours`) and `every N hours` are fixed moments.
+- A time the clocks skip (02:30 on a spring-forward night) runs at the first
+  moment after the jump (03:00); it is never skipped. A time that happens twice
+  (01:30 on a fall-back night) runs once, at the first.
+- If the computer's zone changes (travel, or a new zone in its settings),
+  clock-time tasks follow the new zone's wall clock, like a phone alarm: 9:00
+  stays 9:00. If that makes today's time already past, it runs once straight
+  away, as a missed run does. Delays keep their moment. Sovra looks again at
+  startup and at least once a minute while open.
+- If the zone cannot be found, Sovra uses the newest saved task's offset (UTC
+  when there are none) with no daylight saving, logs it once, and the page says
+  "Sovra could not find this computer's time zone".
+- Schedules saved by older versions (which kept only an offset) load as they
+  were: each clock-time task keeps its next run and moves into the zone from
+  there, without losing or repeating a run.
+- The page checks a one-off against the zone the scheduler reports; until the
+  scheduler has said, the page leaves that check to the scheduler.
+
 
 ## Timed messages
 
@@ -109,7 +125,7 @@ from that search, and sent to the one group named when you confirmed. A unique
 group name is stored as that group's id. Nothing is sent when the job is saved.
 If the name matches more than one group, or none, the job is refused in plain
 words and is not scheduled. `every morning at 6:15 am` and `every morning at 615 am`
-both mean every day at 06:15 in the task's saved UTC offset. At offset +240
+both mean every day at 06:15 in the computer's time zone. In Dubai (UTC+4)
 (Dubai / UAE), 06:15 local is 02:15 UTC. The app must be running and WhatsApp
 connected when the job fires. A disconnected WhatsApp records a failed run and
 sends nothing. A second fire while that run is still going is recorded as

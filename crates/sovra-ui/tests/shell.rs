@@ -232,11 +232,14 @@ fn confirm_schedule(
         prompt,
         None,
         sovra_core::Timestamp(1),
-        0,
+        &sovra_core::LocalZone::utc(),
     )
     .expect("schedule test fixture is available");
     events
-        .send_blocking(Event::Schedule(sovra_core::snapshot_event(&book, 0)))
+        .send_blocking(Event::Schedule(sovra_core::snapshot_event(
+            &book,
+            &sovra_core::LocalZone::utc(),
+        )))
         .expect("schedule test fixture is available");
     events
         .send_blocking(Event::Schedule(sovra_core::ScheduleEvent::Created {
@@ -2944,11 +2947,14 @@ fn schedule_save_keeps_the_draft_until_confirmed_and_can_retry(cx: &mut TestAppC
         "Check the garden",
         None,
         sovra_core::Timestamp(1),
-        0,
+        &sovra_core::LocalZone::utc(),
     )
     .unwrap();
     events
-        .send_blocking(Event::Schedule(sovra_core::snapshot_event(&book, 0)))
+        .send_blocking(Event::Schedule(sovra_core::snapshot_event(
+            &book,
+            &sovra_core::LocalZone::utc(),
+        )))
         .unwrap();
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(16));
@@ -3029,7 +3035,7 @@ fn a_dated_one_off_save_is_acknowledged_though_the_runtime_placed_it(cx: &mut Te
         "Say good morning",
         None,
         sovra_core::Timestamp(1_800_000_123_456),
-        240,
+        &sovra_core::LocalZone::fixed_offset(240),
     )
     .unwrap();
     events
@@ -3100,7 +3106,12 @@ fn the_form_checks_a_one_off_in_the_time_zone_the_runtime_reports(cx: &mut TestA
     // Find a zone and a time whose answer differs from UTC's and will not
     // change while the test runs, whatever the time of day.
     let accepted = |phrase: &str, at: i64, offset: i32| {
-        sovra_core::parse_cadence(phrase, sovra_core::Timestamp(at), offset).is_ok()
+        sovra_core::parse_cadence(
+            phrase,
+            sovra_core::Timestamp(at),
+            &sovra_core::LocalZone::fixed_offset(offset),
+        )
+        .is_ok()
     };
     let (offset, phrase, here) = (-12 * 60..=14 * 60)
         .step_by(30)
@@ -3133,7 +3144,7 @@ fn the_form_checks_a_one_off_in_the_time_zone_the_runtime_reports(cx: &mut TestA
     events
         .send_blocking(Event::Schedule(sovra_core::snapshot_event(
             &sovra_core::ScheduleBook::default(),
-            offset,
+            &sovra_core::LocalZone::fixed_offset(offset),
         )))
         .unwrap();
     cx.executor()
@@ -3141,11 +3152,15 @@ fn the_form_checks_a_one_off_in_the_time_zone_the_runtime_reports(cx: &mut TestA
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| {
         assert_eq!(
-            shell.read(cx).workspace().schedule_tz_offset_minutes,
-            Some(offset)
+            shell.read(cx).workspace().schedule_zone,
+            Some(sovra_core::LocalZone::fixed_offset(offset))
         );
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Schedules, cx));
         window.render_frame(cx);
+        assert!(
+            window.find("schedules-time-zone").visible(),
+            "the page says which clock its times are on"
+        );
         window.click("schedule-empty-create-btn", cx);
         window.click("schedule-name-input", cx);
         window.input("Note", cx);

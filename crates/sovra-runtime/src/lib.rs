@@ -723,7 +723,7 @@ async fn serve(
         commands_tx,
         &handle,
         schedules::Surroundings {
-            offset_clock: Arc::new(local_offset_minutes),
+            zone_clock: Arc::new(local_zone),
             groups: known_groups,
             search: schedule_search_override.unwrap_or_else(|| search.clone()),
             skills: Arc::clone(&skills.catalog),
@@ -1427,12 +1427,15 @@ async fn open_memory(factory: Option<MemoryFactory>) -> Option<Arc<dyn MemorySto
     Some(store)
 }
 
-/// This computer's offset from UTC right now. Read fresh each time so a
-/// daylight-saving change is seen while the app stays open. `None` when the
-/// time zone cannot be found, rather than a silent guess of UTC.
-fn local_offset_minutes() -> Option<i32> {
-    let zone = jiff::tz::TimeZone::try_system().ok()?;
-    Some(zone.to_offset(jiff::Timestamp::now()).seconds() / 60)
+/// This computer's time zone, with its name and daylight-saving rules. Read
+/// fresh each time so a change of zone is seen while the app stays open.
+/// `None` when the zone cannot be found, rather than a silent guess of UTC.
+/// On Windows the system zone is mapped to its IANA name and the bundled zone
+/// database is used, so the rules are the same on every platform.
+pub(crate) fn local_zone() -> Option<sovra_core::LocalZone> {
+    jiff::tz::TimeZone::try_system()
+        .ok()
+        .map(sovra_core::LocalZone::new)
 }
 
 fn now() -> Timestamp {

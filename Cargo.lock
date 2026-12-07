@@ -15521,6 +15521,7 @@ dependencies = [
  "criterion",
  "csv",
  "divan",
+ "jiff",
  "jsonschema 0.47.0",
  "rust-stemmers",
  "rust_decimal",

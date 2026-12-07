@@ -27,9 +27,17 @@ package version.
   in the morning, the Schedules form could say "That time has already passed" for a
   time later today and not save it. The form now uses this computer's own time zone,
   as Sovra's scheduler reports it.
-- **"Tomorrow at 9" stays at 9 across a clock change.** A one-off set for a time on
-  the clock (tomorrow, tonight, next Friday) now follows daylight saving like a daily
-  task, instead of running an hour early or late. "In 3 hours" is still three hours.
+- **Scheduled tasks follow your real time zone, by name.** Sovra now uses your
+  computer's time zone (for example Dubai or London) with its own daylight-saving
+  rules, and the Schedules page says which ("Times are in London time"). A task at
+  9:00 runs at 9:00 by your clock on both sides of a clock change, even if Sovra was
+  closed when the clocks changed, and "tomorrow at 9" or "next Friday at 4pm" set
+  before a change still runs at that time. A time the clocks skip runs straight after
+  the jump, and a time that happens twice runs once. If you travel or change your
+  computer's zone, tasks keep their time on the new clock, like a phone alarm. "In 3
+  hours" is still three hours. Half-hour zones such as India work too. Tasks saved by
+  older versions carry over without losing or repeating a run. A one-off can also
+  name a date, such as "on 25 Dec at 9", and the task list shows that date.
 - **A scheduled task can ask your team of helpers.** Start the task with `/team`, like
   `/team plan this week's meals`, and it goes to your helpers the same way it does in
   chat. Before, `/team` in a task was refused. `/team` with nothing after it is refused

@@ -232,6 +232,12 @@ const CORE_ALLOWED_EXTERNAL: &[&str] = &[
     "rust-stemmers",
     "rust_decimal",
     "time",
+    // Time-zone arithmetic for schedules: a wall-clock time ("weekdays at 9")
+    // becomes an instant through the zone's own rules (daylight saving gaps and
+    // folds, half-hour zones). Core only uses `TimeZone` values the runtime hands
+    // in; `core_reads_no_zone_or_clock` below keeps it from finding the system
+    // zone, opening the zone database or reading the clock.
+    "jiff",
     "blake3",
     "serde",
     "serde_json",
@@ -240,6 +246,48 @@ const CORE_ALLOWED_EXTERNAL: &[&str] = &[
     "async-trait",
     "url",
 ];
+
+/// `jiff` calls that read this computer (its zone, the zone database, the clock).
+/// Core receives zones and instants from the runtime instead, so it stays pure.
+const CORE_FORBIDDEN_JIFF: &[&str] = &[
+    "TimeZone::system",
+    "TimeZone::try_system",
+    "TimeZone::get",
+    "TimeZone::try_get",
+    "tz::db",
+    "Timestamp::now",
+    "Zoned::now",
+    "Date::today",
+];
+
+/// Every `.rs` file under `crate_dir` (sources, tests and benches) that uses a
+/// [`CORE_FORBIDDEN_JIFF`] call. Tests build zones from POSIX rules instead.
+fn core_reads_no_zone_or_clock(crate_dir: &Path) -> anyhow::Result<Vec<String>> {
+    let mut violations = Vec::new();
+    let mut pending = vec![crate_dir.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in
+            std::fs::read_dir(&dir).with_context(|| format!("reading {}", dir.display()))?
+        {
+            let path = entry?.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let text = std::fs::read_to_string(&path)?;
+                for call in CORE_FORBIDDEN_JIFF {
+                    if text.contains(call) {
+                        violations.push(format!(
+                            "`sovra-core` must not read the computer's zone, zone database or \
+                             clock: `{call}` in {} (the runtime passes a TimeZone in)",
+                            path.display()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(violations)
+}
 
 pub(crate) fn check(root: &Path) -> anyhow::Result<()> {
     let output = Command::new(env!("CARGO"))
@@ -301,6 +349,10 @@ pub(crate) fn check(root: &Path) -> anyhow::Result<()> {
             }
         }
     }
+
+    violations.extend(core_reads_no_zone_or_clock(
+        &root.join("crates/sovra-core"),
+    )?);
 
     if violations.is_empty() {
         println!(
