@@ -62,7 +62,7 @@ fn schedules(c: &mut Criterion) {
         b.iter(|| timeline_marks(black_box(&book), now, TimelineRange::Days30));
     });
     group.bench_function("snapshot_full_book", |b| {
-        b.iter(|| snapshot_event(black_box(&book)));
+        b.iter(|| snapshot_event(black_box(&book), 240));
     });
     group.bench_function("save_json_full_book", |b| {
         b.iter(|| serde_json::to_vec_pretty(black_box(&book)).expect("json"));

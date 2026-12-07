@@ -445,6 +445,9 @@ pub struct WorkspaceState {
     pub config_cards: Vec<PersonalAiConfigCard>,
     pub schedules: Vec<ScheduleItem>,
     pub schedule_runs: Vec<ScheduleRun>,
+    /// The UTC offset the scheduler saves new tasks with, once it has said.
+    /// Only the runtime reads the computer's clock; the page never guesses it.
+    pub schedule_tz_offset_minutes: Option<i32>,
     /// This computer's group, folded from [`Event::Group`](crate::Event::Group).
     pub groups: crate::group::GroupsView,
     pub specialists: Vec<SpecialistAgentSpec>,
@@ -552,6 +555,7 @@ impl WorkspaceState {
             training: crate::training::TrainingState::default(),
             groups: crate::group::GroupsView::default(),
             schedule_runs: Vec::new(),
+            schedule_tz_offset_minutes: None,
             specialists,
             routing,
             last_route_evaluation: None,
@@ -1078,9 +1082,14 @@ impl WorkspaceState {
 
     fn apply_schedule_event(&mut self, event: &ScheduleEvent) {
         match event {
-            ScheduleEvent::Snapshot { schedules, runs } => {
+            ScheduleEvent::Snapshot {
+                schedules,
+                runs,
+                tz_offset_minutes,
+            } => {
                 self.schedules.clone_from(schedules);
                 self.schedule_runs.clone_from(runs);
+                self.schedule_tz_offset_minutes = Some(*tz_offset_minutes);
             }
             ScheduleEvent::Fired {
                 schedule_id,

@@ -189,6 +189,11 @@ pub struct ScheduleItem {
     pub created_at: Timestamp,
     pub next_run_at: Timestamp,
     pub tz_offset_minutes: i32,
+    /// A one-off set for a time on the clock ("tomorrow at 9"), not after an
+    /// amount of time ("in 3 hours"). It follows a clock change, as a daily task
+    /// does, so daylight saving cannot move it an hour. Absent on older books.
+    #[serde(default)]
+    pub wall_clock: bool,
 }
 
 impl ScheduleItem {
@@ -315,6 +320,10 @@ impl ScheduleBook {
                 ScheduleCadence::Daily { .. }
                 | ScheduleCadence::Weekdays { .. }
                 | ScheduleCadence::Weekly { .. } => {
+                    item.next_run_at =
+                        Timestamp(item.next_run_at.0.saturating_add(shift * MINUTE_MS));
+                }
+                ScheduleCadence::Once { .. } if item.wall_clock => {
                     item.next_run_at =
                         Timestamp(item.next_run_at.0.saturating_add(shift * MINUTE_MS));
                 }
@@ -477,6 +486,9 @@ pub enum ScheduleEvent {
     Snapshot {
         schedules: Vec<ScheduleItem>,
         runs: Vec<ScheduleRun>,
+        /// The UTC offset new tasks are saved with: the computer's own, as the
+        /// runtime reads it. The page checks a one-off against it, never a guess.
+        tz_offset_minutes: i32,
     },
     Fired {
         schedule_id: String,
@@ -518,26 +530,56 @@ pub fn parse_cadence(
     now: Timestamp,
     tz_offset_minutes: i32,
 ) -> Result<ScheduleCadence, ScheduleError> {
+    parse_timing(input, now, tz_offset_minutes).map(|timing| timing.cadence)
+}
+
+/// A parsed cadence, and whether it is a one-off at a time on the clock.
+struct Timing {
+    cadence: ScheduleCadence,
+    wall_clock: bool,
+}
+
+impl From<ScheduleCadence> for Timing {
+    fn from(cadence: ScheduleCadence) -> Self {
+        Self {
+            cadence,
+            wall_clock: false,
+        }
+    }
+}
+
+fn parse_timing(
+    input: &str,
+    now: Timestamp,
+    tz_offset_minutes: i32,
+) -> Result<Timing, ScheduleError> {
     let raw = input.trim();
     if raw.is_empty() {
-        return Ok(ScheduleCadence::Daily { hour: 9, minute: 0 });
+        return Ok(ScheduleCadence::Daily { hour: 9, minute: 0 }.into());
     }
     let words = cadence_words(raw);
     let compact = words.join(" ");
     if compact.is_empty() {
-        return Ok(ScheduleCadence::Daily { hour: 9, minute: 0 });
+        return Ok(ScheduleCadence::Daily { hour: 9, minute: 0 }.into());
     }
 
     if let Some(once) = parse_once_cadence(&compact) {
-        return Ok(once);
+        return Ok(once.into());
+    }
+    if let Some(reason) = unsupported_days(&words) {
+        return Err(ScheduleError(reason.to_owned()));
     }
     if let Some(once) = parse_dated_once(&words, now, tz_offset_minutes)? {
-        return Ok(once);
+        return Ok(Timing {
+            cadence: once,
+            wall_clock: true,
+        });
     }
     if let Some(hours) = parse_every_hours(&words) {
         return Ok(ScheduleCadence::EveryHours {
             hours: hours.clamp(1, 168),
-        });
+        }
+        .into());
     }
     if let Some(reason) = unsupported_repeat(&words) {
         return Err(ScheduleError(reason.to_owned()));
@@ -562,12 +604,13 @@ pub fn parse_cadence(
             weekday,
             hour,
             minute,
-        });
+        }
+        .into());
     }
     if weekdays {
-        return Ok(ScheduleCadence::Weekdays { hour, minute });
+        return Ok(ScheduleCadence::Weekdays { hour, minute }.into());
     }
-    Ok(ScheduleCadence::Daily { hour, minute })
+    Ok(ScheduleCadence::Daily { hour, minute }.into())
 }
 
 const NOT_UNDERSTOOD: &str = "Sovra didn't understand when to run that. Try \"every day at 9\", \
@@ -696,7 +739,10 @@ pub fn create_in_book(
         Some(send) => Some(validated_send(send)?),
         None => None,
     };
-    let cadence = parse_cadence(cadence, now, tz_offset_minutes)?;
+    let Timing {
+        cadence,
+        wall_clock,
+    } = parse_timing(cadence, now, tz_offset_minutes)?;
     let id = book.alloc_id("sched");
     let item = ScheduleItem {
         id,
@@ -709,6 +755,7 @@ pub fn create_in_book(
         created_at: now,
         next_run_at: next_run_after(cadence, tz_offset_minutes, now),
         tz_offset_minutes,
+        wall_clock,
     };
     book.schedules.push(item.clone());
     Ok(item)
@@ -748,7 +795,10 @@ pub fn create_research_in_book(
     }
     let recipient = crate::communications::resolve_scheduled_group(groups, channel, &recipient)
         .map_err(|error| ScheduleError(error.to_string()))?;
-    let cadence = parse_cadence(cadence, now, tz_offset_minutes)?;
+    let Timing {
+        cadence,
+        wall_clock,
+    } = parse_timing(cadence, now, tz_offset_minutes)?;
     let id = book.alloc_id("sched");
     let item = ScheduleItem {
         id,
@@ -765,6 +815,7 @@ pub fn create_research_in_book(
         created_at: now,
         next_run_at: next_run_after(cadence, tz_offset_minutes, now),
         tz_offset_minutes,
+        wall_clock,
     };
     book.schedules.push(item.clone());
     Ok(item)
@@ -1147,10 +1198,11 @@ pub fn timeline_marks(
     marks
 }
 
-pub fn snapshot_event(book: &ScheduleBook) -> ScheduleEvent {
+pub fn snapshot_event(book: &ScheduleBook, tz_offset_minutes: i32) -> ScheduleEvent {
     ScheduleEvent::Snapshot {
         schedules: book.schedules.clone(),
         runs: book.runs.clone(),
+        tz_offset_minutes,
     }
 }
 
@@ -1159,7 +1211,7 @@ fn clock(hour: u8, minute: u8) -> String {
 }
 
 /// Lower-case words with punctuation, zone names and "o'clock" removed, and a
-/// detached "pm"/"p.m." joined to its number so "9 pm" reads as 21:00.
+/// detached "pm"/"p.m." joined to its number so "9 pm" and "9.30 pm" read as p.m.
 fn cadence_words(raw: &str) -> Vec<String> {
     let lowered = raw.to_lowercase().replace(['·', ',', ';', '!', '?'], " ");
     let mut words: Vec<String> = Vec::new();
@@ -1169,12 +1221,14 @@ fn cadence_words(raw: &str) -> Vec<String> {
             continue;
         }
         let bare = word.replace('.', "");
+        // "9:30 pm" and "9.30 pm" are both times; the dot is how many people
+        // outside the US write one.
         if matches!(bare.as_str(), "am" | "pm")
             && let Some(previous) = words.last_mut()
             && previous
                 .bytes()
-                .all(|byte| byte.is_ascii_digit() || byte == b':')
-            && !previous.is_empty()
+                .all(|byte| byte.is_ascii_digit() || byte == b':' || byte == b'.')
+            && previous.bytes().any(|byte| byte.is_ascii_digit())
         {
             previous.push_str(&bare);
             continue;
@@ -1218,6 +1272,11 @@ fn parse_dated_once(
                 now,
             )?));
         };
+        // "Tonight at 12" and "today at midnight" are the coming midnight, at
+        // the end of the day named; the night's small hours belong to it too.
+        let after_midnight =
+            hour < 6 && (has("tonight") || has("night") || (has("today") && has("midnight")));
+        let day = if after_midnight { day + 1 } else { day };
         from_civil(day, hour, minute, tz_offset_minutes)
     } else if has("next") || has("this") || has("coming") {
         let Some(weekday) = parse_weekday(words) else {
@@ -1240,6 +1299,47 @@ fn once_at(at: Timestamp, now: Timestamp) -> Result<ScheduleCadence, ScheduleErr
     Ok(ScheduleCadence::Once {
         delay_ms: at.0 - now.0,
     })
+}
+
+/// Several days, or every day but one, are not one task. Read loosely they
+/// ran on the first day named, or only on the day left out, so they are refused.
+fn unsupported_days(words: &[String]) -> Option<&'static str> {
+    let follows = |first: &str, second: &str| {
+        words
+            .windows(2)
+            .any(|pair| pair[0] == first && pair[1] == second)
+    };
+    if words
+        .iter()
+        .any(|word| matches!(word.as_str(), "except" | "excluding"))
+        || follows("but", "not")
+        || follows("other", "than")
+        || follows("apart", "from")
+    {
+        return Some(
+            "Sovra can't skip days. Try \"weekdays at 9\", or make one task for each day you \
+             want, for example \"Mondays at 9\".",
+        );
+    }
+    let mut days: Vec<Weekday> = Vec::new();
+    for day in words.iter().filter_map(|word| weekday_name(word)) {
+        if !days.contains(&day) {
+            days.push(day);
+        }
+    }
+    let weekdays = words.iter().any(|word| {
+        matches!(
+            word.as_str(),
+            "weekday" | "weekdays" | "workday" | "workdays"
+        )
+    });
+    if days.len() > 1 || (weekdays && !days.is_empty()) {
+        return Some(
+            "Sovra can run a task on one day of the week. Make one task for each day, for \
+             example \"Mondays at 9\" and another for \"Fridays at 9\".",
+        );
+    }
+    None
 }
 
 /// Repeats the cadence model cannot express. Each answer says what does work.
@@ -1416,6 +1516,10 @@ fn number_word(word: &str) -> Option<u32> {
 }
 
 fn parse_weekday(words: &[String]) -> Option<Weekday> {
+    words.iter().find_map(|word| weekday_name(word))
+}
+
+fn weekday_name(word: &str) -> Option<Weekday> {
     const NAMES: &[(&str, Weekday)] = &[
         ("mondays", Weekday::Monday),
         ("monday", Weekday::Monday),
@@ -1439,29 +1543,26 @@ fn parse_weekday(words: &[String]) -> Option<Weekday> {
         ("sunday", Weekday::Sunday),
         ("sun", Weekday::Sunday),
     ];
-    for (name, day) in NAMES {
-        if words.iter().any(|word| word == name) {
-            return Some(*day);
-        }
-    }
-    None
+    NAMES
+        .iter()
+        .find(|(name, _)| *name == word)
+        .map(|(_, day)| *day)
 }
 
 /// The clock time in the words. A written number wins over a part of the day;
-/// with "evening", "night" or "afternoon" a bare 1–11 is read as p.m.
+/// with "evening", "night" or "afternoon" a bare 1–11 is read as p.m., and
+/// with "night" or "midnight" a bare 12 is midnight. A written am/pm is kept.
 fn parse_clock(words: &[String]) -> Option<(u8, u8)> {
     let has = |wanted: &[&str]| words.iter().any(|word| wanted.contains(&word.as_str()));
-    let later_in_day = has(&[
-        "afternoon",
-        "evening",
-        "evenings",
-        "night",
-        "nights",
-        "tonight",
-    ]);
+    let night = &["night", "nights", "nightly", "tonight"];
+    let later_in_day = has(&["afternoon", "evening", "evenings"]) || has(night);
+    let twelve_is_midnight = has(night) || has(&["midnight"]);
     for word in words {
         if let Some((hour, minute)) = parse_hhmm(word) {
             let written_meridiem = word.ends_with("am") || word.ends_with("pm");
+            if !written_meridiem && hour == 12 && twelve_is_midnight {
+                return Some((0, minute));
+            }
             if later_in_day && !written_meridiem && (1..12).contains(&hour) {
                 return Some((hour + 12, minute));
             }
@@ -2007,6 +2108,7 @@ mod tests {
             created_at: Timestamp(0),
             next_run_at: Timestamp(NINE),
             tz_offset_minutes: 0,
+            wall_clock: false,
         });
         let effect = tick(&mut book, Timestamp(NINE));
         assert_eq!(effect.fire, Vec::new());
@@ -2026,6 +2128,7 @@ mod tests {
             created_at: Timestamp(0),
             next_run_at: Timestamp(NINE),
             tz_offset_minutes: 0,
+            wall_clock: false,
         });
         let first = tick(&mut book, Timestamp(NINE));
         assert_eq!(first.fire.len(), 1);
@@ -2057,6 +2160,7 @@ mod tests {
             created_at: Timestamp(0),
             next_run_at: Timestamp(NINE + DAY_MS),
             tz_offset_minutes: 0,
+            wall_clock: false,
         });
         book.runs = vec![
             ScheduleRun {
@@ -2267,6 +2371,7 @@ mod tests {
             created_at: Timestamp(0),
             next_run_at: Timestamp(7 * HOUR_MS + 30 * MINUTE_MS + DAY_MS),
             tz_offset_minutes: 0,
+            wall_clock: false,
         };
         assert_eq!(item.cadence_label(), "Every day at 7:30");
         assert_eq!(item.next_run_label(Timestamp(0)), "Tomorrow at 7:30");
@@ -2774,5 +2879,122 @@ mod tests {
         let effect = tick(&mut book, Timestamp(9 * HOUR + 59 * 60_000));
         assert_eq!(effect.fire.len(), 1);
         assert_eq!(effect.too_late, Vec::<String>::new());
+    }
+
+    /// Regression: "9.30 pm" was saved as 9:30 in the morning, because a
+    /// separate "pm" was only joined to a time written with a colon.
+    #[test]
+    fn a_time_written_with_a_dot_keeps_its_pm() {
+        let daily = |hour, minute| ScheduleCadence::Daily { hour, minute };
+        assert_eq!(parse("every day at 9.30 pm"), daily(21, 30));
+        assert_eq!(parse("every day at 4.15 pm"), daily(16, 15));
+        assert_eq!(parse("every day at 9.30pm"), daily(21, 30));
+        assert_eq!(parse("every day at 9.30 p.m."), daily(21, 30));
+        assert_eq!(parse("every day at 7.45 am"), daily(7, 45));
+        assert_eq!(parse("every day at 9.30"), daily(9, 30));
+        assert_eq!(parse("every day at 9:30."), daily(9, 30));
+    }
+
+    /// Regression: "12 midnight" and "every night at 12" were read as noon.
+    #[test]
+    fn twelve_at_night_is_midnight_and_twelve_alone_is_noon() {
+        let daily = |hour, minute| ScheduleCadence::Daily { hour, minute };
+        assert_eq!(parse("every day at 12 midnight"), daily(0, 0));
+        assert_eq!(parse("every night at 12"), daily(0, 0));
+        assert_eq!(parse("nightly at 12"), daily(0, 0));
+        assert_eq!(parse("every night at 12:30"), daily(0, 30));
+        assert_eq!(parse("nightly at 10"), daily(22, 0));
+        assert_eq!(parse("every day at 12 noon"), daily(12, 0));
+        assert_eq!(parse("every day at 12"), daily(12, 0));
+        assert_eq!(parse("every day at 12am"), daily(0, 0));
+        assert_eq!(parse("every day at 12pm"), daily(12, 0));
+        assert_eq!(parse("every night at 12pm"), daily(12, 0), "as written");
+
+        // A Friday, 22:00 in Dubai: "tonight at 12" is the coming midnight.
+        let friday = 20_000;
+        let tz = 240;
+        let now = from_civil(friday, 22, 0, tz);
+        let once_at = |phrase: &str| match parse_cadence(phrase, now, tz) {
+            Ok(ScheduleCadence::Once { delay_ms }) => Timestamp(now.0 + delay_ms),
+            other => panic!("{phrase} became {other:?}"),
+        };
+        let coming_midnight = from_civil(friday + 1, 0, 0, tz);
+        assert_eq!(once_at("tonight at 12"), coming_midnight);
+        assert_eq!(once_at("tonight at midnight"), coming_midnight);
+        assert_eq!(once_at("today at midnight"), coming_midnight);
+        assert_eq!(
+            once_at("tonight at 12:30"),
+            from_civil(friday + 1, 0, 30, tz)
+        );
+        assert_eq!(
+            once_at("tomorrow night at 12"),
+            from_civil(friday + 2, 0, 0, tz)
+        );
+        assert_eq!(once_at("tonight at 11"), from_civil(friday, 23, 0, tz));
+        assert!(
+            parse_cadence("today at 12", now, tz).is_err(),
+            "noon today has passed"
+        );
+    }
+
+    /// Regression: "Mondays and Fridays" ran on Mondays only, and "every day
+    /// except Sunday" ran on Sundays only. Sovra cannot follow these, so it says so.
+    #[test]
+    fn several_days_or_a_day_left_out_are_refused_not_guessed() {
+        for phrase in [
+            "Mondays and Fridays at 9",
+            "Tuesdays and Thursdays",
+            "every monday, wednesday and friday at 8",
+            "every day except Sunday",
+            "every day except sundays at 9",
+            "every day but not Saturday",
+            "daily other than Sunday",
+            "every day apart from Friday",
+            "weekdays except Friday",
+            "weekdays and Saturdays at 10",
+            "next Monday and Friday at 9",
+        ] {
+            let refused = parse_cadence(phrase, Timestamp(0), 0);
+            assert!(refused.is_err(), "{phrase} became {refused:?}");
+        }
+        let several =
+            parse_cadence("Mondays and Fridays at 9", Timestamp(0), 0).expect_err("several days");
+        assert!(several.0.contains("one task for each day"), "{several}");
+        let except = parse_cadence("every day except Sunday", Timestamp(0), 0).expect_err("except");
+        assert!(except.0.contains("skip"), "{except}");
+        assert_eq!(
+            parse("mondays and mondays at 9"),
+            ScheduleCadence::Weekly {
+                weekday: Weekday::Monday,
+                hour: 9,
+                minute: 0
+            },
+            "one day said twice is still one day"
+        );
+    }
+
+    /// Regression: "tomorrow at 9" was a fixed delay, so across a daylight
+    /// saving change it ran at 8 or 10 by the clock. It now follows the clock
+    /// like a daily task, while "in 3 hours" stays an amount of time.
+    #[test]
+    fn a_dated_one_off_follows_a_clock_change_but_a_delay_does_not() {
+        let mut book = ScheduleBook::default();
+        let now = Timestamp(0);
+        let dated = create_in_book(&mut book, "Call", "tomorrow at 9", "Call", None, now, 60)
+            .expect("dated");
+        let delay =
+            create_in_book(&mut book, "Tea", "in 3 hours", "Tea", None, now, 60).expect("delay");
+        assert_eq!(dated.next_run_at, from_civil(1, 9, 0, 60));
+        assert!(book.adopt_timezone(120));
+        assert_eq!(book.schedules[0].next_run_at, from_civil(1, 9, 0, 120));
+        let wall = civil_clock(book.schedules[0].next_run_at, 120);
+        assert_eq!((wall.hour, wall.minute), (9, 0));
+        assert_eq!(book.schedules[1].next_run_at, delay.next_run_at);
+
+        // A saved book from before this change reads back as a delay.
+        let mut old = serde_json::to_value(&book.schedules[1]).expect("json");
+        old.as_object_mut().expect("object").remove("wall_clock");
+        let read: ScheduleItem = serde_json::from_value(old).expect("old item");
+        assert_eq!(read, book.schedules[1]);
     }
 }

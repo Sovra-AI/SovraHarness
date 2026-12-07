@@ -62,7 +62,7 @@ pub struct Shell {
     schedule_cadence_input: Entity<InputState>,
     schedule_prompt_input: Entity<InputState>,
     schedule_form_open: bool,
-    schedule_pending: Option<sovra_core::ScheduleItem>,
+    schedule_pending: Option<PendingSchedule>,
     schedule_error: Option<String>,
     schedule_reset_on_open: bool,
     schedule_scroll: gpui_kit::ScrollHandle,
@@ -1871,8 +1871,10 @@ impl Shell {
                 if self.schedule_pending.as_ref().is_some_and(|pending| {
                     pending.name == schedule.name
                         && pending.prompt == schedule.prompt
-                        && same_timing(pending.cadence, schedule.cadence)
-                        && pending.send == schedule.send
+                        && pending
+                            .cadence
+                            .is_none_or(|cadence| same_timing(cadence, schedule.cadence))
+                        && schedule.send.is_none()
                 }) {
                     self.schedule_pending = None;
                     self.schedule_error = None;
@@ -1902,22 +1904,26 @@ impl Shell {
         let name = self.schedule_name_input.read(cx).value().to_string();
         let cadence = self.schedule_cadence_input.read(cx).value().to_string();
         let prompt = self.schedule_prompt_input.read(cx).value().to_string();
-        // Validate using domain rules without adding an unconfirmed task to the workspace.
+        // Validate using domain rules without adding an unconfirmed task to the
+        // workspace. Whether "today at 9" has passed depends on the computer's
+        // time zone, which only the runtime reads: until it has said, check the
+        // name and task here (a blank timing is always valid) and leave the
+        // timing to the runtime, which refuses in plain words if it must.
+        let offset = self.state.schedule_tz_offset_minutes;
         let expected = sovra_core::create_in_book(
             &mut sovra_core::ScheduleBook::default(),
             &name,
-            &cadence,
+            if offset.is_some() { &cadence } else { "" },
             &prompt,
             None,
             wall_time(),
-            // The runtime places dated phrases in the computer's offset, which
-            // every saved task carries; UTC would refuse "today at 9" near midnight.
-            self.state
-                .schedules
-                .iter()
-                .max_by_key(|item| item.created_at)
-                .map_or(0, |item| item.tz_offset_minutes),
-        );
+            offset.unwrap_or(0),
+        )
+        .map(|item| PendingSchedule {
+            name: item.name,
+            prompt: item.prompt,
+            cadence: offset.map(|_| item.cadence),
+        });
         match expected {
             Ok(expected) => {
                 if cx
@@ -2631,6 +2637,15 @@ pub(crate) fn wall_time() -> sovra_core::Timestamp {
             i64::try_from(time.as_millis()).unwrap_or(i64::MAX)
         });
     sovra_core::Timestamp(millis)
+}
+
+/// A task the form asked the runtime to save, awaiting its `Created` answer.
+struct PendingSchedule {
+    name: String,
+    prompt: String,
+    /// The timing the form checked; `None` when the runtime had not yet said
+    /// which time zone this is, so the runtime alone checked it.
+    cadence: Option<sovra_core::ScheduleCadence>,
 }
 
 /// A one-off's delay is fixed by the runtime at its own instant, so only the

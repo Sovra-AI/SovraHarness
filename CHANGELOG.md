@@ -14,6 +14,22 @@ package version.
 
 ## [Unreleased]
 
+- **Scheduled times are read the way you wrote them.** "Every day at 9.30 pm" (with a
+  dot) used to be saved as 9:30 in the morning; it is now 9:30 in the evening. "Every
+  night at 12", "12 midnight" and "tonight at 12" used to mean noon; they now mean
+  midnight, and "tonight at 12" is the midnight coming up tonight. "At 12" alone and
+  "12 noon" still mean noon.
+- **Several days, or every day but one, are refused instead of guessed.** "Mondays and
+  Fridays at 9" used to run on Mondays only, and "every day except Sunday" ran on
+  Sundays only. Sovra now says in plain words that it can run a task on one day of the
+  week, and suggests making one task for each day. Nothing is saved.
+- **"Today at 9" is no longer refused by mistake.** In a time zone ahead of UTC, early
+  in the morning, the Schedules form could say "That time has already passed" for a
+  time later today and not save it. The form now uses this computer's own time zone,
+  as Sovra's scheduler reports it.
+- **"Tomorrow at 9" stays at 9 across a clock change.** A one-off set for a time on
+  the clock (tomorrow, tonight, next Friday) now follows daylight saving like a daily
+  task, instead of running an hour early or late. "In 3 hours" is still three hours.
 - **A scheduled task can ask your team of helpers.** Start the task with `/team`, like
   `/team plan this week's meals`, and it goes to your helpers the same way it does in
   chat. Before, `/team` in a task was refused. `/team` with nothing after it is refused

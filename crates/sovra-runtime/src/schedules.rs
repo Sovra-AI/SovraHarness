@@ -637,6 +637,11 @@ impl Worker {
         let moved = self.follow_clock_change();
         let effect = tick(&mut self.book, at);
         if !effect.changed() && !moved {
+            // With no task to move, the page still needs the new offset to
+            // check a one-off against this computer's clock.
+            if self.detected_offset != previous_offset {
+                self.publish_snapshot().await;
+            }
             return Ok(());
         }
         if let Err(error) = self.persist_and_snapshot().await {
@@ -769,7 +774,7 @@ impl Worker {
     async fn publish_snapshot(&self) {
         let _ = self
             .events
-            .send(Event::Schedule(snapshot_event(&self.book)))
+            .send(Event::Schedule(snapshot_event(&self.book, self.offset())))
             .await;
     }
 }
@@ -1068,6 +1073,56 @@ mod tests {
             "the move is saved"
         );
         assert!(commands.try_recv().is_err(), "nothing ran early");
+    }
+
+    /// The page checks "today at 9" against the computer's own time zone, so
+    /// every list the runtime sends says which one, and a change is sent even
+    /// when there are no tasks to move.
+    #[tokio::test]
+    async fn the_list_says_which_time_zone_the_computer_is_in() {
+        let offset = Arc::new(std::sync::atomic::AtomicI32::new(240));
+        let clock = Arc::clone(&offset);
+        let (events_tx, events) = async_channel::unbounded();
+        let (commands_tx, _commands) = async_channel::unbounded();
+        let (runtime, _tapped) = SchedulesRuntime::start(
+            Some(Arc::new(MemoryScheduleStore::default()) as Arc<dyn ScheduleStore>),
+            events_tx,
+            commands_tx,
+            &tokio::runtime::Handle::current(),
+            surroundings(
+                Arc::new(move || Some(clock.load(std::sync::atomic::Ordering::SeqCst))),
+                SearchClient::from_fn(|_| std::future::pending()),
+            ),
+        );
+        let reported = |wanted: i32| {
+            let events = events.clone();
+            async move {
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    while let Ok(event) = events.recv().await {
+                        if let Event::Schedule(ScheduleEvent::Snapshot {
+                            tz_offset_minutes, ..
+                        }) = event
+                            && tz_offset_minutes == wanted
+                        {
+                            return;
+                        }
+                    }
+                })
+                .await
+                .is_ok()
+            }
+        };
+        runtime.send(ScheduleCommand::Load);
+        assert!(
+            reported(240).await,
+            "the list carries the computer's offset"
+        );
+        offset.store(300, std::sync::atomic::Ordering::SeqCst);
+        runtime.send(ScheduleCommand::Tick { now: now() });
+        assert!(
+            reported(300).await,
+            "a change is sent with no tasks to move"
+        );
     }
 
     /// A skill is only recognised at the very start of a message, so a task

@@ -20,10 +20,19 @@ Examples of supported cadence text are `in 1 minute`, `just once`,
 `every 4 hours`, `tomorrow at 9`, `today at 5 pm`, `tonight` and
 `next Monday at 8`. A word like "tomorrow", "tonight" or "next Friday" makes a
 single run at that time; a time that has already passed is refused. "Evening",
-"night" and "afternoon" turn a bare 1–11 into p.m. Wording a task cannot follow
-(every few minutes, every other day, weekends, monthly, `weekly` with no day, or
-anything unrecognised) is refused in plain words and nothing is saved, rather
-than guessed as every day at 9:00. You can also ask the
+"night" and "afternoon" turn a bare 1–11 into p.m. A time may be written
+`9:30 pm`, `9.30 pm`, `9.30pm` or `9.30 p.m.`. A bare 12 with "night",
+"nightly", "tonight" or "midnight" is midnight (`every night at 12`,
+`every day at 12 midnight`); `at 12` alone and `12 noon` are noon, and a written
+`12am` or `12pm` is kept as written. `tonight at 12`, `tonight at midnight` and
+`today at midnight` are the coming midnight at the end of today, and
+`tomorrow night at 12` the one at the end of tomorrow; a small-hours time with
+"tonight" (`tonight at 1am`) is likewise after that midnight. Wording a task
+cannot follow (every few minutes, every other day, weekends, monthly, `weekly`
+with no day, more than one day such as `Mondays and Fridays`, or a day left out
+such as `every day except Sunday`, or anything unrecognised) is refused in plain
+words and nothing is saved, rather than guessed. For several days, make one task
+for each day. You can also ask the
 schedule helper in chat to create or manage a task. Check the saved task rather
 than treating a conversational promise as confirmation.
 
@@ -69,12 +78,20 @@ web search runs beside the scheduler, so a slow search does not delay other task
 Each task stores the UTC offset it runs in. The runtime reads the computer's
 offset at startup. When it differs from a task's saved offset (daylight saving
 or travel), the task moves to the new offset and keeps its wall-clock time:
-9:00 stays 9:00. "Every N hours" and one-shot tasks keep their exact instant.
+9:00 stays 9:00. A one-off set for a time on the clock (`tomorrow at 9`,
+`tonight`, `next Friday at 4pm`) moves the same way, so it still runs at 9:00.
+"Every N hours" and delay one-offs (`in 3 hours`) keep their exact instant.
 Sovra checks the offset again at least once a minute, so a change while it stays
 open is followed too. A task set inside the hour that a clock change skips runs
 straight after the change; one inside the hour that happens twice runs once.
+Sovra knows only the computer's current offset, not a time-zone calendar: a
+task follows a change when the computer's clock makes it, which is why it must
+be open (or opened again) to notice.
 If the offset cannot be read, new tasks use the newest saved task's offset (UTC
-when there are none) and saved tasks are left alone. Runs more than a week ahead show their date.
+when there are none) and saved tasks are left alone. The scheduler tells the
+Schedules page which offset it uses, and the page checks a one-off against that
+offset; until the scheduler has said, the page leaves that check to the scheduler.
+Runs more than a week ahead show their date.
 The run history retains at most 200 entries across the schedule book.
 
 ## Timed messages

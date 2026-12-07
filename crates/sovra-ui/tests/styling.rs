@@ -366,7 +366,7 @@ fn workspace_pages_and_actions_fit_compact_windows(cx: &mut TestAppContext) {
     .unwrap();
     events
         .send_blocking(sovra_core::Event::Schedule(sovra_core::snapshot_event(
-            &book,
+            &book, 0,
         )))
         .unwrap();
     events
