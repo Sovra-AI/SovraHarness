@@ -5,12 +5,10 @@
 //! the timeline by the zone's rules. The runtime owns sleeping, persistence,
 //! dispatch and finding the zone.
 
-mod zone;
-
 use serde::{Deserialize, Serialize};
 
-pub use zone::{LocalTime, LocalZone};
-use zone::{civil_from_days, days_from_civil};
+use crate::time_zone::{LocalTime, LocalZone};
+use crate::time_zone::{civil_from_days, days_from_civil};
 
 use crate::chat_history::format_relative_time;
 use crate::communications::{concrete_scheduled_recipient, validate_message};

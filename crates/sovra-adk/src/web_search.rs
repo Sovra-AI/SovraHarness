@@ -24,8 +24,8 @@ use adk_core::{Tool, ToolContext};
 use futures::stream::{self, StreamExt as _};
 use serde_json::{Value, json};
 use sovra_core::{
-    EngineOutcome, MAX_FUSED_HITS, RankedSearch, SearchHit, WebPage, civil_date_from_unix_days,
-    fuse_engine_outcomes, parse_and_rank_searxng,
+    EngineOutcome, MAX_FUSED_HITS, RankedSearch, SearchHit, WebPage, fuse_engine_outcomes,
+    parse_and_rank_searxng,
 };
 
 use crate::Error;
@@ -329,15 +329,11 @@ pub(crate) fn is_search_tool(name: &str) -> bool {
     name == WEB_SEARCH_TOOL_NAME || name == READ_WEB_PAGE_TOOL_NAME || name == "google_search"
 }
 
-/// `2026-10-27 (Tuesday)` in UTC. The wall clock is read here, at the adapter edge;
-/// the calendar maths is pure in `sovra-core`.
+/// `2026-10-27 (Tuesday)` on this computer's clock, so a search for "today"
+/// means the person's day, not UTC's. The clock and zone are read here, at the
+/// adapter edge; the calendar maths is pure in `sovra-core`.
 fn today() -> String {
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs());
-    let days = i64::try_from(seconds / 86_400).unwrap_or(0);
-    let (year, month, day, weekday) = civil_date_from_unix_days(days);
-    format!("{year:04}-{month:02}-{day:02} ({weekday})")
+    crate::local_time::system_zone().date_words(crate::local_time::now())
 }
 
 struct WebSearchTool {

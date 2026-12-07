@@ -447,7 +447,7 @@ pub struct WorkspaceState {
     pub schedule_runs: Vec<ScheduleRun>,
     /// The zone the scheduler runs tasks in, once it has said. Only the
     /// runtime finds this computer's zone; the page never guesses it.
-    pub schedule_zone: Option<crate::schedules::LocalZone>,
+    pub schedule_zone: Option<crate::time_zone::LocalZone>,
     /// This computer's group, folded from [`Event::Group`](crate::Event::Group).
     pub groups: crate::group::GroupsView,
     pub specialists: Vec<SpecialistAgentSpec>,
@@ -1341,10 +1341,10 @@ impl WorkspaceState {
 
     /// The scheduler's zone, or UTC before it has said (there are no tasks
     /// to show until it has).
-    pub fn schedule_zone_or_utc(&self) -> crate::schedules::LocalZone {
+    pub fn schedule_zone_or_utc(&self) -> crate::time_zone::LocalZone {
         self.schedule_zone
             .clone()
-            .unwrap_or_else(crate::schedules::LocalZone::utc)
+            .unwrap_or_else(crate::time_zone::LocalZone::utc)
     }
 
     fn fold_event(&mut self, event: &Event) -> Option<String> {

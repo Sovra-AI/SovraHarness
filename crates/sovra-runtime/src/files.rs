@@ -278,6 +278,8 @@ async fn run(
     let harness = harness
         .with_working_context(job.context.as_ref())
         .map_err(|error| FileError(error.to_string()))?
+        .with_local_time(&crate::chat_zone(), crate::now())
+        .map_err(|error| FileError(error.to_string()))?
         .with_conversation_memory(job.memory_reader, &prompt, crate::now())
         .map_err(|error| FileError(error.to_string()))?;
     // Build the shared prompt/tool index off the executor; large files must not

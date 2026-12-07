@@ -118,6 +118,13 @@ fn now() -> OffsetDateTime {
     OffsetDateTime::now_utc()
 }
 
+/// `2026-12-07`: the date at `at` in the named calendar zone, if Sovra knows it.
+fn date_in(zone: &str, at: jiff::Timestamp) -> Option<String> {
+    jiff::tz::TimeZone::get(zone)
+        .ok()
+        .map(|zone| zone.to_datetime(at).date().to_string())
+}
+
 fn rfc3339(at: OffsetDateTime) -> String {
     at.format(&Rfc3339).unwrap_or_default()
 }
@@ -513,7 +520,17 @@ impl Api<'_> {
                 })
             })
             .collect();
-        Ok(json!({ "today": rfc3339(now()).get(..10), "count": tasks.len(), "tasks": tasks }))
+        // Task due dates are days, so "today" is the day in the person's own
+        // calendar zone: early morning east of UTC is still yesterday in UTC.
+        let zone = self.time_zone().await;
+        let today = date_in(&zone, jiff::Timestamp::now())
+            .unwrap_or_else(|| rfc3339(now()).get(..10).unwrap_or_default().to_owned());
+        Ok(json!({
+            "today": today,
+            "your_time_zone": zone,
+            "count": tasks.len(),
+            "tasks": tasks,
+        }))
     }
 
     async fn add_task(&self, title: &str, notes: Option<&str>, due: Option<&str>) -> Result<Value> {
@@ -558,6 +575,17 @@ fn kind_of(mime: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 02:00 on 8 December in Dubai is still 7 December in UTC; tasks due
+    /// "today" are the person's 8 December.
+    #[test]
+    fn today_is_the_calendars_own_day() {
+        // 2026-12-07T22:00:00Z.
+        let at = jiff::Timestamp::from_second(1_796_680_800).expect("instant");
+        assert_eq!(date_in("Asia/Dubai", at).as_deref(), Some("2026-12-08"));
+        assert_eq!(date_in("UTC", at).as_deref(), Some("2026-12-07"));
+        assert_eq!(date_in("Not/AZone", at), None);
+    }
 
     #[test]
     fn ids_from_the_model_cannot_escape_the_path() {

@@ -6,7 +6,7 @@ and the port traits adapters implement.
 - No IO, no async runtime, no GUI, no clocks/randomness (pass them in). Allowed external
   crates are listed in `CORE_ALLOWED_EXTERNAL` (`xtask/src/deps.rs`).
 - Time zones are passed in too: `jiff` is allowed for zone arithmetic on a `TimeZone`
-  the runtime hands over (`schedules::LocalZone`). Never find the system zone, open the
+  the runtime hands over (`LocalZone` in `time_zone.rs`). Never find the system zone, open the
   zone database or read the clock here; `check-deps` fails if core does. Tests build
   zones from POSIX TZ strings.
 - Everything here is deterministic: every public function gets unit tests; use `proptest`

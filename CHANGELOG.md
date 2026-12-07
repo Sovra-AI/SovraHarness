@@ -27,6 +27,11 @@ package version.
   in the morning, the Schedules form could say "That time has already passed" for a
   time later today and not save it. The form now uses this computer's own time zone,
   as Sovra's scheduler reports it.
+- **Sovra's AI knows your local date, time and time zone.** Every chat, helper and team
+  reply is now told the time on your clock and where you are, so "what day is it",
+  "tomorrow" and "this week" mean your day, not one worked out in UTC. Web searches
+  for "today", looking up what you said on a given date, and Google Tasks due "today"
+  use your own day too.
 - **Scheduled tasks follow your real time zone, by name.** Sovra now uses your
   computer's time zone (for example Dubai or London) with its own daylight-saving
   rules, and the Schedules page says which ("Times are in London time"). A task at

@@ -1,10 +1,11 @@
-//! The person's time zone and times on the clock, for schedules.
+//! The person's time zone and times on the clock.
 //!
-//! A task is kept as wall-clock intent ("9:00 on weekdays", "8 Dec at 9:00");
-//! the instant it runs is worked out from the zone's own rules, so daylight
-//! saving, half-hour zones and a change of zone all land on the right moment.
-//! The runtime finds the zone on this computer and hands it in; nothing here
-//! looks a zone up, opens the zone database or reads the clock.
+//! Schedules keep wall-clock intent ("9:00 on weekdays", "8 Dec at 9:00") and
+//! work out the instant from the zone's own rules, so daylight saving,
+//! half-hour zones and a change of zone all land on the right moment. The
+//! same zone tells the AI the person's local date and time. Adapters find the
+//! zone on this computer and hand it in; nothing here looks a zone up, opens
+//! the zone database or reads the clock.
 
 use jiff::tz::{AmbiguousOffset, Offset, TimeZone};
 use serde::{Deserialize, Serialize};
@@ -69,7 +70,8 @@ impl LocalZone {
 
     /// The time on the clock at `at`, to the minute.
     pub fn local(&self, at: Timestamp) -> LocalTime {
-        let local = at.0 + i64::from(self.offset_seconds_at(at)) * 1_000;
+        let local =
+            at.0.saturating_add(i64::from(self.offset_seconds_at(at)) * 1_000);
         let days = local.div_euclid(DAY_MS);
         let of_day = local.rem_euclid(DAY_MS);
         LocalTime::new(
@@ -114,6 +116,62 @@ impl LocalZone {
             return format!("{offset} (Sovra could not find this computer's time zone)");
         }
         self.name().and_then(place_words).unwrap_or(offset)
+    }
+
+    /// `2026-12-07T18:30:00+04:00`: an instant as this zone's clock shows it,
+    /// with the offset written so it cannot be mistaken for UTC.
+    pub fn rfc3339(&self, at: Timestamp) -> String {
+        let local = self.local(at);
+        let (year, month, day) = civil_from_days(local.days);
+        let seconds = at.0.div_euclid(1_000).rem_euclid(60);
+        let offset = self.offset_minutes_at(at);
+        let sign = if offset < 0 { '-' } else { '+' };
+        format!(
+            "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{seconds:02}{sign}{:02}:{:02}",
+            local.hour,
+            local.minute,
+            offset.abs() / 60,
+            offset.abs() % 60
+        )
+    }
+
+    /// `2026-12-07 (Monday)`: today's date on this zone's clock.
+    pub fn date_words(&self, at: Timestamp) -> String {
+        let (year, month, day, weekday) = crate::civil_date_from_unix_days(self.local(at).days);
+        format!("{year:04}-{month:02}-{day:02} ({weekday})")
+    }
+
+    /// One line telling the AI the person's local date, time and zone, so
+    /// "today", "tomorrow" and "what time is it" mean the person's, not UTC's.
+    pub fn now_for_ai(&self, at: Timestamp) -> String {
+        let local = self.local(at);
+        let offset = offset_words(self.offset_minutes_at(at));
+        let label = self.label(at);
+        // "Dubai time, Asia/Dubai, UTC+4"; a zone with no place name is just its offset.
+        let mut zone = vec![label.clone()];
+        if let Some(name) = self.name().filter(|_| label != "UTC" && label != offset) {
+            zone.push(name.to_owned());
+        }
+        if !label.starts_with(&offset) {
+            zone.push(offset);
+        }
+        format!(
+            "The user's local date and time is {} {:02}:{:02} ({}). Use it for \"today\", \
+             \"tomorrow\", \"this week\" and any time the user mentions; say times in this \
+             zone unless the user asks for another.",
+            self.date_words(at),
+            local.hour,
+            local.minute,
+            zone.join(", "),
+        )
+    }
+
+    /// The instant a date on this zone's clock begins (its first moment,
+    /// after any gap). `None` for a date that does not exist.
+    pub fn start_of_day(&self, year: i64, month: i64, day: i64) -> Option<Timestamp> {
+        let days = days_from_civil(year, month, day);
+        (civil_from_days(days) == (year, month, day))
+            .then(|| self.instant(LocalTime::new(days, 0, 0)))
     }
 }
 
@@ -269,6 +327,31 @@ mod tests {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(days_from_civil(2024, 2, 29)), (2024, 2, 29));
         assert!(LocalTime::try_from("tomorrow".to_owned()).is_err());
+    }
+
+    /// The AI is told the person's own date and time, not UTC's: late on
+    /// Monday evening in New York it is already Tuesday in UTC.
+    #[test]
+    fn the_ai_hears_the_local_date_and_time() {
+        let new_york = LocalZone::new(TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").expect("rules"));
+        // 2026-12-08 02:30 UTC is 21:30 on Monday 7 December in New York.
+        let at = Timestamp(days_from_civil(2026, 12, 8) * DAY_MS + 2 * HOUR_MS + 30 * MINUTE_MS);
+        assert_eq!(new_york.date_words(at), "2026-12-07 (Monday)");
+        assert_eq!(new_york.rfc3339(at), "2026-12-07T21:30:00-05:00");
+        let line = new_york.now_for_ai(at);
+        assert!(line.contains("2026-12-07 (Monday) 21:30"), "{line}");
+        assert!(line.contains("UTC-5"), "{line}");
+        assert_eq!(
+            LocalZone::fixed_offset(330).rfc3339(Timestamp(0)),
+            "1970-01-01T05:30:00+05:30"
+        );
+        assert_eq!(
+            new_york.start_of_day(2026, 12, 7),
+            Some(Timestamp(
+                days_from_civil(2026, 12, 7) * DAY_MS + 5 * HOUR_MS
+            ))
+        );
+        assert_eq!(new_york.start_of_day(2026, 2, 30), None);
     }
 
     #[test]

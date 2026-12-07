@@ -118,6 +118,14 @@ pub(crate) fn mark_memory(request: &mut LlmRequest, at: usize) -> adk_core::Resu
     put_marks(request, &marks)
 }
 
+/// A required line (not optional context) was inserted at `at`; marked
+/// contents after it move along so trimming still finds them.
+pub(crate) fn mark_required(request: &mut LlmRequest, at: usize) -> adk_core::Result<()> {
+    let mut marks = take_marks(request)?;
+    marks.inserted(at, 1);
+    put_marks(request, &marks)
+}
+
 fn put_marks(request: &mut LlmRequest, marks: &Marks) -> adk_core::Result<()> {
     request.config.get_or_insert_default().extensions.insert(
         MARKS.into(),
