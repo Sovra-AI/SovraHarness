@@ -89,6 +89,8 @@ pub enum AgUiWidget {
         title: String,
         artifact_kind: crate::artifacts::ArtifactKind,
     },
+    /// A computer-pool card: setup steps, the computers, or a job.
+    Pool(crate::pool::PoolCard),
 }
 
 /// Live activity payload for AG-UI `ACTIVITY_SNAPSHOT` (team card or research board).

@@ -184,7 +184,7 @@ wat = "1.228.0"
 # zip 9.x; its startup hook is unchanged. Keep the choice explicit until stable.
 velopack = "=1.3.39-g8d2844f"
 # Local document parsers only: no hosted OCR, model downloads, servers, or native PDFium.
-xberg = { version = "=1.5.4", default-features = false, features = ["pdf", "office", "excel-wasm", "email", "html", "xml", "iwork", "hwp", "notebook", "mdx"] }
+xberg = { version = "=1.5.5", default-features = false, features = ["pdf", "office", "excel-wasm", "email", "html", "xml", "iwork", "hwp", "notebook", "mdx"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

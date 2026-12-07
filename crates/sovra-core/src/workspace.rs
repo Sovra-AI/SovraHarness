@@ -1797,6 +1797,18 @@ impl WorkspaceState {
                 .iter()
                 .any(|widget| matches!(widget, AgUiWidget::CodeWriting { .. }))
         {
+            // A newer reading of the same pool card replaces the one on this reply.
+            let replaced = if let AgUiWidget::Pool(incoming) = &widget {
+                last.widgets.iter().position(|existing| {
+                    matches!(existing, AgUiWidget::Pool(current) if current.same_kind(incoming))
+                })
+            } else {
+                None
+            };
+            if let Some(position) = replaced {
+                last.widgets[position] = widget;
+                return;
+            }
             if let AgUiWidget::Components { surface_id, version, .. } = &widget
                 && let Some(existing) = last.widgets.iter_mut().find(|existing| {
                     matches!(existing, AgUiWidget::Components { surface_id: id, .. } if id == surface_id)

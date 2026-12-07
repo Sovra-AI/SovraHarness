@@ -89,6 +89,7 @@ pub(crate) fn render_agui_widget(
             render_artifact_saved(artifact_id, title, *artifact_kind, running, index, cx)
                 .into_any_element()
         }
+        AgUiWidget::Pool(card) => crate::pool_card::render(card, index, cx).into_any_element(),
     }
 }
 

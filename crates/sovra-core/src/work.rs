@@ -203,10 +203,12 @@ impl WorkActivity {
     /// Records a new step. Repeated reports of the same call id are ignored, so
     /// adapters may report from both streamed and final events.
     pub fn start(&mut self, call: StepCall<'_>) {
-        self.elapsed_ms = self.elapsed_ms.max(call.at_ms);
+        // A later copy of the same call, including one that arrives a moment
+        // later, must not move the clock. Otherwise the duplicate looks new.
         if self.steps.iter().any(|step| step.id == call.id) {
             return;
         }
+        self.elapsed_ms = self.elapsed_ms.max(call.at_ms);
         let (kind, label, target) = if let Some(name) = call.asks_helper {
             // One lane per request, not per helper: the same helper asked two
             // things at once shows as two lanes working side by side.
@@ -252,14 +254,15 @@ impl WorkActivity {
 
     /// Marks a step finished. Unknown or already-finished ids are ignored.
     pub fn finish_step(&mut self, id: &str, ok: bool, at_ms: u64) {
-        self.elapsed_ms = self.elapsed_ms.max(at_ms);
-        let Some(step) = self
+        let Some(index) = self
             .steps
-            .iter_mut()
-            .find(|step| step.id == id && step.state == StepState::Running)
+            .iter()
+            .position(|step| step.id == id && step.state == StepState::Running)
         else {
             return;
         };
+        self.elapsed_ms = self.elapsed_ms.max(at_ms);
+        let step = &mut self.steps[index];
         step.state = settled(ok);
         step.finished_ms = Some(at_ms);
         let (target, helper_id) = (step.target.clone(), step.helper.clone());
@@ -690,6 +693,21 @@ mod tests {
             title: None,
             at_ms,
         }
+    }
+
+    #[test]
+    fn a_repeated_step_report_leaves_the_log_unchanged() {
+        let args = json!({"query": "soup"});
+        let mut activity = WorkActivity::default();
+        activity.start(call("c1", "web_search", &args, 1));
+        let saved = activity.clone();
+        activity.start(call("c1", "web_search", &args, 40));
+        assert_eq!(activity, saved);
+        activity.finish_step("c1", true, 80);
+        let finished = activity.clone();
+        activity.finish_step("c1", true, 120);
+        activity.finish_step("missing", false, 130);
+        assert_eq!(activity, finished);
     }
 
     #[test]

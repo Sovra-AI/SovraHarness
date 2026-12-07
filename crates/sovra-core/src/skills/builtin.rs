@@ -70,6 +70,7 @@ impl Skill {
             "confirm" => "Show a clear yes/no choice card",
             "alert" => "Highlight an important reminder",
             "progress" => "Show a step-by-step progress bar",
+            "pool-card" => "See your computer pool at a glance",
             "coding" => "Build a website or get help with code",
             "deep-research" => "Deep research with a living board",
             "stock-market" => "Stock market & company helper",
@@ -275,6 +276,10 @@ impl Skill {
             ),
             "alert" => sample_pair("alert", "Reminder to check passport renewal dates"),
             "progress" => sample_pair("progress", "Show our 4-step moving checklist progress"),
+            "pool-card" => sample_pair(
+                "pool-card",
+                "Show which of my computers are in the pool and what each one is doing",
+            ),
             "coding" => (
                 "Example: “Build a website for our garden club with meeting times and upcoming events”".to_owned(),
                 "Build a website for our garden club with meeting times and upcoming events".to_owned(),
@@ -836,6 +841,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Use when displaying measured progress from completed work.",
             "render_progress",
             "Use render_progress only for progress supported by real completed work or user-supplied measurements. Never invent a completion percentage.",
+        ),
+        (
+            "pool-card",
+            "Show a computer pool card",
+            "Use while setting up, checking or running a job on a computer pool, to show the setup steps, each computer, or the job on one card.",
+            crate::pool::SHOW_POOL_CARD_TOOL_NAME,
+            "Use show_pool_card after a command has shown the pool's real state: card=setup for the setup steps, card=computers for every computer, card=job for one job. Call it again when things change. Never put the join token or invite contents in it, and never invent computers, progress or results.",
         ),
     ] {
         skills.push(Skill {

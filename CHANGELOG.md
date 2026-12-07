@@ -673,6 +673,8 @@ package version.
 
 - Hover over a Knowledge map point or its label to highlight its direct connections. The rest of the map turns grey until the pointer moves away.
 
+- **Out of credits.** When a reply stops because it would use more credits than you have while other work is still running, the note says you can wait or add credits at https://openrouter.ai/settings/credits.
+
 - The Knowledge map fills the desktop workspace. Scroll over any point or label to zoom around the pointer. Search and filters open on demand.
 
 - **Explore all your knowledge on one map.** Open the map from Knowledge, show the collections you want and follow a relationship back to the wording behind it. Folder and finding counts cover the index, and you can draw more records as you explore.
@@ -744,6 +746,12 @@ package version.
   grown by Anna" in quotation marks although the file holds only a table row.
   Helpers are now told to quote only wording that appears in a passage and to
   describe a table row instead; the same model then answered plainly.
+
+- **Safer spreadsheet reading.** A damaged or deliberately crafted .xls, .xlsb or .ods attachment can no longer crash Sovra or use up its memory (spreadsheet reader updated for RUSTSEC-2026-0628).
+
+- **Work log clock.** A second report of a step that is already on the log leaves the clock where it was.
+
+- **Computer pool cards in chat.** Setting up a pool, adding a computer, checking the pool, and running a job each show a card on the reply. The card lists the setup steps, every computer and what it offers, or the job, where it was placed, and the files brought back. A computer that stopped responding is shown as lost. Helpers draw the card with the new **Show a computer pool card** skill, which the Computer pool plugin's instructions use, and anything that looks like the pool's join secret is left off it.
 
 ## [0.9.0] — 2026-11-24
 

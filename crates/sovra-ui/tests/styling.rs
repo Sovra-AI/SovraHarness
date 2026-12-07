@@ -47,6 +47,8 @@ mod messaging;
 mod microsoft;
 #[path = "styling/plugins.rs"]
 mod plugins;
+#[path = "styling/pool_cards.rs"]
+mod pool_cards;
 #[path = "styling/raspberry_pi.rs"]
 mod raspberry_pi;
 #[path = "styling/remote_control.rs"]
