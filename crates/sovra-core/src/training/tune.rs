@@ -17,8 +17,8 @@ mod plan;
 mod shape;
 
 pub use addon::{
-    AddonBlock, AddonFile, AddonPlan, MAX_ADDON_PARAMETERS, MAX_HEADER_BYTES, TargetModule, TunedCard, TunedId,
-    addon_card, decode_addon, encode_addon, frozen_a,
+    AddonBlock, AddonFile, AddonPlan, MAX_ADDON_PARAMETERS, MAX_HEADER_BYTES, TargetModule,
+    TunedCard, TunedId, addon_card, decode_addon, encode_addon, frozen_a,
 };
 pub use catalogue::{
     CONFIG_FILE, CatalogueLicence, CatalogueModel, ModelKey, PinnedFile, TOKENIZER_FILE,
@@ -33,8 +33,8 @@ pub use lessons::{
     CHECK_EVERY, Lesson, Lessons, MAX_CHECK_LESSONS, PASSAGE_BYTES, lesson_order, lessons, passages,
 };
 pub use plan::{
-    DISK_MARGIN_BYTES, Fit, TunePlan, TuneSettings, check_tune_name, disk_shortfall, estimate_ms, size_words,
-    lessons_for_bytes, memory_needed,
+    DISK_MARGIN_BYTES, Fit, TunePlan, TuneSettings, check_tune_name, disk_shortfall, estimate_ms,
+    lessons_for_bytes, memory_needed, size_words,
 };
 pub use shape::{DecoderShape, MAX_CONFIG_BYTES, ModelFamily, read_config};
 

@@ -1462,7 +1462,10 @@ mod real_models {
                 cx.update_window(window.into(), |_, window, cx| {
                     let teaching = window.find("tune-run").bounds();
                     let choices = window.find("training-hardware").bounds();
-                    assert!(teaching.top() < choices.top(), "teaching in progress comes first");
+                    assert!(
+                        teaching.top() < choices.top(),
+                        "teaching in progress comes first"
+                    );
                     for id in [
                         "tune-status",
                         "tune-progress",

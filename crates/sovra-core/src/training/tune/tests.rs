@@ -480,8 +480,14 @@ fn the_page_knows_when_a_download_or_run_is_busy() {
 
 #[test]
 fn sizes_read_as_people_see_them_on_a_download() {
-    assert_eq!(size_words(ModelKey::SmolSmall.info().download_bytes()), "271 MB");
-    assert_eq!(size_words(ModelKey::QwenHalf.info().download_bytes()), "995 MB");
+    assert_eq!(
+        size_words(ModelKey::SmolSmall.info().download_bytes()),
+        "271 MB"
+    );
+    assert_eq!(
+        size_words(ModelKey::QwenHalf.info().download_bytes()),
+        "995 MB"
+    );
     assert_eq!(size_words(999_600_000), "1.0 GB");
     assert_eq!(size_words(1_440_000_000), "1.4 GB");
     assert_eq!(size_words(5), "1 MB");

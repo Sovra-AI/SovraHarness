@@ -315,12 +315,11 @@ impl TrainingView {
                             })),
                     )
                     .child(
-                        design::button(("tune-remove-keep", key_index(key)), "Keep it", cx).on_click(
-                            cx.listener(|view, _, _, cx| {
+                        design::button(("tune-remove-keep", key_index(key)), "Keep it", cx)
+                            .on_click(cx.listener(|view, _, _, cx| {
                                 view.confirm_remove = None;
                                 cx.notify();
-                            }),
-                        ),
+                            })),
                     );
             } else {
                 actions = actions.child(

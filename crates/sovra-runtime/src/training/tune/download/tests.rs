@@ -3,7 +3,6 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64},
 };
 
-
 use tokio::io::AsyncReadExt as _;
 
 use super::*;

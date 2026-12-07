@@ -36,7 +36,6 @@ use super::{Actor, joined};
 mod download;
 mod files;
 
-
 /// Time between two checkpoints while teaching.
 const SAVE_EVERY_MS: u64 = 60_000;
 
@@ -186,7 +185,9 @@ pub(super) enum TuneEvent {
 fn unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |time| u64::try_from(time.as_millis()).unwrap_or(u64::MAX))
+        .map_or(0, |time| {
+            u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 fn words(error: &TuneError) -> String {
@@ -287,7 +288,11 @@ impl Actor {
             .find(|download| download.key == key)
         {
             Some(download) => download.status = status,
-            None => self.state.tune.downloads.push(ModelDownload { key, status }),
+            None => self
+                .state
+                .tune
+                .downloads
+                .push(ModelDownload { key, status }),
         }
     }
 
@@ -473,12 +478,9 @@ impl Actor {
                             .ok()
                             .flatten();
                 }
-                let waiting = self
-                    .state
-                    .tune
-                    .run
-                    .as_ref()
-                    .is_some_and(|run| run.phase == TunePhase::Downloading && run.model == Some(key));
+                let waiting = self.state.tune.run.as_ref().is_some_and(|run| {
+                    run.phase == TunePhase::Downloading && run.model == Some(key)
+                });
                 if teach_after && waiting {
                     self.prepare_tune(Next::Continue);
                 } else {
@@ -710,7 +712,11 @@ impl Actor {
         }
         self.tune.next = next;
         let lessons = self.tune.lessons.clone();
-        let open = self.tune.model.clone().filter(|model| model.key() == file.model);
+        let open = self
+            .tune
+            .model
+            .clone()
+            .filter(|model| model.key() == file.model);
         self.tune.job = Some(tokio::task::spawn_blocking(move || {
             Done::Prepared(prepare(&engine, open, &root, &file, lessons))
         }));
@@ -958,7 +964,10 @@ impl Actor {
         let Some(done) = done else {
             // The job panicked: what is on disk is the last saved step.
             self.tune.session = None;
-            self.tune_failed("Teaching stopped unexpectedly. The last saved step is kept; press Continue.".into());
+            self.tune_failed(
+                "Teaching stopped unexpectedly. The last saved step is kept; press Continue."
+                    .into(),
+            );
             return;
         };
         match done {
@@ -1302,10 +1311,9 @@ impl Actor {
             if let Some(notes) = &mut notes {
                 notes.update(&run, self.tune.tokens);
             }
-            let saved = tokio::task::spawn_blocking(move || {
-                save_now(&*session, &root, notes.as_mut())
-            })
-            .await;
+            let saved =
+                tokio::task::spawn_blocking(move || save_now(&*session, &root, notes.as_mut()))
+                    .await;
             if !matches!(saved, Ok(Ok(()))) {
                 tracing::warn!("the teaching run's last steps could not be saved on quit");
             }
@@ -1320,9 +1328,8 @@ fn save_now(
     notes: Option<&mut files::RunFile>,
 ) -> Result<(), String> {
     let checkpoint = session.checkpoint().map_err(|error| words(&error))?;
-    crate::private_storage::write_private_now(root, files::CHECKPOINT, &checkpoint).map_err(
-        |_| "Teaching progress could not be saved. Check free disk space.".to_owned(),
-    )?;
+    crate::private_storage::write_private_now(root, files::CHECKPOINT, &checkpoint)
+        .map_err(|_| "Teaching progress could not be saved. Check free disk space.".to_owned())?;
     if let Some(notes) = notes {
         notes.step = session.steps_done();
         files::write_run(root, notes)?;
@@ -1341,12 +1348,17 @@ fn prepare(
     let model = match open {
         Some(model) => model,
         None => engine
-            .open(file.model, &download::ready_folder(&files::models(root), file.model))
+            .open(
+                file.model,
+                &download::ready_folder(&files::models(root), file.model),
+            )
             .map_err(|error| words(&error))?,
     };
     let lessons = match lessons {
         Some(lessons) => lessons,
-        None => Arc::new(sovra_core::training::tune::lessons(&files::read_text(root)?)),
+        None => Arc::new(sovra_core::training::tune::lessons(&files::read_text(
+            root,
+        )?)),
     };
     let checkpoint = files::read_checkpoint(root);
     let (mut session, restarted) = match checkpoint {
@@ -1370,12 +1382,12 @@ fn prepare(
             file.step > 0,
         ),
     };
-    let check_before = if session.steps_done() == 0 && (restarted || file.check_before_milli.is_none())
-    {
-        Some(session.check().map_err(|error| words(&error))?)
-    } else {
-        None
-    };
+    let check_before =
+        if session.steps_done() == 0 && (restarted || file.check_before_milli.is_none()) {
+            Some(session.check().map_err(|error| words(&error))?)
+        } else {
+            None
+        };
     Ok(Prepared {
         model,
         session,
@@ -1454,7 +1466,9 @@ fn reply_both(
         .map_err(|error| words(&error))?;
     let bytes = files::read_taught(root, taught.id)?;
     let addon = decode_addon(&bytes, model.shape()).map_err(|error| words(&error))?;
-    if addon.card.plan != taught.card.plan || AddonPlan::validate(&addon.card.plan, model.shape()).is_err() {
+    if addon.card.plan != taught.card.plan
+        || AddonPlan::validate(&addon.card.plan, model.shape()).is_err()
+    {
         return Err(words(&TuneError::UnreadableModel));
     }
     model
@@ -1474,4 +1488,3 @@ fn reply_both(
     }
     Ok(())
 }
-

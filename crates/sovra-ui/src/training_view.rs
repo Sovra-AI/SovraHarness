@@ -186,9 +186,8 @@ impl TrainingView {
                 }
             },
         ));
-        let talk_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Ask about what it learned")
-        });
+        let talk_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Ask about what it learned"));
         subscriptions.push(cx.subscribe_in(
             &talk_input,
             window,
