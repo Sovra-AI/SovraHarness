@@ -3,13 +3,13 @@
 use super::{TrainingView, form::SourceChoice, parts, words};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use gpui_kit::component::{
-    Disableable as _, Selectable as _, Sizable as _, h_flex, input::Textarea,
+    Disableable as _, Selectable as _, Sizable as _, h_flex, input::Textarea, v_flex,
 };
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
-    TestSupportExt as _, div,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
-use sovra_core::training::{SAMPLE_TEXT, TrainingCommand};
+use sovra_core::training::{KnowledgeOverview, SAMPLE_TEXT, TrainingCommand};
 
 /// How much of the built-in sample is shown before it trails off.
 const SAMPLE_PREVIEW_CHARS: usize = 220;
@@ -22,7 +22,144 @@ fn known(text: &str) -> String {
     }
 }
 
+/// Most marked places named on the page; the rest are counted.
+const LISTED_SOURCES: usize = 5;
+
 impl TrainingView {
+    /// What "Use what I marked" will learn from, and the pool folder.
+    fn knowledge_panel(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let t = design::tokens(cx);
+        let busy = self.state.knowledge_busy;
+        let mut panel = v_flex()
+            .id("training-knowledge")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small);
+        let overview = self.state.knowledge.as_ref();
+        let usable = overview.is_some_and(KnowledgeOverview::usable);
+        match overview {
+            _ if busy => {
+                panel = panel.child(parts::status(
+                    "training-knowledge-summary",
+                    "Reading what you marked…",
+                    cx,
+                ));
+            }
+            None => {
+                panel = panel.child(parts::status(
+                    "training-knowledge-summary",
+                    "Checking what you marked…",
+                    cx,
+                ));
+            }
+            Some(overview) if !overview.usable() => {
+                panel = panel.child(parts::status(
+                    "training-knowledge-summary",
+                    "Nothing is marked yet. In Knowledge, switch on OK to train on for a folder, a piece of saved work or About you.",
+                    cx,
+                ));
+            }
+            Some(overview) => {
+                let places = overview.source_count();
+                panel = panel.child(parts::status(
+                    "training-knowledge-summary",
+                    format!(
+                        "{} marked · {} of text",
+                        if places == 1 {
+                            "1 place".to_owned()
+                        } else {
+                            format!("{places} places")
+                        },
+                        words::file_size(overview.bytes)
+                    ),
+                    cx,
+                ));
+                let mut list = v_flex()
+                    .id("training-knowledge-sources")
+                    .test_support()
+                    .w_full()
+                    .min_w_0()
+                    .gap(t.space.compact);
+                for (index, source) in overview.sources.iter().take(LISTED_SOURCES).enumerate() {
+                    let line = format!(
+                        "{} · {} · {}",
+                        source.origin.label(),
+                        source.name,
+                        words::file_size(source.bytes)
+                    );
+                    list = list.child(
+                        div()
+                            .id(("training-knowledge-source", index))
+                            .test_support()
+                            .aria_label(line.clone())
+                            .min_w_0()
+                            .text_ellipsis()
+                            .sovra_text(TextRole::Caption, cx)
+                            .child(line),
+                    );
+                }
+                let more = places.saturating_sub(LISTED_SOURCES);
+                if more > 0 {
+                    list = list.child(parts::caption(format!("and {more} more"), cx));
+                }
+                panel = panel.child(list);
+                if overview.trimmed {
+                    panel = panel.child(parts::caption(
+                        "More is marked than one run can use, so each place gives an even share.",
+                        cx,
+                    ));
+                }
+            }
+        }
+        panel = panel.child(
+            h_flex()
+                .min_w_0()
+                .flex_wrap()
+                .gap(t.space.small)
+                .child(
+                    design::button("training-knowledge-refresh", "Check again", cx)
+                        .disabled(busy || self.pending)
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.send(TrainingCommand::CheckKnowledge, cx);
+                        })),
+                )
+                .child(
+                    design::button(
+                        "training-knowledge-pool",
+                        "Make ready for a computer pool",
+                        cx,
+                    )
+                    .disabled(busy || self.pending || !usable)
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.send(TrainingCommand::PrepareForPool, cx);
+                    })),
+                ),
+        );
+        if let Some(pool) = &self.state.pool_set {
+            panel = panel
+                .child(parts::status(
+                    "training-knowledge-pool-ready",
+                    format!(
+                        "Ready for a computer pool: {}, {}, in {}",
+                        if pool.parts == 1 {
+                            "1 part".to_owned()
+                        } else {
+                            format!("{} parts", pool.parts)
+                        },
+                        words::file_size(pool.bytes),
+                        pool.folder
+                    ),
+                    cx,
+                ))
+                .child(parts::caption(
+                    "Ask Sovra to run a training job on your computer pool and it will use this folder. It holds only what you marked, and is made again each time you press the button.",
+                    cx,
+                ));
+        }
+        panel
+    }
+
     pub(super) fn hardware_card(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
         let mut card = parts::card(self.compact(), cx).child(
@@ -156,6 +293,14 @@ impl TrainingView {
                                     view.choose_source(SourceChoice::File, cx);
                                 }
                             })),
+                    )
+                    .child(
+                        design::button("training-source-knowledge", "Use what I marked", cx)
+                            .selected(source == SourceChoice::Knowledge)
+                            .disabled(locked)
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.choose_source(SourceChoice::Knowledge, cx);
+                            })),
                     ),
             );
         match source {
@@ -202,6 +347,7 @@ impl TrainingView {
                     ));
             }
             SourceChoice::File => {}
+            SourceChoice::Knowledge => card = card.child(self.knowledge_panel(cx)),
         }
         if source == SourceChoice::File || self.file_notice.is_some() {
             let chosen = self.form.file.as_ref().and_then(|path| {
@@ -244,7 +390,7 @@ impl TrainingView {
             }
         }
         card.child(parts::caption(
-            "Training uses only the text you choose here. Your chats, memories, folders and shared notes are never used.",
+            "Training uses only the text you choose here. Your chats and shared notes are never used, and your knowledge only where you switched on OK to train on.",
             cx,
         ))
         .id("training-source")

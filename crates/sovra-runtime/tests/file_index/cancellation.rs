@@ -29,6 +29,7 @@ fn decoder_cancellation_reaches_cancel_pause_and_shutdown() {
                 completed_at: None,
                 auto_refresh: false,
                 scan_options: sovra_core::file_index::ScanOptions::default(),
+                train_ok: false,
             }),
         });
         let client = sovra_runtime::start_with_file_index(

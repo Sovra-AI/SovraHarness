@@ -271,6 +271,7 @@ pub(super) fn read_text_file(path: &Path) -> Result<String, String> {
         | TrainingError::InvalidSetting(_)
         | TrainingError::InvalidModel
         | TrainingError::InvalidCheckpoint
-        | TrainingError::Step => error.to_string(),
+        | TrainingError::Step
+        | TrainingError::NothingMarked => error.to_string(),
     })
 }

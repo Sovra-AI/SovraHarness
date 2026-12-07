@@ -580,3 +580,102 @@ fn coloured_rust_leads_the_minimum_window(cx: &mut TestAppContext) {
         .unwrap();
     }
 }
+
+fn garden_picture() -> Artifact {
+    Artifact::from_draft(
+        "picture".into(),
+        ArtifactDraft {
+            title: "Garden picture".into(),
+            kind: ArtifactKind::Picture,
+            language: "svg".into(),
+            content: "<svg xmlns='http://www.w3.org/2000/svg'></svg>".into(),
+            source: ArtifactSource::default(),
+        },
+        Timestamp(2),
+    )
+}
+
+/// Written work has an "OK to train on" switch that starts off; a picture has none.
+#[gpui_kit::test]
+fn written_work_can_be_marked_ok_to_train_on_at_every_size(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let (client, commands, events) = Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                Theme::change(mode, None, cx);
+                design::set_interface_scale(
+                    sovra_core::models::InterfaceScale::from_percent(scale),
+                    cx,
+                );
+            });
+            let mut shell = None;
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let view = cx.new(|cx| Shell::new(0, window, cx));
+                shell = Some(view.clone());
+                Root::new(view, window, cx)
+            });
+            let shell = shell.unwrap();
+            let mut marked = garden_note();
+            marked.train_ok = true;
+            events
+                .send_blocking(Event::Artifacts(ArtifactEvent::Loaded(vec![
+                    garden_note(),
+                    garden_picture(),
+                ])))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.select_tab(NavTab::Artifacts, cx));
+                window.render_frame(cx);
+                shell.update(cx, |shell, cx| shell.open_artifact("garden", cx));
+                window.render_frame(cx);
+                reveal(window, "artifact-train-ok", cx);
+                assert_eq!(
+                    window.find("artifact-train-ok").label(),
+                    Some("OK to train on")
+                );
+                window.click("artifact-train-ok", cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+            assert!(
+                drain(&commands).iter().any(|command| matches!(
+                    command,
+                    Command::Artifacts(ArtifactCommand::SetTrainOk { id, enabled: true })
+                        if id == "garden"
+                )),
+                "the switch asks the library to mark it"
+            );
+            events
+                .send_blocking(Event::Artifacts(ArtifactEvent::Saved(Box::new(marked))))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                reveal(window, "artifact-train-ok", cx);
+                window.click("artifact-train-ok", cx);
+                window.render_frame(cx);
+                shell.update(cx, |shell, cx| shell.open_artifact("picture", cx));
+                window.render_frame(cx);
+                assert!(
+                    window.try_find("artifact-train-ok").is_none(),
+                    "a picture cannot teach a model, so it has no switch"
+                );
+            })
+            .unwrap();
+            assert!(
+                drain(&commands).iter().any(|command| matches!(
+                    command,
+                    Command::Artifacts(ArtifactCommand::SetTrainOk { id, enabled: false })
+                        if id == "garden"
+                )),
+                "a marked piece can be unmarked"
+            );
+        }
+    }
+}

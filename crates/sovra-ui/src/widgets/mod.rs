@@ -5,3 +5,4 @@ pub(crate) mod model_destination;
 
 pub(crate) mod select;
 pub(crate) mod skill_pill;
+pub(crate) mod train_mark;

@@ -319,6 +319,7 @@ mod tests {
                             completed_at: Some(100),
                             auto_refresh: false,
                             scan_options: sovra_core::file_index::ScanOptions::default(),
+                            train_ok: false,
                         }]));
                     shell
                         .file_index

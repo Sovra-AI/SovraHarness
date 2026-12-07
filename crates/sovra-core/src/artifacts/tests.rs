@@ -10,6 +10,46 @@ fn source() -> ArtifactSource {
 }
 
 #[test]
+fn only_written_kinds_can_be_marked_and_the_mark_starts_off() {
+    let trainable: Vec<ArtifactKind> = KINDS
+        .iter()
+        .map(|info| info.kind)
+        .filter(|kind| kind.trainable())
+        .collect();
+    assert_eq!(
+        trainable,
+        vec![
+            ArtifactKind::Document,
+            ArtifactKind::Checklist,
+            ArtifactKind::Table,
+            ArtifactKind::Code,
+            ArtifactKind::Note
+        ]
+    );
+    let draft = ArtifactDraft {
+        title: "Letter".into(),
+        kind: ArtifactKind::Document,
+        language: String::new(),
+        content: "Dear Ann".into(),
+        source: source(),
+    };
+    let artifact = Artifact::from_draft("a".into(), draft, Timestamp(1));
+    assert!(!artifact.train_ok);
+    // Saved before the mark existed: reads back unmarked, and an unmarked one
+    // is saved without the field.
+    let json = serde_json::to_value(&artifact).unwrap();
+    assert!(json.get("train_ok").is_none());
+    let read: Artifact = serde_json::from_value(json).unwrap();
+    assert!(!read.train_ok);
+    let marked = Artifact {
+        train_ok: true,
+        ..artifact
+    };
+    let read: Artifact = serde_json::from_value(serde_json::to_value(&marked).unwrap()).unwrap();
+    assert!(read.train_ok);
+}
+
+#[test]
 fn every_kind_has_one_row_in_order() {
     for (index, info) in KINDS.iter().enumerate() {
         assert_eq!(info.kind.info(), &KINDS[index]);

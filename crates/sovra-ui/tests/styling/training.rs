@@ -11,12 +11,13 @@ use sovra_core::{
     group::{ContentHash, DeviceId, GroupId},
     models::InterfaceScale,
     training::{
-        BaseModel, BucketSettings, CopyState, Delivery, HardwareInfo, HelpingPhase, LibraryModel,
-        LrSchedule, MetricPoint, ModelCard, ModelFacts, ModelHeader, ModelOrigin, ModelOutletState,
-        Outlet, RepeatCheck, RunSummary, SAMPLE_TEXT, TrainingBase, TrainingCommand,
-        TrainingEngineKind, TrainingEvent, TrainingGroup, TrainingHelp, TrainingMetrics,
-        TrainingPeer, TrainingPhase, TrainingPlan, TrainingPreset, TrainingProgress,
-        TrainingSettings, TrainingSource, TrainingState, Trial,
+        BaseModel, BucketSettings, CopyState, Delivery, HardwareInfo, HelpingPhase,
+        KnowledgeOrigin, KnowledgeOverview, LibraryModel, LrSchedule, MarkedSource, MetricPoint,
+        ModelCard, ModelFacts, ModelHeader, ModelOrigin, ModelOutletState, Outlet, PoolSet,
+        RepeatCheck, RunSummary, SAMPLE_TEXT, TrainingBase, TrainingCommand, TrainingEngineKind,
+        TrainingEvent, TrainingGroup, TrainingHelp, TrainingMetrics, TrainingPeer, TrainingPhase,
+        TrainingPlan, TrainingPreset, TrainingProgress, TrainingSettings, TrainingSource,
+        TrainingState, Trial,
     },
 };
 use sovra_runtime::Client;
@@ -746,6 +747,100 @@ fn advanced_edits_reach_the_plan_and_a_wrong_value_blocks_start(cx: &mut TestApp
     })
     .expect("window open");
     assert_eq!(started(&commands), recommended);
+}
+
+fn marked() -> KnowledgeOverview {
+    KnowledgeOverview {
+        sources: vec![
+            MarkedSource {
+                origin: KnowledgeOrigin::Folder,
+                name: "Family recipes from the blue notebook and the kitchen drawer".into(),
+                bytes: 180_000,
+            },
+            MarkedSource {
+                origin: KnowledgeOrigin::SavedWork,
+                name: "Letter to Ann".into(),
+                bytes: 2_000,
+            },
+            MarkedSource {
+                origin: KnowledgeOrigin::AboutYou,
+                name: "About you".into(),
+                bytes: 600,
+            },
+        ],
+        more_sources: 4,
+        bytes: 182_600,
+        trimmed: true,
+    }
+}
+
+#[gpui_kit::test]
+fn what_you_marked_is_shown_checked_and_becomes_the_plans_source(cx: &mut TestAppContext) {
+    for layout in SIZES {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let (window, commands, events) = open(cx, layout, mode);
+            let mut state = ready();
+            publish(&events, &state, cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                click(window, "training-source-knowledge", cx);
+                assert_eq!(
+                    label(window, "training-knowledge-summary"),
+                    "Checking what you marked…"
+                );
+            })
+            .expect("window open");
+            // Choosing it reads the marks, so changes made in Knowledge show.
+            assert_eq!(take(&commands), TrainingCommand::CheckKnowledge);
+
+            state.knowledge = Some(KnowledgeOverview::default());
+            publish(&events, &state, cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                assert!(
+                    label(window, "training-knowledge-summary")
+                        .starts_with("Nothing is marked yet")
+                );
+                assert!(label(window, "training-plan-problem").contains("OK to train on"));
+                click(window, "training-knowledge-pool", cx);
+                click(window, "training-start", cx);
+            })
+            .expect("window open");
+            nothing(&commands, "nothing marked: no pool folder and no start");
+
+            state.knowledge = Some(marked());
+            state.pool_set = Some(PoolSet {
+                folder: "/home/someone/.local/share/sovraharness/training/knowledge-set".into(),
+                parts: 2,
+                bytes: 1_500_000,
+                written_at_ms: 1,
+            });
+            publish(&events, &state, cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                assert_eq!(
+                    label(window, "training-knowledge-summary"),
+                    "7 places marked · 0.2 MB of text"
+                );
+                for index in 0..3usize {
+                    reveal(window, ("training-knowledge-source", index), cx);
+                }
+                assert!(
+                    label(window, ("training-knowledge-source", 1usize))
+                        .contains("Saved work · Letter to Ann")
+                );
+                reveal(window, "training-knowledge-refresh", cx);
+                assert!(label(window, "training-knowledge-pool-ready").contains("2 parts"));
+                click(window, "training-knowledge-pool", cx);
+            })
+            .expect("window open");
+            assert_eq!(take(&commands), TrainingCommand::PrepareForPool);
+
+            publish(&events, &state, cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                click(window, "training-start", cx);
+            })
+            .expect("window open");
+            assert_eq!(started(&commands).source, TrainingSource::Knowledge);
+        }
+    }
 }
 
 #[gpui_kit::test]

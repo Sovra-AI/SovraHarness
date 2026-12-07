@@ -613,6 +613,8 @@ pub struct AgentSettings {
     pub web_search_enabled: bool,
     /// Guardrail: whether Sovra asks before running important actions.
     pub confirm_actions: bool,
+    /// The person marked the details under About you OK to train on.
+    pub personal_train_ok: bool,
 }
 
 impl Default for AgentSettings {
@@ -624,6 +626,7 @@ impl Default for AgentSettings {
             tools_enabled: true,
             web_search_enabled: true,
             confirm_actions: true,
+            personal_train_ok: false,
         }
     }
 }

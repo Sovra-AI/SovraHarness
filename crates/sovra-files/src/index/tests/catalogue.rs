@@ -423,6 +423,7 @@ fn legacy_index_migrates_atomically_without_inventing_sizes_or_losing_citations(
         completed_at: Some(1),
         auto_refresh: false,
         scan_options: sovra_core::file_index::ScanOptions::default(),
+        train_ok: false,
     };
     db.execute(
         "INSERT INTO index_roots(id,path,identity,details) VALUES('legacy',?1,'identity',?2)",

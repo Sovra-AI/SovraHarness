@@ -153,6 +153,29 @@ impl IndexRuntime {
                     return;
                 }
             }
+            IndexCommand::SetTrainOk { root_id, enabled } => {
+                // Not queued behind scans: the mark is stored on its own, so a
+                // switch answers at once even while the folder is being read.
+                let (root_id, enabled) = (root_id.clone(), *enabled);
+                let events = self.events.clone();
+                self.readers.retain(|task| !task.is_finished());
+                self.readers.push(self.handle.spawn(async move {
+                    let result = tokio::task::spawn_blocking(move || {
+                        store.set_train_ok(&root_id, enabled)?;
+                        store.list()
+                    })
+                    .await;
+                    let event = match result {
+                        Ok(Ok(roots)) => IndexEvent::Roots(roots),
+                        Ok(Err(error)) => IndexEvent::Error(error.to_string()),
+                        Err(_) => IndexEvent::Error(
+                            "Sovra couldn't change OK to train on. Try again.".into(),
+                        ),
+                    };
+                    let _ = events.try_send(Event::FileIndex(event));
+                }));
+                return;
+            }
             IndexCommand::SetAutoRefresh { root_id, enabled } => {
                 let mut controls = self
                     .controls
@@ -303,6 +326,7 @@ impl IndexRuntime {
                         | IndexCommand::Cancel { .. }
                         | IndexCommand::Remove { .. }
                         | IndexCommand::SetAutoRefresh { .. }
+                        | IndexCommand::SetTrainOk { .. }
                         | IndexCommand::ConfigureSemantic { .. } => {
                             Err(IndexError("Invalid index read operation.".into()))
                         }
@@ -526,6 +550,7 @@ fn mutate(
         | IndexCommand::Preview { .. }
         | IndexCommand::Cancel { .. }
         | IndexCommand::SetAutoRefresh { .. }
+        | IndexCommand::SetTrainOk { .. }
         | IndexCommand::Search { .. }
         | IndexCommand::ConfigureSemantic { .. }
         | IndexCommand::BrowseFindings { .. }
@@ -603,6 +628,7 @@ fn read_failure(command: &IndexCommand, message: String) -> IndexEvent {
         | IndexCommand::Refresh { .. }
         | IndexCommand::Cancel { .. }
         | IndexCommand::SetAutoRefresh { .. }
+        | IndexCommand::SetTrainOk { .. }
         | IndexCommand::SetScanOptions { .. }
         | IndexCommand::ConfigureSemantic { .. }
         | IndexCommand::Remove { .. }

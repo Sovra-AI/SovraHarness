@@ -14,6 +14,24 @@ package version.
 
 ## [Unreleased]
 
+- **Teach an AI only from what you marked.** Folders (on each card in
+  **Knowledge → Files**), written saved work (documents, checklists, tables, code
+  and notes) and the details under **Knowledge → About you** now have an
+  **OK to train on** switch. Every switch starts off. On **Training**, the new
+  **Use what I marked** choice shows how many places are marked and how much text
+  that is, and **Start training** reads the marks again so a switch turned off a
+  moment ago is never used. When more is marked than one run uses (4 MiB), each
+  place gets an even share, text that appears twice is used once, and places take
+  turns, so the same marks always give the same text. A folder's switch answers at
+  once even while the folder is being read. **Make ready for a computer pool**
+  writes up to 64 MiB of the marked text to `training/knowledge-set/` as numbered
+  parts of at most 960 KiB, a `manifest.json` with each part's BLAKE3 hash (the
+  name the Computer pool gives the same file) and where the text came from, and a
+  plain-words `README.txt`. The folder is swapped in whole. A `dist-alloc` job
+  uses it with `dataset create` and `--partition`, and each part fits one
+  Kubernetes ConfigMap. The Skills page lists it as **Teach an AI only from what
+  you marked**.
+
 - **A release waits for the tests.** A version is published only after the same
   checks that run on every push pass on that revision. Version 0.9.0 was published
   from a revision whose tests had failed. The checks also became steadier: a run left

@@ -12,6 +12,7 @@
 //! - `delivery`: giving finished models to the group, and receiving them.
 //! - `outlets`: copies of finished models in a storage bucket and in Ollama.
 //! - `storage`: file names and bounded readers.
+//! - `knowledge`: reading what is marked OK to train on, and the pool folder.
 use std::{
     collections::{BTreeMap, VecDeque},
     path::PathBuf,
@@ -33,11 +34,13 @@ use tokio::task::{JoinError, JoinHandle, JoinSet};
 mod auto;
 mod delivery;
 mod grid;
+mod knowledge;
 mod library;
 mod outlets;
 mod run;
 mod storage;
 pub(crate) use grid::PeerInbox;
+pub(crate) use knowledge::MarkedKnowledge;
 
 /// How often the page is told about progress while a run trains.
 const PUBLISH_EVERY_MS: u64 = 250;
@@ -61,6 +64,8 @@ impl std::fmt::Debug for TrainingConfig {
 
 pub(crate) struct TrainingRuntime {
     commands: Sender<Option<TrainingCommand>>,
+    /// Where marked knowledge is read from; set once the memory store is open.
+    knowledge: Arc<std::sync::OnceLock<MarkedKnowledge>>,
     task: JoinHandle<()>,
 }
 
@@ -74,11 +79,24 @@ impl TrainingRuntime {
         let (commands, incoming) = async_channel::unbounded();
         let (inbox, peers) = PeerInbox::new();
         groups.attach(inbox);
+        let knowledge = Arc::new(std::sync::OnceLock::new());
+        let reader = knowledge.clone();
         let task = handle.spawn(async move {
             let mut actor = Actor::new(config, events, groups);
+            actor.knowledge = reader;
             actor.run(incoming, peers).await;
         });
-        Self { commands, task }
+        Self {
+            commands,
+            knowledge,
+            task,
+        }
+    }
+
+    /// Gives training the places marked knowledge is read from. Only the
+    /// first call counts.
+    pub(crate) fn attach_knowledge(&self, knowledge: MarkedKnowledge) {
+        let _ = self.knowledge.set(knowledge);
     }
 
     pub(crate) fn send(&self, command: TrainingCommand) {
@@ -185,6 +203,10 @@ struct Actor {
     trial_seed: u64,
     /// Copies of finished models on their way to the bucket or to Ollama.
     outlet_tasks: JoinSet<outlets::Sent>,
+    /// Where marked knowledge is read from, once it is attached.
+    knowledge: Arc<std::sync::OnceLock<MarkedKnowledge>>,
+    /// Reading the marked knowledge, or writing it out for a pool.
+    knowledge_task: Option<JoinHandle<Result<knowledge::Done, String>>>,
 }
 
 /// Waits for an owned task if there is one, and forgets it once it is done.
@@ -250,6 +272,8 @@ impl Actor {
             trial_task: None,
             trial_seed: 0,
             outlet_tasks: JoinSet::new(),
+            knowledge: Arc::new(std::sync::OnceLock::new()),
+            knowledge_task: None,
         }
     }
 
@@ -327,6 +351,10 @@ impl Actor {
                         self.finish_sent(sent).await;
                         self.publish().await;
                     }
+                }
+                result = joined(&mut self.knowledge_task) => {
+                    self.finish_knowledge(result);
+                    self.publish().await;
                 }
                 result = joined(&mut self.trial_task) => {
                     self.finish_trial(result);
@@ -414,6 +442,10 @@ impl Actor {
             let _ = task.await;
         }
         if let Some(task) = self.hardware_task.take() {
+            let _ = task.await;
+        }
+        // A pool folder being written is swapped in whole or not at all.
+        if let Some(task) = self.knowledge_task.take() {
             let _ = task.await;
         }
         self.waiting.clear();
@@ -536,6 +568,8 @@ impl Actor {
             TrainingCommand::SetAutomaticOllama(on) => self.set_automatic_ollama(on).await,
             TrainingCommand::BackUp(model) => self.back_up(model),
             TrainingCommand::AddToOllama(model) => self.add_to_ollama(model),
+            TrainingCommand::CheckKnowledge => self.read_knowledge(knowledge::Job::Check),
+            TrainingCommand::PrepareForPool => self.read_knowledge(knowledge::Job::Prepare),
         }
     }
 
@@ -554,6 +588,11 @@ impl Actor {
         self.load_library().await?;
         self.load_outlets().await;
         self.export_if_owed().await;
+        // Marks may have changed in Knowledge since the page last looked.
+        // Before knowledge is attached there is nothing to read yet.
+        if self.state.knowledge.is_some() {
+            let _ = self.read_knowledge(knowledge::Job::Check);
+        }
         // Look for models the group is offering now, on every computer of it.
         self.poll_soon();
         self.sync_deliveries().await;

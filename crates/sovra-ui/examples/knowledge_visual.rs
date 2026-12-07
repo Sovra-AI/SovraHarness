@@ -215,6 +215,7 @@ fn main() -> gpui_kit::Result<()> {
                 completed_at: Some(1),
                 auto_refresh: true,
                 scan_options: ScanOptions::default(),
+                train_ok: false,
             }])))?;
             capture(
                 &mut cx,

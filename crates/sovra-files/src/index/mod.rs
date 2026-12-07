@@ -363,6 +363,7 @@ impl FileIndex for LocalFileIndex {
             completed_at: None,
             auto_refresh: true,
             scan_options: sovra_core::file_index::ScanOptions::default(),
+            train_ok: false,
         };
         db.execute(
             "INSERT INTO index_roots(id,path,identity,details) VALUES(?1,?2,?3,?4)",
@@ -435,6 +436,20 @@ impl FileIndex for LocalFileIndex {
         let mut root = get_root(&db, root_id)?;
         root.auto_refresh = enabled;
         save_root(&db, &root)
+    }
+
+    fn set_train_ok(&self, root_id: &str, enabled: bool) -> Result<(), IndexError> {
+        // Not behind `writes`: a scan holds that for as long as it runs, and
+        // `save_root` keeps whatever mark is stored when the scan saves.
+        set_train_mark(&self.connect()?, root_id, enabled)
+    }
+
+    fn training_size(&self, root_id: &str) -> Result<u64, IndexError> {
+        training_size(&self.connect()?, root_id)
+    }
+
+    fn training_text(&self, root_id: &str, max_bytes: usize) -> Result<Vec<String>, IndexError> {
+        training_text(&self.connect()?, root_id, max_bytes)
     }
 
     fn set_scan_options(
@@ -645,13 +660,80 @@ fn get_root(db: &Connection, id: &str) -> Result<IndexedRoot, IndexError> {
     decode(&value)
 }
 
+/// Saves everything but the training mark, which only [`set_train_mark`]
+/// writes: a scan holds its copy of the folder for minutes, and saving that
+/// copy must not undo a mark changed meanwhile.
 fn save_root(db: &Connection, root: &IndexedRoot) -> Result<(), IndexError> {
     db.execute(
-        "UPDATE index_roots SET details=?2 WHERE id=?1",
+        "UPDATE index_roots SET details=json_set(?2,'$.train_ok',json(CASE WHEN json_extract(details,'$.train_ok') THEN 'true' ELSE 'false' END)) WHERE id=?1",
         params![root.id, encode(root)?],
     )
     .map_err(|error| db_error(&error))?;
     Ok(())
+}
+
+fn set_train_mark(db: &Connection, id: &str, enabled: bool) -> Result<(), IndexError> {
+    let changed = db
+        .execute(
+            "UPDATE index_roots SET details=json_set(details,'$.train_ok',json(?2)) WHERE id=?1",
+            params![id, if enabled { "true" } else { "false" }],
+        )
+        .map_err(|error| db_error(&error))?;
+    if changed == 0 {
+        return Err(IndexError(
+            "This folder is no longer indexed. Choose it again.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Current text of a folder's files in path order, one string per file, with
+/// the search headers taken off. Chunks of one file are contiguous slices of
+/// its text, so joining them restores the file.
+fn training_text(
+    db: &Connection,
+    root_id: &str,
+    max_bytes: usize,
+) -> Result<Vec<String>, IndexError> {
+    let mut statement = db
+        .prepare(
+            "SELECT f.id,c.body FROM index_files f JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_chunks c ON c.id=vc.chunk_id WHERE f.root_id=?1 AND f.available=1 ORDER BY f.path,vc.ordinal",
+        )
+        .map_err(|error| db_error(&error))?;
+    let mut rows = statement
+        .query([root_id])
+        .map_err(|error| db_error(&error))?;
+    let mut files: Vec<String> = Vec::new();
+    let mut current: Option<String> = None;
+    let mut total = 0usize;
+    while total < max_bytes
+        && let Some(row) = rows.next().map_err(|error| db_error(&error))?
+    {
+        let file: String = row.get(0).map_err(|error| db_error(&error))?;
+        let body: String = row.get(1).map_err(|error| db_error(&error))?;
+        let wording = sovra_core::file_index::passage_wording(&body);
+        let wording = &wording[..wording.floor_char_boundary(max_bytes - total)];
+        total += wording.len();
+        if current.as_deref() != Some(file.as_str()) {
+            current = Some(file);
+            files.push(String::new());
+        }
+        if let Some(text) = files.last_mut() {
+            text.push_str(wording);
+        }
+    }
+    files.retain(|text| !text.trim().is_empty());
+    Ok(files)
+}
+
+fn training_size(db: &Connection, root_id: &str) -> Result<u64, IndexError> {
+    db.query_row(
+        "SELECT COALESCE(SUM(length(CAST(c.body AS BLOB))),0) FROM index_files f JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_chunks c ON c.id=vc.chunk_id WHERE f.root_id=?1 AND f.available=1",
+        [root_id],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|bytes| u64::try_from(bytes).unwrap_or_default())
+    .map_err(|error| db_error(&error))
 }
 
 fn encode(root: &IndexedRoot) -> Result<String, IndexError> {

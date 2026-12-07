@@ -157,6 +157,7 @@ fn resume_reconciles_and_native_failure_falls_back_then_pause_and_remove_revoke_
             completed_at: None,
             auto_refresh: false,
             scan_options: sovra_core::file_index::ScanOptions::default(),
+            train_ok: false,
         })),
         ..MonitorStore::default()
     });

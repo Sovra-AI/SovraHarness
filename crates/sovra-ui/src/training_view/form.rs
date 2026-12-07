@@ -7,9 +7,9 @@
 use std::path::PathBuf;
 
 use sovra_core::training::{
-    Architecture, HardwareInfo, LibraryModel, LocalOptimizer, LrSchedule, MAX_NAME_CHARS,
-    MAX_TEXT_BYTES, MIN_TEXT_BYTES, SAMPLE_TEXT, TrainingBase, TrainingPlan, TrainingPreset,
-    TrainingSettings, TrainingSource, check_name,
+    Architecture, HardwareInfo, KnowledgeOverview, LibraryModel, LocalOptimizer, LrSchedule,
+    MAX_NAME_CHARS, MAX_TEXT_BYTES, MIN_TEXT_BYTES, SAMPLE_TEXT, TrainingBase, TrainingError,
+    TrainingPlan, TrainingPreset, TrainingSettings, TrainingSource, check_name,
 };
 
 use super::knobs::read_settings;
@@ -23,6 +23,8 @@ pub(super) enum SourceChoice {
     Sample,
     Text,
     File,
+    /// What the person marked OK to train on.
+    Knowledge,
 }
 
 /// The facts a choice is weighed against: this computer, the library, and how
@@ -34,6 +36,8 @@ pub(super) struct Facts<'a> {
     pub pasted_bytes: usize,
     pub pasted_blank: bool,
     pub in_group: bool,
+    /// What is marked OK to train on, once the runtime has read it.
+    pub knowledge: Option<&'a KnowledgeOverview>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +94,11 @@ impl Form {
             SourceChoice::Sample => SAMPLE_TEXT.len(),
             SourceChoice::Text => facts.pasted_bytes.max(MIN_TEXT_BYTES),
             SourceChoice::File => FILE_NOMINAL_BYTES,
+            SourceChoice::Knowledge => facts.knowledge.map_or(FILE_NOMINAL_BYTES, |overview| {
+                usize::try_from(overview.bytes)
+                    .unwrap_or(MAX_TEXT_BYTES)
+                    .max(MIN_TEXT_BYTES)
+            }),
         }
     }
 
@@ -261,7 +270,14 @@ impl Form {
                     return Some(error.to_string());
                 }
             }
-            (SourceChoice::Sample | SourceChoice::Text, _) => {}
+            // Not read yet: the runtime reads it again at Start and says so
+            // there if nothing is marked.
+            (SourceChoice::Knowledge, _)
+                if facts.knowledge.is_some_and(|overview| !overview.usable()) =>
+            {
+                return Some(TrainingError::NothingMarked.to_string());
+            }
+            (SourceChoice::Sample | SourceChoice::Text | SourceChoice::Knowledge, _) => {}
         }
         let Some(architecture) = self.architecture(facts.models) else {
             return Some(
@@ -302,6 +318,7 @@ impl Form {
                     .clone()
                     .ok_or_else(|| "Choose a text file, or try the sample.".to_owned())?,
             ),
+            SourceChoice::Knowledge => TrainingSource::Knowledge,
         };
         let plan = TrainingPlan {
             name: self.name(typed_name, facts.models),

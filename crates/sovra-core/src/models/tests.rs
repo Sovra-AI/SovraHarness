@@ -589,6 +589,7 @@ fn masked_key_preview_and_agent_settings_compose_instructions() {
         tools_enabled: true,
         web_search_enabled: true,
         confirm_actions: true,
+        personal_train_ok: false,
     };
     let composed = settings.compose_system_instruction("Base instruction.", &UiLanguage::english());
     assert!(composed.contains("Base instruction."));

@@ -42,6 +42,8 @@ pub(crate) struct FileIndexView {
     pending_removal: std::collections::BTreeSet<String>,
     detailed_roots: std::collections::BTreeSet<String>,
     options: std::collections::BTreeMap<String, sovra_core::file_index::ScanOptions>,
+    /// "OK to train on" switches pressed but not yet confirmed by a folder list.
+    train_marks: std::collections::BTreeMap<String, bool>,
     picker: Option<Task<()>>,
     semantic_root: Option<String>,
     embedding_search: Entity<InputState>,
@@ -62,7 +64,14 @@ impl FileIndexView {
         }
         if matches!(event, sovra_core::file_index::IndexEvent::Error(_)) {
             self.options.clear();
+            self.train_marks.clear();
         } else {
+            self.train_marks.retain(|id, marked| {
+                self.state
+                    .roots
+                    .iter()
+                    .any(|root| root.id == *id && root.train_ok != *marked)
+            });
             self.options.retain(|id, options| {
                 self.state
                     .roots
@@ -106,6 +115,7 @@ impl FileIndexView {
             pending_removal: std::collections::BTreeSet::new(),
             detailed_roots: std::collections::BTreeSet::new(),
             options: std::collections::BTreeMap::new(),
+            train_marks: std::collections::BTreeMap::new(),
             picker: None,
             semantic_root: None,
             embedding_search,
@@ -663,6 +673,32 @@ fn folder_card(
                 .child(detail.clone()),
         );
     }
+    let marked = shell
+        .file_index
+        .train_marks
+        .get(&root.id)
+        .copied()
+        .unwrap_or(root.train_ok);
+    let mark_id = root.id.clone();
+    row = row.child(
+        crate::widgets::train_mark::checkbox(
+            gpui_kit::SharedString::from(format!("index-train-ok-{}", root.id)),
+            marked,
+        )
+        .on_click(cx.listener(move |shell, checked, _, cx| {
+            shell
+                .file_index
+                .train_marks
+                .insert(mark_id.clone(), *checked);
+            shell.index_command(
+                IndexCommand::SetTrainOk {
+                    root_id: mark_id.clone(),
+                    enabled: *checked,
+                },
+                cx,
+            );
+        })),
+    );
     let id = root.id.clone();
     let cancel_id = id.clone();
     let remove_id = id.clone();
@@ -957,7 +993,7 @@ mod tests {
             issues: (0..12).map(|n| format!("File {n}: contents could not be read. Check its format and refresh to retry.")).collect(),
             completed_at: Some(42),
             auto_refresh: true,
-            scan_options: sovra_core::file_index::ScanOptions::default(),
+            scan_options: sovra_core::file_index::ScanOptions::default(), train_ok: false,
         }
     }
 
@@ -1202,10 +1238,16 @@ mod tests {
                 "index-hidden-chosen",
                 "index-documents-2-chosen",
                 "index-documents-0-chosen",
+                "index-train-ok-chosen",
                 "remove-index-chosen",
             ] {
                 click_control(window, cx, id);
             }
+            // The switch shows the new choice before the folder list confirms it.
+            assert_eq!(
+                shell.read(cx).file_index.train_marks.get("chosen"),
+                Some(&true)
+            );
             assert!(shell.read(cx).file_index.detailed_roots.contains("chosen"));
             assert!(shell.read(cx).file_index.removing.is_some());
         })
@@ -1219,6 +1261,10 @@ mod tests {
         );
         assert!(sent.contains(&Command::FileIndex(IndexCommand::Refresh {
             root_id: "chosen".into()
+        })));
+        assert!(sent.contains(&Command::FileIndex(IndexCommand::SetTrainOk {
+            root_id: "chosen".into(),
+            enabled: true
         })));
         let options: Vec<_> = sent
             .iter()

@@ -14,6 +14,7 @@ mod retrieval;
 mod semantic;
 mod structured;
 mod summary;
+mod training;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);

@@ -15,6 +15,10 @@ off to pause both; your saved history stays available. Messages used for learnin
 may be sent to your selected AI service, even though the resulting details are
 stored on this computer.
 
+**OK to train on**, below it, lets [Training](training.md#train-from-what-you-marked)
+learn from your current saved details. It starts off. Folders under **Files** and
+written saved work each have their own switch, which also starts off.
+
 Search saved details by a name, topic or project, then choose **Search / refresh**.
 Open a detail to inspect its wording, dates and supporting record. An original
 record can be saved even when no useful detail was extracted from it. Extraction
