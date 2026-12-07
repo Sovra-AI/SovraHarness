@@ -14,6 +14,39 @@ package version.
 
 ## [Unreleased]
 
+- **Groups: choose what each person can do.** Under each person on **People**,
+  an admin picks **Member**, **Viewer** (can read, can't add, agree or correct),
+  **Contributor** (can add, can't read the group's notes) or **Admin**, with one
+  plain sentence saying what the choice allows. The invite form has the same
+  picker, so a link can invite a viewer or a contributor; the separate admin
+  invite button is gone. A Contributor's computer is never given the group's or
+  a circle's keys or history: it seals what it adds with a key of its own that
+  only the readers hold, and readers never use a key a non-reader handed out.
+  Things shared just with that person stay readable to them. Viewers and
+  contributors see a line on **Shared notes** saying what they can do.
+- **Groups: correct a shared note.** Every note has **✏️ Correct** for people
+  who can add. It opens the words in place; **Save correction** replaces the
+  note for everyone and keeps the old one in history. On a note people disagree
+  about, one correction replaces every version in the disagreement. The words
+  stay in the box until the corrected note is seen saved.
+- **Groups: join while the inviting computer is off.** Admin computers now hand
+  their invites to the group's other admin computers (only admin to admin, over
+  the group's encrypted connection), and a link names up to three of them. When
+  the inviting computer does not answer, the joining computer asks those
+  instead, and any of them that is on lets the person in. One uses a held invite
+  only while the computer that made it is away, then tells every admin it was
+  spent; cancelling an invite stops it on every admin computer.
+- **Groups: use your own relay.** **Relay settings…** under how this computer is
+  connected shows which relay it uses and takes the address of one you run
+  (`packaging/relay`). The address is checked (`https://` only, no name or
+  password in it), kept in `groups/network.json`, applied straight away and used
+  from every later start; **Use the standard relays again** goes back.
+- **Groups: say why they can't start.** When the computer's password store
+  (keychain) can't keep the group key, or the network can't start, the Groups
+  page now says so in plain words with **Try again**, instead of staying on
+  "Getting your group ready…". Try again reads the keychain afresh, so unlocking
+  it is enough; no restart. A session started without Groups says so too.
+
 - **Teach an AI only from what you marked.** Folders (on each card in
   **Knowledge → Files**), written saved work (documents, checklists, tables, code
   and notes) and the details under **Knowledge → About you** now have an

@@ -484,6 +484,7 @@ fn fold_lane<'a>(
             // is retired for new content by `LaneKey::usable` instead.
             KnowledgeBody::KeyGrant { key, grants } => {
                 let entry = view.keys.entry(*key).or_default();
+                entry.granted_by.insert(author);
                 entry.created_at = Some(
                     entry
                         .created_at
@@ -1085,6 +1086,28 @@ impl KnowledgeView {
     /// The newest lane key that may encrypt new content in this view's space.
     pub fn usable_key(&self, roster: &GroupState) -> Option<OpHash> {
         super::lane_keys::usable_key(&self.keys, &self.space.audience(roster))
+    }
+
+    /// The key `me` should add with, and the computers that must hold it. A
+    /// reader uses the space's newest usable key, held by the space's audience. A
+    /// Contributor uses a key of its own (see [`super::contributor_key`]), held
+    /// by the readers and its own person's computers.
+    pub fn key_for(
+        &self,
+        roster: &GroupState,
+        me: &DeviceId,
+    ) -> (Option<OpHash>, BTreeSet<DeviceId>) {
+        let audience = self.space.audience(roster);
+        match self.space.contributor_devices(roster, me) {
+            None => (
+                super::lane_keys::usable_key(&self.keys, &audience),
+                audience,
+            ),
+            Some(mine) => {
+                let key = super::lane_keys::contributor_key(&self.keys, &audience, &mine);
+                (key, audience.union(&mine).copied().collect())
+            }
+        }
     }
 
     /// The next operation this computer should sign in this lane.

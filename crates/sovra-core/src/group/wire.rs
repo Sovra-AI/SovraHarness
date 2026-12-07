@@ -135,6 +135,14 @@ pub enum PeerRequest {
         group: GroupId,
         work: crate::training::TrainingPeerRequest,
     },
+    /// Between admin computers only: "these are my invites, and these of yours I
+    /// spent", so any admin who is online can let an invited person in while the
+    /// inviting computer is off (see `group::may_hand_over_invites`).
+    Invites {
+        group: GroupId,
+        mine: Vec<super::pairing::SavedInvite>,
+        used: Vec<super::pairing::InviteId>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,7 +247,8 @@ pub fn admits_request(
         | PeerRequest::WorkNext { group, .. }
         | PeerRequest::WorkCancel { group, .. }
         | PeerRequest::AuditSync { group, .. }
-        | PeerRequest::Training { group, .. } => group,
+        | PeerRequest::Training { group, .. }
+        | PeerRequest::Invites { group, .. } => group,
     };
     match roster {
         Some(state) if state.group != *group => Err(Refusal::WrongGroup),
@@ -385,6 +394,13 @@ pub trait GroupTransport: Send + Sync {
     /// How messages to `device` travel right now, when a connection to it is open.
     fn route_to(&self, _device: &DeviceId) -> Option<Route> {
         None
+    }
+    /// Moves this computer onto `relay` (checked by `group::check_relay`), or back
+    /// to the standard relays with `None`, without restarting. Fails, in words for
+    /// the log, when that can only happen on the next start. Transports without
+    /// relays (tests) have nothing to move.
+    async fn use_relay(&self, _relay: Option<String>) -> Result<(), String> {
+        Ok(())
     }
     /// Accepts connections and hands each request to `handler`, until [`Self::close`].
     /// Each connection runs on `spawn`.

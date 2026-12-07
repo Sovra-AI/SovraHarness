@@ -32,11 +32,9 @@ and, where the record requires it, a second person accepts it.
 
 From [Groups](groups.md).
 
-- **Viewer and Contributor on the screen.** The membership fold already refuses additions from a Viewer. No control sets either role.
-- **Correct a shared detail from the screen.** `GroupCommand::Correct` and the dispute fold exist. The screen has no correction button, and Share does not set `replaces` or `valid_at`.
-- **Join while the inviting computer is off.** Only the computer that made an invite can admit its holder, so it has to be on when they join. The joining computer keeps trying; no other group computer can answer for it.
-- **Relays Sovra runs.** Groups across the internet use n0's public relays and lookup service. There is no setting for a relay of your own, and no test across two separate networks: the relay-only tests run both computers on one machine.
-- **Say when the group key cannot be stored.** The words for a missing keychain exist on `GroupProblem::NoKeychain` and are not emitted. The screen stays on "Getting your group ready…".
+- **Relays Sovra runs.** By default groups across the internet use n0's public relays and lookup service; a person can point a computer at a relay they run (**Relay settings…**), but Sovra itself operates none. There is no test across two separate networks: the relay-only tests run both computers on one machine.
+- **Correcting a note's date.** **Correct** replaces the words; it does not set `valid_at`.
+- **Joining when no admin computer is on.** Another admin's computer can let someone in while the inviter's is off, but if every admin computer is off the joining computer still waits. Two admin computers that each could not reach the inviter could, in the seconds before they hear from each other, both accept the same link.
 
 ## Training
 

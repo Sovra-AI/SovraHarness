@@ -20,16 +20,20 @@ automatically.
    invitation link or enter the same-room code. A pasted link says which group
    it is for, who sent it and how long it still works before you press
    **Join the group**.
-3. The inviting computer must be switched on with Sovra open at the moment the
-   other one joins. If it is not, the joining computer shows **Still trying to
+3. Someone has to let the new computer in: the inviting computer, or, while it
+   is off, any other admin's computer that is on (see
+   [Letting people in while you're away](#letting-people-in-while-youre-away)).
+   If none of them answers, the joining computer shows **Still trying to
    reach them**, tries again every few seconds until the link runs out, and
-   joins by itself when the inviting computer answers. **Stop trying** ends it.
+   joins by itself when one of them answers. **Stop trying** ends it.
    Same-room pairing asks both people to compare the pictures and digits, then
    confirm they match.
 4. Use the **Getting started** list to invite someone, share a note, and make a
    second admin if appropriate.
 
-An admin can create an invitation link under **Invite someone**. It is copied
+An admin can create an invitation link under **Invite someone**, after typing
+the person's name and choosing what they can do (**Member** unless changed; see
+[Who can do what](#who-can-do-what)). It is copied
 for sharing privately and also shown as a QR code. The person can be anywhere
 with an internet connection. Links are single-use and expire after seven days.
 **Invites waiting to be used** lists every link nobody has used yet, with
@@ -45,6 +49,57 @@ A link is a key to your group for whoever holds it, until it is used,
 cancelled or seven days old. Send it privately, and cancel it if it went to
 the wrong person. Everyone who joins appears under **People**.
 
+### Letting people in while you're away
+
+Each admin computer hands the invites it makes to the group's other admin
+computers, over the group's encrypted connection, and a link names up to three
+of them (the ones heard from most recently). When the inviting computer does
+not answer, the joining computer asks those instead.
+
+- Only admins hold another admin's invite. An admin can make an invite anyway,
+  so holding one gives nothing new; a member's computer never holds an invite's
+  secret. If either side stops being an admin, the held invites are dropped.
+- An admin computer uses a held invite only while the computer that made it is
+  away: not heard from in the last minute, or it just failed to answer. While
+  the inviter is online it lets the person in itself.
+- The joining computer proves it holds the invite to whichever computer it
+  asks; the proof is bound to that computer, so it cannot be replayed to
+  another one.
+- After letting someone in, the computer tells every admin the invite was
+  spent. An admin computer that was off hears it as soon as it next speaks to
+  that computer. **Cancel invite** on the inviting computer stops the link on
+  every admin computer that has heard from it since.
+- **Invites waiting to be used** lists only this computer's own invites.
+
+If two admin computers both cannot reach the inviter, there are a few seconds
+before they hear from each other in which a stolen link could be used on each.
+Cancel a link that went to the wrong person.
+
+## Who can do what
+
+| Role | Can do |
+| --- | --- |
+| **Admin** | Everything a member can, and invite and remove people and change what they can do. |
+| **Member** | Read what the group shares and add their own notes. |
+| **Viewer** | Read what the group shares, but not add, agree with or correct anything. |
+| **Contributor** | Add notes for the group, but not read what the group or its circles share, except things shared just with them. |
+
+An admin chooses the role when inviting, and changes it under the person's name
+on **People**. A role is part of the signed membership history, so every
+computer applies the same rules:
+
+- The knowledge fold refuses additions (notes, documents, helpers, "I agree"
+  and corrections) from a Viewer.
+- A Contributor's computer is never given the keys or the history of the whole
+  group or of a circle. To add something it makes a key of its own, gives it to
+  the readers' computers and its own person's computers, and seals with it.
+  Readers never use a key that anyone who can't read handed out, so nothing
+  the readers share is readable on a contributor's computer. Two-person shares
+  with a contributor are readable by them.
+- Changing someone to Viewer or Contributor does not remove what their
+  computer already received. Making someone a Contributor retires the keys they
+  held, so later shares use a fresh one.
+
 ## Across the internet
 
 Group computers do not need to be on the same network. Under the group's name
@@ -56,6 +111,17 @@ the page shows how this computer is connected:
 | **Getting connected…** | Sovra started less than about twenty seconds ago and is still reaching its relay. |
 | **No internet right now** | The relay cannot be reached. Sovra keeps trying. Shares are saved and sent later. |
 | **Same network only** | Sovra was started with `SOVRA_GROUP_REACH=local`. |
+
+**Relay settings…** under the same card says which relay this computer uses
+and has **Use my own relay**: paste the address of a relay you run
+(`packaging/relay`), such as `https://relay.example.com`, and press **Use this
+relay**. The address must be `https://` and must not contain a name or
+password; `relay.example.com` alone is read as `https://relay.example.com/`.
+The choice is per computer, kept in `groups/network.json`, applied without a
+restart and used from every later start. **Use the standard relays again**
+goes back. Computers in one group can use different relays, because every link
+and address names the relay its computer uses. A computer started with
+`SOVRA_GROUP_REACH=local` uses no relay and says so.
 
 The same card says how many of the other computers are online, when this
 computer last caught up, and has **Check now**. Under **People** each computer
@@ -106,6 +172,13 @@ documents of every group.
 - In **Shared notes**, write a detail, choose **Everyone**, a person, or a smaller
   circle, then press **Share**. Wait for confirmation before assuming it is saved.
   The draft stays available on failure; **Write another note** clears a confirmed draft.
+- **✏️ Correct** under a note opens its words in place. **Save correction**
+  shares the right words as a correction (`GroupCommand::Correct`): everyone sees
+  the new note and helpers stop using the old one, which stays in history. On a
+  note marked **People disagree**, one correction replaces every version in the
+  disagreement. The words stay in the box until the corrected note is seen
+  saved. Anyone who can add may correct; a correction does not change the date
+  a note is about.
 - In **Knowledge** or **Artifacts**, use the sharing action on the selected item.
   Review the audience. Others can use **Keep a copy** for shared artifacts.
 - On **Shared helpers**, review shared helper/skill instructions before using them.
@@ -136,8 +209,9 @@ embedding or indexing jobs. The relevant computers must be online.
 eight people gets a **Find a person** box. **Shared notes** gets a **Search the
 notes** box above eight notes and shows twenty at a time with **Show more**.
 The numbered steps on each page show while a group is getting started and
-fold behind **How do I use this page?** afterwards. Admins can change Admin/
-Member roles or remove people/computers after confirmation. The last admin cannot
+fold behind **How do I use this page?** afterwards. Admins choose each
+person's role under their name (see [Who can do what](#who-can-do-what)) or
+remove people/computers after confirmation. The last admin cannot
 leave other people without an admin: appoint another first. If you are alone,
 leaving ends the group. Leaving removes all computers belonging to your person.
 
@@ -155,16 +229,10 @@ See [Audit internals](swarm.md).
 | Group | `GroupId` | One set of people and their computers. |
 | Person | `PersonId` | A human. Several computers can belong to one person. |
 | Computer | `DeviceId` | One install of Sovra. Its network identity and its signing key are the same public key. |
-| Admin, Member | `Role` | What the roster currently allows. See [Who may change what](#people-leaving-and-history). |
+| Admin, Member, Viewer, Contributor | `Role` | What the roster currently allows. See [Who can do what](#who-can-do-what). |
 | Shared detail | `SharedDetail` | One paragraph someone chose to share, plus its history. |
 | Team | `sovra_core::teams` | AI helpers in a chat. Unrelated to this roster. |
 | WhatsApp group | `SyncedGroup` | A messaging chat. `ConnectionEvent::GroupsChanged` updates that address book. An empty snapshot does not wipe saved people. It does not create or update a Groups roster. |
-
-`Role` also contains **Viewer** ("can read") and **Contributor** ("can add,
-can't read"). The Groups screen never assigns those two. The knowledge fold
-checks `Role::writes` for additions and rejects Viewers. `Role::reads` is not
-a separate shared-text read gate, so Contributor must not be described as an
-enforced write-only role. Admin checks are listed under [Who may change what](#people-leaving-and-history).
 
 ## Where a group's data lives
 
@@ -176,6 +244,7 @@ startup.
 | Device secret | Credential entry `group-device-key`, 32 raw bytes stored as hex | Groups are not started. Release builds use the OS keychain. A debug build launched with `SOVRA_DEV=1` (`cargo xtask dev`) uses `dev-credentials/` in app data, owner-only on Unix. |
 | Group record | `<app data>/groups/group.json` for the first group, `group-<32 hex digits>.json` beside it for each further one | A missing file is an empty record. A corrupt file is logged and that group does not start. The file of a group that was left is deleted. |
 | Outstanding invites | `invites` in `<app data>/groups/group.json`, each with its 128-bit secret, until used, cancelled or expired | The file is owner-only on Unix. Anyone who can read it can use an unused invite. Leaving the group removes them. Same-room codes stay in memory only. |
+| Own relay | `<app data>/groups/network.json` | Missing or unreadable means the standard relays. Re-checked when read. |
 | Reach | `SOVRA_GROUP_REACH` | `local` is direct connections only. `relay` never connects directly. Any other value, including unset, is Internet reach. Read at launch. See [configuration](configuration.md). |
 
 App data paths are in [configuration](configuration.md). On Linux the usual
@@ -196,13 +265,15 @@ group id, the full membership log, the full knowledge log, and the last
 address learned for each peer, and the invites nobody has used yet. A computer's
 address is only accepted from that computer itself.
 
-If the credential store cannot keep the device key, or the network endpoint
-cannot bind, the Groups worker accepts **Load** and ignores it. The screen
-then stays on "Getting your group ready…". The words for a missing keychain
-exist on `GroupProblem::NoKeychain` and are not emitted today. That gap is on
-the [roadmap](roadmap.md). A later command, if one were sent, would say
-"Groups aren't available in this session." or "Groups can't connect on this
-computer right now: …".
+If the credential store cannot keep the device key, the Groups page says so
+(`GroupEvent::Unavailable(GroupProblem::NoKeychain)`): Sovra keeps the key in
+the computer's own password store, which isn't available, and **Try again**
+starts Groups once it is unlocked or turned on. If the network endpoint cannot
+bind, it says to check the internet (`NoNetwork`). Each **Try again** (a
+**Load**) reads the credential store and binds again, so no restart is needed.
+Other commands meanwhile are answered with the same problem. A session started
+without Groups says "Groups aren't available in this session." Nothing saved is
+touched in either case.
 
 ## Protocol and authorization
 
@@ -266,7 +337,7 @@ endpoint with ALPN `sovra/group/1`.
 
 | Reach | How it is selected | Behaviour |
 | --- | --- | --- |
-| Internet | Default. Any `SOVRA_GROUP_REACH` other than `local`, including unset. | iroh preset `N0`: discovery and n0's public relays. Encrypted traffic may pass through a relay. This is a development reach, not a production relay commitment. |
+| Internet | Default. Any `SOVRA_GROUP_REACH` other than `local`, including unset. | iroh preset `N0`: discovery and n0's public relays, or only the relay chosen under **Relay settings…** (`Mesh::bind_with_relay`, switched live through `GroupTransport::use_relay`). Encrypted traffic may pass through a relay. |
 | Local only | `SOVRA_GROUP_REACH=local` before each participating app starts. | iroh preset `Minimal`: direct connections, no relays, no address lookup. |
 | Relay only | `SOVRA_GROUP_REACH=relay`. | Internet reach with the IP transports removed, so every packet crosses a relay. For checking a group on a network that blocks direct connections. |
 
@@ -310,12 +381,12 @@ Current boundaries between protocol support and screen controls:
 
 | Capability | State |
 | --- | --- |
-| Viewer and Contributor | The fold refuses additions from Viewers. No screen control sets either role. See the [roadmap](roadmap.md). |
-| Correct a detail from the screen | `GroupCommand::Correct` and the dispute fold exist. The screen has no correction button, and Share does not set `replaces` or `valid_at`. See the [roadmap](roadmap.md). |
+| Correcting a note's date | **Correct** replaces the words and sets `replaces`; it does not set `valid_at`. See the [roadmap](roadmap.md). |
+| Joining when every admin computer is off | The joining computer keeps trying until one answers or the link runs out. |
 | Handed-off answers | Streamed, stoppable within a second, handed to the next free computer if the helper vanishes first. Chat only: no embedding or indexing jobs (another computer's vectors are not comparable), and no tools on the helping computer. |
 | Same-room codes | Need both computers on one network (mDNS). No SPAKE2: one guess per code plus the picture check. |
 | A second admin's extra signature to remove an admin | Not required. One admin's signature is enough. The last admin cannot be removed while other people remain, or demoted. |
-| Production relays and a relay URL you configure | Internet reach uses n0's public relays. `local` turns relays off. There is no separate relay-URL setting. |
+| Production relays | Internet reach uses n0's public relays unless a computer chose its own under **Relay settings…**. Sovra operates no relays. `local` turns relays off. |
 
 Removed computers stop receiving new operations once they are off the roster.
 They keep whatever they already stored outside `group.json`. After they apply

@@ -189,6 +189,9 @@ has the first run, group steps, every setting, privacy details and limits.
   link works from anywhere for seven days, and the Groups page shows who is
   online and how each computer is connected. A computer can be in several
   groups, and any chat message can be shared with a group in one press.
+  Choose what each person can do (Member, Viewer, Contributor or Admin),
+  correct a shared note in place, let another admin's computer admit someone
+  while yours is off, and point Groups at a relay you run.
 
 The interface includes a guided tour, a language picker, Arabic right-to-left
 layout, and adjustable text size. See the [getting started guide](docs/getting-started.md)

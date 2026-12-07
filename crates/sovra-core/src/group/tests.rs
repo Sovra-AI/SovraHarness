@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use sha2::{Digest as _, Sha256};
 
 use super::*;
@@ -1706,7 +1708,7 @@ fn removing_someone_retires_every_key_they_held_and_newcomers_can_be_granted() {
     let view = shared.view();
     assert_eq!(
         view.keys[&OpHash([2; 32])].missing(&current_devices(&shared.roster)),
-        std::collections::BTreeSet::from([device(4)]),
+        BTreeSet::from([device(4)]),
         "a newcomer still needs a copy"
     );
     assert_eq!(
@@ -1815,7 +1817,7 @@ fn a_two_person_space_is_its_own_lane_only_they_write_and_only_they_hold_keys() 
     assert_eq!(pair.other(&person(1)), Some(person(2)));
     assert_eq!(
         pair.audience(&roster),
-        std::collections::BTreeSet::from([device(1), device(2)])
+        BTreeSet::from([device(1), device(2)])
     );
     assert_eq!(
         spaces_of(&roster, &person(1)).len(),
@@ -2198,7 +2200,7 @@ fn admins_define_departments_whose_lanes_reach_only_current_members() {
     use crate::swarm::department::DepartmentId;
     let mut log = family_of_three();
     let legal = DepartmentId::new("legal").expect("valid slug");
-    let members = std::collections::BTreeSet::from([person(1), person(3)]);
+    let members = BTreeSet::from([person(1), person(3)]);
     // A member who is not an admin cannot create one.
     let refused = log.push(
         device(2),
@@ -2220,7 +2222,7 @@ fn admins_define_departments_whose_lanes_reach_only_current_members() {
         MembershipBody::SetDepartment {
             slug: legal.clone(),
             name: "Legal".into(),
-            members: std::collections::BTreeSet::from([person(9)]),
+            members: BTreeSet::from([person(9)]),
         },
     );
     assert_eq!(
@@ -2242,7 +2244,7 @@ fn admins_define_departments_whose_lanes_reach_only_current_members() {
     assert_eq!(roster.departments[&id].name, "Legal");
     assert_eq!(
         space.audience(&roster),
-        std::collections::BTreeSet::from([device(1), device(3)])
+        BTreeSet::from([device(1), device(3)])
     );
     assert!(!space.reaches(&roster, &device(2)));
     assert_eq!(space_of_lane(&roster, &space.lane(&log.group)), Some(space));
@@ -2256,10 +2258,7 @@ fn admins_define_departments_whose_lanes_reach_only_current_members() {
         MembershipBody::RemovePerson { person: person(3) },
     );
     let roster = log.state();
-    assert_eq!(
-        space.audience(&roster),
-        std::collections::BTreeSet::from([device(1)])
-    );
+    assert_eq!(space.audience(&roster), BTreeSet::from([device(1)]));
     assert!(space.includes(&roster, &person(3)));
     assert!(!space.includes_now(&roster, &person(3)));
     assert!(!space.reaches(&roster, &device(3)));
@@ -2500,6 +2499,7 @@ fn a_used_or_cancelled_invite_takes_its_link_off_the_screen_and_waiting_is_expla
         group_name: "Family".into(),
         inviter_name: "Mum".into(),
         tries: 2,
+        backups: 0,
     };
     assert_eq!(
         waiting.message(),
@@ -2734,4 +2734,411 @@ fn a_piece_of_a_chat_is_shared_as_a_note_or_as_a_document_when_long() {
         }
         other => panic!("a long piece is a document: {other:?}"),
     }
+}
+
+// ---- viewers and contributors ------------------------------------------------
+
+/// Mum (admin), Dad (member), Grandad (viewer, 3) and the babysitter (contributor, 4).
+fn family_with_roles() -> Log {
+    let mut log = Log::family();
+    log.add(2, Role::Member, 2_000);
+    log.add(3, Role::Viewer, 2_100);
+    log.add(4, Role::Contributor, 2_200);
+    log
+}
+
+#[test]
+fn a_contributor_never_gets_the_groups_keys_or_history_but_a_viewer_does() {
+    let log = family_with_roles();
+    let roster = log.state();
+    let readers: BTreeSet<DeviceId> = [device(1), device(2), device(3)].into();
+    assert_eq!(Space::Group.audience(&roster), readers);
+    assert!(Space::Group.reaches(&roster, &device(3)), "a viewer reads");
+    assert!(
+        !Space::Group.reaches(&roster, &device(4)),
+        "a contributor gets no group history"
+    );
+    // Something shared just with the babysitter is theirs to read.
+    let pair = Space::pair(person(1), person(4));
+    assert!(pair.reaches(&roster, &device(4)));
+    assert!(pair.audience(&roster).contains(&device(4)));
+    assert_eq!(pair.contributor_devices(&roster, &device(4)), None);
+    assert_eq!(
+        Space::Group.contributor_devices(&roster, &device(4)),
+        Some([device(4)].into())
+    );
+    assert_eq!(Space::Group.contributor_devices(&roster, &device(2)), None);
+}
+
+#[test]
+fn readers_never_add_with_a_key_a_contributor_handed_out_and_vice_versa() {
+    let log = family_with_roles();
+    let mut shared = Shared::new(&log);
+    // The family's key, held by the readers only.
+    shared.push(device(1), 3_000, grant_body(1, &[1, 2, 3]));
+    // The babysitter's own key, handed to the readers and kept for themselves.
+    shared.push(device(4), 3_100, grant_body(2, &[1, 2, 3, 4]));
+    let view = shared.view();
+    let family = OpHash([1; 32]);
+    let babysitters = OpHash([2; 32]);
+    assert!(view.keys[&babysitters].granted_by.contains(&device(4)));
+    // Newer, but a contributor handed it out: readers keep using the family's.
+    assert_eq!(view.usable_key(&shared.roster), Some(family));
+    let (key, holders) = view.key_for(&shared.roster, &device(2));
+    assert_eq!(key, Some(family));
+    assert_eq!(holders, [device(1), device(2), device(3)].into());
+    // The babysitter adds only with their own key, held by readers and themselves.
+    let (key, holders) = view.key_for(&shared.roster, &device(4));
+    assert_eq!(key, Some(babysitters));
+    assert_eq!(holders, [device(1), device(2), device(3), device(4)].into());
+    // The babysitter's addition is accepted from a contributor; a viewer's is not.
+    let added = shared.share(device(4), 3_200, "Milk is running low", Vec::new());
+    assert!(shared.view().details.contains_key(&added));
+    let refused = shared.share(device(3), 3_300, "Grandad was here", Vec::new());
+    assert_eq!(
+        shared.view().rejected.get(&refused),
+        Some(&KnowledgeRejection::NotAllowed)
+    );
+}
+
+#[test]
+fn a_key_a_reader_regranted_after_a_contributor_still_stays_out_of_readers_use() {
+    let log = family_with_roles();
+    let mut shared = Shared::new(&log);
+    shared.push(device(4), 3_000, grant_body(2, &[1, 2, 3, 4]));
+    // An admin later hands the babysitter's key to someone: still not the family's.
+    shared.push(device(1), 3_100, grant_body(2, &[1]));
+    let view = shared.view();
+    assert_eq!(view.usable_key(&shared.roster), None);
+    assert_eq!(
+        view.key_for(&shared.roster, &device(4)).0,
+        None,
+        "a key someone else also handed out is no longer only theirs"
+    );
+}
+
+#[test]
+fn every_role_reads_its_own_plain_words_and_the_picker_offers_all_four() {
+    let unique: BTreeSet<Role> = ROLE_CHOICES.into_iter().collect();
+    assert_eq!(unique.len(), 4);
+    assert_eq!(
+        ROLE_CHOICES[0],
+        Role::Member,
+        "the everyday choice comes first"
+    );
+    for role in ROLE_CHOICES {
+        assert_ne!(role_name(role), "");
+        let explained = role_explained(role);
+        assert!(explained.ends_with('.'), "{role:?}: {explained}");
+        for jargon in ["lane", "key", "device", "agent", "persona"] {
+            assert!(
+                !explained
+                    .to_lowercase()
+                    .split_whitespace()
+                    .any(|word| word == jargon),
+                "{role:?} says {jargon}"
+            );
+        }
+    }
+    assert!(role_label(Role::Contributor).contains("can't read"));
+
+    let log = family_with_roles();
+    let mut view = GroupsView::default();
+    for (n, notice, adds) in [
+        (1u8, false, true),
+        (2, false, true),
+        (3, true, false),
+        (4, true, true),
+    ] {
+        view.apply(GroupEvent::Loaded {
+            this_computer: device(n),
+            group: Some(log.state()),
+        });
+        assert_eq!(view.role_notice().is_some(), notice, "computer {n}");
+        assert_eq!(view.can_add(), adds, "computer {n}");
+    }
+    let invite = PendingInvite {
+        id: InviteId([0; 32]),
+        kind: InviteKind::Person {
+            name: "Grandad".into(),
+            role: Role::Viewer,
+        },
+        expires_at: Timestamp(1),
+    };
+    assert_eq!(invite.who(), "Grandad (as a viewer)");
+}
+
+#[test]
+fn one_correction_of_a_disputed_note_replaces_every_version_in_the_dispute() {
+    let log = family_of_three();
+    let mut shared = Shared::new(&log);
+    let price = shared.share(device(1), 3_000, "Call-out fee is 60 pounds", Vec::new());
+    assert_eq!(
+        correction_targets(&shared.view().details[&price]),
+        vec![price]
+    );
+    let base = shared.view();
+    let dad = sign_knowledge(
+        base.draft(
+            device(2),
+            Timestamp(4_000),
+            share_body("Call-out fee is 65 pounds", vec![price]),
+        )
+        .expect("lane"),
+    );
+    let sam = sign_knowledge(
+        base.draft(
+            device(3),
+            Timestamp(4_001),
+            share_body("Call-out fee is 70 pounds", vec![price]),
+        )
+        .expect("lane"),
+    );
+    shared.ops.extend([dad.clone(), sam.clone()]);
+    let view = shared.view();
+    let mut targets = correction_targets(&view.details[&dad.hash()]);
+    targets.sort();
+    let mut both = vec![dad.hash(), sam.hash()];
+    both.sort();
+    assert_eq!(targets, both);
+    // Sending exactly those settles it.
+    let settled = shared.share(device(1), 5_000, "Call-out fee is 65 pounds", targets);
+    let view = shared.view();
+    assert_eq!(view.disputes.len(), 0);
+    assert_eq!(view.search("call-out fee", 5)[0].detail.id, settled);
+}
+
+// ---- letting people in while the inviting computer is off -------------------
+
+fn two_admins() -> Log {
+    let mut log = Log::family();
+    log.add(2, Role::Admin, 2_000);
+    log.add(3, Role::Member, 2_100);
+    log
+}
+
+#[test]
+fn only_admins_hand_invites_to_admins() {
+    let log = two_admins();
+    let roster = log.state();
+    assert!(may_hand_over_invites(&roster, &device(1), &device(2)));
+    assert!(may_hand_over_invites(&roster, &device(2), &device(1)));
+    assert!(!may_hand_over_invites(&roster, &device(1), &device(1)));
+    assert!(
+        !may_hand_over_invites(&roster, &device(1), &device(3)),
+        "a member never holds an invite's secret"
+    );
+    assert!(!may_hand_over_invites(&roster, &device(3), &device(1)));
+    assert!(!may_hand_over_invites(&roster, &device(9), &device(1)));
+}
+
+#[test]
+fn a_backup_admin_lets_someone_in_only_while_the_inviter_is_away() {
+    let now = Timestamp(10 * 60_000);
+    let a_second_ago = Timestamp(now.millis() - 1_000);
+    assert!(backup_may_admit(None, None, now));
+    assert!(!backup_may_admit(Some(a_second_ago), None, now));
+    assert!(backup_may_admit(
+        Some(Timestamp(now.millis() - ONLINE_WINDOW_MS)),
+        None,
+        now
+    ));
+    // Just tried and it didn't answer: it's away, however recently it was heard.
+    assert!(backup_may_admit(Some(a_second_ago), Some(now), now));
+    // A miss before it answered again doesn't count.
+    assert!(!backup_may_admit(
+        Some(a_second_ago),
+        Some(Timestamp(a_second_ago.millis() - 1)),
+        now
+    ));
+}
+
+#[test]
+fn an_admin_holds_another_admins_invite_and_it_is_still_used_only_once() {
+    let log = two_admins();
+    let group = log.group;
+    let now = Timestamp(10_000);
+    let grandad = Invite::new(
+        group,
+        InviteKind::Person {
+            name: "Grandad".into(),
+            role: Role::Viewer,
+        },
+        [4; 16],
+        now,
+    );
+    let mut mum = InviteBook::default();
+    mum.issue(grandad.clone());
+    let handover = mum.handover(now);
+    assert_eq!(handover.mine.len(), 1);
+    assert_eq!(handover.used, Vec::<InviteId>::new());
+
+    let mut dad = InviteBook::default();
+    dad.take_handover(device(1), &group, handover, now);
+    assert_eq!(dad.pending(now), [], "held invites are Mum's to list");
+    assert_eq!(dad.live(now), 0);
+
+    // Dad's computer answers for Mum's link only while hers is away.
+    let at_dad = join_transcript(&device(2), &device(7), &group);
+    let proof = grandad.proof(&at_dad);
+    assert_eq!(
+        dad.redeem_any(&proof, &at_dad, now, |_| false),
+        Err(RedeemError::InviterOnline)
+    );
+    assert_eq!(
+        dad.redeem(&proof, &at_dad, now),
+        Err(RedeemError::InviterOnline)
+    );
+    let redeemed = dad
+        .redeem_any(&proof, &at_dad, now, |issuer| *issuer == device(1))
+        .expect("Mum is away");
+    assert_eq!(redeemed.issuer, Some(device(1)));
+    assert_eq!(redeemed.invite, grandad);
+    assert_eq!(
+        dad.redeem_any(&proof, &at_dad, now, |_| true),
+        Err(RedeemError::AlreadyUsed)
+    );
+
+    // Dad tells Mum it was spent; her copy stops working too.
+    assert!(dad.is_behind(&mum.handover(now)), "Mum hasn't heard yet");
+    let back = dad.handover(now);
+    assert_eq!(back.used, vec![InviteId::of(&grandad)]);
+    assert_eq!(back.mine.len(), 0);
+    mum.take_handover(device(2), &group, back, now);
+    let at_mum = join_transcript(&device(1), &device(8), &group);
+    assert_eq!(
+        mum.redeem(&grandad.proof(&at_mum), &at_mum, now),
+        Err(RedeemError::AlreadyUsed)
+    );
+    assert_eq!(mum.pending(now), []);
+    assert!(
+        !dad.is_behind(&mum.handover(now)),
+        "nothing more to tell her"
+    );
+    // Saved and restored, the held invite keeps who made it.
+    let restored = InviteBook::restore(dad.saved(now), now);
+    assert_eq!(restored.saved(now)[0].issuer, Some(device(1)));
+}
+
+#[test]
+fn a_cancelled_invite_stops_working_on_every_admin_computer() {
+    let log = two_admins();
+    let group = log.group;
+    let now = Timestamp(10_000);
+    let laptop = Invite::new(group, InviteKind::OwnDevice, [5; 16], now);
+    let elsewhere = Invite::new(GroupId([42; 32]), InviteKind::OwnDevice, [6; 16], now);
+    let mut mum = InviteBook::default();
+    mum.issue(laptop.clone());
+    mum.issue(elsewhere);
+    let mut dad = InviteBook::default();
+    dad.take_handover(device(1), &group, mum.handover(now), now);
+    assert_eq!(
+        dad.saved(now).len(),
+        1,
+        "an invite for another group is never held"
+    );
+    // Dad cannot cancel Mum's invite for her; Mum can, and Dad hears it.
+    assert!(!dad.cancel(&InviteId::of(&laptop)));
+    assert!(mum.cancel(&InviteId::of(&laptop)));
+    dad.take_handover(device(1), &group, mum.handover(now), now);
+    let at_dad = join_transcript(&device(2), &device(7), &group);
+    assert_eq!(
+        dad.redeem_any(&laptop.proof(&at_dad), &at_dad, now, |_| true),
+        Err(RedeemError::Unknown)
+    );
+}
+
+#[test]
+fn held_invites_are_dropped_when_either_admin_stops_being_one() {
+    let group = two_admins().group;
+    let now = Timestamp(10_000);
+    let invite = Invite::new(group, InviteKind::OwnDevice, [5; 16], now);
+    let mut mum = InviteBook::default();
+    mum.issue(invite);
+    let mut dad = InviteBook::default();
+    dad.take_handover(device(1), &group, mum.handover(now), now);
+    dad.forget_held(true, |issuer| *issuer == device(1));
+    assert_eq!(dad.saved(now).len(), 1);
+    dad.forget_held(true, |_| false);
+    assert_eq!(dad.saved(now).len(), 0, "Mum is no longer an admin");
+    dad.take_handover(device(1), &group, mum.handover(now), now);
+    dad.forget_held(false, |_| true);
+    assert_eq!(dad.saved(now).len(), 0, "Dad is no longer an admin");
+    mum.forget_held(false, |_| false);
+    assert_eq!(mum.pending(now).len(), 1, "her own invites are untouched");
+}
+
+#[test]
+fn a_link_names_up_to_three_other_admins_and_old_links_still_read() {
+    let group = two_admins().group;
+    let link = JoinLink::new(
+        group,
+        "Family".into(),
+        device(1),
+        "Mum".into(),
+        InviteKind::OwnDevice,
+        [9; 16],
+        Timestamp(600_000),
+        None,
+        Vec::new(),
+    );
+    let plain = link.encode();
+    let with = link.with_backups(vec![device(1), device(2), device(3), device(4), device(5)]);
+    assert_eq!(with.backups, vec![device(2), device(3), device(4)]);
+    let parsed = JoinLink::parse(&with.encode(), Timestamp(0)).expect("valid");
+    assert_eq!(parsed.backups, vec![device(2), device(3), device(4)]);
+    assert!(with.encode().len() < MAX_JOIN_LINK_CHARS);
+    // A link made before backups existed reads with none.
+    assert_eq!(
+        JoinLink::parse(&plain, Timestamp(0))
+            .expect("valid")
+            .backups,
+        Vec::<DeviceId>::new()
+    );
+    let waiting = JoinWaiting {
+        group_name: "Family".into(),
+        inviter_name: "Mum".into(),
+        tries: 1,
+        backups: 2,
+    };
+    assert!(waiting.message().contains("or another admin's"));
+}
+
+#[test]
+fn invites_between_admins_need_membership_in_that_group() {
+    let log = two_admins();
+    let request = PeerRequest::Invites {
+        group: log.group,
+        mine: Vec::new(),
+        used: Vec::new(),
+    };
+    assert_eq!(
+        admits_request(Some(&log.state()), &device(2), &request),
+        Ok(())
+    );
+    assert_eq!(
+        admits_request(Some(&log.state()), &device(9), &request),
+        Err(Refusal::NotAMember)
+    );
+}
+
+// ---- when Groups cannot start -------------------------------------------------
+
+#[test]
+fn the_page_says_why_groups_cannot_start_until_a_load_succeeds() {
+    let mut view = GroupsView::default();
+    view.apply(GroupEvent::Unavailable(GroupProblem::NoKeychain));
+    assert_eq!(view.unavailable, Some(GroupProblem::NoKeychain));
+    assert!(!view.loaded);
+    let words = GroupProblem::NoKeychain.message();
+    assert!(words.contains("Try again"), "{words}");
+    assert!(GroupProblem::NoNetwork.message().contains("Try again"));
+    view.apply(GroupEvent::Loaded {
+        this_computer: device(1),
+        group: None,
+    });
+    assert_eq!(view.unavailable, None);
+    assert!(view.loaded);
+    view.apply(GroupEvent::Relay(Some("https://relay.example.com/".into())));
+    assert_eq!(view.relay.as_deref(), Some("https://relay.example.com/"));
 }

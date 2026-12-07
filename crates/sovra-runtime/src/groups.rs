@@ -31,8 +31,8 @@ use sovra_core::group::{
     check_artifact, check_share, fold, invite_proof, join_transcript, within_budget,
 };
 use sovra_core::group::{
-    SHORT_CODE_LIFETIME_MS, ShortCodeWindow, code_hint, code_transcript, format_code,
-    normalise_code, short_auth_string, short_code_secret,
+    GroupNetworkSettings, SHORT_CODE_LIFETIME_MS, ShortCodeWindow, check_relay, code_hint,
+    code_transcript, format_code, normalise_code, short_auth_string, short_code_secret,
 };
 use sovra_core::swarm::audit::{self, FleetAudit};
 use sovra_core::swarm::ledger::{
@@ -44,10 +44,14 @@ use tokio::sync::{Mutex, RwLock};
 mod training;
 pub(crate) use training::{BULKY, GroupTraining, PeerReply, QUICK};
 
-/// Builds the transport once the runtime's reactor is running (iroh needs it).
+/// Builds the transport once the runtime's reactor is running (iroh needs it). Fails
+/// with what to tell the person: no keychain for the device key, or no network.
 pub type TransportFuture =
-    Pin<Box<dyn Future<Output = Result<Arc<dyn GroupTransport>, String>> + Send>>;
-pub type TransportFactory = Box<dyn FnOnce() -> TransportFuture + Send>;
+    Pin<Box<dyn Future<Output = Result<Arc<dyn GroupTransport>, GroupProblem>> + Send>>;
+/// Builds the transport on the relay this computer chose (`None`: the standard
+/// relays). Called again after a failure, each time the screen asks to try again,
+/// so unlocking the keychain and pressing Try again is enough.
+pub type TransportFactory = Box<dyn Fn(Option<String>) -> TransportFuture + Send + Sync>;
 
 /// Draws text as a scannable code (rows of dark modules). Supplied by the composition
 /// root from the adapter that owns the QR library.
@@ -65,6 +69,9 @@ pub struct GroupServices {
     /// Where further groups are kept, so this computer can be in several.
     /// `None` keeps it to the one group in `store`.
     pub more: Option<Arc<dyn sovra_core::group::GroupStores>>,
+    /// Where this computer's group network choices (its own relay) are saved.
+    /// `None` keeps them for this session only.
+    pub network: Option<std::path::PathBuf>,
 }
 
 impl std::fmt::Debug for GroupServices {
@@ -342,6 +349,9 @@ fn spawner(
 /// and decides which group the Groups page is showing.
 struct Host {
     shared: Shared,
+    /// Where the network choices are saved, and what they are now.
+    network_file: Option<std::path::PathBuf>,
+    network: Mutex<GroupNetworkSettings>,
     /// Where further groups are kept; `None` keeps this computer to one group.
     stores: Option<Arc<dyn sovra_core::group::GroupStores>>,
     next_slot: std::sync::atomic::AtomicU64,
@@ -620,6 +630,18 @@ impl Host {
                     self.say(one_group_only()).await;
                 }
             }
+            GroupCommand::SetRelay { relay } => {
+                drop(state);
+                self.set_relay(&relay).await;
+            }
+            GroupCommand::Load => {
+                let shown = state.at(state.shown);
+                drop(state);
+                self.tell_relay().await;
+                if let Some(groups) = shown {
+                    groups.command(GroupCommand::Load).await;
+                }
+            }
             GroupCommand::In { group, command } => {
                 let mut found = None;
                 for groups in &state.groups {
@@ -686,6 +708,49 @@ impl Host {
         }
     }
 
+    async fn tell_relay(&self) {
+        let relay = self.network.lock().await.relay.clone();
+        let _ = self
+            .shared
+            .events
+            .send(Event::Group(Box::new(GroupEvent::Relay(relay))))
+            .await;
+    }
+
+    /// "Use my own relay": checks the address, keeps it, and moves this computer
+    /// onto it straight away. An empty address goes back to the standard relays.
+    async fn set_relay(&self, typed: &str) {
+        let relay = match check_relay(typed) {
+            Ok(relay) => relay,
+            Err(problem) => {
+                self.say(GroupProblem::Other(problem.to_string())).await;
+                return;
+            }
+        };
+        let settings = GroupNetworkSettings {
+            relay: relay.clone(),
+        };
+        if let Some(file) = &self.network_file
+            && let Err(error) = save_network(file, &settings).await
+        {
+            tracing::warn!(%error, "group network choice not saved");
+            self.say(GroupProblem::Other(format!(
+                "This computer couldn't keep that choice: {error}. Nothing was changed. Try again."
+            )))
+            .await;
+            return;
+        }
+        *self.network.lock().await = settings;
+        if let Err(error) = self.shared.transport.use_relay(relay).await {
+            tracing::warn!(%error, "relay choice not applied until restart");
+            self.say(GroupProblem::Other(
+                "Saved. Sovra switches to it the next time it starts.".into(),
+            ))
+            .await;
+        }
+        self.tell_relay().await;
+    }
+
     /// The group an incoming request is about.
     async fn about(&self, request: &PeerRequest) -> Option<Arc<Groups>> {
         let state = self.state.lock().await;
@@ -709,7 +774,8 @@ impl Host {
             | PeerRequest::WorkNext { group, .. }
             | PeerRequest::WorkCancel { group, .. }
             | PeerRequest::AuditSync { group, .. }
-            | PeerRequest::Training { group, .. } => *group,
+            | PeerRequest::Training { group, .. }
+            | PeerRequest::Invites { group, .. } => *group,
         };
         for groups in &state.groups {
             if groups.group().await == Some(group) {
@@ -771,32 +837,54 @@ impl GroupRuntime {
         launch(Box::pin(async move {
             let Some(services) = services else {
                 while let Ok(command) = receiver.recv().await {
-                    if !matches!(command, GroupCommand::Load) {
+                    if matches!(command, GroupCommand::Load) {
+                        // Say so instead of leaving "Getting your group ready…".
+                        unavailable_now(&events, unavailable()).await;
+                    } else {
                         problem(&events, unavailable()).await;
                     }
                 }
                 return;
             };
-            let transport = match (services.transport)().await {
-                Ok(transport) => transport,
-                Err(error) => {
-                    tracing::warn!(%error, "group network unavailable");
-                    while let Ok(command) = receiver.recv().await {
-                        if !matches!(command, GroupCommand::Load) {
-                            problem(
-                                &events,
-                                GroupProblem::Other(format!(
-                                    "Groups can't connect on this computer right now: {error}"
-                                )),
-                            )
-                            .await;
+            let network = match &services.network {
+                Some(file) => load_network(file).await,
+                None => GroupNetworkSettings::default(),
+            };
+            // Each failure says why on the Groups page; each Load (its Try
+            // again button) tries once more, so fixing the cause is enough.
+            // Set once a Load (Try again) was taken to retry: it is answered
+            // as soon as Groups have started.
+            let mut asked = false;
+            let transport = loop {
+                match (services.transport)(network.relay.clone()).await {
+                    Ok(transport) => break transport,
+                    Err(why) => {
+                        tracing::warn!(problem = why.message(), "groups could not start");
+                        // Loads that queued while starting were answered by this try;
+                        // anything else is told why it can't be done.
+                        while let Ok(command) = receiver.try_recv() {
+                            if !matches!(command, GroupCommand::Load) {
+                                problem(&events, why.clone()).await;
+                            }
+                        }
+                        unavailable_now(&events, why.clone()).await;
+                        loop {
+                            let Ok(command) = receiver.recv().await else {
+                                return;
+                            };
+                            if matches!(command, GroupCommand::Load) {
+                                asked = true;
+                                break;
+                            }
+                            problem(&events, why.clone()).await;
                         }
                     }
-                    return;
                 }
             };
             let (changed, changes) = async_channel::bounded::<()>(1);
             let host = Arc::new(Host {
+                network_file: services.network.clone(),
+                network: Mutex::new(network),
                 shared: Shared {
                     transport,
                     qr: services.qr,
@@ -814,6 +902,9 @@ impl GroupRuntime {
                 }),
             });
             host.open(services.store).await;
+            if asked {
+                host.command(GroupCommand::Load).await;
+            }
             let serving = host.clone();
             spawn(Box::pin(async move {
                 let handler: Arc<dyn PeerHandler> = Arc::new(Router(serving.clone()));
@@ -1090,6 +1181,51 @@ fn unavailable() -> GroupProblem {
     GroupProblem::Other("Groups aren't available in this session.".into())
 }
 
+async fn unavailable_now(events: &Sender<Event>, problem: GroupProblem) {
+    let _ = events
+        .send(Event::Group(Box::new(GroupEvent::Unavailable(problem))))
+        .await;
+}
+
+/// The saved network choices; none saved (or unreadable) means the standard relays.
+async fn load_network(file: &std::path::Path) -> GroupNetworkSettings {
+    match tokio::fs::read(file).await {
+        Ok(bytes) => serde_json::from_slice::<GroupNetworkSettings>(&bytes)
+            .ok()
+            // Re-checked: a hand-edited file never reaches the network unchecked.
+            .and_then(|saved| {
+                let relay = check_relay(saved.relay.as_deref().unwrap_or_default()).ok()?;
+                Some(GroupNetworkSettings { relay })
+            })
+            .unwrap_or_else(|| {
+                tracing::warn!(file = %file.display(), "group network choices unreadable; using the standard relays");
+                GroupNetworkSettings::default()
+            }),
+        Err(_) => GroupNetworkSettings::default(),
+    }
+}
+
+/// Saves the network choices whole, through a temporary file, so a crash never
+/// leaves half of one.
+async fn save_network(
+    file: &std::path::Path,
+    settings: &GroupNetworkSettings,
+) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(settings).map_err(|error| error.to_string())?;
+    if let Some(dir) = file.parent() {
+        tokio::fs::create_dir_all(dir)
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+    let temporary = file.with_extension("json.tmp");
+    tokio::fs::write(&temporary, bytes)
+        .await
+        .map_err(|error| error.to_string())?;
+    tokio::fs::rename(&temporary, file)
+        .await
+        .map_err(|error| error.to_string())
+}
+
 async fn problem(events: &Sender<Event>, problem: GroupProblem) {
     let _ = events
         .send(Event::Group(Box::new(GroupEvent::Problem(problem))))
@@ -1121,6 +1257,8 @@ struct Inner {
     limiter: AskLimiter,
     /// When each other computer was last heard from (any successful exchange).
     last_seen: std::collections::BTreeMap<DeviceId, Timestamp>,
+    /// When a request to each other computer last went unanswered (not saved).
+    last_missed: std::collections::BTreeMap<DeviceId, Timestamp>,
     /// Times "Help the group train" was turned on since the app started, so
     /// training notices an off-and-on however quick it was.
     help_turned_on: u64,
@@ -1291,6 +1429,7 @@ impl Groups {
                 limiter: AskLimiter::default(),
                 quiet_until: std::collections::BTreeMap::new(),
                 last_seen: std::collections::BTreeMap::new(),
+                last_missed: std::collections::BTreeMap::new(),
                 help_turned_on: 0,
                 work_log: Vec::new(),
                 work_limiter: AskLimiter::default(),
@@ -1504,6 +1643,16 @@ impl Groups {
             .record
             .group
             .map(|group| fold(group, &inner.record.membership, verifier));
+        // Other admins' invites are held only while both sides are admins.
+        if let Some(roster) = &inner.roster {
+            let manages = |device: &DeviceId| {
+                roster
+                    .role_of(device)
+                    .is_some_and(sovra_core::group::Role::manages)
+            };
+            inner.invites.forget_held(manages(&self.me()), manages);
+            Self::keep_invites(inner);
+        }
         if let Some(roster) = inner.roster.clone() {
             let me = roster.owner_of(&self.me()).map(|member| member.person);
             let spaces = me.map_or_else(|| vec![Space::Group], |me| spaces_of(&roster, &me));
@@ -1655,9 +1804,10 @@ impl Groups {
         roster: &GroupState,
         space: &Space,
     ) -> Option<(OpHash, [u8; 32], Vec<KnowledgeOp>)> {
-        let usable = Self::view_of(inner, space)?
-            .usable_key(roster)
-            .filter(|id| inner.lane_keys.contains_key(id));
+        // A Contributor adds with a key of its own that the readers hold; everyone
+        // else with the space's key (see `KnowledgeView::key_for`).
+        let (usable, audience) = Self::view_of(inner, space)?.key_for(roster, &self.me());
+        let usable = usable.filter(|id| inner.lane_keys.contains_key(id));
         let (id, key) = if let Some(id) = usable {
             (id, inner.lane_keys[&id])
         } else {
@@ -1671,11 +1821,7 @@ impl Groups {
             .get(&id)
             .map(|lane_key| lane_key.grants.keys().copied().collect())
             .unwrap_or_default();
-        let missing: Vec<DeviceId> = space
-            .audience(roster)
-            .difference(&holders)
-            .copied()
-            .collect();
+        let missing: Vec<DeviceId> = audience.difference(&holders).copied().collect();
         let mut added = Vec::new();
         if !missing.is_empty() {
             let op = self.sign_next(inner, space, self.grant_body(id, &key, &missing))?;
@@ -2029,14 +2175,17 @@ impl Groups {
         request: PeerRequest,
         limit: Duration,
     ) -> Result<PeerResponse, String> {
-        match tokio::time::timeout(limit, self.transport.request(to, request)).await {
+        let answer = match tokio::time::timeout(limit, self.transport.request(to, request)).await {
             Ok(Ok(response)) => {
                 self.saw(to.device).await;
-                Ok(response)
+                return Ok(response);
             }
-            Ok(Err(error)) => Err(error.to_string()),
-            Err(_) => Err("no answer in time".into()),
-        }
+            Ok(Err(error)) => error.to_string(),
+            Err(_) => "no answer in time".to_owned(),
+        };
+        // Remembered so another admin can tell this one is away (invites).
+        self.inner.lock().await.last_missed.insert(to.device, now());
+        Err(answer)
     }
 
     /// Sends new operations to every other computer, each on its own owned task.
@@ -2229,6 +2378,8 @@ impl Groups {
         }))
         .await;
         self.inner.lock().await.checked_at = Some(now());
+        // An admin computer that was off hears about invites made meanwhile.
+        self.hand_over_invites().await;
         self.publish_presence().await;
         self.publish_network(false).await;
     }
@@ -2440,8 +2591,11 @@ impl Groups {
                 let groups = self.clone();
                 (self.spawn)(Box::pin(async move { groups.sync_all().await }));
             }
-            // The host answers these: they are about which group, not one group.
-            GroupCommand::Switch { .. } | GroupCommand::StartAnother => {}
+            // The host answers these: they are about which group, or about this
+            // computer, not one group.
+            GroupCommand::Switch { .. }
+            | GroupCommand::StartAnother
+            | GroupCommand::SetRelay { .. } => {}
             GroupCommand::In { command, .. } => Box::pin(self.command(*command)).await,
             GroupCommand::ShowShortCode { kind } => self.show_short_code(kind).await,
             GroupCommand::JoinWithCode {
@@ -2978,12 +3132,15 @@ impl Groups {
         };
         self.admit_kind(
             inner,
-            from,
-            group,
-            pending.kind,
-            pending.person,
-            pending.computer_name,
-            pending.address,
+            Admission {
+                from,
+                group,
+                kind: pending.kind,
+                issuer: None,
+                person: pending.person,
+                computer_name: pending.computer_name,
+                address: pending.address,
+            },
         )
         .await
     }
@@ -3083,7 +3240,7 @@ impl Groups {
         self.publish_loaded().await;
     }
 
-    async fn invite(&self, kind: InviteKind) {
+    async fn invite(self: &Arc<Self>, kind: InviteKind) {
         let mut inner = self.inner.lock().await;
         let me = self.me();
         let Some(roster) = inner.roster.clone() else {
@@ -3131,8 +3288,97 @@ impl Groups {
         Self::keep_invites(&mut inner);
         self.persist(&inner).await;
         drop(inner);
+        // The other admins hold it too, so it works while this computer is off.
+        self.hand_over_invites().await;
         self.show_link(&roster, &invite).await;
         self.publish_invites().await;
+    }
+
+    /// The other admin computers, the ones heard from most recently first: they
+    /// hold this computer's invites and can let a person in while it is off.
+    fn backup_admins(&self, inner: &Inner) -> Vec<DeviceId> {
+        let me = self.me();
+        let Some(roster) = &inner.roster else {
+            return Vec::new();
+        };
+        let mut admins: Vec<DeviceId> = roster
+            .people
+            .values()
+            .filter(|member| member.role.manages())
+            .flat_map(|member| member.devices.keys().copied())
+            .filter(|device| sovra_core::group::may_hand_over_invites(roster, &me, device))
+            .collect();
+        admins.sort_by_key(|device| std::cmp::Reverse(inner.last_seen.get(device).copied()));
+        admins
+    }
+
+    /// Tells every other admin computer about this computer's invites (and the
+    /// other admins' invites it spent), each on its own owned task. A computer
+    /// that is off hears it on a later catch-up.
+    async fn hand_over_invites(self: &Arc<Self>) {
+        let (group, handover, admins) = {
+            let inner = self.inner.lock().await;
+            let Some(group) = inner.record.group else {
+                return;
+            };
+            let admins: Vec<PeerAddress> = self
+                .backup_admins(&inner)
+                .into_iter()
+                .map(|device| Self::address_of(&inner.record, device))
+                .collect();
+            (group, inner.invites.handover(now()), admins)
+        };
+        if handover.mine.is_empty() && handover.used.is_empty() {
+            return;
+        }
+        for admin in admins {
+            let groups = self.clone();
+            let request = PeerRequest::Invites {
+                group,
+                mine: handover.mine.clone(),
+                used: handover.used.clone(),
+            };
+            (self.spawn)(Box::pin(async move {
+                if let Err(error) = groups.ask(&admin, request).await {
+                    tracing::debug!(%error, peer = %admin.device.fingerprint(), "invites not handed over yet");
+                }
+            }));
+        }
+    }
+
+    /// Another admin computer's invites, held here so this computer can let the
+    /// person in while that one is off. Only admins hand invites to admins.
+    async fn take_invites(
+        self: &Arc<Self>,
+        from: DeviceId,
+        mine: Vec<sovra_core::group::SavedInvite>,
+        used: Vec<InviteId>,
+    ) -> PeerResponse {
+        let mut inner = self.inner.lock().await;
+        let allowed = inner.roster.as_ref().and_then(|roster| {
+            sovra_core::group::may_hand_over_invites(roster, &from, &self.me())
+                .then_some(roster.group)
+        });
+        let Some(group) = allowed else {
+            return PeerResponse::Refused {
+                reason: Refusal::NotAMember,
+            };
+        };
+        let handover = sovra_core::group::InviteHandover { mine, used };
+        // Told only when it is behind, so two admins never answer each other for ever.
+        let behind = inner.invites.is_behind(&handover);
+        inner.invites.take_handover(from, &group, handover, now());
+        Self::keep_invites(&mut inner);
+        self.persist(&inner).await;
+        // An admin that was off and is back hears at once which of its invites
+        // were spent here meanwhile, instead of at the next catch-up.
+        drop(inner);
+        if behind {
+            let groups = self.clone();
+            (self.spawn)(Box::pin(async move { groups.hand_over_invites().await }));
+        }
+        self.publish_invites().await;
+        PeerResponse::Accepted
     }
 
     /// Shows an invite's link and QR code. The link is written afresh each time
@@ -3150,6 +3396,7 @@ impl Groups {
             // out keeps the link short and says nothing about the home network.
             address.addrs.clear();
         }
+        let backups = self.backup_admins(&*self.inner.lock().await);
         let link = JoinLink::new(
             roster.group,
             roster.name.clone(),
@@ -3164,6 +3411,7 @@ impl Groups {
             address.relay,
             address.addrs,
         )
+        .with_backups(backups)
         .encode();
         let qr = self
             .qr
@@ -3199,7 +3447,7 @@ impl Groups {
     }
 
     /// Stops a waiting invite's link from working, here and after a restart.
-    async fn cancel_invite(&self, id: InviteId) {
+    async fn cancel_invite(self: &Arc<Self>, id: InviteId) {
         {
             let mut inner = self.inner.lock().await;
             if inner.invites.cancel(&id) {
@@ -3207,6 +3455,8 @@ impl Groups {
                 self.persist(&inner).await;
             }
         }
+        // The admins holding it stop accepting it too.
+        self.hand_over_invites().await;
         self.publish_invites().await;
     }
 
@@ -3273,8 +3523,58 @@ impl Groups {
             group_name: link.group_name.clone(),
             inviter_name: link.inviter_name.clone(),
             tries,
+            backups: link.backups.len(),
         })))
         .await;
+    }
+
+    /// While the inviting computer does not answer: asks each other admin
+    /// computer the link names to let this one in. Returns the first that did,
+    /// with its answer, or the first final refusal. An admin that does not hold
+    /// the invite yet, or that sees the inviter online, is skipped: this
+    /// computer keeps trying.
+    async fn join_through_backups(
+        &self,
+        link: &JoinLink,
+        person: PersonId,
+        person_name: &str,
+        computer_name: &str,
+        run: u64,
+    ) -> Option<(PeerAddress, PeerResponse)> {
+        let me = self.me();
+        for backup in &link.backups {
+            if !self.still_joining(run).await {
+                return None;
+            }
+            let address = PeerAddress {
+                device: *backup,
+                relay: None,
+                addrs: Vec::new(),
+            };
+            let request = PeerRequest::Join {
+                group: link.group,
+                proof: invite_proof(&link.secret, &join_transcript(backup, &me, &link.group)),
+                person,
+                person_name: person_name.to_owned(),
+                computer_name: computer_name.to_owned(),
+                from: self.transport.address(),
+            };
+            match self.ask(&address, request).await {
+                Ok(answer @ PeerResponse::Joined { .. }) => return Some((address, answer)),
+                Ok(PeerResponse::Refused {
+                    reason: reason @ (Refusal::InviteUsed | Refusal::InviteExpired),
+                }) => {
+                    return Some((address, PeerResponse::Refused { reason }));
+                }
+                Ok(other) => {
+                    tracing::debug!(?other, backup = %backup.fingerprint(), "another admin couldn't let this computer in yet");
+                }
+                Err(error) => {
+                    tracing::debug!(%error, backup = %backup.fingerprint(), "another admin isn't answering either");
+                }
+            }
+        }
+        None
     }
 
     async fn join(&self, link: &str, computer_name: String, run: u64) {
@@ -3371,13 +3671,39 @@ impl Groups {
                     }
                 }
             };
+            // The inviting computer is off: any other admin holding the invite
+            // can let this one in instead.
+            let (admitted_by, answer) = match answer {
+                Err(error) if !link.backups.is_empty() => {
+                    match self
+                        .join_through_backups(
+                            &link,
+                            PersonId(person),
+                            &person_name,
+                            &computer_name,
+                            run,
+                        )
+                        .await
+                    {
+                        Some((backup, answer)) => (backup, Ok(answer)),
+                        None => (inviter.clone(), Err(error)),
+                    }
+                }
+                answer => (inviter.clone(), answer),
+            };
             match answer {
                 Ok(PeerResponse::Joined {
                     membership,
                     knowledge,
                 }) => {
-                    self.finish_join(link.group, inviter, membership, knowledge, computer_name)
-                        .await;
+                    self.finish_join(
+                        link.group,
+                        admitted_by,
+                        membership,
+                        knowledge,
+                        computer_name,
+                    )
+                    .await;
                     return;
                 }
                 Ok(PeerResponse::Refused { reason }) => {
@@ -3671,15 +3997,27 @@ impl Groups {
         }
         let mut inner = self.inner.lock().await;
         let me = self.me();
-        let invite = match inner
-            .invites
-            .redeem(&proof, &join_transcript(&me, &from, &group), now())
-        {
-            Ok(invite) => invite,
+        let at = now();
+        let last_seen = inner.last_seen.clone();
+        let last_missed = inner.last_missed.clone();
+        // Another admin's invite is used here only while that admin's computer
+        // is away; while it is online it answers itself.
+        let redeemed =
+            inner
+                .invites
+                .redeem_any(&proof, &join_transcript(&me, &from, &group), at, |issuer| {
+                    sovra_core::group::backup_may_admit(
+                        last_seen.get(issuer).copied(),
+                        last_missed.get(issuer).copied(),
+                        at,
+                    )
+                });
+        let (invite, issuer) = match redeemed {
+            Ok(redeemed) => (redeemed.invite, redeemed.issuer),
             Err(error) => {
                 return PeerResponse::Refused {
                     reason: match error {
-                        RedeemError::Unknown => Refusal::InviteUnknown,
+                        RedeemError::Unknown | RedeemError::InviterOnline => Refusal::InviteUnknown,
                         RedeemError::Expired => Refusal::InviteExpired,
                         RedeemError::AlreadyUsed => Refusal::InviteUsed,
                     },
@@ -3692,12 +4030,15 @@ impl Groups {
         let response = self
             .admit_kind(
                 inner,
-                from,
-                group,
-                invite.kind,
-                person,
-                computer_name,
-                address,
+                Admission {
+                    from,
+                    group,
+                    kind: invite.kind,
+                    issuer,
+                    person,
+                    computer_name,
+                    address,
+                },
             )
             .await;
         if matches!(response, PeerResponse::Refused { .. }) {
@@ -3706,6 +4047,9 @@ impl Groups {
             inner.invites.reopen(&id);
             Self::keep_invites(&mut inner);
             self.persist(&inner).await;
+        } else {
+            // Every admin holding this invite stops accepting it.
+            self.hand_over_invites().await;
         }
         self.publish_invites().await;
         response
@@ -3713,34 +4057,39 @@ impl Groups {
 
     /// Signs a new computer's addition (and its person's, for a person invite), hands
     /// it the keys and history of its spaces, and tells the other computers.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one admission's facts, used once each"
-    )]
     async fn admit_kind(
         self: &Arc<Self>,
         mut inner: tokio::sync::MutexGuard<'_, Inner>,
-        from: DeviceId,
-        group: GroupId,
-        kind: InviteKind,
-        person: PersonId,
-        computer_name: String,
-        address: PeerAddress,
+        admission: Admission,
     ) -> PeerResponse {
+        let Admission {
+            from,
+            group,
+            kind,
+            issuer,
+            person,
+            computer_name,
+            address,
+        } = admission;
         let me = self.me();
         let Some(roster) = inner.roster.clone() else {
             return PeerResponse::Refused {
                 reason: Refusal::WrongGroup,
             };
         };
-        let Some(my_person) = roster.owner_of(&me).map(|member| member.person) else {
+        // "Another of my computers" joins the person who made the invite, which
+        // is another admin when this computer is letting someone in for them.
+        let Some(owner) = roster
+            .owner_of(&issuer.unwrap_or(me))
+            .map(|member| member.person)
+        else {
             return PeerResponse::Refused {
                 reason: Refusal::NotAMember,
             };
         };
         let bodies = match kind {
             InviteKind::OwnDevice => vec![MembershipBody::AddDevice {
-                person: my_person,
+                person: owner,
                 device: from,
                 name: computer_name,
             }],
@@ -3837,6 +4186,18 @@ impl Groups {
     }
 }
 
+/// One computer being let into the group: who it is, what its invite was for,
+/// and who made that invite (`None`: this computer).
+struct Admission {
+    from: DeviceId,
+    group: GroupId,
+    kind: InviteKind,
+    issuer: Option<DeviceId>,
+    person: PersonId,
+    computer_name: String,
+    address: PeerAddress,
+}
+
 /// Serves other computers. Holds the shared handle because admitting a computer
 /// broadcasts its addition on owned tasks.
 struct GroupHandler(Arc<Groups>);
@@ -3885,6 +4246,7 @@ impl PeerHandler for GroupHandler {
                     .await
             }
             PeerRequest::ConfirmJoin { matches } => groups.confirm_join(from, matches).await,
+            PeerRequest::Invites { mine, used, .. } => groups.take_invites(from, mine, used).await,
             PeerRequest::Work { id, job, .. } => groups.work(from, id, job).await,
             PeerRequest::WorkNext {
                 id, from: offset, ..
@@ -3983,7 +4345,8 @@ impl Groups {
             | PeerRequest::Work { .. }
             | PeerRequest::WorkNext { .. }
             | PeerRequest::WorkCancel { .. }
-            | PeerRequest::Training { .. } => PeerResponse::Refused {
+            | PeerRequest::Training { .. }
+            | PeerRequest::Invites { .. } => PeerResponse::Refused {
                 reason: Refusal::Malformed,
             },
         }

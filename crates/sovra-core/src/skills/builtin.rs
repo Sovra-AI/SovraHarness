@@ -48,6 +48,9 @@ impl Skill {
             "share-memory" => "Share something Sovra remembers with your group",
             "ask-group" => "Ask your family or team's memories",
             "share-privately" => "Share something with just one person",
+            "group-roles" => "Choose what each person in your group can do",
+            "correct-note" => "Fix a note your group shared",
+            "own-relay" => "Use your own relay for your group",
             "add-computer" => "Add another computer to my group",
             "share-helper" => "Share a helper, skill or schedule with your group",
             "share-ai" => "Let a free computer in your group do the answering",
@@ -219,6 +222,18 @@ impl Skill {
             "share-privately" => (
                 "Opens Groups → Shared notes. Write something like “Sam's surprise party is on Friday”, choose Just Dad, and press Share. Only you and Dad can see it; it never goes to anyone else's computer.".to_owned(),
                 "/share-privately ".to_owned(),
+            ),
+            "group-roles" => (
+                "Opens Groups → People. Under Grandad's name, choose Viewer so he can read the family's notes without changing them, or Contributor for a babysitter who can add to the shopping list but can't read the family's notes. When you invite someone, choose the same way before you press Create invite link.".to_owned(),
+                "/group-roles ".to_owned(),
+            ),
+            "correct-note" => (
+                "Opens Groups → Shared notes. Under “The boiler service is on 12 March”, press Correct, change it to 19 March, and press Save correction. Everyone's helpers use the new date, and the old note stays in history.".to_owned(),
+                "/correct-note ".to_owned(),
+            ),
+            "own-relay" => (
+                "Opens Groups. Under how this computer is connected, press Relay settings…, paste your relay's address, like https://relay.example.com, and press Use this relay. Use the standard relays again goes back at any time.".to_owned(),
+                "/own-relay ".to_owned(),
             ),
             "ask-group" => (
                 "Opens Groups → Ask the group. Ask a question like “Who is our dentist?” and the computers in your group that allow it look in their own memory and send back a short answer with who it came from. Your memories stay on your computer unless you turn on Answer questions from my group.".to_owned(),
@@ -619,7 +634,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "add-computer",
             "Add a computer",
-            "Open Groups to add another of your computers or a new person: in the same room with six numbers and four matching pictures, or from anywhere with an invite link or QR code.",
+            "Open Groups to add another of your computers or a new person: in the same room with six numbers and four matching pictures, or from anywhere with an invite link or QR code. If the inviting computer is off, another admin's computer can let them in.",
             SkillAction::Groups(GroupPage::Invite),
             &["pair", "same-room-code"],
         ),
@@ -629,6 +644,27 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Open Groups to share a note, document or list with just one person in your group. It is locked so only your two computers can read it.",
             SkillAction::Groups(GroupPage::Notes),
             &["just-you-and", "private-share"],
+        ),
+        action(
+            "group-roles",
+            "Who can do what",
+            "Open Groups to choose what each person can do: Member, Viewer (can read, can't add), Contributor (can add, can't read the group's notes) or Admin. Choose it when you invite them, or change it later under their name.",
+            SkillAction::Groups(GroupPage::People),
+            &["viewer", "contributor", "roles"],
+        ),
+        action(
+            "correct-note",
+            "Correct a shared note",
+            "Open Groups to fix a note someone shared: press Correct, write the right words and save. Everyone sees the corrected note, the old one stays in history, and when two people disagree one correction settles it.",
+            SkillAction::Groups(GroupPage::Notes),
+            &["fix-note", "correction"],
+        ),
+        action(
+            "own-relay",
+            "Use my own relay",
+            "Open Groups to point this computer at a relay you or your workplace run, instead of the standard public ones, so your group's computers meet through it. Messages stay locked either way.",
+            SkillAction::Groups(GroupPage::People),
+            &["relay", "self-hosted-relay"],
         ),
         action(
             "ask-group",

@@ -258,7 +258,7 @@ fn main() -> anyhow::Result<ExitCode> {
                     .join("connected-services")
                     .join("services.json"),
             ),
-            groups: group_services(&data_dir),
+            groups: Some(group_services(&data_dir)),
             schedules: Some(Arc::new(sovra_runtime::JsonScheduleStore::new(
                 data_dir.as_path().join("schedules.json"),
             ))),
@@ -505,9 +505,11 @@ fn device_key(credentials: &dyn sovra_providers::CredentialStore, entry: &str) -
 
 /// Groups: the device key, where the group record lives, and how far the network
 /// reaches (`SOVRA_GROUP_REACH=local` keeps it to direct, same-network connections;
-/// `relay` forces every packet through a relay).
-fn group_services(data_dir: &std::path::Path) -> Option<sovra_runtime::GroupServices> {
-    let secret = device_key(credential_store(data_dir).as_ref(), GROUP_DEVICE_KEY)?;
+/// `relay` forces every packet through a relay). The device key is read from the
+/// credential store on every try, so a locked keychain that is unlocked later
+/// works after Try again, without restarting.
+fn group_services(data_dir: &std::path::Path) -> sovra_runtime::GroupServices {
+    let credentials = credential_store(data_dir);
     // `relay` sends everything through a relay, to check a group still works on a
     // network that blocks direct connections. Anything else reaches the internet.
     let reach = match std::env::var_os("SOVRA_GROUP_REACH") {
@@ -515,13 +517,20 @@ fn group_services(data_dir: &std::path::Path) -> Option<sovra_runtime::GroupServ
         Some(value) if value == "relay" => sovra_mesh::Reach::RelayOnly,
         Some(_) | None => sovra_mesh::Reach::Internet,
     };
-    Some(sovra_runtime::GroupServices {
-        transport: Box::new(move || {
+    sovra_runtime::GroupServices {
+        transport: Box::new(move |relay: Option<String>| {
+            let credentials = credentials.clone();
             Box::pin(async move {
-                sovra_mesh::Mesh::bind(secret, reach)
+                let Some(secret) = device_key(credentials.as_ref(), GROUP_DEVICE_KEY) else {
+                    return Err(sovra_core::group::GroupProblem::NoKeychain);
+                };
+                sovra_mesh::Mesh::bind_with_relay(secret, reach, relay.as_deref())
                     .await
                     .map(|mesh| Arc::new(mesh) as Arc<dyn sovra_core::group::GroupTransport>)
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| {
+                        tracing::warn!(%error, "group network could not start");
+                        sovra_core::group::GroupProblem::NoNetwork
+                    })
             })
         }),
         store: Arc::new(sovra_mesh::FileGroupStore::new(data_dir.join("groups"))),
@@ -532,7 +541,9 @@ fn group_services(data_dir: &std::path::Path) -> Option<sovra_runtime::GroupServ
         more: Some(Arc::new(sovra_mesh::FileGroupStores::new(
             data_dir.join("groups"),
         ))),
-    })
+        // "Use my own relay", kept for this computer whichever groups it is in.
+        network: Some(data_dir.join("groups").join("network.json")),
+    }
 }
 
 /// Phone access has its own key and lifetime, independent of Groups and MCP.

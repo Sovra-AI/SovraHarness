@@ -36,7 +36,8 @@ impl PeerHandler for Recorder {
             | PeerRequest::WorkNext { .. }
             | PeerRequest::WorkCancel { .. }
             | PeerRequest::AuditSync { .. }
-            | PeerRequest::Training { .. } => PeerResponse::Refused {
+            | PeerRequest::Training { .. }
+            | PeerRequest::Invites { .. } => PeerResponse::Refused {
                 reason: Refusal::NotAMember,
             },
         }

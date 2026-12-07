@@ -31,6 +31,12 @@ pub struct JoinLink {
     pub relay: Option<String>,
     /// Direct addresses the inviter believes it is reachable on.
     pub addrs: Vec<String>,
+    /// Other admin computers that hold this invite too and can let the person in
+    /// while the inviter's computer is off (at most
+    /// [`super::pairing::MAX_LINK_BACKUPS`]; found by key, like the inviter).
+    /// Links made before this existed have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub backups: Vec<DeviceId>,
 }
 
 /// Why a pasted link could not be used.
@@ -93,7 +99,18 @@ impl JoinLink {
             expires_at,
             relay,
             addrs,
+            backups: Vec::new(),
         }
+    }
+
+    /// The same link, also naming other admin computers that can let the person in.
+    #[must_use]
+    pub fn with_backups(mut self, mut backups: Vec<DeviceId>) -> Self {
+        backups.retain(|device| *device != self.inviter);
+        backups.dedup();
+        backups.truncate(super::pairing::MAX_LINK_BACKUPS);
+        self.backups = backups;
+        self
     }
 
     pub fn encode(&self) -> String {
@@ -120,6 +137,9 @@ impl JoinLink {
         if now >= link.expires_at {
             return Err(LinkError::Expired);
         }
+        let mut link = link;
+        // A hand-edited link cannot make the joiner knock on dozens of doors.
+        link.backups.truncate(super::pairing::MAX_LINK_BACKUPS);
         Ok(link)
     }
 }

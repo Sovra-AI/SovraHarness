@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
+use super::fold::GroupState;
 use super::keys::{DeviceId, GroupId};
 use super::membership::Role;
 use super::sas::ShortAuthString;
@@ -78,6 +79,10 @@ pub enum RedeemError {
     Expired,
     #[error("this invite was already used — make a new one")]
     AlreadyUsed,
+    /// Another admin's invite, held here in case that admin's computer is off.
+    /// It is online, so the person should be let in by it instead.
+    #[error("the computer that made this invite is online — it lets them in")]
+    InviterOnline,
 }
 
 /// Names one invite without giving away its secret (the secret's hash).
@@ -96,7 +101,63 @@ impl InviteId {
 pub struct SavedInvite {
     pub invite: Invite,
     pub used: bool,
+    /// The admin computer that made it, when that is not this one: it was handed
+    /// here so this computer can let the person in while that one is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer: Option<DeviceId>,
 }
+
+/// An invite that was found and spent, and who made it (`None`: this computer).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Redeemed {
+    pub invite: Invite,
+    pub issuer: Option<DeviceId>,
+}
+
+/// What one admin computer tells the group's other admin computers about invites,
+/// so any of them can let a person in while the inviting computer is off.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct InviteHandover {
+    /// Every invite this computer made that has not expired, used or not. The
+    /// receiver drops the ones missing from it: they were cancelled.
+    pub mine: Vec<SavedInvite>,
+    /// Other admins' invites this computer has spent, so their makers and the
+    /// other admins stop accepting them too.
+    pub used: Vec<InviteId>,
+}
+
+/// Whether `from` may hand its invites to `to`, and `to` may accept them: both
+/// computers belong to admins of the group right now. An admin can make an invite
+/// anyway, so holding another admin's gives them nothing new; nobody else ever
+/// holds an invite's secret.
+pub fn may_hand_over_invites(roster: &GroupState, from: &DeviceId, to: &DeviceId) -> bool {
+    from != to
+        && roster.role_of(from).is_some_and(Role::manages)
+        && roster.role_of(to).is_some_and(Role::manages)
+}
+
+/// Whether a computer holding another admin's invite may use it now: only while
+/// the computer that made it is away, meaning it has not been heard from within
+/// the online window, or the last try to reach it failed after it was last heard
+/// from. While the maker is online it answers itself, so two computers do not
+/// race to spend the same link.
+pub fn backup_may_admit(
+    issuer_last_seen: Option<Timestamp>,
+    issuer_last_missed: Option<Timestamp>,
+    now: Timestamp,
+) -> bool {
+    match issuer_last_seen {
+        None => true,
+        Some(seen) => {
+            now.millis().saturating_sub(seen.millis()) >= super::session::ONLINE_WINDOW_MS
+                || issuer_last_missed.is_some_and(|missed| missed > seen)
+        }
+    }
+}
+
+/// The most other admin computers a link names, so it stays short enough to
+/// scan as a QR code.
+pub const MAX_LINK_BACKUPS: usize = 3;
 
 /// An invite nobody has used yet, as the Invite page lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,10 +178,11 @@ impl PendingInvite {
                 } else {
                     name.trim()
                 };
-                if role.manages() {
-                    format!("{name} (as an admin)")
-                } else {
-                    name.to_owned()
+                match role {
+                    Role::Admin => format!("{name} (as an admin)"),
+                    Role::Viewer => format!("{name} (as a viewer)"),
+                    Role::Contributor => format!("{name} (as a contributor)"),
+                    Role::Member => name.to_owned(),
                 }
             }
         }
@@ -152,24 +214,53 @@ pub fn time_left_label(expires_at: Timestamp, now: Timestamp) -> String {
     }
 }
 
-/// Invites this computer has issued, each usable once before it expires.
+/// One invite in the book: whether it was spent, and who made it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Entry {
+    invite: Invite,
+    used: bool,
+    /// `None` for this computer's own invites; otherwise the admin computer that
+    /// made it and handed it here.
+    issuer: Option<DeviceId>,
+}
+
+/// Invites this computer has issued, and other admins' invites it holds for them,
+/// each usable once before it expires.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InviteBook {
-    invites: BTreeMap<[u8; 32], (Invite, bool)>,
+    invites: BTreeMap<[u8; 32], Entry>,
 }
 
 impl InviteBook {
     pub fn issue(&mut self, invite: Invite) {
-        self.invites
-            .insert(InviteId::of(&invite).0, (invite, false));
+        self.invites.insert(
+            InviteId::of(&invite).0,
+            Entry {
+                invite,
+                used: false,
+                issuer: None,
+            },
+        );
     }
 
     /// The book as it was saved, without anything that has expired since.
     pub fn restore(saved: Vec<SavedInvite>, now: Timestamp) -> Self {
         let mut book = Self::default();
-        for SavedInvite { invite, used } in saved {
+        for SavedInvite {
+            invite,
+            used,
+            issuer,
+        } in saved
+        {
             if now < invite.expires_at {
-                book.invites.insert(InviteId::of(&invite).0, (invite, used));
+                book.invites.insert(
+                    InviteId::of(&invite).0,
+                    Entry {
+                        invite,
+                        used,
+                        issuer,
+                    },
+                );
             }
         }
         book
@@ -180,85 +271,214 @@ impl InviteBook {
     pub fn saved(&self, now: Timestamp) -> Vec<SavedInvite> {
         self.invites
             .values()
-            .filter(|(invite, _)| now < invite.expires_at)
-            .map(|(invite, used)| SavedInvite {
-                invite: invite.clone(),
-                used: *used,
+            .filter(|entry| now < entry.invite.expires_at)
+            .map(|entry| SavedInvite {
+                invite: entry.invite.clone(),
+                used: entry.used,
+                issuer: entry.issuer,
             })
             .collect()
     }
 
-    /// Invites still waiting for someone, the one that runs out first at the top.
+    /// This computer's own invites still waiting for someone, the one that runs
+    /// out first at the top. Invites held for other admins are theirs to list.
     pub fn pending(&self, now: Timestamp) -> Vec<PendingInvite> {
         let mut pending: Vec<PendingInvite> = self
             .invites
             .iter()
-            .filter(|(_, (invite, used))| !*used && now < invite.expires_at)
-            .map(|(id, (invite, _))| PendingInvite {
+            .filter(|(_, entry)| {
+                entry.issuer.is_none() && !entry.used && now < entry.invite.expires_at
+            })
+            .map(|(id, entry)| PendingInvite {
                 id: InviteId(*id),
-                kind: invite.kind.clone(),
-                expires_at: invite.expires_at,
+                kind: entry.invite.kind.clone(),
+                expires_at: entry.invite.expires_at,
             })
             .collect();
         pending.sort_by_key(|invite| (invite.expires_at, invite.id));
         pending
     }
 
-    /// A waiting invite, to show its link again.
+    /// One of this computer's waiting invites, to show its link again.
     pub fn waiting(&self, id: &InviteId, now: Timestamp) -> Option<&Invite> {
         self.invites
             .get(&id.0)
-            .filter(|(invite, used)| !*used && now < invite.expires_at)
-            .map(|(invite, _)| invite)
+            .filter(|entry| entry.issuer.is_none() && !entry.used && now < entry.invite.expires_at)
+            .map(|entry| &entry.invite)
     }
 
     /// Makes a redeemed invite usable again, when the computer that redeemed it
     /// could not be added after all. A link is only spent by a real arrival.
     pub fn reopen(&mut self, id: &InviteId) {
-        if let Some((_, used)) = self.invites.get_mut(&id.0) {
-            *used = false;
+        if let Some(entry) = self.invites.get_mut(&id.0) {
+            entry.used = false;
         }
     }
 
-    /// Cancels an invite so its link stops working at once. Returns whether there
-    /// was one to cancel.
+    /// Cancels one of this computer's invites so its link stops working at once.
+    /// Returns whether there was one to cancel. The admins holding it drop it when
+    /// they next hear this computer's invites.
     pub fn cancel(&mut self, id: &InviteId) -> bool {
-        self.invites.remove(&id.0).is_some()
+        if self
+            .invites
+            .get(&id.0)
+            .is_some_and(|entry| entry.issuer.is_none())
+        {
+            self.invites.remove(&id.0);
+            true
+        } else {
+            false
+        }
     }
 
-    /// Finds the invite a joiner proved it holds and burns it. The proof is compared
-    /// against every live invite in constant time per invite.
+    /// Finds one of this computer's own invites a joiner proved it holds and burns
+    /// it. Invites held for other admins are refused (see [`Self::redeem_any`]).
     pub fn redeem(
         &mut self,
         proof: &[u8; 32],
         transcript: &[u8],
         now: Timestamp,
     ) -> Result<Invite, RedeemError> {
-        let (invite, used) = self
-            .invites
-            .values_mut()
-            .find(|(invite, _)| constant_time_eq(&invite.proof(transcript), proof))
-            .ok_or(RedeemError::Unknown)?;
-        if *used {
-            return Err(RedeemError::AlreadyUsed);
-        }
-        if now >= invite.expires_at {
-            return Err(RedeemError::Expired);
-        }
-        *used = true;
-        Ok(invite.clone())
+        self.redeem_any(proof, transcript, now, |_| false)
+            .map(|redeemed| redeemed.invite)
     }
 
-    /// Drops invites that can no longer be used.
+    /// Finds the invite a joiner proved it holds and burns it: one of this
+    /// computer's own, or another admin's held here when `issuer_away` says the
+    /// computer that made it is not online (see [`backup_may_admit`]). The proof is
+    /// compared against every live invite in constant time per invite.
+    pub fn redeem_any(
+        &mut self,
+        proof: &[u8; 32],
+        transcript: &[u8],
+        now: Timestamp,
+        issuer_away: impl Fn(&DeviceId) -> bool,
+    ) -> Result<Redeemed, RedeemError> {
+        let entry = self
+            .invites
+            .values_mut()
+            .find(|entry| constant_time_eq(&entry.invite.proof(transcript), proof))
+            .ok_or(RedeemError::Unknown)?;
+        if entry.used {
+            return Err(RedeemError::AlreadyUsed);
+        }
+        if now >= entry.invite.expires_at {
+            return Err(RedeemError::Expired);
+        }
+        if entry.issuer.is_some_and(|issuer| !issuer_away(&issuer)) {
+            return Err(RedeemError::InviterOnline);
+        }
+        entry.used = true;
+        Ok(Redeemed {
+            invite: entry.invite.clone(),
+            issuer: entry.issuer,
+        })
+    }
+
+    /// What to tell the group's other admin computers: this computer's own
+    /// invites, and the other admins' invites it has spent.
+    pub fn handover(&self, now: Timestamp) -> InviteHandover {
+        let live = |entry: &&Entry| now < entry.invite.expires_at;
+        InviteHandover {
+            mine: self
+                .invites
+                .values()
+                .filter(live)
+                .filter(|entry| entry.issuer.is_none())
+                .map(|entry| SavedInvite {
+                    invite: entry.invite.clone(),
+                    used: entry.used,
+                    issuer: None,
+                })
+                .collect(),
+            used: self
+                .invites
+                .iter()
+                .filter(|(_, entry)| entry.issuer.is_some() && entry.used && live(entry))
+                .map(|(id, _)| InviteId(*id))
+                .collect(),
+        }
+    }
+
+    /// Takes in what admin computer `issuer` said about invites. Its own list is
+    /// the truth about its invites: anything held from it that it no longer lists
+    /// was cancelled. A spent invite stays spent whoever spent it. `group` is the
+    /// group this book is for; invites for any other group are ignored.
+    pub fn take_handover(
+        &mut self,
+        issuer: DeviceId,
+        group: &GroupId,
+        handover: InviteHandover,
+        now: Timestamp,
+    ) {
+        let listed: std::collections::BTreeSet<[u8; 32]> = handover
+            .mine
+            .iter()
+            .map(|saved| InviteId::of(&saved.invite).0)
+            .collect();
+        self.invites
+            .retain(|id, entry| entry.issuer != Some(issuer) || listed.contains(id));
+        for saved in handover.mine {
+            if saved.invite.group != *group || now >= saved.invite.expires_at {
+                continue;
+            }
+            let id = InviteId::of(&saved.invite).0;
+            match self.invites.get_mut(&id) {
+                // Known already (an own invite that came back stays this
+                // computer's): only "spent" can change, and only one way.
+                Some(entry) => entry.used |= saved.used,
+                None => {
+                    self.invites.insert(
+                        id,
+                        Entry {
+                            invite: saved.invite,
+                            used: saved.used,
+                            issuer: Some(issuer),
+                        },
+                    );
+                }
+            }
+        }
+        for id in handover.used {
+            if let Some(entry) = self.invites.get_mut(&id.0) {
+                entry.used = true;
+            }
+        }
+    }
+
+    /// Whether `handover` lists as unspent an invite this book knows was spent:
+    /// its maker has not heard yet and should be told.
+    pub fn is_behind(&self, handover: &InviteHandover) -> bool {
+        handover.mine.iter().any(|saved| {
+            !saved.used
+                && self
+                    .invites
+                    .get(&InviteId::of(&saved.invite).0)
+                    .is_some_and(|entry| entry.used)
+        })
+    }
+
+    /// Drops invites held for admins `still_admin` no longer recognises, or all
+    /// of them when this computer's own person is no longer an admin.
+    pub fn forget_held(&mut self, i_am_admin: bool, still_admin: impl Fn(&DeviceId) -> bool) {
+        self.invites.retain(|_, entry| {
+            entry
+                .issuer
+                .is_none_or(|issuer| i_am_admin && still_admin(&issuer))
+        });
+    }
+
+    /// Drops invites that have expired. Spent ones stay until then, so a second
+    /// try is told "already used" and the other admins keep hearing it was spent.
     pub fn prune(&mut self, now: Timestamp) {
         self.invites
-            .retain(|_, (invite, used)| !*used && now < invite.expires_at);
+            .retain(|_, entry| now < entry.invite.expires_at);
     }
 
     pub fn live(&self, now: Timestamp) -> usize {
         self.invites
             .values()
-            .filter(|(invite, used)| !*used && now < invite.expires_at)
+            .filter(|entry| entry.issuer.is_none() && !entry.used && now < entry.invite.expires_at)
             .count()
     }
 }
