@@ -2988,3 +2988,64 @@ fn schedule_save_keeps_the_draft_until_confirmed_and_can_retry(cx: &mut TestAppC
         ))
     );
 }
+
+/// Regression: a dated one-off ("tomorrow at 9") is placed on the clock by the
+/// runtime, in the computer's own offset and at its own instant, so its saved
+/// delay never equals the page's guess. The save must still be acknowledged.
+#[gpui_kit::test]
+fn a_dated_one_off_save_is_acknowledged_though_the_runtime_placed_it(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(1000.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Schedules, cx));
+        window.render_frame(cx);
+        window.click("schedule-empty-create-btn", cx);
+        window.click("schedule-name-input", cx);
+        window.input("Morning hello", cx);
+        window.click("schedule-cadence-input", cx);
+        window.input("tomorrow at 9", cx);
+        window.click("schedule-prompt-input", cx);
+        window.input("Say good morning", cx);
+        window.click("schedule-save-btn", cx);
+    })
+    .unwrap();
+    assert!(
+        std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+            command,
+            Command::Schedule(sovra_core::ScheduleCommand::Create { .. })
+        ))
+    );
+    let saved = sovra_core::create_in_book(
+        &mut sovra_core::ScheduleBook::default(),
+        "Morning hello",
+        "tomorrow at 9",
+        "Say good morning",
+        None,
+        sovra_core::Timestamp(1_800_000_123_456),
+        240,
+    )
+    .unwrap();
+    events
+        .send_blocking(Event::Schedule(sovra_core::ScheduleEvent::Created {
+            schedule: Box::new(saved),
+        }))
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("schedule-create-form").is_none(),
+            "the form must not stay on Saving… after the task was saved"
+        );
+    })
+    .unwrap();
+}

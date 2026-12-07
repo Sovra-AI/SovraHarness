@@ -14,6 +14,10 @@ package version.
 
 ## [Unreleased]
 
+- **Saving a one-off task no longer sticks on "Saving…".** A task like "tomorrow at 9"
+  was saved, but the Schedules form waited forever with a greyed-out button, because the
+  page placed the time in UTC while Sovra placed it on this computer's clock. The form now
+  closes once the task is saved, and checks dated wording in the saved tasks' time zone.
 - **Schedules run when you meant.** "Every day at 9 pm" (with a space) ran at 9 a.m.;
   it now runs at 21:00, and "every evening at 7" means 19:00. "Noon", "midnight",
   "hourly" and "every two hours" are understood, and "tomorrow at 9", "today at 5 pm",

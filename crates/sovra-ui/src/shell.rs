@@ -1871,7 +1871,7 @@ impl Shell {
                 if self.schedule_pending.as_ref().is_some_and(|pending| {
                     pending.name == schedule.name
                         && pending.prompt == schedule.prompt
-                        && pending.cadence == schedule.cadence
+                        && same_timing(pending.cadence, schedule.cadence)
                         && pending.send == schedule.send
                 }) {
                     self.schedule_pending = None;
@@ -1910,7 +1910,13 @@ impl Shell {
             &prompt,
             None,
             wall_time(),
-            0,
+            // The runtime places dated phrases in the computer's offset, which
+            // every saved task carries; UTC would refuse "today at 9" near midnight.
+            self.state
+                .schedules
+                .iter()
+                .max_by_key(|item| item.created_at)
+                .map_or(0, |item| item.tz_offset_minutes),
         );
         match expected {
             Ok(expected) => {
@@ -2625,4 +2631,16 @@ pub(crate) fn wall_time() -> sovra_core::Timestamp {
             i64::try_from(time.as_millis()).unwrap_or(i64::MAX)
         });
     sovra_core::Timestamp(millis)
+}
+
+/// A one-off's delay is fixed by the runtime at its own instant, so only the
+/// kind of timing can match; repeating rules must match exactly.
+fn same_timing(expected: sovra_core::ScheduleCadence, saved: sovra_core::ScheduleCadence) -> bool {
+    matches!(
+        (expected, saved),
+        (
+            sovra_core::ScheduleCadence::Once { .. },
+            sovra_core::ScheduleCadence::Once { .. }
+        )
+    ) || expected == saved
 }
