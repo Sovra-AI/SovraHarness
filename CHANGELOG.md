@@ -14,6 +14,11 @@ package version.
 
 ## [Unreleased]
 
+- **A scheduled deep-research or coding task is marked finished when it ends.** These
+  runs report their end differently from ordinary chat, and the scheduler was not
+  listening. A `/deep-research` task finished its report but stayed "running" for two
+  hours, and every later time was recorded as **Skipped**. The scheduler now hears
+  both kinds of ending, with the reason when one fails.
 - **A timed message is never sent long after its time.** If Sovra was closed at the
   set time, a timed WhatsApp or Telegram message (or search note) used to go out
   whenever Sovra next opened, even days later. It now goes out only within an hour of
@@ -54,9 +59,6 @@ package version.
   wall-clock time at the next start. Runs more than a week ahead show their date.
 - **A faster Schedules timeline.** The 30-day timeline draws in half the time on a full
   book (46.8 µs → 21.6 µs), measured by the new `schedules` benchmark.
-- **Safer spreadsheet reading.** The document reader moved to xberg 1.5.5, which brings
-  calamine 0.39: a crafted .xls, .xlsb or .ods file could crash it or make it use
-  unbounded memory (RUSTSEC-2026-0628). `pin-project-lite` moved off a withdrawn version.
 - **Training: teach a real AI model.** A new **Teach a real AI model** section
   on Training lists three open chat models (SmolLM2 135M Instruct, SmolLM2
   360M Instruct and Qwen2.5 0.5B Instruct, all Apache 2.0), each with its

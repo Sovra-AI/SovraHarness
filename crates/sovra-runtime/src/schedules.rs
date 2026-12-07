@@ -371,29 +371,33 @@ async fn tap_agent_lifecycle(
     inbox: Sender<Message>,
 ) {
     while let Ok(event) = incoming.recv().await {
-        match &event {
-            Event::AgentCompleted { session_id } => {
-                let _ = inbox
-                    .send(Message::RunFinished {
-                        session_id: session_id.clone(),
-                        succeeded: true,
-                        error: None,
-                    })
-                    .await;
-            }
+        // Ordinary chat ends with the Agent events; deep research, coding and
+        // team runs end with the AG-UI run events instead. A failure comes
+        // first, and a closed run ignores a later ending.
+        let ending = match &event {
+            Event::AgentCompleted { session_id }
+            | Event::AgUi {
+                session_id,
+                event: sovra_core::AgUiEvent::RunFinished { .. },
+            } => Some((session_id, None)),
             Event::AgentError {
                 session_id,
                 message,
-            } => {
-                let _ = inbox
-                    .send(Message::RunFinished {
-                        session_id: session_id.clone(),
-                        succeeded: false,
-                        error: Some(message.clone()),
-                    })
-                    .await;
             }
-            _ => {}
+            | Event::AgUi {
+                session_id,
+                event: sovra_core::AgUiEvent::RunError { message },
+            } => Some((session_id, Some(message))),
+            _ => None,
+        };
+        if let Some((session_id, error)) = ending {
+            let _ = inbox
+                .send(Message::RunFinished {
+                    session_id: session_id.clone(),
+                    succeeded: error.is_none(),
+                    error: error.cloned(),
+                })
+                .await;
         }
         if outgoing.send(event).await.is_err() {
             break;
@@ -1099,6 +1103,80 @@ mod tests {
             .0
             .expect("the run uses the skill");
         assert_eq!(skill.name, "web-search");
+    }
+
+    /// Deep research, coding and team runs end with an AG-UI run event, not
+    /// the ordinary chat one. The scheduler must hear those too, or the task
+    /// stays "running" and its next times are skipped.
+    #[tokio::test]
+    async fn a_run_that_ends_with_a_run_event_is_closed_with_its_outcome() {
+        const HOUR: i64 = 3_600_000;
+        for (ending, expected) in [
+            (
+                sovra_core::AgUiEvent::RunFinished {
+                    run_id: "research-1".into(),
+                },
+                (sovra_core::RunOutcome::Succeeded, None),
+            ),
+            (
+                sovra_core::AgUiEvent::RunError {
+                    message: "Research could not finish".into(),
+                },
+                (
+                    sovra_core::RunOutcome::Failed,
+                    Some("Research could not finish".to_owned()),
+                ),
+            ),
+        ] {
+            let (events_tx, events) = async_channel::unbounded();
+            let (commands_tx, commands) = async_channel::unbounded();
+            let (runtime, tapped) = SchedulesRuntime::start(
+                None,
+                events_tx,
+                commands_tx,
+                &tokio::runtime::Handle::current(),
+                surroundings(
+                    Arc::new(|| Some(0)),
+                    SearchClient::from_fn(|_| std::future::pending()),
+                ),
+            );
+            runtime.send(ScheduleCommand::Create {
+                name: "Deep dive".into(),
+                cadence: "every hour".into(),
+                prompt: "/deep-research battery wear".into(),
+                send: None,
+            });
+            runtime.send(ScheduleCommand::Tick {
+                now: Timestamp(now_ms() + 2 * HOUR),
+            });
+            let dispatched = tokio::time::timeout(Duration::from_secs(5), commands.recv())
+                .await
+                .expect("fires")
+                .expect("command");
+            let Command::RunPrompt { session_id, .. } = dispatched else {
+                panic!("{dispatched:?}");
+            };
+            tapped
+                .send(Event::AgUi {
+                    session_id,
+                    event: ending,
+                })
+                .await
+                .expect("tap");
+            let closed = tokio::time::timeout(Duration::from_secs(5), async {
+                while let Ok(event) = events.recv().await {
+                    if let Event::Schedule(ScheduleEvent::Snapshot { runs, .. }) = event
+                        && let Some(run) = runs.iter().find(|run| run.finished_at.is_some())
+                    {
+                        return (run.outcome, run.error.clone());
+                    }
+                }
+                (None, None)
+            })
+            .await
+            .expect("the run is closed, not left running");
+            assert_eq!(closed, (Some(expected.0), expected.1));
+        }
     }
 
     fn now_ms() -> i64 {

@@ -36,6 +36,8 @@ the prompt. A task that starts this way is sent as written; other tasks are sent
 with the task's name in front, so the reply says what ran. Before saving, Sovra
 refuses a task whose skill is unknown, switched off, missing the details it needs,
 or one that only opens a page in Sovra (such as `/schedules`), and says why.
+Long-running skills such as deep research or a coding run are recorded as
+finished, or as **Didn't finish** with the reason, when they end.
 Skills that need you there (a file you attach, a Send button, an approval card)
 cannot finish unattended: the run is recorded as **Didn't finish** with the reason.
 
