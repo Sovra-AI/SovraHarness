@@ -97,9 +97,22 @@ Sovra's bundled zone rules are used, so every platform agrees.
   (01:30 on a fall-back night) runs once, at the first.
 - If the computer's zone changes (travel, or a new zone in its settings),
   clock-time tasks follow the new zone's wall clock, like a phone alarm: 9:00
-  stays 9:00. If that makes today's time already past, it runs once straight
-  away, as a missed run does. Delays keep their moment. Sovra looks again at
-  startup and at least once a minute while open.
+  stays 9:00. A repeating task (daily, weekdays, weekly) runs at its next time
+  after now on the new clock: fly west in the evening and a 21:30 task that has
+  not run today still runs at 21:30 tonight. It never runs twice for one day on
+  the new clock, so if it already ran today (say at 21:30 in Dubai, 17:30 in
+  London), it next runs tomorrow. If the new clock is already past today's
+  time (flying east), it does not run straight away; it runs at the next one.
+  A dated one-off (`on 8 Dec at 9`) keeps its date and clock time, and delays
+  keep their moment. Sovra looks again at startup and at least once a minute
+  while open.
+- A run missed while Sovra was closed still runs once when Sovra opens again,
+  whether or not the zone changed meanwhile: what counts is whether its moment
+  has really passed. A timed message more than an hour late is marked as missed
+  instead of sent. The catch-up is the missed day's run, not the day it happens
+  on: closed through Monday's 9:00 and opened on Tuesday at 8:00, Monday's run
+  catches up at 8:00 and Tuesday's 9:00 still runs. A task never runs twice for
+  the same day on the current clock.
 - If the zone cannot be found, Sovra uses the newest saved task's offset (UTC
   when there are none) with no daylight saving, logs it once, and the page says
   "Sovra could not find this computer's time zone".

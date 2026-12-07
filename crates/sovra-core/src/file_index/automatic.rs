@@ -103,7 +103,8 @@ impl FindingQuery {
 
 pub trait AutomaticIndex: Send + Sync {
     /// Advance a bounded portion of saved data. More work can resume after restart.
-    fn advance(&self) -> Result<bool, IndexError>;
+    /// Dated readings count in day windows on `zone`'s clock, the person's own.
+    fn advance(&self, zone: &crate::LocalZone) -> Result<bool, IndexError>;
     fn findings(&self, kind: FindingKind, before: Option<i64>) -> Result<FindingPage, IndexError> {
         self.search(&FindingQuery {
             kind,
@@ -199,7 +200,8 @@ mod tests {
     #[test]
     fn indexed_measurements_and_dates_cover_the_window() {
         let text = "100 kg measured on 2024-02-01.\n".repeat(40);
-        let report = crate::knowledge_analysis::analyze_indexed(&text).unwrap();
+        let report =
+            crate::knowledge_analysis::analyze_indexed(&text, &crate::LocalZone::utc()).unwrap();
         assert_eq!(report.quantities.len(), 40);
         assert_eq!(
             report
@@ -219,7 +221,8 @@ mod tests {
             ordinal: 0,
         };
         let wording = "Basil is a kind of herb.";
-        let analysis = crate::knowledge_analysis::analyze_indexed(wording).unwrap();
+        let analysis =
+            crate::knowledge_analysis::analyze_indexed(wording, &crate::LocalZone::utc()).unwrap();
         let mut claim = analysis.statements[0].clone();
         let edge = source_claim(&claim, &reference, wording).unwrap();
         assert_eq!(edge.entities[0].kind, EntityKind::Category);

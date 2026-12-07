@@ -12,7 +12,7 @@ use sovra_core::{
 fn finish(store: &LocalFileIndex) -> DiscoveryOverview {
     let auto = store.automatic().unwrap();
     for _ in 0..100 {
-        if !auto.advance().unwrap() {
+        if !auto.advance(&sovra_core::LocalZone::utc()).unwrap() {
             return auto.overview(None).unwrap().unwrap();
         }
     }

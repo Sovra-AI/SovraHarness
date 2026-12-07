@@ -177,6 +177,7 @@ fn knowledge_sensor_table(bencher: Bencher) {
         sovra_core::knowledge_analysis::analyze(
             black_box(&data),
             &sovra_core::knowledge_analysis::AnalysisOptions::default(),
+            &sovra_core::LocalZone::utc(),
         )
         .expect("sensor fixture")
     });

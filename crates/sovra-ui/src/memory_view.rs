@@ -716,15 +716,9 @@ impl Render for MemoryView {
                     div()
                         .id("memory-learned-date")
                         .test_support()
-                        .aria_label(format!(
-                            "Saved {} · dates shown in UTC",
-                            exploration::date(detail.fact.created_at, &self.zone)
-                        ))
+                        .aria_label(exploration::saved_words(detail.fact.created_at, &self.zone))
                         .sovra_text(TextRole::Caption, cx)
-                        .child(format!(
-                            "Saved {} · dates shown in UTC",
-                            exploration::date(detail.fact.created_at, &self.zone)
-                        )),
+                        .child(exploration::saved_words(detail.fact.created_at, &self.zone)),
                 )
                 .child(
                     div()

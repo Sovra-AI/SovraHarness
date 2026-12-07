@@ -2,31 +2,99 @@
 //! Quoted fields and embedded newlines follow CSV rules. Never sort source rows in place.
 
 use super::{Finding, FindingKind, measurement::Quantity, topology};
+use crate::{
+    LocalTime, LocalZone, Timestamp,
+    time_zone::{civil_from_days, days_from_civil, offset_words},
+};
 use rust_decimal::Decimal;
 use std::collections::BTreeMap;
-use time::{Date, Month, OffsetDateTime, format_description::well_known::Rfc3339};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-pub(super) fn timestamp(value: &str) -> Option<i64> {
+const MINUTE_MS: i64 = 60_000;
+const HOUR_MS: i64 = 3_600_000;
+const DAY_MS: i64 = 86_400_000;
+
+/// When a dated cell happened. A timestamp with an offset or `Z` keeps its
+/// instant. A date alone (`2026-12-07`) is that date's first moment on the
+/// person's clock, and a time with no offset (`2026-12-07T09:30`) is read on
+/// their clock too, so a dated row lands on its own day wherever they are.
+pub(super) fn timestamp(value: &str, zone: &LocalZone) -> Option<Timestamp> {
     if let Ok(at) = OffsetDateTime::parse(value, &Rfc3339) {
-        return Some(at.unix_timestamp());
+        let millis = at.unix_timestamp_nanos().div_euclid(1_000_000);
+        return i64::try_from(millis).ok().map(Timestamp);
     }
-    if value.len() != 10 || !value.is_ascii() {
+    if !value.is_ascii() || ![10, 16, 19].contains(&value.len()) {
         return None;
     }
-    let mut parts = value.split('-');
-    let year = parts.next()?;
-    let month = parts.next()?;
-    let day = parts.next()?;
-    if year.len() != 4 || month.len() != 2 || day.len() != 2 || parts.next().is_some() {
+    let number = |range: std::ops::Range<usize>| -> Option<i64> {
+        let digits = value.get(range)?;
+        digits
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| digits.parse().ok())?
+    };
+    let bytes = value.as_bytes();
+    if bytes[4] != b'-' || bytes[7] != b'-' {
         return None;
     }
-    Date::from_calendar_date(
-        year.parse().ok()?,
-        Month::try_from(month.parse::<u8>().ok()?).ok()?,
-        day.parse().ok()?,
-    )
-    .ok()
-    .map(|d| d.midnight().assume_utc().unix_timestamp())
+    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
+    let days = days_from_civil(year, month, day);
+    if civil_from_days(days) != (year, month, day) {
+        return None;
+    }
+    if value.len() == 10 {
+        return zone.start_of_day(year, month, day);
+    }
+    if bytes[10] != b'T' || bytes[13] != b':' || (value.len() == 19 && bytes[16] != b':') {
+        return None;
+    }
+    let (hour, minute) = (number(11..13)?, number(14..16)?);
+    let second = if value.len() == 19 {
+        number(17..19)?
+    } else {
+        0
+    };
+    if hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    let start = zone.instant(LocalTime::new(
+        days,
+        u8::try_from(hour).ok()?,
+        u8::try_from(minute).ok()?,
+    ));
+    Some(Timestamp(start.0 + second * 1_000))
+}
+
+/// Whether `value` is a date or a date and time at all; where it falls does
+/// not matter here.
+pub(super) fn is_date(value: &str) -> bool {
+    timestamp(value, &LocalZone::utc()).is_some()
+}
+
+/// The window a reading at `at` falls in, on the person's clock: its first
+/// instant and the clock's offset there (minutes east of UTC).
+///
+/// Whole days run from local midnight to local midnight by the zone's rules,
+/// so a day the clocks change is 23 or 25 hours. Shorter windows follow the
+/// wall clock from local midnight, keyed by the offset too, so the hour the
+/// clocks repeat is two windows. Longer, uneven windows count from 1970.
+fn window_of(at: Timestamp, seconds: u32, zone: &LocalZone) -> (i64, i32) {
+    let length = i64::from(seconds) * 1_000;
+    if length % DAY_MS == 0 {
+        let days = length / DAY_MS;
+        let first = zone.local(at).days.div_euclid(days) * days;
+        let start = zone.instant(LocalTime::new(first, 0, 0));
+        return (start.0, zone.offset_minutes_at(start));
+    }
+    if length < DAY_MS {
+        let offset = zone.offset_minutes_at(at);
+        let local = at.0 + i64::from(offset) * MINUTE_MS;
+        let of_day = local.rem_euclid(DAY_MS);
+        let start = local - of_day + of_day / length * length;
+        return (start - i64::from(offset) * MINUTE_MS, offset);
+    }
+    let start = at.0.div_euclid(length) * length;
+    (start, zone.offset_minutes_at(Timestamp(start)))
 }
 
 pub(super) struct Table {
@@ -106,6 +174,7 @@ pub(super) fn inspect(
     output: &mut Vec<Finding>,
     quantities: &mut Vec<super::MeasuredQuantity>,
     scope: super::AnalysisScope,
+    zone: &LocalZone,
 ) {
     let window_seconds = options.window_seconds;
     let Table {
@@ -145,7 +214,7 @@ pub(super) fn inspect(
         })
         .map(|(i, _)| i)
         .collect();
-    if dates.is_some_and(|col| rows.iter().all(|r| timestamp(&r[col]).is_some())) {
+    if dates.is_some_and(|col| rows.iter().all(|r| is_date(&r[col]))) {
         profiles.push("dated observations");
     }
     if value
@@ -273,8 +342,8 @@ pub(super) fn inspect(
         let Some(q) = Quantity::parse(&row[v], &row[u]) else {
             continue;
         };
-        if let Some(at) = dates.and_then(|i| timestamp(&row[i])) {
-            let window = at.div_euclid(i64::from(window_seconds)) * i64::from(window_seconds);
+        if let Some(at) = dates.and_then(|i| timestamp(&row[i], zone)) {
+            let window = window_of(at, window_seconds, zone);
             let series = instrument.map_or("", |i| &row[i]);
             let entry = windows
                 .entry((window, q.dimension, q.unit, series))
@@ -341,9 +410,7 @@ pub(super) fn inspect(
         } else {
             sum.checked_div(Decimal::from(*count))
         };
-        if let Some(mean) = mean
-            && let Ok(start) = OffsetDateTime::from_unix_timestamp(*window)
-        {
+        if let Some(mean) = mean {
             let label = if series.is_empty() {
                 String::new()
             } else {
@@ -355,7 +422,7 @@ pub(super) fn inspect(
                 to: last,
                 detail: format!(
                     "{label}{} · {} reading{} · average {} {unit}",
-                    window_phrase(start, window_seconds),
+                    window_phrase(*window, window_seconds, zone),
                     count,
                     if *count == 1 { "" } else { "s" },
                     mean.normalize()
@@ -372,25 +439,218 @@ pub(super) fn inspect(
         });
     }
 }
-/// A time window in words: "the day of 2 March 2026", "the hour from 08:00 on 1 March 2026 (UTC)".
-fn window_phrase(start: OffsetDateTime, seconds: u32) -> String {
-    let day = format!("{} {} {}", start.day(), start.month(), start.year());
-    let clock = format!("{:02}:{:02}", start.hour(), start.minute());
+/// A time window in words, on the person's clock: "the day of 2 March 2026
+/// (Dubai time)", "the hour from 01:00 on 1 November 2026 (New York time,
+/// UTC-4)". Shorter windows give the offset, so the hour the clocks repeat
+/// reads as two different hours; a day the clocks change says its length.
+fn window_phrase((start, offset): (i64, i32), seconds: u32, zone: &LocalZone) -> String {
+    // The window's own offset, which tells the two repeated hours apart.
+    let clock = LocalZone::fixed_offset(offset);
+    let date = clock.day_words(Timestamp(start));
+    let place = zone.label(Timestamp(start));
+    let length = i64::from(seconds) * 1_000;
+    if length % DAY_MS == 0 {
+        let days = length / DAY_MS;
+        let end = zone.instant(LocalTime::new(
+            clock.local(Timestamp(start)).days + days,
+            0,
+            0,
+        ));
+        let lasted = end.0 - start;
+        let changed = match (lasted == length, lasted % HOUR_MS / MINUTE_MS) {
+            (true, _) => String::new(),
+            (false, 0) => format!("; {} hours, as the clocks changed", lasted / HOUR_MS),
+            (false, minutes) => format!(
+                "; {} hours {minutes} minutes, as the clocks changed",
+                lasted / HOUR_MS
+            ),
+        };
+        return if days == 1 {
+            format!("the day of {date} ({place}{changed})")
+        } else {
+            format!("{days} days from {date} ({place}{changed})")
+        };
+    }
+    let local = clock.local(Timestamp(start));
+    let time = format!("{:02}:{:02}", local.hour, local.minute);
+    let offset = offset_words(offset);
+    let zone_words = if place == offset {
+        place
+    } else {
+        format!("{place}, {offset}")
+    };
     match seconds {
-        86_400 => format!("the day of {day}"),
-        3_600 => format!("the hour from {clock} on {day} (UTC)"),
-        60 => format!("the minute from {clock} on {day} (UTC)"),
-        seconds => format!("{seconds} seconds from {clock} on {day} (UTC)"),
+        3_600 => format!("the hour from {time} on {date} ({zone_words})"),
+        60 => format!("the minute from {time} on {date} ({zone_words})"),
+        seconds => format!("{seconds} seconds from {time} on {date} ({zone_words})"),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::{LocalZone, knowledge_analysis::FindingKind};
+    use jiff::tz::TimeZone;
+
+    fn dubai() -> LocalZone {
+        LocalZone::new(TimeZone::posix("<+04>-4").expect("rules"))
+    }
+
+    fn new_york() -> LocalZone {
+        LocalZone::new(TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").expect("rules"))
+    }
+
+    /// The time windows found for `readings` (one `timestamp` per row, all 1 kg).
+    fn windows(readings: &[&str], window_seconds: u32, zone: &LocalZone) -> Vec<String> {
+        let csv: String = std::iter::once("timestamp,value,unit\n".to_owned())
+            .chain(readings.iter().map(|at| format!("{at},1,kg\n")))
+            .collect();
+        let options = super::super::AnalysisOptions {
+            window_seconds,
+            ..Default::default()
+        };
+        super::super::analyze(&csv, &options, zone)
+            .expect("analysis")
+            .findings
+            .into_iter()
+            .filter(|f| f.kind == FindingKind::Chronology)
+            .map(|f| f.detail)
+            .collect()
+    }
+
+    /// 22:00 UTC on 7 December is already the 8th in Dubai and still the 7th
+    /// in New York: a reading counts on the person's own day.
+    #[test]
+    fn a_reading_counts_on_the_persons_own_day() {
+        let at = ["2026-12-07T22:00:00Z"];
+        let dubai = windows(&at, 86_400, &dubai());
+        assert_eq!(dubai.len(), 1, "{dubai:?}");
+        assert!(
+            dubai[0].starts_with("the day of 8 December 2026"),
+            "{dubai:?}"
+        );
+        assert!(!dubai[0].contains("(UTC)"), "{dubai:?}");
+        let new_york = windows(&at, 86_400, &new_york());
+        assert!(
+            new_york[0].starts_with("the day of 7 December 2026"),
+            "{new_york:?}"
+        );
+    }
+
+    /// A date with no time is that calendar date on the person's clock, so it
+    /// lands on its own day east and west of UTC; a wall-clock time with no
+    /// offset is the person's too.
+    #[test]
+    fn a_date_without_a_time_is_the_persons_own_date() {
+        for zone in [dubai(), new_york()] {
+            let days = windows(&["2026-12-07", "2026-12-07T23:30"], 86_400, &zone);
+            assert_eq!(days.len(), 1, "{days:?}");
+            assert!(
+                days[0].starts_with("the day of 7 December 2026"),
+                "{days:?}"
+            );
+            assert!(days[0].contains("2 readings"), "{days:?}");
+            let hours = windows(&["2026-12-07"], 3_600, &zone);
+            assert!(
+                hours[0].starts_with("the hour from 00:00 on 7 December 2026"),
+                "{hours:?}"
+            );
+        }
+        assert_eq!(
+            super::timestamp("2026-12-07", &dubai()),
+            Some(crate::Timestamp(1_796_587_200_000))
+        );
+        assert_eq!(super::timestamp("2026-02-30", &dubai()), None);
+        assert_eq!(super::timestamp("2026-12-07T24:00", &dubai()), None);
+    }
+
+    /// A day runs from local midnight to the next: 23 hours when the clocks
+    /// go forward, 25 when they go back.
+    #[test]
+    fn a_day_when_the_clocks_change_is_23_or_25_hours() {
+        let spring = windows(
+            &[
+                "2026-03-08T00:30:00-05:00",
+                "2026-03-08T23:30:00-04:00",
+                "2026-03-09T00:30:00-04:00",
+            ],
+            86_400,
+            &new_york(),
+        );
+        assert_eq!(spring.len(), 2, "{spring:?}");
+        assert!(
+            spring[0].starts_with("the day of 8 March 2026"),
+            "{spring:?}"
+        );
+        assert!(spring[0].contains("23 hours"), "{spring:?}");
+        assert!(spring[0].contains("2 readings"), "{spring:?}");
+        assert!(!spring[1].contains("hours"), "{spring:?}");
+        let autumn = windows(
+            &["2026-11-01T00:30:00-04:00", "2026-11-01T23:30:00-05:00"],
+            86_400,
+            &new_york(),
+        );
+        assert_eq!(autumn.len(), 1, "{autumn:?}");
+        assert!(autumn[0].contains("25 hours"), "{autumn:?}");
+    }
+
+    /// When the clocks go back, 01:00–02:00 happens twice. Each is its own
+    /// window, told apart by its offset.
+    #[test]
+    fn the_repeated_hour_is_two_distinct_windows() {
+        let hours = windows(
+            &["2026-11-01T01:30:00-04:00", "2026-11-01T01:30:00-05:00"],
+            3_600,
+            &new_york(),
+        );
+        assert_eq!(hours.len(), 2, "{hours:?}");
+        assert!(
+            hours[0].starts_with("the hour from 01:00 on 1 November 2026 (UTC-4)"),
+            "{hours:?}"
+        );
+        assert!(
+            hours[1].starts_with("the hour from 01:00 on 1 November 2026 (UTC-5)"),
+            "{hours:?}"
+        );
+    }
+
+    /// In a half-hour zone an hour starts at the local :00, not UTC's.
+    #[test]
+    fn hours_and_minutes_follow_the_local_clock() {
+        let kolkata = LocalZone::fixed_offset(330);
+        // 10:15 and 10:45 UTC are 15:45 and 16:15 in Kolkata: two local hours.
+        let hours = windows(
+            &["2026-12-07T10:15:00Z", "2026-12-07T10:45:00Z"],
+            3_600,
+            &kolkata,
+        );
+        assert_eq!(hours.len(), 2, "{hours:?}");
+        assert!(
+            hours[0].starts_with("the hour from 15:00 on 7 December 2026 (UTC+5:30)"),
+            "{hours:?}"
+        );
+        assert!(hours[1].starts_with("the hour from 16:00"), "{hours:?}");
+        let minutes = windows(&["2026-12-07T10:15:30Z"], 60, &kolkata);
+        assert!(
+            minutes[0].starts_with("the minute from 15:45 on 7 December 2026"),
+            "{minutes:?}"
+        );
+        // Late evening UTC is already tomorrow's first hour in Dubai.
+        let late = windows(&["2026-12-07T22:00:00Z"], 3_600, &dubai());
+        assert!(
+            late[0].starts_with("the hour from 02:00 on 8 December 2026"),
+            "{late:?}"
+        );
+    }
+
     #[test]
     fn known_reference_tolerances_keep_units_and_reject_incompatible_dimensions() {
         let data = "value,unit,reference_value,reference_unit,tolerance\n0.504,kg,500,g,0.005\n0.506,kg,500,g,0.005\n0.501,kg,500,m,0.005";
-        let report =
-            super::super::analyze(data, &super::super::AnalysisOptions::default()).unwrap();
+        let report = super::super::analyze(
+            data,
+            &super::super::AnalysisOptions::default(),
+            &LocalZone::utc(),
+        )
+        .unwrap();
         assert!(
             report
                 .findings

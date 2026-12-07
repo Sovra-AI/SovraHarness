@@ -22,7 +22,7 @@ pub(super) fn start(
                 let Some(index) = reader.automatic() else {
                     return Ok((false, None));
                 };
-                let work = index.advance()?;
+                let work = index.advance(&crate::user_zone())?;
                 let overview = if publish || !work {
                     index.overview(revision)?
                 } else {
