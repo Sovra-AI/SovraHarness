@@ -14,6 +14,15 @@ package version.
 
 ## [Unreleased]
 
+- **A repeating task rings like a phone alarm after you travel.** When your computer's
+  time zone changes, a daily, weekday or weekly task now runs at its next time on the
+  new clock. Before, a task could skip a day: a daily 21:30 set up in Dubai after
+  21:30, then opened in London at 17:40, waited until tomorrow instead of running at
+  21:30 tonight. It still never runs twice for one day, so if it already ran today
+  before the move, it waits for tomorrow. Flying east past the time no longer runs it
+  straight away; it runs at the next one. Dated one-off tasks keep their date and
+  time, "in 3 hours" keeps its moment, and a run missed while Sovra was closed (with
+  no move) still catches up once.
 - **"What happened over time?" counts on your own day.** When Sovra groups dated
   readings in a table by minute, hour or day, it now uses your clock and time zone
   instead of UTC. A day runs from your midnight to your next midnight, so a reading

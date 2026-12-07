@@ -466,7 +466,7 @@ impl Worker {
         // Place every task in this computer's zone: a move since the last
         // session, or a book saved before zones were kept. 9:00 stays 9:00.
         let zone = self.zone();
-        let moved = self.book.follow_zone(&zone);
+        let moved = self.book.follow_zone(&zone, now());
         if (closed || moved)
             && let Err(error) = self.persist().await
         {
@@ -642,7 +642,7 @@ impl Worker {
     async fn apply_tick(&mut self, at: Timestamp) -> Result<(), String> {
         let previous = self.book.clone();
         let previous_zone = self.detected_zone.clone();
-        let moved = self.follow_zone_change();
+        let moved = self.follow_zone_change(at);
         let zone = self.zone();
         let effect = tick(&mut self.book, at, &zone);
         if !effect.changed() && !moved {
@@ -736,7 +736,7 @@ impl Worker {
     /// what is due. Zones are compared whole (name and rules), not by today's
     /// offset. Daylight saving needs nothing here: each run was placed by the
     /// zone's rules. A zone that cannot be found keeps the last known one.
-    fn follow_zone_change(&mut self) -> bool {
+    fn follow_zone_change(&mut self, now: Timestamp) -> bool {
         let Some(zone) = (self.zone_clock)() else {
             if !self.told_zone_unknown {
                 self.told_zone_unknown = true;
@@ -754,7 +754,7 @@ impl Worker {
             "schedules follow this computer's time zone"
         );
         self.detected_zone = Some(zone.clone());
-        self.book.follow_zone(&zone)
+        self.book.follow_zone(&zone, now)
     }
 
     /// The zone tasks run in. Without an OS answer, a fixed offset stands in:

@@ -331,9 +331,52 @@ impl ScheduleBook {
     /// stays 9:00 in the new zone. Delays and "every N hours" keep their
     /// instant. Daylight saving needs no call here: the zone's rules already
     /// put each run on the right side of a change. Returns whether anything moved.
-    pub fn follow_zone(&mut self, zone: &LocalZone) -> bool {
+    ///
+    /// When the zone really changed (the planned time lands on another
+    /// instant), a repeating task runs at its first time after `now` on the
+    /// new clock, skipping any day on that clock it already ran, so it never
+    /// runs twice for one day. A dated one-off keeps its date. In the same
+    /// zone nothing moves, so a run missed while Sovra was closed still
+    /// catches up once.
+    pub fn follow_zone(&mut self, zone: &LocalZone, now: Timestamp) -> bool {
         let mut changed = false;
         for item in &mut self.schedules {
+            let repeating = matches!(
+                item.cadence,
+                ScheduleCadence::Daily { .. }
+                    | ScheduleCadence::Weekdays { .. }
+                    | ScheduleCadence::Weekly { .. }
+            );
+            if repeating
+                && let Some(due) = item.due_local
+                && zone.instant(due) != item.next_run_at
+            {
+                let ran_on: std::collections::BTreeSet<i64> = self
+                    .runs
+                    .iter()
+                    .filter(|run| run.schedule_id == item.id && !run.session_id.is_empty())
+                    .map(|run| zone.local(run.started_at).days)
+                    .collect();
+                let mut from = now;
+                let mut next = next_on_clock(item.cadence, zone, from, None);
+                // At most one skipped day per run kept, plus a few for a fold.
+                for _ in 0..=ran_on.len() + 4 {
+                    match next {
+                        Some((local, at)) if ran_on.contains(&local.days) => {
+                            from = at;
+                            next = next_on_clock(item.cadence, zone, from, Some(local));
+                        }
+                        _ => break,
+                    }
+                }
+                if let Some((local, at)) = next {
+                    item.due_local = Some(local);
+                    item.next_run_at = at;
+                    item.tz_offset_minutes = zone.offset_minutes_at(at);
+                    changed = true;
+                }
+                continue;
+            }
             let due = match item.cadence {
                 ScheduleCadence::OnceAt { at } => Some(at),
                 ScheduleCadence::Daily { .. }
@@ -2723,8 +2766,8 @@ mod tests {
             &fixed(60),
         )
         .expect("hourly");
-        assert!(book.follow_zone(&utc()));
-        assert!(!book.follow_zone(&utc()), "already in this zone");
+        assert!(book.follow_zone(&utc(), now));
+        assert!(!book.follow_zone(&utc(), now), "already in this zone");
         let moved = &book.schedules[0];
         assert_eq!(moved.tz_offset_minutes, 0);
         assert_eq!(moved.next_run_at, Timestamp(daily.next_run_at.0 + HOUR_MS));
@@ -3188,7 +3231,7 @@ mod tests {
         // Closed overnight; opened again after the change.
         let saved = serde_json::to_string(&book).expect("save");
         let mut reopened: ScheduleBook = serde_json::from_str(&saved).expect("load");
-        assert!(!reopened.follow_zone(&zone), "nothing needs moving");
+        assert!(!reopened.follow_zone(&zone, now), "nothing needs moving");
         assert_eq!(run_at(&mut reopened, Timestamp(nine_bst.0 - 1), &zone), 0);
         assert_eq!(run_at(&mut reopened, nine_bst, &zone), 1);
         assert_eq!(
@@ -3222,15 +3265,103 @@ mod tests {
         assert_eq!(book.schedules[0].next_run_at, utc_at(2026, 12, 8, 5, 0));
         assert_eq!(call.next_run_at, utc_at(2026, 12, 8, 14, 0));
 
-        assert!(book.follow_zone(&london));
-        assert_eq!(book.schedules[0].next_run_at, utc_at(2026, 12, 8, 9, 0));
+        // 06:00 in London: today's 9:00 is still ahead and has not run.
+        assert!(book.follow_zone(&london, now));
+        assert_eq!(book.schedules[0].next_run_at, utc_at(2026, 12, 7, 9, 0));
         assert_eq!(
             book.schedules[0].next_run_label(now, &london),
-            "Tomorrow at 9:00"
+            "Today at 9:00"
         );
         assert_eq!(book.schedules[1].next_run_at, tea.next_run_at);
+        // A dated one-off keeps its date and clock time.
         assert_eq!(book.schedules[2].next_run_at, utc_at(2026, 12, 8, 18, 0));
-        assert!(!book.follow_zone(&london), "already there");
+        assert!(!book.follow_zone(&london, now), "already there");
+    }
+
+    /// Flying west in the evening: a daily 21:30 that has not run today rings
+    /// at 21:30 on the new clock today, like a phone alarm.
+    #[test]
+    fn moving_west_runs_today_when_it_has_not_run_today() {
+        let dubai = rules(DUBAI_RULES);
+        let london = rules(LONDON);
+        let mut book = ScheduleBook::default();
+        // 21:40 in Dubai: today's 21:30 has passed there.
+        daily_task(
+            &mut book,
+            "every day at 21:30",
+            utc_at(2026, 12, 7, 17, 40),
+            &dubai,
+        );
+        assert_eq!(book.schedules[0].next_run_at, utc_at(2026, 12, 8, 17, 30));
+        // 17:40 in London: 21:30 is still ahead today.
+        let now = utc_at(2026, 12, 7, 17, 40);
+        assert!(book.follow_zone(&london, now));
+        assert_eq!(book.schedules[0].next_run_at, utc_at(2026, 12, 7, 21, 30));
+        assert_eq!(
+            book.schedules[0].next_run_label(now, &london),
+            "Today at 21:30"
+        );
+        assert!(!book.follow_zone(&london, now), "already there");
+    }
+
+    /// It never runs twice for one day on the person's clock: run at 21:30 in
+    /// Dubai (17:30 in London), then moved to London, it next runs tomorrow.
+    #[test]
+    fn moving_west_after_todays_run_waits_for_tomorrow() {
+        let dubai = rules(DUBAI_RULES);
+        let london = rules(LONDON);
+        let mut book = ScheduleBook::default();
+        daily_task(
+            &mut book,
+            "every day at 21:30",
+            utc_at(2026, 12, 7, 17, 0),
+            &dubai,
+        );
+        assert_eq!(run_at(&mut book, utc_at(2026, 12, 7, 17, 30), &dubai), 1);
+        assert!(book.follow_zone(&london, utc_at(2026, 12, 7, 17, 40)));
+        assert_eq!(book.schedules[0].next_run_at, utc_at(2026, 12, 8, 21, 30));
+    }
+
+    /// Flying east past the time: it does not fire at once for a time that
+    /// has already gone on the new clock; it runs at the next one.
+    #[test]
+    fn moving_east_past_the_time_runs_at_the_next_one() {
+        let dubai = rules(DUBAI_RULES);
+        let london = rules(LONDON);
+        let mut book = ScheduleBook::default();
+        daily_task(
+            &mut book,
+            "every day at 21:30",
+            utc_at(2026, 12, 7, 17, 0),
+            &london,
+        );
+        assert_eq!(book.schedules[0].next_run_at, utc_at(2026, 12, 7, 21, 30));
+        // 21:40 in Dubai.
+        let now = utc_at(2026, 12, 7, 17, 40);
+        assert!(book.follow_zone(&dubai, now));
+        assert_eq!(book.schedules[0].next_run_at, utc_at(2026, 12, 8, 17, 30));
+        assert_eq!(run_at(&mut book, now, &dubai), 0, "nothing fires at once");
+    }
+
+    /// Weekly tasks follow the same rule: Mondays at 9, moved west on a
+    /// Monday morning, run this Monday unless they already ran today.
+    #[test]
+    fn a_weekly_task_moves_the_same_way() {
+        let dubai = rules(DUBAI_RULES);
+        let london = rules(LONDON);
+        // Monday 7 December, 10:00 in Dubai: this Monday's 9:00 has passed.
+        let created = utc_at(2026, 12, 7, 6, 0);
+        let mut fresh = ScheduleBook::default();
+        daily_task(&mut fresh, "Mondays at 9", created, &dubai);
+        assert_eq!(fresh.schedules[0].next_run_at, utc_at(2026, 12, 14, 5, 0));
+        assert!(fresh.follow_zone(&london, created));
+        assert_eq!(fresh.schedules[0].next_run_at, utc_at(2026, 12, 7, 9, 0));
+
+        let mut ran = ScheduleBook::default();
+        daily_task(&mut ran, "Mondays at 9", utc_at(2026, 12, 7, 4, 0), &dubai);
+        assert_eq!(run_at(&mut ran, utc_at(2026, 12, 7, 5, 0), &dubai), 1);
+        assert!(ran.follow_zone(&london, created));
+        assert_eq!(ran.schedules[0].next_run_at, utc_at(2026, 12, 14, 9, 0));
     }
 
     /// A book saved before zones were kept has only a fixed offset per task.
@@ -3259,7 +3390,7 @@ mod tests {
         );
         let mut book: ScheduleBook = serde_json::from_str(&old).expect("an older book loads");
         let dubai = rules(DUBAI_RULES);
-        book.follow_zone(&dubai);
+        book.follow_zone(&dubai, utc_at(2026, 12, 7, 6, 0));
         assert_eq!(
             book.schedules[0].due_local,
             Some(LocalTime::new(date(2026, 12, 8), 9, 0))
@@ -3273,9 +3404,12 @@ mod tests {
         assert_eq!(run_at(&mut book, Timestamp(now.0 + MINUTE_MS), &dubai), 0);
         assert_eq!(book.schedules[2].next_run_at, utc_at(2026, 12, 8, 3, 0));
 
-        book.follow_zone(&rules(LONDON));
-        assert_eq!(book.schedules[0].next_run_at, utc_at(2026, 12, 8, 9, 0));
+        book.follow_zone(&rules(LONDON), Timestamp(now.0 + MINUTE_MS));
+        // The brief has not run today: 9:00 London today. The walk ran this
+        // morning (London's 7 December too), so it waits for tomorrow.
+        assert_eq!(book.schedules[0].next_run_at, utc_at(2026, 12, 7, 9, 0));
         assert_eq!(book.schedules[1].next_run_at, tea);
+        assert_eq!(book.schedules[2].next_run_at, utc_at(2026, 12, 8, 7, 0));
     }
 
     /// Sydney's daylight saving starts in October and ends in April.
