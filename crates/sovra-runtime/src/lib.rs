@@ -481,7 +481,7 @@ async fn serve(
     handle: tokio::runtime::Handle,
     commands: Receiver<Command>,
     ui_events: Sender<Event>,
-    tz_offset_minutes: i32,
+    tz_offset_minutes: Option<i32>,
 ) {
     let RuntimeServices {
         code,
@@ -1168,6 +1168,14 @@ async fn serve(
                             (Some(helper), None)
                         }
                         models::ModelExecution::Unavailable(message) => {
+                            // A scheduled run with no AI did nothing; record it as
+                            // not finished before the completion below could count
+                            // it as a success.
+                            schedules.run_finished(
+                                session_id.clone(),
+                                false,
+                                Some(message.clone()),
+                            );
                             let _ = events
                                 .send(Event::AgUiSurface {
                                     session_id: session_id.clone(),
@@ -1310,7 +1318,11 @@ async fn serve(
                 runs.insert(session_id, run);
             }
             Command::InterruptSession { session_id } => {
-                schedules.run_finished(session_id.clone(), false);
+                schedules.run_finished(
+                    session_id.clone(),
+                    false,
+                    Some("Stopped before it finished.".to_owned()),
+                );
                 if let Some(run) = runs.remove(&session_id) {
                     run.interrupt(&session_id);
                     run.task.abort();
@@ -1421,8 +1433,10 @@ async fn open_memory(factory: Option<MemoryFactory>) -> Option<Arc<dyn MemorySto
     Some(store)
 }
 
-fn local_offset_minutes() -> i32 {
-    time::UtcOffset::current_local_offset().map_or(0, |offset| i32::from(offset.whole_minutes()))
+fn local_offset_minutes() -> Option<i32> {
+    time::UtcOffset::current_local_offset()
+        .ok()
+        .map(|offset| i32::from(offset.whole_minutes()))
 }
 
 fn now() -> Timestamp {

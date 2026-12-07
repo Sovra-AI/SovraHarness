@@ -497,3 +497,76 @@ async fn failed_schedule_write_is_not_published_as_saved_and_can_be_retried() {
     }
     client.shutdown_blocking().unwrap();
 }
+
+#[tokio::test]
+async fn a_run_with_no_ai_is_recorded_as_not_finished_with_the_reason() {
+    let fixture = Fixture::new();
+    let client = fixture.start();
+    let events = client.events();
+    wait_ready(&events).await;
+    send(&client, ScheduleCommand::Load);
+    wait_snapshot(&events, |items, _| items.is_empty()).await;
+
+    send(
+        &client,
+        ScheduleCommand::Create {
+            name: "Hourly brief".into(),
+            cadence: "every hour".into(),
+            prompt: "Give me a short briefing".into(),
+            send: None,
+        },
+    );
+    let (schedules, _) = wait_snapshot(&events, |items, _| items.len() == 1).await;
+    let schedule_id = schedules[0].id.clone();
+    send(
+        &client,
+        ScheduleCommand::Tick {
+            now: schedules[0].next_run_at,
+        },
+    );
+    // This runtime has no AI connected, so the run cannot have succeeded.
+    let (_, runs) = wait_snapshot(&events, |_, runs| {
+        runs.iter()
+            .any(|run| run.schedule_id == schedule_id && run.finished_at.is_some())
+    })
+    .await;
+    let run = runs
+        .iter()
+        .find(|run| run.schedule_id == schedule_id)
+        .expect("run");
+    assert_eq!(run.outcome, Some(sovra_core::RunOutcome::Failed));
+    assert!(
+        run.error
+            .as_deref()
+            .is_some_and(|why| !why.trim().is_empty()),
+        "the reason is kept for the Schedules page: {run:?}"
+    );
+    client.shutdown_blocking().expect("shutdown");
+}
+
+#[tokio::test]
+async fn wording_sovra_cannot_honour_saves_nothing_and_says_why() {
+    let fixture = Fixture::new();
+    let client = fixture.start();
+    let events = client.events();
+    wait_ready(&events).await;
+    send(
+        &client,
+        ScheduleCommand::Create {
+            name: "Stretch".into(),
+            cadence: "every 30 minutes".into(),
+            prompt: "Remind me to stretch".into(),
+            send: None,
+        },
+    );
+    let error = loop {
+        if let ScheduleEvent::Error(error) = wait_schedule(&events).await {
+            break error;
+        }
+    };
+    assert!(error.contains("every hour"), "{error}");
+    send(&client, ScheduleCommand::Load);
+    let (schedules, _) = wait_snapshot(&events, |_, _| true).await;
+    assert!(schedules.is_empty(), "nothing was guessed and saved");
+    client.shutdown_blocking().expect("shutdown");
+}

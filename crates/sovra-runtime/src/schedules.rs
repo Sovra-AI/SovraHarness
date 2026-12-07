@@ -18,6 +18,9 @@ use sovra_core::{
 use tokio::sync::RwLock;
 use tokio::sync::oneshot;
 
+/// A scheduled search that has not answered by then is recorded as not finished.
+const SEARCH_LIMIT: Duration = Duration::from_secs(120);
+
 enum Message {
     Command {
         command: ScheduleCommand,
@@ -26,6 +29,7 @@ enum Message {
     RunFinished {
         session_id: String,
         succeeded: bool,
+        error: Option<String>,
     },
 }
 
@@ -44,8 +48,21 @@ impl JsonScheduleStore {
 impl ScheduleStore for JsonScheduleStore {
     fn load(&self) -> Result<ScheduleBook, ScheduleError> {
         match std::fs::read(&self.path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|error| ScheduleError(format!("Could not read saved schedules: {error}"))),
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
+                // The next save replaces this file. Keep the damaged copy so
+                // the person's tasks can still be recovered by hand.
+                let copy = unreadable_copy_path(&self.path);
+                match std::fs::write(&copy, &bytes) {
+                    Ok(()) => ScheduleError(format!(
+                        "Saved schedules could not be read ({error}). A copy was kept at {}.",
+                        copy.display()
+                    )),
+                    Err(copy_error) => ScheduleError(format!(
+                        "Saved schedules could not be read ({error}), and no copy could be \
+                         kept ({copy_error})."
+                    )),
+                }
+            }),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 Ok(ScheduleBook::default())
             }
@@ -64,7 +81,7 @@ impl ScheduleStore for JsonScheduleStore {
         let bytes = serde_json::to_vec_pretty(book)
             .map_err(|error| ScheduleError(format!("Could not save schedules: {error}")))?;
         let tmp = tmp_path(&self.path);
-        std::fs::write(&tmp, bytes)
+        write_synced(&tmp, &bytes)
             .map_err(|error| ScheduleError(format!("Could not write schedules: {error}")))?;
         std::fs::rename(&tmp, &self.path)
             .map_err(|error| ScheduleError(format!("Could not replace saved schedules: {error}")))
@@ -75,6 +92,20 @@ fn tmp_path(path: &Path) -> PathBuf {
     let mut tmp = path.to_owned();
     tmp.set_extension("json.tmp");
     tmp
+}
+
+/// A power cut between write and rename must not leave an empty schedules file.
+fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+fn unreadable_copy_path(path: &Path) -> PathBuf {
+    let mut copy = path.to_owned();
+    copy.set_extension(format!("unreadable-{}.json", now().0));
+    copy
 }
 
 /// In-memory store used by tests and sessions without a file.
@@ -113,7 +144,7 @@ impl SchedulesRuntime {
         store: Option<Arc<dyn ScheduleStore>>,
         events: Sender<Event>,
         commands_tx: Sender<Command>,
-        tz_offset_minutes: i32,
+        tz_offset_minutes: Option<i32>,
         handle: &tokio::runtime::Handle,
         groups: Arc<RwLock<Vec<SyncedGroup>>>,
         search: SearchClient,
@@ -126,9 +157,11 @@ impl SchedulesRuntime {
             book: ScheduleBook::default(),
             events: events.clone(),
             commands_tx,
-            tz_offset_minutes,
+            detected_offset: tz_offset_minutes,
             groups,
             search,
+            inbox: messages.clone(),
+            searches: tokio::task::JoinSet::new(),
         };
         let task = handle.spawn(worker.run(inbox));
         let tap_inbox = messages.clone();
@@ -144,10 +177,12 @@ impl SchedulesRuntime {
         )
     }
 
-    pub(crate) fn run_finished(&self, session_id: String, succeeded: bool) {
+    /// Closes the scheduled run for `session_id`, if any, with a plain reason.
+    pub(crate) fn run_finished(&self, session_id: String, succeeded: bool, error: Option<String>) {
         let _ = self.messages.try_send(Message::RunFinished {
             session_id,
             succeeded,
+            error,
         });
     }
 
@@ -227,14 +262,19 @@ async fn tap_agent_lifecycle(
                     .send(Message::RunFinished {
                         session_id: session_id.clone(),
                         succeeded: true,
+                        error: None,
                     })
                     .await;
             }
-            Event::AgentError { session_id, .. } => {
+            Event::AgentError {
+                session_id,
+                message,
+            } => {
                 let _ = inbox
                     .send(Message::RunFinished {
                         session_id: session_id.clone(),
                         succeeded: false,
+                        error: Some(message.clone()),
                     })
                     .await;
             }
@@ -251,10 +291,16 @@ struct Worker {
     book: ScheduleBook,
     events: Sender<Event>,
     commands_tx: Sender<Command>,
-    tz_offset_minutes: i32,
+    /// This computer's UTC offset, when the OS reported one at startup.
+    detected_offset: Option<i32>,
     /// Groups the connections actor has stored. Create reads this; it does not send.
     groups: Arc<RwLock<Vec<SyncedGroup>>>,
     search: SearchClient,
+    /// The worker's own inbox, so a finished search reports back like any message.
+    inbox: Sender<Message>,
+    /// Searches for due research tasks. They run beside the worker so one slow
+    /// search never holds up other tasks; dropping the worker cancels them.
+    searches: tokio::task::JoinSet<()>,
 }
 
 impl Worker {
@@ -281,7 +327,12 @@ impl Worker {
                     .await;
             }
         }
-        if fail_stale_runs(&mut self.book, now())
+        let closed = fail_stale_runs(&mut self.book, now());
+        // Daylight saving or travel since the last session: keep 9:00 at 9:00.
+        let moved = self
+            .detected_offset
+            .is_some_and(|offset| self.book.adopt_timezone(offset));
+        if (closed || moved)
             && let Err(error) = self.persist().await
         {
             self.report_error(error).await;
@@ -296,6 +347,7 @@ impl Worker {
                     let Ok(message) = message else { break };
                     self.handle(message).await;
                 }
+                Some(_) = self.searches.join_next(), if !self.searches.is_empty() => {}
                 () = tokio::time::sleep(wait) => {
                     if let Err(error) = self.apply_tick(now()).await {
                         self.report_error(error).await;
@@ -316,8 +368,9 @@ impl Worker {
             Message::RunFinished {
                 session_id,
                 succeeded,
+                error,
             } => {
-                if complete_run(&mut self.book, &session_id, succeeded, None, now())
+                if complete_run(&mut self.book, &session_id, succeeded, error, now())
                     && let Err(error) = self.persist_and_snapshot().await
                 {
                     // The reply already finished; retain its truthful in-memory status.
@@ -350,6 +403,7 @@ impl Worker {
         command: ScheduleCommand,
     ) -> Result<ScheduleBook, String> {
         let at = now();
+        let offset = self.offset();
         let mut created = None;
         match command {
             ScheduleCommand::Load => {
@@ -363,16 +417,8 @@ impl Worker {
                 send,
             } => {
                 created = Some(
-                    create_in_book(
-                        &mut self.book,
-                        &name,
-                        &cadence,
-                        &prompt,
-                        send,
-                        at,
-                        self.tz_offset_minutes,
-                    )
-                    .map_err(|error| error.to_string())?,
+                    create_in_book(&mut self.book, &name, &cadence, &prompt, send, at, offset)
+                        .map_err(|error| error.to_string())?,
                 );
             }
             ScheduleCommand::CreateResearch {
@@ -391,7 +437,7 @@ impl Worker {
                         request,
                         &groups,
                         at,
-                        self.tz_offset_minutes,
+                        offset,
                     )
                     .map_err(|error| error.to_string())?,
                 );
@@ -443,7 +489,7 @@ impl Worker {
     async fn apply_tick(&mut self, at: Timestamp) -> Result<(), String> {
         let previous = self.book.clone();
         let effect = tick(&mut self.book, at);
-        if effect.fire.is_empty() && effect.skipped.is_empty() {
+        if !effect.changed() {
             return Ok(());
         }
         if let Err(error) = self.persist_and_snapshot().await {
@@ -466,26 +512,36 @@ impl Worker {
             }))
             .await;
         if let Some(research) = fire.research {
-            match self.search.digest(&research.query).await {
-                Ok(summary) => {
-                    let _ = self
-                        .commands_tx
-                        .send(Command::Connections(ConnectionCommand::SendScheduled {
-                            session_id: fire.session_id,
-                            channel: research.channel,
-                            recipient: research.recipient,
-                            text: summary,
-                        }))
-                        .await;
-                }
-                Err(error) => {
-                    complete_run(&mut self.book, &fire.session_id, false, Some(error), now());
-                    if let Err(error) = self.persist().await {
-                        self.report_error(error).await;
+            let search = self.search.clone();
+            let commands = self.commands_tx.clone();
+            let inbox = self.inbox.clone();
+            self.searches.spawn(async move {
+                let digest =
+                    tokio::time::timeout(SEARCH_LIMIT, search.digest(&research.query)).await;
+                let digest = digest
+                    .unwrap_or_else(|_| Err("The search took too long to answer.".to_owned()));
+                match digest {
+                    Ok(summary) => {
+                        let _ = commands
+                            .send(Command::Connections(ConnectionCommand::SendScheduled {
+                                session_id: fire.session_id,
+                                channel: research.channel,
+                                recipient: research.recipient,
+                                text: summary,
+                            }))
+                            .await;
                     }
-                    self.publish_snapshot().await;
+                    Err(error) => {
+                        let _ = inbox
+                            .send(Message::RunFinished {
+                                session_id: fire.session_id,
+                                succeeded: false,
+                                error: Some(error),
+                            })
+                            .await;
+                    }
                 }
-            }
+            });
             return;
         }
         let command = match fire.send {
@@ -502,6 +558,19 @@ impl Worker {
             },
         };
         let _ = self.commands_tx.send(command).await;
+    }
+
+    /// The offset new tasks are saved with. Without an OS answer, follow the
+    /// newest saved task rather than silently switching everything to UTC.
+    fn offset(&self) -> i32 {
+        self.detected_offset
+            .or_else(|| {
+                self.book
+                    .schedules
+                    .last()
+                    .map(|item| item.tz_offset_minutes)
+            })
+            .unwrap_or(0)
     }
 
     async fn persist(&self) -> Result<(), String> {
@@ -591,5 +660,97 @@ mod tests {
         assert_eq!(loaded.schedules.len(), 1);
         assert_eq!(loaded.schedules[0].name, "Weekday briefing");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_unreadable_file_is_kept_before_anything_overwrites_it() {
+        let dir = std::env::temp_dir().join(format!(
+            "sovra-sched-damaged-{}-{}",
+            std::process::id(),
+            now().0
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("schedules.json");
+        std::fs::write(&path, b"{\"schedules\": [ cut off").expect("damaged");
+        let store = JsonScheduleStore::new(&path);
+        let error = store.load().expect_err("damaged file");
+        assert!(error.0.contains("A copy was kept"), "{error}");
+        store.save(&ScheduleBook::default()).expect("save");
+        let kept: Vec<_> = std::fs::read_dir(&dir)
+            .expect("list")
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().contains("unreadable"))
+            .collect();
+        assert_eq!(kept.len(), 1, "one copy of the damaged file");
+        assert_eq!(
+            std::fs::read(kept[0].path()).expect("copy"),
+            b"{\"schedules\": [ cut off"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_slow_search_does_not_hold_up_other_tasks() {
+        const HOUR: i64 = 3_600_000;
+        let mut book = ScheduleBook::default();
+        create_in_book(
+            &mut book,
+            "Plain",
+            "every hour",
+            "Say hi",
+            None,
+            Timestamp(0),
+            0,
+        )
+        .expect("plain");
+        // Built directly: saving a research task (group lookup) is covered elsewhere.
+        let mut research = book.schedules[0].clone();
+        "sched-research".clone_into(&mut research.id);
+        "Research".clone_into(&mut research.name);
+        research.research = Some(sovra_core::ResearchSend {
+            channel: sovra_core::connections::ChannelKind::WhatsApp,
+            recipient: "120363@g.us".into(),
+            query: "news".into(),
+        });
+        // First in the book, so it is dispatched before the plain task.
+        book.schedules.insert(0, research);
+        let store = Arc::new(MemoryScheduleStore::default());
+        store.save(&book).expect("seed");
+
+        let (events_tx, events) = async_channel::unbounded();
+        let (commands_tx, commands) = async_channel::unbounded();
+        let never_answers = SearchClient::from_fn(|_| std::future::pending());
+        let (runtime, _tapped) = SchedulesRuntime::start(
+            Some(store),
+            events_tx,
+            commands_tx,
+            Some(0),
+            &tokio::runtime::Handle::current(),
+            Arc::new(RwLock::new(Vec::new())),
+            never_answers,
+        );
+        runtime.send(ScheduleCommand::Tick {
+            now: Timestamp(HOUR),
+        });
+        let dispatched = tokio::time::timeout(Duration::from_secs(5), commands.recv())
+            .await
+            .expect("the plain task is not held up by the search")
+            .expect("command");
+        assert!(
+            matches!(&dispatched, Command::RunPrompt { prompt, .. } if prompt.contains("Say hi")),
+            "{dispatched:?}"
+        );
+        runtime.send(ScheduleCommand::Load);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while let Ok(event) = events.recv().await {
+                if let Event::Schedule(ScheduleEvent::Snapshot { runs, .. }) = event
+                    && runs.len() == 2
+                {
+                    return;
+                }
+            }
+        })
+        .await
+        .expect("the worker still answers while the search waits");
     }
 }

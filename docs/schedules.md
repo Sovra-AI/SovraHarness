@@ -16,7 +16,14 @@ task** reopens it. After a confirmed save, the next new task starts with empty
 fields. A blank timing field means every day at 9:00.
 
 Examples of supported cadence text are `in 1 minute`, `just once`,
-`every weekday at 9`, `Fridays at 4`, and `every 4 hours`. You can also ask the
+`every weekday at 9`, `Fridays at 4pm`, `every evening at 7`, `every day at noon`,
+`every 4 hours`, `tomorrow at 9`, `today at 5 pm`, `tonight` and
+`next Monday at 8`. A word like "tomorrow", "tonight" or "next Friday" makes a
+single run at that time; a time that has already passed is refused. "Evening",
+"night" and "afternoon" turn a bare 1–11 into p.m. Wording a task cannot follow
+(every few minutes, every other day, weekends, monthly, `weekly` with no day, or
+anything unrecognised) is refused in plain words and nothing is saved, rather
+than guessed as every day at 9:00. You can also ask the
 schedule helper in chat to create or manage a task. Check the saved task rather
 than treating a conversational promise as confirmation.
 
@@ -35,13 +42,23 @@ unavailable; other controls remain available during that wait.
 Due tasks run once when the scheduler next wakes. Repeating tasks calculate their
 next time from that wake, rather than replaying every interval missed while the
 app was closed. If the same task is still running, the overlapping occurrence is
-recorded as **Skipped**. On restart, unfinished runs are marked failed.
+recorded as **Skipped**. On restart, unfinished runs are marked failed ("Sovra
+was closed before this finished"). A chat-prompt run with no end after two hours
+is also marked failed, so a lost signal cannot block the task for good. Timed
+messages and search notes are never closed this way, because a second fire could
+send the same message twice; they report their own end. A run that could
+not start because no AI is connected, that you stopped, or whose search failed is
+recorded as **Didn't finish** with its reason, never as a success. A scheduled
+web search runs beside the scheduler, so a slow search does not delay other tasks.
 
-Each task stores a fixed UTC offset captured when it is created. The runtime
-reads the computer's offset at startup (falling back to UTC if unavailable).
-Schedules do not track named time zones or automatically adjust saved offsets
-for daylight saving or travel. Recreate time-sensitive tasks after checking the
-new offset. The run history retains at most 200 entries across the schedule book.
+Each task stores the UTC offset it runs in. The runtime reads the computer's
+offset at startup. When it differs from a task's saved offset (daylight saving
+or travel), the task moves to the new offset and keeps its wall-clock time:
+9:00 stays 9:00. "Every N hours" and one-shot tasks keep their exact instant.
+If the offset cannot be read, new tasks use the newest saved task's offset (UTC
+when there are none) and saved tasks are left alone. A change while Sovra stays
+open is picked up at the next start. Runs more than a week ahead show their date.
+The run history retains at most 200 entries across the schedule book.
 
 ## Timed messages
 
@@ -70,8 +87,10 @@ another message; service acceptance does not establish delivery or reading.
 ## Storage and implementation
 
 Tasks and run history live in `schedules.json` under the [app data directory](configuration.md).
-The file contains prompt and timed-message text. Writes use a temporary file and
-rename. The runtime restores the previous schedule book after a failed save and
+The file contains prompt and timed-message text. Writes go to a temporary file
+that is flushed to disk before it replaces the old one. If the file cannot be
+read, Sovra keeps a copy named `schedules.unreadable-<time>.json` beside it
+before anything is saved over it, and says so. The runtime restores the previous schedule book after a failed save and
 does not dispatch a run until its run record has been saved. This prevents a
 failed persistence operation from silently starting an unsaved task; it does not
 guarantee exactly-once delivery by an external messaging service.

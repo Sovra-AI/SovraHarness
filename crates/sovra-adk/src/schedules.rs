@@ -58,7 +58,9 @@ and confirmed timed WhatsApp or Telegram texts. \
 Cadence is the person's own words. Pass delay and once phrases through unchanged: \
 \"in 1 minute\", \"in a minute\", \"just once\". Never rewrite those as a clock time \
 such as 3:53 — that would make a daily repeat. Other examples: \"every morning at 7:30\", \
-\"weekdays at 9\", \"every 4 hours\", \"Fridays at 16:00\". \
+\"weekdays at 9\", \"every 4 hours\", \"Fridays at 16:00\", \"tomorrow at 9\", \"tonight\". \
+Wording Sovra cannot repeat (every few minutes, monthly, every other day) is refused: \
+tell them what the error says and offer a supported time instead of guessing one. \
 Never invent a run: list first, never invent when, who, or next-run. \
 Then create, pause, resume, or run now only when the person asked. \
 When they confirmed who, which app, the exact words, and when, create_schedule with \

@@ -14,6 +14,23 @@ package version.
 
 ## [Unreleased]
 
+- **Schedules run when you meant.** "Every day at 9 pm" (with a space) ran at 9 a.m.;
+  it now runs at 21:00, and "every evening at 7" means 19:00. "Noon", "midnight",
+  "hourly" and "every two hours" are understood, and "tomorrow at 9", "today at 5 pm",
+  "tonight" or "next Monday at 8" make a single run at that time. Wording a task
+  cannot follow ("every 30 minutes", "every 2 days", "monthly", "weekly" with no day)
+  used to become every day at 9:00 without a word; now it is refused in plain words and
+  nothing is saved. A chat-prompt run that never reports an end is closed after two
+  hours instead of making every later run "Skipped" until a restart (timed messages
+  stay open, so nothing is ever sent twice). A run with no AI connected, or
+  one you stopped, is recorded as **Didn't finish** with the reason, never as
+  **Succeeded**. A slow scheduled web search no longer holds up other tasks. A damaged
+  `schedules.json` is copied aside before anything is saved over it, and saves are
+  flushed to disk. After a daylight-saving change or travel, tasks keep their
+  wall-clock time at the next start. Runs more than a week ahead show their date.
+- **Safer spreadsheet reading.** The document reader moved to xberg 1.5.5, which brings
+  calamine 0.39: a crafted .xls, .xlsb or .ods file could crash it or make it use
+  unbounded memory (RUSTSEC-2026-0628). `pin-project-lite` moved off a withdrawn version.
 - **Training: teach a real AI model.** A new **Teach a real AI model** section
   on Training lists three open chat models (SmolLM2 135M Instruct, SmolLM2
   360M Instruct and Qwen2.5 0.5B Instruct, all Apache 2.0), each with its

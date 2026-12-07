@@ -199,7 +199,7 @@ fn render_schedule_form(
         .child(div().id("schedule-cadence-label").test_support().sovra_text(TextRole::Caption, cx).child("When should it run?"))
         .child(Input::new(form.cadence).id("schedule-cadence-input").aria_label("When should it run?").disabled(form.status.saving()))
         .child(div().id("schedule-cadence-help").test_support().sovra_text(TextRole::Caption, cx)
-            .text_color(t.text_secondary).child("Try: every weekday at 9, every 4 hours, or in 1 minute. Leave blank for every day at 9:00."))
+            .text_color(t.text_secondary).child("Try: every weekday at 9, Fridays at 4pm, every 4 hours, tomorrow at 9, or in 10 minutes. Leave blank for every day at 9:00."))
         .child(div().id("schedule-prompt-label").test_support().sovra_text(TextRole::Caption, cx).child("What should Sovra do?"))
         .child(Input::new(form.prompt).id("schedule-prompt-input").aria_label("What should Sovra do?").disabled(form.status.saving()))
         .child(div().sovra_text(TextRole::Caption, cx).text_color(t.text_secondary)
