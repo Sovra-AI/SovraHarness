@@ -23,7 +23,7 @@ detection; those are therefore not parity requirements.
 
 | OpenCode tool | Behaviour upstream | Sovra | Status |
 | --- | --- | --- | --- |
-| `read` | path, offset, limit; text, folders, images, PDFs, `skill://` | `read_file`: text and folders, 2,000 lines/50 KiB pages, did-you-mean | Partial: no images, PDFs or `skill://` |
+| `read` | path, offset, limit; text, folders, images, PDFs, `skill://` | `read_file`: text and folders, 2,000 lines/50 KiB pages, did-you-mean; pictures go to the model as images (described instead to a model whose catalogue says it can't see them); PDFs as their text plus up to 4 page pictures | Partial: no `skill://` |
 | `write` | create/overwrite, parent folders | `write_file`, expected-content check, formatter | Done |
 | `edit` | exact replace, `replaceAll`, CRLF aware | `edit_file` with fuzzy fallbacks, BOM/line-ending kept | Done |
 | `patch` | multi-file `*** Begin Patch` add/delete/update/move | yes: OpenCode's grammar and matching, one card for every file, all or nothing, undoable | Done (T05) |

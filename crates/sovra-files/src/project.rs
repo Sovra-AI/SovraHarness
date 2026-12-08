@@ -16,9 +16,12 @@ use rayon::prelude::*;
 use cap_std::fs::Dir;
 use regex::RegexBuilder;
 use sovra_core::code::{
-    Before, FolderEntry, Found, GrepMatch, MAX_LINE_CHARS, MAX_RESULTS, MAX_TEXT_BYTES,
-    PathPattern, ProjectFileError, ProjectFiles, ProjectPath, resolve,
+    Before, FolderEntry, Found, GrepMatch, MAX_LINE_CHARS, MAX_RESULTS, MAX_TEXT_BYTES, MediaImage,
+    PathPattern, ProjectFileError, ProjectFiles, ProjectMedia, ProjectPath, resolve,
 };
+
+/// Most pictures one `read_file` hands the model (a PDF can hold many).
+const MAX_MEDIA_IMAGES: usize = 4;
 
 /// Snapshots may hold files too large to edit as text (a write can replace any file).
 const MAX_SNAPSHOT_BYTES: u64 = 64 * 1024 * 1024;
@@ -62,6 +65,37 @@ impl ProjectFiles for LocalProjectFiles {
         let path = inside(root, relative)?;
         let bytes = read_bounded(&dir, &path, relative, MAX_TEXT_BYTES)?;
         String::from_utf8(bytes).map_err(|_| ProjectFileError::NotText(relative.to_owned()))
+    }
+
+    fn read_media(&self, root: &str, relative: &str) -> Result<ProjectMedia, ProjectFileError> {
+        let dir = open_root(root)?;
+        let path = inside(root, relative)?;
+        let bytes = read_bounded(&dir, &path, relative, sovra_core::files::MAX_FILE_BYTES)?;
+        let name = relative.rsplit('/').next().unwrap_or(relative);
+        // The same reader as chat attachments: a picture comes back as media, a
+        // PDF as its text.
+        let content = crate::prepare_bytes("code-read", name, &bytes).map_err(|error| {
+            ProjectFileError::Io {
+                path: relative.to_owned(),
+                message: error.0,
+            }
+        })?;
+        let images: Vec<MediaImage> = content
+            .media
+            .into_iter()
+            .filter(|part| part.mime_type.starts_with("image/"))
+            .take(MAX_MEDIA_IMAGES)
+            .map(|part| MediaImage {
+                mime_type: part.mime_type,
+                data: part.data,
+            })
+            .collect();
+        let text = if content.text.trim().is_empty() && !images.is_empty() {
+            "Image read successfully".to_owned()
+        } else {
+            content.text
+        };
+        Ok(ProjectMedia { text, images })
     }
 
     fn list(&self, root: &str, relative: &str) -> Result<Found<FolderEntry>, ProjectFileError> {

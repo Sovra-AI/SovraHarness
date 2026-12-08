@@ -14,6 +14,11 @@ package version.
 
 ## [Unreleased]
 
+- **Code: the helper can look at pictures and PDFs.** `read_file` on a PNG, JPEG, GIF or
+  WebP hands the picture to the model, as OpenCode attaches it; a PDF comes as its text
+  plus up to four page pictures. A model whose catalogue says it can't see pictures is
+  told what the file is instead, so the request never fails.
+
 - **Code: OpenCode's search options.** `search_files` takes `literal` (exact text) and
   `case_sensitive` (default on), and its `path` may name one file; `find_files` takes a
   folder `path` and skips hidden files unless `hidden` is set, as OpenCode's `grep` and

@@ -45,6 +45,24 @@ impl ProjectFiles for Memory {
             .ok_or_else(|| ProjectFileError::NotFound(relative.to_owned()))
     }
 
+    /// A seeded picture is its own bytes.
+    fn read_media(
+        &self,
+        _: &str,
+        relative: &str,
+    ) -> Result<sovra_core::code::ProjectMedia, ProjectFileError> {
+        let bytes = self
+            .get(relative)
+            .ok_or_else(|| ProjectFileError::NotFound(relative.to_owned()))?;
+        Ok(sovra_core::code::ProjectMedia {
+            text: "Image read successfully".into(),
+            images: vec![sovra_core::code::MediaImage {
+                mime_type: "image/png".into(),
+                data: bytes.into_bytes(),
+            }],
+        })
+    }
+
     fn list(&self, _: &str, relative: &str) -> Result<Found<FolderEntry>, ProjectFileError> {
         let prefix = if relative.is_empty() {
             String::new()
@@ -447,6 +465,41 @@ async fn reads_are_numbered_and_never_ask() {
     };
     assert!(text.contains("2\t    1"), "{text}");
     assert_eq!(next_call(&events).await.state, CallState::Running);
+}
+
+#[tokio::test]
+async fn pictures_are_read_as_media_and_rules_still_apply() {
+    let (access, memory, events) = setup(PermissionMode::Manual);
+    memory.seed("logo.png", "PNG");
+    let picture = CodeToolRequest::Read {
+        path: "logo.png".into(),
+        offset: 1,
+        limit: 10,
+    };
+    let outcome = access.call("call_0", picture).await;
+    let CodeToolOutcome::Media { text, images } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(text, "Image read successfully");
+    assert_eq!(images[0].data, b"PNG");
+    let shown = next_call(&events).await;
+    assert_eq!(shown.state, CallState::Running);
+    assert_eq!(next_call(&events).await.state, CallState::Done);
+    // Outside the project is refused before anything is read.
+    let outside = access
+        .call(
+            "call_1",
+            CodeToolRequest::Read {
+                path: "/etc/secret.png".into(),
+                offset: 1,
+                limit: 10,
+            },
+        )
+        .await;
+    assert!(
+        !matches!(outside, CodeToolOutcome::Media { .. }),
+        "{outside:?}"
+    );
 }
 
 #[tokio::test]

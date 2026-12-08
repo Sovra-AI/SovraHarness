@@ -707,6 +707,28 @@ fn search_and_find_options_parse_like_opencode() {
 }
 
 #[test]
+fn a_picture_is_described_to_a_model_that_cannot_see_pictures() {
+    use sovra_core::code::MediaImage;
+    let picture = CodeToolOutcome::Media {
+        text: "Image read successfully".into(),
+        images: vec![MediaImage {
+            mime_type: "image/png".into(),
+            data: vec![0x89, b'P', b'N', b'G'],
+        }],
+    };
+    assert_eq!(super::without_pictures(picture.clone(), true), picture);
+    let CodeToolOutcome::Done(told) = super::without_pictures(picture.clone(), false) else {
+        panic!("described instead");
+    };
+    assert!(told.contains("can't see pictures"));
+    // What the model receives: the picture rides as inline data the harness lifts out.
+    let report = picture.report_for_model();
+    assert_eq!(report["inline_data"][0]["mime_type"], "image/png");
+    let lifted = adk_core::FunctionResponseData::from_tool_result("read_file", report);
+    assert_eq!(lifted.inline_data[0].data, vec![0x89, b'P', b'N', b'G']);
+}
+
+#[test]
 fn patch_arguments_parse_like_opencode() {
     let request = parse(
         Kind::Patch,
@@ -950,7 +972,7 @@ fn subagent_arguments_parse_and_only_the_top_helper_gets_the_tool() {
     // FakeAccess keeps the default: no subagents, so the tool isn't offered.
     let access: Arc<dyn ProjectAccess> = Arc::new(FakeAccess::default());
     assert!(
-        !super::tools(&access)
+        !super::tools(&access, true)
             .iter()
             .any(|tool| tool.name() == "subagent")
     );

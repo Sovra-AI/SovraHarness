@@ -1779,6 +1779,37 @@ impl ProjectAccess for Access {
         }
         call.state = CallState::Running;
         self.show(&call);
+        // A picture or a PDF goes to the helper as media, as `OpenCode` reads them.
+        if let CodeToolRequest::Read { path, .. } = &request
+            && sovra_core::code::is_media_path(path)
+        {
+            let (files, root, relative) = (
+                Arc::clone(&self.files),
+                self.shared.root.clone(),
+                path.clone(),
+            );
+            let outcome = match blocking(move || files.read_media(&root, &relative)).await {
+                Ok(media) => {
+                    call.state = CallState::Done;
+                    call.output = output_tail(&media.text);
+                    let text = match &self.output {
+                        Some(output) => output.bound(media.text).await,
+                        None => media.text,
+                    };
+                    CodeToolOutcome::Media {
+                        text,
+                        images: media.images,
+                    }
+                }
+                Err(message) => {
+                    call.state = CallState::Failed;
+                    call.note = Some(message.clone());
+                    CodeToolOutcome::Failed(message)
+                }
+            };
+            self.show(&call);
+            return outcome;
+        }
         let outcome = match self.run(request, &mut call, prepared, patch).await {
             Ok(report) => {
                 call.state = if lock(&self.in_background).remove(&call.call_id) {
