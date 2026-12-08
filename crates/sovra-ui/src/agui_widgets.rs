@@ -954,7 +954,9 @@ fn progress_ring_badge(all_done: bool, cx: &Context<Shell>) -> impl IntoElement 
         .border_2()
         .border_color(ring_color)
         .bg(t.subtle)
-        .child(Icon::new(icon).small().text_color(ring_color))
+        .child(design::status_icon(icon, |icon| {
+            icon.small().text_color(ring_color)
+        }))
 }
 
 fn render_step_row(step: &BuildStep, cx: &Context<Shell>) -> impl IntoElement + use<> {
@@ -981,7 +983,9 @@ fn render_step_row(step: &BuildStep, cx: &Context<Shell>) -> impl IntoElement + 
                 .justify_center()
                 .rounded(t.radius.pill)
                 .bg(t.nav_active_background)
-                .child(Icon::new(icon_name).xsmall().text_color(badge_color)),
+                .child(design::status_icon(icon_name, |icon| {
+                    icon.xsmall().text_color(badge_color)
+                })),
         )
         .child(
             div()

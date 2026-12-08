@@ -1579,8 +1579,10 @@ impl CodeView {
                                     .min_w_0()
                                     .gap(t.space.compact)
                                     .children(row.running.then(|| {
-                                        Icon::new(IconName::LoaderCircle)
-                                            .text_color(t.text_secondary)
+                                        design::spinner(
+                                            Icon::new(IconName::LoaderCircle)
+                                                .text_color(t.text_secondary),
+                                        )
                                     }))
                                     .child(
                                         div()

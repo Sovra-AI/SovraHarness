@@ -52,6 +52,16 @@ package version.
 - **Removed: the File explorer on the main window.** The button beside **New chat**
   and the **Browse folders and read files** skill are gone. Browsing and reading a
   project's files happens in Code's Files pane.
+- **Paste works from the menu bar too.** Sovra now has an **Edit** menu with Undo,
+  Redo, Cut, Copy, Paste and Select All. They act on the text box you are typing
+  in, and dictation and clipboard apps that paste through the standard Paste
+  command now reach Sovra's text boxes.
+
+- **Loading icons turn.** Every "working on it" circle (running steps, checks,
+  connecting, installing, the Code helper's live status) now spins instead of
+  sitting still. All of them turn together, and they stay still when the Mac is
+  set to reduce motion. Buttons such as **Connecting…** stay pressable while
+  their icon turns.
 
 - **Test fix:** the terminal's new-session test reads the shell's process group
   instead of `ps -o sid`, which macOS does not have, so it passes on a Mac too.

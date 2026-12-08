@@ -267,7 +267,9 @@ fn render_config_card(
                 .flex_shrink_0()
                 .items_center()
                 .gap(t.space.compact)
-                .child(Icon::new(status_icon).small().text_color(status_color))
+                .child(design::status_icon(status_icon, |icon| {
+                    icon.small().text_color(status_color)
+                }))
                 .child(
                     div()
                         .sovra_text(TextRole::Caption, cx)
