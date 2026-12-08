@@ -243,13 +243,16 @@ Run the production-adapter integration test with:
 cargo nextest run -p sovra-app --test remote_control
 ```
 
-Two optional Internet tests disable all direct IP transports on the client. One checks
-that a 100 KB reply crosses an actual relay path; the other dials the desktop through
-each public relay alone, as a phone whose network allows only that relay would:
+Three optional Internet tests disable all direct IP transports on the client. One checks
+that a 100 KB reply crosses an actual relay path; one dials the desktop through each
+public relay alone, as a phone whose network allows only that relay would; and one keeps
+a phone silent for 20 seconds and shows it is still on the same connection afterwards,
+held by the desktop's keep-alives alone:
 
 ```sh
 cargo test -p sovra-mesh remote_protocol_crosses_a_public_relay -- --ignored
 cargo test -p sovra-mesh through_each_public_relay -- --ignored
+cargo test -p sovra-mesh a_silent_phone_stays_connected -- --ignored
 ```
 
 These tests are intentionally excluded from ordinary CI because they require the

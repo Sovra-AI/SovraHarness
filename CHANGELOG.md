@@ -35,6 +35,13 @@ package version.
   listed a second time there, git has its own section, and a cross closes the panel.
   Sending a request closes it too. In a short window at a large text size, More and the
   message box no longer push the box under the window's edge.
+- **Docs:** the plugin guide's table of official plugins lists all five. Raspberry
+  Pi, BeagleBone and Small boards were missing. A leftover merge marker above
+  **Add from GitHub** is gone.
+
+- **Test:** an Internet check (run explicitly) shows a phone with no direct
+  networking staying on the same connection through a public relay after 20
+  seconds of silence, held by the computer's keep-alives alone.
 
 - **Your computer stays reachable from your phone.** Once a phone is paired, phone
   access comes back on by itself every time Sovra starts, with a fresh activation

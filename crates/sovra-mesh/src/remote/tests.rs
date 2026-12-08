@@ -53,6 +53,63 @@ async fn remote_protocol_crosses_a_public_relay_with_direct_networking_disabled(
     .expect("relay roundtrip within 45 seconds");
 }
 
+/// Staying connected: a phone that says nothing for 20 s (four times the old 5 s cutoff,
+/// and past the point where idle UDP mappings and silent QUIC connections used to be
+/// dropped) is still on the same connection afterwards, because this computer's
+/// keep-alives hold it open. The phone sets no keep-alive of its own, like a build that
+/// never did, so this proves the computer's side alone is enough.
+#[tokio::test]
+#[ignore = "requires Internet access to the public Iroh relays; run explicitly"]
+async fn a_silent_phone_stays_connected_through_the_relay_on_the_computers_keep_alives() {
+    tokio::time::timeout(Duration::from_secs(90), async {
+        let desktop = RemoteMesh::bind([67; 32], Reach::Internet).await.unwrap();
+        let phone = Endpoint::builder(presets::N0)
+            .secret_key(SecretKey::from_bytes(&[68; 32]))
+            .alpns(vec![REMOTE_ALPN.to_vec()])
+            .clear_ip_transports()
+            .bind()
+            .await
+            .unwrap();
+        desktop.any_online().await;
+        phone.online().await;
+        let (server, raw) = tokio::join!(
+            async { desktop.accept().await.unwrap().complete().await.unwrap() },
+            phone.connect(Mesh::target(&desktop.address()).unwrap(), REMOTE_ALPN),
+        );
+        let raw = raw.unwrap();
+        let client = connection(raw.clone()).unwrap();
+        let request = RemoteRequest {
+            version: 1,
+            operation: RemoteOperation::Hello {},
+        };
+        let response = RemoteResponse::Result {
+            value: serde_json::json!({"text": "still here"}),
+        };
+        for pause in [Duration::ZERO, Duration::from_secs(20)] {
+            tokio::time::sleep(pause).await;
+            assert!(
+                raw.close_reason().is_none(),
+                "the connection must survive {pause:?} of silence"
+            );
+            let ((), actual) = tokio::join!(
+                async {
+                    let incoming = server.receive().await.unwrap();
+                    assert_eq!(incoming.request, request);
+                    incoming.reply.send(response.clone()).await.unwrap();
+                },
+                client.request(&request),
+            );
+            assert_eq!(actual.unwrap(), response);
+        }
+        assert!(raw.paths().iter().any(|path| path.is_relay()));
+        client.close();
+        desktop.close().await;
+        phone.close().await;
+    })
+    .await
+    .expect("a silent phone keeps its connection");
+}
+
 /// The 4G failure: a phone whose network allows only some of n0's relays. Through each
 /// public relay alone, with no direct sockets, the phone must still reach the computer.
 /// A relay this computer's own network cannot reach is logged and skipped (run with
