@@ -14,6 +14,16 @@ package version.
 
 ## [Unreleased]
 
+- **Auto in Code stops asking about every step.** With **Auto** chosen, the helper
+  still asked before every read, list, search and command that touched a folder
+  outside the project, so a project that needed to look at two other folders asked
+  every single time. Auto now looks at your other folders without asking (the read,
+  list and search tools, and commands that only read). It still asks before risky
+  commands (deleting, admin rights, force pushes), before anything that holds
+  passwords, keys or settings (`.ssh`, `.env`, hidden folders in your home folder, app
+  data), before your whole home folder or anything broader, before a path it cannot
+  place, and before a command that changes something outside the project. Your own
+  ask and deny rules still win, and the other modes ask as before.
 - **Your computer stays reachable from your phone.** Once a phone is paired, phone
   access comes back on by itself every time Sovra starts, with a fresh activation
   and no pairing code, until you press **Stop phone control**; Stop holds across
