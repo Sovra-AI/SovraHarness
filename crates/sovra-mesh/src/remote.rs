@@ -12,7 +12,8 @@ use std::{str::FromStr as _, sync::Arc};
 
 use iroh::{
     Endpoint, EndpointAddr, RelayMap, RelayMode, RelayUrl, SecretKey, TransportAddr, Watcher as _,
-    endpoint::{self, presets},
+    address_lookup::{AddrFilter, DnsAddressLookup, PkarrPublisher, PkarrResolver},
+    endpoint::{self, IdleTimeout, presets},
 };
 use n0_future::StreamExt as _;
 use sovra_core::{
@@ -34,6 +35,15 @@ use crate::{Mesh, MeshError, Reach, peer_address};
 /// under the runtime's 5 s setup deadline. Without one in time (no Internet) the code names
 /// the first configured relay and the LAN addresses; phones dial every relay regardless.
 const RELAY_WAIT: std::time::Duration = std::time::Duration::from_millis(4500);
+
+/// Carrier and home NATs forget an idle UDP mapping within tens of seconds; a ping well
+/// inside that keeps the phone's direct path open while it pauses between requests, so
+/// the next request needs no new handshake through a relay. The phone pings too.
+const KEEP_ALIVE: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long without any packet, pings included, before the transport gives a connection
+/// up: several missed pings, so a phone in a tunnel or a lift comes back on the same
+/// connection. The runtime closes a connection that sends no *request* sooner.
+const IDLE: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Independent endpoints and key: closing phone access never closes Groups.
 #[derive(Debug)]
@@ -106,12 +116,21 @@ impl RemoteMesh {
         // and one after another they add up on a busy computer.
         let opened = n0_future::join_all(relays.iter().enumerate().map(|(index, relay)| {
             let mut builder = Endpoint::builder(presets::N0)
-                .relay_mode(RelayMode::Custom(RelayMap::from_iter([relay.clone()])));
-            if index > 0 {
-                // One address record per key, not one per relay. Each endpoint keeps its own
-                // router port mapping: whichever carries the phone's connection punches the
-                // direct path, and a mapped port lets the phone reach it from behind any NAT.
-                builder = builder.clear_address_lookup();
+                .relay_mode(RelayMode::Custom(RelayMap::from_iter([relay.clone()])))
+                .clear_address_lookup();
+            if index == 0 {
+                // One address record per key, not one per relay. iroh's own publisher
+                // puts only the relay in it; this computer's record also carries its direct
+                // addresses, including the port its router mapped for it, so a phone that
+                // can reach it directly dials it without any relay in the way. The record
+                // is readable only by someone who already holds this key from a pairing
+                // code, which also carried the same addresses. Each endpoint keeps its own
+                // router port mapping: whichever carries the phone's connection punches
+                // the direct path.
+                builder = builder
+                    .address_lookup(PkarrPublisher::n0_dns().addr_filter(AddrFilter::unfiltered()))
+                    .address_lookup(PkarrResolver::n0_dns())
+                    .address_lookup(DnsAddressLookup::n0_dns());
             }
             Self::open(secret, builder)
         }))
@@ -133,6 +152,8 @@ impl RemoteMesh {
     }
 
     async fn open(secret: [u8; 32], builder: endpoint::Builder) -> Result<Endpoint, MeshError> {
+        let idle =
+            IdleTimeout::try_from(IDLE).map_err(|error| MeshError::Bind(error.to_string()))?;
         builder
             .secret_key(SecretKey::from_bytes(&secret))
             .alpns(vec![REMOTE_ALPN.to_vec()])
@@ -142,6 +163,8 @@ impl RemoteMesh {
                     .max_concurrent_bidi_streams(1u32.into())
                     .stream_receive_window(32768u32.into())
                     .receive_window(32768u32.into())
+                    .keep_alive_interval(KEEP_ALIVE)
+                    .max_idle_timeout(Some(idle))
                     .build(),
             )
             .bind()

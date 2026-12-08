@@ -2,8 +2,11 @@
 
 The desktop implements encrypted remote control, pairing, remembered phones,
 inspection, screenshots, and native input. A command-line reference client is
-included. **There is no iOS or Android application or push-notification service
-in this repository.** This guide documents the implemented desktop protocol.
+included. The phone apps live in their own repositories,
+[SovraiOSNative](https://github.com/Sovra-AI/SovraiOSNative) and
+[SovraAndroid](https://github.com/Sovra-AI/SovraAndroid), and share one Rust
+transport crate; there is no push-notification service. This guide documents
+the desktop protocol they implement.
 
 ## Enable and stop access
 
@@ -11,7 +14,16 @@ Open **Skills → Use Sovra from your phone** or use `/remote-control`. The acti
 works without a model and opens the pairing card. The computer must be awake and
 running Sovra. Pairing is explicit; remembered clients can reconnect while access
 is enabled. **Stop phone control** closes access; **Forget** revokes a phone.
-Every app restart starts access off, even when phones remain remembered.
+
+Once a phone is paired, the computer stays reachable: access comes back on by
+itself at every launch, with a fresh activation generation and no pairing code,
+until **Stop phone control** is pressed. Stop holds across restarts too. A start
+that fails (no network yet, a locked keychain) is retried after 5 s, then at
+growing intervals up to a minute, and so is a listener that dies mid-run; the
+status card says so. A computer with no phone paired starts with access off: there
+is nobody to let in. The flag is a JSON `true` in the owner-private
+`remote-control/keep-on.json`, beside the phone list; a missing or damaged file
+means off.
 
 Phone control uses its own device key, endpoints, and authorization. It does not
 grant access through group membership or Development MCP. The ALPN is
@@ -33,8 +45,11 @@ endpoint per public relay, all under its one key, so it is connected to every re
 once. The phone apps dial through every relay, not only the one in their pairing code, and
 get in by whichever relay their network allows; the orphaned handshakes on the other
 endpoints time out within the runtime's transport deadline. Only the first endpoint
-publishes the key's address record; each keeps its own router port mapping for the direct
-path. The pairing code names the first relay the desktop has connected to, or the first
+publishes the key's address record, and unlike iroh's default it publishes the direct
+addresses too, including the port the router mapped, so a phone whose network allows it
+dials the computer with no relay in the way; each endpoint keeps its own router port
+mapping for the direct path. The record is readable only with the key, which a phone
+holds from its pairing code, and that code already carried the same addresses. The pairing code names the first relay the desktop has connected to, or the first
 configured one before any connects. A relay the desktop's own network filters simply stays
 unconnected and is retried; the code names a connected one.
 `SOVRA_REMOTE_RELAY` lists relays you run instead of n0's, one endpoint each
@@ -107,7 +122,7 @@ input or pairing.
 | Operation | Inputs | Result |
 | --- | --- | --- |
 | Pair | Invitation secret, phone display name; identity comes from TLS | Paired acknowledgment after durable save |
-| Hello | Version; identity comes from TLS | Current activation generation, fresh connection session and protocol limits |
+| Hello | Version; identity comes from TLS | Current activation generation, fresh connection session, protocol limits and `address`: where the computer is now (its key, relay and direct addresses in pairing-code order). Save it after every Hello and dial it next time: that is how a phone follows the computer to a new network with no lookup service. The key is pinned, so only the computer itself can move. |
 | Inspect | Generation, session and sequence | Bounded native control snapshot, observed target IDs and revision |
 | Screenshot | Generation, session and sequence | Bounded image of the current Sovra window |
 | Click, type, key, scroll | Generation, session, sequence, observed revision and validated action arguments | Delivered acknowledgment or typed refusal |
@@ -152,9 +167,12 @@ and pairing attempts globally so new keys cannot bypass limits: the runtime
 admits at most 16 handshakes and processes at most 32 requests per second across
 all peers. The transport allows one incoming stream at a time per connection.
 Slow readers/writers must not occupy all slots indefinitely. An idle connection
-also closes after five seconds without a request: reconnect and issue Hello before
-the next interaction, or send bounded foreground inspections more frequently.
-Do not keep polling while the phone app is suspended.
+also closes after 90 seconds without a request; both ends send a QUIC keep-alive
+every 10 seconds meanwhile, which holds the mapping in carrier and home NATs, and
+the transport gives a connection up after 60 seconds without any packet at all.
+A phone that pauses for under 90 seconds carries on with the same session; after
+that, reconnect and issue Hello before the next interaction. Do not keep polling
+while the phone app is suspended.
 
 ### Native result payloads
 
@@ -225,13 +243,16 @@ Run the production-adapter integration test with:
 cargo nextest run -p sovra-app --test remote_control
 ```
 
-Two optional Internet tests disable all direct IP transports on the client. One checks
-that a 100 KB reply crosses an actual relay path; the other dials the desktop through
-each public relay alone, as a phone whose network allows only that relay would:
+Three optional Internet tests disable all direct IP transports on the client. One checks
+that a 100 KB reply crosses an actual relay path; one dials the desktop through each
+public relay alone, as a phone whose network allows only that relay would; and one keeps
+a phone silent for 20 seconds and shows it is still on the same connection afterwards,
+held by the desktop's keep-alives alone:
 
 ```sh
 cargo test -p sovra-mesh remote_protocol_crosses_a_public_relay -- --ignored
 cargo test -p sovra-mesh through_each_public_relay -- --ignored
+cargo test -p sovra-mesh a_silent_phone_stays_connected -- --ignored
 ```
 
 These tests are intentionally excluded from ordinary CI because they require the

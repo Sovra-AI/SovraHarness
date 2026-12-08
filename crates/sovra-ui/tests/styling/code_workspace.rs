@@ -2615,3 +2615,294 @@ fn the_thinking_level_is_a_chip_above_the_box_and_a_choice_under_more(cx: &mut T
         .unwrap();
     }
 }
+
+/// What a running app has: the built-in skills, the coding helper switched on.
+fn load_skills(events: &async_channel::Sender<Event>, cx: &mut TestAppContext) {
+    events
+        .send_blocking(Event::Skills(sovra_core::skills::SkillEvent::Loaded {
+            skills: sovra_core::skills::builtin_skills(),
+            issues: Vec::new(),
+        }))
+        .expect("the shell still receives events");
+    settle(cx);
+}
+
+fn type_in_chat(
+    shell: &gpui_kit::Entity<Shell>,
+    window: gpui_kit::AnyWindowHandle,
+    text: &str,
+    cx: &mut TestAppContext,
+) {
+    cx.update_window(window, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft(text, window, cx);
+            shell.submit_composer(window, cx);
+        });
+        window.render_frame(cx);
+    })
+    .expect("the window is still open");
+    settle(cx);
+}
+
+#[gpui_kit::test]
+fn a_build_request_in_chat_moves_to_code_and_starts_in_the_chosen_folder(cx: &mut TestAppContext) {
+    const REQUEST: &str = "Build a website for our garden club";
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let mut shell_entity = None;
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| Shell::new(0, window, cx));
+            shell_entity = Some(shell.clone());
+            Root::new(shell, window, cx)
+        });
+        let shell = shell_entity.unwrap();
+        load_skills(&events, cx);
+        type_in_chat(&shell, window.into(), REQUEST, cx);
+        // No chat reply: Code takes the request, and the last project reopening on
+        // its own does not cover the Start page or receive the request.
+        cx.update(|cx| {
+            assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Code);
+            assert_eq!(shell.read(cx).workspace().messages.len(), 0);
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        let last = session("m");
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: vec![last.clone()],
+                sandboxed: false,
+            },
+            cx,
+        );
+        assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+        deliver(&events, CodeEvent::Opened(last), cx);
+        let _ = take_files(&commands);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-workspace-scroll", "code-carried", cx);
+            reveal(window, "code-workspace-scroll", "code-keep-working", cx);
+            reveal(window, "code-workspace-scroll", "code-start-project", cx);
+            reveal(window, "code-workspace-scroll", "code-folder-path", cx);
+            assert!(window.try_find("code-composer").is_none());
+            window.click("code-folder-path", cx);
+            window.input("~/Projects/garden-club", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        settle(cx);
+        assert!(matches!(
+            take(&commands),
+            CodeCommand::Open { folder } if folder == "~/Projects/garden-club"
+        ));
+        // The chosen folder opens and the helper starts on the request at once.
+        deliver(&events, CodeEvent::Opened(session("n")), cx);
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        settle(cx);
+        assert_eq!(
+            take(&commands),
+            CodeCommand::Send {
+                session_id: "n".into(),
+                prompt: REQUEST.into(),
+            }
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn slash_code_starts_empty_and_a_request_can_keep_working_in_the_open_project(
+    cx: &mut TestAppContext,
+) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell_entity = None;
+    let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        shell_entity = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    let shell = shell_entity.unwrap();
+    load_skills(&events, cx);
+    // An explanation is a chat answer, not a coding project.
+    type_in_chat(&shell, window.into(), "What does this code mean?", cx);
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat));
+    // `/code` on its own: an empty Start page to choose the base folder.
+    // The trailing space is a finished command: the / menu no longer takes Enter.
+    type_in_chat(&shell, window.into(), "/code ", cx);
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Code));
+    assert_eq!(take(&commands), CodeCommand::Load);
+    let last = session("m");
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: vec![last.clone()],
+            sandboxed: false,
+        },
+        cx,
+    );
+    assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+    deliver(&events, CodeEvent::Opened(last.clone()), cx);
+    let _ = take_files(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("code-start-project").visible());
+        assert!(window.try_find("code-carried").is_none());
+        assert!(window.try_find("code-keep-working").is_none());
+        assert!(window.try_find("code-composer").is_none());
+    })
+    .unwrap();
+    // `/code` with words carries them; one click keeps working in the open project.
+    shell.update(cx, |shell, cx| shell.select_tab(NavTab::Chat, cx));
+    type_in_chat(
+        &shell,
+        window.into(),
+        "/code Fix the garden club page so the heading says Welcome",
+        cx,
+    );
+    assert_eq!(take(&commands), CodeCommand::Load);
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: vec![last.clone()],
+            sandboxed: false,
+        },
+        cx,
+    );
+    assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+    deliver(&events, CodeEvent::Opened(last), cx);
+    let _ = take_files(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        reveal(window, "code-workspace-scroll", "code-keep-working", cx);
+        window.click("code-keep-working", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    settle(cx);
+    assert_eq!(
+        take(&commands),
+        CodeCommand::Send {
+            session_id: "m".into(),
+            prompt: "Fix the garden club page so the heading says Welcome".into(),
+        }
+    );
+}
+
+#[gpui_kit::test]
+fn clicking_the_status_bar_model_opens_where_it_is_chosen(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell_entity = None;
+    let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        shell_entity = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    let shell = shell_entity.unwrap();
+    // From chat the chat model is changed on the Models page.
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let model = window.find("status-model");
+        assert_eq!(model.role(), Some(gpui_kit::Role::Button));
+        // Bottom left of the window, where people look for it.
+        assert!(model.bounds().left() < px(1280.) / 4.);
+        assert!(model.bounds().bottom() > px(800.) * 0.9);
+        window.click("status-model", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Models));
+    // A Code project with its own model is changed under that project's More.
+    shell.update(cx, |shell, cx| shell.select_tab(NavTab::Code, cx));
+    assert_eq!(take(&commands), CodeCommand::Load);
+    let mut own = session("m");
+    own.model = Some(ModelKey {
+        connection_id: "openrouter".into(),
+        model_id: "google/gemini-4-argon".into(),
+    });
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: vec![own.clone()],
+            sandboxed: false,
+        },
+        cx,
+    );
+    assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+    deliver(&events, CodeEvent::Opened(own), cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("code-more-panel").is_none());
+        window.click("status-model", cx);
+        window.render_frame(cx);
+        assert!(window.find("code-more-panel").visible());
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Code));
+}
+
+#[gpui_kit::test]
+fn the_model_click_never_sends_a_request_held_on_the_start_page(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell_entity = None;
+    let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        shell_entity = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    let shell = shell_entity.unwrap();
+    load_skills(&events, cx);
+    type_in_chat(
+        &shell,
+        window.into(),
+        "Build a website for our garden club",
+        cx,
+    );
+    assert_eq!(take(&commands), CodeCommand::Load);
+    // The last project, with a model of its own, reopens behind the Start page.
+    let mut last = session("m");
+    last.model = Some(ModelKey {
+        connection_id: "openrouter".into(),
+        model_id: "google/gemini-4-neon".into(),
+    });
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: vec![last.clone()],
+            sandboxed: false,
+        },
+        cx,
+    );
+    assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+    deliver(&events, CodeEvent::Opened(last), cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        // That project is not where the request goes, so its model is not named.
+        assert_ne!(
+            window.find("status-model").label(),
+            Some("google/gemini-4-neon")
+        );
+        window.click("status-model", cx);
+        window.render_frame(cx);
+    })
+    .expect("the window is still open");
+    settle(cx);
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Models));
+    let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
+        .filter(|command| matches!(command, Command::Code(CodeCommand::Send { .. })))
+        .collect();
+    assert_eq!(sent.len(), 0, "nothing went to the open project: {sent:?}");
+    // Back in Code the request still waits for its folder.
+    shell.update(cx, |shell, cx| shell.select_tab(NavTab::Code, cx));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        reveal(window, "code-workspace-scroll", "code-carried", cx);
+        assert!(window.try_find("code-composer").is_none());
+    })
+    .expect("the window is still open");
+}

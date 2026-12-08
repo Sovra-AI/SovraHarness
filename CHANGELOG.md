@@ -56,6 +56,53 @@ package version.
   [OpenCode parity page](docs/opencode-feature-parity.md) lists what the Code tab has
   and what is next.
 
+- **Docs:** the plugin guide's table of official plugins lists all five. Raspberry
+  Pi, BeagleBone and Small boards were missing. A leftover merge marker above
+  **Add from GitHub** is gone.
+
+- **Test:** an Internet check (run explicitly) shows a phone with no direct
+  networking staying on the same connection through a public relay after 20
+  seconds of silence, held by the computer's keep-alives alone.
+
+- **Your computer stays reachable from your phone.** Once a phone is paired, phone
+  access comes back on by itself every time Sovra starts, with a fresh activation
+  and no pairing code, until you press **Stop phone control**; Stop holds across
+  restarts too. A start that fails (no network yet, a locked keychain) and a
+  listener that stops mid-run are retried, first after 5 seconds and then at
+  growing intervals up to a minute, and the status card says so. A connected phone
+  now keeps its place for 90 seconds between requests instead of 5, with a
+  keep-alive every 10 seconds from both ends holding the path through mobile and
+  home routers, so a pause to glance at another app no longer costs a fresh relay
+  handshake. The computer publishes its direct addresses, including the port its
+  router mapped, beside its relay, and every Hello reply now tells the phone where
+  the computer is (`address`), so a phone that saves it follows the computer to a
+  new network with no lookup service; the reference client does. The remote-control
+  guide now points at the native iOS and Android apps.
+
+- **Test fix:** two checks no longer depend on how fast the computer is. The
+  saved-link check waits for the link to start before it speaks through it, and
+  the unclaimed training packet check waits to be told the packet was made and
+  taken back instead of pausing for a fixed time. Both failed on busy machines.
+
+- **Coding requests in chat move to Code by themselves.** Typing something like
+  "Build a website for our garden club" in chat opens Code's Start page with
+  your words, instead of getting a chat reply. Choose or type the project's folder
+  and the helper starts on the request straight away; **Keep working on** sends
+  it to the project that is already open. Code reopening your last project on
+  its own no longer covers that page or receives the request. Explanations
+  ("What does this code mean?") stay in chat, as does an explicit `/coding`.
+  **Continue in Code** under chat code works the same way.
+- **`/code` starts empty.** `/code` on its own opens Code's Start page to choose
+  the folder a new project lives in; `/code` followed by a request carries it there.
+- **The model at the bottom left opens where it is chosen.** It moved to the left
+  of the status bar. Click it to change the model: the Models page, or the
+  project's own model under **More** when a Code project has one. While Code's
+  Start page waits for a folder it names the chat model, and clicking it never
+  sends the waiting request to the project that happens to be open.
+- **Removed: the File explorer on the main window.** The button beside **New chat**
+  and the **Browse folders and read files** skill are gone. Browsing and reading a
+  project's files happens in Code's Files pane.
+
 - **Test fix:** the terminal's new-session test reads the shell's process group
   instead of `ps -o sid`, which macOS does not have, so it passes on a Mac too.
 

@@ -39,6 +39,9 @@ of jargon.
 
 | Plugin | Repository | What it does |
 | --- | --- | --- |
+| Raspberry Pi | [Sovra-AI/sovra-raspberry-pi](https://github.com/Sovra-AI/sovra-raspberry-pi) | Builds projects for a Raspberry Pi or Pico, puts them on the board with one click, tests pins and parts, and checks the board's health |
+| BeagleBone | [Sovra-AI/sovra-beaglebone](https://github.com/Sovra-AI/sovra-beaglebone) | Builds projects for a BeagleBone Black or other BeagleBoard, puts them on the board with one click, and checks the board's health |
+| Small boards | [Sovra-AI/sovra-microcontrollers](https://github.com/Sovra-AI/sovra-microcontrollers) | Programs an ESP32, ESP8266, Arduino or similar board plugged into this computer, and uploads with one click |
 | Computer pool | [Sovra-AI/sovra-compute-pool](https://github.com/Sovra-AI/sovra-compute-pool) | Joins your Linux computers into one pool and runs big jobs, such as AI training, across their processors, memory and graphics cards |
 | Supabase | [Sovra-AI/sovra-supabase](https://github.com/Sovra-AI/sovra-supabase) | Runs Supabase on this computer in Docker (installs Docker and the Supabase tool, starts it, connects), then sets up tables with privacy rules, adds sign-in to apps, stores files, runs code in the background, checks on it, and moves it to a server the person owns |
 
@@ -257,7 +260,6 @@ complete module in Rust, built for `wasm32-unknown-unknown`. The read-only
 `check_repository` example also lists a repository's tools and what its code can
 reach, and refuses a module Sovra would not run.
 
-||||||| parent of 59686dd (✨ feat(plugins): make SovraHarness itself a Sovra and Claude Code plugin)
 ## Add from GitHub
 
 Open **Plugins** (in the menu on the left), paste a repository address into **Add from GitHub**,

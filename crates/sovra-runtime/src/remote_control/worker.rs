@@ -1,5 +1,5 @@
 //! Each connection has an owned handshake/read/reply loop, cancelled by its actor.
-use super::{IO_TIMEOUT, WorkerMessage, failure};
+use super::{IDLE_TIMEOUT, IO_TIMEOUT, WorkerMessage, failure};
 use async_channel::Sender;
 use sovra_core::{
     group::DeviceId,
@@ -34,7 +34,11 @@ pub(super) async fn serve(
     }
     let mut refusals = 0_u8;
     loop {
-        let Ok(Ok(incoming)) = tokio::time::timeout(IO_TIMEOUT, connection.receive()).await else {
+        // A phone that pauses between requests (a glance at another app, a lift, a
+        // tunnel) keeps its place: the transport's keep-alives hold the path open and
+        // the next request needs no new handshake through a relay.
+        let Ok(Ok(incoming)) = tokio::time::timeout(IDLE_TIMEOUT, connection.receive()).await
+        else {
             break;
         };
         let (reply, received) = oneshot::channel();

@@ -30,7 +30,6 @@ impl Skill {
             "train-on-marked" => "Teach an AI only from what you marked",
             "teach-real-model" => "Teach a real AI model your own words",
             "files" => "Attach files or photos",
-            "file-explorer" => "Browse folders and read files",
             "index-folder" => "Connect folders on your computer",
             "help" => "Browse all skills & shortcuts",
             "new" => "Start a fresh chat",
@@ -120,14 +119,10 @@ impl Skill {
             );
 
         let (example_display, sample_draft) = match self.name.as_str() {
-            "file-explorer" => (
-                "Open my Documents folder and read my shopping list.".into(),
-                "/file-explorer".into(),
-            ),
             "goal" => ("Make the opening times on my garden club website easy to read on a phone, and check that the tests pass.".into(), "/goal Make the opening times easy to read on a phone, and check that the tests pass.".into()),
             "code-init" => ("Read my garden club website project and write down how it is built and tested, so the helper gets it right next time.".into(), "/code-init".into()),
             "code-review" => ("Look over the changes I made to my garden club website today and tell me if anything is broken.".into(), "/code-review".into()),
-            "code" => ("Open the folder for my garden club website and make the opening times easier to read.".into(), "/code".into()),
+            "code" => ("Open the folder for my garden club website and make the opening times easier to read.".into(), "/code Make the opening times on my garden club website easier to read.".into()),
             "training" => ("Open Training and press Start training to try the garden sample, or paste your family's recipes or choose a text file first. Watch the chart as it learns, then press Try it to see what it writes. Leave Train with my group on and everyone in your group gets the finished model. Turn on Add finished models to Ollama to run it with ollama run.".to_owned(), "/training".to_owned()),
             "train-on-marked" => ("In Knowledge, switch on OK to train on for your Recipes folder. Then open Training, choose Use what I marked and press Start training. Or press Make ready for a computer pool and ask Sovra to train on your pool.".to_owned(), "/train-on-marked".to_owned()),
             "teach-real-model" => ("Open Training, paste your grandmother's recipes, then press Download and teach on Small and quick. When it finishes, press Talk to it and ask how to make her apple pie, with the original AI model's answer shown beside it.".to_owned(), "/teach-real-model".to_owned()),
@@ -451,7 +446,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "code",
             "Work on a software project",
-            "Open a folder, or connect a Raspberry Pi or another computer by its address, and say what you want. The helper reads the code, makes the changes, runs the tests and shows every change; your files sit beside the conversation. You can keep typing while it works: it reads your message at its next step. When one change spans several files, you approve it once and every file changes together, or none does. Ask for a wiring drawing and it draws one you can open. To build for a board, choose it on Plugins first. Press Deploy to send the project to the board and start it. It can look up a web page and follow the coding skills you keep in your project or home folder.",
+            "Ask in chat to build or change a website, app or program and Sovra takes you to Code by itself, carrying your words with it. Type /code on its own for an empty start and choose the folder the project lives in. Open a folder, or connect a Raspberry Pi or another computer by its address, and say what you want. The helper reads the code, makes the changes, runs the tests and shows every change; your files sit beside the conversation. You can keep typing while it works: it reads your message at its next step. When one change spans several files, you approve it once and every file changes together, or none does. Ask for a wiring drawing and it draws one you can open. To build for a board, choose it on Plugins first. Press Deploy to send the project to the board and start it. It can look up a web page and follow the coding skills you keep in your project or home folder.",
             SkillAction::Code,
             &[],
         ),
@@ -482,13 +477,6 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Let Sovra read folders on your computer so you can ask about them. It shows what it's finding as it goes and sorts everything into plain groups like photos, bills and letters.",
             SkillAction::IndexFolder,
             &["index-file-system", "index-files"],
-        ),
-        action(
-            "file-explorer",
-            "Browse folders and read files",
-            "Choose a folder on your computer, look through its folders and read text files without changing them.",
-            SkillAction::FileExplorer,
-            &[],
         ),
         action(
             "help",
@@ -563,7 +551,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "remote-control",
             "Use Sovra from your phone",
-            "Pair your phone once, then connect to this computer to continue chats and use Sovra.",
+            "Pair your phone once; from then on this computer stays reachable from it, at home or away, even after a restart, until you press Stop.",
             SkillAction::RemoteControl,
             &[],
         ),

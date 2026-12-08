@@ -208,10 +208,10 @@ The interface includes a guided tour, a language picker, Arabic right-to-left
 layout, and adjustable text size. See the [getting started guide](docs/getting-started.md)
 for a tour of the features.
 
-**File explorer** sits beside **New chat** on the main window. Choose a folder,
-open its subfolders and read text files without starting a coding session or
-changing your files. You can also open it from **Skills** using **Browse folders
-and read files**.
+Asking in chat to build or change a website, app or program takes you to
+**Code** by itself, carrying your words; choose the project's folder and the
+helper starts. Type `/code` on its own for an empty start. Click the model name
+at the bottom left to change the model you are working with.
 
 **Code** is a native coding workspace, Sovra's own take on OpenCode and the Claude
 Code desktop app, with no extra program to install. Press **Choose a folder**;
@@ -350,9 +350,10 @@ the [documentation](docs/README.md) for current behavior, and the
   [Models](docs/models.md#choose-an-ai-by-how-hard-the-question-is).
 - Website hosting supports static output; server backends and server-side
   rendering are not hosted. Hosting stops when Sovra closes.
-- Phone control pairs with the [SovraiOS](https://github.com/Sovra-AI/SovraiOS) and
+- Phone control pairs with the [SovraiOSNative](https://github.com/Sovra-AI/SovraiOSNative) and
   [SovraAndroid](https://github.com/Sovra-AI/SovraAndroid) apps, built from source;
-  no store release is published. Groups support borrowing another computer's AI for chat; embedding and indexing work are not handed off.
+  no store release is published. Once a phone is paired the computer stays reachable
+  from it, including after a restart, until you press **Stop phone control**. Groups support borrowing another computer's AI for chat; embedding and indexing work are not handed off.
 - Training teaches small built-in models, or a helper on one of three listed
   open AI models, from text you choose; other pretrained models cannot be
   imported. A run started with your group sends
