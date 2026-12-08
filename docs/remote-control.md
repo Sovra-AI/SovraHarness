@@ -185,7 +185,7 @@ or construct target IDs; discard them on reconnect.
 
 A label is a control's name, cut at 1,024 characters, or something to read. What is
 read (roles `Article`, `Comment`, `Code`, `Figure`, `Terminal`, `Note`, `Status`,
-`Alert`, `Legend`) keeps up to 12,000 characters, within 384 KiB for one observation;
+`Alert`, `Legend`) keeps up to 12,000 characters, within 128 KiB for one observation;
 elements on screen are reported first, so they keep their text when that allowance
 runs out, and the rest are cut like names. A label that was cut ends with `…`.
 

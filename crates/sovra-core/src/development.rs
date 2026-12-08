@@ -12,7 +12,9 @@ pub const MAX_LABEL_CHARS: usize = 1024;
 pub const MAX_READING_CHARS: usize = 12_000;
 /// All the long reading labels of one observation together, so a long conversation
 /// cannot grow a reply without bound. Past it, reading labels are cut like names.
-pub const MAX_READING_BYTES: usize = 384 * 1024;
+/// Kept modest: a phone asks every two seconds, and away from home the answer travels
+/// through a relay that throttles a computer sending too much.
+pub const MAX_READING_BYTES: usize = 128 * 1024;
 /// Ends a label that was cut, so a reader can tell there was more.
 pub const CUT_MARK: char = '…';
 
