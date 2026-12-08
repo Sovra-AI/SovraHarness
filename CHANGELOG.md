@@ -32,7 +32,8 @@ package version.
     window, which nobody at the phone could see or close; the page says to type the
     folder's path instead.
   - The current choice of how much the helper may do, the open project, the open file
-    and the open panels are now said, not only shown.
+    and the open panels are now said, not only shown. Each of the project's pickers
+    (permission mode, model, language, how much the helper thinks) says what it is set to.
   - What a phone reads is written down in `docs/remote-control.md` ("Code on a phone")
     and kept as real observations in `crates/sovra-ui/tests/fixtures/phone/`, which the
     phone apps test against.

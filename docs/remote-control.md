@@ -253,7 +253,7 @@ test their readers against. Change a name there and the phone apps change with i
 | The top bar | `Button` | `Projects`, `New project`, `Files`, `More: …`, `<Run> this project`, `Deploy to <board>` |
 | The files | `Group` | `Files`; `Folder <name>` and `Open <name>` buttons, indented by depth, `<n> changed by the helper`, `See the change to <name>` |
 | The open file | `Group` | `File viewer`; a `Code` element named `<path>` then the file's text, or a `Figure` with what the helper changed in it; `Back to the conversation` where the viewer takes the whole pane |
-| The project's settings | `Group` | `More for this project` |
+| The project's settings | `Group` | `More for this project`; each picker is a `ComboBox` named `<setting>: <what it is set to>`, the settings being `Code permission mode`, `Code session model`, `Language for new code` and `How much the helper thinks` |
 | Where a board project runs | `Group` | `Where this project runs` |
 | The goal | `Group` | `Goal` |
 
@@ -264,6 +264,12 @@ conversation. A press needs a visible target; scroll the conversation to it firs
 In a window too narrow for them side by side, Code shows one of the projects list, the
 files, the file viewer or the conversation. A phone reads whichever is there and uses
 `Close`, `Back to the conversation`, `Files` and `Projects` to move between them.
+
+The settings scroll on their own above the conversation, and both are reported as tall as
+their content, so below the settings' window the two overlap on paper. An open picker
+reports its search box (`Search...`) but not its choices: a phone chooses by typing the
+choice there and pressing Enter, and reads the picker's name again to see what it is now
+set to.
 
 **Choose a folder…** opens a window of the computer's own, which a phone can neither see
 nor close. Pressed through phone control it does not open; the page says to type the

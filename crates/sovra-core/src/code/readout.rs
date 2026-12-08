@@ -27,6 +27,15 @@ pub const MORE: &str = "More for this project";
 pub const CONNECT: &str = "Where this project runs";
 /// The goal the helper is working toward.
 pub const GOAL: &str = "Goal";
+/// The project's settings, each named with its current choice after a colon.
+pub const SETTING_MODE: &str = "Code permission mode";
+pub const SETTING_MODEL: &str = "Code session model";
+pub const SETTING_LANGUAGE: &str = "Language for new code";
+pub const SETTING_THINKING: &str = "How much the helper thinks";
+/// Said for a project that uses whatever model chat uses.
+pub const CHAT_MODEL: &str = "Use the chat model";
+/// Said for a project with no preferred language.
+pub const ANY_LANGUAGE: &str = "Let the helper decide";
 /// Joins the parts of a step or plan item: what it is, then the state it is in.
 pub const SEPARATOR: &str = " · ";
 /// The first line of a change, before the file's path.
@@ -129,6 +138,12 @@ pub fn option_label(header: &str, option: &str) -> String {
     } else {
         format!("{header}: {option}")
     }
+}
+
+/// `How much the helper thinks: Think a little`: a setting and what it is set to. A
+/// picker shows its choice only as text inside it, which is never reported.
+pub fn setting_label(name: &str, value: &str) -> String {
+    format!("{name}: {value}")
 }
 
 /// The request waiting on the Start page, said in full (the page shows a short form).
@@ -287,5 +302,9 @@ mod tests {
             "big.txt\n".len() + crate::development::MAX_READING_CHARS
         );
         assert_eq!(drawing_label("plan.svg"), "plan.svg, a drawing");
+        assert_eq!(
+            setting_label(SETTING_THINKING, "Think hard"),
+            "How much the helper thinks: Think hard"
+        );
     }
 }

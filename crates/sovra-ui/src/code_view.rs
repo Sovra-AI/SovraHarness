@@ -1243,7 +1243,7 @@ impl CodeView {
                 select.set_selected_value(&session.mode.label().to_owned(), window, cx);
             }
         });
-        let mut choices = vec![Choice::new("default", "Use the chat model")];
+        let mut choices = vec![Choice::new("default", readout::CHAT_MODEL)];
         choices.extend(self.choices.iter().map(|choice| {
             Choice::new(
                 &model_value(&choice.key),
@@ -1267,7 +1267,7 @@ impl CodeView {
                 &format!("{} · unavailable", key.model_id),
             ));
         }
-        let languages: Vec<Choice> = std::iter::once(Choice::new("any", "Let the helper decide"))
+        let languages: Vec<Choice> = std::iter::once(Choice::new("any", readout::ANY_LANGUAGE))
             .chain(LANGUAGES.iter().map(|name| Choice::new(name, name)))
             .collect();
         let session_language = snapshot
@@ -1974,7 +1974,10 @@ impl CodeView {
                             Select::new(&self.mode)
                                 .cursor_pointer()
                                 .id("code-mode")
-                                .accessibility_label("Code permission mode")
+                                .accessibility_label(readout::setting_label(
+                                    readout::SETTING_MODE,
+                                    session.mode.label(),
+                                ))
                                 .disabled(self.pending.is_some())
                                 .size_full(),
                         ),
@@ -1989,7 +1992,13 @@ impl CodeView {
                             Select::new(&self.model)
                                 .cursor_pointer()
                                 .id("code-model")
-                                .accessibility_label("Code session model")
+                                .accessibility_label(readout::setting_label(
+                                    readout::SETTING_MODEL,
+                                    session
+                                        .model
+                                        .as_ref()
+                                        .map_or(readout::CHAT_MODEL, |key| key.model_id.as_str()),
+                                ))
                                 .disabled(self.pending.is_some())
                                 .size_full(),
                         ),
@@ -2004,7 +2013,10 @@ impl CodeView {
                             Select::new(&self.language)
                                 .cursor_pointer()
                                 .id("code-language")
-                                .accessibility_label("Language for new code")
+                                .accessibility_label(readout::setting_label(
+                                    readout::SETTING_LANGUAGE,
+                                    session.language.as_deref().unwrap_or(readout::ANY_LANGUAGE),
+                                ))
                                 .disabled(self.pending.is_some())
                                 .size_full(),
                         ),
@@ -2019,7 +2031,10 @@ impl CodeView {
                             Select::new(&self.thinking)
                                 .cursor_pointer()
                                 .id("code-thinking-level")
-                                .accessibility_label("How much the helper thinks")
+                                .accessibility_label(readout::setting_label(
+                                    readout::SETTING_THINKING,
+                                    sovra_core::code::code_thinking_label(session.thinking),
+                                ))
                                 .disabled(self.pending.is_some())
                                 .size_full(),
                         ),

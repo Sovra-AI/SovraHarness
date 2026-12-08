@@ -34,6 +34,7 @@ use std::time::{Duration, Instant};
 
 const PHONE: DeviceId = DeviceId([7; 32]);
 const REQUEST: &str = "Build a website for our garden club";
+const MORE_BUTTON: &str = "More: permissions, model, language, instructions, name and git";
 
 /// A window on Code with a phone connected to it.
 struct Desk {
@@ -776,6 +777,83 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
     );
     assert!(has(&opened, "Figure", &change), "{}", names(&opened));
     keep("code-done", &opened);
+
+    // The project's settings open above the conversation and close again.
+    let more = desk.press(cx, "Button", MORE_BUTTON);
+    assert!(has(&more, "Group", readout::MORE), "{}", names(&more));
+    assert!(has(&more, "Button", "Rename"));
+    assert!(has(&more, "Button", "Archive"));
+    // Each setting says what it is set to: a picker's own text is never reported.
+    for setting in [
+        "Code permission mode: Ask first",
+        "Code session model: Use the chat model",
+        "Language for new code: Let the helper decide",
+        "How much the helper thinks: Think a little",
+    ] {
+        assert!(
+            has(&more, "ComboBox", setting),
+            "{setting}: {}",
+            names(&more)
+        );
+    }
+    keep("code-more", &more);
+    // A setting opens its choices, each one something to press.
+    let choices = desk.press(cx, "ComboBox", "How much the helper thinks: Think a little");
+    keep("code-more-choices", &choices);
+    // The choices themselves are not reported, but the picker's own search box is: a
+    // phone picks one by typing its name there and pressing Enter.
+    assert_eq!(
+        anywhere(
+            &choices,
+            "ComboBox",
+            "How much the helper thinks: Think a little"
+        )
+        .expect("the picker")["expanded"],
+        true
+    );
+    let search = elements(&choices)
+        .iter()
+        .find(|element| element["visible"] == true && element["label"] == "Search...")
+        .unwrap_or_else(|| panic!("no search box in the open picker: {}", names(&choices)))["target"]
+        .as_str()
+        .expect("a target")
+        .to_owned();
+    desk.phone(
+        cx,
+        choices["revision"].as_str(),
+        UiRequest::Click { target: search },
+    )
+    .expect("the search box takes the keyboard");
+    let view = desk.look(cx);
+    desk.phone(
+        cx,
+        view["revision"].as_str(),
+        UiRequest::Type {
+            text: "Think hard".into(),
+        },
+    )
+    .expect("the choice is typed");
+    settle(cx);
+    let view = desk.look(cx);
+    desk.phone(
+        cx,
+        view["revision"].as_str(),
+        UiRequest::Key {
+            key: "enter".into(),
+        },
+    )
+    .expect("Enter chooses it");
+    settle(cx);
+    let sent = desk.sent();
+    assert!(
+        sent.contains(&CodeCommand::SetThinking {
+            session_id: "garden".into(),
+            level: sovra_core::ai_tiers::ThinkingLevel::High,
+        }),
+        "{sent:?}"
+    );
+    let closed = desk.press(cx, "Button", MORE_BUTTON);
+    assert!(!has(&closed, "Group", readout::MORE));
 
     // Files, beside the conversation at this width: the tree and what the helper changed.
     assert!(has(&opened, "Group", readout::FILES));

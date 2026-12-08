@@ -11,7 +11,7 @@
       "expanded": null,
       "bounds": {
         "x": 889.0,
-        "y": -2900.0,
+        "y": -2882.0,
         "width": 367.0,
         "height": 3556.0
       }
@@ -27,7 +27,7 @@
       "expanded": null,
       "bounds": {
         "x": 889.0,
-        "y": -918.0,
+        "y": -900.0,
         "width": 367.0,
         "height": 1107.0
       }
@@ -229,7 +229,7 @@
       "label": "Run this project",
       "role": "Button",
       "visible": true,
-      "disabled": null,
+      "disabled": true,
       "checked": null,
       "selected": null,
       "expanded": null,
@@ -257,6 +257,22 @@
       }
     },
     {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-operation-status\")]",
+      "label": "Saving your session…",
+      "role": "Status",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 256.0,
+        "y": 87.0,
+        "width": 1024.0,
+        "height": 18.0
+      }
+    },
+    {
       "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-files\")]",
       "label": "Files",
       "role": "Group",
@@ -267,9 +283,9 @@
       "expanded": null,
       "bounds": {
         "x": 256.0,
-        "y": 87.0,
+        "y": 105.0,
         "width": 255.0,
-        "height": 707.0
+        "height": 689.0
       }
     },
     {
@@ -283,9 +299,9 @@
       "expanded": null,
       "bounds": {
         "x": 512.0,
-        "y": 87.0,
+        "y": 105.0,
         "width": 352.0,
-        "height": 707.0
+        "height": 689.0
       }
     },
     {
@@ -299,9 +315,9 @@
       "expanded": null,
       "bounds": {
         "x": 865.0,
-        "y": 87.0,
+        "y": 105.0,
         "width": 415.0,
-        "height": 460.0
+        "height": 442.0
       }
     },
     {
@@ -337,38 +353,6 @@
       }
     },
     {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-files\"), Name(\"code-files-scroll\")]",
-      "label": null,
-      "role": null,
-      "visible": true,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 256.0,
-        "y": 125.5,
-        "width": 255.0,
-        "height": 668.5
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-files\"), Name(\"code-files-scroll\"), Name(\"gpui_component::input::input::Input\"), Name(\"code-find-file\")]",
-      "label": null,
-      "role": null,
-      "visible": true,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 264.0,
-        "y": 125.5,
-        "width": 239.0,
-        "height": 32.0
-      }
-    },
-    {
       "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-chat\"), Name(\"label\"), NamedInteger(\"nav-label\", 0)]",
       "label": null,
       "role": null,
@@ -401,6 +385,38 @@
       }
     },
     {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-files\"), Name(\"code-files-scroll\")]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 256.0,
+        "y": 143.5,
+        "width": 255.0,
+        "height": 650.5
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-files\"), Name(\"code-files-scroll\"), Name(\"gpui_component::input::input::Input\"), Name(\"code-find-file\")]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 264.0,
+        "y": 143.5,
+        "width": 239.0,
+        "height": 32.0
+      }
+    },
+    {
       "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-files\"), Name(\"code-files-scroll\"), Name(\"gpui_component::input::input::Input\"), Name(\"code-find-file\"), View(EntityId(284v1)), Name(\"input-state\")]",
       "label": "Find a file by name",
       "role": "TextInput",
@@ -411,7 +427,7 @@
       "expanded": null,
       "bounds": {
         "x": 275.0,
-        "y": 131.5,
+        "y": 149.5,
         "width": 217.0,
         "height": 20.0
       }
@@ -475,7 +491,7 @@
       "expanded": null,
       "bounds": {
         "x": 260.0,
-        "y": 161.5,
+        "y": 179.5,
         "width": 247.0,
         "height": 36.0
       }
@@ -529,22 +545,6 @@
       }
     },
     {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-workspace-scroll\"), Name(\"code-transcript\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), NamedInteger(\"code-save-reply\", 4)]",
-      "label": "Save this answer to Saved work",
-      "role": "Button",
-      "visible": true,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 889.0,
-        "y": 197.0,
-        "width": 367.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-plugins\")]",
       "label": "Plugins",
       "role": "Button",
@@ -561,18 +561,18 @@
       }
     },
     {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-files\"), Name(\"code-files-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-file-README.md\")]",
-      "label": "Open README.md",
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-workspace-scroll\"), Name(\"code-transcript\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), NamedInteger(\"code-save-reply\", 4)]",
+      "label": "Save this answer to Saved work",
       "role": "Button",
       "visible": true,
       "disabled": null,
-      "checked": false,
+      "checked": null,
       "selected": null,
       "expanded": null,
       "bounds": {
-        "x": 260.0,
-        "y": 215.5,
-        "width": 247.0,
+        "x": 889.0,
+        "y": 215.0,
+        "width": 367.0,
         "height": 36.0
       }
     },
@@ -606,6 +606,22 @@
         "y": 219.0,
         "width": 14.0,
         "height": 14.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-files\"), Name(\"code-files-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-file-README.md\")]",
+      "label": "Open README.md",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": false,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 260.0,
+        "y": 233.5,
+        "width": 247.0,
+        "height": 36.0
       }
     },
     {
@@ -667,25 +683,9 @@
       "expanded": null,
       "bounds": {
         "x": 260.0,
-        "y": 251.5,
+        "y": 269.5,
         "width": 247.0,
         "height": 36.0
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-workspace-scroll\"), Name(\"code-transcript\"), NamedInteger(\"code-call\", 6950728079415)]",
-      "label": "Edit src/app.js · Done",
-      "role": "ListItem",
-      "visible": true,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": true,
-      "bounds": {
-        "x": 906.0,
-        "y": 258.0,
-        "width": 333.0,
-        "height": 18.0
       }
     },
     {
@@ -702,6 +702,22 @@
         "y": 272.0,
         "width": 239.0,
         "height": 28.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-workspace-scroll\"), Name(\"code-transcript\"), NamedInteger(\"code-call\", 6950728079415)]",
+      "label": "Edit src/app.js · Done",
+      "role": "ListItem",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": true,
+      "bounds": {
+        "x": 906.0,
+        "y": 276.0,
+        "width": 333.0,
+        "height": 18.0
       }
     },
     {
@@ -737,38 +753,6 @@
       }
     },
     {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-workspace-scroll\"), Name(\"code-transcript\"), NamedInteger(\"code-diff\", 6950728079415)]",
-      "label": "Changes to src/app.js\n− const title = 'Hello';\n+ const title = 'Garden club';\n  export function greet() {\n−   return title;\n+   return `Welcome to ${title}`;\n  }",
-      "role": "Figure",
-      "visible": true,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 906.0,
-        "y": 284.0,
-        "width": 333.0,
-        "height": 125.0
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-files\"), Name(\"code-files-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-changes-toggle\")]",
-      "label": "1 changed by the helper",
-      "role": "Button",
-      "visible": true,
-      "disabled": null,
-      "checked": true,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 260.0,
-        "y": 291.5,
-        "width": 247.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-schedules\")]",
       "label": "Schedules",
       "role": "Button",
@@ -782,6 +766,22 @@
         "y": 302.0,
         "width": 239.0,
         "height": 28.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-workspace-scroll\"), Name(\"code-transcript\"), NamedInteger(\"code-diff\", 6950728079415)]",
+      "label": "Changes to src/app.js\n− const title = 'Hello';\n+ const title = 'Garden club';\n  export function greet() {\n−   return title;\n+   return `Welcome to ${title}`;\n  }",
+      "role": "Figure",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 906.0,
+        "y": 302.0,
+        "width": 333.0,
+        "height": 125.0
       }
     },
     {
@@ -817,17 +817,17 @@
       }
     },
     {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-files\"), Name(\"code-files-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-change-src/app.js\")]",
-      "label": "See the change to app.js",
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-files\"), Name(\"code-files-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-changes-toggle\")]",
+      "label": "1 changed by the helper",
       "role": "Button",
       "visible": true,
       "disabled": null,
-      "checked": false,
+      "checked": true,
       "selected": null,
       "expanded": null,
       "bounds": {
         "x": 260.0,
-        "y": 331.5,
+        "y": 309.5,
         "width": 247.0,
         "height": 36.0
       }
@@ -878,6 +878,22 @@
         "y": 339.0,
         "width": 14.0,
         "height": 14.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-files\"), Name(\"code-files-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-change-src/app.js\")]",
+      "label": "See the change to app.js",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": false,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 260.0,
+        "y": 349.5,
+        "width": 247.0,
+        "height": 36.0
       }
     },
     {
@@ -955,7 +971,7 @@
       "expanded": null,
       "bounds": {
         "x": 611.0,
-        "y": 398.0,
+        "y": 407.0,
         "width": 154.0,
         "height": 22.5
       }
@@ -1009,22 +1025,6 @@
       }
     },
     {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-workspace-scroll\"), Name(\"code-transcript\"), NamedInteger(\"code-call\", 210628119698)]",
-      "label": "Ask: Sign-ups · Done",
-      "role": "ListItem",
-      "visible": true,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 906.0,
-        "y": 443.0,
-        "width": 333.0,
-        "height": 18.0
-      }
-    },
-    {
       "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-my-ais\")]",
       "label": "My AIs",
       "role": "Button",
@@ -1073,18 +1073,18 @@
       }
     },
     {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-workspace-scroll\"), Name(\"code-transcript\"), NamedInteger(\"code-notice\", 7)]",
-      "label": "Older messages were summarised to make room.",
-      "role": "Note",
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-workspace-scroll\"), Name(\"code-transcript\"), NamedInteger(\"code-call\", 210628119698)]",
+      "label": "Ask: Sign-ups · Done",
+      "role": "ListItem",
       "visible": true,
       "disabled": null,
       "checked": null,
       "selected": null,
       "expanded": null,
       "bounds": {
-        "x": 889.0,
-        "y": 486.0,
-        "width": 367.0,
+        "x": 906.0,
+        "y": 461.0,
+        "width": 333.0,
         "height": 18.0
       }
     },
@@ -1137,9 +1137,9 @@
       }
     },
     {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-workspace-scroll\"), Name(\"code-transcript\"), Name(\"code-todos\")]",
-      "label": "Plan",
-      "role": "List",
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-workspace-scroll\"), Name(\"code-transcript\"), NamedInteger(\"code-notice\", 7)]",
+      "label": "Older messages were summarised to make room.",
+      "role": "Note",
       "visible": true,
       "disabled": null,
       "checked": null,
@@ -1147,9 +1147,9 @@
       "expanded": null,
       "bounds": {
         "x": 889.0,
-        "y": 520.0,
+        "y": 504.0,
         "width": 367.0,
-        "height": 102.0
+        "height": 18.0
       }
     },
     {
@@ -1198,6 +1198,22 @@
         "y": 525.0,
         "width": 116.5,
         "height": 28.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-workspace-scroll\"), Name(\"code-transcript\"), Name(\"code-todos\")]",
+      "label": "Plan",
+      "role": "List",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 889.0,
+        "y": 538.0,
+        "width": 367.0,
+        "height": 102.0
       }
     },
     {
@@ -1269,7 +1285,7 @@
       "label": "Ask first",
       "role": "Button",
       "visible": true,
-      "disabled": null,
+      "disabled": true,
       "checked": true,
       "selected": null,
       "expanded": null,
@@ -1301,7 +1317,7 @@
       "label": "Edits allowed",
       "role": "Button",
       "visible": true,
-      "disabled": null,
+      "disabled": true,
       "checked": false,
       "selected": null,
       "expanded": null,
@@ -1317,7 +1333,7 @@
       "label": "Plan only",
       "role": "Button",
       "visible": true,
-      "disabled": null,
+      "disabled": true,
       "checked": false,
       "selected": null,
       "expanded": null,
@@ -1333,7 +1349,7 @@
       "label": "Auto",
       "role": "Button",
       "visible": true,
-      "disabled": null,
+      "disabled": true,
       "checked": false,
       "selected": null,
       "expanded": null,
@@ -1499,7 +1515,7 @@
       "expanded": null,
       "bounds": {
         "x": 928.0,
-        "y": -2900.0,
+        "y": -2882.0,
         "width": 328.0,
         "height": 39.0
       }
@@ -1515,7 +1531,7 @@
       "expanded": null,
       "bounds": {
         "x": 889.0,
-        "y": -2845.0,
+        "y": -2827.0,
         "width": 367.0,
         "height": 1763.0
       }
@@ -1531,7 +1547,7 @@
       "expanded": null,
       "bounds": {
         "x": 889.0,
-        "y": -1074.0,
+        "y": -1056.0,
         "width": 367.0,
         "height": 36.0
       }
@@ -1547,7 +1563,7 @@
       "expanded": false,
       "bounds": {
         "x": 906.0,
-        "y": -1013.0,
+        "y": -995.0,
         "width": 333.0,
         "height": 18.0
       }
@@ -1563,7 +1579,7 @@
       "expanded": null,
       "bounds": {
         "x": 1166.0,
-        "y": -1013.0,
+        "y": -995.0,
         "width": 51.0,
         "height": 18.0
       }
@@ -1579,7 +1595,7 @@
       "expanded": false,
       "bounds": {
         "x": 906.0,
-        "y": -961.0,
+        "y": -943.0,
         "width": 333.0,
         "height": 18.0
       }
@@ -1595,7 +1611,7 @@
       "expanded": null,
       "bounds": {
         "x": 1173.0,
-        "y": -961.0,
+        "y": -943.0,
         "width": 44.0,
         "height": 18.0
       }
@@ -1771,7 +1787,7 @@
       "expanded": null,
       "bounds": {
         "x": 906.0,
-        "y": 551.0,
+        "y": 569.0,
         "width": 333.0,
         "height": 18.0
       }
@@ -1787,7 +1803,7 @@
       "expanded": null,
       "bounds": {
         "x": 906.0,
-        "y": 573.0,
+        "y": 591.0,
         "width": 333.0,
         "height": 18.0
       }
@@ -1803,7 +1819,7 @@
       "expanded": null,
       "bounds": {
         "x": 906.0,
-        "y": 595.0,
+        "y": 613.0,
         "width": 333.0,
         "height": 18.0
       }
@@ -1819,16 +1835,16 @@
       "expanded": null,
       "bounds": {
         "x": 889.0,
-        "y": 638.0,
+        "y": 656.0,
         "width": 367.0,
         "height": 18.0
       }
     }
   ],
-  "total": 114,
+  "total": 115,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
-  "revision": "1c588b04883b7e5e"
+  "revision": "a010a3468b7b6026"
 }
