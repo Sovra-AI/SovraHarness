@@ -24,6 +24,18 @@ package version.
   data), before your whole home folder or anything broader, before a path it cannot
   place, and before a command that changes something outside the project. Your own
   ask and deny rules still win, and the other modes ask as before.
+- **A cleaner message box in Code.** The five stacked rows (goal buttons, the model,
+  four mode buttons, the box, a status line) are one box like the chat's: your words on
+  top and one row under them with how much the helper asks, the model, **Undo** and a
+  round Send or Stop button. The mode is one button that opens a short list saying what
+  each mode does (Shift+Tab still switches). A goal is one line with **Pause** and
+  **Clear**. The conversation gets the room back.
+- **A clearer More panel in Code.** Each choice now sits under its name (**Model**,
+  **How much it thinks**, **Language for new code**), the permission mode is no longer
+  listed a second time there, git has its own section, and a cross closes the panel.
+  Sending a request closes it too. In a short window at a large text size, More and the
+  message box no longer push the box under the window's edge.
+
 - **Your computer stays reachable from your phone.** Once a phone is paired, phone
   access comes back on by itself every time Sovra starts, with a fresh activation
   and no pairing code, until you press **Stop phone control**; Stop holds across
