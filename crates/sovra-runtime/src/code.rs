@@ -29,7 +29,7 @@ use sovra_core::{
     Event,
     code::{
         CodeAnswer, CodeCommand, CodeEvent, CodeSessionSummary, MAX_PROMPT_BYTES, PermissionMode,
-        ProjectFiles, RuleTarget, default_session_title, normalize_session_title,
+        ProjectFiles, RuleTarget, default_session_title, inbox::Delivery, normalize_session_title,
     },
     models::ModelKey,
 };
@@ -226,6 +226,8 @@ enum Report {
 fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
     match command {
         CodeCommand::Send { session_id, .. }
+        | CodeCommand::Queue { session_id, .. }
+        | CodeCommand::SendQueued { session_id, .. }
         | CodeCommand::Goal { session_id, .. }
         | CodeCommand::Deploy { session_id }
         | CodeCommand::Run { session_id }
@@ -266,6 +268,7 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::CloseFile { .. }
         | CodeCommand::SaveFile { .. }
         | CodeCommand::ExportConversation { .. }
+        | CodeCommand::Unqueue { .. }
         | CodeCommand::FindFiles { .. } => None,
     }
 }
@@ -903,7 +906,40 @@ impl Actor {
             CodeCommand::Send { session_id, prompt } => {
                 if let Some(input) = sovra_core::code::goal::slash_input(&prompt) {
                     self.goal_command(session_id, input.to_owned()).await?;
+                } else if self.busy(&session_id) {
+                    self.enqueue(&session_id, &prompt, Delivery::Steer).await?;
                 } else {
+                    self.send(session_id, prompt).await?;
+                }
+            }
+            CodeCommand::Queue { session_id, prompt } => {
+                if self.busy(&session_id) {
+                    self.enqueue(&session_id, &prompt, Delivery::Queue).await?;
+                } else {
+                    self.send(session_id, prompt).await?;
+                }
+            }
+            CodeCommand::Unqueue { session_id, id } => {
+                if let Some(live) = self.live.get(&session_id) {
+                    live.shared.with_inbox(|inbox| inbox.remove(id));
+                    let event = live.shared.inbox_event();
+                    self.emit(event).await;
+                }
+            }
+            CodeCommand::SendQueued { session_id, id } => {
+                let busy = self.busy(&session_id);
+                let Some(live) = self.live.get(&session_id) else {
+                    return Err("Open this session first.".into());
+                };
+                let now = if busy {
+                    live.shared.with_inbox(|inbox| inbox.steer(id));
+                    None
+                } else {
+                    live.shared.with_inbox(|inbox| inbox.take(id))
+                };
+                let event = live.shared.inbox_event();
+                self.emit(event).await;
+                if let Some(prompt) = now {
                     self.send(session_id, prompt).await?;
                 }
             }
@@ -1785,6 +1821,80 @@ impl Actor {
         Ok(live)
     }
 
+    /// Whether the session's helper is working (or about to), so a message waits.
+    fn busy(&self, session_id: &str) -> bool {
+        self.slash_runs.contains_key(session_id)
+            || self
+                .live
+                .get(session_id)
+                .is_some_and(|live| live.run.is_some())
+    }
+
+    async fn enqueue(
+        &mut self,
+        session_id: &str,
+        prompt: &str,
+        delivery: Delivery,
+    ) -> Result<(), String> {
+        if prompt.trim().is_empty() {
+            return Err("Describe what you'd like the helper to do.".into());
+        }
+        if prompt.len() > MAX_PROMPT_BYTES {
+            return Err("This message is over 64 KiB. Shorten it and send again.".into());
+        }
+        let live = self
+            .live
+            .get(session_id)
+            .ok_or("Open this session first.")?;
+        if live
+            .shared
+            .with_inbox(|inbox| inbox.push(prompt, delivery))
+            .is_none()
+        {
+            return Err(format!(
+                "{} messages are already waiting. Remove one or wait for the helper.",
+                sovra_core::code::inbox::MAX_WAITING
+            ));
+        }
+        let event = live.shared.inbox_event();
+        self.emit(event).await;
+        Ok(())
+    }
+
+    /// A turn that was stopped or failed keeps what was typed meanwhile, but a
+    /// steered message must not slip into whatever request comes next.
+    async fn hold_inbox(&mut self, session_id: &str) {
+        if let Some(live) = self.live.get(session_id)
+            && live.shared.with_inbox(sovra_core::code::inbox::Inbox::hold)
+        {
+            let event = live.shared.inbox_event();
+            self.emit(event).await;
+        }
+    }
+
+    /// Sends the oldest waiting message once a turn ended on its own. Returns
+    /// whether a new turn started.
+    async fn send_waiting(&mut self, session_id: &str) -> bool {
+        let Some(live) = self.live.get(session_id) else {
+            return false;
+        };
+        let Some(prompt) = live
+            .shared
+            .with_inbox(sovra_core::code::inbox::Inbox::take_next)
+        else {
+            return false;
+        };
+        let event = live.shared.inbox_event();
+        self.emit(event).await;
+        match self.send(session_id.to_owned(), prompt).await {
+            Ok(()) => true,
+            Err(message) => {
+                self.emit(CodeEvent::Error(message)).await;
+                false
+            }
+        }
+    }
+
     async fn send(&mut self, session_id: String, prompt: String) -> Result<(), String> {
         if self.slash_runs.contains_key(&session_id)
             || self
@@ -2322,6 +2432,9 @@ impl Actor {
             let run = live.run.take();
             let error = done.error.clone();
             self.end_turn(&done.session_id, done.error, false).await;
+            if error.is_some() {
+                self.hold_inbox(&done.session_id).await;
+            }
             if let Some(run) = run.filter(|run| run.stopping) {
                 // What was asked of this session while it stopped, in order.
                 for command in run.deferred {
@@ -2330,6 +2443,11 @@ impl Actor {
                 return;
             }
             self.start_git(&done.session_id, GitAction::Refresh);
+            // What was queued meanwhile goes first; the goal and background results
+            // carry on after it.
+            if error.is_none() && self.send_waiting(&done.session_id).await {
+                return;
+            }
             if let Err(message) = self
                 .goal_after_turn(&done.session_id, error.as_deref())
                 .await

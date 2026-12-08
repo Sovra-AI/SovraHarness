@@ -260,6 +260,10 @@ impl ProjectAccess for WaitingAccess {
         self.inner.plan_open()
     }
 
+    fn take_steering(&self) -> Vec<String> {
+        self.inner.take_steering()
+    }
+
     async fn call(&self, call_id: &str, request: CodeToolRequest) -> CodeToolOutcome {
         let _wait = self.waits.begin();
         self.inner.call(call_id, request).await
@@ -517,7 +521,21 @@ impl CodeHelper {
         }
         let mut reply = self.run_once(turn, deltas).await?;
         let mut nudges = 0;
-        while should_nudge(&reply, self.unfinished_plan_items(turn), nudges) {
+        loop {
+            // A message steered in while the last step wrote its reply: the turn
+            // carries on with it, as `OpenCode` delivers before the next model call.
+            let steered = self.access.take_steering();
+            if !steered.is_empty() {
+                let follow = CodeTurn {
+                    prompt: sovra_core::code::inbox::steering_prompt(&steered),
+                    ..turn.clone()
+                };
+                reply = self.run_once(&follow, deltas).await?;
+                continue;
+            }
+            if !should_nudge(&reply, self.unfinished_plan_items(turn), nudges) {
+                break;
+            }
             nudges += 1;
             let _ = deltas
                 .send(CodeDelta::Nudged {
@@ -1269,7 +1287,12 @@ impl Tool for CodeTool {
     async fn execute(&self, ctx: Arc<dyn ToolContext>, args: Value) -> adk_core::Result<Value> {
         let request = parse(self.kind, &args).map_err(adk_core::AdkError::tool)?;
         let outcome = self.access.call(ctx.function_call_id(), request).await;
-        Ok(outcome.report_for_model())
+        // What the developer typed meanwhile goes in with this result, so the helper
+        // reads it before its next model call and keeps it in its history.
+        Ok(sovra_core::code::inbox::with_steering(
+            outcome.report_for_model(),
+            &self.access.take_steering(),
+        ))
     }
 }
 

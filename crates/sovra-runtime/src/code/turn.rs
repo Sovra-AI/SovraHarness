@@ -97,6 +97,9 @@ pub(super) struct Shared {
     /// The engine's pay-as-you-go key had no credit, so this project starts the
     /// engine without it and the person's plan sign-in is used.
     pub(super) engine_without_key: AtomicBool,
+    /// Messages typed while the helper works. The actor adds and removes them;
+    /// the running turn takes the steered ones between steps.
+    pub(super) inbox: Mutex<sovra_core::code::inbox::Inbox>,
 }
 
 impl Shared {
@@ -161,6 +164,7 @@ impl Shared {
             wake: Mutex::new(None),
             engine_session: Mutex::new(None),
             engine_without_key: AtomicBool::new(false),
+            inbox: Mutex::new(sovra_core::code::inbox::Inbox::default()),
         }
     }
 
@@ -436,6 +440,21 @@ impl Shared {
 
     pub(super) fn set_wake(&self, wake: async_channel::Sender<String>) {
         *lock(&self.wake) = Some(wake);
+    }
+
+    pub(super) fn with_inbox<R>(
+        &self,
+        change: impl FnOnce(&mut sovra_core::code::inbox::Inbox) -> R,
+    ) -> R {
+        change(&mut lock(&self.inbox))
+    }
+
+    /// The waiting messages, for [`CodeEvent::Inbox`].
+    pub(super) fn inbox_event(&self) -> CodeEvent {
+        CodeEvent::Inbox {
+            session_id: self.session_id.clone(),
+            messages: lock(&self.inbox).messages().to_vec(),
+        }
     }
 
     pub(super) fn has_notices(&self) -> bool {
@@ -1587,6 +1606,24 @@ impl ProjectAccess for Access {
 
     fn plan_open(&self) -> usize {
         self.shared.plan_open.load(Ordering::Relaxed)
+    }
+
+    fn take_steering(&self) -> Vec<String> {
+        if self.agent.is_some() {
+            return Vec::new();
+        }
+        let steered = lock(&self.shared.inbox).take_steering();
+        if !steered.is_empty() {
+            // Shown where the helper read them, then the inbox without them.
+            for prompt in &steered {
+                let _ = self.events.try_send(Event::Code(CodeEvent::Steered {
+                    session_id: self.shared.session_id.clone(),
+                    prompt: prompt.clone(),
+                }));
+            }
+            let _ = self.events.try_send(Event::Code(self.shared.inbox_event()));
+        }
+        steered
     }
 
     async fn call(&self, call_id: &str, request: CodeToolRequest) -> CodeToolOutcome {

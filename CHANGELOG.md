@@ -15,10 +15,9 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
-- **Code: built-in commands.** Type `/` in Code for `/init`, `/review`, `/undo`,
-  `/compact`, `/new`, `/rename`, `/models`, `/agents`, `/copy`, `/export` and `/help`.
-  Project commands with the same name still take priority. The scrollable menu lists up
-  to 24 choices and scrolls with the box.
+- **Code: keep typing while the helper works.** Enter gives a message to the helper at its next step; ⌘Enter waits until the turn ends and sends it. Waiting messages show above the box with **Send now** and **Remove**. Stop keeps them without letting them slip into another request.
+
+- **Code: built-in commands.** Type `/` in Code for `/init`, `/review`, `/undo`, `/compact`, `/new`, `/rename`, `/models`, `/agents`, `/copy`, `/export` and `/help`. Project commands with the same name still take priority. The scrollable menu lists up to 24 choices and scrolls with the box.
 
 - **Code: answer the helper your way, and edit files yourself.** Approval cards can save an
   always-allow choice for this project or pass your correction back to the helper. Questions

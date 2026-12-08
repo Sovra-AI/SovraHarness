@@ -5,6 +5,7 @@
 mod files;
 mod git;
 mod goal;
+mod inbox;
 mod transcript;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -161,6 +162,8 @@ struct Carried {
 
 struct Snapshot {
     goal: Option<sovra_core::code::goal::GoalState>,
+    /// Messages typed while the helper works, oldest first.
+    inbox: Vec<sovra_core::code::inbox::QueuedMessage>,
     active: Option<CodeSessionSummary>,
     rows: Vec<SessionRow>,
     files: Vec<String>,
@@ -692,6 +695,11 @@ impl CodeView {
                 .as_ref()
                 .and_then(|session| state.goals.get(&session.id))
                 .cloned(),
+            inbox: active
+                .as_ref()
+                .and_then(|session| state.inbox.get(&session.id))
+                .cloned()
+                .unwrap_or_default(),
             files: active
                 .as_ref()
                 .and_then(|s| state.instructions.get(&s.id))
@@ -1062,6 +1070,7 @@ impl CodeView {
             | CodeEvent::DraftSaved { .. }
             | CodeEvent::DraftFailed { .. }
             | CodeEvent::SessionIdle { .. }
+            | CodeEvent::Inbox { .. }
             | CodeEvent::ConversationRestored { .. }
             | CodeEvent::Undone { .. } => {}
             // Summarising and carrying on after a background command are work too.
@@ -1077,6 +1086,7 @@ impl CodeView {
                 self.ensure_turn_ticker(cx);
             }
             CodeEvent::Delta { session_id, .. }
+            | CodeEvent::Steered { session_id, .. }
             | CodeEvent::Preparing { session_id }
             | CodeEvent::Todos { session_id, .. } => {
                 self.last_activity
@@ -1148,11 +1158,25 @@ impl CodeView {
         cx.notify();
     }
 
-    /// Sends `prompt` to the helper and clears the composer.
+    /// Sends `prompt` to the helper and clears the composer. While the helper works
+    /// it is steered in at its next step.
     fn submit(
         &mut self,
         session_id: &str,
         prompt: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.submit_as(session_id, prompt, false, window, cx);
+    }
+
+    /// `queue`: while the helper works, the message waits until it finishes
+    /// (⌘Enter) instead of going in at the next step.
+    fn submit_as(
+        &mut self,
+        session_id: &str,
+        prompt: String,
+        queue: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1221,27 +1245,37 @@ impl CodeView {
             self.run_builtin(session_id, builtin, window, cx);
             return;
         }
-        if self.is_running(session_id, cx) {
+        // A command file runs its shell blocks first, so it waits for the helper.
+        if project_command && self.is_running(session_id, cx) {
             self.notice =
-                Some("The helper is still working. Stop it or wait for it to finish.".into());
+                Some("The helper is still working. Run the command when it finishes.".into());
             cx.notify();
             return;
         }
+        let ask = |prompt: String| {
+            if queue {
+                CodeCommand::Queue {
+                    session_id: session_id.to_owned(),
+                    prompt,
+                }
+            } else {
+                CodeCommand::Send {
+                    session_id: session_id.to_owned(),
+                    prompt,
+                }
+            }
+        };
         let command = match self.slash_target(session_id, &prompt, cx) {
             Some(SlashTarget::Command { name, arguments }) => CodeCommand::RunSlash {
                 session_id: session_id.to_owned(),
                 name,
                 arguments,
             },
-            Some(SlashTarget::Skill { name, rest }) => CodeCommand::Send {
-                session_id: session_id.to_owned(),
-                // The helper loads a skill it sees mentioned as @name.
-                prompt: format!("@{name} {rest}").trim_end().to_owned(),
-            },
-            None => CodeCommand::Send {
-                session_id: session_id.to_owned(),
-                prompt,
-            },
+            // The helper loads a skill it sees mentioned as @name.
+            Some(SlashTarget::Skill { name, rest }) => {
+                ask(format!("@{name} {rest}").trim_end().to_owned())
+            }
+            None => ask(prompt),
         };
         self.dispatch(command, cx);
         // Sending is a wish to watch the work: the conversation gets its room back.
@@ -1787,9 +1821,13 @@ impl CodeView {
                 &input,
                 window,
                 move |view, input, event: &InputEvent, window, cx| {
-                    if let InputEvent::PressEnter { shift: false, .. } = event {
+                    if let InputEvent::PressEnter {
+                        shift: false,
+                        secondary,
+                    } = event
+                    {
                         let prompt = input.read(cx).value().to_string();
-                        view.submit(&send_id, prompt, window, cx);
+                        view.submit_as(&send_id, prompt, *secondary, window, cx);
                         return;
                     }
                     if matches!(event, InputEvent::Change) {
@@ -3038,6 +3076,19 @@ impl CodeView {
             // In a short window the conversation keeps at least half the height.
             .max_h(gpui_kit::relative(0.5))
             .overflow_y_scroll()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .sovra_surface(Surface::Chrome, cx)
+            .children(
+                snapshot
+                    .goal
+                    .as_ref()
+                    .map(|goal| self.goal_panel(&session.id, goal, cx)),
+            )
+            .children(
+                (!snapshot.inbox.is_empty())
+                    .then(|| Self::inbox_panel(&session.id, &snapshot.inbox, cx)),
+            )
             .child(
                 h_flex().w_full().min_w_0().justify_center().child(
                     v_flex()
@@ -3048,14 +3099,7 @@ impl CodeView {
                         .px(t.space.medium)
                         .pt(t.space.small)
                         .pb(t.space.medium)
-                        .children(
-                            snapshot
-                                .goal
-                                .as_ref()
-                                .map(|goal| self.goal_panel(&session.id, goal, cx)),
-                        )
                         .children(slash_menu)
-                        .children(modes)
                         .children(draft_error)
                         .child(field),
                 ),

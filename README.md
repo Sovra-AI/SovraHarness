@@ -81,7 +81,33 @@ right there. Or connect an AI service you already use. You choose, every time.
 | :--- | :--- | :--- |
 | Type your name and start. That is the whole sign-up. | Run an AI on your own computer. No subscription, no usage bill. | Keys for AI services are kept in your computer's own keychain. |
 
-## <img src="docs/assets/readme/icon-share.svg" alt="" width="30" align="absmiddle">&nbsp; Share what you know
+**Code** is a native coding workspace, Sovra's own take on OpenCode and the Claude
+Code desktop app, with no extra program to install. Press **Choose a folder**;
+if the system picker does not appear, enter the folder's path in the fallback
+form. The workspace opens with file previews, the OpenCode assistant and command
+output. Choose the coding model and permissions under **More**. Type what you want
+in the OpenCode panel and press Enter. The helper reads the project, edits files, runs your
+build and tests, and streams every step: each change appears as a `+N −M` diff. In
+**Manual** mode every edit and command waits for **Allow** or **Decline** on its card;
+**Always allow** stops that kind of step asking in this project, and **Tell it what to
+do instead** declines with your own instruction. **Allow all edits** switches the
+session to **Accept edits**; **Plan** only explores and proposes. Files you open can be
+edited and saved (⌘S); a save never overwrites a change the helper made meanwhile. **Undo changes** puts back every file the last request changed, and **Stop**
+ends a request at once. Each session keeps its own model, mode and unsent draft, and
+follows `AGENTS.md` / `CLAUDE.md` from the project. With web search on, the helper
+looks up current documentation, and it can fetch a page you name (a library's docs, an
+issue) as markdown; your rules can block a site or make it ask, and pages on your own
+computer or network are never fetched. Skills in `.opencode/skills`, `.claude/skills` or
+`.agents/skills` (in the project or your home folder) are offered to the helper by name
+and description and loaded when a task matches; write `@skill-name` to use one directly. Board setup remains available through **Plugins → Made by Sovra**. Roadmap:
+[Code workspace roadmap](docs/superpowers/plans/2026-11-27-code-tab-roadmap.md).
+You can keep typing while the Code helper works: Enter sends your message at its next step, while ⌘Enter queues it until the current turn ends. Type `/` in Code for OpenCode's built-in commands (`/init`, `/review`, `/undo`, `/compact`, `/copy`, `/export`, `/help` and more). Type `/goal <objective>` in Code to keep working across turns. A separate reviewer
+checks the evidence before the goal is marked met. Use `/goal pause`, `/goal resume`
+(also `/goal continue`) or `/goal clear`, or the buttons beside the composer.
+Continuing an active goal keeps its objective and progress intact. The Skills page offers
+**Keep working toward a coding goal** with an example. Goals pause after a restart,
+a failure, repeated stalls or 50 continuation rounds; your permission mode still applies.
+The chat-based builder described above remains available.
 
 Make a group for your family or your team, and invite people with a link.
 

@@ -338,6 +338,8 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::CompactionStarted { session_id }
         | CodeEvent::ContinuationStarted { session_id }
         | CodeEvent::SessionIdle { session_id }
+        | CodeEvent::Inbox { session_id, .. }
+        | CodeEvent::Steered { session_id, .. }
         | CodeEvent::Delta { session_id, .. }
         | CodeEvent::Preparing { session_id }
         | CodeEvent::Call { session_id, .. }

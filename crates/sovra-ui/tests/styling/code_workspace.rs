@@ -88,18 +88,19 @@ fn session(id: &str) -> CodeSessionSummary {
 pub(super) fn reveal(
     window: &mut gpui_kit::Window,
     pane: &'static str,
-    id: &str,
+    id: impl Into<gpui_kit::ElementId>,
     cx: &mut gpui_kit::App,
 ) {
+    let id: gpui_kit::ElementId = id.into();
     for _ in 0..200 {
         window.render_frame(cx);
         let bounds = window.find(pane).bounds();
-        if let Some(element) = window.try_find(id.to_owned()) {
+        if let Some(element) = window.try_find(id.clone()) {
             let target = element.bounds();
             assert!(
                 target.left() >= bounds.left() - px(1.)
                     && target.right() <= bounds.right() + px(1.),
-                "{id} exceeds its pane: {target:?} vs {bounds:?}"
+                "{id:?} exceeds its pane: {target:?} vs {bounds:?}"
             );
             if element.visible()
                 && target.top() >= bounds.top()
@@ -121,10 +122,10 @@ pub(super) fn reveal(
         window.scroll(pane, ScrollDelta::Pixels(point(px(0.), px(-32.))), cx);
     }
     let seen = window
-        .try_find(id.to_owned())
+        .try_find(id.clone())
         .map(|element| (element.bounds(), element.visible()));
     panic!(
-        "{id} could not be reached in {pane}: target={seen:?} pane={:?} window={:?}",
+        "{id:?} could not be reached in {pane}: target={seen:?} pane={:?} window={:?}",
         window.find(pane).bounds(),
         window.viewport_size()
     );
@@ -816,7 +817,7 @@ fn the_helpers_question_card_answers_and_skips_at_every_size(cx: &mut TestAppCon
         for choice in [0, 2, 0, 1] {
             let id = format!("code-question-0-{choice}");
             cx.update_window(window.into(), |_, window, cx| {
-                reveal(window, "code-workspace-scroll", &id, cx);
+                reveal(window, "code-workspace-scroll", id.clone(), cx);
                 window.click(id.clone(), cx);
             })
             .unwrap();
@@ -1813,6 +1814,163 @@ fn a_slash_in_the_box_offers_commands_and_skills(cx: &mut TestAppContext) {
                 .all(|command| matches!(command, Command::Code(CodeCommand::SaveDraft { .. }))),
             "/help sends nothing"
         );
+    }
+}
+
+#[gpui_kit::test]
+fn typing_while_the_helper_works_steers_or_waits_at_every_size(cx: &mut TestAppContext) {
+    use sovra_core::code::inbox::{Delivery, QueuedMessage};
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        let s = session("w");
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: vec![s.clone()],
+                sandboxed: false,
+            },
+            cx,
+        );
+        assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+        deliver(&events, CodeEvent::Opened(s.clone()), cx);
+        deliver(
+            &events,
+            CodeEvent::TurnStarted {
+                session_id: "w".into(),
+                prompt: "Tidy the project".into(),
+            },
+            cx,
+        );
+        let action = |commands: &async_channel::Receiver<Command>| {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .find_map(|command| match command {
+                    Command::Code(
+                        CodeCommand::SaveDraft { .. } | CodeCommand::ListFolder { .. },
+                    ) => None,
+                    Command::Code(command) => Some(command),
+                    _ => None,
+                })
+                .expect("a command was sent")
+        };
+        // Enter while it works gives the message to the helper at its next step;
+        // Send shows beside Stop once there is something to send.
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-composer", "code-draft", cx);
+            assert!(window.try_find("code-send").is_none());
+            window.click("code-draft", cx);
+            window.input("Use tabs", cx);
+            window.render_frame(cx);
+            reveal(window, "code-composer", "code-send", cx);
+            reveal(window, "code-composer", "code-stop", cx);
+            reveal(window, "code-composer", "code-draft", cx);
+            window.click("code-draft", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        settle(cx);
+        assert_eq!(
+            action(&commands),
+            CodeCommand::Send {
+                session_id: "w".into(),
+                prompt: "Use tabs".into()
+            }
+        );
+        // ⌘Enter waits until it finishes.
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-composer", "code-draft", cx);
+            window.click("code-draft", cx);
+            window.input("Then write the docs", cx);
+            window.press("cmd-enter", cx);
+        })
+        .unwrap();
+        settle(cx);
+        assert_eq!(
+            action(&commands),
+            CodeCommand::Queue {
+                session_id: "w".into(),
+                prompt: "Then write the docs".into()
+            }
+        );
+        // Waiting messages show above the box, each with what happens to it.
+        deliver(
+            &events,
+            CodeEvent::Inbox {
+                session_id: "w".into(),
+                messages: vec![
+                    QueuedMessage {
+                        id: 1,
+                        text: "Use tabs".into(),
+                        delivery: Delivery::Steer,
+                    },
+                    QueuedMessage {
+                        id: 2,
+                        text: "Then write the docs".into(),
+                        delivery: Delivery::Queue,
+                    },
+                ],
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            assert!(window.try_find(("code-inbox-send", 1u64)).is_none());
+            reveal(window, "code-composer", ("code-inbox-send", 2u64), cx);
+            window.click(("code-inbox-send", 2u64), cx);
+        })
+        .unwrap();
+        assert_eq!(
+            action(&commands),
+            CodeCommand::SendQueued {
+                session_id: "w".into(),
+                id: 2
+            }
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-composer", ("code-inbox-remove", 1u64), cx);
+            window.click(("code-inbox-remove", 1u64), cx);
+        })
+        .unwrap();
+        assert_eq!(
+            action(&commands),
+            CodeCommand::Unqueue {
+                session_id: "w".into(),
+                id: 1
+            }
+        );
+        // Read mid-turn, it joins the conversation and leaves the list.
+        deliver(
+            &events,
+            CodeEvent::Steered {
+                session_id: "w".into(),
+                prompt: "Use tabs".into(),
+            },
+            cx,
+        );
+        deliver(
+            &events,
+            CodeEvent::Inbox {
+                session_id: "w".into(),
+                messages: Vec::new(),
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-inbox").is_none());
+        })
+        .unwrap();
     }
 }
 

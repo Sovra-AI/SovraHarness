@@ -463,6 +463,13 @@ impl CodeTranscript {
         self.live = Live::Deciding;
     }
 
+    /// A message the developer sent while the helper worked, read mid-turn: the
+    /// turn carries on, with the same undo point.
+    pub(super) fn steered(&mut self, prompt: &str) {
+        self.push(CodeEntry::Prompt(prompt.to_owned()));
+        self.live = Live::Deciding;
+    }
+
     pub(super) fn preparing(&mut self) {
         self.live = Live::Preparing;
     }
