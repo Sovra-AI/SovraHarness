@@ -337,11 +337,14 @@ async fn pair_control_stop_reconnect_and_restart_through_client() {
     assert_eq!(state(&client).await.connected_phone, Some(peer));
     stop(&client, &fixture).await;
     let (client, endpoints) = fixture.start();
+    // Paired and not stopped: the restarted computer listens on its own, with a fresh
+    // generation and no pairing code, so a phone away from home reaches it with
+    // nobody at the keyboard.
     let restored = state(&client).await;
-    assert_eq!(restored.generation, None);
+    assert!(restored.generation.is_some());
+    assert_ne!(restored.generation, enabled.generation);
+    assert!(restored.invitation.is_none());
     assert_eq!(restored.phones, paired.phones);
-    send(&client, RemoteCommand::Start);
-    assert!(state(&client).await.invitation.is_none());
     let endpoint = endpoints.recv().await.unwrap();
     let phone = endpoint.phone(peer).await;
     assert!(matches!(
@@ -493,10 +496,13 @@ async fn a_full_table_makes_room_by_dropping_an_unpaired_phone() {
     let (events, _) = async_channel::unbounded();
     let mut actor = Actor::new(None, events).await;
     let paired = DeviceId([1; 32]);
-    actor.policy = RemoteAccess::restore(vec![sovra_core::remote_control::PairedPhone {
-        device: paired,
-        name: "My phone".into(),
-    }])
+    actor.policy = RemoteAccess::restore(
+        vec![sovra_core::remote_control::PairedPhone {
+            device: paired,
+            name: "My phone".into(),
+        }],
+        false,
+    )
     .unwrap();
     let mut connections = Vec::new();
     // The phones' ends, kept so each connection stays open until it is closed here.
@@ -527,4 +533,53 @@ async fn a_full_table_makes_room_by_dropping_an_unpaired_phone() {
     assert!(!closed[0], "the paired phone stays");
     assert!(closed[1], "the longest-connected unpaired phone goes");
     assert_eq!(closed.iter().filter(|closed| **closed).count(), 1);
+}
+
+#[tokio::test]
+async fn hello_says_where_the_computer_is_and_an_explicit_stop_holds_across_restarts() {
+    // A public address the router mapped, and a loopback one that ranks last.
+    let fixture =
+        Fixture::with_addresses(vec!["127.0.0.1:1234".into(), "203.0.113.10:49152".into()]);
+    let (client, endpoints) = fixture.start();
+    assert_eq!(
+        state(&client).await.generation,
+        None,
+        "nothing paired yet, so nothing to listen for"
+    );
+    send(&client, RemoteCommand::Start);
+    let invitation = state(&client).await.invitation.unwrap();
+    let endpoint = endpoints.recv().await.unwrap();
+    let peer = DeviceId([5; 32]);
+    let phone = endpoint.phone(peer).await;
+    assert_eq!(
+        phone
+            .call(RemoteOperation::Pair {
+                secret: invitation.secret,
+                name: "Away phone".into()
+            })
+            .await,
+        RemoteResponse::Paired {}
+    );
+    state(&client).await;
+    let RemoteResponse::Ready { address, .. } = phone.call(RemoteOperation::Hello {}).await else {
+        panic!("ready")
+    };
+    assert_eq!(address.device, DeviceId([7; 32]));
+    assert_eq!(
+        address.addrs,
+        vec!["203.0.113.10:49152".to_owned(), "127.0.0.1:1234".to_owned()],
+        "the addresses a phone should dial, best first, like a pairing code"
+    );
+    state(&client).await;
+    send(&client, RemoteCommand::Stop);
+    assert_eq!(state(&client).await.generation, None);
+    stop(&client, &fixture).await;
+    let (client, _endpoints) = fixture.start();
+    let restored = state(&client).await;
+    assert_eq!(
+        restored.generation, None,
+        "an explicit Stop holds across restarts"
+    );
+    assert_eq!(restored.phones.len(), 1);
+    stop(&client, &fixture).await;
 }

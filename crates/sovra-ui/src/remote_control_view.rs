@@ -87,7 +87,7 @@ impl ModelsView {
         let t = design::tokens(cx);
         let enabled = self.remote_control.generation.is_some();
         let mut card = settings_section("remote-control-section", "Use Sovra from your phone",
-            "Pair your phone once. While this computer is awake and Sovra is open, your paired phone can continue chats and use this window.", cx)
+            "Pair your phone once. While this computer is awake and Sovra is open, your paired phone can continue chats and use this window, at home or away. It stays reachable after a restart until you press Stop.", cx)
             .child(caption("The phone app is not available yet. This connection is ready for app developers to integrate.", cx))
             .child(caption(if enabled { "On · open Sovra on your paired phone" } else { "Off · phones cannot control Sovra" }, cx))
             .child(h_flex().flex_wrap().gap(t.space.small)

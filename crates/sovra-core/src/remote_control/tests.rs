@@ -146,7 +146,7 @@ fn paired_phone_rescanning_a_valid_code_consumes_it_without_a_duplicate() {
 fn restored_phones_start_disabled_and_corrupt_records_fail_closed() {
     let original = paired();
     let json = serde_json::to_string(original.phones()).unwrap();
-    let restored = RemoteAccess::restore(serde_json::from_str(&json).unwrap()).unwrap();
+    let restored = RemoteAccess::restore(serde_json::from_str(&json).unwrap(), false).unwrap();
     assert_eq!(restored.generation(), None);
     assert_eq!(restored.phones(), original.phones());
     assert_eq!(
@@ -155,14 +155,17 @@ fn restored_phones_start_disabled_and_corrupt_records_fail_closed() {
     );
     let phone = original.phones()[0].clone();
     assert_eq!(
-        RemoteAccess::restore(vec![phone.clone(), phone]).unwrap_err(),
+        RemoteAccess::restore(vec![phone.clone(), phone], false).unwrap_err(),
         AccessError::DuplicatePhone
     );
     assert_eq!(
-        RemoteAccess::restore(vec![PairedPhone {
-            device: PHONE,
-            name: String::new()
-        }])
+        RemoteAccess::restore(
+            vec![PairedPhone {
+                device: PHONE,
+                name: String::new()
+            }],
+            false
+        )
         .unwrap_err(),
         AccessError::InvalidName
     );
@@ -177,7 +180,7 @@ fn capacity_overflow_and_diagnostics_are_bounded() {
             name: "Phone".into(),
         })
         .collect();
-    let mut access = RemoteAccess::restore(phones.clone()).unwrap();
+    let mut access = RemoteAccess::restore(phones.clone(), false).unwrap();
     access.enable(GENERATION);
     assert_eq!(access.invite(&SECRET, 0), Err(AccessError::PhoneLimit));
     let mut too_many = phones;
@@ -186,7 +189,7 @@ fn capacity_overflow_and_diagnostics_are_bounded() {
         name: "Phone".into(),
     });
     assert_eq!(
-        RemoteAccess::restore(too_many).unwrap_err(),
+        RemoteAccess::restore(too_many, false).unwrap_err(),
         AccessError::PhoneLimit
     );
     access.forget(PHONE);
@@ -215,4 +218,39 @@ fn uncommitted_candidate_does_not_grant_access() {
         live.authorize(1, PHONE, &GENERATION),
         Err(AccessError::NotPaired)
     );
+}
+
+#[test]
+fn pairing_keeps_access_on_across_restarts_until_an_explicit_stop() {
+    let mut access = enabled();
+    assert!(!access.keep_on());
+    assert!(!access.starts_at_launch());
+    access.invite(&SECRET, 100).unwrap();
+    access.pair(1, PHONE, "My phone", &SECRET, 101).unwrap();
+    assert!(access.keep_on());
+    assert!(
+        access.starts_at_launch(),
+        "a paired computer listens from launch"
+    );
+    // A failure (the runtime disables after one) is not a Stop: the computer comes back.
+    access.disable();
+    assert!(access.starts_at_launch());
+    let restored = RemoteAccess::restore(access.phones().to_vec(), access.keep_on()).unwrap();
+    assert!(restored.starts_at_launch());
+    assert_eq!(
+        restored.generation(),
+        None,
+        "listening is the runtime's step, with a fresh generation"
+    );
+    let mut stopped = restored.clone();
+    stopped.set_keep_on(false);
+    assert!(!stopped.starts_at_launch());
+    // Keep-on with no phone has nobody to let in: it would only show a pairing code
+    // to an empty room.
+    let mut empty = RemoteAccess::default();
+    empty.set_keep_on(true);
+    assert!(!empty.starts_at_launch());
+    let mut forgotten = restored;
+    forgotten.forget(PHONE);
+    assert!(!forgotten.starts_at_launch());
 }

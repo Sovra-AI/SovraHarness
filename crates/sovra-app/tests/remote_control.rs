@@ -137,6 +137,7 @@ async fn reference_pairing_does_not_accept_a_different_protocol_version() {
                     session: sovra_core::group::DeviceId([2; 32]),
                     max_request_bytes: sovra_core::remote_control::MAX_REQUEST_BYTES,
                     max_response_bytes: sovra_core::remote_control::MAX_RESPONSE_BYTES,
+                    address: server.address(),
                 })
                 .await
                 .unwrap();

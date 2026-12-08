@@ -3,6 +3,9 @@ use crate::private_storage::{io_error, private_directory, private_file, read_pri
 use sovra_core::remote_control::RemoteAccess;
 use std::{fs::File, path::Path};
 
+/// Holds a JSON `true` while access should start with the app.
+pub(super) const KEEP_ON_FILE: &str = "keep-on.json";
+
 pub(super) async fn open(directory: &Path) -> Result<(File, RemoteAccess), String> {
     let root = directory.to_owned();
     let lock = tokio::task::spawn_blocking(move || {
@@ -32,10 +35,25 @@ pub(super) async fn open(directory: &Path) -> Result<(File, RemoteAccess), Strin
             let bytes = read_private(directory, "phones.json").await?;
             let phones = serde_json::from_slice(&bytes)
                 .map_err(|_| "Saved phone list is damaged; remote control remains off.")?;
-            RemoteAccess::restore(phones).map_err(|error| error.to_string())?
+            RemoteAccess::restore(phones, keep_on(directory).await?)
+                .map_err(|error| error.to_string())?
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => RemoteAccess::default(),
         Err(error) => return Err(io_error(&error)),
     };
     Ok((lock, policy))
+}
+
+/// Whether access comes back on its own at launch. Missing means off, as before this
+/// file existed; a damaged file also means off, since staying unreachable is the safe
+/// way to fail and the person can press Start.
+async fn keep_on(directory: &Path) -> Result<bool, String> {
+    match tokio::fs::symlink_metadata(directory.join(KEEP_ON_FILE)).await {
+        Ok(_) => {
+            let bytes = read_private(directory, KEEP_ON_FILE).await?;
+            Ok(serde_json::from_slice(&bytes).unwrap_or(false))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(io_error(&error)),
+    }
 }

@@ -66,6 +66,10 @@ pub enum RemoteResponse {
         session: DeviceId,
         max_request_bytes: usize,
         max_response_bytes: usize,
+        /// Where this computer can be reached right now: its key, the relay it is on and
+        /// its direct addresses, in pairing-code order. A phone that saves these after
+        /// every Hello follows the computer to a new network without any lookup service.
+        address: PeerAddress,
     },
     Result {
         value: serde_json::Value,
