@@ -123,7 +123,7 @@ input or pairing.
 | --- | --- | --- |
 | Pair | Invitation secret, phone display name; identity comes from TLS | Paired acknowledgment after durable save |
 | Hello | Version; identity comes from TLS | Current activation generation, fresh connection session, protocol limits and `address`: where the computer is now (its key, relay and direct addresses in pairing-code order). Save it after every Hello and dial it next time: that is how a phone follows the computer to a new network with no lookup service. The key is pinned, so only the computer itself can move. |
-| Inspect | Generation, session and sequence | Bounded native control snapshot, observed target IDs and revision |
+| Inspect | Generation, session and sequence; optionally the `view` already held | Bounded native control snapshot, observed target IDs, revision and view, or `unchanged` when the held view is still current |
 | Screenshot | Generation, session and sequence | Bounded image of the current Sovra window |
 | Click, type, key, scroll | Generation, session, sequence, observed revision and validated action arguments | Delivered acknowledgment or typed refusal |
 
@@ -184,6 +184,17 @@ element has an opaque `target`, optional `label` and `role`, `visible`, optional
 or construct target IDs; discard them on reconnect. A revision covers the observed
 structure and focus, not asynchronous task completion. Inspect again after each
 input and wait for a relevant visible result with a deadline.
+
+Snapshots are kept small, because a phone away from home is served through a public
+relay that throttles each connection. A `target` is 16 hexadecimal digits standing for
+the control in that session, and a state the control does not expose is left out
+rather than sent as `null`. Each snapshot also carries `view`, a name for everything
+in it, words and positions included (`revision` only guards a press). A client that
+already holds a snapshot should send its `view` as the `revision` of its next Inspect:
+when nothing changed the whole reply is `{"unchanged":true,"view":"<the same view>"}`,
+and the client keeps what it has. Any other value, or none, gets the full snapshot, so
+a client that never sends one works as before, and so does a computer that predates
+`view` (it ignores the value and sends the snapshot).
 
 Screenshot results contain `png`, a standard-base64 PNG thumbnail fitting within
 1600×1600 pixels. This is a snapshot, not a video stream; capture can be unavailable
