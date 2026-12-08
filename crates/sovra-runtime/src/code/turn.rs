@@ -783,7 +783,7 @@ async fn read_missing(
 
 impl Access {
     /// The rules this helper's calls are checked against.
-    fn rules(&self) -> PermissionSet {
+    pub(super) fn rules(&self) -> PermissionSet {
         match self.agent {
             Some(agent) => self.shared.rules_for(agent),
             None => lock(&self.shared.rules).clone(),
@@ -891,7 +891,7 @@ impl Access {
         });
     }
 
-    fn context(&self) -> CheckContext {
+    pub(super) fn context(&self) -> CheckContext {
         CheckContext {
             mode: *lock(&self.shared.mode),
             sandboxed: false,

@@ -15,6 +15,11 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Code: mention files with @.** Typing `@` and part of a name lists matching project
+  files; the request then carries each mentioned file (or only `#L10-20` of it, or a
+  folder's listing) as OpenCode attaches them, within the session's read rules and a
+  256 KiB budget.
+
 - **Code: Up and Down bring back what you sent.** In an empty Code box, Up shows the
   session's earlier requests, newest first, and Down goes back; with your own text in
   the box the arrows move the cursor as before.

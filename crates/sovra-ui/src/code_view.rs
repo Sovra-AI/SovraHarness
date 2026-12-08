@@ -287,6 +287,8 @@ pub(crate) struct CodeView {
     info: Option<String>,
     /// Which sent prompt Up/Down is showing in the box, by session (0 = the latest).
     recalled: HashMap<String, usize>,
+    /// The `@word` the mention menu last looked up, by session.
+    mention_query: HashMap<String, String>,
     picker: Option<Task<()>>,
     /// When each running turn started, for the elapsed time in the status.
     turn_started: HashMap<String, std::time::Instant>,
@@ -596,6 +598,7 @@ impl CodeView {
             notice: None,
             info: None,
             recalled: HashMap::new(),
+            mention_query: HashMap::new(),
             picker: None,
             turn_started: HashMap::new(),
             last_activity: HashMap::new(),
@@ -1292,6 +1295,81 @@ impl CodeView {
         }
     }
 
+    /// Files matching the `@word` being typed; one click puts `@path ` in the box.
+    fn mention_menu(
+        &self,
+        session_id: &str,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let query = sovra_core::code::mention::typing_mention(text)?;
+        let paths: Vec<String> = self.shell.upgrade().and_then(|shell| {
+            let found = shell
+                .read(cx)
+                .state
+                .code
+                .files
+                .get(session_id)?
+                .found
+                .as_ref()?;
+            (found.query == query).then(|| {
+                found
+                    .paths
+                    .iter()
+                    .take(MAX_MENTION_CHOICES)
+                    .cloned()
+                    .collect()
+            })
+        })?;
+        let t = design::tokens(cx);
+        let mut menu = v_flex()
+            .id("code-mention-menu")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.hair)
+            .p(t.space.compact)
+            .rounded(t.radius.small)
+            .sovra_surface(Surface::Subtle, cx);
+        if paths.is_empty() {
+            menu = menu.child(
+                div()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child("No file in the project matches that."),
+            );
+        }
+        for path in paths {
+            let (id, chosen) = (session_id.to_owned(), path.clone());
+            menu = menu.child(
+                design::button(format!("code-mention-{path}"), "", cx)
+                    .ghost()
+                    .small()
+                    .w_full()
+                    .accessibility_label(format!("Mention {path}"))
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .sovra_text(TextRole::Body, cx)
+                            .child(format!("@{path}")),
+                    )
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if let Some(draft) = view.drafts.get(&id) {
+                            let draft = draft.input.clone();
+                            let text = draft.read(cx).value().to_string();
+                            let done = sovra_core::code::mention::complete_mention(&text, &chosen);
+                            draft.update(cx, |input, cx| input.set_value(done, window, cx));
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        Some(menu.into_any_element())
+    }
+
     /// The prompts sent in this session, newest first, without repeats in a row.
     fn sent_prompts(&self, session_id: &str, cx: &App) -> Vec<String> {
         let Some(shell) = self.shell.upgrade() else {
@@ -1887,39 +1965,54 @@ impl CodeView {
         let session_id = session.id.clone();
         let mut sent = session.draft.clone();
         let send_id = session.id.clone();
-        let events =
-            cx.subscribe_in(
-                &input,
-                window,
-                move |view, input, event: &InputEvent, window, cx| {
-                    if let InputEvent::PressEnter {
-                        shift: false,
-                        secondary,
-                    } = event
-                    {
-                        let prompt = input.read(cx).value().to_string();
-                        view.submit_as(&send_id, prompt, *secondary, window, cx);
+        let events = cx.subscribe_in(
+            &input,
+            window,
+            move |view, input, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter {
+                    shift: false,
+                    secondary,
+                } = event
+                {
+                    let prompt = input.read(cx).value().to_string();
+                    view.submit_as(&send_id, prompt, *secondary, window, cx);
+                    return;
+                }
+                if matches!(event, InputEvent::Change) {
+                    let draft = input.read(cx).value().to_string();
+                    // One edit can raise several change events; save each text once.
+                    if draft == sent {
                         return;
                     }
-                    if matches!(event, InputEvent::Change) {
-                        let draft = input.read(cx).value().to_string();
-                        // One edit can raise several change events; save each text once.
-                        if draft == sent {
-                            return;
-                        }
-                        sent.clone_from(&draft);
-                        if let Err(error) = cx.global::<RuntimeClient>().0.send(Command::Code(
-                            CodeCommand::SaveDraft {
+                    sent.clone_from(&draft);
+                    // Typing `@word` looks for matching files, as OpenCode's `@` menu does.
+                    if let Some(query) = sovra_core::code::mention::typing_mention(&draft)
+                        && view.mention_query.get(&session_id).map(String::as_str) != Some(query)
+                    {
+                        view.mention_query
+                            .insert(session_id.clone(), query.to_owned());
+                        view.dispatch(
+                            CodeCommand::FindFiles {
+                                session_id: session_id.clone(),
+                                query: query.to_owned(),
+                            },
+                            cx,
+                        );
+                    }
+                    if let Err(error) =
+                        cx.global::<RuntimeClient>()
+                            .0
+                            .send(Command::Code(CodeCommand::SaveDraft {
                                 session_id: session_id.clone(),
                                 draft,
-                            },
-                        )) {
-                            view.notice = Some(error.to_string());
-                        }
-                        cx.notify();
+                            }))
+                    {
+                        view.notice = Some(error.to_string());
                     }
-                },
-            );
+                    cx.notify();
+                }
+            },
+        );
         self.drafts.insert(
             session.id.clone(),
             Draft {
@@ -2876,6 +2969,7 @@ impl CodeView {
             }
             menu
         });
+        let mention_menu = self.mention_menu(&session.id, &text, cx);
         // The same box as the chat's: the words on top, and one quiet row under them
         // for how much the helper asks, what does the work, and Send or Stop.
         let c = &t.chat;
@@ -2901,6 +2995,7 @@ impl CodeView {
                 .role(Role::RadioGroup)
                 .aria_label(readout::MODES)
                 .w_full()
+
                 .min_w_0()
                 .gap(t.space.hair)
                 .p(t.space.compact)
@@ -3171,6 +3266,8 @@ impl CodeView {
                 (!snapshot.inbox.is_empty())
                     .then(|| Self::inbox_panel(&session.id, &snapshot.inbox, cx)),
             )
+            .children(slash_menu)
+            .children(mention_menu)
             .child(
                 h_flex().w_full().min_w_0().justify_center().child(
                     v_flex()
@@ -3802,6 +3899,8 @@ fn model_value(key: &ModelKey) -> String {
 
 /// How many commands and skills the `/` menu lists at once.
 const MAX_SLASH_CHOICES: usize = 24;
+/// Most files the `@` menu lists.
+const MAX_MENTION_CHOICES: usize = 8;
 
 /// A wait the status starts counting out loud, so a slow model never looks hung.
 const LONG_WAIT_SECS: u64 = 5;

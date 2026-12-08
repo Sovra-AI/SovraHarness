@@ -11,6 +11,7 @@ mod goal;
 mod headless;
 mod instructions;
 mod knowledge;
+mod mention;
 mod patch;
 mod project_config;
 mod shadow;
@@ -2156,13 +2157,17 @@ impl Actor {
             });
         }
         let skill_guidance = live.access.set_skills(found.skills);
+        let attached = live.access.attach_mentions(&prompt).await;
         // Results of background commands that finished since the last turn come first,
         // as OpenCode's `<background-result>` notices do.
         let turn = sovra_adk::CodeTurn {
             goal: active_goal,
             prompt: turn::with_notices(
                 &live.shared.take_notices(),
-                skill_files::with_mentioned(&prompt, &found.mentioned),
+                skill_files::with_mentioned(
+                    &skill_files::with_mentioned(&prompt, &found.mentioned),
+                    &attached,
+                ),
             ),
             mode: session.mode,
             instructions,

@@ -274,6 +274,10 @@ You don't have to wait for the helper. Type in the box while it works:
 - **⌘Enter** (Ctrl+Enter on Windows and Linux) waits until the helper finishes, then
   goes out as your next request, as OpenCode's *queue* does.
 
+Type **@** and part of a file name to mention a file: pick it from the list, and the
+helper gets that file's text with your request, as OpenCode attaches it. `@src/app.rs#L10-20`
+sends only those lines, and `@src` lists a folder. Files your rules hide are never sent.
+
 **Up** in an empty box brings back what you sent before, newest first; **Down** goes the
 other way. With text of your own in the box, the arrows move the cursor as usual.
 
