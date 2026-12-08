@@ -14,7 +14,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
     button::ButtonVariants as _,
     h_flex,
-    input::{EditorState, Input, InputEvent, InputState, Textarea, TextareaState},
+    input::{Input, InputEvent, InputState, Textarea, TextareaState},
     searchable_list::SearchableVec,
     select::{Select, SelectEvent},
     v_flex,
@@ -48,7 +48,8 @@ gpui_kit::actions!(
         ClosePanel,
         ToggleFiles,
         FindFile,
-        CycleMode
+        CycleMode,
+        SaveOpenFile
     ]
 );
 
@@ -88,6 +89,15 @@ pub(crate) fn init(cx: &mut App) {
                 "ctrl-p"
             },
             FindFile,
+            Some("CodeWorkspace"),
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-s"
+            } else {
+                "ctrl-s"
+            },
+            SaveOpenFile,
             Some("CodeWorkspace"),
         ),
         KeyBinding::new("shift-tab", CycleMode, Some("CodeWorkspace")),
@@ -242,6 +252,13 @@ pub(crate) struct CodeView {
     shown_sessions: Vec<String>,
     /// Tool calls the developer opened to see their change or output.
     expanded: BTreeSet<String>,
+    /// The text box open under a waiting card, and what it answers.
+    reply_box: Option<transcript::ReplyBox>,
+    reply: Entity<InputState>,
+    /// Options picked on question cards that are answered together, by call and question.
+    picks: BTreeMap<(String, usize), BTreeSet<usize>>,
+    /// Typed answers kept on such cards until they are sent, by call and question.
+    typed: BTreeMap<(String, usize), String>,
     show_thinking: bool,
     scroll: gpui_kit::ScrollHandle,
     /// Transcript length and last entry size last rendered, to follow new output.
@@ -276,8 +293,11 @@ pub(crate) struct CodeView {
     language: Entity<Selector>,
     /// How much the helper thinks in this project.
     thinking: Entity<Selector>,
-    /// The editor for the file in front, keyed by session and path.
-    editor: Option<((String, String), Entity<EditorState>)>,
+    /// The editor for the file in front.
+    editor: Option<files::OpenEditor>,
+    /// Edits not saved yet, by session and path, so switching tabs or a refreshed
+    /// file never loses them.
+    unsaved: BTreeMap<(String, String), files::Unsaved>,
     /// The last finished edit the middle pane followed, so it follows each one once.
     followed_call: Option<String>,
     /// The tab the middle opened on its own to follow an edit; the next edit replaces it
@@ -311,7 +331,14 @@ impl CodeView {
         });
         let language = selector(Vec::new(), window, cx);
         let thinking = selector(Vec::new(), window, cx);
+        let reply =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Type here and press Enter"));
         let subscriptions = vec![
+            cx.subscribe_in(&reply, window, |view, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    view.submit_reply(window, cx);
+                }
+            }),
             cx.subscribe(&thinking, |view, _, event, cx| {
                 let SelectEvent::Confirm(Some(value)) = event else {
                     return;
@@ -507,6 +534,10 @@ impl CodeView {
             ),
             shown_sessions: Vec::new(),
             expanded: BTreeSet::new(),
+            reply_box: None,
+            reply,
+            picks: BTreeMap::new(),
+            typed: BTreeMap::new(),
             show_thinking: false,
             scroll: gpui_kit::ScrollHandle::new(),
             follow: (0, 0),
@@ -526,6 +557,7 @@ impl CodeView {
             language,
             thinking,
             editor: None,
+            unsaved: BTreeMap::new(),
             followed_call: None,
             followed_path: None,
             changes_list: ChangesList::Folded,
@@ -688,9 +720,15 @@ impl CodeView {
                     .update(cx, |panel, cx| panel.committed(session_id, cx));
             }
             CodeEvent::FileOpened { .. } => {
-                // The editor is rebuilt with the fresh text on the next frame.
+                // The editor is rebuilt with the fresh text on the next frame; unsaved
+                // edits come back from `unsaved`.
                 self.editor = None;
             }
+            CodeEvent::FileSaved {
+                session_id,
+                path,
+                text,
+            } => self.file_saved(session_id, path, text),
             // A finished edit shows in the middle as its diff while the helper works,
             // and the folders on the way to it unfold.
             CodeEvent::Call { session_id, call } => {
@@ -780,7 +818,6 @@ impl CodeView {
             CodeEvent::GoalChanged { .. }
             | CodeEvent::InstructionsLoaded { .. }
             | CodeEvent::Folder { .. }
-            | CodeEvent::FileSaved { .. }
             | CodeEvent::FilesFound { .. }
             | CodeEvent::FileFailed { .. }
             | CodeEvent::Git { .. }
@@ -2601,6 +2638,7 @@ impl Render for CodeView {
             .on_action(
                 cx.listener(|view, _: &OpenProject, window, cx| view.choose_folder(window, cx)),
             )
+            .on_action(cx.listener(|view, _: &SaveOpenFile, _, cx| view.save_open_file(cx)))
             .on_action(cx.listener(|view, _: &ToggleSessions, _, cx| {
                 view.panels.sessions = !view.panels.sessions;
                 cx.notify();

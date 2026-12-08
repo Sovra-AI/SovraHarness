@@ -32,7 +32,7 @@ detection; those are therefore not parity requirements.
 | `shell` | command, workdir, timeout, background; auto-background at timeout | `run_command` with the same lifecycle | Done |
 | `webfetch` | url, format, timeout; redirects re-checked; challenge retry | same, plus DNS-time private-address refusal | Done |
 | `websearch` | query via configured search integration | `web_search` (1–6 queries) behind the app switch | Done |
-| `question` | options, `multiple`, typed own answer | card with options and Skip | Partial: no typed answer, no multi-select |
+| `question` | options, `multiple`, typed own answer | card with options, typed answer, multi-select, Skip | Done |
 | `skill` | load skill body and file list | `skill` | Done |
 | `subagent` | background child session, `model`, `sessionID` follow-up, depth limit | synchronous one-level helper, fresh conversation | Partial (C09) |
 | `todowrite` | todo list | `update_todos` | Done |
@@ -122,10 +122,10 @@ detection; those are therefore not parity requirements.
 | Feature | Sovra | Status |
 | --- | --- | --- |
 | File tree, find a file (⌘P) | yes (substring match) | Partial: no fuzzy ranking |
-| Editor | read-only with syntax colours, tabs | Partial: not editable |
+| Editor | syntax colours, tabs, edit and Save (⌘S) with conflict check | Done |
 | Diff of each change, turn summary | yes | Done |
 | Review: split/unified, branch/turn sources, mark reviewed | none | Missing (U04) |
-| Approval card: once / always / decline with feedback | Allow, Allow all edits, Decline | Partial: Always and feedback not shown |
+| Approval card: once / always / decline with feedback | Allow, Always allow, Allow all edits, Decline, Tell it what to do instead | Done |
 | Terminal pane (PTY) | none; output inline | Missing (U01) |
 | Command palette | none | Missing |
 | Token speed, per-turn tokens, retry countdown | retry countdown only | Partial |
@@ -140,7 +140,7 @@ detection; those are therefore not parity requirements.
 | --- | --- | --- |
 | Ordered allow/ask/deny rules, last match wins | yes | Done |
 | All tool actions, `external_directory` | yes | Done |
-| Once / always / reject with feedback | runtime yes, UI partial | Partial |
+| Once / always / reject with feedback | yes | Done |
 | `--auto` | headless `--auto`, Auto mode | Done |
 | Per-agent permissions | built-in ids only | Partial (C08) |
 | `policies` | refused with an error | Missing |
@@ -204,7 +204,7 @@ detection; those are therefore not parity requirements.
 Done or native-equivalent today: the core edit/read/search/shell/web tools, permissions,
 configuration layers, instructions, skills, formatters, snapshots, git, goals and saved
 sessions. The largest gaps for a person coding in Sovra are, in order of effect:
-editable files, the full approval and question cards, steering while the helper works,
+steering while the helper works,
 `@file` mentions and image attachments, built-in slash commands (`/undo`, `/redo`,
 `/compact`, `/init`, `/review`, `/export`, `/fork`), usage and cost, the `patch` tool and
 search options, custom agents and background helpers, and an interactive terminal.

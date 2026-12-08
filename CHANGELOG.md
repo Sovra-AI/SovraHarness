@@ -14,6 +14,18 @@ package version.
 
 ## [Unreleased]
 
+- **Code: answer the helper your way, and edit files yourself.** An approval card now
+  also has **Always allow** (the same kind of step stops asking in this project) and
+  **Tell it what to do instead** (decline and type what the helper should do; it
+  carries on from there). A question card takes a typed answer to any question, and a
+  question that allows several answers lets you pick more than one and press **Send
+  answers**. Files open in the Code editor can be changed: **Save** (or ⌘S / Ctrl+S)
+  appears once the tab differs from the disk, a dot marks unsaved tabs, unsaved text
+  survives switching tabs, and a save is refused with a message instead of
+  overwriting a file the helper changed in the meantime. A new feature-by-feature
+  [OpenCode parity page](docs/opencode-feature-parity.md) lists what the Code tab has
+  and what is next.
+
 - **Test fix:** the terminal's new-session test reads the shell's process group
   instead of `ps -o sid`, which macOS does not have, so it passes on a Mac too.
 

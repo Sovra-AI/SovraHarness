@@ -10,10 +10,10 @@ passing `cargo xtask ci`. Plain words in the UI; developer words only on the Cod
 
 ## Phase 1 — Finish the conversation controls (runtime already supports them)
 
-- [ ] Approval card: **Always allow** (saved per project) and **Tell it what to do
+- [x] Approval card: **Always allow** (saved per project) and **Tell it what to do
       instead** (feedback goes back to the model), next to Allow and Decline.
-- [ ] Question card: **Type your own answer**, and multi-select when `multiple` is set.
-- [ ] Editor: editable with **Save** (⌘S) through the existing conflict-checked
+- [x] Question card: **Type your own answer**, and multi-select when `multiple` is set.
+- [x] Editor: editable with **Save** (⌘S) through the existing conflict-checked
       `SaveFile`; unsaved marker on the tab; conflict message when the file changed.
 - Acceptance: UI tests drive each button through `Client::loopback()` and assert the
   `CodeCommand` sent; runtime tests already cover the answers.
