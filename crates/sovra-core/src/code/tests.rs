@@ -50,6 +50,15 @@ fn a_project_thinking_level_is_kept_and_said_plainly() {
         "Think a little"
     );
     assert_eq!(code_thinking_label(ThinkingLevel::Max), "Think deeply");
+    // The chip: a model that cannot reason never claims to think.
+    assert_eq!(
+        super::code_setup_label("google/gemini-4-argon", ThinkingLevel::ModelDefault, true),
+        "google/gemini-4-argon · Think a little"
+    );
+    assert_eq!(
+        super::code_setup_label("llama3.2:3b", ThinkingLevel::High, false),
+        "llama3.2:3b · No thinking"
+    );
     assert_eq!(CODE_THINKING_LEVELS.len(), 5);
 }
 

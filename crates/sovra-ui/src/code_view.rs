@@ -2161,12 +2161,15 @@ impl CodeView {
             .model
             .as_ref()
             .map_or_else(|| "the chat model".to_owned(), |key| key.model_id.clone());
+        let thinks = session.model.as_ref().is_none_or(|key| {
+            self.choices
+                .iter()
+                .find(|choice| &choice.key == key)
+                .is_none_or(|choice| choice.thinks)
+        });
         let setup = design::button(
             "code-setup-chip",
-            format!(
-                "{model_name} · {}",
-                sovra_core::code::code_thinking_label(session.thinking)
-            ),
+            sovra_core::code::code_setup_label(&model_name, session.thinking, thinks),
             cx,
         )
         .ghost()
