@@ -75,6 +75,16 @@ pub struct CodeCall {
     /// Command output (bounded tail) or a short result.
     pub output: String,
     pub change: Option<FileChange>,
+    /// The other files a multi-file change (`patch`) touches, after `change`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more_changes: Vec<FileChange>,
+}
+
+impl CodeCall {
+    /// Every file this call changes (or would change), in order.
+    pub fn changes(&self) -> impl Iterator<Item = &FileChange> {
+        self.change.iter().chain(&self.more_changes)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -737,6 +747,7 @@ mod tests {
 
     fn call(id: &str, state: CallState) -> CodeCall {
         CodeCall {
+            more_changes: Vec::new(),
             call_id: id.into(),
             kind: CallKind::Change,
             summary: "Edit a.rs".into(),

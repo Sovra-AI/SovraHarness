@@ -337,21 +337,24 @@ impl CodeView {
                     .sovra_text(TextRole::Caption, cx)
                     .child(call.summary.clone()),
             );
-        if let Some(change) = &call.change {
+        if call.change.is_some() {
+            let (added, removed) = call.changes().fold((0, 0), |(added, removed), change| {
+                (added + change.added, removed + change.removed)
+            });
             header = header
                 .child(
                     div()
                         .flex_shrink_0()
                         .sovra_text(TextRole::Caption, cx)
                         .text_color(t.diff.added_text)
-                        .child(format!("+{}", change.added)),
+                        .child(format!("+{added}")),
                 )
                 .child(
                     div()
                         .flex_shrink_0()
                         .sovra_text(TextRole::Caption, cx)
                         .text_color(t.diff.removed_text)
-                        .child(format!("−{}", change.removed)),
+                        .child(format!("−{removed}")),
                 );
         }
         if !asking && call.state != CallState::Done {
@@ -464,8 +467,25 @@ impl CodeView {
             );
         }
         if open {
-            if let Some(change) = &call.change {
+            if call.more_changes.is_empty()
+                && let Some(change) = &call.change
+            {
                 row = row.child(diff_view(change, &call.call_id, cx));
+            } else if call.change.is_some() {
+                // A patch: each file under its own name.
+                for (index, change) in call.changes().enumerate() {
+                    row = row
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .sovra_text(TextRole::Caption, cx)
+                                .text_color(t.text_secondary)
+                                .child(change.path.clone()),
+                        )
+                        .child(diff_view(change, &format!("{}#{index}", call.call_id), cx));
+                }
             } else if !call.output.is_empty() {
                 row = row.child(output_view(&call.output, &call.call_id, cx));
             }

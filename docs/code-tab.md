@@ -31,6 +31,8 @@ Developer words (diff, commit, subagent) are used on the Code tab only.
    **Deploy** appears. Sovra uses your SSH keys and never asks the board for a password.
 2. **Work.** Say what you want in the box at the bottom. The helper reads your files, makes
    the changes, runs the checks and shows every change; **Undo changes** puts them back.
+   A change to several files at once (OpenCode's `patch` tool) comes as one card listing
+   each file's diff: approve it and every file changes, or none does.
    **Files** (⌘B) shows the project's folders; click a file to read it in a tab, or type
    in **Find a file…** (⌘P) to jump to one by name. Files the helper changed are listed
    at the top under **Changed by the helper**; open one to see the change, and **File** for

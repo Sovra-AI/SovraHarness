@@ -11,6 +11,7 @@ mod goal;
 mod headless;
 mod instructions;
 mod knowledge;
+mod patch;
 mod project_config;
 mod shadow;
 mod skill_files;

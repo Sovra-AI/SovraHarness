@@ -501,6 +501,7 @@ fn a_turn_streams_asks_for_approval_and_can_be_stopped_at_every_size(cx: &mut Te
             CodeEvent::Call {
                 session_id: s.id.clone(),
                 call: CodeCall {
+                    more_changes: Vec::new(),
                     call_id: "call-1".into(),
                     kind: CallKind::Change,
                     summary: "Edit src/lib.rs".into(),
@@ -529,6 +530,7 @@ fn a_turn_streams_asks_for_approval_and_can_be_stopped_at_every_size(cx: &mut Te
         let asking = |call_id: &str, state: CallState| CodeEvent::Call {
             session_id: s.id.clone(),
             call: CodeCall {
+                more_changes: Vec::new(),
                 call_id: call_id.into(),
                 kind: CallKind::Command,
                 summary: "Run the tests: cargo test".into(),
@@ -543,6 +545,7 @@ fn a_turn_streams_asks_for_approval_and_can_be_stopped_at_every_size(cx: &mut Te
             CodeEvent::Call {
                 session_id: s.id.clone(),
                 call: CodeCall {
+                    more_changes: Vec::new(),
                     call_id: "call-1".into(),
                     kind: CallKind::Change,
                     summary: "Edit src/lib.rs".into(),
@@ -687,6 +690,7 @@ fn the_helpers_question_card_answers_and_skips_at_every_size(cx: &mut TestAppCon
         let ask = |call_id: &str| CodeEvent::Call {
             session_id: s.id.clone(),
             call: CodeCall {
+                more_changes: Vec::new(),
                 call_id: call_id.into(),
                 kind: CallKind::Look,
                 summary: "Ask: Database".into(),
@@ -1370,6 +1374,7 @@ fn the_helpers_changes_are_listed_in_files_and_shown_in_the_tab(cx: &mut TestApp
             CodeEvent::Call {
                 session_id: "c".into(),
                 call: CodeCall {
+                    more_changes: Vec::new(),
                     call_id: "e-1".into(),
                     kind: CallKind::Change,
                     summary: "Edit src/lib.rs".into(),
@@ -1406,6 +1411,7 @@ fn the_helpers_changes_are_listed_in_files_and_shown_in_the_tab(cx: &mut TestApp
                 CodeEvent::Call {
                     session_id: "c".into(),
                     call: CodeCall {
+                        more_changes: Vec::new(),
                         call_id: "e-2".into(),
                         kind: CallKind::Change,
                         summary: "Edit src/main.rs".into(),
@@ -1490,6 +1496,72 @@ fn the_helpers_changes_are_listed_in_files_and_shown_in_the_tab(cx: &mut TestApp
             window.render_frame(cx);
             assert!(window.find("code-editor").visible());
             assert!(window.try_find("code-changes").is_none());
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn every_file_a_patch_changes_is_listed_in_files(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: Vec::new(),
+                sandboxed: false,
+            },
+            cx,
+        );
+        deliver(&events, CodeEvent::Opened(session("p")), cx);
+        deliver(
+            &events,
+            CodeEvent::TurnStarted {
+                session_id: "p".into(),
+                prompt: "Rename the helpers".into(),
+            },
+            cx,
+        );
+        deliver(
+            &events,
+            CodeEvent::Call {
+                session_id: "p".into(),
+                call: CodeCall {
+                    call_id: "patch-1".into(),
+                    kind: CallKind::Change,
+                    summary: "Patch 2 files".into(),
+                    state: CallState::Done,
+                    note: None,
+                    output: String::new(),
+                    change: Some(FileChange::between("src/a.rs", Some("a\n"), "b\n")),
+                    more_changes: vec![FileChange::between("src/new.rs", None, "fn new() {}\n")],
+                },
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            if window.try_find("code-files").is_none() {
+                window.click("code-toggle-files", cx);
+                window.render_frame(cx);
+            }
+            reveal(window, "code-files-scroll", "code-changes-toggle", cx);
+            window.click("code-changes-toggle", cx);
+            reveal(window, "code-files-scroll", "code-change-src/a.rs", cx);
+            reveal(window, "code-files-scroll", "code-change-src/new.rs", cx);
         })
         .unwrap();
     }
@@ -2101,6 +2173,7 @@ fn the_status_says_what_the_helper_is_doing_while_it_works(cx: &mut TestAppConte
             CodeEvent::Call {
                 session_id: "w".into(),
                 call: CodeCall {
+                    more_changes: Vec::new(),
                     call_id: "c-1".into(),
                     kind: CallKind::Command,
                     summary: "Run the tests: cargo test".into(),
@@ -2130,6 +2203,7 @@ fn the_status_says_what_the_helper_is_doing_while_it_works(cx: &mut TestAppConte
             CodeEvent::Call {
                 session_id: "w".into(),
                 call: CodeCall {
+                    more_changes: Vec::new(),
                     call_id: "c-1".into(),
                     kind: CallKind::Command,
                     summary: "Run the tests: cargo test".into(),
@@ -2446,6 +2520,7 @@ fn more_opens_in_view_however_long_the_conversation_is(cx: &mut TestAppContext) 
                 CodeEvent::Call {
                     session_id: "long".into(),
                     call: CodeCall {
+                        more_changes: Vec::new(),
                         call_id: format!("r-{n}"),
                         kind: CallKind::Look,
                         summary: format!("Read src/file{n}.ts"),
