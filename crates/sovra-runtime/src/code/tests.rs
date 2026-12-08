@@ -1363,6 +1363,41 @@ async fn the_files_pane_lists_folders_opens_files_and_finds_paths() {
         next(&client).await,
         CodeEvent::FileClosed { path, .. } if path == "src/main.rs"
     ));
+    // /export writes a new Markdown file and opens it; a second export never
+    // replaces the first.
+    let mut exported = Vec::new();
+    for _ in 0..2 {
+        send(
+            &client,
+            CodeCommand::ExportConversation {
+                session_id: id.clone(),
+            },
+        );
+        match next(&client).await {
+            CodeEvent::FileOpened { path, text, .. } => {
+                assert!(text.starts_with(&format!("# {}\n", session.title)));
+                assert_ne!(text, "");
+                exported.push(path);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(
+        exported,
+        ["garden-conversation.md", "garden-conversation-2.md"]
+    );
+    // The export is a real project file: it opens like any other.
+    send(
+        &client,
+        CodeCommand::OpenFile {
+            session_id: id.clone(),
+            path: exported[0].clone(),
+        },
+    );
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::FileOpened { text, .. } if text.starts_with("# garden\n")
+    ));
     send(
         &client,
         CodeCommand::ListFolder {

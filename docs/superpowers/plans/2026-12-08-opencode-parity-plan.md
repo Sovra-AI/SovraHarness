@@ -20,12 +20,12 @@ passing `cargo xtask ci`. Plain words in the UI; developer words only on the Cod
 
 ## Phase 2 — Built-in slash commands
 
-- [ ] `/undo`, `/redo` (redo puts back what undo removed), `/compact`, `/new`,
+- [x] `/undo` (files; redo moves to Phase 8 with staged revert), ~~`/redo`~~, `/compact`, `/new`,
       `/rename [title]` (no title = regenerate), `/models`, `/agents`, `/help`,
       `/copy` (transcript to clipboard), `/export` (Markdown file in the project),
       `/init` (OpenCode's AGENTS.md prompt), `/review [commit|branch|pr]`
       (OpenCode's review prompt; default uncommitted changes).
-- [ ] The `/` menu lists them with one-line plain descriptions.
+- [x] The `/` menu lists them with one-line plain descriptions.
 - Acceptance: pure parser tests in core; UI/runtime test per command.
 
 ## Phase 3 — Steering while the helper works (S07)

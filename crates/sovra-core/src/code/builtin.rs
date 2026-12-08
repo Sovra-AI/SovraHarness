@@ -1,8 +1,10 @@
-//! The Code tab's built-in slash commands, after OpenCode's own (`/init`, `/review`,
+//! The Code tab's built-in slash commands, after `OpenCode`'s own (`/init`, `/review`,
 //! `/undo`, `/compact`, `/new`, `/rename`, `/models`, `/agents`, `/copy`, `/export`,
 //! `/help`). A project command file with the same name wins, as it does upstream.
-//! `/init` and `/review` send OpenCode's prompt templates
+//! `/init` and `/review` send `OpenCode`'s prompt templates
 //! (`packages/core/src/plugin/command/*.txt`); the rest are workspace actions.
+
+use std::fmt::Write as _;
 
 use super::turns::{CallState, CodeEntry, CodeTranscript};
 
@@ -78,12 +80,12 @@ pub fn parse(prompt: &str) -> Option<Builtin> {
     })
 }
 
-/// OpenCode's `/init` request for the project at `folder`.
+/// `OpenCode`'s `/init` request for the project at `folder`.
 pub fn init_prompt(folder: &str, focus: &str) -> String {
     append(&INIT.replace("${path}", folder), focus)
 }
 
-/// OpenCode's `/review` request.
+/// `OpenCode`'s `/review` request.
 pub fn review_prompt(target: &str) -> String {
     append(REVIEW, target)
 }
@@ -105,7 +107,7 @@ fn append(template: &str, input: &str) -> String {
 pub fn help_text() -> String {
     let mut text = String::from("Commands:");
     for (name, about) in BUILTINS {
-        text.push_str(&format!("\n/{name} · {about}"));
+        let _ = write!(text, "\n/{name} · {about}");
     }
     text.push_str("\n/goal · Keep working toward a goal");
     text
@@ -130,14 +132,15 @@ pub fn transcript_markdown(title: &str, transcript: &CodeTranscript) -> String {
             }
             CodeEntry::Reply { .. } => {}
             CodeEntry::Call(call) => {
-                out.push_str(&format!(
+                let _ = write!(
+                    out,
                     "\n- {} · {}\n",
                     call.summary.trim(),
                     state_word(call.state)
-                ));
+                );
             }
             CodeEntry::Notice { text, .. } => {
-                out.push_str(&format!("\n_{}_\n", text.trim()));
+                let _ = write!(out, "\n_{}_\n", text.trim());
             }
         }
     }
@@ -206,7 +209,7 @@ mod tests {
     fn every_builtin_in_the_menu_parses() {
         for (name, about) in BUILTINS {
             assert!(parse(&format!("/{name}")).is_some(), "/{name}");
-            assert!(!about.is_empty());
+            assert_ne!(*about, "");
         }
         assert!(help_text().contains("/review"));
     }

@@ -24,6 +24,8 @@ impl Skill {
         let friendly_title = match self.name.as_str() {
             "code" => "Work on a software project",
             "goal" => "Keep working toward a coding goal",
+            "code-init" => "Explain my project to the coding helper",
+            "code-review" => "Check my code changes for mistakes",
             "training" => "Teach your own AI model with your group",
             "train-on-marked" => "Teach an AI only from what you marked",
             "teach-real-model" => "Teach a real AI model your own words",
@@ -123,6 +125,8 @@ impl Skill {
                 "/file-explorer".into(),
             ),
             "goal" => ("Make the opening times on my garden club website easy to read on a phone, and check that the tests pass.".into(), "/goal Make the opening times easy to read on a phone, and check that the tests pass.".into()),
+            "code-init" => ("Read my garden club website project and write down how it is built and tested, so the helper gets it right next time.".into(), "/code-init".into()),
+            "code-review" => ("Look over the changes I made to my garden club website today and tell me if anything is broken.".into(), "/code-review".into()),
             "code" => ("Open the folder for my garden club website and make the opening times easier to read.".into(), "/code".into()),
             "training" => ("Open Training and press Start training to try the garden sample, or paste your family's recipes or choose a text file first. Watch the chart as it learns, then press Try it to see what it writes. Leave Train with my group on and everyone in your group gets the finished model. Turn on Add finished models to Ollama to run it with ollama run.".to_owned(), "/training".to_owned()),
             "train-on-marked" => ("In Knowledge, switch on OK to train on for your Recipes folder. Then open Training, choose Use what I marked and press Start training. Or press Make ready for a computer pool and ask Sovra to train on your pool.".to_owned(), "/train-on-marked".to_owned()),
@@ -456,6 +460,20 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Keep working toward a coding goal",
             "Set a goal in Code. The helper checks its progress and keeps working until it is done or needs you. Pause, resume or clear the goal at any time.",
             SkillAction::CodeGoal,
+            &[],
+        ),
+        action(
+            "code-init",
+            "Explain my project to the coding helper",
+            "In Code, the helper reads your project and writes a short AGENTS.md: how to build it, test it and what to watch out for. Every later request follows it. Add a note to say what matters most.",
+            SkillAction::CodeInit,
+            &[],
+        ),
+        action(
+            "code-review",
+            "Check my code changes for mistakes",
+            "In Code, the helper reads the changes you have not committed yet (or a commit, a branch or a pull request you name) and points out real mistakes, plainly and without nitpicking.",
+            SkillAction::CodeReview,
             &[],
         ),
         action(

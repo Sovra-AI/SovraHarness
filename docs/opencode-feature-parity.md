@@ -72,7 +72,7 @@ detection; those are therefore not parity requirements.
 | Revert to a chosen message | runtime `RevertTo`, no button | Partial (S06) |
 | Fork at a message | none | Missing (S08) |
 | Timeline / jump to message | none | Missing (S08) |
-| Export Markdown/JSON, copy transcript, import | reply Save only | Missing (S08) |
+| Export Markdown/JSON, copy transcript, import | Markdown export and copy; no JSON or import | Partial (S08) |
 | Delete session | archive only | Missing |
 | Steer / queue a prompt while busy, queued-prompt list | refused while busy | Missing (S07) |
 | Interrupt (Esc twice) | Stop button | Done |
@@ -87,18 +87,18 @@ detection; those are therefore not parity requirements.
 | Command | Sovra | Status |
 | --- | --- | --- |
 | `/goal` | yes | Done |
-| `/new`, `/clear` | **New** button | Missing as command |
+| `/new`, `/clear` | yes | Done |
 | `/sessions` (`/resume`, `/continue`) | Projects rail | Missing as command |
-| `/models`, `/variants` | More panel pickers | Missing as command |
-| `/agents` | none | Missing |
-| `/compact` | runtime only | Missing |
-| `/undo`, `/redo` | Undo button, no redo | Missing |
-| `/rename` | More panel | Missing as command |
+| `/models`, `/variants` | `/models` opens the More pickers | Done (native) |
+| `/agents` | opens the mode picker; custom agents come with C08 | Partial |
+| `/compact` | yes | Done |
+| `/undo`, `/redo` | `/undo` restores files; no conversation rewind or redo yet | Partial (S06) |
+| `/rename` | yes; no title opens the name field | Done |
 | `/timeline`, `/fork` | none | Missing |
-| `/copy`, `/export` | none | Missing |
-| `/init` (write AGENTS.md) | none | Missing |
-| `/review [commit|branch|pr]` | none | Missing |
-| `/help` | none | Missing |
+| `/copy`, `/export` | Markdown to clipboard / new project file | Done |
+| `/init` (write AGENTS.md) | OpenCode's template | Done |
+| `/review [commit|branch|pr]` | OpenCode's template | Done |
+| `/help` | yes | Done |
 | `/editor`, `/themes`, `/connect`, `/mcps`, `/status`, `/settings`, `/usage`, `/skills`, `/worktrees`, `/exit` | partly covered by Sovra pages (Models, Connections, Skills, Git panel) | Partial |
 | Custom command files (`command/`, `commands/`), `$ARGUMENTS`, `$1…$N`, `` !`cmd` `` | yes | Done |
 | Command `agent`, `model`, `subagent` fields | parsed, ignored | Missing (C10) |
@@ -205,6 +205,5 @@ Done or native-equivalent today: the core edit/read/search/shell/web tools, perm
 configuration layers, instructions, skills, formatters, snapshots, git, goals and saved
 sessions. The largest gaps for a person coding in Sovra are, in order of effect:
 steering while the helper works,
-`@file` mentions and image attachments, built-in slash commands (`/undo`, `/redo`,
-`/compact`, `/init`, `/review`, `/export`, `/fork`), usage and cost, the `patch` tool and
+`@file` mentions and image attachments, `/redo` and `/fork`, usage and cost, the `patch` tool and
 search options, custom agents and background helpers, and an interactive terminal.

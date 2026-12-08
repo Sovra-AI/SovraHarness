@@ -155,6 +155,8 @@ impl Shell {
                 | SkillAction::IndexFolder
                 | SkillAction::Code
                 | SkillAction::CodeGoal
+                | SkillAction::CodeInit
+                | SkillAction::CodeReview
         ) {
             self.fill_composer_draft(arguments, window, cx);
         }
@@ -171,6 +173,12 @@ impl Shell {
             SkillAction::NewChat => self.start_new_chat(window, cx),
             SkillAction::Code => self.select_tab(NavTab::Code, cx),
             SkillAction::CodeGoal => self.continue_in_code(format!("/goal {arguments}"), cx),
+            SkillAction::CodeInit => {
+                self.continue_in_code(format!("/init {arguments}").trim_end().to_owned(), cx);
+            }
+            SkillAction::CodeReview => {
+                self.continue_in_code(format!("/review {arguments}").trim_end().to_owned(), cx);
+            }
             SkillAction::Training => self.select_tab(NavTab::Training, cx),
             SkillAction::Models => self.select_tab(NavTab::Models, cx),
             SkillAction::ExploreKnowledge => {

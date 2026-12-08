@@ -35,6 +35,10 @@ pub enum SkillAction {
     Training,
     Code,
     CodeGoal,
+    /// Opens Code with `/init` ready: the helper writes or improves `AGENTS.md`.
+    CodeInit,
+    /// Opens Code with `/review` ready: the helper reviews the project's changes.
+    CodeReview,
     Knowledge,
     ExploreKnowledge,
     Schedules,

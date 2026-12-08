@@ -226,6 +226,8 @@ pub(crate) struct CodeView {
     pending: Option<CodeCommand>,
     retry: Option<CodeCommand>,
     notice: Option<String>,
+    /// A plain message above the box (a built-in command's answer), not an error.
+    info: Option<String>,
     picker: Option<Task<()>>,
     /// When each running turn started, for the elapsed time in the status.
     turn_started: HashMap<String, std::time::Instant>,
@@ -501,6 +503,7 @@ impl CodeView {
             pending: None,
             retry: None,
             notice: None,
+            info: None,
             picker: None,
             turn_started: HashMap::new(),
             last_activity: HashMap::new(),
@@ -933,16 +936,15 @@ impl CodeView {
             cx.notify();
             return;
         }
-        let running = self.shell.upgrade().is_some_and(|shell| {
-            shell
-                .read(cx)
-                .state
-                .code
-                .transcripts
-                .get(session_id)
-                .is_some_and(|transcript| transcript.running)
-        });
-        if running {
+        let project_command = matches!(
+            self.slash_target(session_id, &prompt, cx),
+            Some(SlashTarget::Command { .. })
+        );
+        if !project_command && let Some(builtin) = sovra_core::code::builtin::parse(&prompt) {
+            self.run_builtin(session_id, builtin, window, cx);
+            return;
+        }
+        if self.is_running(session_id, cx) {
             self.notice =
                 Some("The helper is still working. Stop it or wait for it to finish.".into());
             cx.notify();
@@ -970,6 +972,114 @@ impl CodeView {
                 .input
                 .update(cx, |input, cx| input.set_value("", window, cx));
         }
+    }
+
+    fn is_running(&self, session_id: &str, cx: &App) -> bool {
+        self.shell.upgrade().is_some_and(|shell| {
+            shell
+                .read(cx)
+                .state
+                .code
+                .transcripts
+                .get(session_id)
+                .is_some_and(|transcript| transcript.running)
+        })
+    }
+
+    fn clear_draft(&self, session_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(draft) = self.drafts.get(session_id) {
+            draft
+                .input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+    }
+
+    /// Does what a built-in slash command asks: sends the upstream `/init` or
+    /// `/review` request, or acts on the workspace.
+    fn run_builtin(
+        &mut self,
+        session_id: &str,
+        builtin: sovra_core::code::builtin::Builtin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use sovra_core::code::builtin::{self, Builtin};
+        let Some(session) = self.active(cx).filter(|session| session.id == session_id) else {
+            return;
+        };
+        let id = session_id.to_owned();
+        let needs_idle = matches!(
+            builtin,
+            Builtin::Init(_) | Builtin::Review(_) | Builtin::Undo | Builtin::Compact
+        );
+        if needs_idle && self.is_running(session_id, cx) {
+            self.notice =
+                Some("The helper is still working. Stop it or wait for it to finish.".into());
+            cx.notify();
+            return;
+        }
+        self.notice = None;
+        self.info = None;
+        match builtin {
+            Builtin::Init(focus) => self.dispatch(
+                CodeCommand::Send {
+                    session_id: id,
+                    prompt: builtin::init_prompt(&session.folder, &focus),
+                },
+                cx,
+            ),
+            Builtin::Review(target) => self.dispatch(
+                CodeCommand::Send {
+                    session_id: id,
+                    prompt: builtin::review_prompt(&target),
+                },
+                cx,
+            ),
+            Builtin::Undo => self.dispatch(CodeCommand::Undo { session_id: id }, cx),
+            Builtin::Compact => self.dispatch(CodeCommand::Compact { session_id: id }, cx),
+            Builtin::New => {
+                self.page = Page::Start;
+                self.panels.sessions = false;
+                self.panels.strip = Strip::None;
+            }
+            Builtin::Rename(Some(title)) => self.dispatch(
+                CodeCommand::Rename {
+                    session_id: id,
+                    title,
+                },
+                cx,
+            ),
+            Builtin::Rename(None) => {
+                self.title
+                    .update(cx, |input, cx| input.set_value(session.title, window, cx));
+                self.panels.strip = Strip::More;
+                self.panels.rename = true;
+            }
+            Builtin::Models | Builtin::Agents => self.panels.strip = Strip::More,
+            Builtin::Copy => {
+                let text =
+                    self.shell
+                        .upgrade()
+                        .and_then(|shell| {
+                            shell.read(cx).state.code.transcripts.get(session_id).map(
+                                |transcript| {
+                                    builtin::transcript_markdown(&session.title, transcript)
+                                },
+                            )
+                        })
+                        .unwrap_or_else(|| format!("# {}\n", session.title));
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                self.info = Some("Copied the conversation.".into());
+            }
+            Builtin::Export => {
+                self.dispatch(CodeCommand::ExportConversation { session_id: id }, cx);
+                self.info =
+                    Some("Saving the conversation as a Markdown file in the project…".into());
+            }
+            Builtin::Help => self.info = Some(builtin::help_text()),
+        }
+        self.clear_draft(session_id, window, cx);
+        cx.notify();
     }
 
     /// Keeps the elapsed time moving while any turn runs; stops itself after.
@@ -1064,6 +1174,13 @@ impl CodeView {
                     .collect()
             })
             .unwrap_or_default();
+        // Project command files come before the built-ins: one with a built-in's
+        // name replaces it, here and when it runs.
+        choices.extend(
+            sovra_core::code::builtin::BUILTINS
+                .iter()
+                .map(|(name, about)| ((*name).to_owned(), (*about).to_owned())),
+        );
         choices.extend(
             shell
                 .skills
@@ -2138,6 +2255,8 @@ impl CodeView {
                 .test_support()
                 .w_full()
                 .min_w_0()
+                .max_h(t.layout.command_menu_height)
+                .overflow_y_scroll()
                 .gap(t.space.hair)
                 .p(t.space.compact)
                 .rounded(t.radius.small)
@@ -2700,6 +2819,40 @@ impl Render for CodeView {
                         "Saving your session…"
                     }),
             );
+        } else if let Some(info) = self
+            .info
+            .clone()
+            .filter(|_| self.notice.is_none() && snapshot.error.is_none())
+        {
+            root = root.child(
+                h_flex()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_start()
+                    .gap(t.space.small)
+                    .p(t.space.small)
+                    .child(
+                        div()
+                            .id("code-info")
+                            .test_support()
+                            .role(Role::Status)
+                            .aria_label(info.clone())
+                            .min_w_0()
+                            .flex_1()
+                            .whitespace_normal()
+                            .sovra_text(TextRole::Caption, cx)
+                            .text_color(t.text_secondary)
+                            .child(info),
+                    )
+                    .child(
+                        design::button("code-info-close", "Close", cx)
+                            .ghost()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.info = None;
+                                cx.notify();
+                            })),
+                    ),
+            );
         } else if let Some(error) = self.notice.as_ref().or(snapshot.error.as_ref()) {
             root = root.child(
                 h_flex()
@@ -2831,7 +2984,7 @@ fn model_value(key: &ModelKey) -> String {
 }
 
 /// How many commands and skills the `/` menu lists at once.
-const MAX_SLASH_CHOICES: usize = 8;
+const MAX_SLASH_CHOICES: usize = 24;
 
 /// A wait the status starts counting out loud, so a slow model never looks hung.
 const LONG_WAIT_SECS: u64 = 5;

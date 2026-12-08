@@ -1738,6 +1738,68 @@ fn a_slash_in_the_box_offers_commands_and_skills(cx: &mut TestAppContext) {
             _ => None,
         });
         assert_eq!(prompt.as_deref(), Some("@coding a todo app"));
+        // Built-in commands: the menu lists them, and each does its job. Draft saves
+        // come and go in between.
+        let action = |commands: &async_channel::Receiver<Command>| {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .find_map(|command| match command {
+                    Command::Code(CodeCommand::SaveDraft { .. }) => None,
+                    Command::Code(command) => Some(command),
+                    _ => None,
+                })
+                .expect("a command was sent")
+        };
+        let typed = |text: &'static str, cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, "code-composer", "code-draft", cx);
+                window.click("code-draft", cx);
+                window.input(text, cx);
+                window.press("enter", cx);
+            })
+            .unwrap();
+            settle(cx);
+        };
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-composer", "code-draft", cx);
+            window.click("code-draft", cx);
+            window.input("/ex", cx);
+            window.render_frame(cx);
+            reveal(window, "code-composer", "code-slash-export", cx);
+        })
+        .unwrap();
+        typed("port", cx);
+        assert_eq!(
+            action(&commands),
+            CodeCommand::ExportConversation {
+                session_id: "s".into()
+            }
+        );
+        typed("/compact", cx);
+        assert_eq!(
+            action(&commands),
+            CodeCommand::Compact {
+                session_id: "s".into()
+            }
+        );
+        typed("/init keep it short", cx);
+        let CodeCommand::Send { prompt, .. } = action(&commands) else {
+            panic!("/init sends a request");
+        };
+        assert!(prompt.contains("AGENTS.md") && prompt.contains("keep it short"));
+        typed("/help", cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("code-info").visible());
+            window.click("code-info-close", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("code-info").is_none());
+        })
+        .unwrap();
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .all(|command| matches!(command, Command::Code(CodeCommand::SaveDraft { .. }))),
+            "/help sends nothing"
+        );
     }
 }
 

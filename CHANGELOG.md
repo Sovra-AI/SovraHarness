@@ -14,6 +14,14 @@ package version.
 
 ## [Unreleased]
 
+- **Code: OpenCode's built-in commands.** Type `/` in the Code box: `/init` (write or
+  improve `AGENTS.md`, using OpenCode's own request), `/review` (review uncommitted
+  changes, a commit, a branch or a PR), `/undo`, `/compact`, `/new`, `/rename`,
+  `/models`, `/agents`, `/copy` (the conversation as Markdown), `/export` (saved as a
+  Markdown file in the project and opened; never replaces a file) and `/help`. A
+  project command file with the same name still wins. The `/` menu scrolls and lists
+  up to 24 entries.
+
 - **Code: answer the helper your way, and edit files yourself.** An approval card now
   also has **Always allow** (the same kind of step stops asking in this project) and
   **Tell it what to do instead** (decline and type what the helper should do; it

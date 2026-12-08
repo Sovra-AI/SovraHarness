@@ -233,7 +233,7 @@ computer or network are never fetched. Skills in `.opencode/skills`, `.claude/sk
 `.agents/skills` (in the project or your home folder) are offered to the helper by name
 and description and loaded when a task matches; write `@skill-name` to use one directly. Board setup remains available through **Plugins → Made by Sovra**. Roadmap:
 [Code workspace roadmap](docs/superpowers/plans/2026-11-27-code-tab-roadmap.md).
-Type `/goal <objective>` in Code to keep working across turns. A separate reviewer
+Type `/` in Code for OpenCode's built-in commands (`/init`, `/review`, `/undo`, `/compact`, `/copy`, `/export`, `/help` and more). Type `/goal <objective>` in Code to keep working across turns. A separate reviewer
 checks the evidence before the goal is marked met. Use `/goal pause`, `/goal resume`
 (also `/goal continue`) or `/goal clear`, or the buttons beside the composer.
 Continuing an active goal keeps its objective and progress intact. The Skills page offers
