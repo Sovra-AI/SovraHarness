@@ -256,6 +256,7 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::OpenFile { .. }
         | CodeCommand::CloseFile { .. }
         | CodeCommand::SaveFile { .. }
+        | CodeCommand::ExportConversation { .. }
         | CodeCommand::FindFiles { .. } => None,
     }
 }
@@ -1112,6 +1113,9 @@ impl Actor {
             } => {
                 self.save_file(session_id, path, expected, text).await?;
             }
+            CodeCommand::ExportConversation { session_id } => {
+                self.export_conversation(session_id).await?;
+            }
             CodeCommand::CloseFile { session_id, path } => {
                 self.index(&session_id)?;
                 self.emit(CodeEvent::FileClosed { session_id, path }).await;
@@ -1176,6 +1180,56 @@ impl Actor {
             Err(message) => CodeEvent::FileFailed {
                 session_id,
                 path,
+                message,
+            },
+        })
+        .await;
+        Ok(())
+    }
+
+    /// Writes the conversation to a new Markdown file in the project and opens it.
+    /// An existing file is never replaced: the name gets `-2`, `-3`… instead.
+    async fn export_conversation(&self, session_id: String) -> Result<(), String> {
+        let session = &self.book.sessions[self.index(&session_id)?];
+        let root = session.folder.clone();
+        let markdown = sovra_core::code::builtin::transcript_markdown(
+            &session.title,
+            &self.events.transcript(&session_id, None),
+        );
+        let base = sovra_core::code::builtin::export_file_name(&session.title);
+        let files = self
+            .config
+            .as_ref()
+            .and_then(|config| config.files.clone())
+            .ok_or("Project files are unavailable.")?;
+        let result = tokio::task::spawn_blocking(move || {
+            let stem = base.trim_end_matches(".md").to_owned();
+            let mut last = String::from("No free file name for the conversation.");
+            for attempt in 1..=9 {
+                let name = if attempt == 1 {
+                    base.clone()
+                } else {
+                    format!("{stem}-{attempt}.md")
+                };
+                match files.write_text_checked(&root, &name, None, &markdown, false) {
+                    Ok(_) => return Ok((name, markdown)),
+                    Err(error) => last = error.to_string(),
+                }
+            }
+            Err(last)
+        })
+        .await
+        .map_err(|_| "The export stopped unexpectedly.".to_owned())
+        .and_then(|result| result);
+        self.emit(match result {
+            Ok((path, text)) => CodeEvent::FileOpened {
+                session_id,
+                path,
+                text,
+            },
+            Err(message) => CodeEvent::FileFailed {
+                session_id,
+                path: String::new(),
                 message,
             },
         })

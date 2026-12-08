@@ -6,6 +6,7 @@
 pub mod agent_files;
 mod agents;
 pub mod board_access;
+pub mod builtin;
 mod checkpoints;
 mod commands;
 pub mod compaction;
@@ -434,6 +435,12 @@ pub enum CodeCommand {
     FindFiles {
         session_id: String,
         query: String,
+    },
+    /// Saves the conversation as a new Markdown file in the project
+    /// ([`builtin::export_file_name`]) and opens it. Answers with
+    /// [`CodeEvent::FileOpened`] or [`CodeEvent::FileFailed`].
+    ExportConversation {
+        session_id: String,
     },
 }
 
