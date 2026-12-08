@@ -229,8 +229,178 @@ fn memory_search_consent_discloses_destination_and_fits_each_layout(cx: &mut Tes
                     window.render_frame(cx);
                 }
                 let command = std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command { Command::Memory(command) => Some(command), _ => None }).unwrap();
-                assert_eq!(command.action, MemoryAction::ConfigureSemantic(Some(target.clone())));
+                assert_eq!(command.action, MemoryAction::ConfigureSemantic(Some(sovra_core::MemorySearchHelper::Service(target.clone()))));
             }).unwrap();
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn the_built_in_search_helper_is_offered_first_and_shown_while_in_use(cx: &mut TestAppContext) {
+    use gpui_kit::component::{Theme, ThemeMode};
+    use gpui_kit::{ScrollDelta, point};
+    use sovra_core::{
+        Command, Event, MemoryAction, MemoryEvent, MemoryReviewEvent, MemoryReviewResult,
+        MemorySearchHelper, MemorySemanticPhase, MemorySemanticSetting, MemorySemanticState,
+        MemorySemanticStatus, models::InterfaceScale,
+    };
+    let built_in = MemorySearchHelper::BuiltIn {
+        model: "small@1".into(),
+    };
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (1280., 820., 200)] {
+            let (client, commands, events) = Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                Theme::change(mode, None, cx);
+                sovra_ui::design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+            });
+            let mut shell = None;
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let view = cx.new(|cx| Shell::new(0, window, cx));
+                shell = Some(view.clone());
+                Root::new(view, window, cx)
+            });
+            let shell = shell.unwrap();
+            // This copy of Sovra carries a helper, and search by meaning is off.
+            events
+                .send_blocking(Event::Memory(MemoryEvent::Semantic(MemorySemanticStatus {
+                    state: MemorySemanticState {
+                        generation: 1,
+                        setting: None,
+                    },
+                    phase: MemorySemanticPhase::Disabled,
+                    built_in: Some("small@1".into()),
+                })))
+                .unwrap();
+            cx.update(|cx| shell.update(cx, |shell, cx| shell.select_tab(NavTab::Knowledge, cx)));
+            while let Ok(command) = commands.try_recv() {
+                if let Command::Memory(command) = command {
+                    assert!(matches!(command.action, MemoryAction::List(_)));
+                    events
+                        .send_blocking(Event::Memory(MemoryEvent::Review(MemoryReviewEvent {
+                            request_id: command.request_id,
+                            result: Ok(MemoryReviewResult::Page(sovra_core::MemoryPage::default())),
+                        })))
+                        .unwrap();
+                }
+            }
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            // Scrolls a control into the part of the page that is not under a bar.
+            let bring =
+                |window: &mut gpui_kit::Window, id: &'static str, cx: &mut gpui_kit::App| {
+                    for _ in 0..100 {
+                        let found = window.find(id);
+                        if found.visible()
+                            && found.bounds().top() > px(60.)
+                            && found.bounds().bottom() < px(height - 60.)
+                        {
+                            break;
+                        }
+                        let dy = if found.bounds().top() <= px(60.) {
+                            80.
+                        } else {
+                            -80.
+                        };
+                        window.scroll(
+                            "sovra-knowledge-view",
+                            ScrollDelta::Pixels(point(px(0.), px(dy))),
+                            cx,
+                        );
+                    }
+                    let found = window.find(id);
+                    assert!(found.visible(), "{id} at {width}@{scale}: {found:?}");
+                    let page = window.find("memory-browser").bounds();
+                    assert!(
+                        found.bounds().right() <= page.right(),
+                        "{id} at {width}@{scale}"
+                    );
+                };
+            let request_id = cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                knowledge::reveal(window, "knowledge-memories", cx);
+                window.click("knowledge-memories", cx);
+                window.render_frame(cx);
+                bring(window, "memory-choose-semantic", cx);
+                window.click("memory-choose-semantic", cx);
+                window.render_frame(cx);
+                bring(window, "memory-enable-built-in", cx);
+                let place = window.find("memory-semantic-built-in");
+                assert!(
+                    place
+                        .label()
+                        .is_some_and(|label| label.contains("Nothing is sent anywhere")),
+                    "{width}@{scale}: {place:?}"
+                );
+                let page = window.find("memory-browser").bounds();
+                assert!(place.bounds().right() <= page.right());
+                assert!(!std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command, Command::Memory(command) if matches!(command.action, MemoryAction::ConfigureSemantic(_)))));
+                window.click("memory-enable-built-in", cx);
+                window.render_frame(cx);
+                let command = std::iter::from_fn(|| commands.try_recv().ok())
+                    .find_map(|command| match command {
+                        Command::Memory(command) => Some(command),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert_eq!(
+                    command.action,
+                    MemoryAction::ConfigureSemantic(Some(built_in.clone()))
+                );
+                command.request_id
+            })
+            .unwrap();
+            // In use: named as the current helper, and not offered a second time.
+            let chosen = MemorySemanticState {
+                generation: 2,
+                setting: Some(MemorySemanticSetting {
+                    generation: 2,
+                    target: built_in.clone(),
+                    dimension: None,
+                }),
+            };
+            events
+                .send_blocking(Event::Memory(MemoryEvent::Review(MemoryReviewEvent {
+                    request_id,
+                    result: Ok(MemoryReviewResult::Semantics(chosen)),
+                })))
+                .unwrap();
+            events
+                .send_blocking(Event::Memory(MemoryEvent::Semantic(MemorySemanticStatus {
+                    state: MemorySemanticState {
+                        generation: 2,
+                        setting: Some(MemorySemanticSetting {
+                            generation: 2,
+                            target: built_in.clone(),
+                            dimension: Some(2),
+                        }),
+                    },
+                    phase: MemorySemanticPhase::Ready,
+                    built_in: Some("small@1".into()),
+                })))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                bring(window, "memory-disable-semantic", cx);
+                let current = window.find("memory-current-destination");
+                assert!(
+                    current
+                        .label()
+                        .is_some_and(|label| label.contains("Runs on this computer")),
+                    "{width}@{scale}: {current:?}"
+                );
+                bring(window, "memory-choose-semantic", cx);
+                window.click("memory-choose-semantic", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("memory-semantic-chooser").is_some());
+                assert!(window.try_find("memory-enable-built-in").is_none());
+            })
+            .unwrap();
         }
     }
 }

@@ -28,6 +28,7 @@ mdns-sd = { version = "=0.22.0", default-features = false, features = ["async"] 
 # Internal crates
 sovra-adk = { path = "crates/sovra-adk" }
 sovra-core = { path = "crates/sovra-core" }
+sovra-embed = { path = "crates/sovra-embed" }
 sovra-laya = { path = "crates/sovra-laya" }
 sovra-train = { path = "crates/sovra-train" }
 sovra-tune = { path = "crates/sovra-tune" }

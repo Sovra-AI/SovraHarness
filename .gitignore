@@ -1,4 +1,6 @@
 /target
+# Produced by `cargo xtask fetch-embedder` (pinned, SHA-256 verified); never committed.
+/crates/sovra-embed/assets/model/
 .DS_Store
 *.log
 /.idea

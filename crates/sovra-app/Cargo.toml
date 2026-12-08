@@ -33,6 +33,8 @@ sovra-tune = { workspace = true }
 sovra-telegram = { workspace = true }
 sovra-whatsapp = { workspace = true }
 sovra-laya = { workspace = true }
+# The search helper compiled into the app, so saved details are found by meaning offline.
+sovra-embed = { workspace = true }
 sovra-wasm = { workspace = true }
 tracing = { workspace = true }
 tracing-appender = { workspace = true }

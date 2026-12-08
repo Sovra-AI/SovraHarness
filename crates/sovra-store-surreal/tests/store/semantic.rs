@@ -2,23 +2,31 @@
 
 use super::*;
 use sovra_core::{
-    FactId, MemorySearch, MemorySemanticSetting, MemoryVector,
+    FactId, MemorySearch, MemorySearchHelper, MemorySemanticSetting, MemoryVector,
     file_index::semantic::EmbeddingVector,
     models::{ModelConnection, ModelDestination, ModelInfo, ProviderKind},
 };
 
-fn target(model: &str) -> ModelDestination {
+fn target(model: &str) -> MemorySearchHelper {
     let mut connection = ModelConnection::new("search", ProviderKind::OpenAiCompatible);
     connection.base_url = "http://localhost:1234/v1".into();
-    ModelDestination::for_embeddings(
-        &connection,
-        &ModelInfo {
-            id: model.into(),
-            output_modalities: vec!["embeddings".into()],
-            ..Default::default()
-        },
+    MemorySearchHelper::Service(
+        ModelDestination::for_embeddings(
+            &connection,
+            &ModelInfo {
+                id: model.into(),
+                output_modalities: vec!["embeddings".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap(),
     )
-    .unwrap()
+}
+
+fn built_in(model: &str) -> MemorySearchHelper {
+    MemorySearchHelper::BuiltIn {
+        model: model.into(),
+    }
 }
 
 async fn saved(store: &SurrealStore, text: &str) -> FactId {
@@ -143,6 +151,81 @@ async fn semantic_memory_requires_consent_and_pins_the_first_batch_dimension() {
     );
     store.invalidate_fact(&tea, Timestamp(2)).await.unwrap();
     assert_eq!(search(&store, &setting, &[1., 0.]).await.len(), 0);
+}
+
+#[tokio::test]
+async fn the_built_in_helper_is_recorded_and_matches_at_its_own_lower_gate() {
+    let store = open_store().await;
+    let tea = saved(&store, "I prefer jasmine tea").await;
+    let configured = store
+        .configure_memory_semantics(Some(built_in("small@1")))
+        .await
+        .unwrap();
+    // Read back as the same choice, not as a service.
+    assert_eq!(store.memory_semantics().await.unwrap(), configured);
+    let setting = configured.setting.unwrap();
+    assert_eq!(setting.target, built_in("small@1"));
+    assert!(
+        store
+            .configure_memory_semantics(Some(built_in("two words")))
+            .await
+            .is_err(),
+        "a helper without a usable name is never recorded"
+    );
+    let policy = store.memory_policy().await.unwrap();
+    store
+        .commit_memory_vectors(&setting, policy, vec![vector(&tea, &[1., 0.])])
+        .await
+        .unwrap();
+    // 0.3 is a real match for the small built-in model, and 0.1 is not.
+    let found = search(&store, &setting, &[0.3, 0.954]).await;
+    assert_eq!(found.len(), 1);
+    assert!((found[0].similarity - 0.3).abs() < 0.01);
+    assert_eq!(search(&store, &setting, &[0.1, 0.995]).await.len(), 0);
+
+    // Matches far behind the best one are dropped, however many pass the floor.
+    let near = saved(&store, "I like green tea too").await;
+    let far = saved(&store, "My bicycle is red").await;
+    store
+        .commit_memory_vectors(
+            &setting,
+            policy,
+            vec![vector(&near, &[0.95, 0.312]), vector(&far, &[0.5, 0.866])],
+        )
+        .await
+        .unwrap();
+    let found = search(&store, &setting, &[1., 0.]).await;
+    let ids: Vec<_> = found.iter().map(|hit| hit.fact.id.clone()).collect();
+    assert_eq!(ids, vec![tea.clone(), near]);
+
+    // The same vectors under a service keep the conservative gate: 0.3 is no match.
+    let service = store
+        .configure_memory_semantics(Some(target("search")))
+        .await
+        .unwrap()
+        .setting
+        .unwrap();
+    let policy = store.memory_policy().await.unwrap();
+    store
+        .commit_memory_vectors(&service, policy, vec![vector(&tea, &[1., 0.])])
+        .await
+        .unwrap();
+    assert_eq!(search(&store, &service, &[0.3, 0.954]).await.len(), 0);
+    // The choice before it is no longer the active one.
+    assert!(
+        store
+            .semantic_memories(
+                &setting,
+                &EmbeddingVector::new(vec![1., 0.]).unwrap(),
+                MemorySearch {
+                    text: "Which beverage do I like?".into(),
+                    ..Default::default()
+                },
+                Timestamp(i64::MAX),
+            )
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

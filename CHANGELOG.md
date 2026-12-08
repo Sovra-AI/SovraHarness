@@ -14,6 +14,25 @@ package version.
 
 ## [Unreleased]
 
+- **Saved details are found by meaning, with nothing to set up.** Sovra now
+  carries its own small search helper, so asking for "a snack" can bring up a
+  saved peanut allergy even though no word matches. It runs on this computer:
+  nothing is sent anywhere, nothing is downloaded and it costs nothing. It is on
+  from the start for anyone who had never chosen a search helper. If you chose a
+  service, or turned search by meaning off, your choice is kept. Under
+  **Knowledge → About you → Find related memories in chat**, **Choose a search
+  helper** lists **Built into Sovra** first. It knows English best; details in
+  other languages are still found by matching words. The app is about 32 MB
+  larger.
+- **Fix:** switching **Remember across conversations** back on could leave
+  "Search by meaning is unavailable" showing until you chose a search helper
+  again. Sovra now simply looks again a moment later.
+- **For contributors:** the helper's model is fetched by
+  `cargo xtask fetch-embedder` (pinned and SHA-256 checked, never committed).
+  `dev`, `run` and `ci` fetch it once per checkout and carry on without it when
+  offline; `dist` and the Release workflow refuse to build without it. New crate
+  `sovra-embed`.
+
 - **Test fix:** two checks no longer depend on how fast the computer is. The
   saved-link check waits for the link to start before it speaks through it, and
   the unclaimed training packet check waits to be told the packet was made and

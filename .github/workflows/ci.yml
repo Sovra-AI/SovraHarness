@@ -92,6 +92,13 @@ jobs:
       - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
         with:
           tool: cargo-nextest@0.9.149
+      # The search-helper model is not in the repository. With it, sovra-embed's
+      # tests compare the model with its reference; without it they are not
+      # compiled and everything else still runs, so a download that fails is
+      # reported here and does not fail the job. The Release workflow requires it.
+      - name: Fetch the built-in search helper model
+        run: |
+          cargo xtask fetch-embedder || echo "::warning title=Built-in search helper::The model could not be downloaded, so the tests that compare it with its reference did not run."
       # Same-room code tests run in the nearby job: macOS 15 blocks the runner's
       # local-network multicast (.config/nextest.toml says why).
       - run: cargo nextest run --workspace --locked --no-tests pass --profile macos-ci

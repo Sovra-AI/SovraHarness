@@ -23,6 +23,7 @@ async, Velopack for installers and update feeds (in-app update checks are not wi
 | Install dev tools       | `cargo xtask setup`         |
 | Speed benchmarks        | `cargo bench -p sovra-core --bench search` (before/after any optimisation; `docs/performance.md`) |
 | Release build + package | `cargo xtask dist`          |
+| Built-in search model   | `cargo xtask fetch-embedder` (pinned + SHA-256 checked; `dev`, `run`, `ci` and `dist` do it first, once per checkout) |
 
 **Definition of done:** `cargo xtask ci` passes. Never report a task complete without running it;
 if it fails, say so and show the output.
@@ -116,6 +117,10 @@ crates/
   sovra-tune      Real AI model engine (candle, CPU) behind the core TuneEngine port:
                   teaches a helper on a downloaded open chat model and writes replies.
                   The only crate naming candle-core, candle-nn, tokenizers, safetensors.
+  sovra-embed     The search helper built into Sovra: a small sentence-embedding model
+                  compiled into the binary behind the core TextEmbedder port, so saved
+                  details are found by meaning offline. Its model is fetched by
+                  `cargo xtask fetch-embedder`, never committed.
   sovra-ui        GPUI views. The only crate allowed to use gpui-kit.
   sovra-app       binary + composition root: velopack hook, paths, logging, wiring. No logic.
 xtask/            automation: ci, hooks, layering rules (xtask/src/deps.rs)

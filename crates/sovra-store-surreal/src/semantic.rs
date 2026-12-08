@@ -1,9 +1,9 @@
 //! Isolated vector indexes per consent generation; facts and older indexes stay intact.
 
 use sovra_core::{
-    FactId, MEMORY_EMBEDDING_BATCH, MEMORY_SEMANTIC_CANDIDATES, MEMORY_SIMILARITY_FLOOR,
-    MemoryEmbeddingInput, MemoryError, MemoryPolicy, MemorySearch, MemorySemanticHit,
-    MemorySemanticSetting, MemorySemanticState, MemoryStore as _, MemoryVector, Timestamp,
+    FactId, MEMORY_EMBEDDING_BATCH, MEMORY_SEMANTIC_CANDIDATES, MemoryEmbeddingInput, MemoryError,
+    MemoryPolicy, MemorySearch, MemorySearchHelper, MemorySemanticHit, MemorySemanticSetting,
+    MemorySemanticState, MemoryStore as _, MemoryVector, Timestamp,
     file_index::semantic::{EmbeddingVector, MAX_EMBEDDING_TEXT_BYTES},
     models::{ModelDestination, ProviderKind},
     validate_memory_vectors,
@@ -34,6 +34,42 @@ fn destination(target: &ModelDestination) -> Result<String, MemoryError> {
     Ok(json)
 }
 
+/// The key a built-in helper is recorded under. A service destination has no such
+/// field, so the two kinds cannot be mistaken for each other.
+const BUILT_IN_KEY: &str = "built_in";
+
+/// The recorded form of a search helper. A service keeps the destination JSON older
+/// versions wrote, so an existing choice still reads back as the same choice.
+fn helper_json(target: &MemorySearchHelper) -> Result<String, MemoryError> {
+    target.validate()?;
+    match target {
+        MemorySearchHelper::BuiltIn { model } => {
+            Ok(serde_json::json!({ BUILT_IN_KEY: model }).to_string())
+        }
+        MemorySearchHelper::Service(target) => destination(target),
+    }
+}
+
+fn helper_from_json(json: &str) -> Result<MemorySearchHelper, MemoryError> {
+    let invalid = |error: &dyn std::fmt::Display| {
+        MemoryError::Backend(format!("Invalid semantic memory destination: {error}"))
+    };
+    let value: serde_json::Value = serde_json::from_str(json).map_err(|error| invalid(&error))?;
+    if let Some(model) = value.get(BUILT_IN_KEY) {
+        let helper = MemorySearchHelper::BuiltIn {
+            model: model
+                .as_str()
+                .ok_or_else(|| invalid(&"the built-in helper has no name"))?
+                .to_owned(),
+        };
+        helper.validate().map_err(|error| invalid(&error))?;
+        return Ok(helper);
+    }
+    serde_json::from_value(value)
+        .map(MemorySearchHelper::Service)
+        .map_err(|error| invalid(&error))
+}
+
 impl SurrealStore {
     pub(super) async fn semantic_state(&self) -> Result<MemorySemanticState, MemoryError> {
         let row: Option<StateRow> = self
@@ -48,11 +84,8 @@ impl SurrealStore {
             row.ok_or_else(|| MemoryError::Backend("Missing semantic memory metadata.".into()))?;
         let target = row
             .target_json
-            .map(|json| {
-                serde_json::from_str(&json).map_err(|error| {
-                    MemoryError::Backend(format!("Invalid semantic memory destination: {error}"))
-                })
-            })
+            .as_deref()
+            .map(helper_from_json)
             .transpose()?;
         Ok(MemorySemanticState {
             generation: row.generation,
@@ -66,9 +99,9 @@ impl SurrealStore {
 
     pub(super) async fn configure_semantics(
         &self,
-        target: Option<ModelDestination>,
+        target: Option<MemorySearchHelper>,
     ) -> Result<MemorySemanticState, MemoryError> {
-        let json = target.as_ref().map(destination).transpose()?;
+        let json = target.as_ref().map(helper_json).transpose()?;
         let previous = self.semantic_state().await?;
         let generation = previous
             .generation
@@ -306,7 +339,7 @@ impl SurrealStore {
                 UPSERT $row.id CONTENT {{ fact: $row.fact, vector: $row.vector }};
             }};
             COMMIT TRANSACTION;"), VectorBindings {
-                generation: setting.generation, target: destination(&setting.target)?, policy_generation: policy.generation, dimension, rows, semantic: recorded,
+                generation: setting.generation, target: helper_json(&setting.target)?, policy_generation: policy.generation, dimension, rows, semantic: recorded,
             }).await?;
         Ok(())
     }
@@ -346,9 +379,15 @@ impl SurrealStore {
                 valid: search.valid_at.or(search.known_at).unwrap_or(now).millis(),
                 known: search.known_at.unwrap_or(now).millis(), has_known: search.known_at.is_some(), entity: search.entity.clone(),
             }).await?.take(0).map_err(|error| backend(&error))?;
+        // Nearest first, so the first finite row is the best match for this question.
+        let best = rows
+            .iter()
+            .map(|row| 1. - row.distance)
+            .find(|similarity| similarity.is_finite())
+            .unwrap_or(f64::NEG_INFINITY);
         let rows: Vec<_> = rows
             .into_iter()
-            .filter(|row| row.distance.is_finite() && 1. - row.distance >= MEMORY_SIMILARITY_FLOOR)
+            .filter(|row| setting.target.admits(1. - row.distance, best))
             .take(MEMORY_SEMANTIC_CANDIDATES)
             .collect();
         if rows.is_empty() {

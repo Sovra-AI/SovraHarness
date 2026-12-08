@@ -14,6 +14,7 @@ mod deps;
 mod dev;
 mod dist;
 mod docs;
+mod embedder;
 mod hook;
 mod license;
 mod plugin;
@@ -40,6 +41,8 @@ cargo xtask <command>
   check-docs   Enforce README mermaid graphs and that docs markdown links resolve
   hook         Agent post-edit hook: reads hook JSON on stdin, checks the edited file
   dist         Build and verify a single native installer (requires pinned Velopack)
+  fetch-embedder  Download and verify the pinned search-helper model compiled into the app
+               (dev, run, ci and dist do this first; a checkout downloads it once)
   plugin-wasm  Rebuild plugin.wasm (this repository's code plugin) from examples/code-plugin
   check-plugin Check that the committed plugin.wasm is what examples/code-plugin builds to
 ";
@@ -65,8 +68,14 @@ fn main() -> ExitCode {
 fn dispatch(args: &[String]) -> anyhow::Result<ExitCode> {
     match args.first().map(String::as_str) {
         Some("setup") => setup()?,
-        Some("dev") => dev::run(&root()?)?,
-        Some("run") => cargo(&["run", "--package", "sovra-app"])?,
+        Some("dev") => {
+            embedder::fetch_or_warn(&root()?);
+            dev::run(&root()?)?;
+        }
+        Some("run") => {
+            embedder::fetch_or_warn(&root()?);
+            cargo(&["run", "--package", "sovra-app"])?;
+        }
         Some("clean-cache") => clean_cache::run(&root()?, &args[1..])?,
         Some("ci") => ci()?,
         Some("fix") => fix()?,
@@ -74,7 +83,12 @@ fn dispatch(args: &[String]) -> anyhow::Result<ExitCode> {
         Some("check-styles") => styles::check(&root()?)?,
         Some("check-docs") => docs::check(&root()?)?,
         Some("hook") => return Ok(hook::run(&root()?)),
-        Some("dist") => dist::run(&root()?)?,
+        // A shipped installer always carries the model: no model, no package.
+        Some("dist") => {
+            embedder::fetch(&root()?)?;
+            dist::run(&root()?)?;
+        }
+        Some("fetch-embedder") => embedder::fetch(&root()?)?,
         Some("plugin-wasm") => plugin::write(&root()?)?,
         Some("check-plugin") => plugin::check(&root()?)?,
         Some("help" | "-h" | "--help") | None => print!("{HELP}"),
@@ -93,6 +107,8 @@ fn setup() -> anyhow::Result<()> {
 }
 
 fn ci() -> anyhow::Result<()> {
+    // With the model present the tests that compare it with its reference run too.
+    embedder::fetch_or_warn(&root()?);
     step("fmt", || cargo(&["fmt", "--all", "--check"]))?;
     step("clippy", || {
         cargo(&[

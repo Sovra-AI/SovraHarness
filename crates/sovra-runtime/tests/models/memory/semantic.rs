@@ -64,9 +64,150 @@ fn configure(client: &Client, id: u64, target: Option<ModelDestination>) {
     client
         .send(Command::Memory(MemoryCommand {
             request_id: id,
-            action: MemoryAction::ConfigureSemantic(target),
+            action: MemoryAction::ConfigureSemantic(
+                target.map(sovra_core::MemorySearchHelper::Service),
+            ),
         }))
         .unwrap();
+}
+
+/// A search helper that runs here: every text becomes the same vector, with no request.
+#[derive(Debug)]
+struct OnThisComputer;
+#[async_trait::async_trait]
+impl sovra_core::file_index::semantic::TextEmbedder for OnThisComputer {
+    async fn embed(
+        &self,
+        input: &[String],
+    ) -> Result<
+        Vec<sovra_core::file_index::semantic::EmbeddingVector>,
+        sovra_core::file_index::IndexError,
+    > {
+        input
+            .iter()
+            .map(|_| sovra_core::file_index::semantic::EmbeddingVector::new(vec![1., 0.]))
+            .collect()
+    }
+}
+
+/// Storage hears that remembering is on a moment after the search worker does.
+/// A page prepared in between used to end search by meaning ("unavailable") until
+/// a helper was chosen again; now the page is looked at again.
+#[tokio::test]
+async fn a_page_that_meets_a_setting_still_being_applied_is_looked_at_again() {
+    let server = Server::new(ordinary_reply);
+    let store = Arc::new(Store::default());
+    saved_tea(&store);
+    let (_fixture, client) = start_with_helper(
+        &server,
+        store.clone(),
+        true,
+        Some(sovra_core::BuiltInSearchHelper {
+            model: "small@1".into(),
+            embedder: Arc::new(OnThisComputer),
+        }),
+    )
+    .await;
+    let commits = |wanted: u64| {
+        let store = store.clone();
+        async move {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                while store.vector_commits.load(Ordering::SeqCst) < wanted {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+    };
+    commits(1).await;
+    // Storage says remembering is off while the worker still believes it is on,
+    // and there is a new saved detail to prepare.
+    store.enabled.store(false, Ordering::SeqCst);
+    let mut coffee = store.facts.lock().unwrap()[0].clone();
+    coffee.id = FactId("fact:coffee".into());
+    coffee.content = "User drinks coffee in the morning".into();
+    store.facts.lock().unwrap().push(coffee);
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(
+        store.vector_commits.load(Ordering::SeqCst),
+        1,
+        "nothing is prepared while storage says remembering is off"
+    );
+    // Storage catches up: the detail is prepared without anyone choosing again.
+    store.enabled.store(true, Ordering::SeqCst);
+    commits(2).await;
+    assert_eq!(store.configuration_calls.load(Ordering::SeqCst), 1);
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn the_built_in_helper_starts_on_unasked_and_stays_off_once_turned_off() {
+    let server = Server::new(|request| {
+        if request.path == "/v1/embeddings" {
+            embedding_reply(request)
+        } else {
+            ordinary_reply(request)
+        }
+    });
+    let store = Arc::new(Store::default());
+    saved_tea(&store);
+    let built_in = sovra_core::MemorySearchHelper::BuiltIn {
+        model: "small@1".into(),
+    };
+    let (_fixture, client) = start_with_helper(
+        &server,
+        store.clone(),
+        true,
+        Some(sovra_core::BuiltInSearchHelper {
+            model: "small@1".into(),
+            embedder: Arc::new(OnThisComputer),
+        }),
+    )
+    .await;
+    // Nobody chose a helper: the saved detail is prepared on this computer anyway.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while store.vector_commits.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let chosen = store.semantic.lock().unwrap().setting.clone().unwrap();
+    assert_eq!(chosen.target, built_in);
+    assert_eq!(chosen.dimension, Some(2));
+    assert_eq!(store.configuration_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(store.vectors.lock().unwrap()[0].fact_id.0, "fact:tea");
+
+    // Turned off on purpose: it is not switched back on at the next look.
+    configure(&client, 1, None);
+    configured(&client, 1).await;
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert!(store.semantic.lock().unwrap().setting.is_none());
+    assert_eq!(store.configuration_calls.load(Ordering::SeqCst), 2);
+
+    // Chosen again by hand, it is the same helper and still sends nothing.
+    client
+        .send(Command::Memory(MemoryCommand {
+            request_id: 2,
+            action: MemoryAction::ConfigureSemantic(Some(built_in.clone())),
+        }))
+        .unwrap();
+    configured(&client, 2).await;
+    let chosen = store.semantic.lock().unwrap().setting.clone().unwrap();
+    assert_eq!(chosen.target, built_in);
+    stop(client).await;
+    let sent = server
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|request| request.path == "/v1/embeddings")
+        .count();
+    assert_eq!(
+        sent, 0,
+        "the built-in helper never sends saved details to a service"
+    );
 }
 
 async fn configured(client: &Client, id: u64) {

@@ -385,7 +385,7 @@ pub trait MemoryStore: Send + Sync {
     }
     async fn configure_memory_semantics(
         &self,
-        _target: Option<crate::models::ModelDestination>,
+        _target: Option<MemorySearchHelper>,
     ) -> Result<MemorySemanticState, MemoryError> {
         Err(MemoryError::Backend(
             "Semantic memory is unavailable.".into(),

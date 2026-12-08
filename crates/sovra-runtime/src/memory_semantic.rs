@@ -1,4 +1,5 @@
-//! Owned incremental memory embeddings and query vectors using the shared provider transport.
+//! Owned incremental memory embeddings and query vectors, from the search helper built
+//! into Sovra or from a chosen service over the shared provider transport.
 
 use std::sync::{
     Arc,
@@ -8,9 +9,9 @@ use std::time::Duration;
 
 use async_channel::Sender;
 use sovra_core::{
-    Event, MemoryCursor, MemoryError, MemoryEvent, MemorySearch, MemorySemanticPhase,
-    MemorySemanticSetting, MemorySemanticState, MemorySemanticStatus, MemoryStore, MemoryVector,
-    Timestamp, file_index::semantic::TextEmbedder as _, models::ModelDestination,
+    BuiltInSearchHelper, Event, MemoryCursor, MemoryError, MemoryEvent, MemorySearch,
+    MemorySearchHelper, MemorySemanticPhase, MemorySemanticSetting, MemorySemanticState,
+    MemorySemanticStatus, MemoryStore, MemoryVector, Timestamp, file_index::semantic::TextEmbedder,
 };
 use sovra_providers::{HttpEmbedder, ModelRepository};
 use tokio::sync::watch;
@@ -24,7 +25,9 @@ pub(crate) struct SemanticRuntime {
 
 pub(crate) struct SemanticMemory {
     store: Arc<dyn MemoryStore>,
-    repository: ModelRepository,
+    /// Where chosen services are looked up. `None` leaves only the built-in helper.
+    repository: Option<ModelRepository>,
+    built_in: Option<BuiltInSearchHelper>,
     control: MemoryControl,
     blocked: AtomicU64,
     changes: watch::Sender<u64>,
@@ -34,11 +37,12 @@ impl SemanticRuntime {
     pub(crate) fn start(
         store: Option<Arc<dyn MemoryStore>>,
         repository: Option<ModelRepository>,
+        built_in: Option<BuiltInSearchHelper>,
         control: MemoryControl,
         events: Sender<Event>,
         handle: &tokio::runtime::Handle,
     ) -> Self {
-        let (Some(store), Some(repository)) = (store, repository) else {
+        let Some(store) = store.filter(|_| repository.is_some() || built_in.is_some()) else {
             return Self {
                 service: None,
                 task: None,
@@ -47,6 +51,7 @@ impl SemanticRuntime {
         let service = Arc::new(SemanticMemory {
             store,
             repository,
+            built_in,
             control,
             blocked: AtomicU64::new(0),
             changes: watch::channel(0).0,
@@ -88,7 +93,7 @@ impl SemanticMemory {
 
     pub(crate) async fn configure(
         &self,
-        target: Option<ModelDestination>,
+        target: Option<MemorySearchHelper>,
         token: u64,
     ) -> Result<MemorySemanticState, MemoryError> {
         if let Some(target) = &target {
@@ -109,13 +114,41 @@ impl SemanticMemory {
         self.control.enabled() && self.blocked.load(Ordering::SeqCst) == 0
     }
 
-    async fn embedder(&self, target: &ModelDestination) -> Result<HttpEmbedder, MemoryError> {
-        let repository = self.repository.clone();
-        let target = target.clone();
-        tokio::task::spawn_blocking(move || HttpEmbedder::from_repository(&repository, &target))
-            .await
-            .map_err(|error| MemoryError::Backend(error.to_string()))?
-            .map_err(|error| MemoryError::Backend(error.to_string()))
+    /// Contract id of the helper this copy of Sovra carries.
+    fn built_in_model(&self) -> Option<&str> {
+        self.built_in.as_ref().map(|helper| helper.model.as_str())
+    }
+
+    async fn embedder(
+        &self,
+        target: &MemorySearchHelper,
+    ) -> Result<Arc<dyn TextEmbedder>, MemoryError> {
+        match target {
+            // Only the model the index was prepared with may answer for it.
+            MemorySearchHelper::BuiltIn { model } => self
+                .built_in
+                .as_ref()
+                .filter(|helper| helper.model == *model)
+                .map(|helper| helper.embedder.clone())
+                .ok_or_else(|| {
+                    MemoryError::Backend(
+                        "This copy of Sovra does not carry that built-in search helper.".into(),
+                    )
+                }),
+            MemorySearchHelper::Service(target) => {
+                let repository = self.repository.clone().ok_or_else(|| {
+                    MemoryError::Backend("Set up a search helper in Models first.".into())
+                })?;
+                let target = target.clone();
+                let embedder = tokio::task::spawn_blocking(move || {
+                    HttpEmbedder::from_repository(&repository, &target)
+                })
+                .await
+                .map_err(|error| MemoryError::Backend(error.to_string()))?
+                .map_err(|error| MemoryError::Backend(error.to_string()))?;
+                Ok(Arc::new(embedder))
+            }
+        }
     }
 
     pub(crate) async fn search(
@@ -158,15 +191,18 @@ impl SemanticMemory {
     }
 
     /// One page of saved details. Returns where the next page starts and
-    /// whether this one had anything to add to the index.
+    /// whether this one had anything to add to the index, or `None` when the
+    /// remembering setting moved while the page was being prepared. That is not
+    /// the helper failing: storage hears about the setting a moment after this
+    /// worker does, so the page is simply looked at again.
     async fn batch(
         &self,
         setting: &MemorySemanticSetting,
         cursor: Option<MemoryCursor>,
-    ) -> Result<(Option<MemoryCursor>, bool), MemoryError> {
+    ) -> Result<Option<(Option<MemoryCursor>, bool)>, MemoryError> {
         let (inputs, next) = self.store.memory_embedding_backlog(setting, cursor).await?;
         if inputs.is_empty() {
-            return Ok((next, false));
+            return Ok(Some((next, false)));
         }
         let policy = self.store.memory_policy().await?;
         let revision = *self.changes.borrow();
@@ -180,9 +216,7 @@ impl SemanticMemory {
                 && recall_revision == self.control.recall_revision()
         };
         if !policy.enabled || !valid() {
-            return Err(MemoryError::InvalidInput(
-                "Remembering permission changed.".into(),
-            ));
+            return Ok(None);
         }
         let texts: Vec<_> = inputs.iter().map(|input| input.text.clone()).collect();
         let vectors = embedder
@@ -190,9 +224,7 @@ impl SemanticMemory {
             .await
             .map_err(|error| MemoryError::Backend(error.to_string()))?;
         if !valid() {
-            return Err(MemoryError::InvalidInput(
-                "Remembering permission changed.".into(),
-            ));
+            return Ok(None);
         }
         let vectors = inputs
             .into_iter()
@@ -205,7 +237,7 @@ impl SemanticMemory {
         self.store
             .commit_memory_vectors(setting, policy, vectors)
             .await?;
-        Ok((next, true))
+        Ok(Some((next, true)))
     }
 }
 
@@ -214,11 +246,16 @@ const RESTING_CHECK: Duration = Duration::from_secs(5);
 
 async fn publish(
     events: &Sender<Event>,
+    built_in: Option<&str>,
     previous: &mut Option<MemorySemanticStatus>,
     state: MemorySemanticState,
     phase: MemorySemanticPhase,
 ) {
-    let status = MemorySemanticStatus { state, phase };
+    let status = MemorySemanticStatus {
+        state,
+        phase,
+        built_in: built_in.map(str::to_owned),
+    };
     if previous.as_ref() != Some(&status) {
         let _ = events
             .send(Event::Memory(MemoryEvent::Semantic(status.clone())))
@@ -234,6 +271,11 @@ async fn run(service: Arc<SemanticMemory>, events: Sender<Event>) {
     let mut cursor = None;
     let mut failure = None::<(u64, String)>;
     let mut previous = None;
+    // Every status says which helper this copy of Sovra carries, so the page can offer it.
+    let built_in = service.built_in_model();
+    // The generation the built-in helper was last offered to, so a store that
+    // refuses it is asked once, not every two seconds.
+    let mut offered = None::<u64>;
     // The index generation and details revision a whole pass last covered.
     // While both still hold there is nothing to add, so nothing is re-read.
     let mut covered = None::<(u64, u64)>;
@@ -245,6 +287,7 @@ async fn run(service: Arc<SemanticMemory>, events: Sender<Event>) {
             Err(error) => {
                 publish(
                     &events,
+                    built_in,
                     &mut previous,
                     MemorySemanticState::default(),
                     MemorySemanticPhase::Failed(error.to_string()),
@@ -260,6 +303,25 @@ async fn run(service: Arc<SemanticMemory>, events: Sender<Event>) {
         {
             failure = None;
             cursor = None;
+        }
+        // Someone who never chose starts with the built-in helper, which sends
+        // nothing anywhere. A choice being changed right now is left to finish.
+        if service.blocked.load(Ordering::SeqCst) == 0
+            && offered != Some(state.generation)
+            && let Some(helper) = sovra_core::default_search_helper(&state, built_in)
+        {
+            offered = Some(state.generation);
+            match service.store.configure_memory_semantics(Some(helper)).await {
+                Ok(_) => {
+                    service.control.invalidate_recall();
+                    cursor = None;
+                    covered = None;
+                    continue;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "could not switch on the built-in search helper");
+                }
+            }
         }
         let mut resting = false;
         let phase = if service.blocked.load(Ordering::SeqCst) != 0 {
@@ -278,7 +340,14 @@ async fn run(service: Arc<SemanticMemory>, events: Sender<Event>) {
         } else {
             MemorySemanticPhase::Updating
         };
-        publish(&events, &mut previous, state.clone(), phase.clone()).await;
+        publish(
+            &events,
+            built_in,
+            &mut previous,
+            state.clone(),
+            phase.clone(),
+        )
+        .await;
         if state.setting.is_some()
             && matches!(
                 phase,
@@ -310,7 +379,13 @@ async fn run(service: Arc<SemanticMemory>, events: Sender<Event>) {
                 result = tokio::time::timeout(Duration::from_secs(30), service.batch(setting, cursor.clone())) => result.unwrap_or_else(|_| Err(MemoryError::Backend("The search helper timed out. Choose it again to retry.".into()))),
             };
             match result {
-                Ok((next, added)) => {
+                // The remembering setting moved under this page: start the pass
+                // again at the next look instead of reporting a failure.
+                Ok(None) => {
+                    cursor = None;
+                    covered = None;
+                }
+                Ok(Some((next, added))) => {
                     cursor = next;
                     let current = service
                         .store
@@ -331,7 +406,7 @@ async fn run(service: Arc<SemanticMemory>, events: Sender<Event>) {
                     } else {
                         MemorySemanticPhase::Ready
                     };
-                    publish(&events, &mut previous, current, phase).await;
+                    publish(&events, built_in, &mut previous, current, phase).await;
                 }
                 Err(error) => {
                     let message = format!(
@@ -340,6 +415,7 @@ async fn run(service: Arc<SemanticMemory>, events: Sender<Event>) {
                     failure = Some((state.generation, message.clone()));
                     publish(
                         &events,
+                        built_in,
                         &mut previous,
                         state,
                         MemorySemanticPhase::Failed(message),
@@ -368,7 +444,7 @@ async fn run(service: Arc<SemanticMemory>, events: Sender<Event>) {
 mod tests {
     use std::collections::BTreeMap;
 
-    use sovra_core::models::{ModelError, ModelKey, ModelSecret, ProviderKind};
+    use sovra_core::models::{ModelDestination, ModelError, ModelKey, ModelSecret, ProviderKind};
     use sovra_core::{
         Episode, EpisodeId, FactId, MemoryCandidate, MemoryClaim, MemoryEmbeddingInput,
         MemoryExtractedChunk, MemoryInput, MemoryJob, MemoryListQuery, MemoryPage, MemoryPolicy,
@@ -395,6 +471,25 @@ mod tests {
     struct Indexed {
         listed: AtomicU64,
         revision: AtomicU64,
+        configured: AtomicU64,
+    }
+
+    #[derive(Debug)]
+    struct Still;
+    #[async_trait::async_trait]
+    impl TextEmbedder for Still {
+        async fn embed(
+            &self,
+            input: &[String],
+        ) -> Result<
+            Vec<sovra_core::file_index::semantic::EmbeddingVector>,
+            sovra_core::file_index::IndexError,
+        > {
+            input
+                .iter()
+                .map(|_| sovra_core::file_index::semantic::EmbeddingVector::new(vec![1., 0.]))
+                .collect()
+        }
     }
 
     fn unused<T>() -> Result<T, MemoryError> {
@@ -408,7 +503,7 @@ mod tests {
                 generation: 1,
                 setting: Some(MemorySemanticSetting {
                     generation: 1,
-                    target: ModelDestination {
+                    target: MemorySearchHelper::Service(ModelDestination {
                         key: ModelKey {
                             connection_id: "local".into(),
                             model_id: "embedder".into(),
@@ -418,10 +513,17 @@ mod tests {
                         organization: String::new(),
                         project: String::new(),
                         revision: None,
-                    },
+                    }),
                     dimension: Some(4),
                 }),
             })
+        }
+        async fn configure_memory_semantics(
+            &self,
+            _: Option<MemorySearchHelper>,
+        ) -> Result<MemorySemanticState, MemoryError> {
+            self.configured.fetch_add(1, Ordering::SeqCst);
+            unused()
         }
         async fn list_memories(&self, _: MemoryListQuery) -> Result<MemoryPage, MemoryError> {
             self.listed.fetch_add(1, Ordering::SeqCst);
@@ -529,6 +631,7 @@ mod tests {
                 Arc::new(Keys),
                 BTreeMap::new(),
             )),
+            None,
             control,
             events,
             &tokio::runtime::Handle::current(),
@@ -562,5 +665,60 @@ mod tests {
             "looking over an up-to-date index is not shown as updating"
         );
         runtime.stop().await;
+    }
+
+    /// Someone who chose a service keeps it when their copy of Sovra gains its own
+    /// helper, and the page still learns that the built-in one can be chosen.
+    #[tokio::test(start_paused = true)]
+    async fn a_chosen_service_is_kept_and_every_status_names_the_built_in_helper() {
+        let store = Arc::new(Indexed::default());
+        store.revision.store(7, Ordering::SeqCst);
+        let (events, seen) = async_channel::unbounded();
+        let control = MemoryControl::new();
+        control.publish(true, None);
+        let mut runtime = SemanticRuntime::start(
+            Some(store.clone()),
+            None,
+            Some(BuiltInSearchHelper {
+                model: "small@1".into(),
+                embedder: Arc::new(Still),
+            }),
+            control,
+            events,
+            &tokio::runtime::Handle::current(),
+        );
+        settle(6).await;
+        assert_eq!(
+            store.configured.load(Ordering::SeqCst),
+            0,
+            "the service the person chose is not replaced"
+        );
+        let mut statuses = Vec::new();
+        while let Ok(event) = seen.try_recv() {
+            if let Event::Memory(MemoryEvent::Semantic(status)) = event {
+                statuses.push(status);
+            }
+        }
+        assert_ne!(statuses.len(), 0);
+        for status in &statuses {
+            assert_eq!(status.built_in.as_deref(), Some("small@1"));
+            let target = status.state.setting.as_ref().map(|setting| &setting.target);
+            assert!(target.is_some_and(|target| !target.is_built_in()));
+        }
+        runtime.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_copy_of_sovra_with_neither_helper_nor_models_has_no_search_by_meaning() {
+        let (events, _seen) = async_channel::unbounded();
+        let runtime = SemanticRuntime::start(
+            Some(Arc::new(Indexed::default())),
+            None,
+            None,
+            MemoryControl::new(),
+            events,
+            &tokio::runtime::Handle::current(),
+        );
+        assert!(runtime.service.is_none());
     }
 }
