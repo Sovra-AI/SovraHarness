@@ -180,6 +180,7 @@ pub(crate) fn tap(
                     | Event::FileIndex(_)
                     | Event::FileExplorer(_)
                     | Event::ChatHistoryLoaded { .. }
+                    | Event::ChatHistoryNotice { .. }
                     | Event::Ready { .. }
                     | Event::Pong
                     | Event::RouteEvaluated { .. }
@@ -242,6 +243,9 @@ pub(crate) fn tap(
                     let result = match store.admit_memory_source(source).await {
                         Ok(receipt) => {
                             input.inputs.state().source(receipt.source_id.clone());
+                            if receipt.has_processing_job {
+                                control.work_added();
+                            }
                             Event::Memory(MemoryEvent::SourceSaved {
                                 session_id,
                                 message,

@@ -71,6 +71,35 @@ cargo test -p sovra-app --test memory_lifecycle connected_source_query_latency -
 cargo bench -p sovra-core --bench search -- knowledge
 ```
 
+## Remembering recall
+
+`recall_step_timings` times each storage read one chat turn makes, on SurrealKV
+on disk with no model calls, at 200 and 2,000 saved details (15 samples each,
+release build). Median microseconds at 2,000 details:
+
+| Read | p50 | Depends on the question |
+| --- | --- | --- |
+| Recent details (`background`) | 16,504 | no |
+| Related subject | 16,901 | yes |
+| About you profile | 10,953 | no |
+| Original messages (`sources`) | 9,566 | yes |
+| Every word of the question | 5,224 | yes |
+| Policy + fact revision | 167 | — |
+
+Every recency-ordered read scans the fact table (about 3 µs a row here); index
+hints, id-first and windowed rewrites measured within 1–2 ms of each other. So
+the runtime avoids repeating reads instead: the same question later in one turn
+(before each model step after a tool call) costs only the policy and revision
+reads, and the profile and recent-detail reads are shared across turns until a
+fact changes (see [memory capture and recall](memory-capture-and-recall.md#reusing-reads)).
+The related-subject read is the next candidate: following the `mentions` graph
+from the subject's entity record would avoid the scan, but entity records merge
+names that differ only in case, so it needs an exact filter after the hop.
+
+```sh
+SOVRA_RECALL_TIMINGS_OUTPUT=/tmp/sovra-recall-timings cargo test -p sovra-store-surreal --release --test store recall_step_timings -- --ignored
+```
+
 ## Folder indexing
 
 The on-disk benchmark calls the same folder scan as the app. It times discovery,
@@ -213,7 +242,24 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
 A frame at 60 Hz has 16.7 ms for everything, so each of these used to take a fifth
 to a third of one on its own.
 
-## Sources
+## Schedules
+
+`cargo bench -p sovra-core --bench schedules` times a full schedule book: 100 tasks
+and the 200-run history cap. On one Linux development machine (Criterion medians):
+
+| Operation | Before | After |
+| --- | --- | --- |
+| Idle tick (runs at least once a minute) | 0.49 µs | 0.49 µs |
+| Header figures (`compute_stats`) | 0.89 µs | 0.89 µs |
+| 30-day timeline (`timeline_marks`) | 46.8 µs | 21.6 µs |
+| Snapshot sent to the page | 24.8 µs | 24.8 µs |
+| Saving the book as JSON | 85.3 µs | 85.3 µs |
+| Reading five cadence phrases | 2.2 µs | 2.2 µs |
+
+The timeline looked up each run's task by scanning every task; one lookup table
+halves it. The rest is far below a frame, so the scheduler's real latency risk was
+waiting: a scheduled web search used to hold up every other task while it ran.
+
 
 - [The Rust Performance Book](https://nnethercote.github.io/perf-book/): benchmarking,
   profiling, heap allocations and build configuration.

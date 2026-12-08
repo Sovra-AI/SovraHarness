@@ -13,6 +13,7 @@ pub use code::{CodeConfig, run_code_headless};
 mod connections;
 mod decisions;
 mod development;
+mod dns;
 mod private_storage;
 mod remote_control;
 mod remote_reference;
@@ -101,7 +102,17 @@ pub enum Error {
 pub struct Client {
     commands: Sender<Command>,
     events: Receiver<Event>,
-    completion: Option<Receiver<()>>,
+    completion: Option<Completion>,
+}
+
+/// How a client learns the runtime thread has finished. Nothing is ever sent:
+/// the thread drops its sender, so every clone of every client sees the
+/// channel close, however many of them wait.
+#[derive(Debug, Clone)]
+struct Completion {
+    closed: Receiver<()>,
+    /// Set just before the sender drops; unset means the thread died early.
+    clean: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Client {
@@ -122,7 +133,30 @@ impl Client {
         let completion = self.completion.as_ref().ok_or(Error::Stopped)?;
         // The UI quit hook may already have closed the command receiver.
         let _ = self.send(Command::Shutdown);
-        completion.recv_blocking().map_err(|_| Error::Stopped)
+        // The UI quit hook may also have waited already; closing is seen by all.
+        let _ = completion.closed.recv_blocking();
+        if completion.clean.load(std::sync::atomic::Ordering::SeqCst) {
+            Ok(())
+        } else {
+            Err(Error::Stopped)
+        }
+    }
+
+    /// Resolves once the runtime has drained its workers and its thread has
+    /// finished, for a quit hook on a platform whose event loop never returns
+    /// (so [`Self::shutdown_blocking`] is never reached). It does not ask the
+    /// runtime to stop; send [`Command::Shutdown`] first. Any number of clients
+    /// may wait. A loopback client has no runtime and resolves at once.
+    pub fn stopped(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
+        let closed = self
+            .completion
+            .as_ref()
+            .map(|completion| completion.closed.clone());
+        async move {
+            if let Some(closed) = closed {
+                let _ = closed.recv().await;
+            }
+        }
     }
 
     /// A client wired to in-memory channels instead of a runtime, so UI tests can
@@ -416,11 +450,12 @@ pub fn start_with_services(
 ) -> Result<Client, Error> {
     let (mut client, commands, events) = Client::loopback();
     let commands_tx = client.commands.clone();
-    let (stopped, completion) = async_channel::bounded(1);
-    client.completion = Some(completion);
-    // Civil-time offset must be read before this thread starts tokio workers;
-    // `time::UtcOffset::current_local_offset` can fail once other threads exist.
-    let tz_offset_minutes = local_offset_minutes();
+    let (stopped, closed) = async_channel::bounded::<()>(1);
+    let clean = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    client.completion = Some(Completion {
+        closed,
+        clean: clean.clone(),
+    });
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("sovra-runtime-worker")
@@ -439,14 +474,14 @@ pub fn start_with_services(
                 handle,
                 commands,
                 events.clone(),
-                tz_offset_minutes,
             ));
             // Adapters may schedule asynchronous cleanup when their final handle
             // drops. Keep the executor alive for that work before cancelling it.
             runtime.block_on(drain_adapter_tasks(runtime.metrics()));
             drop(runtime);
             let _ = events.send_blocking(Event::Stopped);
-            let _ = stopped.send_blocking(());
+            clean.store(true, std::sync::atomic::Ordering::SeqCst);
+            drop(stopped);
         })
         .map_err(Error::Start)?;
     Ok(client)
@@ -467,10 +502,6 @@ async fn drain_adapter_tasks(metrics: tokio::runtime::RuntimeMetrics) {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the runtime thread owns adapters, channels, and the local civil-time offset"
-)]
 async fn serve(
     version: String,
     agent_config: AgentConfig,
@@ -480,7 +511,6 @@ async fn serve(
     handle: tokio::runtime::Handle,
     commands: Receiver<Command>,
     ui_events: Sender<Event>,
-    tz_offset_minutes: i32,
 ) {
     let RuntimeServices {
         code,
@@ -574,8 +604,8 @@ async fn serve(
     );
     let mut session_files = std::collections::BTreeMap::<String, Vec<String>>::new();
     let harness = build_harness(&agent_config);
-    let search =
-        SearchClient::built_in(agent_config.searxng_base_url.as_deref()).unwrap_or_else(|error| {
+    let search = SearchClient::built_in(agent_config.searxng_base_url.as_deref(), dns::lookup())
+        .unwrap_or_else(|error| {
             tracing::warn!(%error, "web search client unavailable");
             SearchClient::failing(error.to_string())
         });
@@ -601,6 +631,7 @@ async fn serve(
         events.clone(),
         &handle,
     );
+    mcp.set_home(code.as_ref().and_then(|code| code.home.clone()));
     let memory = open_memory(memory_factory).await;
     let mut code = code::CodeRuntime::start(
         code,
@@ -674,6 +705,14 @@ async fn serve(
         std::env::temp_dir().join("sovra-artifact-views"),
         terminal.project_access(),
     );
+    training.attach_knowledge(training::MarkedKnowledge {
+        index: index.clone(),
+        artifacts: artifact_library.clone(),
+        memory: memory.clone(),
+        personal: models
+            .as_ref()
+            .map(|models| models.personal_train_ok.clone()),
+    });
     let mut explorer = knowledge_analysis::Explorer::new(
         knowledge_analysis::Sources {
             groups: groups.knowledge.clone(),
@@ -725,11 +764,14 @@ async fn serve(
         schedule_store,
         events,
         commands_tx,
-        tz_offset_minutes,
         &handle,
-        known_groups,
-        known_people,
-        schedule_search_override.unwrap_or_else(|| search.clone()),
+        schedules::Surroundings {
+            zone_clock: Arc::new(local_zone),
+            groups: known_groups,
+            people: known_people,
+            search: schedule_search_override.unwrap_or_else(|| search.clone()),
+            skills: Arc::clone(&skills.catalog),
+        },
     );
     while let Ok(command) = commands.recv().await {
         tracing::debug!("command received");
@@ -888,6 +930,9 @@ async fn serve(
                 let inputs = capture.inputs.clone();
                 let base = match base
                     .with_reply_input_observer(inputs.clone())
+                    // Inside the memory wrapper, so the time line comes first
+                    // and the evidence JSON stays last in the system text.
+                    .and_then(|base| base.with_local_time(&user_zone(), now()))
                     .and_then(|base| {
                         base.with_conversation_memory(
                             inputs.reader(groups.knowledge.wrap(recalling::reader(
@@ -924,7 +969,7 @@ async fn serve(
                     .unwrap_or(base);
                 let storage_tools = storage.tools().await;
                 let base = base.with_storage(storage_tools.as_ref()).unwrap_or(base);
-                let schedule_tools = schedules.tools();
+                let schedule_tools = schedules.tools_for(&session_id);
                 let base = base.with_schedules(Some(&schedule_tools)).unwrap_or(base);
                 if let Some(previous) = runs.remove(&session_id) {
                     previous.interrupt(&session_id);
@@ -1103,6 +1148,8 @@ async fn serve(
             }
             Command::DeleteChatThread { session_id } => {
                 session_files.remove(&session_id);
+                // The chat's Raspberry Pi choice goes with it.
+                mcp.forget_session(&session_id);
                 chat_history.delete(session_id);
             }
             Command::UpdateRouting {
@@ -1143,13 +1190,27 @@ async fn serve(
                 prompt,
                 context,
             } => {
-                let (selected, timeout) = if let Some(models) = &models {
-                    let routed = models.route(&prompt).await;
-                    let execution = match routed {
-                        Some(execution) => execution,
-                        None => models.execution.read().await.clone(),
-                    };
-                    match execution {
+                // With a chat model ready (the usual case) the AI is chosen by
+                // difficulty in the prompt's own task: sorting a message can
+                // take over a second, and Stop and every other command would
+                // wait behind it here. The chat model is what that task falls
+                // back to. Only with no chat model is the choice made here,
+                // where a free computer in the group can be asked instead.
+                let chat = match &models {
+                    Some(models) => Some(models.execution.read().await.clone()),
+                    None => None,
+                };
+                let (selected, timeout, router) = if let Some(models) = &models
+                    && let Some(models::ModelExecution::Selected { harness, timeout }) = &chat
+                {
+                    (
+                        Some(harness.as_ref().clone()),
+                        Some(*timeout),
+                        Some(models.router()),
+                    )
+                } else if let (Some(models), Some(chat)) = (&models, chat) {
+                    let execution = models.route(&prompt).await.unwrap_or(chat);
+                    let (selected, timeout) = match execution {
                         models::ModelExecution::Legacy => match harness.clone() {
                             Some(harness) => (Some(harness), None),
                             None => (group_harness(&groups, &agent_config).await, None),
@@ -1164,6 +1225,14 @@ async fn serve(
                             (Some(helper), None)
                         }
                         models::ModelExecution::Unavailable(message) => {
+                            // A scheduled run with no AI did nothing; record it as
+                            // not finished before the completion below could count
+                            // it as a success.
+                            schedules.run_finished(
+                                session_id.clone(),
+                                false,
+                                Some(message.clone()),
+                            );
                             let _ = events
                                 .send(Event::AgUiSurface {
                                     session_id: session_id.clone(),
@@ -1173,11 +1242,12 @@ async fn serve(
                             let _ = events.send(Event::AgentCompleted { session_id }).await;
                             continue;
                         }
-                    }
+                    };
+                    (selected, timeout, None)
                 } else {
                     match harness.clone() {
-                        Some(harness) => (Some(harness), None),
-                        None => (group_harness(&groups, &agent_config).await, None),
+                        Some(harness) => (Some(harness), None, None),
+                        None => (group_harness(&groups, &agent_config).await, None, None),
                     }
                 };
                 let memory_enabled = models
@@ -1230,34 +1300,39 @@ async fn serve(
                 } else {
                     None
                 };
-                let selected = selected.map(|base| {
-                    if !private_access {
-                        return base;
-                    }
-                    let base = base
-                        .with_artifact_saver(artifact_library.saver())
-                        .unwrap_or(base);
-                    let base = base.with_google(google_tools.as_ref()).unwrap_or(base);
-                    let base = base.with_github(github_tools.as_ref()).unwrap_or(base);
-                    let base = base
-                        .with_microsoft(microsoft_tools.as_ref())
-                        .unwrap_or(base);
-                    let base = base.with_storage(storage_tools.as_ref()).unwrap_or(base);
-                    let base = match terminal.access() {
-                        Some(access) => base.with_terminal(access).unwrap_or(base),
-                        None => base,
-                    };
-                    let schedule_tools = schedules.tools();
-                    let base = base.with_schedules(Some(&schedule_tools)).unwrap_or(base);
-                    base.with_reply_input_observer(inputs.clone())
-                        .unwrap_or(base)
-                });
+                // Gives whichever AI answers the owner's own tools. Applied in
+                // the prompt's task, once the AI is chosen.
+                let equip: Equip = if private_access {
+                    let saver = artifact_library.saver();
+                    let terminal_access = terminal.access();
+                    let schedule_tools = schedules.tools_for(&session_id);
+                    let observer = inputs.clone();
+                    Box::new(move |base: AdkHarness| {
+                        let base = base.with_artifact_saver(saver).unwrap_or(base);
+                        let base = base.with_google(google_tools.as_ref()).unwrap_or(base);
+                        let base = base.with_github(github_tools.as_ref()).unwrap_or(base);
+                        let base = base
+                            .with_microsoft(microsoft_tools.as_ref())
+                            .unwrap_or(base);
+                        let base = base.with_storage(storage_tools.as_ref()).unwrap_or(base);
+                        let base = match terminal_access {
+                            Some(access) => base.with_terminal(access).unwrap_or(base),
+                            None => base,
+                        };
+                        let base = base.with_schedules(Some(&schedule_tools)).unwrap_or(base);
+                        base.with_reply_input_observer(observer).unwrap_or(base)
+                    })
+                } else {
+                    Box::new(|base| base)
+                };
                 let run = spawn_prompt(
                     &handle,
                     PromptJob {
                         private_access,
                         context,
                         harness: selected,
+                        router,
+                        equip,
                         session_id: session_id.clone(),
                         prompt,
                         events,
@@ -1306,7 +1381,11 @@ async fn serve(
                 runs.insert(session_id, run);
             }
             Command::InterruptSession { session_id } => {
-                schedules.run_finished(session_id.clone(), false);
+                schedules.run_finished(
+                    session_id.clone(),
+                    false,
+                    Some("Stopped before it finished.".to_owned()),
+                );
                 if let Some(run) = runs.remove(&session_id) {
                     run.interrupt(&session_id);
                     run.task.abort();
@@ -1417,8 +1496,22 @@ async fn open_memory(factory: Option<MemoryFactory>) -> Option<Arc<dyn MemorySto
     Some(store)
 }
 
-fn local_offset_minutes() -> i32 {
-    time::UtcOffset::current_local_offset().map_or(0, |offset| i32::from(offset.whole_minutes()))
+/// This computer's time zone, with its name and daylight-saving rules. Read
+/// fresh each time so a change of zone is seen while the app stays open.
+/// `None` when the zone cannot be found, rather than a silent guess of UTC.
+/// On Windows the system zone is mapped to its IANA name and the bundled zone
+/// database is used, so the rules are the same on every platform.
+pub(crate) fn local_zone() -> Option<sovra_core::LocalZone> {
+    jiff::tz::TimeZone::try_system()
+        .ok()
+        .map(sovra_core::LocalZone::new)
+}
+
+/// This computer's zone, for the AI's sense of "today" and for dates that
+/// fall due on the person's clock; UTC marked as a stand-in when the system
+/// will not say.
+pub(crate) fn user_zone() -> sovra_core::LocalZone {
+    local_zone().unwrap_or_else(|| sovra_core::LocalZone::unknown(0))
 }
 
 fn now() -> Timestamp {
@@ -1459,11 +1552,18 @@ impl ActiveRun {
     }
 }
 
+/// Adds the tools a turn may use to the AI that answers it.
+type Equip = Box<dyn FnOnce(AdkHarness) -> AdkHarness + Send>;
+
 struct PromptJob {
     private_access: bool,
     context: Option<sovra_core::ConversationContext>,
     memory_reader: Option<Arc<dyn sovra_core::MemoryReader>>,
+    /// The AI that answers, unless `router` picks another for this message.
     harness: Option<AdkHarness>,
+    /// Chooses the AI by the message's difficulty, in the prompt's own task.
+    router: Option<models::Router>,
+    equip: Equip,
     session_id: String,
     prompt: String,
     events: Sender<Event>,
@@ -1488,6 +1588,8 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
         context,
         memory_reader,
         harness,
+        router,
+        equip,
         session_id,
         prompt,
         events,
@@ -1514,6 +1616,19 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
     let interactive = model_priority::interactive();
     let task = handle.spawn(async move {
         let _interactive = interactive;
+        // The message as it was typed decides its difficulty. A tier that has
+        // no AI ready leaves the message with the chat model.
+        let (harness, timeout) = match router {
+            Some(router) => match router.route(&prompt).await {
+                Some(models::ModelExecution::Selected { harness, timeout }) => {
+                    (Some(*harness), Some(timeout))
+                }
+                Some(models::ModelExecution::Legacy | models::ModelExecution::Unavailable(_))
+                | None => (harness, timeout),
+            },
+            None => (harness, timeout),
+        };
+        let harness = harness.map(equip);
         let (skill, prompt) = match if private_access { skills::resolve(&skills, &prompt) } else { Ok((None, prompt.clone())) } {
             Ok(resolved) => resolved,
             Err(error) => {
@@ -1618,7 +1733,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 }
             }
         };
-        let adk = match adk.with_working_context(context.as_ref()).and_then(|adk| adk.with_conversation_memory(memory_reader, &prompt, now())).and_then(|adk| adk.with_indexed_files(indexed_files))
+        let adk = match adk.with_working_context(context.as_ref()).and_then(|adk| adk.with_local_time(&user_zone(), now())).and_then(|adk| adk.with_conversation_memory(memory_reader, &prompt, now())).and_then(|adk| adk.with_indexed_files(indexed_files))
             .and_then(|adk| adk.with_messaging(messaging)).and_then(|adk| if private_access { adk.with_skill_library(skills, skill_resources) } else { Ok(adk) })
             .and_then(|adk| {
                 if deep_research || coding {
@@ -1753,6 +1868,36 @@ mod tests {
                 google_ready: false,
             }))
         );
+    }
+
+    /// Regression: the quit hook could not wait for the runtime, and a wait
+    /// there would have used up the one signal `shutdown_blocking` needs.
+    #[tokio::test]
+    async fn quit_can_wait_for_the_runtime_and_a_later_blocking_wait_still_succeeds() {
+        let client = start("stop-test").unwrap();
+        let events = client.events();
+        let waiting = client.stopped();
+        let also_waiting = client.clone().stopped();
+        client.send(Command::Shutdown).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            waiting.await;
+            also_waiting.await;
+        })
+        .await
+        .expect("the runtime finishes");
+        // Everything the runtime had to say was sent before the wait ended.
+        let mut last = None;
+        while let Ok(event) = events.try_recv() {
+            last = Some(event);
+        }
+        assert_eq!(last, Some(Event::Stopped));
+        let after = client.clone();
+        tokio::task::spawn_blocking(move || after.shutdown_blocking())
+            .await
+            .unwrap()
+            .expect("a wait after the quit hook's wait still reports a clean stop");
+        // No runtime behind a loopback client: nothing to wait for.
+        Client::loopback().0.stopped().await;
     }
 
     #[test]

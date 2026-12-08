@@ -101,29 +101,108 @@ pub(super) async fn configured(
     folder: PathBuf,
     root: PathBuf,
     sources: Vec<String>,
+    home: Option<PathBuf>,
 ) -> Vec<ProjectInstruction> {
     if sources.is_empty() {
         return Vec::new();
     }
     tokio::task::spawn_blocking(move || {
-        read_configured(&folder, &root, &sources, home_dir().as_deref())
+        let found = remembered_walk(
+            &folder,
+            &root,
+            &sources,
+            home.as_deref(),
+            std::time::Instant::now(),
+        );
+        read_found(&root, found)
     })
     .await
     .unwrap_or_default()
 }
 
-fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
+/// How long the files a set of patterns found are reused. Every request, open,
+/// resume, slash command and summary asks, and a pattern such as `**/*.md` walks
+/// the whole project each time. The price: a new instruction file is first seen
+/// up to this long after it appears. What the files say is read fresh each time.
+const WALK_LIFETIME: std::time::Duration = std::time::Duration::from_secs(120);
+/// Remembered walks; past this the oldest answers are simply walked again.
+const MAX_REMEMBERED_WALKS: usize = 64;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct WalkKey {
+    folder: PathBuf,
+    root: PathBuf,
+    sources: Vec<String>,
+    home: Option<PathBuf>,
 }
 
+type Walks =
+    std::sync::Mutex<std::collections::HashMap<WalkKey, (std::time::Instant, Vec<PathBuf>)>>;
+static WALKS: std::sync::LazyLock<Walks> = std::sync::LazyLock::new(std::sync::Mutex::default);
+
+/// [`find_configured`], reusing a walk made less than [`WALK_LIFETIME`] before
+/// `now` for the same folder and patterns. The patterns are part of the key, so
+/// editing them in the project's settings is seen at once. Patterns without
+/// wildcards are single paths, cheap to look up, and are never remembered.
+fn remembered_walk(
+    folder: &Path,
+    root: &Path,
+    sources: &[String],
+    home: Option<&Path>,
+    now: std::time::Instant,
+) -> Vec<PathBuf> {
+    if !sources
+        .iter()
+        .any(|source| source.contains(['*', '?', '[']))
+    {
+        return find_configured(folder, root, sources, home);
+    }
+    let key = WalkKey {
+        folder: folder.to_path_buf(),
+        root: root.to_path_buf(),
+        sources: sources.to_vec(),
+        home: home.map(Path::to_path_buf),
+    };
+    let fresh = |walked: &std::time::Instant| {
+        now.checked_duration_since(*walked)
+            .is_some_and(|age| age < WALK_LIFETIME)
+    };
+    let lock = || {
+        WALKS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    if let Some((_, found)) = lock().get(&key).filter(|(walked, _)| fresh(walked)) {
+        return found.clone();
+    }
+    // The walk itself runs without the lock: another session may need its own.
+    let found = find_configured(folder, root, sources, home);
+    let mut walks = lock();
+    walks.retain(|_, (walked, _)| fresh(walked));
+    if walks.len() >= MAX_REMEMBERED_WALKS {
+        walks.clear();
+    }
+    walks.insert(key, (now, found.clone()));
+    found
+}
+
+#[cfg(test)]
 fn read_configured(
     folder: &Path,
     root: &Path,
     sources: &[String],
     home: Option<&Path>,
 ) -> Vec<ProjectInstruction> {
+    read_found(root, find_configured(folder, root, sources, home))
+}
+
+/// The files the configured patterns name, sorted and within the limit.
+fn find_configured(
+    folder: &Path,
+    root: &Path,
+    sources: &[String],
+    home: Option<&Path>,
+) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = Vec::new();
     for source in sources {
         let Some(source) = classify_instruction_source(source) else {
@@ -135,18 +214,28 @@ fn read_configured(
             }
             InstructionSource::Home(pattern) => {
                 if let Some(home) = home {
-                    found.extend(matches_under(home, &pattern));
+                    found.extend(matches_under(home, &pattern, None));
                 }
             }
             InstructionSource::Absolute(pattern) => {
                 let path = Path::new(&pattern);
                 if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
-                    found.extend(matches_under(parent, &name.to_string_lossy()));
+                    found.extend(matches_under(parent, &name.to_string_lossy(), None));
                 }
             }
             InstructionSource::Relative(pattern) => {
+                // A pattern that starts with `**/` finds the same files in a folder
+                // whichever ancestor the walk starts from, so the folder walked a
+                // moment ago is not walked again from its parent.
+                let anywhere = pattern.replace('\\', "/").starts_with("**/");
+                let mut walked: Option<&Path> = None;
                 for ancestor in folder.ancestors().take(MAX_DEPTH) {
-                    found.extend(matches_under(ancestor, &pattern));
+                    found.extend(matches_under(
+                        ancestor,
+                        &pattern,
+                        walked.filter(|_| anywhere),
+                    ));
+                    walked = Some(ancestor);
                     if ancestor == root {
                         break;
                     }
@@ -160,6 +249,11 @@ fn read_configured(
     found.sort();
     found.dedup();
     found.truncate(MAX_INSTRUCTION_SOURCE_FILES);
+    found
+}
+
+/// Reads the found files as they are now, within the total size limit.
+fn read_found(root: &Path, found: Vec<PathBuf>) -> Vec<ProjectInstruction> {
     let mut files = Vec::new();
     let mut total = 0;
     for path in found {
@@ -188,8 +282,10 @@ fn read_configured(
 /// Regular files under `base` whose `/`-relative path matches `pattern`. A pattern
 /// without wildcards is one path; one with them is walked to the depth it names
 /// (`**` walks everything, within the depth bound), skipping dot folders unless the
-/// pattern names them.
-fn matches_under(base: &Path, pattern: &str) -> Vec<PathBuf> {
+/// pattern names them. Dependency and build folders ([`HEAVY_FOLDERS`]) are skipped
+/// the same way, and so is `skip` (a folder the caller already walked). The walk
+/// ends as soon as enough files are found.
+fn matches_under(base: &Path, pattern: &str, skip: Option<&Path>) -> Vec<PathBuf> {
     let pattern = pattern.replace('\\', "/");
     if !pattern.contains(['*', '?', '[']) {
         let path = base.join(&pattern);
@@ -230,14 +326,27 @@ fn matches_under(base: &Path, pattern: &str) -> Vec<PathBuf> {
                 if name.starts_with('.') && !pattern.contains("/.") && !pattern.starts_with('.') {
                     continue;
                 }
+                if HEAVY_FOLDERS.contains(&name.as_str()) && !pattern.contains(name.as_str()) {
+                    continue;
+                }
+                if skip == Some(path.as_path()) {
+                    continue;
+                }
                 stack.push((path, depth + 1));
             } else if meta.is_file() && matcher.matches(&relative) {
                 out.push(path);
+                if out.len() >= MAX_INSTRUCTION_SOURCE_FILES {
+                    return out;
+                }
             }
         }
     }
     out
 }
+
+/// Folders that hold other people's code or build output: huge, and never where a
+/// project keeps its instructions. A pattern that names one still reaches it.
+const HEAVY_FOLDERS: &[&str] = &["node_modules", "target"];
 
 /// The git root above `folder`, or `folder` itself outside any repository.
 pub(super) fn project_root(folder: &Path) -> PathBuf {
@@ -407,6 +516,103 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
         assert!(read_project(temp.path().to_str().unwrap(), &[]).is_err());
+    }
+
+    #[test]
+    fn a_wildcard_walk_skips_dependency_folders_and_stops_when_it_has_enough() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("repo");
+        let folder = root.join("apps/web");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        for dir in [
+            "apps/web/docs",
+            "node_modules/pkg",
+            "apps/web/target/doc",
+            "docs",
+        ] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join("docs/style.md"), "root style").unwrap();
+        std::fs::write(folder.join("docs/api.md"), "web api").unwrap();
+        std::fs::write(root.join("node_modules/pkg/README.md"), "someone else's").unwrap();
+        std::fs::write(folder.join("target/doc/built.md"), "build output").unwrap();
+        let read = |pattern: &str| -> Vec<String> {
+            read_configured(&folder, &root, &[pattern.to_owned()], None)
+                .into_iter()
+                .map(|file| file.path)
+                .collect()
+        };
+        // The session folder is walked once, not again from each folder above it,
+        // and the same files are found.
+        assert_eq!(read("**/*.md"), ["apps/web/docs/api.md", "docs/style.md"]);
+        // A pattern that names a dependency folder still reaches it.
+        assert_eq!(read("node_modules/**/*.md"), ["node_modules/pkg/README.md"]);
+        // A walk already past its limit returns without visiting the rest.
+        let many = root.join("many");
+        std::fs::create_dir_all(&many).unwrap();
+        for index in 0..MAX_INSTRUCTION_SOURCE_FILES * 3 {
+            std::fs::write(many.join(format!("{index:04}.md")), "x").unwrap();
+        }
+        assert_eq!(
+            matches_under(&many, "*.md", None).len(),
+            MAX_INSTRUCTION_SOURCE_FILES
+        );
+        assert_eq!(
+            matches_under(&root, "**/*.md", Some(many.as_path()))
+                .iter()
+                .filter(|path| path.starts_with(&many))
+                .count(),
+            0,
+            "a folder the caller already walked is left out"
+        );
+    }
+
+    #[test]
+    fn a_wildcard_walk_is_reused_for_a_while_but_files_are_read_fresh() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("repo");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::write(root.join("docs/a.md"), "first words").unwrap();
+        let sources = ["docs/*.md".to_owned()];
+        let start = std::time::Instant::now();
+        let read = |at: std::time::Instant| -> Vec<(String, String)> {
+            read_found(&root, remembered_walk(&root, &root, &sources, None, at))
+                .into_iter()
+                .map(|file| (file.path, file.text))
+                .collect()
+        };
+        assert_eq!(read(start), [("docs/a.md".into(), "first words".into())]);
+        // A moment later: the folder is not walked again, so a new file is not
+        // seen yet, but what a known file says is always read as it is now.
+        std::fs::write(root.join("docs/a.md"), "new words").unwrap();
+        std::fs::write(root.join("docs/b.md"), "second file").unwrap();
+        let soon = start + std::time::Duration::from_secs(5);
+        assert_eq!(read(soon), [("docs/a.md".into(), "new words".into())]);
+        // A file that went away is simply not there.
+        std::fs::remove_file(root.join("docs/a.md")).unwrap();
+        assert_eq!(read(soon), []);
+        // After the lifetime the folder is walked again.
+        let later = start + WALK_LIFETIME + std::time::Duration::from_secs(1);
+        assert_eq!(read(later), [("docs/b.md".into(), "second file".into())]);
+        // Different patterns are a different walk, at once.
+        let other = ["docs/b*.md".to_owned()];
+        assert_eq!(
+            remembered_walk(&root, &root, &other, None, soon),
+            [root.join("docs/b.md")]
+        );
+        // A plain path is looked up every time.
+        std::fs::write(root.join("docs/c.md"), "third").unwrap();
+        let plain = ["docs/c.md".to_owned()];
+        assert_eq!(
+            remembered_walk(&root, &root, &plain, None, soon),
+            [root.join("docs/c.md")]
+        );
+        std::fs::remove_file(root.join("docs/c.md")).unwrap();
+        assert_eq!(
+            remembered_walk(&root, &root, &plain, None, soon),
+            [] as [PathBuf; 0]
+        );
     }
 
     #[test]

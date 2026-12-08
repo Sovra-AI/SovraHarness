@@ -68,6 +68,31 @@ fn evidence(db: &Connection, id: u64, roots: &[String]) -> Result<GraphEvidence,
     })
 }
 
+/// Where a citation points and whether it is still current, without decoding the
+/// stored passage text. Traversal needs this for every citation it meets.
+fn source(db: &Connection, id: u64, roots: &[String]) -> Result<GraphSource, IndexError> {
+    let value: Option<(String, String, u32, u32, String, bool)> = db
+        .prepare_cached("SELECT json_extract(e.snapshot,'$.reference'),json_extract(e.snapshot,'$.path'),json_extract(e.snapshot,'$.start_line'),json_extract(e.snapshot,'$.end_line'),e.root_id,coalesce(f.available=1 AND f.current_version=e.version_id,0) FROM index_knowledge_evidence e LEFT JOIN index_files f ON f.id=e.file_id WHERE e.id=?1 AND e.root_id IS NOT NULL AND e.file_id IS NOT NULL AND e.version_id IS NOT NULL")
+        .map_err(|e| db_error(&e))?
+        .query_row([number(id)?], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+        })
+        .optional()
+        .map_err(|_| IndexError("Stored knowledge data could not be read.".into()))?;
+    let (reference, path, start_line, end_line, root, current) = value.ok_or_else(missing)?;
+    if !roots.is_empty() && !roots.contains(&root) {
+        return Err(missing());
+    }
+    Ok(GraphSource {
+        id,
+        reference: decode(&reference)?,
+        path,
+        start_line,
+        end_line,
+        current,
+    })
+}
+
 fn proposal(db: &Connection, id: u64) -> Result<KnowledgeProposal, IndexError> {
     let (details, state): (String, String) = db
         .query_row(

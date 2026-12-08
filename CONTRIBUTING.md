@@ -97,23 +97,41 @@ plain-English title, description, and example prompt.
 
 | Job         | Runner        | What it proves                                      |
 | ----------- | ------------- | --------------------------------------------------- |
-| Lint        | Ubuntu        | fmt, layering, styles, docs, deny, shear, clippy    |
+| Lint        | Ubuntu        | fmt, layering, styles, docs, `plugin.wasm`, deny, shear, clippy |
 | Test        | macOS         | `cargo nextest` including headless GPUI UI tests    |
 | Nearby      | Ubuntu        | Same-room code tests (macOS 15 runners block local multicast) |
 | Compile     | Windows       | `cargo check --workspace --locked --all-targets`    |
+| Workflows   | Ubuntu        | actionlint and zizmor over `.github`                |
 | Changelog   | Ubuntu        | `CHANGELOG.md` changed (pull requests only)         |
 | **CI**      | Ubuntu        | Aggregator — required check for branch protection |
 
 A new push on a pull request cancels the previous run for that PR. Pushes to
 `main` are never cancelled, so a green result on `main` is trustworthy.
 
+The two test jobs use the `macos-ci` and `nearby` profiles in
+`.config/nextest.toml`. Both run every test after a failure, so one run names
+every broken test, and both stop a test that is still running after five
+minutes and report it by name.
+
+GitHub sometimes has no macOS runner free. The job then ends after fifteen
+minutes with "The job was not acquired by Runner of type hosted even after
+multiple attempts" and no step has run. `.github/workflows/rerun-stranded.yml`
+reruns such a run, up to twice. It acts on that message only; a job that ran
+and failed stays red.
+
+Before changing a workflow, run the same two checks as the Workflows job:
+`uvx --from actionlint-py actionlint` and `uvx zizmor --offline .github`.
+
 `.github/workflows/release.yml` runs on every push to `main` and on a
 `vX.Y.Z` tag that matches the package version. The package version comes from
-the root `Cargo.toml`. It is never the branch name `main`.
+the root `Cargo.toml`. It is never the branch name `main`. When the version
+changed, the release runs the CI jobs above on that revision while the
+packages build, and publishes only if they pass.
 
 Dependabot opens weekly grouped PRs for GitHub Actions and Rust patch
-updates. `gpui-kit` is ignored; bump it in a dedicated PR after reading that
-version's source.
+updates, for versions at least a week old. `gpui-kit` is ignored; bump it in a
+dedicated PR after reading that version's source. SurrealDB major versions are
+ignored too: the move to 4.x is a migration with its own licence review.
 
 Runner availability, billing limits and private-repository protection depend on
 this organisation's current GitHub plan and settings. Check those settings when

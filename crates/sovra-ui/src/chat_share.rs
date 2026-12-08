@@ -3,7 +3,7 @@
 //! group the button names it; with several it opens a choice. What is sent, a
 //! note or a document, is decided in `sovra_core::group::share_from_chat`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, button::ButtonVariants as _, h_flex};
 use gpui_kit::{
@@ -24,44 +24,68 @@ pub(crate) struct ChatShare {
     groups: Vec<GroupSummary>,
     /// The message whose choice of groups is open.
     choosing: Option<String>,
-    /// The message being shared, until its group says it is saved.
-    waiting: Option<String>,
+    /// Messages being shared and the group each was sent to, oldest first,
+    /// until that group says it is saved. A group answers in the order asked.
+    waiting: VecDeque<(String, GroupId)>,
     /// Messages already shared, and the group each went to.
     shared: HashMap<String, String>,
-    /// The message that could not be shared, and why.
-    failed: Option<(String, String)>,
+    /// The message that could not be shared, the group it was for when it was
+    /// sent, and why.
+    failed: Option<(String, Option<GroupId>, String)>,
 }
 
 impl ChatShare {
-    /// Follows what the groups say: which exist, and how a share ended.
-    pub(crate) fn apply(&mut self, event: &GroupEvent, groups: Vec<GroupSummary>) {
+    /// The groups to offer, after the Groups page has taken a group event in.
+    pub(crate) fn set_groups(&mut self, groups: Vec<GroupSummary>) {
         self.groups = groups;
+    }
+
+    /// Follows how a share ended.
+    pub(crate) fn apply(&mut self, event: &GroupEvent) {
         match event {
-            GroupEvent::Shared { group_name, .. } => {
-                if let Some(message) = self.waiting.take() {
-                    self.shared.insert(message, group_name.clone());
+            GroupEvent::Shared { group, group_name } => {
+                // The events name the group but not what was shared, so the
+                // oldest message waiting on that group is the one answered.
+                // A share from another page to another group changes nothing.
+                if let Some(place) = self.waiting.iter().position(|(_, to)| to == group) {
+                    if let Some((message, _)) = self.waiting.remove(place) {
+                        self.shared.insert(message, group_name.clone());
+                    }
+                } else if let Some((message, Some(to), _)) = &self.failed
+                    && to == group
+                {
+                    // A problem from something else was taken for this share's
+                    // answer; the share itself went through after all.
+                    self.shared.insert(message.clone(), group_name.clone());
                     self.failed = None;
                 }
             }
             GroupEvent::Problem(problem) => {
-                if let Some(message) = self.waiting.take() {
-                    self.failed = Some((message, problem.message().to_owned()));
+                if let Some((message, group)) = self.waiting.pop_front() {
+                    self.failed = Some((message, Some(group), problem.message().to_owned()));
                 }
             }
             _ => {}
         }
     }
 
+    fn is_waiting(&self, message: &str) -> bool {
+        self.waiting.iter().any(|(waiting, _)| waiting == message)
+    }
+
     /// The share control for one message, or `None` when there is no group to
     /// share with or nothing to share.
+    ///
+    /// The buttons hold only the message's id: its words are read when one is
+    /// pressed, so nothing is copied while the row is drawn.
     pub(crate) fn control(
         &self,
         message: &str,
-        text: &str,
+        has_text: bool,
         index: usize,
         cx: &Context<Shell>,
     ) -> Option<AnyElement> {
-        if self.groups.is_empty() || text.trim().is_empty() {
+        if self.groups.is_empty() || !has_text {
             return None;
         }
         let t = design::tokens(cx);
@@ -83,13 +107,13 @@ impl ChatShare {
                 .into_any_element(),
             );
         }
-        if self.waiting.as_deref() == Some(message) {
+        if self.is_waiting(message) {
             return Some(row.child(caption("Sharing…", cx)).into_any_element());
         }
         let send = |group: GroupId| {
-            let (message, text) = (message.to_owned(), text.to_owned());
+            let message = message.to_owned();
             cx.listener(move |shell: &mut Shell, _, _, cx| {
-                shell.share_with_group(group, &message, &text, cx);
+                shell.share_message_with_group(group, &message, cx);
             })
         };
         let mut row = match self.groups.as_slice() {
@@ -141,7 +165,7 @@ impl ChatShare {
                 }
             }
         };
-        if let Some((failed, why)) = &self.failed
+        if let Some((failed, _, why)) = &self.failed
             && failed == message
         {
             row = row.child(
@@ -157,6 +181,20 @@ impl ChatShare {
 }
 
 impl Shell {
+    /// Shares the chat message `message` with `group`: its words are looked up
+    /// now, as the reader sees them (without the hidden memory references).
+    pub(crate) fn share_message_with_group(
+        &mut self,
+        group: GroupId,
+        message: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(text) = crate::chat_view::message_words(&self.state, message) else {
+            return;
+        };
+        self.share_with_group(group, message, &text, cx);
+    }
+
     /// Sends one chat message to `group` and waits to hear it was saved there.
     pub(crate) fn share_with_group(
         &mut self,
@@ -165,6 +203,13 @@ impl Shell {
         text: &str,
         cx: &mut Context<Self>,
     ) {
+        let share = &mut self.chat.share;
+        share.choosing = None;
+        // Already on its way: a second press must not share it twice.
+        if share.is_waiting(message) {
+            cx.notify();
+            return;
+        }
         let command = GroupCommand::In {
             group,
             command: Box::new(share_from_chat(text, message)),
@@ -175,16 +220,80 @@ impl Shell {
             .send(Command::Group(command))
             .is_ok();
         let share = &mut self.chat.share;
-        share.choosing = None;
         if sent {
-            share.waiting = Some(message.to_owned());
-            share.failed = None;
+            share.waiting.push_back((message.to_owned(), group));
+            if share
+                .failed
+                .as_ref()
+                .is_some_and(|(failed, ..)| failed == message)
+            {
+                share.failed = None;
+            }
         } else {
             share.failed = Some((
                 message.to_owned(),
+                None,
                 "Sovra is busy. Try again in a moment.".to_owned(),
             ));
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sovra_core::group::GroupProblem;
+
+    const GROUP_A: GroupId = GroupId([1; 32]);
+    const GROUP_B: GroupId = GroupId([2; 32]);
+    const GROUP_C: GroupId = GroupId([3; 32]);
+
+    fn shared(group: GroupId, name: &str) -> GroupEvent {
+        GroupEvent::Shared {
+            group,
+            group_name: name.to_owned(),
+        }
+    }
+
+    /// Regression (10.31): one slot matched every answer to the newest share.
+    #[test]
+    fn two_shares_in_flight_are_each_answered_by_their_own_group() {
+        let (family, work) = (GROUP_A, GROUP_B);
+        let mut share = ChatShare::default();
+        share.waiting.push_back(("a".into(), family));
+        share.waiting.push_back(("b".into(), work));
+        share.waiting.push_back(("c".into(), family));
+
+        // A share from another page, to a group nothing here waits on.
+        share.apply(&shared(GROUP_C, "Elsewhere"));
+        assert_eq!(share.shared.len(), 0);
+        assert_eq!(share.waiting.len(), 3);
+
+        share.apply(&shared(work, "Work"));
+        assert_eq!(share.shared.get("b").map(String::as_str), Some("Work"));
+        assert!(share.is_waiting("a") && share.is_waiting("c"));
+
+        // The same group answers in the order it was asked.
+        share.apply(&shared(family, "Family"));
+        assert_eq!(share.shared.get("a").map(String::as_str), Some("Family"));
+        assert!(share.is_waiting("c"));
+        share.apply(&shared(family, "Family"));
+        assert_eq!(share.shared.get("c").map(String::as_str), Some("Family"));
+        assert_eq!(share.waiting.len(), 0);
+    }
+
+    #[test]
+    fn a_share_that_lands_after_an_unrelated_problem_is_shown_as_shared() {
+        let mut share = ChatShare::default();
+        share.waiting.push_back(("a".into(), GROUP_A));
+        share.apply(&GroupEvent::Problem(GroupProblem::Unreachable));
+        assert!(matches!(&share.failed, Some((message, Some(_), _)) if message == "a"));
+        // Another group's answer does not clear it; its own group's does.
+        share.apply(&shared(GROUP_B, "Work"));
+        assert!(share.failed.is_some());
+        share.apply(&shared(GROUP_A, "Family"));
+        assert_eq!(share.failed, None);
+        assert_eq!(share.shared.get("a").map(String::as_str), Some("Family"));
     }
 }

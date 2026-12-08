@@ -557,3 +557,112 @@ async fn historical_semantic_backfill_includes_superseded_but_not_withdrawn_vers
         vec![old]
     );
 }
+
+/// The look for details without a vector must offer exactly the details the page
+/// by page walk offered, each once, however many already have one.
+#[tokio::test]
+async fn details_lacking_a_vector_are_found_in_stretches_and_match_the_page_by_page_walk() {
+    let store = open_store().await;
+    let mut ids = Vec::new();
+    for index in 0..40 {
+        ids.push(saved(&store, &format!("I keep note number {index}")).await);
+    }
+    // Never offered: no source a person wrote, or stopped.
+    let unsupported = store
+        .save_fact(fact("No user source", &[], None))
+        .await
+        .unwrap();
+    store.stop_memory(&ids[5], Timestamp(50)).await.unwrap();
+    let setting = store
+        .configure_memory_semantics(Some(target("embed-a")))
+        .await
+        .unwrap()
+        .setting
+        .unwrap();
+    let policy = store.memory_policy().await.unwrap();
+
+    // The walk as it was: eight details a page, each page asked about.
+    let mut by_page = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = store
+            .list_memories(sovra_core::MemoryListQuery {
+                limit: sovra_core::MEMORY_EMBEDDING_BATCH,
+                before: cursor,
+                include_history: true,
+                with_overview: false,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let listed: Vec<_> = page.facts.into_iter().map(|fact| fact.id).collect();
+        by_page.extend(
+            store
+                .memory_embedding_inputs(&setting, &listed)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|input| input.fact_id),
+        );
+        cursor = page.next;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(by_page.len(), 39);
+    assert!(!by_page.contains(&unsupported) && !by_page.contains(&ids[5]));
+
+    // Some already have a vector before the look starts.
+    let already: Vec<_> = [3, 4, 20, 39]
+        .iter()
+        .map(|index| vector(&ids[*index], &[1., 0.]))
+        .collect();
+    store
+        .commit_memory_vectors(&setting, policy, already.clone())
+        .await
+        .unwrap();
+    let mut offered = Vec::new();
+    let mut place = None;
+    let mut looks = 0;
+    loop {
+        looks += 1;
+        let (inputs, next) = store
+            .memory_embedding_backlog(&setting, place)
+            .await
+            .unwrap();
+        assert!(inputs.len() <= sovra_core::MEMORY_EMBEDDING_BATCH);
+        let vectors: Vec<_> = inputs
+            .iter()
+            .map(|input| vector(&input.fact_id, &[1., 0.]))
+            .collect();
+        offered.extend(inputs.into_iter().map(|input| input.fact_id));
+        if !vectors.is_empty() {
+            store
+                .commit_memory_vectors(&setting, policy, vectors)
+                .await
+                .unwrap();
+        }
+        place = next;
+        if place.is_none() {
+            break;
+        }
+    }
+    let expected: Vec<_> = by_page
+        .iter()
+        .filter(|id| already.iter().all(|vector| vector.fact_id != **id))
+        .cloned()
+        .collect();
+    assert_eq!(offered, expected, "same details, same order, each once");
+    assert!(
+        looks <= 6,
+        "{looks} looks for 35 details in batches of eight"
+    );
+
+    // With everything indexed one look says so, where the walk took six pages.
+    let (inputs, next) = store
+        .memory_embedding_backlog(&setting, None)
+        .await
+        .unwrap();
+    assert!(inputs.is_empty());
+    assert_eq!(next, None);
+}

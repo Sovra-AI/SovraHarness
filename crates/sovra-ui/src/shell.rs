@@ -29,6 +29,75 @@ use crate::sidebar::render_sidebar;
 /// How long the UI waits to coalesce streamed tokens into one update.
 const FRAME_BUDGET: std::time::Duration = std::time::Duration::from_millis(8);
 
+/// How long a first "delete" click waits for the second one.
+const DELETE_CONFIRM_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The delete button that was clicked once and is waiting for its second click.
+/// A window-wide note (not view state) so the rows that draw the buttons, which
+/// only receive the workspace state, can show "click again".
+#[derive(Default)]
+pub(crate) struct PendingDelete(Option<String>);
+
+impl gpui_kit::Global for PendingDelete {}
+
+impl PendingDelete {
+    pub(crate) fn thread(session_id: &str) -> String {
+        format!("thread:{session_id}")
+    }
+
+    pub(crate) fn schedule(schedule_id: &str) -> String {
+        format!("schedule:{schedule_id}")
+    }
+
+    pub(crate) fn is(cx: &App, key: &str) -> bool {
+        cx.try_global::<Self>()
+            .is_some_and(|pending| pending.0.as_deref() == Some(key))
+    }
+}
+
+/// Whether `event` only adds words to a reply that is being written: the
+/// conversation changes, and nothing in the sidebar or the rest of the window.
+fn streams_reply_words(event: &sovra_core::Event) -> bool {
+    matches!(
+        event,
+        sovra_core::Event::AgentChunk { .. }
+            | sovra_core::Event::AgentThinkingChunk { .. }
+            | sovra_core::Event::AgUi {
+                event: sovra_core::AgUiEvent::TextMessageContent { .. },
+                ..
+            }
+    )
+}
+
+/// Whether a sign-in address handed over by a connected service may be opened in
+/// the browser: a secure page, or a plain one on this computer only.
+fn sign_in_url_is_safe(url: &str) -> bool {
+    let Some((scheme, rest)) = url.trim().split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    // `user@host` could dress another site up as a local one.
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let host = authority
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once(']'))
+        .map_or_else(
+            || {
+                authority
+                    .rsplit_once(':')
+                    .map_or(authority, |(host, _)| host)
+            },
+            |(host, _)| host,
+        );
+    match scheme.to_ascii_lowercase().as_str() {
+        "https" => true,
+        "http" => host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1",
+        _ => false,
+    }
+}
+
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent view flags; a state enum would be artificial"
@@ -44,6 +113,14 @@ pub struct Shell {
     pub(crate) short_window: bool,
     code_panel_open: bool,
     pub(crate) composer_input: Entity<TextareaState>,
+    /// What was typed but not sent in conversations other than the open one, so
+    /// starting or opening another chat never throws words away.
+    text_drafts: std::collections::HashMap<String, String>,
+    /// Text to put into the message box on the next frame (a restored draft).
+    pending_composer_text: Option<String>,
+    /// Lets a first "delete" click expire if it is not followed by a second.
+    delete_confirm_timer: Option<Task<()>>,
+    _rename_events: Subscription,
     /// Once a draft has been started, don't restart its introductory animation.
     pub(crate) started_chat_drafts: std::collections::HashSet<String>,
     pub(crate) skills: sovra_core::skills::SkillCatalog,
@@ -62,8 +139,8 @@ pub struct Shell {
     schedule_cadence_input: Entity<InputState>,
     schedule_prompt_input: Entity<InputState>,
     schedule_form_open: bool,
-    schedule_pending: Option<sovra_core::ScheduleItem>,
-    schedule_error: Option<String>,
+    schedule_pending: Option<PendingSchedule>,
+    pub(crate) schedule_error: Option<String>,
     schedule_reset_on_open: bool,
     schedule_scroll: gpui_kit::ScrollHandle,
     schedule_timeline_range: TimelineRange,
@@ -85,6 +162,12 @@ pub struct Shell {
     pub(crate) people_search_input: Entity<InputState>,
     /// Rows shown before "Show more"; reset whenever the search changes.
     pub(crate) people_shown: usize,
+    /// `WhatsApp` group rows shown before "Show more"; reset with the search.
+    pub(crate) people_groups_shown: usize,
+    /// Counts address-book changes, so the People list knows when to search again.
+    pub(crate) people_revision: u64,
+    /// The People list's last search, reused while nothing it reads changed.
+    pub(crate) people_list: std::cell::RefCell<crate::knowledge_view::PeopleListCache>,
     _people_search_events: Subscription,
     /// Exact text of Message on `WhatsApp`, until that review appears in chat.
     pub(crate) people_open_review: Option<String>,
@@ -92,7 +175,7 @@ pub struct Shell {
     ai_tiers: Entity<crate::ai_tiers_view::AiTiersView>,
     team_view: Entity<crate::team_view::TeamView>,
     training_view: Entity<crate::training_view::TrainingView>,
-    code_view: Entity<crate::code_view::CodeView>,
+    pub(crate) code_view: Entity<crate::code_view::CodeView>,
     artifacts_view: Entity<crate::artifacts_view::ArtifactsView>,
     decisions_view: Entity<crate::decisions_view::DecisionsView>,
     decisions_open: bool,
@@ -104,6 +187,10 @@ pub struct Shell {
     /// The conversation, rendered as a cached view: composer cursor blinks, sidebar
     /// and timer updates reuse its last frame instead of laying out every message.
     pub(crate) transcript: Entity<crate::chat_view::Transcript>,
+    /// The docked sidebar, rendered as a cached view: a batch of streamed words
+    /// redraws the conversation, not every conversation row beside it.
+    pub(crate) sidebar: Entity<crate::sidebar::Sidebar>,
+    _sidebar_changes: [Subscription; 2],
     /// Redraws once a second while a turn runs, for the elapsed timer.
     turn_ticker: Option<Task<()>>,
     /// Last title handed to the OS, so it is only sent when the page changes.
@@ -197,6 +284,14 @@ impl Shell {
         );
         let rename_thread_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Conversation title"));
+        let rename_events =
+            cx.subscribe_in(&rename_thread_input, window, |shell, _, event, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. })
+                    && let Some(id) = shell.state.renaming_thread_id.clone()
+                {
+                    shell.commit_rename_thread(&id, cx);
+                }
+            });
         let schedule_name_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Morning Market Check"));
         let schedule_cadence_input = cx.new(|cx| {
@@ -234,6 +329,7 @@ impl Shell {
             cx.subscribe_in(&people_search_input, window, |shell, _, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     shell.people_shown = sovra_core::PEOPLE_PAGE;
+                    shell.people_groups_shown = sovra_core::PEOPLE_PAGE;
                     cx.notify();
                 }
             });
@@ -414,7 +510,15 @@ impl Shell {
                         _ => None,
                     })
                     .collect::<Vec<_>>();
+                // Words of a reply still being written change the conversation
+                // and nothing else the window shows.
+                let only_streamed_words = batch.iter().all(streams_reply_words);
                 let applied = this.update(cx, |shell, cx| {
+                    // The first words of a conversation take the welcome block
+                    // away, which the shell draws. (The code panel reads code
+                    // cards, and those arrive as their own events.)
+                    let only_streamed_words =
+                        only_streamed_words && !shell.state.messages.is_empty();
                     shell.state.observe_time(wall_time());
                     let mut threads_to_persist = std::collections::BTreeSet::new();
                     for event in batch {
@@ -534,7 +638,8 @@ impl Shell {
                         // Settings reads the host and rules; calls stay in the chat state.
                         if let sovra_core::Event::Terminal(
                             event @ (sovra_core::terminal::TerminalEvent::Ready { .. }
-                            | sovra_core::terminal::TerminalEvent::PolicyChanged(_)),
+                            | sovra_core::terminal::TerminalEvent::PolicyChanged(_)
+                            | sovra_core::terminal::TerminalEvent::Notice(_)),
                         ) = &event
                         {
                             shell.models.update(cx, |models, cx| {
@@ -572,6 +677,12 @@ impl Shell {
                                 .update(cx, |models, cx| models.apply(event, cx));
                         }
                         if let sovra_core::Event::Connections(event) = &event {
+                            if matches!(
+                                event,
+                                sovra_core::connections::ConnectionEvent::PeopleChanged(_)
+                            ) {
+                                shell.people_revision += 1;
+                            }
                             shell.models.update(cx, |models, cx| {
                                 models.connections.apply(event);
                                 cx.notify();
@@ -579,7 +690,13 @@ impl Shell {
                         }
                         if let sovra_core::Event::Mcp(event) = &event {
                             if let sovra_core::mcp::McpEvent::OpenSignIn { url, .. } = event {
-                                cx.open_url(url);
+                                // The address comes from a service: only a secure
+                                // page, or one on this computer, is ever opened.
+                                if sign_in_url_is_safe(url) {
+                                    cx.open_url(url);
+                                } else {
+                                    tracing::warn!("refused to open a sign-in page that is not secure");
+                                }
                             }
                             shell.models.update(cx, |models, cx| {
                                 models.services.apply(event);
@@ -611,6 +728,23 @@ impl Shell {
                                         service_id: service.id.clone(),
                                         setup,
                                     });
+                                }
+                                // "Open a chat when it connects" belongs to one attempt:
+                                // a failed, switched-off or removed service ends it.
+                                let pending = &mut models.services_screen.pi.pending_chat;
+                                match event {
+                                    sovra_core::mcp::McpEvent::Upsert(service)
+                                        if (service.phase == sovra_core::mcp::McpPhase::Failed
+                                            || !service.enabled)
+                                            && sovra_core::raspberry_pi::service_setup(service)
+                                                .as_ref()
+                                                .is_some_and(|setup| pending.as_ref() == Some(setup)) =>
+                                    {
+                                        *pending = None;
+                                    }
+                                    sovra_core::mcp::McpEvent::Removed { .. }
+                                    | sovra_core::mcp::McpEvent::Loaded(_) => *pending = None,
+                                    _ => {}
                                 }
                                 models.services_screen.pi.results.apply(event);
                                 let services = &models.services;
@@ -654,6 +788,16 @@ impl Shell {
                         }
                         if let sovra_core::Event::Schedule(event) = &event {
                             shell.observe_schedule_save(event);
+                            // The runtime reports this computer's zone with the
+                            // schedules list; pages with their own state get it too.
+                            if let sovra_core::ScheduleEvent::Snapshot { zone, .. } = event {
+                                shell
+                                    .memory_view
+                                    .update(cx, |view, cx| view.set_zone(zone.clone(), cx));
+                                shell
+                                    .decisions_view
+                                    .update(cx, |view, cx| view.set_zone(zone.clone(), cx));
+                            }
                         }
                         if let sovra_core::Event::Artifacts(event) = &event {
                             shell
@@ -734,23 +878,36 @@ impl Shell {
                                 client.send(Command::Group(sovra_core::group::GroupCommand::Load));
                         }
                         // The Groups tab renders this computer's group and its knowledge.
+                        // The pages that only read a group event see it here;
+                        // the Groups page takes the event itself at the end of
+                        // this pass, so its notes and roster are not copied.
                         if let sovra_core::Event::Group(event) = &event {
-                            let can_answer = shell.models.update(cx, |models, cx| {
-                                models.apply_group_event((**event).clone(), cx);
-                                models.groups.group.is_some() && models.groups.work.use_group
-                            });
-                            shell.state.group_can_answer = can_answer;
-                            let groups = shell.models.read(cx).groups.groups_to_share_with();
-                            shell.chat.share.apply(event, groups);
+                            shell.chat.share.apply(event);
                             shell
                                 .artifacts_view
                                 .update(cx, |view, cx| view.group_event(event, cx));
+                            shell
+                                .team_view
+                                .update(cx, |view, cx| view.group_event(event, cx));
+                            shell.skill_library.group_event(event);
+                        }
+                        if let sovra_core::Event::Teams(event) = &event {
+                            shell
+                                .team_view
+                                .update(cx, |view, cx| view.team_event(event, cx));
                         }
                         if let sovra_core::Event::Auth(
                             sovra_core::AuthEvent::GoogleSignInStarted { auth_url },
                         ) = &event
                         {
                             cx.open_url(auth_url);
+                        }
+                        if matches!(&event, sovra_core::Event::Code(_)) {
+                            // With no reader holding the conversation, the
+                            // change below is made in place, not on a copy.
+                            shell
+                                .code_view
+                                .update(cx, |view, _| view.release_transcript());
                         }
                         if let Some(command) = shell.state.apply_event(&event) {
                             threads_to_persist.insert(
@@ -760,6 +917,7 @@ impl Shell {
                                     .to_owned(),
                             );
                             let _ = cx.global::<RuntimeClient>().0.send(command);
+                            shell.report_started_schedule_runs(cx);
                         }
                         if let sovra_core::Event::Code(event) = &event {
                             shell.code_view.update(cx, |view, cx| view.observed(event, &shell.state.code, cx));
@@ -802,11 +960,32 @@ impl Shell {
                                         reply,
                                     });
                         }
+                        // The Groups tab renders this computer's group and its
+                        // knowledge. Last, and by value: a group event carries
+                        // every shared note and the whole roster, and every
+                        // reader above only borrowed it.
+                        if let sovra_core::Event::Group(event) = event {
+                            let can_answer = shell.models.update(cx, |models, cx| {
+                                models.apply_group_event(*event, cx);
+                                models.groups.group.is_some() && models.groups.work.use_group
+                            });
+                            shell.state.group_can_answer = can_answer;
+                            let groups = shell.models.read(cx).groups.groups_to_share_with();
+                            shell.chat.share.set_groups(groups);
+                        }
                     }
+                    let persisted = !threads_to_persist.is_empty();
                     for session in threads_to_persist {
                         shell.persist_thread(&session, cx);
                     }
-                    shell.refresh(cx);
+                    if only_streamed_words && !persisted {
+                        // About a hundred of these arrive a second while a reply
+                        // is written: the conversation is redrawn, the cached
+                        // sidebar beside it is not built again.
+                        shell.refresh_transcript(cx);
+                    } else {
+                        shell.refresh(cx);
+                    }
                 });
                 if applied.is_err() {
                     break; // view dropped
@@ -930,6 +1109,21 @@ impl Shell {
             }
         });
         let shell_handle = cx.entity().downgrade();
+        // The sidebar is a cached view: it is built again only when told to.
+        // Anything that says the shell or the Models page changed tells it;
+        // the one thing that does not is a batch of streamed words, which
+        // redraws the conversation alone (the event loop below).
+        let sidebar = cx.new(|_| crate::sidebar::Sidebar::new(shell_handle.clone()));
+        let sidebar_changes = [
+            cx.observe_self({
+                let sidebar = sidebar.clone();
+                move |_, cx| sidebar.update(cx, |_, cx| cx.notify())
+            }),
+            cx.observe(&models, {
+                let sidebar = sidebar.clone();
+                move |_, _, cx| sidebar.update(cx, |_, cx| cx.notify())
+            }),
+        ];
         let team_view = {
             let shell = shell_handle.clone();
             cx.new(|cx| crate::team_view::TeamView::new(shell, window, cx))
@@ -1009,6 +1203,10 @@ impl Shell {
             short_window: design::is_short_window(window),
             code_panel_open: true,
             composer_input,
+            text_drafts: std::collections::HashMap::new(),
+            pending_composer_text: None,
+            delete_confirm_timer: None,
+            _rename_events: rename_events,
             started_chat_drafts: std::collections::HashSet::new(),
             skills: sovra_core::skills::SkillCatalog::default(),
             skill_menu: crate::skill_menu::MenuState::default(),
@@ -1046,6 +1244,9 @@ impl Shell {
             people_selected: None,
             people_search_input,
             people_shown: sovra_core::PEOPLE_PAGE,
+            people_groups_shown: sovra_core::PEOPLE_PAGE,
+            people_revision: 0,
+            people_list: std::cell::RefCell::default(),
             _people_search_events: people_search_events,
             people_open_review: None,
             models,
@@ -1066,6 +1267,8 @@ impl Shell {
             turn_ticker: None,
             window_title: String::new(),
             transcript: cx.new(|_| crate::chat_view::Transcript::new(shell_handle)),
+            sidebar,
+            _sidebar_changes: sidebar_changes,
             _events: task,
         }
     }
@@ -1104,6 +1307,21 @@ impl Shell {
             | NavTab::Training => {}
         }
         cx.notify();
+    }
+
+    /// The docked sidebar's content, built for its cached view
+    /// ([`crate::sidebar::Sidebar`]).
+    pub(crate) fn render_docked_sidebar(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let connections_summary = self.models.read(cx).connection_nav_summary();
+        render_sidebar(
+            &self.state,
+            connections_summary.as_deref(),
+            &self.history_search_input,
+            &self.rename_thread_input,
+            self.history_compact || self.state.history_collapsed,
+            cx,
+        )
+        .into_any_element()
     }
 
     /// Only the conversation changed (a parse landed, a timer ticked, it scrolled).
@@ -1705,6 +1923,28 @@ impl Shell {
         self.refresh(cx);
     }
 
+    /// Starts a slash command in the message box without losing what is typed:
+    /// an empty box gets the command, typed words get it in front, and a box
+    /// that already starts with a command is only focused.
+    pub fn start_composer_command(
+        &mut self,
+        command: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let typed = self.composer_input.read(cx).value().to_string();
+        if typed.trim().is_empty() {
+            self.fill_composer_draft(command, window, cx);
+        } else if !typed.trim_start().starts_with('/') {
+            let draft = format!("{}{}", command, typed.trim_start());
+            self.fill_composer_draft(&draft, window, cx);
+        }
+        self.composer_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+    }
+
     pub fn send_prompt_text(&mut self, prompt: &str, _window: &mut Window, cx: &mut Context<Self>) {
         self.state.observe_time(wall_time());
         if !prompt.trim().is_empty() {
@@ -1723,6 +1963,10 @@ impl Shell {
         self.history_overlay_open = false;
         let previous = self.state.session_id.clone();
         let _ = self.state.start_new_chat();
+        self.keep_text_draft(&previous, cx);
+        self.text_drafts.remove(&self.state.session_id);
+        self.pending_composer_text = None;
+        self.forget_pending_delete(cx);
         // Core may reuse an empty thread; New chat still starts a fresh introduction.
         self.started_chat_drafts.remove(&self.state.session_id);
         self.persist_thread(&previous, cx);
@@ -1732,7 +1976,17 @@ impl Shell {
 
     pub fn select_thread(&mut self, session_id: &str, cx: &mut Context<Self>) {
         let previous = self.state.session_id.clone();
+        self.forget_pending_delete(cx);
         if self.state.select_thread(session_id) {
+            // Each conversation keeps its own unsent words.
+            if previous != self.state.session_id {
+                self.keep_text_draft(&previous, cx);
+                self.pending_composer_text = Some(
+                    self.text_drafts
+                        .remove(&self.state.session_id)
+                        .unwrap_or_default(),
+                );
+            }
             self.file_explorer.close();
             self.persist_thread(&previous, cx);
             if let Some(command) = self.state.resume_ready_prompt() {
@@ -1743,6 +1997,89 @@ impl Shell {
             self.chat.follow_latest();
         }
         self.refresh(cx);
+    }
+
+    /// Remembers the unsent text of `session_id` (the conversation being left).
+    fn keep_text_draft(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        if session_id == self.state.session_id {
+            return;
+        }
+        // A draft restored for this conversation but not yet drawn is its text.
+        let text = self
+            .pending_composer_text
+            .take()
+            .unwrap_or_else(|| self.composer_input.read(cx).value().to_string());
+        if text.trim().is_empty() {
+            self.text_drafts.remove(session_id);
+        } else {
+            self.text_drafts.insert(session_id.to_owned(), text);
+        }
+    }
+
+    /// Deletes ask twice: the first click on a delete button only arms it (and
+    /// returns `false`); a second click on the same button within a few seconds
+    /// carries it out. Anything else in between disarms it.
+    fn confirm_delete(&mut self, key: String, cx: &mut Context<Self>) -> bool {
+        if PendingDelete::is(cx, &key) {
+            self.forget_pending_delete(cx);
+            return true;
+        }
+        cx.set_global(PendingDelete(Some(key)));
+        self.delete_confirm_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DELETE_CONFIRM_WINDOW).await;
+            let _ = this.update(cx, |shell, cx| {
+                cx.set_global(PendingDelete(None));
+                shell.delete_confirm_timer = None;
+                shell.refresh(cx);
+            });
+        }));
+        self.refresh(cx);
+        false
+    }
+
+    fn forget_pending_delete(&mut self, cx: &mut Context<Self>) {
+        self.delete_confirm_timer = None;
+        if cx
+            .try_global::<PendingDelete>()
+            .is_some_and(|pending| pending.0.is_some())
+        {
+            cx.set_global(PendingDelete(None));
+        }
+    }
+
+    /// The conversation's trash button: asks twice before deleting.
+    pub fn request_delete_thread(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        if self.confirm_delete(PendingDelete::thread(session_id), cx) {
+            self.delete_thread(session_id, cx);
+        }
+    }
+
+    /// A scheduled task's Delete button: asks twice before deleting.
+    pub fn request_delete_schedule(&mut self, schedule_id: &str, cx: &mut Context<Self>) {
+        if self.confirm_delete(PendingDelete::schedule(schedule_id), cx) {
+            self.delete_schedule(schedule_id, cx);
+        }
+    }
+
+    pub fn cancel_rename_thread(&mut self, cx: &mut Context<Self>) {
+        self.state.cancel_rename_thread();
+        self.refresh(cx);
+    }
+
+    /// Stop, from the message box. Stopping must not send what was waiting, but
+    /// it must not lose it either: the waiting messages go back into the box.
+    pub fn stop_generating(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let waiting = self.state.queued_prompts.clone();
+        self.interrupt_active_session(cx);
+        if waiting.is_empty() {
+            return;
+        }
+        let typed = self.composer_input.read(cx).value().to_string();
+        let mut parts = waiting;
+        if !typed.trim().is_empty() {
+            parts.push(typed);
+        }
+        self.fill_composer_draft(&parts.join("\n\n"), window, cx);
     }
 
     pub fn set_history_filter(&mut self, filter: ChatHistoryFilter, cx: &mut Context<Self>) {
@@ -1781,6 +2118,11 @@ impl Shell {
             self.rename_thread_input.update(cx, |input, cx| {
                 input.set_value(current_title, window, cx);
             });
+            // Ready to type: no extra click into the field.
+            self.rename_thread_input
+                .read(cx)
+                .focus_handle(cx)
+                .focus(window, cx);
         }
         self.refresh(cx);
     }
@@ -1801,6 +2143,7 @@ impl Shell {
     pub fn delete_thread(&mut self, session_id: &str, cx: &mut Context<Self>) {
         self.state.observe_time(wall_time());
         let owned = session_id.to_owned();
+        self.text_drafts.remove(&owned);
         if self.state.delete_thread(&owned) {
             let _ = cx
                 .global::<RuntimeClient>()
@@ -1871,8 +2214,10 @@ impl Shell {
                 if self.schedule_pending.as_ref().is_some_and(|pending| {
                     pending.name == schedule.name
                         && pending.prompt == schedule.prompt
-                        && pending.cadence == schedule.cadence
-                        && pending.send == schedule.send
+                        && pending
+                            .cadence
+                            .is_none_or(|cadence| same_timing(cadence, schedule.cadence))
+                        && schedule.send.is_none()
                 }) {
                     self.schedule_pending = None;
                     self.schedule_error = None;
@@ -1883,7 +2228,7 @@ impl Shell {
             }
             sovra_core::ScheduleEvent::Error(message) => {
                 self.schedule_error = Some(if self.schedule_pending.take().is_some() {
-                    format!("Your task is still here. Try saving again. {message}")
+                    format!("It was not saved, and your task is still here. {message}")
                 } else {
                     message.clone()
                 });
@@ -1902,16 +2247,26 @@ impl Shell {
         let name = self.schedule_name_input.read(cx).value().to_string();
         let cadence = self.schedule_cadence_input.read(cx).value().to_string();
         let prompt = self.schedule_prompt_input.read(cx).value().to_string();
-        // Validate using domain rules without adding an unconfirmed task to the workspace.
+        // Validate using domain rules without adding an unconfirmed task to the
+        // workspace. Whether "today at 9" has passed depends on the computer's
+        // time zone, which only the runtime reads: until it has said, check the
+        // name and task here (a blank timing is always valid) and leave the
+        // timing to the runtime, which refuses in plain words if it must.
+        let zone = self.state.local_zone.clone();
         let expected = sovra_core::create_in_book(
             &mut sovra_core::ScheduleBook::default(),
             &name,
-            &cadence,
+            if zone.is_some() { &cadence } else { "" },
             &prompt,
             None,
             wall_time(),
-            0,
-        );
+            &zone.clone().unwrap_or_else(sovra_core::LocalZone::utc),
+        )
+        .map(|item| PendingSchedule {
+            name: item.name,
+            prompt: item.prompt,
+            cadence: zone.map(|_| item.cadence),
+        });
         match expected {
             Ok(expected) => {
                 if cx
@@ -2141,6 +2496,15 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.state.observe_time(wall_time());
+        // A second press must say why nothing new happens, on the page the
+        // person is looking at.
+        if self.state.schedule_is_running(schedule_id) {
+            self.schedule_error = Some("That task is already running.".to_owned());
+            self.schedule_scroll.set_offset(gpui_kit::Point::default());
+            self.refresh(cx);
+            return;
+        }
+        self.schedule_error = None;
         let session_id = self.state.session_id.clone();
         if let Some(dispatched) = self.state.trigger_schedule(schedule_id) {
             self.dispatch_runtime_prompt(&dispatched, cx);
@@ -2153,7 +2517,23 @@ impl Shell {
                 cx,
             );
         }
+        // A busy chat keeps the task's prompt waiting; the scheduler is told
+        // when it goes out (`report_started_schedule_runs`).
         self.refresh(cx);
+    }
+
+    /// Tells the scheduler about task runs that waited in a busy chat and whose
+    /// prompt has just been sent, so each has a record that can be finished.
+    fn report_started_schedule_runs(&mut self, cx: &mut Context<Self>) {
+        for (id, session_id) in self.state.take_started_schedule_runs() {
+            Self::send_schedule(
+                ScheduleCommand::RunNow {
+                    id,
+                    session_id: Some(session_id),
+                },
+                cx,
+            );
+        }
     }
 
     pub fn set_schedule_timeline_range(&mut self, range: TimelineRange, cx: &mut Context<Self>) {
@@ -2195,6 +2575,15 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(text) = self.pending_composer_text.take() {
+            let end = text.len();
+            self.skill_menu = crate::skill_menu::MenuState::default();
+            self.composer_input.update(cx, |input, cx| {
+                input.set_value(text, window, cx);
+                input.set_selected_range(end..end, cx);
+            });
+            self.annotate_skill(window, cx);
+        }
         let compact = Self::sidebar_rail(window);
         self.inspector_docked = design::WidthClass::of_window(window).fits_side_pane();
         self.short_window = design::is_short_window(window);
@@ -2393,6 +2782,10 @@ impl Shell {
                 let running = this.update(cx, |shell, cx| {
                     if shell.state.is_generating {
                         shell.refresh_transcript(cx);
+                    } else {
+                        // Free the slot now: a turn that starts before the next
+                        // render must get a ticker of its own.
+                        shell.turn_ticker = None;
                     }
                     shell.state.is_generating
                 });
@@ -2543,14 +2936,11 @@ impl Shell {
                     body = body.flex_row_reverse();
                 }
                 body = body
-                    .child(render_sidebar(
-                        &self.state,
-                        connections_summary.as_deref(),
-                        &self.history_search_input,
-                        &self.rename_thread_input,
-                        sidebar_collapsed,
-                        cx,
-                    ))
+                    .child(
+                        self.sidebar
+                            .clone()
+                            .cached(crate::sidebar::Sidebar::area(sidebar_collapsed, cx)),
+                    )
                     .child(center)
                     .children(
                         (self.history_compact && self.history_overlay_open).then(|| {
@@ -2625,4 +3015,55 @@ pub(crate) fn wall_time() -> sovra_core::Timestamp {
             i64::try_from(time.as_millis()).unwrap_or(i64::MAX)
         });
     sovra_core::Timestamp(millis)
+}
+
+/// A task the form asked the runtime to save, awaiting its `Created` answer.
+struct PendingSchedule {
+    name: String,
+    prompt: String,
+    /// The timing the form checked; `None` when the runtime had not yet said
+    /// which time zone this is, so the runtime alone checked it.
+    cadence: Option<sovra_core::ScheduleCadence>,
+}
+
+/// A one-off is placed by the runtime at its own instant (a delay from then,
+/// or a date that can turn over at midnight), so only the kind of timing can
+/// match; repeating rules must match exactly.
+fn same_timing(expected: sovra_core::ScheduleCadence, saved: sovra_core::ScheduleCadence) -> bool {
+    use sovra_core::ScheduleCadence::{Once, OnceAt};
+    matches!(
+        (expected, saved),
+        (Once { .. }, Once { .. }) | (OnceAt { .. }, OnceAt { .. })
+    ) || expected == saved
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sign_in_url_is_safe;
+
+    #[test]
+    fn only_secure_or_local_sign_in_pages_are_opened() {
+        for safe in [
+            "https://accounts.example.com/authorize?x=1",
+            "HTTPS://example.com",
+            "http://127.0.0.1:8765/callback",
+            "http://localhost/cb",
+            "http://[::1]:9000/cb",
+        ] {
+            assert!(sign_in_url_is_safe(safe), "{safe}");
+        }
+        for unsafe_url in [
+            "http://example.com/login",
+            "http://localhost.evil.example/login",
+            "http://127.0.0.1.evil.example/",
+            "http://localhost@evil.example/",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "ftp://127.0.0.1/",
+            "https://",
+            "",
+        ] {
+            assert!(!sign_in_url_is_safe(unsafe_url), "{unsafe_url}");
+        }
+    }
 }

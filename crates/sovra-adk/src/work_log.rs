@@ -303,6 +303,16 @@ impl WorkTracker {
         let Some(content) = &event.llm_response.content else {
             return false;
         };
+        // Text and thinking never change the log. Most events are a chunk of
+        // those, and copying every step to compare for each one adds up.
+        if !content.parts.iter().any(|part| {
+            matches!(
+                part,
+                Part::FunctionCall { .. } | Part::FunctionResponse { .. }
+            )
+        }) {
+            return false;
+        }
         let before = self.activity.clone();
         for (index, part) in content.parts.iter().enumerate() {
             match part {

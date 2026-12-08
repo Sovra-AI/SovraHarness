@@ -187,14 +187,17 @@ fn render_component(component: &UiComponent, path: &str, cx: &mut Context<Shell>
                     }))
                     .into_any_element();
             }
-            let prompt = if label.trim().is_empty() {
+            // What is sent as the person's message is exactly what the button
+            // shows: a blank label must never send hidden words in their name.
+            let shown = if label.trim().is_empty() {
                 action_id.clone()
             } else {
                 label.clone()
             };
+            let prompt = shown.clone();
             design::button(
                 gpui_kit::SharedString::from(format!("surface-action-{path}")),
-                label.clone(),
+                shown,
                 cx,
             )
             .disabled(*disabled)

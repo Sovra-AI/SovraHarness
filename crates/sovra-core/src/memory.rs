@@ -401,6 +401,35 @@ pub trait MemoryStore: Send + Sync {
             "Semantic memory is unavailable.".into(),
         ))
     }
+    /// The next saved details that still lack a vector, looking on from `after` in
+    /// the order `list_memories` pages them. Returns them with where to continue;
+    /// no place to continue means every saved detail has been looked at. A store
+    /// can look over many details in one call; this default looks at one page.
+    async fn memory_embedding_backlog(
+        &self,
+        setting: &MemorySemanticSetting,
+        after: Option<MemoryCursor>,
+    ) -> Result<(Vec<MemoryEmbeddingInput>, Option<MemoryCursor>), MemoryError> {
+        let page = self
+            .list_memories(MemoryListQuery {
+                limit: MEMORY_EMBEDDING_BATCH,
+                before: after,
+                include_history: true,
+                // Only the ids are used; the totals would be counted per page.
+                with_overview: false,
+                ..Default::default()
+            })
+            .await?;
+        let ids = page
+            .facts
+            .into_iter()
+            .map(|fact| fact.id)
+            .collect::<Vec<_>>();
+        Ok((
+            self.memory_embedding_inputs(setting, &ids).await?,
+            page.next,
+        ))
+    }
     /// The entire batch must match the active index and remembering policy generation.
     async fn commit_memory_vectors(
         &self,
@@ -424,9 +453,19 @@ pub trait MemoryStore: Send + Sync {
         ))
     }
 
-    /// Revision of factual content, independent of queue bookkeeping.
+    /// Revision of factual content, independent of queue bookkeeping. Every
+    /// fact write, correction, stop or source withdrawal must move it. Zero means
+    /// "not tracked": readers then never reuse an earlier read.
     async fn memory_revision(&self) -> Result<u64, MemoryError> {
         Ok(0)
+    }
+
+    /// Newest current details about the person, for the standing "About you"
+    /// profile: notes they typed and details naming them (`is_about_person`),
+    /// at most `limit`, newest first. Core ranks and grounds them; a store that
+    /// cannot select them offers none rather than unrelated details.
+    async fn profile_facts(&self, _limit: usize) -> Result<Vec<Fact>, MemoryError> {
+        Ok(Vec::new())
     }
 
     /// Bounded review neighborhood from real subject/source/version links.
@@ -513,6 +552,39 @@ pub trait MemoryStore: Send + Sync {
         message: &str,
         at: Timestamp,
     ) -> Result<(), MemoryError>;
+    /// Gives a claimed job back as if it had not been claimed: no attempt is
+    /// counted, nothing is reported, and it is due again at once. For a job that
+    /// only stood in line and did no work. A store without it reports an error and
+    /// the caller falls back to [`MemoryStore::fail_memory`].
+    async fn release_memory(
+        &self,
+        _claim: &MemoryClaim,
+        _at: Timestamp,
+    ) -> Result<(), MemoryError> {
+        Err(MemoryError::Backend(
+            "Giving a remembering job back is unavailable.".into(),
+        ))
+    }
+    /// Keeps a live claim for another full lease counted from `at` and returns
+    /// when it now ends, so a job that is still waiting its turn is not handed to
+    /// someone else. No attempt is counted.
+    async fn extend_memory_claim(
+        &self,
+        _claim: &MemoryClaim,
+        _at: Timestamp,
+    ) -> Result<Timestamp, MemoryError> {
+        Err(MemoryError::Backend(
+            "Keeping a remembering job for longer is unavailable.".into(),
+        ))
+    }
+    /// When the clock alone next makes a job claimable: a delayed retry coming
+    /// due or a claim running out. `None` means no job is waiting on the clock.
+    /// A store that cannot tell asks to be looked at again after the retry delay.
+    async fn memory_next_due(&self, at: Timestamp) -> Result<Option<Timestamp>, MemoryError> {
+        Ok(Some(Timestamp(
+            at.millis().saturating_add(MEMORY_RETRY_MILLIS),
+        )))
+    }
     async fn memory_job(&self, episode: &EpisodeId) -> Result<MemoryJob, MemoryError>;
 
     /// Explicitly retries a bounded page of failed captures. Never

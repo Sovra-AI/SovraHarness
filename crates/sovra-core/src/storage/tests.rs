@@ -245,6 +245,21 @@ fn secrets_never_print_and_a_pasted_sas_loses_its_question_mark() {
     assert_eq!(secret.as_str(), "sv=2024&sig=abc");
     assert!(!format!("{secret:?}").contains("abc"));
     assert_eq!(StorageSecret::new("   "), None);
+    // Only one question mark goes, and only from a signature.
+    assert_eq!(
+        StorageSecret::new("??sv=1&sig=abc")
+            .expect("secret")
+            .as_str(),
+        "?sv=1&sig=abc"
+    );
+    // A password that starts with a question mark is kept as typed.
+    assert_eq!(
+        StorageSecret::new(" ?Winter2026 ")
+            .expect("secret")
+            .as_str(),
+        "?Winter2026"
+    );
+    assert_eq!(StorageSecret::new("?").expect("secret").as_str(), "?");
     let place = s3_place();
     assert!(!format!("{place:?}").contains("sig"));
 }
@@ -279,13 +294,19 @@ fn the_book_folds_events_and_forgets_removed_places() {
     });
     assert!(book.browsing.as_ref().is_some_and(|b| b.listing.is_some()));
 
-    book.apply(&StorageEvent::SaveRefused("bad keys".into()));
+    book.apply(&StorageEvent::SaveRefused {
+        message: "bad keys".into(),
+        token: 4,
+    });
     assert_eq!(book.refused.as_deref(), Some("bad keys"));
+    assert_eq!(book.answered, Some(4));
     book.apply(&StorageEvent::Saved {
         id: "place-1".into(),
         name: "Family photos".into(),
+        token: 5,
     });
     assert_eq!(book.refused, None);
+    assert_eq!(book.answered, Some(5));
     assert!(
         book.notice
             .as_deref()

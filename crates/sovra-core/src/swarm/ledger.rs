@@ -263,6 +263,8 @@ pub struct AuditLedger {
     leaves: Vec<ContentHash>,
     index: BTreeMap<ContentHash, u64>,
     heads: BTreeMap<DeviceId, (u64, ContentHash)>,
+    /// The tree over `leaves`, kept up to date so the current root is cheap.
+    frontier: merkle::Frontier,
 }
 
 impl AuditLedger {
@@ -312,18 +314,16 @@ impl AuditLedger {
         entry: LedgerEntry,
         verifier: &dyn SignatureVerifier,
     ) -> Result<Appended, LedgerError> {
-        let hash = entry.hash();
+        // Serialised once: the id, the signature check and the leaf all read it.
+        let mut bytes = entry.body.signing_bytes();
+        let hash = ContentHash::of(&bytes);
         if let Some(index) = self.index.get(&hash) {
             return Ok(Appended::Known(*index));
         }
         if entry.body.origin != self.origin {
             return Err(LedgerError::WrongOrigin);
         }
-        if !verifier.verify(
-            &entry.body.author,
-            &entry.body.signing_bytes(),
-            &entry.signature,
-        ) {
+        if !verifier.verify(&entry.body.author, &bytes, &entry.signature) {
             return Err(LedgerError::BadSignature);
         }
         let (expected, prev) = self.next_for(&entry.body.author);
@@ -334,9 +334,12 @@ impl AuditLedger {
             return Err(LedgerError::BrokenChain);
         }
         let at = self.len();
+        bytes.extend_from_slice(&entry.signature.0);
+        let leaf = merkle::leaf_hash(&bytes);
         self.heads.insert(entry.body.author, (entry.body.seq, hash));
         self.index.insert(hash, at);
-        self.leaves.push(entry.leaf());
+        self.leaves.push(leaf);
+        self.frontier.push(leaf);
         self.entries.push(entry);
         Ok(Appended::New(at))
     }
@@ -346,14 +349,17 @@ impl AuditLedger {
         Checkpoint {
             origin: self.origin.clone(),
             size: self.len(),
-            root: merkle::root(&self.leaves),
+            root: self.frontier.root(),
         }
     }
 
     /// The checkpoint for the first `size` entries, if there are that many.
     pub fn checkpoint_at(&self, size: u64) -> Option<Checkpoint> {
         let size_usize = usize::try_from(size).ok()?;
-        (size_usize <= self.leaves.len()).then(|| Checkpoint {
+        if size_usize == self.leaves.len() {
+            return Some(self.checkpoint());
+        }
+        (size_usize < self.leaves.len()).then(|| Checkpoint {
             origin: self.origin.clone(),
             size,
             root: merkle::root(&self.leaves[..size_usize]),
@@ -382,15 +388,33 @@ impl AuditLedger {
         if !checkpoint.verify(sequencer, &BTreeSet::new(), 0, verifier) {
             return Err(LedgerError::UntrustedCheckpoint);
         }
-        let mut next = self.clone();
+        // Appended in place and undone on failure: copying the whole history for
+        // every batch grows with the life of the install.
+        let before = (
+            self.entries.len(),
+            self.heads.clone(),
+            self.frontier.clone(),
+        );
+        let mut outcome = Ok(());
         for entry in entries {
-            next.append(entry, verifier)?;
+            if let Err(error) = self.append(entry, verifier) {
+                outcome = Err(error);
+                break;
+            }
         }
-        if next.checkpoint() != checkpoint.checkpoint {
-            return Err(LedgerError::CheckpointMismatch);
+        if outcome.is_ok() && self.checkpoint() != checkpoint.checkpoint {
+            outcome = Err(LedgerError::CheckpointMismatch);
         }
-        *self = next;
-        Ok(())
+        if outcome.is_err() {
+            let (len, heads, frontier) = before;
+            let index = &mut self.index;
+            index.retain(|_, at| usize::try_from(*at).is_ok_and(|at| at < len));
+            self.entries.truncate(len);
+            self.leaves.truncate(len);
+            self.heads = heads;
+            self.frontier = frontier;
+        }
+        outcome
     }
 
     /// Where every item is now, folded from the whole history.

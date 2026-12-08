@@ -141,6 +141,7 @@ pub(crate) fn is_provider_tool(name: &str) -> bool {
         || crate::documents::is_reader_tool(name)
         || crate::communications::TOOL_NAMES.contains(&name)
         || crate::google::TOOL_NAMES.contains(&name)
+        || crate::microsoft::TOOL_NAMES.contains(&name)
         || crate::github::TOOL_NAMES.contains(&name)
         || crate::storage::TOOL_NAMES.contains(&name)
         || crate::schedules::TOOL_NAMES.contains(&name)
@@ -150,9 +151,28 @@ pub(crate) fn is_provider_tool(name: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// Regression: the Microsoft tools were missing here, so all of them stayed on
+    /// the orchestrator as well as on the Microsoft specialist.
+    #[test]
+    fn every_connected_account_tool_belongs_to_a_provider() {
+        let sets: [&[&str]; 6] = [
+            &crate::communications::TOOL_NAMES,
+            &crate::google::TOOL_NAMES,
+            crate::microsoft::TOOL_NAMES,
+            &crate::github::TOOL_NAMES,
+            &crate::storage::TOOL_NAMES,
+            &crate::schedules::TOOL_NAMES,
+        ];
+        for name in sets.iter().flat_map(|names| names.iter()) {
+            assert!(is_provider_tool(name), "{name} would stay on the parent");
+        }
+    }
+
     #[test]
     fn web_provider_equips_search_and_reading_and_routes_current_facts() {
-        let provider = WebSearchProvider::new(SearchClient::built_in(None).expect("offline build"));
+        let provider = WebSearchProvider::new(
+            SearchClient::built_in(None, web_search::test_dns()).expect("offline build"),
+        );
         assert_eq!(provider.capability(), Capability::WebSearch);
         let names: Vec<String> = provider
             .tools()

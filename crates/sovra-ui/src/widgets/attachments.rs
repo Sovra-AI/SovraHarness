@@ -10,6 +10,33 @@ use gpui_kit::{
 use sovra_core::files::{Attachment, ModelPurpose};
 use std::sync::Arc;
 
+/// How many thumbnails are kept ready. More than a long chat shows at once.
+const KEPT_THUMBNAILS: usize = 256;
+
+thread_local! {
+    /// Thumbnails by attachment, made once. Making one copies and hashes the
+    /// whole picture, which used to happen for every attachment on every draw.
+    static THUMBNAILS: std::cell::RefCell<std::collections::HashMap<String, (usize, Arc<Image>)>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+fn thumbnail(file: &Attachment) -> Arc<Image> {
+    THUMBNAILS.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        if let Some((bytes, image)) = kept.get(&file.id)
+            && *bytes == file.thumbnail.len()
+        {
+            return image.clone();
+        }
+        if kept.len() >= KEPT_THUMBNAILS {
+            kept.clear();
+        }
+        let image = Arc::new(Image::from_bytes(ImageFormat::Png, file.thumbnail.clone()));
+        kept.insert(file.id.clone(), (file.thumbnail.len(), image.clone()));
+        image
+    })
+}
+
 pub(crate) fn file_card(file: &Attachment, cx: &App) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let icon = match file.purpose {
@@ -28,14 +55,11 @@ pub(crate) fn file_card(file: &Attachment, cx: &App) -> impl IntoElement + use<>
             .child(Icon::new(icon))
             .into_any_element()
     } else {
-        img(Arc::new(Image::from_bytes(
-            ImageFormat::Png,
-            file.thumbnail.clone(),
-        )))
-        .size(t.layout.attachment_preview)
-        .flex_shrink_0()
-        .rounded(t.radius.button)
-        .into_any_element()
+        img(thumbnail(file))
+            .size(t.layout.attachment_preview)
+            .flex_shrink_0()
+            .rounded(t.radius.button)
+            .into_any_element()
     };
     let size = if file.size_bytes < 1024 {
         format!("{} bytes", file.size_bytes)

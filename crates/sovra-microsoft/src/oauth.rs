@@ -1,20 +1,37 @@
 //! Microsoft public-client authorization and rotating refresh tokens.
 
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::Deserialize;
 use sovra_core::microsoft::{MicrosoftClient, MicrosoftError};
 
 use crate::http;
 
+/// Renew a minute early so a call never starts with a token about to lapse.
+const EXPIRY_MARGIN: Duration = Duration::from_secs(60);
+
 pub(crate) struct AccessToken {
     pub(crate) secret: String,
     pub(crate) expires_at: Instant,
+    /// The same moment on the wall clock. `Instant` stops while the computer
+    /// sleeps on Linux and macOS, so on its own it would call a token that
+    /// lapsed during sleep still good.
+    pub(crate) expires_at_wall: SystemTime,
 }
 
 impl AccessToken {
+    pub(crate) fn expiring_in(lifetime: Duration) -> (Instant, SystemTime) {
+        (Instant::now() + lifetime, SystemTime::now() + lifetime)
+    }
+
+    /// Stale as soon as either clock says so: a clock set backwards cannot
+    /// stretch the token's life, and sleep cannot hide its expiry.
     pub(crate) fn fresh(&self) -> bool {
-        self.expires_at.saturating_duration_since(Instant::now()) > Duration::from_secs(60)
+        self.expires_at.saturating_duration_since(Instant::now()) > EXPIRY_MARGIN
+            && self
+                .expires_at_wall
+                .duration_since(SystemTime::now())
+                .is_ok_and(|left| left > EXPIRY_MARGIN)
     }
 }
 
@@ -36,9 +53,12 @@ impl Tokens {
         {
             return Err(MicrosoftError::SignInNeeded);
         }
+        let (expires_at, expires_at_wall) =
+            AccessToken::expiring_in(Duration::from_secs(self.expires_in.min(86_400)));
         Ok(AccessToken {
             secret: self.access_token.clone(),
-            expires_at: Instant::now() + Duration::from_secs(self.expires_in.min(86_400)),
+            expires_at,
+            expires_at_wall,
         })
     }
 }
@@ -129,6 +149,25 @@ async fn parse_token_response(response: reqwest::Response) -> Result<Tokens, Mic
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_token_that_lapsed_while_the_computer_slept_is_not_fresh() {
+        let hour = Duration::from_secs(3600);
+        let (expires_at, expires_at_wall) = AccessToken::expiring_in(hour);
+        let mut token = AccessToken {
+            secret: "private".into(),
+            expires_at,
+            expires_at_wall,
+        };
+        assert!(token.fresh());
+        // Sleep: the monotonic clock stood still, the wall clock moved past expiry.
+        token.expires_at_wall = SystemTime::now() - Duration::from_secs(1);
+        assert!(!token.fresh());
+        // The reverse: the wall clock was set back, the monotonic clock ran out.
+        token.expires_at_wall = SystemTime::now() + hour;
+        token.expires_at = Instant::now();
+        assert!(!token.fresh());
+    }
 
     #[test]
     fn token_failures_are_actionable_and_never_echo_sensitive_bodies() {

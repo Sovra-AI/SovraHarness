@@ -113,6 +113,9 @@ crates/
                   core PluginCodeEngine port. The only crate naming wasmi.
   sovra-laya      Laya decision model (candle, CPU) that sorts messages by difficulty,
                   behind the core DifficultyJudge port. The only crate naming laya-candle.
+  sovra-tune      Real AI model engine (candle, CPU) behind the core TuneEngine port:
+                  teaches a helper on a downloaded open chat model and writes replies.
+                  The only crate naming candle-core, candle-nn, tokenizers, safetensors.
   sovra-ui        GPUI views. The only crate allowed to use gpui-kit.
   sovra-app       binary + composition root: velopack hook, paths, logging, wiring. No logic.
 xtask/            automation: ci, hooks, layering rules (xtask/src/deps.rs)
@@ -194,7 +197,7 @@ architecture. Changing it requires a stated reason in the same change.
 ## GPUI notes
 
 - `gpui-kit` changes weekly and has no semver promise. **Verify APIs against the pinned source**
-  (`~/.cargo/registry/src/*/gpui-kit-0.8.0`, `gpui-component-0.8.0`, `gpui-pre-0.3.9`) or
+  (`~/.cargo/registry/src/*/gpui-kit-0.8.1` and the `gpui-component` / `gpui-pre` versions it pulls in) or
   docs.rs for that exact version — not memory or older GPUI examples.
 - Import GPUI via `gpui_kit::*` and components via `gpui_kit::component::…`; never depend on
   `gpui` directly.

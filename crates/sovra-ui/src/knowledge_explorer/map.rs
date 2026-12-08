@@ -27,8 +27,8 @@ fn origin(citation: &Citation) -> &'static str {
     }
 }
 
-fn source_stamp(citation: &Citation) -> String {
-    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+/// Where an excerpt came from and when, on the person's clock with its offset.
+fn source_stamp(citation: &Citation, zone: &sovra_core::LocalZone) -> String {
     let (label, seconds) = match citation {
         Citation::File {
             reference,
@@ -46,15 +46,18 @@ fn source_stamp(citation: &Citation) -> String {
         ),
     };
     let date = seconds
-        .and_then(|s| OffsetDateTime::from_unix_timestamp(s).ok())
-        .and_then(|d| d.format(&Rfc3339).ok())
-        .unwrap_or_else(|| "date unavailable".into());
+        .filter(|s| time::OffsetDateTime::from_unix_timestamp(*s).is_ok())
+        .map_or_else(
+            || "date unavailable".into(),
+            |s| zone.rfc3339(sovra_core::Timestamp(s * 1_000)),
+        );
     format!("{label} · {date}")
 }
 
 pub(super) fn render(
     map: &EvidenceMap,
     report: &Exploration,
+    zone: &sovra_core::LocalZone,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
@@ -192,7 +195,7 @@ pub(super) fn render(
                 .child(
                     div()
                         .sovra_text(TextRole::Caption, cx)
-                        .child(source_stamp(&excerpt.citation)),
+                        .child(source_stamp(&excerpt.citation, zone)),
                 )
                 .child(
                     div()
@@ -229,8 +232,13 @@ mod tests {
         .into_iter()
         .map(|(id, text)| Excerpt::artifact(id.into(), Timestamp(1000), id.into(), text, 0))
         .collect();
-        let report =
-            Exploration::from_excerpts(sources, &AnalysisOptions::default(), vec![]).unwrap();
+        let report = Exploration::from_excerpts(
+            sources,
+            &AnalysisOptions::default(),
+            &sovra_core::LocalZone::utc(),
+            vec![],
+        )
+        .unwrap();
         let window = cx.open_window(size(px(1400.), px(1000.)), |window, cx| {
             let shell = cx.new(|cx| {
                 let mut shell = Shell::new(0, window, cx);

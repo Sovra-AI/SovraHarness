@@ -289,8 +289,9 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
             );
         }
         let mut list = v_flex().w_full().min_w_0().gap(t.space.small);
+        let zone = shell.state.local_zone_or_utc();
         for (index, relation) in page.relations.iter().enumerate() {
-            list = list.child(card(index, page, relation, cx));
+            list = list.child(card(index, page, relation, &zone, cx));
         }
         panel = panel.child(list);
         if let Some(cursor) = &page.next {
@@ -416,6 +417,7 @@ fn card(
     index: usize,
     page: &GraphPage,
     relation: &GraphRelation,
+    zone: &sovra_core::LocalZone,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
@@ -451,7 +453,7 @@ fn card(
     let caption = format!(
         "{kinds}{} · saved {}",
         status(relation),
-        date(relation.basis.recorded_at)
+        date(relation.basis.recorded_at, zone)
     );
     let id = relation.id.clone();
     design::button(("knowledge-saved-open", index), "", cx)
@@ -529,6 +531,7 @@ fn detail(
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
+    let zone = shell.state.local_zone_or_utc();
     let page = shell
         .file_index
         .state
@@ -582,7 +585,7 @@ fn detail(
             "Saved",
             format!(
                 "{} · {}",
-                date(relation.basis.recorded_at),
+                date(relation.basis.recorded_at, &zone),
                 relation
                     .origin
                     .as_ref()
@@ -606,15 +609,15 @@ fn detail(
         match validity {
             Some(v) if v.from.is_some() || v.until.is_some() => format!(
                 "{} to {}",
-                v.from.map_or("unknown".into(), date),
-                v.until.map_or("now".into(), date)
+                v.from.map_or("unknown".into(), stated_date),
+                v.until.map_or("now".into(), stated_date)
             ),
             _ => "Not stated in the file".into(),
         },
         cx,
     ));
     if let Some(at) = relation.expired_at {
-        facts = facts.child(fact("Replaced", date(at), cx));
+        facts = facts.child(fact("Replaced", date(at, &zone), cx));
     }
     let mut panel = v_flex()
         .id("knowledge-relationship")
@@ -869,16 +872,18 @@ fn evidence(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> 
                         .as_ref()
                         .map(|note| div().child(note.clone())),
                 )
-                .child(
+                .child({
+                    // One shared string for the label and the words: one copy per draw, not two.
+                    let passage = gpui_kit::SharedString::from(&evidence.passage.text);
                     div()
                         .id("knowledge-evidence-text")
                         .test_support()
-                        .aria_label(evidence.passage.text.clone())
+                        .aria_label(passage.clone())
                         .w_full()
                         .min_w_0()
                         .sovra_text(TextRole::Reading, cx)
-                        .child(evidence.passage.text.clone()),
-                );
+                        .child(passage)
+                });
     }
     panel
 }
@@ -927,11 +932,19 @@ fn status(relation: &GraphRelation) -> String {
     )
 }
 
-fn date(value: u64) -> String {
+/// The day something happened in Sovra (`value` is Unix seconds), on the
+/// person's clock.
+fn date(value: u64, zone: &sovra_core::LocalZone) -> String {
     i64::try_from(value)
         .ok()
-        .and_then(|v| time::OffsetDateTime::from_unix_timestamp(v).ok())
-        .map_or("Unknown date".into(), |d| {
-            format!("{} {} {}", d.day(), d.month(), d.year())
+        .filter(|v| time::OffsetDateTime::from_unix_timestamp(*v).is_ok())
+        .map_or("Unknown date".into(), |v| {
+            zone.day_words(sovra_core::Timestamp(v * 1_000))
         })
+}
+
+/// A date a file states ("true from 1 March 2024"). It is stored as that
+/// day's UTC midnight, so it is read back on UTC to keep the day the file says.
+fn stated_date(value: u64) -> String {
+    date(value, &sovra_core::LocalZone::utc())
 }

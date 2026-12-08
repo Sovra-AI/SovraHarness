@@ -267,12 +267,15 @@ impl ModelProvider for OllamaProvider {
         connection: &ModelConnection,
         secret: &ModelSecret,
     ) -> Result<Vec<ModelInfo>, ModelError> {
-        let request = client(connection)?.get(endpoint(connection, "api/tags"));
+        // One client for the list and every model's details, so they share connections.
+        let http = client(connection)?;
+        let request = http.get(endpoint(connection, "api/tags"));
         let models = parse_ollama(&read_json(authorize(request, connection, secret)).await?)?;
+        let http = &http;
         // Bound discovery concurrency; missing metadata must not hide an installed model.
         Ok(futures::stream::iter(models)
             .map(|model| async move {
-                self.details(connection, secret, &model)
+                ollama_details(http, connection, secret, &model)
                     .await
                     .unwrap_or(model)
             })
@@ -286,14 +289,23 @@ impl ModelProvider for OllamaProvider {
         secret: &ModelSecret,
         model: &ModelInfo,
     ) -> Result<ModelInfo, ModelError> {
-        let request = client(connection)?
-            .post(endpoint(connection, "api/show"))
-            .json(&json!({"model":model.id,"verbose":false}));
-        Ok(enrich_ollama(
-            model,
-            &read_json(authorize(request, connection, secret)).await?,
-        ))
+        ollama_details(&client(connection)?, connection, secret, model).await
     }
+}
+
+async fn ollama_details(
+    http: &reqwest::Client,
+    connection: &ModelConnection,
+    secret: &ModelSecret,
+    model: &ModelInfo,
+) -> Result<ModelInfo, ModelError> {
+    let request = http
+        .post(endpoint(connection, "api/show"))
+        .json(&json!({"model":model.id,"verbose":false}));
+    Ok(enrich_ollama(
+        model,
+        &read_json(authorize(request, connection, secret)).await?,
+    ))
 }
 
 #[derive(Debug, Default)]

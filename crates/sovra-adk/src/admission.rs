@@ -15,6 +15,7 @@ pub(crate) const ERROR_CODE: &str = "model.sovra.context_budget";
 /// request would not otherwise fit. Reading files, findings, saved details and
 /// helpers are never on this list.
 const OPTIONAL_TOOLS: &[&str] = &[
+    sovra_core::pool::SHOW_POOL_CARD_TOOL_NAME,
     "render_progress",
     "render_alert",
     "render_confirm",
@@ -114,6 +115,14 @@ pub(crate) fn mark_memory(request: &mut LlmRequest, at: usize) -> adk_core::Resu
     let mut marks = take_marks(request)?;
     marks.inserted(at, 1);
     marks.memory = Some(at);
+    put_marks(request, &marks)
+}
+
+/// A required line (not optional context) was inserted at `at`; marked
+/// contents after it move along so trimming still finds them.
+pub(crate) fn mark_required(request: &mut LlmRequest, at: usize) -> adk_core::Result<()> {
+    let mut marks = take_marks(request)?;
+    marks.inserted(at, 1);
     put_marks(request, &marks)
 }
 
@@ -232,8 +241,16 @@ fn prepare(request: &mut LlmRequest, budget: ContextBudget) -> adk_core::Result<
             _ => Err(error()),
         })
         .transpose()?;
+    // Counted once. Each trim below then adjusts the totals by what it removed
+    // or rewrote, instead of counting the whole request again: a long chat on a
+    // small model trims many messages on every model call of a turn.
+    let mut fixed = fixed_units(request)?;
+    let mut spoken = 0_u64;
+    for content in &request.contents {
+        spoken = spoken.saturating_add(content_units(content)?);
+    }
     loop {
-        if units(request)? <= allowance.input_units {
+        if fixed.saturating_add(spoken) <= allowance.input_units {
             return Ok(());
         }
         // Seen live: a 32k-token local model could not answer at all once folders
@@ -245,6 +262,7 @@ fn prepare(request: &mut LlmRequest, budget: ContextBudget) -> adk_core::Result<
         {
             request.tools.remove(*name);
             tracing::debug!(tool = name, "left out an optional tool to fit the model");
+            fixed = fixed_units(request)?;
             continue;
         }
         let memories = evidence.as_ref().map_or(0, |value| {
@@ -254,10 +272,16 @@ fn prepare(request: &mut LlmRequest, budget: ContextBudget) -> adk_core::Result<
         match ContextBudget::next_trim(marks.history.len(), memories) {
             Some(ContextTrim::OldestHistory) => {
                 let index = marks.history.remove(0);
-                request.contents.remove(index);
+                let removed = request.contents.remove(index);
+                spoken = spoken.saturating_sub(content_units(&removed)?);
                 marks.removed(index);
                 if let Some(guide) = marks.history_guide {
-                    request.contents[guide] = Content::new("system").with_text(OMITTED_HISTORY);
+                    put(
+                        request,
+                        guide,
+                        Content::new("system").with_text(OMITTED_HISTORY),
+                        &mut spoken,
+                    )?;
                 }
             }
             Some(ContextTrim::LowestMemory) => {
@@ -280,13 +304,21 @@ fn prepare(request: &mut LlmRequest, budget: ContextBudget) -> adk_core::Result<
                         .into();
                 }
                 let index = marks.memory.ok_or_else(error)?;
+                let before = content_units(&request.contents[index])?;
                 request.contents[index].parts[1] = Part::Text {
                     text: serde_json::to_string(data).map_err(|_| error())?,
                 };
+                let after = content_units(&request.contents[index])?;
+                spoken = spoken.saturating_sub(before).saturating_add(after);
             }
             None => {
                 if let Some(index) = marks.memory.take() {
-                    request.contents[index] = Content::new("system").with_text(OMITTED_MEMORY);
+                    put(
+                        request,
+                        index,
+                        Content::new("system").with_text(OMITTED_MEMORY),
+                        &mut spoken,
+                    )?;
                     evidence = None;
                 } else if let Some(index) = marks.history_guide.take() {
                     // The short notice survives even when all earlier messages were omitted.
@@ -297,7 +329,12 @@ fn prepare(request: &mut LlmRequest, budget: ContextBudget) -> adk_core::Result<
                     {
                         return Err(error());
                     }
-                    request.contents[index] = Content::new("system").with_text(OMITTED_HISTORY);
+                    put(
+                        request,
+                        index,
+                        Content::new("system").with_text(OMITTED_HISTORY),
+                        &mut spoken,
+                    )?;
                 } else {
                     tracing::warn!(
                         units = units(request)?,
@@ -369,14 +406,47 @@ fn strip_media_hints(request: &mut LlmRequest) {
     }
 }
 
+/// Replaces one message and moves `spoken` by the difference in its size.
+fn put(
+    request: &mut LlmRequest,
+    index: usize,
+    content: Content,
+    spoken: &mut u64,
+) -> adk_core::Result<()> {
+    let before = content_units(&request.contents[index])?;
+    let after = content_units(&content)?;
+    *spoken = spoken.saturating_sub(before).saturating_add(after);
+    request.contents[index] = content;
+    Ok(())
+}
+
 fn units(request: &LlmRequest) -> adk_core::Result<u64> {
-    let mut total =
-        serialized_units(&request.config)?.saturating_add(serialized_units(&request.tools)?);
-    total = total.saturating_add(sovra_core::text_input_units(request.model.as_bytes()));
+    let mut total = fixed_units(request)?;
     for content in &request.contents {
-        total = total
-            .saturating_add(content.role.len() as u64)
-            .saturating_add(32);
+        total = total.saturating_add(content_units(content)?);
+    }
+    Ok(total)
+}
+
+/// What a request costs before any message: its settings, tool schemas and model name.
+fn fixed_units(request: &LlmRequest) -> adk_core::Result<u64> {
+    #[cfg(test)]
+    FIXED_COUNTS.with(|counts| counts.set(counts.get() + 1));
+    Ok(serialized_units(&request.config)?
+        .saturating_add(serialized_units(&request.tools)?)
+        .saturating_add(sovra_core::text_input_units(request.model.as_bytes())))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread counted a request's settings and tool schemas.
+    static FIXED_COUNTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// What one message costs.
+fn content_units(content: &Content) -> adk_core::Result<u64> {
+    let mut total = (content.role.len() as u64).saturating_add(32);
+    {
         for part in &content.parts {
             let cost = match part {
                 Part::Text { text } => sovra_core::text_input_units(text.as_bytes()),
@@ -480,6 +550,43 @@ mod tests {
         );
         let text = serde_json::to_string(&request).unwrap();
         assert!(text.contains("EARLIER QUESTION") && text.contains("CURRENT QUESTION"));
+    }
+
+    /// Trimming used to count the whole request again for every message it
+    /// removed. The settings and tool schemas are now counted once.
+    #[test]
+    fn trimming_many_messages_counts_the_tool_schemas_once() {
+        let mut request = LlmRequest::new(
+            "test",
+            vec![
+                Content::new("system").with_text("Required instructions"),
+                Content::new("user").with_text("CURRENT QUESTION"),
+            ],
+        );
+        request.tools.insert(
+            "search_indexed_files".into(),
+            json!({"description": "x".repeat(400)}),
+        );
+        let old = 60;
+        mark_history(&mut request, 1, old).unwrap();
+        request.contents.splice(
+            1..1,
+            std::iter::once(Content::new("system").with_text("Earlier conversation")).chain(
+                (0..old).map(|n| Content::new("user").with_text(format!("old {n} ").repeat(60))),
+            ),
+        );
+        FIXED_COUNTS.with(|counts| counts.set(0));
+        prepare(&mut request, budget(4096)).unwrap();
+        assert_eq!(FIXED_COUNTS.with(std::cell::Cell::get), 1);
+        let allowed = budget(4096).allowance(None).unwrap().input_units;
+        assert!(
+            units(&request).unwrap() <= allowed,
+            "the running total is exact"
+        );
+        let text = serde_json::to_string(&request).unwrap();
+        assert!(text.contains("CURRENT QUESTION"));
+        assert!(!text.contains("old 0 "), "the oldest messages went first");
+        assert!(request.contents.len() < old, "many messages were trimmed");
     }
 
     #[test]

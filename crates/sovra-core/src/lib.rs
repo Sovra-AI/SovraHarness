@@ -38,6 +38,7 @@ pub mod models;
 pub mod oauth;
 pub mod people;
 pub mod plugins;
+pub mod pool;
 mod protocol;
 pub mod providers;
 pub mod raspberry_pi;
@@ -56,6 +57,7 @@ pub mod swarm;
 pub mod teams;
 pub mod terminal;
 pub mod text_search;
+mod time_zone;
 mod tool_calls;
 pub mod training;
 mod web_search;
@@ -78,6 +80,7 @@ pub use chat_history::{
     NEW_CHAT_TITLE, RecencyBucket, derive_chat_title, derive_message_preview, format_relative_time,
     group_threads, infer_topic_icon, recency_bucket, sanitize_generated_title,
 };
+pub use chat_history::{group_threads_in, recency_bucket_in};
 pub use citations::sources_footer;
 pub use coding::{
     CODING_AGENT_ID, CODING_SKILL, CodeWorkspace, CodingRequest, SavedCode, accept_code_path,
@@ -95,8 +98,7 @@ pub use connections::{
     ConnectionsState, GroupMatch, IncomingMessage, LinkedDevice, MessagingChannel, PollOutcome,
     SyncedGroup, TelegramAction, TelegramSettings, TelegramStatus, WhatsAppQrTicket,
     WhatsAppSettings, WhatsAppStatus, channel_of_session, is_whatsapp_group_id,
-    is_whatsapp_session, telegram_action, telegram_link_code, telegram_session_id,
-    whatsapp_session_id,
+    is_whatsapp_session, telegram_action, telegram_session_id, whatsapp_session_id,
 };
 pub use context_budget::{
     ContextAllowance, ContextBudget, ContextLimitError, ContextTrim, media_input_units,
@@ -116,30 +118,32 @@ pub use memory::{
     MAX_MEMORY_CANDIDATES, MAX_MEMORY_CITATIONS, MAX_MEMORY_CONNECTIONS, MAX_MEMORY_CONTEXT_BYTES,
     MAX_MEMORY_CONTEXT_ITEMS, MAX_MEMORY_INPUT_BYTES, MAX_MEMORY_OUTPUT_BYTES, MAX_MEMORY_PAGE,
     MAX_MEMORY_PRIMARY_ITEMS, MAX_MEMORY_SEARCHES, MAX_MEMORY_SOURCE_DEPENDENCIES,
-    MAX_MEMORY_SOURCE_ITEMS, MAX_PENDING_MEMORIES, MAX_RECALL_RESULTS, MEMORY_CHUNK_BYTES,
-    MEMORY_EMBEDDING_BATCH, MEMORY_GRAPH_SQUARE, MEMORY_LEASE_MILLIS, MEMORY_RETRY_MILLIS,
-    MEMORY_REVIEW_SESSION, MEMORY_SEMANTIC_CANDIDATES, MEMORY_SIMILARITY_FLOOR, MemoryAction,
-    MemoryActivity, MemoryCandidate, MemoryCitationRef, MemoryCitationTarget, MemoryClaim,
-    MemoryCommand, MemoryConnection, MemoryConnectionReason, MemoryContext, MemoryCorrection,
-    MemoryCursor, MemoryDependencyTracker, MemoryDetail, MemoryDuplicateReport,
-    MemoryEmbeddingInput, MemoryError, MemoryEvent, MemoryEvidence, MemoryExtractedChunk,
-    MemoryExtraction, MemoryFactChat, MemoryGraph, MemoryGraphEdge, MemoryGraphEdgeKind,
-    MemoryGraphNode, MemoryGraphNodeId, MemoryGraphRecord, MemoryInput, MemoryJob, MemoryJobState,
-    MemoryListQuery, MemoryNeighborhood, MemoryNote, MemoryOverview, MemoryPage, MemoryPoint,
-    MemoryPolicy, MemoryReader, MemoryReviewEvent, MemoryReviewResult, MemoryReviewState,
-    MemorySameDetail, MemorySearch, MemorySemanticHit, MemorySemanticPhase, MemorySemanticSetting,
-    MemorySemanticState, MemorySemanticStatus, MemorySourceAdmission, MemorySourceAttribution,
-    MemorySourceAuthor, MemorySourceCursor, MemorySourceDependencies, MemorySourceEvidence,
-    MemorySourceMessage, MemorySourceMetadata, MemorySourceOrigin, MemorySourcePage,
-    MemorySourceProvenance, MemorySourceQuery, MemorySourceReceipt, MemorySourceRecord,
-    MemorySourceScope, MemorySourceSummary, MemoryStatementPair, MemoryStatus, MemoryStore,
-    MemorySubject, MemorySubjectPage, MemorySubjectQuery, MemoryVector, NewEpisode, NewFact, RRF_K,
-    RecallQuery, RecalledFact, ReplyInputObserver, TeamMemoryCapture, Timestamp,
-    attach_conversation_sources, check_memory_duplicates, confirm_memory_duplicate,
-    consolidation_context, fuse_memory_sources, fuse_rrf, hide_memory_citation_tokens,
-    layout_memory_graph, memory_chunk_end, memory_citation_refs, memory_citations, memory_graph,
-    memory_neighborhood, memory_source_citations, parse_memory_candidates, statement_key,
-    stored_version_link, validate_memory_batch, validate_memory_searches, validate_memory_vectors,
+    MAX_MEMORY_SOURCE_ITEMS, MAX_PENDING_MEMORIES, MAX_PROFILE_CANDIDATES, MAX_PROFILE_ITEMS,
+    MAX_RECALL_RESULTS, MEMORY_CHUNK_BYTES, MEMORY_EMBEDDING_BATCH, MEMORY_GRAPH_SQUARE,
+    MEMORY_LEASE_MILLIS, MEMORY_RETRY_MILLIS, MEMORY_REVIEW_SESSION, MEMORY_SEMANTIC_CANDIDATES,
+    MEMORY_SIMILARITY_FLOOR, MemoryAction, MemoryActivity, MemoryCandidate, MemoryCitationRef,
+    MemoryCitationTarget, MemoryClaim, MemoryCommand, MemoryConnection, MemoryConnectionReason,
+    MemoryContext, MemoryCorrection, MemoryCursor, MemoryDependencyTracker, MemoryDetail,
+    MemoryDuplicateReport, MemoryEmbeddingInput, MemoryError, MemoryEvent, MemoryEvidence,
+    MemoryExtractedChunk, MemoryExtraction, MemoryFactChat, MemoryGraph, MemoryGraphEdge,
+    MemoryGraphEdgeKind, MemoryGraphNode, MemoryGraphNodeId, MemoryGraphRecord, MemoryInput,
+    MemoryJob, MemoryJobState, MemoryListQuery, MemoryNeighborhood, MemoryNote, MemoryOverview,
+    MemoryPage, MemoryPoint, MemoryPolicy, MemoryReader, MemoryReviewEvent, MemoryReviewResult,
+    MemoryReviewState, MemorySameDetail, MemorySearch, MemorySemanticHit, MemorySemanticPhase,
+    MemorySemanticSetting, MemorySemanticState, MemorySemanticStatus, MemorySourceAdmission,
+    MemorySourceAttribution, MemorySourceAuthor, MemorySourceCursor, MemorySourceDependencies,
+    MemorySourceEvidence, MemorySourceMessage, MemorySourceMetadata, MemorySourceOrigin,
+    MemorySourcePage, MemorySourceProvenance, MemorySourceQuery, MemorySourceReceipt,
+    MemorySourceRecord, MemorySourceScope, MemorySourceSummary, MemoryStatementPair, MemoryStatus,
+    MemoryStore, MemorySubject, MemorySubjectPage, MemorySubjectQuery, MemoryVector, NewEpisode,
+    NewFact, ProfileDetail, RRF_K, RecallQuery, RecalledFact, ReplyInputObserver,
+    TeamMemoryCapture, Timestamp, attach_conversation_sources, check_memory_duplicates,
+    confirm_memory_duplicate, consolidation_context, fuse_memory_sources, fuse_rrf,
+    hide_memory_citation_tokens, is_about_person, is_self_label, layout_memory_graph,
+    memory_chunk_end, memory_citation_refs, memory_citations, memory_graph, memory_graph_links,
+    memory_neighborhood, memory_source_citations, parse_memory_candidates, rank_profile,
+    statement_key, stored_version_link, validate_memory_batch, validate_memory_searches,
+    validate_memory_vectors,
 };
 pub use people::{
     EMPTY_PEOPLE_NOTE, Handle, Lookup, NameMatch, PEOPLE_PAGE, PEOPLE_PULL_FAILED_NOTE, PeopleBook,
@@ -162,18 +166,21 @@ pub use routing_tree::{
     default_sovra_srx_tree,
 };
 pub use schedules::{
-    AttemptOutcome, AttemptVerdict, DueFire, FailureKind, PendingDelivery, ResearchRequest,
-    ResearchSend, RunOutcome, ScheduleBook, ScheduleCadence, ScheduleCommand, ScheduleError,
-    ScheduleEvent, ScheduleItem, ScheduleRun, ScheduleStats, ScheduleStatus, ScheduleStore,
-    ScheduledSend, TickEffect, TimelineMark, TimelineMarkKind, TimelineRange, Weekday,
-    bind_timed_recipient, complete_run, compute_stats, create_in_book, create_research_in_book,
-    create_send_in_book, default_schedules, delete_in_book, due_retries, finish_attempt,
-    next_retry_at, next_run_after, one_fresh_feature, parse_cadence, pause_in_book, pin_run_text,
-    recover_runs, research_digest, resume_in_book, run_now_in_book, snapshot_event,
-    take_fresh_feature, tick, timeline_marks,
+    AttemptOutcome, AttemptVerdict, DueFire, FailureKind, MAX_SCHEDULE_NAME_CHARS,
+    MAX_SCHEDULE_PROMPT_CHARS, MAX_SCHEDULES, PendingDelivery, ResearchRequest, ResearchSend,
+    RunOutcome, ScheduleBook, ScheduleCadence, ScheduleCommand, ScheduleError, ScheduleEvent,
+    ScheduleItem, ScheduleRun, ScheduleStats, ScheduleStatus, ScheduleStore, ScheduledSend,
+    TickEffect, TimelineMark, TimelineMarkKind, TimelineRange, Weekday, bind_timed_recipient,
+    check_helper_may_resume, check_scheduled_skill, complete_run, compute_stats, compute_stats_for,
+    create_in_book, create_research_in_book, create_send_in_book, default_schedules,
+    delete_in_book, due_retries, finish_attempt, fire_prompt, next_retry_at, next_run_after,
+    one_fresh_feature, parse_cadence, pause_in_book, pin_run_text, recover_runs, research_digest,
+    resume_in_book, run_now_in_book, snapshot_event, take_fresh_feature, tick, timeline_marks,
 };
+pub use schedules::{LaneMark, lane_marks, latest_runs};
 pub use specialists::{SpecialistAgentSpec, default_sovra_srx_agents, specialist_id_for_route_key};
 pub use status::RuntimeStatus;
+pub use time_zone::{LocalTime, LocalZone};
 pub use tool_calls::{
     TextToolCall, may_be_text_tool_call, parse_text_tool_call, split_text_tool_call,
     text_tool_call_start,

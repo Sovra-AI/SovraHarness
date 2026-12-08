@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::{Before, CheckContext, Decision, PathPattern, PermissionSet, ToolAction, resolve};
 use crate::code::ProjectPath;
+use crate::terminal::HostOs;
 
 /// Lines a read returns when the helper doesn't say.
 pub const DEFAULT_READ_LINES: usize = 2_000;
@@ -28,6 +29,10 @@ pub const DEFAULT_KNOWLEDGE_LIMIT: usize = 8;
 pub const MAX_KNOWLEDGE_LIMIT: usize = 25;
 /// Most items in the todo list.
 pub const MAX_TODOS: usize = 50;
+/// Longest glob the helper may send.
+const MAX_GLOB_PATTERN_BYTES: usize = 1_024;
+/// Most patterns one glob's `{a,b}` groups may expand to.
+const MAX_GLOB_ALTERNATIVES: usize = 64;
 
 /// One request from the Code helper.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +91,9 @@ pub enum CodeToolRequest {
     },
     /// Fetches one web page (`OpenCode`'s `webfetch`).
     WebFetch(super::webfetch::WebFetchRequest),
+    /// Searches public indexes. Each query is authorized separately; opening a
+    /// result is a separate `WebFetch` request with its own permission check.
+    WebSearch { queries: Vec<String> },
     /// Loads one skill's instructions by id (`OpenCode`'s `skill`).
     Skill { id: String },
     /// Searches what Sovra remembers (facts, notes, gathered knowledge) by text.
@@ -101,15 +109,23 @@ pub enum CodeToolRequest {
 }
 
 impl CodeToolRequest {
-    /// The permission check this request needs, when it needs one. Searches check the
-    /// folder they start from; the adapter also hides each result a rule hides
-    /// (see [`readable`]).
+    /// The primary action permission. Search requests also require a readable
+    /// starting folder (see [`Self::actions`]) and filter every result with [`readable`].
     pub fn action(&self, root: &str) -> Option<ToolAction> {
         match self {
-            Self::Read { path, .. } | Self::List { path } | Self::Grep { path, .. } => {
+            Self::Read { path, .. } | Self::List { path } => {
                 Some(ToolAction::Read(resolve(root, path)))
             }
-            Self::Glob { .. } => Some(ToolAction::Read(ProjectPath::Inside(String::new()))),
+            Self::Glob { pattern, .. } => Some(ToolAction::Tool {
+                action: "glob".into(),
+                resource: pattern.clone(),
+                read_only: true,
+            }),
+            Self::Grep { pattern, .. } => Some(ToolAction::Tool {
+                action: "grep".into(),
+                resource: pattern.clone(),
+                read_only: true,
+            }),
             Self::Edit { path, .. } | Self::Write { path, .. } => {
                 Some(ToolAction::Edit(resolve(root, path)))
             }
@@ -123,9 +139,14 @@ impl CodeToolRequest {
                 Some(ToolAction::Command {
                     command: command.clone(),
                     directories,
+                    reads: command_reads(root, workdir.trim(), command, HostOs::current()),
                 })
             }
-            Self::Todo { .. } => None,
+            Self::Todo { .. } => Some(ToolAction::Tool {
+                action: "todowrite".into(),
+                resource: "*".into(),
+                read_only: true,
+            }),
             Self::WebFetch(fetch) => Some(ToolAction::Tool {
                 action: "webfetch".to_owned(),
                 resource: fetch.url.clone(),
@@ -133,6 +154,11 @@ impl CodeToolRequest {
             }),
             Self::Knowledge { query, .. } => Some(ToolAction::Tool {
                 action: "knowledge".to_owned(),
+                resource: query.clone(),
+                read_only: true,
+            }),
+            Self::WebSearch { queries } => queries.first().map(|query| ToolAction::Tool {
+                action: "websearch".into(),
                 resource: query.clone(),
                 read_only: true,
             }),
@@ -165,6 +191,28 @@ impl CodeToolRequest {
         }
     }
 
+    /// Every permission required by the call. A deny in any requirement wins;
+    /// allowing a tool does not also authorize its starting folder.
+    pub fn actions(&self, root: &str) -> Vec<ToolAction> {
+        if let Self::WebSearch { queries } = self {
+            return queries
+                .iter()
+                .map(|query| ToolAction::Tool {
+                    action: "websearch".into(),
+                    resource: query.clone(),
+                    read_only: true,
+                })
+                .collect();
+        }
+        let mut actions: Vec<_> = self.action(root).into_iter().collect();
+        match self {
+            Self::Glob { .. } => actions.push(ToolAction::Read(ProjectPath::Inside(String::new()))),
+            Self::Grep { path, .. } => actions.push(ToolAction::Read(resolve(root, path))),
+            _ => {}
+        }
+        actions
+    }
+
     /// A one-line label for the transcript and approval cards (`Edit src/lib.rs`).
     pub fn summary(&self) -> String {
         match self {
@@ -195,6 +243,7 @@ impl CodeToolRequest {
             }
             Self::Todo { items } => format!("Update todos ({})", items.len()),
             Self::WebFetch(fetch) => format!("Fetch {}", fetch.url),
+            Self::WebSearch { queries } => format!("Search the web: {}", queries.join("; ")),
             Self::Skill { id } => format!("Load the {id} skill"),
             Self::Knowledge { query, .. } => format!("Search memory for {query}"),
             Self::Question { questions } => match questions.as_slice() {
@@ -224,10 +273,221 @@ pub fn readable(set: &PermissionSet, context: CheckContext, relative: &str) -> b
     super::decide(set, &action, context) == Decision::Allow
 }
 
+/// Programs whose operands name files or folders they read. Most run without
+/// asking as read-only, and the rest can copy or send what they read, so every
+/// operand passes the read rules first.
+const FILE_READERS: &[&str] = &[
+    "cat",
+    "head",
+    "tail",
+    "wc",
+    "stat",
+    "tree",
+    "diff",
+    "cmp",
+    "grep",
+    "egrep",
+    "fgrep",
+    "rg",
+    "ls",
+    "dir",
+    "du",
+    "nl",
+    "cut",
+    "column",
+    "less",
+    "more",
+    "uniq",
+    "sort",
+    "file",
+    "find",
+    "readlink",
+    "realpath",
+    "type",
+    "get-content",
+    "gc",
+    "get-childitem",
+    "gci",
+    "select-string",
+    "sls",
+    "get-item",
+    "gi",
+    "test-path",
+    "resolve-path",
+    "cp",
+    "mv",
+    "ln",
+    "base64",
+    "xxd",
+    "od",
+    "hexdump",
+    "strings",
+    "md5sum",
+    "sha1sum",
+    "sha256sum",
+    "shasum",
+    "tar",
+    "zip",
+    "gzip",
+    "scp",
+    "rsync",
+    "sed",
+    "gsed",
+    "awk",
+    "gawk",
+    "mawk",
+    "nawk",
+    "jq",
+    "copy-item",
+    "move-item",
+];
+
+/// Readers whose first operand is a pattern or a script, not a file, unless one
+/// was given with an option instead.
+const PATTERN_FIRST: &[&str] = &[
+    "grep",
+    "egrep",
+    "fgrep",
+    "rg",
+    "sed",
+    "gsed",
+    "awk",
+    "gawk",
+    "mawk",
+    "nawk",
+    "jq",
+    "select-string",
+    "sls",
+];
+
+const PATTERN_OPTIONS: &[&str] = &[
+    "-e",
+    "-f",
+    "--regexp",
+    "--file",
+    "--expression",
+    "--from-file",
+    "-Pattern",
+];
+
+/// Every file or folder `command` reads, as far as its words show: the operands of
+/// programs that read files, files sent by `curl`, and `< file` redirects. A path
+/// follows the `cd`s before it. One that can't be placed (`~`, `$HOME/x`, anything
+/// after a `cd` to an unknown folder) counts as outside the project, so it asks.
+fn command_reads(root: &str, workdir: &str, command: &str, os: HostOs) -> Vec<ProjectPath> {
+    // The folder the shell is in, as text `resolve` accepts; `None` once unknown.
+    let mut folder = Some(workdir.to_owned());
+    let mut reads = Vec::new();
+    let mut add = |folder: &Option<String>, text: &str, dynamic: bool| {
+        let rooted = text.starts_with(['/', '\\']) || text.chars().nth(1) == Some(':');
+        let path = if dynamic || text.contains('$') || text.starts_with('~') || text.is_empty() {
+            ProjectPath::Outside(text.to_owned())
+        } else if rooted {
+            resolve(root, text)
+        } else {
+            match folder.as_deref() {
+                Some("") => resolve(root, text),
+                Some(folder) => resolve(root, &format!("{folder}/{text}")),
+                None => ProjectPath::Outside(text.to_owned()),
+            }
+        };
+        if !reads.contains(&path) {
+            reads.push(path);
+        }
+    };
+    for part in &crate::terminal::analyse_for(command, os).commands {
+        for redirect in &part.redirects {
+            if let crate::terminal::Redirect::Read(target) = redirect {
+                add(&folder, target, false);
+            }
+        }
+        let name = part.program_name();
+        let name = name.as_str();
+        let texts = || part.args().iter().map(|word| word.text.as_str());
+        match name {
+            "cd" | "pushd" | "popd" | "set-location" | "sl" | "chdir" => {
+                let target = part
+                    .args()
+                    .iter()
+                    .find(|word| !word.text.starts_with('-'))
+                    .filter(|word| !word.dynamic && !word.glob && !word.text.starts_with('~'))
+                    .filter(|_| name != "popd");
+                folder = match (target, folder) {
+                    (Some(target), _)
+                        if target.text.starts_with(['/', '\\'])
+                            || target.text.chars().nth(1) == Some(':') =>
+                    {
+                        Some(target.text.clone())
+                    }
+                    (Some(target), Some(folder)) if folder.is_empty() => Some(target.text.clone()),
+                    (Some(target), Some(folder)) => Some(format!("{folder}/{}", target.text)),
+                    _ => None,
+                };
+            }
+            // `-d @file`, `-F name=@file` and `-T file` send a file's contents.
+            "curl" | "wget" => {
+                let mut upload = false;
+                for word in part.args() {
+                    let text = word.text.as_str();
+                    if std::mem::take(&mut upload) {
+                        add(&folder, text, word.dynamic);
+                    } else if matches!(text, "-T" | "--upload-file" | "--post-file" | "--body-file")
+                    {
+                        upload = true;
+                    } else if let Some(file) = text
+                        .strip_prefix("--post-file=")
+                        .or_else(|| text.strip_prefix("--body-file="))
+                        .or_else(|| text.strip_prefix("--upload-file="))
+                    {
+                        add(&folder, file, word.dynamic);
+                    } else if let Some((_, file)) = text.split_once('@')
+                        && !text.contains("://")
+                    {
+                        add(
+                            &folder,
+                            file.split(';').next().unwrap_or(file),
+                            word.dynamic,
+                        );
+                    }
+                }
+            }
+            // `git diff --no-index a b` compares any two files on the computer.
+            "git" if texts().any(|arg| arg == "--no-index") => {
+                for word in part.args().iter().skip(1) {
+                    if !word.text.starts_with('-') {
+                        add(&folder, &word.text, word.dynamic);
+                    }
+                }
+            }
+            _ if FILE_READERS.contains(&name) => {
+                let mut skip_pattern = PATTERN_FIRST.contains(&name)
+                    && !texts().any(|arg| PATTERN_OPTIONS.contains(&arg));
+                for word in part.args() {
+                    let text = word.text.as_str();
+                    if let Some(option) = text.strip_prefix('-') {
+                        // `--file=/etc/passwd`: the value is a path like any other.
+                        if let Some((_, value)) = option.split_once('=')
+                            && text.starts_with("--")
+                        {
+                            add(&folder, value, word.dynamic);
+                        }
+                    } else if std::mem::take(&mut skip_pattern) {
+                        // The pattern or script, not a file.
+                    } else {
+                        add(&folder, text, word.dynamic);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    reads
+}
+
 /// Where `cd`/`pushd` parts of `command` would take the shell, judged against the
 /// project root, so a command can't walk out of the project unnoticed.
 fn changed_directories(root: &str, command: &str) -> Vec<ProjectPath> {
-    crate::terminal::analyse(command)
+    crate::terminal::analyse_for(command, HostOs::current())
         .commands
         .iter()
         .filter(|part| matches!(part.program_name().as_str(), "cd" | "pushd"))
@@ -298,6 +558,11 @@ pub trait ProjectAccess: Send + Sync + fmt::Debug {
     /// which keeps delegation one level deep.
     fn offers_subagents(&self) -> bool {
         false
+    }
+    /// How many items of the helper's own plan are still pending or in progress, so
+    /// a step that ends with work open can be told to carry on.
+    fn plan_open(&self) -> usize {
+        0
     }
     /// Checks the request, asks the developer when needed, runs it and reports.
     /// Dropping the future abandons the approval wait or stops the command.
@@ -374,6 +639,18 @@ pub trait ProjectFiles: Send + Sync + fmt::Debug {
     ) -> Result<Found<GrepMatch>, ProjectFileError>;
     /// Writes atomically, creating parent folders.
     fn write(&self, root: &str, relative: &str, content: &[u8]) -> Result<(), ProjectFileError>;
+    /// Applies a prepared helper edit only if the file still matches `expected`
+    /// (`None` means it must not exist). Serialize comparison, snapshot and write
+    /// with other adapter writes. Return the undo snapshot only after success;
+    /// when `checkpoint` is false, retain no backup and return `None`.
+    fn write_text_checked(
+        &self,
+        root: &str,
+        relative: &str,
+        expected: Option<&str>,
+        text: &str,
+        checkpoint: bool,
+    ) -> Result<Option<Before>, ProjectFileError>;
     /// Saves an editor buffer only if the file still matches what the editor read.
     /// Adapters serialize this check with their other writes.
     fn save_text(
@@ -399,6 +676,19 @@ pub trait ProjectFiles: Send + Sync + fmt::Debug {
     fn snapshot(&self, root: &str, relative: &str) -> Result<Before, ProjectFileError>;
     /// Returns the file to a stored state (deleting it for [`Before::Missing`]).
     fn restore(&self, root: &str, relative: &str, before: &Before) -> Result<(), ProjectFileError>;
+    /// Checks every expected state before any write, serializes with adapter
+    /// writes, and preserves newer edits. Recover completed writes if a later IO
+    /// operation fails, without overwriting an external edit during recovery.
+    fn restore_checked(
+        &self,
+        root: &str,
+        files: &[super::RestoreFile],
+    ) -> Result<(), ProjectFileError> {
+        for file in files {
+            self.restore(root, &file.path, &file.before)?;
+        }
+        Ok(())
+    }
 }
 
 /// Why an edit didn't apply.
@@ -440,29 +730,42 @@ pub fn apply_edit(
     if old == new {
         return Err(EditError::NoChange);
     }
-    let crlf = content.contains("\r\n");
-    let (old, new) = if crlf {
+    let endings_only = old.replace("\r\n", "\n") == new.replace("\r\n", "\n");
+    let (old, new) = if endings_only {
+        (old.to_owned(), new.to_owned())
+    } else if content.contains("\r\n") {
         (to_crlf(old), to_crlf(new))
     } else {
         (old.replace("\r\n", "\n"), new.replace("\r\n", "\n"))
     };
-    let exact = content.matches(old.as_str()).count();
-    match exact {
-        1 => return Ok(content.replacen(old.as_str(), &new, 1)),
-        n if n > 1 && replace_all => return Ok(content.replace(old.as_str(), &new)),
-        n if n > 1 => return Err(EditError::Ambiguous(n)),
-        _ => {}
-    }
-    for spans in [
-        normalised_matches(content, &old),
-        trimmed_line_matches(content, &old),
-    ] {
-        match spans.as_slice() {
-            [] => {}
-            [only] => return Ok(splice(content, &[*only], &new)),
-            many if replace_all => return Ok(splice(content, many, &new)),
-            many => return Err(EditError::Ambiguous(many.len())),
+    let mut exact = content.match_indices(old.as_str());
+    if let Some((start, _)) = exact.next() {
+        let remaining = exact.count();
+        if remaining == 0 {
+            return Ok(splice(content, &[(start, start + old.len())], &new));
         }
+        if replace_all {
+            return Ok(content.replace(old.as_str(), &new));
+        }
+        return Err(EditError::Ambiguous(remaining + 1));
+    }
+    if endings_only {
+        return Err(EditError::NotFound { closest: None });
+    }
+    let normalised = normalised_matches(content, &old);
+    let (spans, replacement) = if normalised.is_empty() {
+        (
+            trimmed_line_matches(content, &old),
+            new.trim_matches(['\n', '\r']),
+        )
+    } else {
+        (normalised, new.as_str())
+    };
+    match spans.as_slice() {
+        [] => {}
+        [only] => return Ok(splice(content, &[*only], replacement)),
+        many if replace_all => return Ok(splice(content, many, replacement)),
+        many => return Err(EditError::Ambiguous(many.len())),
     }
     Err(EditError::NotFound {
         closest: closest_lines(content, &old),
@@ -516,14 +819,19 @@ fn closest_lines(content: &str, old: &str) -> Option<String> {
     }
     let lines: Vec<&str> = content.lines().collect();
     let window = wanted.len().clamp(1, CLOSEST_LINES);
+    // Each file line is looked up once; a window's score is then a difference of
+    // running totals, so a failed edit in a huge file costs one pass over it.
+    let wanted_lines: std::collections::HashSet<&str> = wanted.iter().copied().collect();
+    let mut shared_before = Vec::with_capacity(lines.len() + 1);
+    shared_before.push(0_usize);
+    for line in &lines {
+        let last = shared_before[shared_before.len() - 1];
+        shared_before.push(last + usize::from(wanted_lines.contains(line.trim())));
+    }
     let (score, start) = (0..lines.len())
         .map(|start| {
             let end = (start + window).min(lines.len());
-            let score = lines[start..end]
-                .iter()
-                .filter(|line| wanted.contains(&line.trim()))
-                .count();
-            (score, start)
+            (shared_before[end] - shared_before[start], start)
         })
         .max_by_key(|(score, start)| (*score, std::cmp::Reverse(*start)))?;
     if score == 0 {
@@ -584,7 +892,6 @@ fn trimmed_line_matches(content: &str, old: &str) -> Vec<(usize, usize)> {
 }
 
 fn splice(content: &str, spans: &[(usize, usize)], new: &str) -> String {
-    let new = new.trim_matches(['\n', '\r']);
     let mut out = String::with_capacity(content.len() + new.len());
     let mut at = 0;
     for (from, to) in spans {
@@ -604,6 +911,18 @@ pub fn glob_patterns(pattern: &str) -> Result<Vec<PathPattern>, ProjectFileError
     if pattern.is_empty() {
         return Err(ProjectFileError::Pattern("the pattern is empty".to_owned()));
     }
+    if pattern.len() > MAX_GLOB_PATTERN_BYTES {
+        return Err(ProjectFileError::Pattern(
+            "the pattern is too long".to_owned(),
+        ));
+    }
+    // Every `{a,b}` group multiplies the patterns, so the total is worked out
+    // before anything is expanded: thirty two-way groups would be a billion.
+    if brace_alternatives(pattern) > MAX_GLOB_ALTERNATIVES {
+        return Err(ProjectFileError::Pattern(
+            "too many {…} alternatives".to_owned(),
+        ));
+    }
     expand_braces(pattern)?
         .into_iter()
         .map(|alternative| {
@@ -617,6 +936,21 @@ pub fn glob_patterns(pattern: &str) -> Result<Vec<PathPattern>, ProjectFileError
             })
         })
         .collect()
+}
+
+/// How many patterns [`expand_braces`] would return, without building any.
+fn brace_alternatives(pattern: &str) -> usize {
+    let mut total = 1_usize;
+    let mut rest = pattern;
+    while let Some(open) = rest.find('{') {
+        let Some(close) = rest[open..].find('}') else {
+            break;
+        };
+        let choices = rest[open + 1..open + close].split(',').count();
+        total = total.saturating_mul(choices);
+        rest = &rest[open + close + 1..];
+    }
+    total
 }
 
 fn expand_braces(pattern: &str) -> Result<Vec<String>, ProjectFileError> {

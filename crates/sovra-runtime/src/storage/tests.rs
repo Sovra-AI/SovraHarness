@@ -44,6 +44,14 @@ impl StorageConnector for Memory {
         }
         .tidy(folder, limit))
     }
+    async fn exists(
+        &self,
+        _: &StoragePlace,
+        _: &StorageSecret,
+        path: &str,
+    ) -> Result<bool, StorageError> {
+        Ok(self.0.lock().expect("lock").contains_key(path))
+    }
     async fn read(
         &self,
         _: &StoragePlace,
@@ -189,4 +197,166 @@ async fn saving_needs_permission_and_never_replaces_without_being_asked() {
         .await
         .expect("replaced when asked");
     assert_eq!(replaced["replaced"], true);
+    // The model's `replace` is not proof the person agreed, so the file that
+    // was there is kept beside the new one.
+    let backup = replaced["backup"].as_str().expect("a backup name");
+    assert!(
+        backup.starts_with("notes/.old.md.sovra-backup-"),
+        "{backup}"
+    );
+    let files = memory.0.lock().expect("lock");
+    assert_eq!(
+        files.get(backup).map(Vec::as_slice),
+        Some(b"# Old notes".as_slice())
+    );
+    assert_eq!(
+        files.get("notes/old.md").map(Vec::as_slice),
+        Some(b"new".as_slice())
+    );
+}
+
+#[test]
+fn a_backup_sits_beside_the_file_it_copies() {
+    assert_eq!(backup_path("a.md", 5), ".a.md.sovra-backup-5");
+    assert_eq!(backup_path("x/y/a.md", 5), "x/y/.a.md.sovra-backup-5");
+}
+
+/// Regression: only the first part of a big folder is listed, and a file
+/// further down was replaced without `replace` because it was "not there".
+/// The exact file is asked about now, so a new name in a big folder saves.
+#[tokio::test]
+async fn a_file_out_of_sight_in_a_big_folder_is_not_replaced_unasked() {
+    let (writable, memory) = shared(true);
+    {
+        let mut files = memory.0.lock().expect("lock");
+        for index in 0..=MAX_LISTING {
+            files.insert(format!("notes/a{index:04}.md"), Vec::new());
+        }
+        files.insert("notes/summary.md".into(), b"keep me".to_vec());
+    }
+    let refused = call(&writable, None, save("notes/summary.md", false))
+        .await
+        .expect_err("the file already exists");
+    assert!(refused.contains("already exists"), "{refused}");
+    assert_eq!(
+        memory
+            .0
+            .lock()
+            .expect("lock")
+            .get("notes/summary.md")
+            .map(Vec::as_slice),
+        Some(b"keep me".as_slice())
+    );
+    let brand_new = call(&writable, None, save("notes/zzz-new.md", false))
+        .await
+        .expect("a free name saves, however big the folder");
+    assert_eq!(brand_new["replaced"], false);
+    assert!(brand_new["backup"].is_null());
+}
+
+fn worker(directory: &std::path::Path) -> (Worker, Receiver<Event>, Arc<RwLock<Vec<PlaceView>>>) {
+    let (events, seen) = async_channel::unbounded();
+    let (messages, _) = async_channel::bounded(8);
+    let places = Arc::new(RwLock::new(Vec::new()));
+    let worker = Worker {
+        shared: Shared {
+            places: places.clone(),
+            connector: Arc::new(Memory::default()),
+        },
+        directory: directory.to_owned(),
+        events,
+        messages,
+        tasks: tokio::task::JoinSet::new(),
+        now_ms: || 7,
+        loaded: false,
+    };
+    (worker, seen, places)
+}
+
+fn place(name: &str) -> StoragePlace {
+    StoragePlace {
+        id: format!("place-{name}"),
+        name: name.into(),
+        bucket: "notes".into(),
+        user: "key".into(),
+        ..StoragePlace::new(StorageService::AmazonS3)
+    }
+}
+
+/// Regression: a list that could not be read was treated as empty, and the
+/// next save or removal wrote that empty list over it.
+#[tokio::test]
+async fn a_list_that_could_not_be_read_is_never_saved_over() {
+    let temp = tempfile::tempdir().expect("temp");
+    let directory = temp.path().join("storage");
+    write_private(&directory, PLACES_FILE, &vec![place("Notes")])
+        .await
+        .expect("seed");
+    let file = directory.join(PLACES_FILE);
+    let saved = std::fs::read(&file).expect("saved");
+    // Too big to read: the same refusal a passing read error gives.
+    let padded = [saved.clone(), vec![b' '; 300 * 1024]].concat();
+    crate::private_storage::write_private_bytes(&directory, PLACES_FILE, padded.clone())
+        .await
+        .expect("oversized");
+
+    let (mut worker, events, places) = worker(&directory);
+    worker.load().await;
+    assert!(!worker.loaded);
+    worker
+        .save(place("Photos"), StorageSecret::new("secret"), 3)
+        .await;
+    worker
+        .save_checked(
+            place("Photos"),
+            StorageSecret::new("secret").expect("secret"),
+            Ok(()),
+            3,
+        )
+        .await;
+    assert_eq!(
+        std::fs::read(&file).expect("still there"),
+        padded,
+        "the unread list is untouched"
+    );
+    let mut refused = false;
+    while let Ok(event) = events.try_recv() {
+        refused |= matches!(
+            event,
+            Event::Storage(StorageEvent::SaveRefused { token: 3, .. })
+        );
+    }
+    assert!(refused, "the person is told the save did not happen");
+
+    // Readable again: the saved place comes back, and a transient failure
+    // afterwards does not empty the list on screen.
+    places.write().await.clear();
+    crate::private_storage::write_private_bytes(&directory, PLACES_FILE, saved.clone())
+        .await
+        .expect("restored");
+    worker.load().await;
+    assert!(worker.loaded);
+    assert_eq!(places.read().await.len(), 1);
+    crate::private_storage::write_private_bytes(&directory, PLACES_FILE, padded.clone())
+        .await
+        .expect("oversized");
+    worker.load().await;
+    assert_eq!(places.read().await.len(), 1, "the shown list is kept");
+}
+
+#[tokio::test]
+async fn a_damaged_list_is_kept_aside_before_a_new_one_is_written() {
+    let temp = tempfile::tempdir().expect("temp");
+    let directory = temp.path().join("storage");
+    crate::private_storage::write_private_bytes(&directory, PLACES_FILE, b"{not a list".to_vec())
+        .await
+        .expect("seed");
+    let (mut worker, _events, places) = worker(&directory);
+    worker.load().await;
+    assert!(worker.loaded);
+    assert!(places.read().await.is_empty());
+    assert_eq!(
+        std::fs::read(directory.join(format!("{PLACES_FILE}.unreadable-7"))).expect("kept"),
+        b"{not a list"
+    );
 }

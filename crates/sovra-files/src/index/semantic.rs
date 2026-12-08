@@ -5,8 +5,8 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use sovra_core::file_index::{
     IndexError, IndexPassage, IndexQuery,
     semantic::{
-        EMBEDDING_BATCH, EmbeddingInput, EmbeddingTarget, EmbeddingVector, SemanticIndex,
-        SemanticSetting, SemanticStatus,
+        EMBEDDING_BATCH, EmbeddingInput, EmbeddingTarget, EmbeddingVector, PendingCursor,
+        SemanticIndex, SemanticSetting, SemanticStatus,
     },
 };
 
@@ -20,6 +20,15 @@ fn bounded(db: &mut Connection) -> Result<(), IndexError> {
         Some(move || started.elapsed() > std::time::Duration::from_secs(5)),
     )
     .map_err(|e| db_error(&e))
+}
+
+type Scored = (f64, String, String, u32);
+
+/// Best score first; equal scores in file and passage order, so results never
+/// depend on the order rows were read in.
+fn ranked(a: &Scored, b: &Scored) -> std::cmp::Ordering {
+    b.0.total_cmp(&a.0)
+        .then_with(|| (&a.1, a.3).cmp(&(&b.1, b.3)))
 }
 
 fn sql_id(id: u64) -> Result<i64, IndexError> {
@@ -47,6 +56,12 @@ fn approved(db: &Connection, setting: &SemanticSetting) -> Result<(), IndexError
     }
     Ok(())
 }
+
+/// Passages of the folder's current files that have no vector yet, in file then
+/// passage order, after the place given. The order is the one the two indexes
+/// already hold (`index_files(root_id,path)` and the passages of a version), so
+/// the rows are read as they are needed and nothing is sorted or gathered first.
+pub(super) const PENDING_AFTER: &str = "SELECT c.id,c.body,f.path,vc.ordinal FROM index_files f JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_chunks c ON c.id=vc.chunk_id WHERE f.root_id=?1 AND f.available=1 AND f.path>=?3 AND (f.path>?3 OR vc.ordinal>?4) AND NOT EXISTS (SELECT 1 FROM index_embeddings e WHERE e.setting_id=?2 AND e.chunk_id=c.id) ORDER BY f.path,vc.ordinal";
 
 impl SemanticIndex for LocalFileIndex {
     fn settings(&self) -> Result<Vec<SemanticSetting>, IndexError> {
@@ -118,6 +133,14 @@ impl SemanticIndex for LocalFileIndex {
     }
 
     fn pending(&self, setting: &SemanticSetting) -> Result<Vec<EmbeddingInput>, IndexError> {
+        Ok(self.pending_after(setting, None)?.0)
+    }
+
+    fn pending_after(
+        &self,
+        setting: &SemanticSetting,
+        after: Option<&PendingCursor>,
+    ) -> Result<(Vec<EmbeddingInput>, Option<PendingCursor>), IndexError> {
         let _guard = self
             .writes
             .lock()
@@ -126,13 +149,19 @@ impl SemanticIndex for LocalFileIndex {
         bounded(&mut db)?;
         let tx = db.transaction().map_err(|e| db_error(&e))?;
         approved(&tx, setting)?;
-        tx.execute(
-            &format!(
-                "DELETE FROM index_embeddings WHERE setting_id=?2 AND chunk_id NOT IN ({CURRENT})"
-            ),
-            params![setting.root_id, sql_id(setting.id)?],
-        )
-        .map_err(|e| db_error(&e))?;
+        // Both statements start from what is small (the vectors kept so far, at most
+        // 20,000) or stop at the batch size. Building the folder's whole current
+        // passage set here, once per batch of eight, made filling a large folder
+        // quadratic and eventually slower than this connection's time limit.
+        // Vectors of passages that left the folder are dropped when a look starts
+        // from the beginning, once per pass rather than once per batch.
+        if after.is_none() {
+            tx.execute(
+                "DELETE FROM index_embeddings WHERE setting_id=?2 AND NOT EXISTS (SELECT 1 FROM index_version_chunks vc JOIN index_files f ON f.current_version=vc.version_id WHERE vc.chunk_id=index_embeddings.chunk_id AND f.root_id=?1 AND f.available=1)",
+                params![setting.root_id, sql_id(setting.id)?],
+            )
+            .map_err(|e| db_error(&e))?;
+        }
         let count: i64 = tx
             .query_row(
                 "SELECT COUNT(*) FROM index_embeddings WHERE setting_id=?1",
@@ -143,30 +172,43 @@ impl SemanticIndex for LocalFileIndex {
         let limit = MAX_VECTORS
             .saturating_sub(count)
             .min(i64::try_from(EMBEDDING_BATCH).expect("batch fits i64"));
-        let sql = format!(
-            "SELECT c.id,c.body FROM ({CURRENT}) current JOIN index_chunks c ON c.id=current.chunk_id LEFT JOIN index_embeddings e ON e.chunk_id=c.id AND e.setting_id=?2 WHERE e.chunk_id IS NULL ORDER BY c.id LIMIT ?3"
-        );
-        let inputs = {
-            let mut statement = tx.prepare(&sql).map_err(|e| db_error(&e))?;
-            statement
-                .query_map(
-                    params![setting.root_id, sql_id(setting.id)?, limit.max(1)],
-                    |r| {
-                        Ok(EmbeddingInput {
-                            chunk_id: r.get(0)?,
-                            text: r.get(1)?,
-                        })
-                    },
-                )
-                .map_err(|e| db_error(&e))?
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(|e| db_error(&e))?
+        let wanted = usize::try_from(limit.max(1)).expect("batch size fits usize");
+        // No path sorts before the empty one and no passage is numbered below zero.
+        let (path, ordinal) =
+            after.map_or(("", -1), |cursor| (cursor.path.as_str(), cursor.ordinal));
+        let (inputs, next) = {
+            let mut statement = tx.prepare(PENDING_AFTER).map_err(|e| db_error(&e))?;
+            let mut rows = statement
+                .query(params![setting.root_id, sql_id(setting.id)?, path, ordinal])
+                .map_err(|e| db_error(&e))?;
+            // The same passage can sit in several files; it is embedded once.
+            let mut inputs: Vec<EmbeddingInput> = Vec::with_capacity(wanted);
+            let mut reached = None;
+            while inputs.len() < wanted {
+                let Some(row) = rows.next().map_err(|e| db_error(&e))? else {
+                    // Read to the end of the folder: the next look starts over.
+                    reached = None;
+                    break;
+                };
+                let chunk_id: String = row.get(0).map_err(|e| db_error(&e))?;
+                reached = Some(PendingCursor {
+                    path: row.get(2).map_err(|e| db_error(&e))?,
+                    ordinal: row.get(3).map_err(|e| db_error(&e))?,
+                });
+                if inputs.iter().all(|input| input.chunk_id != chunk_id) {
+                    inputs.push(EmbeddingInput {
+                        chunk_id,
+                        text: row.get(1).map_err(|e| db_error(&e))?,
+                    });
+                }
+            }
+            (inputs, reached)
         };
         tx.commit().map_err(|e| db_error(&e))?;
         if limit == 0 && !inputs.is_empty() {
             return Err(IndexError("Semantic indexing reached 20,000 unique passages for this folder. Keyword search still covers its indexed text.".into()));
         }
-        Ok(inputs)
+        Ok((inputs, next))
     }
 
     fn commit(
@@ -251,7 +293,7 @@ impl SemanticIndex for LocalFileIndex {
         let mut best = Vec::new();
         let started = std::time::Instant::now();
         {
-            let mut statement = tx.prepare("SELECT f.id,f.current_version,vc.ordinal,e.vector FROM index_files f JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_embeddings e ON e.chunk_id=vc.chunk_id AND e.setting_id=?2 WHERE f.root_id=?1 AND f.available=1 AND substr(f.path,1,length(?3))=?3 ORDER BY f.id,vc.ordinal").map_err(|e| db_error(&e))?;
+            let mut statement = tx.prepare("SELECT f.id,f.current_version,vc.ordinal,e.vector FROM index_files f JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_embeddings e ON e.chunk_id=vc.chunk_id AND e.setting_id=?2 WHERE f.root_id=?1 AND f.available=1 AND substr(f.path,1,length(?3))=?3").map_err(|e| db_error(&e))?;
             let rows = statement
                 .query_map(params![setting.root_id, sql_id(setting.id)?, prefix], |r| {
                     Ok((
@@ -282,13 +324,16 @@ impl SemanticIndex for LocalFileIndex {
                     .collect();
                 let score = vector.cosine(&EmbeddingVector::new(values)?)?;
                 best.push((score, file, version, ordinal));
-                best.sort_by(|a, b| {
-                    b.0.total_cmp(&a.0)
-                        .then_with(|| (&a.1, a.3).cmp(&(&b.1, b.3)))
-                });
-                best.truncate(query.limit);
+                // Rows arrive in no particular order and the ranking below is total,
+                // so pruning now and then gives the same answer as sorting per row.
+                if best.len() >= query.limit.saturating_mul(2).max(64) {
+                    best.sort_by(ranked);
+                    best.truncate(query.limit);
+                }
             }
         }
+        best.sort_by(ranked);
+        best.truncate(query.limit);
         let sql = format!(
             "{PASSAGES} WHERE f.root_id=?1 AND f.id=?2 AND v.id=?3 AND vc.ordinal=?4 AND f.available=1 AND f.current_version=v.id"
         );

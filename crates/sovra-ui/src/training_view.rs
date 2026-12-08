@@ -12,6 +12,7 @@ mod live;
 mod outlets;
 mod parts;
 mod setup;
+mod tune;
 mod words;
 
 use std::path::PathBuf;
@@ -36,6 +37,7 @@ use sovra_core::{
     training::{
         HardwareInfo, LocalOptimizer, LrSchedule, ModelId, TrainingBase, TrainingCommand,
         TrainingEvent, TrainingPhase, TrainingPreset, TrainingSource, TrainingState,
+        tune::{ModelKey, TunedId},
     },
 };
 
@@ -46,6 +48,10 @@ pub(crate) struct TrainingView {
     unknown_hardware: HardwareInfo,
     /// A command is on its way; cleared by the next snapshot. Stops double sends.
     pending: bool,
+    /// A problem found on this page before anything was sent. Kept here, not in
+    /// the reducer's state, because every progress snapshot replaces that.
+    local_error: Option<String>,
+    local_tune_error: Option<String>,
     stale: Stale,
     width_class: WidthClass,
     advanced_open: bool,
@@ -63,8 +69,28 @@ pub(crate) struct TrainingView {
     /// The library model whose Try it panel is open.
     trying: Option<ModelId>,
     file_notice: Option<String>,
+    /// The message box for talking to a taught model.
+    talk_input: Entity<InputState>,
+    tune: TuneUi,
     picker: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// What the Teach a real AI model section remembers between frames.
+#[derive(Default)]
+struct TuneUi {
+    /// The taught model whose talk panel is open.
+    talking: Option<TunedId>,
+    /// Also ask the original AI model, to compare.
+    compare: bool,
+    /// The message was sent: empty the box on the next frame.
+    clear_talk: bool,
+    /// The model whose Remove download asks for a second press.
+    confirm_remove: Option<ModelKey>,
+    /// "Start over" on a paused teaching run asks for a second press.
+    confirm_discard: bool,
+    /// The last finished teaching run seen, so a new one opens its talk panel.
+    seen_result: Option<TunedId>,
 }
 
 /// Input controls whose text the form's choices have moved on from.
@@ -92,6 +118,7 @@ fn facts<'a>(state: &'a TrainingState, unknown: &'a HardwareInfo, pasted: Pasted
         pasted_bytes: pasted.bytes,
         pasted_blank: pasted.blank,
         in_group: state.group.is_some(),
+        knowledge: state.knowledge.as_ref(),
     }
 }
 
@@ -171,6 +198,17 @@ impl TrainingView {
                 }
             },
         ));
+        let talk_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Ask about what it learned"));
+        subscriptions.push(cx.subscribe_in(
+            &talk_input,
+            window,
+            |view, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    view.send_talk(cx);
+                }
+            },
+        ));
         let bucket_fields = outlets::BUCKET_FIELDS
             .iter()
             .map(|(id, _, hint)| {
@@ -187,6 +225,8 @@ impl TrainingView {
             form,
             unknown_hardware,
             pending: false,
+            local_error: None,
+            local_tune_error: None,
             stale: Stale::default(),
             width_class: WidthClass::Compact,
             advanced_open: false,
@@ -203,6 +243,11 @@ impl TrainingView {
             bucket: outlets::BucketForm::new(bucket_fields),
             trying: None,
             file_notice: None,
+            talk_input,
+            tune: TuneUi {
+                compare: true,
+                ..TuneUi::default()
+            },
             picker: None,
             _subscriptions: subscriptions,
         }
@@ -212,6 +257,7 @@ impl TrainingView {
         let before = self.form.base;
         self.state.apply(event);
         self.pending = false;
+        self.settle_bucket();
         if self
             .form
             .follow_hardware(facts(&self.state, &self.unknown_hardware, self.pasted))
@@ -227,6 +273,21 @@ impl TrainingView {
         {
             self.trying = None;
         }
+        if self
+            .tune
+            .talking
+            .is_some_and(|model| self.state.tune.taught(model).is_none())
+        {
+            self.tune.talking = None;
+        }
+        // A run that just finished opens its talk panel.
+        let result = self.state.tune.run.as_ref().and_then(|run| run.result);
+        if result.is_some() && result != self.tune.seen_result {
+            if self.tune.seen_result.is_some() || self.tune.talking.is_none() {
+                self.tune.talking = result;
+            }
+            self.tune.seen_result = result;
+        }
         cx.notify();
     }
 
@@ -239,8 +300,9 @@ impl TrainingView {
             Ok(()) => {
                 self.pending = true;
                 self.state.error = None;
+                self.local_error = None;
             }
-            Err(error) => self.state.error = Some(error.to_string()),
+            Err(error) => self.local_error = Some(error.to_string()),
         }
         cx.notify();
     }
@@ -289,6 +351,11 @@ impl TrainingView {
             facts(&self.state, &self.unknown_hardware, self.pasted),
         ) {
             self.stale.knobs = true;
+        }
+        // Read what is marked each time it is chosen, so marks changed in
+        // Knowledge since the last look show here.
+        if source == SourceChoice::Knowledge && !self.state.knowledge_busy {
+            self.send(TrainingCommand::CheckKnowledge, cx);
         }
         cx.notify();
     }
@@ -393,7 +460,7 @@ impl TrainingView {
         match plan {
             Ok(plan) => self.send(TrainingCommand::Start(Box::new(plan)), cx),
             Err(problem) => {
-                self.state.error = Some(problem);
+                self.local_error = Some(problem);
                 cx.notify();
             }
         }
@@ -411,7 +478,7 @@ impl TrainingView {
         match command.validate() {
             Ok(()) => self.send(command, cx),
             Err(error) => {
-                self.state.error = Some(error.to_string());
+                self.local_error = Some(error.to_string());
                 cx.notify();
             }
         }
@@ -440,6 +507,10 @@ impl TrainingView {
             && let Some(secret) = self.bucket.fields.last()
         {
             secret.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        if std::mem::take(&mut self.tune.clear_talk) {
+            self.talk_input
+                .update(cx, |input, cx| input.set_value("", window, cx));
         }
         if self.stale.knobs {
             self.stale.knobs = false;
@@ -484,17 +555,18 @@ impl Render for TrainingView {
             }))
             .child(design::page_header(
                 "Training",
-                "Teach your own small AI model from text you choose, on your own computers.",
+                "Teach an AI model from text you choose, on your own computers.",
                 cx,
             ))
             .child(parts::body(
-                "A model learns the style of the text you give it and then writes more in that style. These are small models you teach yourself. They do not replace your chat AI, and large ready-made models cannot be brought in yet. Nothing is downloaded, and a finished model leaves your computers only if you send it to your own bucket.",
+                "Teach a small model of your own from scratch, or teach a real AI model from a short list of open ones. Either way it learns from text you choose, on your own computers. A real AI model is downloaded only when you press its button, and a finished model leaves your computers only if you send it to your own bucket.",
                 cx,
             ));
         if let Some(notice) = &self.state.notice {
             column = column.child(parts::status("training-notice", notice.clone(), cx));
         }
-        if let Some(error) = &self.state.error {
+        // A problem found on this page is said until the next thing is sent.
+        if let Some(error) = self.local_error.as_ref().or(self.state.error.as_ref()) {
             column = column.child(parts::alert("training-error", error.clone(), cx));
         }
         if self.state.phase == TrainingPhase::Unavailable {
@@ -509,6 +581,16 @@ impl Render for TrainingView {
         if has_run && running {
             column = column.child(self.live_card(cx));
         }
+        // Teaching a real model in progress also comes first.
+        let teaching = self
+            .state
+            .tune
+            .run
+            .as_ref()
+            .is_some_and(|run| run.phase != sovra_core::training::tune::TunePhase::Complete);
+        if teaching {
+            column = column.children(self.tune_run_card(cx));
+        }
         column = column
             .child(self.hardware_card(cx))
             .child(self.source_card(cx))
@@ -516,6 +598,13 @@ impl Render for TrainingView {
             .child(self.preset_card(cx))
             .child(self.start_card(cx))
             .child(self.advanced_card(cx));
+        if self.state.tune.available {
+            column = column.child(self.tune_card(cx));
+            if !teaching {
+                column = column.children(self.tune_run_card(cx));
+            }
+            column = column.child(self.taught_card(cx));
+        }
         if has_run && !running {
             column = column.child(self.live_card(cx));
         }

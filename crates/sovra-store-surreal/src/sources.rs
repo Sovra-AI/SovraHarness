@@ -38,16 +38,29 @@ impl SurrealStore {
             .before
             .as_ref()
             .map(|cursor| cursor.occurred_at.millis());
+        // With a detail chosen, start from that detail's own sources. Written as a
+        // filter on every source, both lookups ran again for each source. The read
+        // of `memory_job` is still one pass over that table: an index on `fact_ids`
+        // is chosen by the pinned engine but finds nothing, so none is defined.
+        // The list is named first: the pinned engine sorts rows read from a name,
+        // not rows read straight from a function call.
+        let (named, from, position) = if fact.is_some() {
+            (
+                "LET $sources = array::union($fact->derived_from->episode, (SELECT VALUE episode FROM memory_job WHERE fact_ids CONTAINS $fact));",
+                "$sources",
+                1,
+            )
+        } else {
+            ("", "episode", 0)
+        };
         let mut rows: Vec<SourceReviewRow> = self.query(&format!(
-            "SELECT {REVIEW_FIELDS}, string::slice(content, 0, 600) AS content, string::len(content) > 600 AS shortened FROM episode
+            "{named} SELECT {REVIEW_FIELDS}, string::slice(content, 0, 600) AS content, string::len(content) > 600 AS shortened FROM {from}
              WHERE ($stopped OR (revoked_at IS NONE AND raw_withdrawn_at IS NONE))
-             AND ($fact IS NONE OR id IN (SELECT VALUE out FROM derived_from WHERE in = $fact)
-                 OR id IN (SELECT VALUE episode FROM memory_job WHERE fact_ids CONTAINS $fact))
              AND ($search = '' OR string::contains(string::lowercase(content), $search))
              AND ($before_time IS NONE OR occurred_at < $before_time OR (occurred_at = $before_time AND id < $before_id))
              ORDER BY occurred_at DESC, id DESC LIMIT $limit;"),
             SourcePageBindings { fact, stopped: query.include_stopped, search: query.search.trim().to_lowercase(), before_time, before_id, limit: query.limit + 1 },
-        ).await?.take(0).map_err(|error| backend(&error))?;
+        ).await?.take(position).map_err(|error| backend(&error))?;
         let more = rows.len() > query.limit;
         rows.truncate(query.limit);
         let jobs = self
@@ -164,8 +177,9 @@ impl SurrealStore {
             LET $sources = [$source];", SOURCE_VERSION_FAMILY,
             "UPDATE $version_sources SET revoked_at = revoked_at ?? $at;
             LET $facts = array::flatten((SELECT VALUE fact_ids FROM memory_job WHERE episode IN $version_sources));
-            UPDATE fact SET stopped_at = stopped_at ?? $at, invalid_at = invalid_at ?? $at, expired_at = expired_at ?? $at
-                WHERE id IN $facts OR id IN (SELECT VALUE in FROM derived_from WHERE out IN $version_sources);
+            LET $linked = array::flatten((SELECT VALUE <-derived_from<-fact FROM $version_sources));
+            UPDATE (SELECT VALUE id FROM array::distinct(array::concat($facts, $linked)))
+                SET stopped_at = stopped_at ?? $at, invalid_at = invalid_at ?? $at, expired_at = expired_at ?? $at;
             UPDATE memory_job SET state = 'cancelled', token = NONE
                 WHERE episode IN $version_sources AND state IN ['pending', 'processing', 'failed'];
             COMMIT TRANSACTION;"].concat();
@@ -200,7 +214,8 @@ impl SurrealStore {
         } else {
             let lang = language.name();
             let index = format!("episode_stems_{lang}");
-            self.query(&format!("DEFINE ANALYZER IF NOT EXISTS words_{lang} TOKENIZERS blank,class FILTERS lowercase,snowball({lang}); DEFINE INDEX IF NOT EXISTS {index} ON episode FIELDS content FULLTEXT ANALYZER words_{lang} BM25;"),surrealdb::types::Object::default()).await?;
+            self.language_index(&index, "episode", "content", lang)
+                .await?;
             index
         };
         let mut bindings = surrealdb::types::Object::default();

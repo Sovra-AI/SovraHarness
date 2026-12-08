@@ -5,8 +5,8 @@ use gpui_kit::component::{
     ActiveTheme as _, Sizable as _, button::ButtonVariants as _, checkbox::Checkbox, h_flex, v_flex,
 };
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
-    TestSupportExt as _, div,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
 use sovra_core::Command;
 use sovra_core::terminal::TerminalCommand;
@@ -60,6 +60,21 @@ impl ModelsView {
                         host.shell.label(),
                         host.working_dir
                     )),
+            );
+        }
+        // Said once at start-up when the saved rules could not be used.
+        if let Some(notice) = &self.terminal.notice {
+            section = section.child(
+                div()
+                    .id("terminal-notice")
+                    .test_support()
+                    .role(Role::Alert)
+                    .aria_label(notice.clone())
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Caption, cx)
+                    .child(notice.clone()),
             );
         }
         section = section.child(

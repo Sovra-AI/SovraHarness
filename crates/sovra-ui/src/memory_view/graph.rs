@@ -8,8 +8,9 @@
 
 pub(crate) mod viewport;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use gpui_kit::component::{
     ActiveTheme as _, Selectable as _, Sizable as _, button::ButtonVariants as _, h_flex, v_flex,
@@ -21,8 +22,8 @@ use gpui_kit::{
     TestSupportExt as _, Window, canvas, div, fill, point, size,
 };
 use sovra_core::{
-    Fact, MemoryFactChat, MemoryGraph, MemoryGraphEdgeKind, MemoryGraphNodeId, MemoryGraphRecord,
-    MemoryPoint, layout_memory_graph, memory_graph,
+    Fact, MEMORY_GRAPH_SQUARE, MemoryFactChat, MemoryGraph, MemoryGraphEdgeKind, MemoryGraphNodeId,
+    MemoryGraphRecord, MemoryPoint, MemoryStatementPair, layout_memory_graph, memory_graph,
 };
 
 use super::MemoryView;
@@ -97,10 +98,23 @@ enum Drag {
 }
 
 struct CachedLayout {
-    nodes: Vec<MemoryGraphNodeId>,
-    links: Vec<(MemoryGraphNodeId, MemoryGraphNodeId)>,
+    /// Which built picture these spots belong to.
+    serial: u64,
     aspect: u16,
     points: Vec<MemoryPoint>,
+}
+
+/// The picture built from one set of saved details. Building it compares every
+/// pair of details and places them, so it is kept until the details, their chats
+/// or the confirmed repeats differ from the copies held here.
+struct BuiltGraph {
+    facts: Vec<Fact>,
+    chats: Vec<MemoryFactChat>,
+    versions: Vec<MemoryStatementPair>,
+    overview: Rc<MemoryGraph>,
+    overview_serial: u64,
+    /// The reading view around one detail, kept while that detail stays chosen.
+    focus: Option<(MemoryGraphNodeId, Rc<MemoryGraph>, u64)>,
 }
 
 /// Map interaction state owned by the memory view. Layouts are cached because the
@@ -118,6 +132,111 @@ pub(super) struct GraphState {
     list_open: bool,
     focused: bool,
     layout: RefCell<Option<CachedLayout>>,
+    built: RefCell<Option<BuiltGraph>>,
+    /// Counts built pictures; the one on screen is `shown`.
+    serials: Cell<u64>,
+    shown: Cell<u64>,
+    #[cfg(test)]
+    pub(super) builds: Cell<usize>,
+    #[cfg(test)]
+    pub(super) layouts: Cell<usize>,
+}
+
+impl GraphState {
+    fn next_serial(&self) -> u64 {
+        let serial = self.serials.get() + 1;
+        self.serials.set(serial);
+        serial
+    }
+
+    /// The picture for these details, rebuilt only when they changed. `focus`
+    /// narrows it to one detail and its direct links.
+    fn picture(
+        &self,
+        facts: &[Fact],
+        chats: &[MemoryFactChat],
+        versions: &[MemoryStatementPair],
+        focus: Option<&MemoryGraphNodeId>,
+    ) -> Rc<MemoryGraph> {
+        let mut built = self.built.borrow_mut();
+        let fresh = built.as_ref().is_some_and(|built| {
+            built.facts == facts && built.chats == chats && built.versions == versions
+        });
+        if !fresh {
+            #[cfg(test)]
+            self.builds.set(self.builds.get() + 1);
+            let records = graph_records(facts, chats);
+            *built = Some(BuiltGraph {
+                facts: facts.to_vec(),
+                chats: chats.to_vec(),
+                versions: versions.to_vec(),
+                overview: Rc::new(memory_graph(&records, versions)),
+                overview_serial: self.next_serial(),
+                focus: None,
+            });
+        }
+        let Some(built) = built.as_mut() else {
+            return Rc::new(memory_graph(&[], &[]));
+        };
+        let Some(focus) = focus else {
+            self.shown.set(built.overview_serial);
+            return built.overview.clone();
+        };
+        if !built.focus.as_ref().is_some_and(|(id, _, _)| id == focus) {
+            // Placed by `graph_spots` for the pane's own shape, so no layout here.
+            let around = Rc::new(built.overview.around_links(focus));
+            built.focus = Some((focus.clone(), around, self.next_serial()));
+        }
+        match &built.focus {
+            Some((_, around, serial)) => {
+                self.shown.set(*serial);
+                around.clone()
+            }
+            None => built.overview.clone(),
+        }
+    }
+
+    /// Layout for the shown picture and pane shape, computed once and reused while
+    /// the pointer moves. Dragged details override their computed spot.
+    fn spots(&self, graph: &MemoryGraph, aspect: u16) -> Vec<(f32, f32)> {
+        let serial = self.shown.get();
+        let mut cache = self.layout.borrow_mut();
+        let fresh = cache.as_ref().is_some_and(|cached| {
+            cached.serial == serial
+                && cached.aspect == aspect
+                && cached.points.len() == graph.nodes.len()
+        });
+        if !fresh {
+            // The whole picture is already placed for a square pane when it is built.
+            let points = if aspect == MEMORY_GRAPH_SQUARE && graph.points.len() == graph.nodes.len()
+            {
+                graph.points.clone()
+            } else {
+                #[cfg(test)]
+                self.layouts.set(self.layouts.get() + 1);
+                layout_memory_graph(&graph.nodes, &graph.edges, aspect)
+            };
+            *cache = Some(CachedLayout {
+                serial,
+                aspect,
+                points,
+            });
+        }
+        let points = cache
+            .as_ref()
+            .map_or(&graph.points, |cached| &cached.points);
+        graph
+            .nodes
+            .iter()
+            .zip(points)
+            .map(|(node, spot)| {
+                self.pinned
+                    .get(&node.id)
+                    .copied()
+                    .unwrap_or((thousandth(spot.x), thousandth(spot.y)))
+            })
+            .collect()
+    }
 }
 
 /// Everything the paint pass needs, computed once per render.
@@ -219,22 +338,18 @@ impl MemoryView {
             .duplicates
             .as_ref()
             .map_or(&[][..], |report| report.exact.as_slice());
-        let records = graph_records(facts, &self.state.page.chats);
-        let overview = memory_graph(&records, versions);
-        let graph = if self.graph.focused {
-            self.graph_selection
-                .as_ref()
-                .map_or_else(|| overview.clone(), |id| overview.around(id))
-        } else {
-            overview
-        };
+        let focus = self.graph_selection.as_ref().filter(|_| self.graph.focused);
+        let graph = self
+            .graph
+            .picture(facts, &self.state.page.chats, versions, focus);
+        let graph = graph.as_ref();
         let selected = self
             .graph_selection
             .clone()
             .filter(|id| graph.nodes.iter().any(|node| &node.id == id));
         column = column
-            .child(self.graph_toolbar(&graph, cx))
-            .child(self.graph_body(&graph, selected.as_ref(), window, cx));
+            .child(self.graph_toolbar(graph, cx))
+            .child(self.graph_body(graph, selected.as_ref(), window, cx));
         if self.graph.focused {
             column = column.child(div()
                 .id("memory-graph-focus-status")
@@ -257,7 +372,7 @@ impl MemoryView {
             );
         }
         if self.graph.list_open {
-            column = column.child(Self::graph_list(&graph, selected.as_ref(), cx));
+            column = column.child(Self::graph_list(graph, selected.as_ref(), cx));
         }
         column.child(self.duplicate_check(cx))
     }
@@ -456,39 +571,7 @@ impl MemoryView {
     /// Layout for this graph and pane shape, computed once and reused while the
     /// pointer moves. Dragged details override their computed spot.
     fn graph_spots(&self, graph: &MemoryGraph, aspect: u16) -> Vec<(f32, f32)> {
-        let nodes: Vec<_> = graph.nodes.iter().map(|node| node.id.clone()).collect();
-        let links: Vec<_> = graph
-            .edges
-            .iter()
-            .map(|edge| (edge.from.clone(), edge.to.clone()))
-            .collect();
-        let mut cache = self.graph.layout.borrow_mut();
-        let fresh = cache.as_ref().is_some_and(|cached| {
-            cached.aspect == aspect && cached.nodes == nodes && cached.links == links
-        });
-        if !fresh {
-            *cache = Some(CachedLayout {
-                points: layout_memory_graph(&graph.nodes, &graph.edges, aspect),
-                nodes,
-                links,
-                aspect,
-            });
-        }
-        let points = cache
-            .as_ref()
-            .map_or(&graph.points, |cached| &cached.points);
-        graph
-            .nodes
-            .iter()
-            .zip(points)
-            .map(|(node, spot)| {
-                self.graph
-                    .pinned
-                    .get(&node.id)
-                    .copied()
-                    .unwrap_or((thousandth(spot.x), thousandth(spot.y)))
-            })
-            .collect()
+        self.graph.spots(graph, aspect)
     }
 
     #[expect(
@@ -516,9 +599,7 @@ impl MemoryView {
         let aspect = self
             .graph
             .frame
-            .map_or(sovra_core::MEMORY_GRAPH_SQUARE, |frame| {
-                frame.aspect_percent()
-            });
+            .map_or(MEMORY_GRAPH_SQUARE, |frame| frame.aspect_percent());
         let spots = self.graph_spots(graph, aspect);
         let shown_kind =
             |kind: &MemoryGraphEdgeKind| !self.graph.hidden[LinkKind::of(kind).index()];
@@ -639,13 +720,16 @@ impl MemoryView {
         };
         let entity = cx.weak_entity();
         let drawing = canvas(
-            move |bounds, _, cx| {
+            move |bounds, window, cx| {
                 let frame = Frame { bounds, pad };
                 entity
                     .update(cx, |view, cx| {
                         if view.graph.frame != Some(frame) {
                             view.graph.frame = Some(frame);
-                            cx.notify();
+                            // A notify during prepaint is dropped. Hit targets and labels
+                            // are elements laid out before the canvas is measured, so
+                            // rebuild them against the new bounds after this frame.
+                            cx.on_next_frame(window, |_, _, cx| cx.notify());
                         }
                     })
                     .ok();
@@ -1469,4 +1553,70 @@ fn thousandth(value: i32) -> f32 {
     )]
     let value = value as f32;
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sovra_core::{FactId, Timestamp};
+
+    fn saved(id: &str, names: &[&str]) -> Fact {
+        Fact {
+            id: FactId(id.into()),
+            content: format!("Detail {id}"),
+            entities: names.iter().map(|name| (*name).to_owned()).collect(),
+            source: None,
+            replaces: None,
+            extraction: None,
+            created_at: Timestamp(1),
+            valid_at: None,
+            invalid_at: None,
+            expired_at: None,
+            stopped_at: None,
+        }
+    }
+
+    #[test]
+    fn the_picture_is_built_and_placed_once_while_the_pointer_moves() {
+        let facts: Vec<Fact> = (0..20)
+            .map(|index| saved(&format!("fact:{index:02}"), &["Sam"]))
+            .collect();
+        let state = GraphState::default();
+        let first = state.picture(&facts, &[], &[], None);
+        let placed = state.spots(&first, 160);
+        for _ in 0..20 {
+            let again = state.picture(&facts, &[], &[], None);
+            assert!(Rc::ptr_eq(&first, &again));
+            assert_eq!(state.spots(&again, 160), placed);
+        }
+        assert_eq!(state.builds.get(), 1);
+        assert_eq!(state.layouts.get(), 1);
+
+        // A square pane reuses the placing done when the picture was built.
+        let square = state.spots(&first, MEMORY_GRAPH_SQUARE);
+        assert_eq!(square.len(), first.nodes.len());
+        assert_eq!(state.layouts.get(), 1);
+
+        // Reading one detail narrows the picture without building it again.
+        let chosen = first.nodes[0].id.clone();
+        let around = state.picture(&facts, &[], &[], Some(&chosen));
+        assert_eq!(around.as_ref().nodes, first.around(&chosen).nodes);
+        let focus_spots = state.spots(&around, 160);
+        assert_eq!(focus_spots.len(), around.nodes.len());
+        for _ in 0..20 {
+            let again = state.picture(&facts, &[], &[], Some(&chosen));
+            assert!(Rc::ptr_eq(&around, &again));
+            assert_eq!(state.spots(&again, 160), focus_spots);
+        }
+        assert_eq!(state.builds.get(), 1);
+        assert_eq!(state.layouts.get(), 2);
+
+        // A changed detail is a new picture.
+        let mut changed = facts;
+        changed.push(saved("fact:new", &["Sam"]));
+        let rebuilt = state.picture(&changed, &[], &[], None);
+        assert_eq!(rebuilt.nodes.len(), first.nodes.len() + 1);
+        assert_eq!(state.spots(&rebuilt, 160).len(), rebuilt.nodes.len());
+        assert_eq!(state.builds.get(), 2);
+    }
 }

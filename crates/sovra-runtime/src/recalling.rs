@@ -4,7 +4,7 @@ use crate::remembering::MemoryControl;
 use futures::{StreamExt as _, TryStreamExt as _, stream};
 use sovra_core::{
     Episode, Fact, MAX_MEMORY_PRIMARY_ITEMS, MemoryContext, MemoryError, MemoryReader,
-    MemorySearch, MemoryStore, Timestamp, fuse_rrf,
+    MemorySearch, MemoryStore, RecalledFact, Timestamp, fuse_rrf,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,12 +25,78 @@ async fn read_before<T>(
         .map_err(|_| MemoryError::Backend("Saved evidence took too long to check.".into()))?
 }
 
+/// Question-independent reads: the "About you" candidates and recent details.
+#[derive(Clone, Default)]
+struct Standing {
+    background: Vec<RecalledFact>,
+    profile: Vec<Fact>,
+}
+
+/// How long a standing read may be reused when nothing changes, so a detail
+/// whose start date arrives later is not left out for long.
+const STANDING_MAX_AGE_MS: i64 = 5 * 60 * 1000;
+
+struct CachedStanding {
+    generation: u64,
+    revision: u64,
+    read_at: Timestamp,
+    found: Standing,
+}
+
+/// Shared by every turn's reader. Saving, correcting or stopping any detail
+/// moves the store's fact revision, which retires the entry; pausing clears it.
+#[derive(Clone, Default)]
+pub(crate) struct StandingCache(Arc<std::sync::Mutex<Option<CachedStanding>>>);
+
+impl StandingCache {
+    fn get(&self, generation: u64, revision: u64, now: Timestamp) -> Option<Standing> {
+        let cached = self.0.lock().ok()?;
+        cached
+            .as_ref()
+            .filter(|entry| {
+                entry.generation == generation
+                    && entry.revision == revision
+                    && (0..STANDING_MAX_AGE_MS).contains(&(now.millis() - entry.read_at.millis()))
+            })
+            .map(|entry| entry.found.clone())
+    }
+
+    fn put(&self, generation: u64, revision: u64, read_at: Timestamp, found: Standing) {
+        if let Ok(mut cached) = self.0.lock() {
+            *cached = Some(CachedStanding {
+                generation,
+                revision,
+                read_at,
+                found,
+            });
+        }
+    }
+
+    pub(crate) fn clear(&self) {
+        if let Ok(mut cached) = self.0.lock() {
+            *cached = None;
+        }
+    }
+}
+
 struct Reader {
     semantics: Option<Arc<crate::memory_semantic::SemanticMemory>>,
     store: Arc<dyn MemoryStore>,
     control: MemoryControl,
     epoch: u64,
     revision: u64,
+    /// The last complete automatic read in this turn. A turn asks again before
+    /// every model step (after each tool call) with the same question.
+    last: std::sync::Mutex<Option<Reuse>>,
+}
+
+/// A finished read stays valid while the saved details and the remembering
+/// setting are unchanged; any save, stop, correction or pause reads afresh.
+struct Reuse {
+    query: MemorySearch,
+    generation: u64,
+    revision: u64,
+    context: MemoryContext,
 }
 
 /// Both recall and extraction use the same bounded lexical matching and temporal rules.
@@ -71,10 +137,48 @@ pub(crate) fn reader(
             control: control.clone(),
             epoch: control.pause_epoch(),
             revision: control.recall_revision(),
+            last: std::sync::Mutex::new(None),
         }) as Arc<dyn MemoryReader>
     })
 }
 impl Reader {
+    /// The same question in the same turn, with nothing saved, stopped or
+    /// corrected since, gives the same evidence: two small reads instead of a
+    /// full search. Permission, setting and revision are still checked each time.
+    async fn search_once(
+        &self,
+        query: MemorySearch,
+        deadline: Instant,
+    ) -> Result<MemoryContext, MemoryError> {
+        let policy = self.store.memory_policy().await?;
+        let revision = self.store.memory_revision().await?;
+        if !policy.enabled || !self.allowed() {
+            return Ok(MemoryContext::default());
+        }
+        if revision != 0
+            && let Ok(last) = self.last.lock()
+            && let Some(reuse) = last.as_ref()
+            && reuse.query == query
+            && reuse.generation == policy.generation
+            && reuse.revision == revision
+        {
+            return Ok(reuse.context.clone());
+        }
+        let context = self.retrieve(query.clone(), deadline, true).await?;
+        // A partial read is retried on the next step rather than repeated.
+        if context.notice.is_none()
+            && let Ok(mut last) = self.last.lock()
+        {
+            *last = Some(Reuse {
+                query,
+                generation: policy.generation,
+                revision,
+                context: context.clone(),
+            });
+        }
+        Ok(context)
+    }
+
     fn allowed(&self) -> bool {
         self.control.enabled()
             && self.control.pause_epoch() == self.epoch
@@ -141,18 +245,42 @@ impl Reader {
             }
         };
         let read_deadline = deadline - FINAL_POLICY_RESERVE - EVIDENCE_RESERVE;
-        let background = async {
-            match include_background
+        let standing = async {
+            let Some(recent) = include_background
                 .then(|| query.background_query(now))
                 .flatten()
+            else {
+                return Ok(Standing::default());
+            };
+            // Who the person is and what they said lately do not depend on the
+            // question, so one read serves every turn until a detail changes.
+            let shared = query.entity.is_none() && revision != 0;
+            if shared
+                && let Some(found) = self
+                    .control
+                    .standing()
+                    .get(policy.generation, revision, now)
             {
-                Some(query) => self.store.recall(query).await,
-                None => Ok(Vec::new()),
+                return Ok(found);
             }
+            let (background, profile) = tokio::try_join!(
+                self.store.recall(recent),
+                self.store.profile_facts(sovra_core::MAX_PROFILE_CANDIDATES),
+            )?;
+            let found = Standing {
+                background,
+                profile,
+            };
+            if shared {
+                self.control
+                    .standing()
+                    .put(policy.generation, revision, now, found.clone());
+            }
+            Ok(found)
         };
         // Each owned future keeps its result when a sibling fails or times out.
         // Leave a separate budget for provenance and the mandatory final policy check.
-        let (lexical, semantic, sources, background) = tokio::join!(
+        let (lexical, semantic, sources, standing) = tokio::join!(
             read_before(
                 read_deadline,
                 keyword_candidates(self.store.as_ref(), &query, now)
@@ -162,10 +290,10 @@ impl Reader {
                 read_deadline,
                 self.store.search_memory_sources(query.clone(), now)
             ),
-            read_before(read_deadline, background),
+            read_before(read_deadline, standing),
         );
         let mut context = MemoryContext::default();
-        if lexical.is_err() || sources.is_err() || background.is_err() {
+        if lexical.is_err() || sources.is_err() || standing.is_err() {
             context.notice = Some("Some saved evidence could not be checked. Available evidence is included; missing results do not prove a detail was never saved.".into());
         }
         let mut legs = lexical.unwrap_or_default();
@@ -188,17 +316,28 @@ impl Reader {
             context.push_source(source);
         }
         let hits = fuse_rrf(legs, 24);
+        let Standing {
+            background,
+            profile,
+        } = standing.unwrap_or_default();
         let background = background
-            .unwrap_or_default()
             .into_iter()
             .filter(|hit| query.accepts(&hit.fact, now))
             .take(8)
             .collect::<Vec<_>>();
-        let ids = hits
+        let profile = sovra_core::rank_profile(profile, now);
+        let mut ids = Vec::new();
+        for id in hits
             .iter()
             .chain(&background)
-            .filter_map(|hit| hit.fact.source.clone())
-            .collect::<Vec<_>>();
+            .map(|hit| &hit.fact)
+            .chain(&profile)
+            .filter_map(|fact| fact.source.clone())
+        {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
         let evidence = read_before(
             deadline - FINAL_POLICY_RESERVE,
             self.store.memory_episodes(&ids),
@@ -255,6 +394,16 @@ impl Reader {
                 .find(|source| Some(&source.id) == fact.source.as_ref())
             {
                 context.push(&fact, source);
+            }
+        }
+        // Who the person is comes before recent unrelated details; both are
+        // added after the direct matches so they never crowd out the answer.
+        for fact in &profile {
+            if let Some(source) = evidence
+                .iter()
+                .find(|source| Some(&source.id) == fact.source.as_ref())
+            {
+                context.push_profile(fact, source);
             }
         }
         for hit in background {
@@ -335,7 +484,7 @@ impl MemoryReader for Reader {
             biased;
             _ = changes.changed() => Ok(MemoryContext::default()),
             _ = edits.changed() => Ok(MemoryContext::default()),
-            result = tokio::time::timeout_at(deadline, self.retrieve(query, deadline, true)) => {
+            result = tokio::time::timeout_at(deadline, self.search_once(query, deadline)) => {
                 result.unwrap_or_else(|_| Err(MemoryError::Backend("Saved details took too long to check.".into())))
             }
         }
@@ -361,3 +510,6 @@ impl MemoryReader for Reader {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -85,6 +85,12 @@ sequenceDiagram
   there with a GGUF version and a short description. Your text file never
   leaves, and each model shows a privacy check of whether it repeats your
   text; a model that does is only sent when you press its button.
+- **Teach a real AI model.** Pick one of three open chat models (SmolLM2 135M,
+  SmolLM2 360M or Qwen2.5 0.5B, all Apache 2.0). One button downloads it,
+  checks every file against its pinned fingerprint, and teaches a small helper
+  on top of it from your text, on this computer's processor. Pause, cancel or
+  close Sovra and it picks up where it stopped. Then talk to your taught
+  version, with the original's answer beside it.
 - **Keeps the best version.** A run hands back the model as it was at its best
   check, not the one that came after it started to memorise.
 - **Uses your graphics card when it helps.** Sovra checks the card itself and
@@ -93,13 +99,20 @@ sequenceDiagram
   the processor.
 - **See what this computer has.** Processor, cores, memory, the engine in use
   and which model sizes it is comfortable with.
+- **Train from what you marked.** Switch on **OK to train on** for a folder,
+  a piece of saved work or the details under **About you**, then choose
+  **Use what I marked**. Every switch starts off. Each marked place gets a fair
+  share and repeats are used once. **Make ready for a computer pool** writes the
+  same text as numbered parts with a manifest, ready for the Computer pool
+  plugin or a Kubernetes job.
 - **Private by default.** Only the text you choose is used, and it leaves this
-  computer only when you start a run with your group. Chats, memories and
-  files are never added.
+  computer only when you start a run with your group. Chats are never added,
+  and memories and files only where you switched on **OK to train on**.
 
-What to expect: these are small models that continue text in the style
-you taught them. They do not replace the AI that answers chat, pretrained
-models cannot be imported, and one graphics card at most is used.
+What to expect: your own small models continue text in the style you taught
+them, and taught real AI models are talked to on the Training page. Neither
+replaces the AI that answers chat, only the three listed real models can be
+taught, and one graphics card at most is used (real models use the processor).
 Computers that help can read the pieces of text they work on, so share text
 you are willing for your group to read. The [Training guide](docs/training.md)
 has the first run, group steps, every setting, privacy details and limits.
@@ -146,7 +159,8 @@ has the first run, group steps, every setting, privacy details and limits.
   **What you can do next** then offers its first steps as buttons. The first is **Computer pool**
   ([Sovra-AI/sovra-compute-pool](https://github.com/Sovra-AI/sovra-compute-pool)):
   join your Linux computers into one pool and run big jobs, such as AI training, on
-  their processors and graphics cards.
+  their processors and graphics cards. Chat shows a card for setup, for the computers,
+  and for a job.
   **Supabase** ([Sovra-AI/sovra-supabase](https://github.com/Sovra-AI/sovra-supabase))
   runs Supabase on your own computer in Docker, with nothing in the cloud: install,
   press **Set it up here** (Sovra installs Docker and the Supabase tool and starts it,
@@ -174,16 +188,21 @@ has the first run, group steps, every setting, privacy details and limits.
   official first steps, type a network board's password once, then **Start developing**
   opens the Code workspace for that board.
   See [Starting from a board](docs/code-tab.md#starting-from-a-board).
-- **Schedule tasks:** run repeating prompts, confirm timed messages (including
-  different messages that take turns each run, or a set number spaced apart), or
-  send a scheduled search note to a WhatsApp group. A timed message that cannot go
-  out is tried again on its own, and counts as sent only when WhatsApp confirms it.
+- **Schedule tasks:** run a prompt once ("tomorrow at 9") or on repeat, start a
+  task with a skill (`/web-search today's headlines`) to use it, confirm timed
+  messages (including different messages that take turns each run, or a set number
+  spaced apart), or send a scheduled search note to a WhatsApp group. A timed message
+  that cannot go out is tried again on its own, and counts as sent only when WhatsApp
+  confirms it.
 - **Share with a group:** share selected knowledge, artifacts, helpers, and
   schedules across computers, with a signed history of sharing activity. The
   computers can be on different networks or in different countries: an invite
   link works from anywhere for seven days, and the Groups page shows who is
   online and how each computer is connected. A computer can be in several
   groups, and any chat message can be shared with a group in one press.
+  Choose what each person can do (Member, Viewer, Contributor or Admin),
+  correct a shared note in place, let another admin's computer admit someone
+  while yours is off, and point Groups at a relay you run.
 
 The interface includes a guided tour, a language picker, Arabic right-to-left
 layout, and adjustable text size. See the [getting started guide](docs/getting-started.md)
@@ -219,6 +238,19 @@ Continuing an active goal keeps its objective and progress intact. The Skills pa
 **Keep working toward a coding goal** with an example. Goals pause after a restart,
 a failure, repeated stalls or 50 continuation rounds; your permission mode still applies.
 The chat-based builder described above remains available.
+
+Conversations, todos and undo checkpoints survive restarting Sovra in private local
+storage; invalid saved history is kept and reported. Changing models keeps the
+conversation. Code reads instruction files listed in `opencode.json(c)`, resolves
+`{env:NAME}` and `{file:~/path}` values, and refreshes project permissions and formatter
+settings before each turn; configuration errors stop new work and appear in Code. A
+session model takes precedence over the project's configured model, which takes
+precedence over the chat default, and `snapshots: false` turns off project captures and
+edit backups. The **Web search** switch controls Code web searches and page reads.
+Background command results continue the current task automatically; **Stop** holds
+them for the next request. The
+[implementation tracker](docs/opencode-implementation-progress.md) records the remaining
+OpenCode differences and reproducible performance measurements.
 
 When Sovra asks before an edit or a command, the card offers **Allow**, **Always allow
 this** (saves a rule for this project: a command's first words, a website, an outside
@@ -319,8 +351,9 @@ the [documentation](docs/README.md) for current behavior, and the
 - Phone control pairs with the [SovraiOS](https://github.com/Sovra-AI/SovraiOS) and
   [SovraAndroid](https://github.com/Sovra-AI/SovraAndroid) apps, built from source;
   no store release is published. Groups support borrowing another computer's AI for chat; embedding and indexing work are not handed off.
-- Training teaches small built-in models from text you choose; it does not
-  import or fine-tune pretrained models. A run started with your group sends
+- Training teaches small built-in models, or a helper on one of three listed
+  open AI models, from text you choose; other pretrained models cannot be
+  imported. A run started with your group sends
   pieces of that text to group computers that help. See
   [Training: privacy and consent](docs/training.md#privacy-and-consent).
 

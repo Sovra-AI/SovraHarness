@@ -642,6 +642,9 @@ fn bounded(text: &str, limit: usize) -> String {
     }
 }
 
+/// Why a part counts as unread when the model answered with no words.
+const EMPTY_BATCH_REPLY: &str = "The AI returned nothing for this part.";
+
 /// One map call: the reply's notes, nothing relevant, or why it failed.
 async fn ask(llm: &dyn Llm, request: LlmRequest) -> BatchResult {
     let mut responses = match llm.generate_content(request, false).await {
@@ -649,6 +652,7 @@ async fn ask(llm: &dyn Llm, request: LlmRequest) -> BatchResult {
         Err(error) => return BatchResult::Failed(model_failure(&error)),
     };
     let mut reply = String::new();
+    let mut cut_short = false;
     while let Some(response) = responses.next().await {
         let response = match response {
             Ok(response) => response,
@@ -657,6 +661,7 @@ async fn ask(llm: &dyn Llm, request: LlmRequest) -> BatchResult {
         if response.error_code.is_some() || response.error_message.is_some() {
             return BatchResult::Failed("The AI could not read this part.".into());
         }
+        cut_short |= response.finish_reason == Some(adk_core::FinishReason::MaxTokens);
         for part in response
             .content
             .into_iter()
@@ -667,8 +672,16 @@ async fn ask(llm: &dyn Llm, request: LlmRequest) -> BatchResult {
             }
         }
     }
+    // Saying nothing is not the same as saying there is nothing relevant: an
+    // answer used up by thinking, filtered, or shaped as a tool call comes back
+    // empty, and that part was not read.
+    if reply.trim().is_empty() {
+        return BatchResult::Failed(EMPTY_BATCH_REPLY.into());
+    }
     match batch_finding(&reply) {
         Some(found) => BatchResult::Notes(bounded(found, MAX_FINDING_CHARS)),
+        // The sentinel alone after the output ran out is a cut-off answer.
+        None if cut_short => BatchResult::Failed(EMPTY_BATCH_REPLY.into()),
         None => BatchResult::Nothing,
     }
 }

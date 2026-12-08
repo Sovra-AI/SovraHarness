@@ -284,3 +284,48 @@ fn sample_dice_tool_result_shows_a_native_card(cx: &mut TestAppContext) {
     })
     .expect("window exists");
 }
+
+#[gpui_kit::test]
+fn an_address_that_cannot_be_used_keeps_what_was_typed(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    let window = open_shell(cx, client);
+    apply(
+        cx,
+        &events,
+        Event::Ready {
+            version: "test".into(),
+        },
+    );
+    while commands.try_recv().is_ok() {}
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        nav::click_in_sidebar(window, "nav-connections", cx);
+        window.render_frame(cx);
+        reveal(window, "connection-action-web-address", cx);
+        window.click("connection-action-web-address", cx);
+        window.render_frame(cx);
+        reveal(window, "mcp-service-name", cx);
+        window.click("mcp-service-name", cx);
+        window.input("Recipe box", cx);
+        window.click("mcp-service-address", cx);
+        // Not a secure address: the runtime would refuse it.
+        window.input("http://recipes.example.com", cx);
+        reveal(window, "mcp-connect", cx);
+        window.click("mcp-connect", cx);
+        window.render_frame(cx);
+        reveal(window, "mcp-form-problem", cx);
+        assert!(window.find("mcp-form-problem").visible());
+        reveal(window, "mcp-connect", cx);
+        assert_ne!(
+            window.find("mcp-connect").disabled(),
+            Some(true),
+            "the address stays in the box to be corrected: an empty box disables the button"
+        );
+    })
+    .expect("window exists");
+    assert!(
+        !std::iter::from_fn(|| commands.try_recv().ok())
+            .any(|command| matches!(command, Command::Mcp(McpCommand::Connect { .. }))),
+        "nothing is sent for an address that would be refused"
+    );
+}

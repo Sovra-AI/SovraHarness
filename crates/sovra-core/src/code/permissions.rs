@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{PathPattern, PermissionMode, ProjectPath};
 use crate::terminal::{
-    AllowRule, AutoApproval, HostOs, Risk, SimpleCommand, TerminalPolicy, Verdict, analyse,
-    program_name, suggested_rule,
+    AllowRule, AutoApproval, HostOs, Risk, SimpleCommand, TerminalPolicy, Verdict, analyse_for,
+    launched, program_name, suggested_rule,
 };
 
 /// What a rule does when it matches.
@@ -46,8 +46,8 @@ pub enum RuleTarget {
     Outside {
         folder: String,
     },
-    /// Any other tool, by `OpenCode`'s action name (`webfetch`, `websearch`, `skill`,
-    /// `subagent`, `question`, `glob`, `grep`, …) and a `*`/`?` pattern on its resource.
+    /// An `OpenCode` action (`read`, `edit`, `webfetch`, `grep`, …) and its
+    /// cross-folder wildcard. Native `Read`/`Edit` rules retain path-glob semantics.
     Tool {
         action: String,
         pattern: String,
@@ -98,6 +98,10 @@ pub enum ToolAction {
         /// Folders a `cd`/`pushd` in the command moves to; an outside one is checked
         /// like reading outside the project.
         directories: Vec<ProjectPath>,
+        /// Files and folders the command reads (`cat .env`, `sort < ~/.netrc`). Each
+        /// is checked exactly as the read tool would be, so a command can't look at
+        /// what a read rule protects.
+        reads: Vec<ProjectPath>,
     },
     Connected {
         service_id: String,
@@ -160,6 +164,25 @@ pub enum Decision {
 
 /// Decides whether `action` runs now, asks first, or is refused.
 pub fn decide(set: &PermissionSet, action: &ToolAction, context: CheckContext) -> Decision {
+    let mut outside_ask = false;
+    let mut read_ask = None;
+    if let ToolAction::Command { reads, .. } = action {
+        // What a command reads passes the same rules as the read tool. A deny wins
+        // outright; an ask stays an ask however the command itself is judged.
+        for path in reads {
+            match decide(set, &ToolAction::Read(path.clone()), context) {
+                Decision::Deny(reason) => return Decision::Deny(reason),
+                Decision::Ask(reason) => {
+                    read_ask.get_or_insert(reason);
+                }
+                Decision::Allow => {
+                    if hidden_wildcard(path) {
+                        read_ask.get_or_insert(AskReason::Rule);
+                    }
+                }
+            }
+        }
+    }
     if let ToolAction::Command { directories, .. } = action {
         // Leaving the project is judged first, with the outside-folder rules.
         for path in directories {
@@ -168,7 +191,7 @@ pub fn decide(set: &PermissionSet, action: &ToolAction, context: CheckContext) -
                 match decide(set, &outside, context) {
                     Decision::Allow => {}
                     Decision::Deny(_) => return Decision::Deny(DenyReason::Rule),
-                    Decision::Ask(_) => return Decision::Ask(AskReason::OutsideProject),
+                    Decision::Ask(_) => outside_ask = true,
                 }
             }
         }
@@ -185,14 +208,33 @@ pub fn decide(set: &PermissionSet, action: &ToolAction, context: CheckContext) -
         Some(RuleEffect::Allow) => Decision::Allow,
         None => baseline(action, context),
     };
-    match decision {
+    let decision = match decision {
         Decision::Ask(_)
             if configured(&set.approvals, action, context.os) == Some(RuleEffect::Allow) =>
         {
             Decision::Allow
         }
         other => other,
+    };
+    // All requirements must pass. An outside-folder prompt or a saved command
+    // approval must never hide a deny, or approve a separate folder requirement.
+    match (decision, read_ask) {
+        (Decision::Deny(reason), _) => Decision::Deny(reason),
+        _ if outside_ask => Decision::Ask(AskReason::OutsideProject),
+        (_, Some(reason)) => Decision::Ask(reason),
+        (decision, None) => decision,
     }
+}
+
+/// A wildcard that can match hidden files (`.e*`, `.*`) or a `{a,b}` list: which
+/// files it reads can't be told from the text, so the read rules can't be applied
+/// to it. A plain `*` never matches a hidden file.
+fn hidden_wildcard(path: &ProjectPath) -> bool {
+    let (ProjectPath::Inside(path) | ProjectPath::Outside(path)) = path;
+    path.contains('{')
+        || path
+            .split('/')
+            .any(|segment| segment.starts_with('.') && segment.contains(['*', '?', '[']))
 }
 
 /// The rule "Always allow this" would save for `action`, or `None` when the action
@@ -203,6 +245,7 @@ pub fn proposal(action: &ToolAction) -> Option<RuleTarget> {
         ToolAction::Command {
             command,
             directories,
+            reads,
         } => {
             // A command that leaves the project asks for that folder first.
             if let Some(ProjectPath::Outside(path)) = directories
@@ -213,7 +256,21 @@ pub fn proposal(action: &ToolAction) -> Option<RuleTarget> {
                     folder: path.trim_end_matches('/').to_owned(),
                 });
             }
-            let analysis = analyse(command);
+            // So does a command that reads a file outside it. A place Sovra can't
+            // name (`~`, `$HOME`, a wildcard) is asked about every time.
+            if let Some(ProjectPath::Outside(path)) = reads
+                .iter()
+                .find(|path| matches!(path, ProjectPath::Outside(_)))
+            {
+                let named = path.starts_with('/') || path.chars().nth(1) == Some(':');
+                return named.then(|| RuleTarget::Outside {
+                    folder: parent_folder(path),
+                });
+            }
+            if reads.iter().any(hidden_wildcard) {
+                return None;
+            }
+            let analysis = analyse_for(command, HostOs::current());
             let [only] = analysis.commands.as_slice() else {
                 return None;
             };
@@ -288,9 +345,24 @@ fn literal_effect(rule: &PermissionRule) -> Option<RuleEffect> {
 
 fn targets(target: &RuleTarget, action: &ToolAction, os: HostOs) -> bool {
     match (target, action) {
+        (
+            RuleTarget::Tool {
+                action: name,
+                pattern,
+            },
+            ToolAction::Read(path),
+        ) if name == "read" => file_wildcard(pattern, path, os),
+        (
+            RuleTarget::Tool {
+                action: name,
+                pattern,
+            },
+            ToolAction::Edit(path),
+        ) if name == "edit" => file_wildcard(pattern, path, os),
         (RuleTarget::Read(pattern), ToolAction::Read(ProjectPath::Inside(path)))
         | (RuleTarget::Edit(pattern), ToolAction::Edit(ProjectPath::Inside(path))) => {
-            pattern.matches(path)
+            // Windows and macOS file systems ignore case: `prod.ENV` is `prod.env`.
+            pattern.matches_folding(path, os != HostOs::Linux)
         }
         (
             RuleTarget::Outside { folder },
@@ -306,6 +378,19 @@ fn targets(target: &RuleTarget, action: &ToolAction, os: HostOs) -> bool {
                 service_id, tool, ..
             },
         ) => id == service_id && rule_tool.as_ref().is_none_or(|name| name == tool),
+        (
+            RuleTarget::Tool {
+                action: name,
+                pattern,
+            },
+            ToolAction::Connected {
+                service_id, tool, ..
+            },
+        ) => {
+            (name == &crate::mcp::tool_alias(service_id, tool)
+                || name == &format!("{service_id}_{tool}"))
+                && wildcard(pattern, "*")
+        }
         (RuleTarget::Network { host: rule_host }, ToolAction::Network { host }) => {
             rule_host == host
         }
@@ -321,6 +406,19 @@ fn targets(target: &RuleTarget, action: &ToolAction, os: HostOs) -> bool {
         (RuleTarget::Any, _) => true,
         _ => false,
     }
+}
+
+fn file_wildcard(pattern: &str, path: &ProjectPath, os: HostOs) -> bool {
+    let (ProjectPath::Inside(path) | ProjectPath::Outside(path)) = path;
+    let normalize = |text: &str| {
+        let text = text.replace('\\', "/");
+        if os == HostOs::Linux {
+            text
+        } else {
+            text.to_lowercase()
+        }
+    };
+    wildcard(&normalize(pattern), &normalize(path))
 }
 
 /// Whether `path` is `folder` or inside it. Windows and macOS file systems ignore case.
@@ -343,17 +441,12 @@ fn under(folder: &str, path: &str, os: HostOs) -> bool {
 
 /// `OpenCode`'s wildcard: `*` matches anything (across `/`), `?` one character.
 fn wildcard(pattern: &str, text: &str) -> bool {
-    fn go(pattern: &[char], text: &[char]) -> bool {
-        match pattern.split_first() {
-            None => text.is_empty(),
-            Some(('*', rest)) => (0..=text.len()).any(|skip| go(rest, &text[skip..])),
-            Some(('?', rest)) => !text.is_empty() && go(rest, &text[1..]),
-            Some((expected, rest)) => text.first() == Some(expected) && go(rest, &text[1..]),
-        }
-    }
-    let pattern: Vec<char> = pattern.chars().collect();
-    let text: Vec<char> = text.chars().collect();
-    go(&pattern, &text)
+    // OpenCode treats a final " *" as optional arguments, so "rust *" also
+    // matches "rust". This belongs to policy syntax, not filesystem glob syntax.
+    pattern
+        .strip_suffix(" *")
+        .is_some_and(|prefix| super::glob::wildcard(prefix, text))
+        || super::glob::wildcard(pattern, text)
 }
 
 /// Each sub-command takes the effect of the last command rule naming it; a blanket
@@ -373,7 +466,7 @@ fn command_effect(rules: &[PermissionRule], command: &str, os: HostOs) -> Option
     if command_rules.is_empty() {
         return None;
     }
-    let analysis = analyse(command);
+    let analysis = analyse_for(command, os);
     if !analysis.is_clear() {
         // Something a deny or ask rule might cover can't be checked: ask.
         return command_rules
@@ -381,12 +474,30 @@ fn command_effect(rules: &[PermissionRule], command: &str, os: HostOs) -> Option
             .any(|(_, effect)| *effect != RuleEffect::Allow)
             .then_some(RuleEffect::Ask);
     }
+    let narrows = command_rules
+        .iter()
+        .any(|(words, effect)| words.is_some() && *effect != RuleEffect::Allow);
     let mut asked = false;
     let mut all_allowed = !analysis.commands.is_empty();
     for part in &analysis.commands {
+        // What a launcher goes on to run (`sh -c 'git push'`, `xargs git push`) is
+        // held to the deny and ask rules too.
+        let mut inner = Vec::new();
+        let mut unreadable = false;
+        if narrows {
+            launched_commands(part, os, 0, &mut inner, &mut unreadable);
+        }
         let last = command_rules
             .iter()
-            .rfind(|(words, _)| words.is_none_or(|words| mentions(words, part, os)));
+            .rfind(|(words, effect)| match (words, effect) {
+                (None, _) => true,
+                (Some(words), RuleEffect::Allow) => mentions(words, part, os),
+                (Some(words), RuleEffect::Ask | RuleEffect::Deny) => {
+                    names(words, part) || inner.iter().any(|command| names(words, command))
+                }
+            });
+        // A launcher whose command can't be read might run what a rule forbids.
+        asked |= unreadable;
         match last {
             Some((_, RuleEffect::Deny)) => return Some(RuleEffect::Deny),
             Some((_, RuleEffect::Ask)) => asked = true,
@@ -416,8 +527,73 @@ fn command_effect(rules: &[PermissionRule], command: &str, os: HostOs) -> Option
     .then_some(RuleEffect::Allow)
 }
 
-/// Deny and ask rules match on words alone. Unlike "always allow" matching, they also
-/// catch commands that would always ask, so `git push` can't slip past a deny rule.
+/// How deep command lines inside launchers are followed for deny and ask rules.
+const MAX_LAUNCH_DEPTH: usize = 3;
+
+/// Every command a launcher in `part` may go on to run, as far as its words show.
+fn launched_commands(
+    part: &SimpleCommand,
+    os: HostOs,
+    depth: usize,
+    out: &mut Vec<SimpleCommand>,
+    unreadable: &mut bool,
+) {
+    let found = launched(part);
+    *unreadable |= found.unknown;
+    out.extend(found.commands);
+    for line in &found.lines {
+        if depth >= MAX_LAUNCH_DEPTH {
+            *unreadable = true;
+            continue;
+        }
+        let analysis = analyse_for(line, os);
+        *unreadable |= !analysis.is_clear();
+        for inner in analysis.commands {
+            launched_commands(&inner, os, depth + 1, out, unreadable);
+            out.push(inner);
+        }
+    }
+}
+
+/// Whether a deny or ask rule names `command`. Looser than allow matching, because
+/// here a miss is the unsafe direction: the program is compared by name (`git`
+/// covers `/usr/bin/git`), and options between it and the subcommand are skipped
+/// (`git -C dir push`, `git --no-pager push`). An option may or may not take the
+/// next word as its value, so both readings are tried.
+fn names(rule: &AllowRule, command: &SimpleCommand) -> bool {
+    let Some((program, rest)) = rule.words.split_first() else {
+        return false;
+    };
+    if command.words.is_empty() || program_name(program) != command.program_name() {
+        return false;
+    }
+    let args = command.args();
+    let follows = |at: usize| {
+        args.len() - at >= rest.len()
+            && rest
+                .iter()
+                .zip(&args[at..])
+                .all(|(expected, word)| *expected == word.text)
+    };
+    let mut reachable = vec![false; args.len() + 2];
+    reachable[0] = true;
+    for at in 0..=args.len() {
+        if !reachable[at] {
+            continue;
+        }
+        if follows(at) {
+            return true;
+        }
+        if args.get(at).is_some_and(|word| word.text.starts_with('-')) {
+            reachable[at + 1] = true;
+            reachable[at + 2] = true;
+        }
+    }
+    false
+}
+
+/// Allow rules match on the leading words exactly. Unlike "always allow" matching,
+/// this also names commands that would always ask; the terminal policy then decides.
 fn mentions(rule: &AllowRule, command: &SimpleCommand, os: HostOs) -> bool {
     command.words.len() >= rule.words.len()
         && rule
@@ -548,6 +724,7 @@ mod tests {
         ToolAction::Command {
             command: text.to_owned(),
             directories: Vec::new(),
+            reads: Vec::new(),
         }
     }
 
@@ -555,6 +732,7 @@ mod tests {
         ToolAction::Command {
             command: text.to_owned(),
             directories: directories.to_vec(),
+            reads: Vec::new(),
         }
     }
 
@@ -1178,6 +1356,7 @@ mod tests {
         let command = ToolAction::Command {
             command: "cargo build".into(),
             directories: Vec::new(),
+            reads: Vec::new(),
         };
         assert_eq!(
             decide(&set, &edit, context(PermissionMode::Manual)),
@@ -1274,6 +1453,7 @@ mod tests {
         let command = ToolAction::Command {
             command: "cargo test".into(),
             directories: Vec::new(),
+            reads: Vec::new(),
         };
         assert_eq!(
             decide(&set, &command, context(PermissionMode::Manual)),
@@ -1295,6 +1475,7 @@ mod tests {
                 &ToolAction::Command {
                     command: "eval \"$X\"".into(),
                     directories: Vec::new(),
+                    reads: Vec::new(),
                 },
                 context(PermissionMode::Auto)
             ),
@@ -1342,5 +1523,137 @@ mod tests {
         assert!(!wildcard("https://docs.rs/*", "https://docs.rs"));
         assert!(wildcard("*.env", "config/.env"));
         assert!(!wildcard("*.env", "config/.env.example"));
+    }
+
+    #[test]
+    fn auto_asks_when_a_launcher_hides_something_serious() {
+        let auto = unsandboxed(PermissionMode::Auto);
+        for text in [
+            "sh -c 'rm -rf ~'",
+            "bash -c 'git push --force'",
+            "git ls-files | xargs rm",
+            "env rm -rf x",
+            r#"eval "rm -rf ~""#,
+            "python -c 'import shutil; shutil.rmtree(\"x\")'",
+            "node -e 'require(\"fs\").rmSync(\"x\")'",
+            "deno eval 'Deno.removeSync(\"x\")'",
+            "nohup rm -rf x",
+            "command -p rm -rf x",
+            "find ~ -name '*.bak' -delete",
+            "find . -name '*.bak' -exec rm {} +",
+            "git push --force-with-lease",
+            "git -C . push --force",
+            "git checkout -- .",
+            "echo 'rm -rf ~' | sh",
+            r#"sh -c "$CMD""#,
+        ] {
+            assert_eq!(
+                decide(&PermissionSet::default(), &command(text), auto),
+                Decision::Ask(AskReason::Risky),
+                "{text}"
+            );
+        }
+        for text in [
+            "sh -c 'ls'",
+            "sh -c 'cargo build'",
+            "xargs grep TODO",
+            "git push",
+        ] {
+            assert_eq!(
+                decide(&PermissionSet::default(), &command(text), auto),
+                Decision::Allow,
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn deny_and_ask_rules_follow_the_program_however_it_is_spelled() {
+        let deny = rules(&[command_rule(RuleEffect::Deny, &["git", "push"])]);
+        let ask = rules(&[command_rule(RuleEffect::Ask, &["git", "push"])]);
+        for mode in [
+            PermissionMode::Manual,
+            PermissionMode::Auto,
+            PermissionMode::Bypass,
+        ] {
+            for text in [
+                "git push",
+                "/usr/bin/git push",
+                "git -C . push",
+                "git --no-pager push origin main",
+                "git -c user.name=x push",
+                "env git push",
+                "command git push",
+                "command -x git push",
+                "sh -c 'git push'",
+                "bash -lc 'cd app && git push origin main'",
+                "xargs git push",
+                "ls | xargs -n 1 git push",
+                "sudo -u me git push",
+                "find . -exec git push ;",
+            ] {
+                assert_eq!(
+                    decide(&deny, &command(text), context(mode)),
+                    Decision::Deny(DenyReason::Rule),
+                    "{mode:?} {text}"
+                );
+                assert_eq!(
+                    decide(&ask, &command(text), context(mode)),
+                    Decision::Ask(AskReason::Rule),
+                    "{mode:?} {text}"
+                );
+            }
+            // What a launcher runs can't be read: a deny rule might cover it.
+            for text in [r#"sh -c "$CMD""#, "xargs $CMD", "python -c 'x'"] {
+                assert_eq!(
+                    decide(&deny, &command(text), context(mode)),
+                    Decision::Ask(AskReason::Rule),
+                    "{mode:?} {text}"
+                );
+            }
+        }
+        for (text, expected) in [
+            ("git status", Decision::Allow),
+            ("ls push", Decision::Allow),
+            ("git -C . status", Decision::Ask(AskReason::Mode)),
+            ("sh -c 'git status'", Decision::Ask(AskReason::Mode)),
+        ] {
+            assert_eq!(
+                decide(&deny, &command(text), context(PermissionMode::Manual)),
+                expected,
+                "{text}"
+            );
+        }
+        assert_eq!(
+            decide(&deny, &command("cargo push"), context(PermissionMode::Auto)),
+            Decision::Allow
+        );
+    }
+
+    #[test]
+    fn path_rules_ignore_letter_case_where_the_file_system_does() {
+        let set = rules(&[
+            PermissionRule {
+                effect: RuleEffect::Deny,
+                target: RuleTarget::Read(PathPattern::new("secrets/**").expect("valid")),
+            },
+            PermissionRule {
+                effect: RuleEffect::Ask,
+                target: RuleTarget::Read(PathPattern::new("**/*.env").expect("valid")),
+            },
+        ]);
+        let on = |os| CheckContext {
+            os,
+            ..context(PermissionMode::Auto)
+        };
+        let key = ToolAction::Read(inside("Secrets/key.pem"));
+        let env = ToolAction::Read(inside("config/prod.ENV"));
+        for os in [HostOs::MacOs, HostOs::Windows] {
+            assert_eq!(decide(&set, &key, on(os)), Decision::Deny(DenyReason::Rule));
+            assert_eq!(decide(&set, &env, on(os)), Decision::Ask(AskReason::Rule));
+        }
+        // Linux file systems tell the two names apart.
+        assert_eq!(decide(&set, &key, on(HostOs::Linux)), Decision::Allow);
+        assert_eq!(decide(&set, &env, on(HostOs::Linux)), Decision::Allow);
     }
 }

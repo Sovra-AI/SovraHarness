@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AuthSession, Timestamp};
+use crate::{AuthSession, LocalZone, Timestamp};
 
 #[cfg(test)]
 mod tests;
@@ -48,7 +48,8 @@ pub struct DecisionDraft {
     pub decision: String,
     pub criteria: String,
     pub evidence: Vec<DecisionEvidence>,
-    /// UTC calendar day, YYYY-MM-DD. Acceptance expires at the start of this day.
+    /// Calendar day, YYYY-MM-DD. Acceptance expires at the start of this day on
+    /// the person's clock.
     pub review_on: String,
     pub ends_when: String,
     pub hard_stops: Vec<DecisionStop>,
@@ -118,13 +119,14 @@ pub struct DecisionSummary {
 }
 
 impl DecisionSummary {
-    pub fn status(&self, now: Timestamp) -> DecisionStatus {
+    /// The review falls due at the start of its date on `zone`'s clock.
+    pub fn status(&self, now: Timestamp, zone: &LocalZone) -> DecisionStatus {
         if self.ended {
             DecisionStatus::Ended
         } else if self.blocked {
             DecisionStatus::Blocked
         } else if self.accepted {
-            if review_date(&self.review_on).is_ok_and(|at| now < at) {
+            if review_date(&self.review_on, zone).is_ok_and(|at| now < at) {
                 DecisionStatus::Accepted
             } else {
                 DecisionStatus::ReviewDue
@@ -154,7 +156,8 @@ impl DecisionDraft {
         required(&self.decision, "The decision", 16_384)?;
         required(&self.criteria, "Your criteria", 16_384)?;
         required(&self.ends_when, "What would end this decision", 8_192)?;
-        review_date(&self.review_on)?;
+        // Only the form of the date is checked here; any zone will do.
+        review_date(&self.review_on, &LocalZone::utc())?;
         if self.evidence.is_empty() || self.evidence.len() > 16 || self.hard_stops.len() > 32 {
             return Err(DecisionError(
                 "Include 1–16 cited passages and at most 32 hard stops.".into(),
@@ -173,21 +176,25 @@ impl DecisionDraft {
 
 impl DecisionRecord {
     /// A readable, dated copy. Earlier acceptances are explicitly historical.
-    pub fn text(&self, now: Timestamp) -> String {
+    pub fn text(&self, now: Timestamp, zone: &LocalZone) -> String {
         use std::fmt::Write as _;
         let mut text = format!(
             "Decision record {}\nCopy made {}\n",
             self.id,
-            decision_time(now)
+            decision_time(now, zone)
         );
         if let Ok(summary) = self.summary() {
-            let _ = writeln!(text, "Current status: {}", summary.status(now).label());
+            let _ = writeln!(
+                text,
+                "Current status: {}",
+                summary.status(now, zone).label()
+            );
         }
         for (index, version) in self.versions.iter().enumerate() {
             let draft = &version.draft;
             let _ = write!(
                 text,
-                "\nVersion {} ({})\nDrafted by {} [{}] on {}\n\nQuestion: {}\n\nDecision: {}\n\nOur criteria: {}\n\nReview on (UTC): {}\n\nEnds when: {}\n",
+                "\nVersion {} ({})\nDrafted by {} [{}] on {}\n\nQuestion: {}\n\nDecision: {}\n\nOur criteria: {}\n\nReview on: {}\n\nEnds when: {}\n",
                 index + 1,
                 if index + 1 == self.versions.len() {
                     "current"
@@ -196,7 +203,7 @@ impl DecisionRecord {
                 },
                 version.drafted_by.name,
                 version.drafted_by.account_id,
-                decision_time(version.saved_at),
+                decision_time(version.saved_at, zone),
                 draft.question,
                 draft.decision,
                 draft.criteria,
@@ -231,7 +238,7 @@ impl DecisionRecord {
                     "Accepted by {} [{}] on {}",
                     accepted.by.name,
                     accepted.by.account_id,
-                    decision_time(accepted.at)
+                    decision_time(accepted.at, zone)
                 );
             }
             if let Some(ended) = &version.ended {
@@ -240,7 +247,7 @@ impl DecisionRecord {
                     "Ended by {} [{}] on {}: {}",
                     ended.by.name,
                     ended.by.account_id,
-                    decision_time(ended.at),
+                    decision_time(ended.at, zone),
                     ended.reason
                 );
             }
@@ -321,7 +328,12 @@ impl DecisionRecord {
         Ok(next)
     }
 
-    pub fn can_accept(&self, by: &DecisionPerson, now: Timestamp) -> Result<(), DecisionError> {
+    pub fn can_accept(
+        &self,
+        by: &DecisionPerson,
+        now: Timestamp,
+        zone: &LocalZone,
+    ) -> Result<(), DecisionError> {
         let version = self.current()?;
         require_real_account(by)?;
         if self
@@ -342,7 +354,7 @@ impl DecisionRecord {
                 "Clear each company-written hard stop before acceptance.".into(),
             ));
         }
-        if now >= review_date(&version.draft.review_on)? {
+        if now >= review_date(&version.draft.review_on, zone)? {
             return Err(DecisionError(
                 "The review date has arrived. Save a new version with a future review date.".into(),
             ));
@@ -355,9 +367,10 @@ impl DecisionRecord {
         expected: u64,
         by: DecisionPerson,
         now: Timestamp,
+        zone: &LocalZone,
     ) -> Result<Self, DecisionError> {
         self.check_revision(expected)?;
-        self.can_accept(&by, now)?;
+        self.can_accept(&by, now, zone)?;
         let mut next = self.clone();
         next.versions
             .last_mut()
@@ -406,8 +419,9 @@ fn require_real_account(by: &DecisionPerson) -> Result<(), DecisionError> {
     Ok(())
 }
 
-/// Strict Gregorian date parsing without a clock, timezone, or IO dependency.
-pub fn review_date(value: &str) -> Result<Timestamp, DecisionError> {
+/// Strict Gregorian date parsing without a clock or IO dependency. The date
+/// begins at its first moment on `zone`'s clock: the person's local midnight.
+pub fn review_date(value: &str, zone: &LocalZone) -> Result<Timestamp, DecisionError> {
     let invalid =
         || DecisionError("Use a real review date as YYYY-MM-DD, from 1970 to 9999.".into());
     let bytes = value.as_bytes();
@@ -446,20 +460,26 @@ pub fn review_date(value: &str) -> Result<Timestamp, DecisionError> {
     {
         return Err(invalid());
     }
-    let years: i64 = (1970..year).map(|y| if leap(y) { 366 } else { 365 }).sum();
-    Ok(Timestamp(
-        (years + months[..month - 1].iter().sum::<i64>() + day - 1) * 86_400_000,
-    ))
+    let month = i64::try_from(month).map_err(|_| invalid())?;
+    zone.start_of_day(year, month, day).ok_or_else(invalid)
 }
 
-/// Exact UTC date and minute for a saved action; independent of the viewing machine.
-pub fn decision_time(at: Timestamp) -> String {
-    let (year, month, day, _) = crate::civil_date_from_unix_days(at.0.div_euclid(86_400_000));
-    let minute = at.0.div_euclid(60_000).rem_euclid(1_440);
+/// The date and minute of a saved action on the person's clock, with its
+/// offset written ("2026-12-08 02:00 Dubai time (UTC+4)"), so a copied record
+/// still names the exact moment wherever it is read.
+pub fn decision_time(at: Timestamp, zone: &LocalZone) -> String {
+    let local = zone.local(at);
+    let (year, month, day) = crate::time_zone::civil_from_days(local.days);
+    let place = zone.label(at);
+    let offset = crate::time_zone::offset_words(zone.offset_minutes_at(at));
+    let zone_words = if place == offset {
+        offset
+    } else {
+        format!("{place} ({offset})")
+    };
     format!(
-        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
-        minute / 60,
-        minute % 60
+        "{year:04}-{month:02}-{day:02} {:02}:{:02} {zone_words}",
+        local.hour, local.minute
     )
 }
 

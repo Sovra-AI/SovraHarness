@@ -28,6 +28,23 @@ const README_MERMAID_NEEDLES: &[&str] = &[
     "RunPrompt",
 ];
 
+/// Folders whose Markdown is read, all the way down, besides the checkout's own
+/// top level. `packaging`, `examples` and `skills` hold READMEs and shipped skills
+/// that point into `docs/`; the plugin template is mirrored to a public repository.
+const LINKED_FOLDERS: [&str; 8] = [
+    "docs",
+    ".github",
+    "crates",
+    "tests",
+    "packaging",
+    "examples",
+    "skills",
+    "xtask",
+];
+
+/// Build output and downloaded packages: other people's Markdown, not ours.
+const SKIPPED_FOLDERS: [&str; 2] = ["target", "node_modules"];
+
 pub(crate) fn check(root: &Path) -> anyhow::Result<()> {
     let mut errors = Vec::new();
     for relative in MERMAID_FILES {
@@ -48,7 +65,7 @@ pub(crate) fn check(root: &Path) -> anyhow::Result<()> {
     }
     let mut documents = Vec::new();
     collect_markdown(root, false, &mut documents)?;
-    for directory in ["docs", ".github", "crates", "tests"] {
+    for directory in LINKED_FOLDERS {
         let path = root.join(directory);
         if path.is_dir() {
             collect_markdown(&path, true, &mut documents)?;
@@ -81,6 +98,12 @@ fn collect_markdown(
         let path = entry.path();
         // Never follow a symlink into generated output or outside the checkout.
         if kind.is_dir() && recursive {
+            if SKIPPED_FOLDERS
+                .iter()
+                .any(|skipped| entry.file_name() == *skipped)
+            {
+                continue;
+            }
             collect_markdown(&path, true, documents)?;
         } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "md") {
             documents.push(path);
@@ -238,9 +261,22 @@ fn collect_inline_links(line: &str, line_no: usize, out: &mut Vec<(usize, String
         let Some(end) = after.find(')') else {
             break;
         };
-        out.push((line_no, trim_link_url(&after[..end])));
+        out.push((line_no, inline_link_url(&after[..end])));
         rest = &after[end + 1..];
     }
+}
+
+/// The address inside `(...)`: `path.md`, `path.md "Title"` or `<path with space.md>`.
+/// A title after the address is not part of it.
+fn inline_link_url(inside: &str) -> String {
+    let inside = inside.trim();
+    if inside.starts_with('<') {
+        let address = inside
+            .split_once('>')
+            .map_or(inside, |(address, _)| address);
+        return trim_link_url(address);
+    }
+    trim_link_url(inside.split_whitespace().next().unwrap_or_default())
 }
 
 fn reference_definition(line: &str) -> Option<String> {
@@ -481,5 +517,55 @@ mod tests {
         )
         .unwrap();
         check(&root).expect("nested relative links use the guide's directory");
+    }
+
+    #[test]
+    fn a_link_with_a_title_resolves_to_its_file() {
+        assert_eq!(inline_link_url("path.md \"Title\""), "path.md");
+        assert_eq!(inline_link_url(" path.md#part 'Title' "), "path.md#part");
+        assert_eq!(inline_link_url("<my file.md> \"Title\""), "my file.md");
+        assert_eq!(inline_link_url("path.md"), "path.md");
+        assert_eq!(inline_link_url(""), "");
+        let root = scratch();
+        write_minimal_graphs(&root);
+        fs::write(
+            root.join("docs/guide.md"),
+            "[architecture](architecture.md \"How it fits together\")\n",
+        )
+        .unwrap();
+        check(&root).expect("a title after the address is not part of the path");
+        fs::write(
+            root.join("docs/guide.md"),
+            "[gone](gone.md \"A title does not hide a dead link\")\n",
+        )
+        .unwrap();
+        let message = check(&root).expect_err("dead link").to_string();
+        assert!(message.contains("docs/guide.md"), "{message}");
+    }
+
+    #[test]
+    fn packaging_examples_skills_and_xtask_are_checked_but_build_output_is_not() {
+        for folder in [
+            "packaging/relay",
+            "examples/template",
+            "skills/a-skill",
+            "xtask",
+        ] {
+            let root = scratch();
+            write_minimal_graphs(&root);
+            fs::create_dir_all(root.join(folder)).unwrap();
+            fs::write(root.join(folder).join("README.md"), "[gone](gone.md)\n").unwrap();
+            let message = check(&root)
+                .expect_err("a dead link there must fail")
+                .to_string();
+            assert!(message.contains("README.md"), "{folder}: {message}");
+        }
+        let root = scratch();
+        write_minimal_graphs(&root);
+        for generated in ["examples/plugin/target/doc", "docs/node_modules/pkg"] {
+            fs::create_dir_all(root.join(generated)).unwrap();
+            fs::write(root.join(generated).join("README.md"), "[gone](gone.md)\n").unwrap();
+        }
+        check(&root).expect("other people's Markdown in build output is not ours to check");
     }
 }

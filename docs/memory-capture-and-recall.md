@@ -94,6 +94,16 @@ A question with no usable search terms does not invent a match. The initial
 lexical query does not rewrite itself using earlier conversation turns; explicit
 lookup tools can perform further bounded searches.
 
+Every private turn also carries a standing **About you** profile, independent of
+the question's wording: up to 20 current details about the person, ranked by
+`rank_profile` in core. Notes the person typed come first (at most half the
+places), then extracted details whose subjects name the person (`user`), newest
+first. Each item is grounded against its source like any other evidence, but sent
+without the quote to fit more of the person into 4 KiB. A detail already present
+as a direct match is not repeated, and focused lookup batches omit the profile.
+The extractor is told to name the person `user` on every fact about them, so the
+profile can find them.
+
 Fact ranking uses reciprocal rank fusion, then applies item/byte limits and source
 validation. Meaning search is optional and needs an approved embedding service;
 raw episodes are not embedded. Related facts can supplement primary matches.
@@ -131,10 +141,22 @@ recall results are invalidated.
 | Boundary | Current limit |
 | --- | --- |
 | Initial recall | 2-second runtime deadline |
+| About you profile | 20 statements, 320 bytes each, 4 KiB in total, from the 64 newest candidates |
 | Injected memory | 8 fact items, 8 saved statements, and 16 KiB of encoded context; raw source and background content share that size cap |
 | Primary facts | Up to 6, leaving room for related facts |
 | Lookup batch | Up to 4 searches |
 | Extraction capacity | Default 4 slots; `SOVRA_MEMORY_EXTRACTION_SLOTS` uses the default for zero and is otherwise clamped to 1–16 |
+
+### Reusing reads
+
+A turn asks for evidence again before every model step (after each tool call)
+with the same question. The runtime reader returns its previous result when the
+store's fact revision and remembering generation are unchanged, at the cost of two
+small reads. The profile and recent-detail reads do not depend on the question, so
+one result is shared across turns until any fact is saved, corrected or stopped (each
+moves the fact revision), remembering is paused, or five minutes pass. A store that
+reports revision 0 ("not tracked") never has its reads reused. Partial reads (with a
+notice) are not reused.
 
 Exact constants and validation are in [core recall](../crates/sovra-core/src/memory/recall.rs),
 [ingestion](../crates/sovra-core/src/memory/ingestion.rs),

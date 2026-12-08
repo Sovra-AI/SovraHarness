@@ -57,10 +57,20 @@ impl MemoryDependencyTracker {
         for source in &context.sources {
             self.source(source.source_id.clone());
         }
-        for evidence in context.memories.iter().chain(&context.background) {
-            self.source(EpisodeId(evidence.source_id.clone()));
+        let standing = context
+            .about_you
+            .iter()
+            .map(|detail| (&detail.source_id, &detail.fact_id));
+        for (source_id, fact_id) in context
+            .memories
+            .iter()
+            .chain(&context.background)
+            .map(|evidence| (&evidence.source_id, &evidence.fact_id))
+            .chain(standing)
+        {
+            self.source(EpisodeId(source_id.clone()));
             if let Some(dependencies) = &mut self.dependencies {
-                let fact = FactId(evidence.fact_id.clone());
+                let fact = FactId(fact_id.clone());
                 if !dependencies.facts.contains(&fact) {
                     dependencies.facts.push(fact);
                 }

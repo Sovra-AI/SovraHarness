@@ -6,7 +6,7 @@
 //! members through `Command::Teams`.
 
 use gpui_kit::component::{
-    ActiveTheme as _, Selectable as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
     button::ButtonVariants as _,
     h_flex,
     input::{Input, InputState, Textarea, TextareaState},
@@ -43,6 +43,18 @@ pub(crate) struct TeamView {
     /// Helpers chosen for the next group chat. The lead joins on their own.
     picked: Vec<String>,
     group_hint: Option<String>,
+    /// The helper whose Remove was clicked once; a second click removes it.
+    confirm_remove: Option<String>,
+    /// "Restore original" was clicked once; a second click restores.
+    confirm_reset: bool,
+    /// The form holds changes and the person asked to leave it once.
+    confirm_discard: bool,
+    /// The helper sent to be saved; the form stays until the answer arrives.
+    saving: Option<String>,
+    /// The helper being shared with the group, until the group answers.
+    sharing: Option<String>,
+    /// What came of the last share, shown on that helper's card.
+    share_notice: Option<(String, String)>,
     name: Entity<InputState>,
     icon: Entity<InputState>,
     role: Entity<InputState>,
@@ -69,6 +81,12 @@ impl TeamView {
             error: None,
             picked: Vec::new(),
             group_hint: None,
+            confirm_remove: None,
+            confirm_reset: false,
+            confirm_discard: false,
+            saving: None,
+            sharing: None,
+            share_notice: None,
             name: input("e.g. Grace", window, cx),
             icon: input("One emoji, e.g. 🌻", window, cx),
             role: input("e.g. Garden expert", window, cx),
@@ -86,6 +104,22 @@ impl TeamView {
             .upgrade()
             .map(|shell| shell.read(cx).workspace().team.members.clone())
             .unwrap_or_default()
+    }
+
+    /// Helpers removed since the app started, which can still be put back.
+    fn removed(&self, cx: &Context<Self>) -> Vec<TeamMember> {
+        self.shell
+            .upgrade()
+            .map(|shell| shell.read(cx).workspace().team.removed.clone())
+            .unwrap_or_default()
+    }
+
+    /// Everyone a new helper's handle must differ from: a helper that can
+    /// still be put back keeps its handle, so a new one must not take it.
+    fn taken(&self, cx: &Context<Self>) -> Vec<TeamMember> {
+        let mut taken = self.members(cx);
+        taken.extend(self.removed(cx));
+        taken
     }
 
     fn send(command: TeamCommand, cx: &mut Context<Self>) {
@@ -110,6 +144,117 @@ impl TeamView {
         self.editing = Some(member);
         self.adding = false;
         self.error = None;
+        self.saving = None;
+        self.clear_confirmations();
+        cx.notify();
+    }
+
+    fn clear_confirmations(&mut self) {
+        self.confirm_remove = None;
+        self.confirm_reset = false;
+        self.confirm_discard = false;
+    }
+
+    /// Whether the open form differs from the helper it was opened for.
+    fn form_changed(&self, cx: &Context<Self>) -> bool {
+        let Some(member) = &self.editing else {
+            return false;
+        };
+        [
+            (&self.name, &member.name),
+            (&self.icon, &member.icon),
+            (&self.role, &member.role),
+            (&self.tagline, &member.tagline),
+        ]
+        .into_iter()
+        .any(|(input, saved)| input.read(cx).value().trim() != saved.trim())
+            || self.instructions.read(cx).value().trim() != member.instructions.trim()
+    }
+
+    /// Leaving a changed form asks twice: the first request only marks it and
+    /// returns `false`; the second (or an unchanged form) lets it close.
+    fn may_leave_form(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.confirm_discard || !self.form_changed(cx) {
+            self.confirm_discard = false;
+            return true;
+        }
+        self.confirm_discard = true;
+        cx.notify();
+        false
+    }
+
+    fn close_form(&mut self) {
+        self.editing = None;
+        self.error = None;
+        self.saving = None;
+        self.clear_confirmations();
+    }
+
+    /// The runtime's answer to a save: the form closes only once the helper is
+    /// really saved, and stays with its text when the save was refused.
+    pub(crate) fn team_event(
+        &mut self,
+        event: &sovra_core::teams::TeamEvent,
+        cx: &mut Context<Self>,
+    ) {
+        use sovra_core::teams::TeamEvent;
+        match event {
+            TeamEvent::MemberSaved(member)
+                if self.saving.as_deref() == Some(member.id.as_str()) =>
+            {
+                self.close_form();
+            }
+            TeamEvent::Error(message) if self.saving.take().is_some() => {
+                self.error = Some(message.clone());
+            }
+            TeamEvent::MemberRemoved { id } => {
+                self.picked.retain(|picked| picked != id);
+                if self.opened.as_deref() == Some(id.as_str()) {
+                    self.opened = None;
+                }
+            }
+            TeamEvent::Loaded { .. } | TeamEvent::MemberSaved(_) | TeamEvent::Error(_) => {}
+        }
+        cx.notify();
+    }
+
+    /// The group's answer to "Share with my group".
+    pub(crate) fn group_event(
+        &mut self,
+        event: &sovra_core::group::GroupEvent,
+        cx: &mut Context<Self>,
+    ) {
+        use sovra_core::group::GroupEvent;
+        let notice = match event {
+            GroupEvent::Shared { group_name, .. } => format!("Shared with {group_name}."),
+            GroupEvent::Problem(problem) => problem.message().to_owned(),
+            _ => return,
+        };
+        if let Some(id) = self.sharing.take() {
+            self.share_notice = Some((id, notice));
+            cx.notify();
+        }
+    }
+
+    fn share(&mut self, id: &str, template: sovra_core::group::Template, cx: &mut Context<Self>) {
+        if self.sharing.is_some() {
+            return;
+        }
+        let sent = cx.global::<RuntimeClient>().0.send(Command::Group(
+            sovra_core::group::GroupCommand::ShareTemplate {
+                template,
+                with: None,
+            },
+        ));
+        if sent.is_ok() {
+            self.sharing = Some(id.to_owned());
+            self.share_notice = None;
+        } else {
+            self.share_notice = Some((
+                id.to_owned(),
+                "Sovra could not share this helper. Try again.".into(),
+            ));
+        }
         cx.notify();
     }
 
@@ -126,7 +271,7 @@ impl TeamView {
             cx.notify();
             return;
         }
-        member.icon = read(&self.icon, cx).chars().take(4).collect();
+        member.icon = icon_from(&read(&self.icon, cx));
         if member.icon.is_empty() {
             "🙂".clone_into(&mut member.icon);
         }
@@ -138,16 +283,27 @@ impl TeamView {
             .trim()
             .clone_into(&mut member.instructions);
         if member.id.is_empty() {
-            member.id = member_id_for(&member.name, &self.members(cx));
+            member.id = member_id_for(&member.name, &self.taken(cx));
         }
-        Self::send(TeamCommand::SaveMember(member), cx);
-        self.editing = None;
-        self.error = None;
+        let id = member.id.clone();
+        if cx
+            .global::<RuntimeClient>()
+            .0
+            .send(Command::Teams(TeamCommand::SaveMember(member)))
+            .is_ok()
+        {
+            self.saving = Some(id);
+            self.error = None;
+        } else {
+            self.error =
+                Some("Sovra could not start saving. Your helper is still here; try again.".into());
+        }
+        self.clear_confirmations();
         cx.notify();
     }
 
     fn add_from(&mut self, template: TeamMember, window: &mut Window, cx: &mut Context<Self>) {
-        let members = self.members(cx);
+        let members = self.taken(cx);
         let mut member = template;
         member.id = if members.iter().any(|m| m.id == member.id) {
             member_id_for(&member.name, &members)
@@ -185,11 +341,24 @@ impl Render for TeamView {
         if let Some(member) = &self.editing {
             page = page.child(self.form(member, cx));
         } else if let Some((index, member)) = &opened {
+            let share_state = if self.sharing.as_deref() == Some(member.id.as_str()) {
+                ShareState::Sharing
+            } else if let Some((_, notice)) = self
+                .share_notice
+                .as_ref()
+                .filter(|(id, _)| *id == member.id)
+            {
+                ShareState::Told(notice.clone())
+            } else {
+                ShareState::Idle
+            };
             page = page.child(opened_helper(
                 member,
                 *index,
                 can_share,
                 self.picked.iter().any(|id| id == &member.id),
+                self.confirm_remove.as_deref() == Some(member.id.as_str()),
+                share_state,
                 cx,
             ));
         }
@@ -209,6 +378,7 @@ impl Render for TeamView {
                     )
                 })),
         );
+        page = page.children(self.removed_section(cx));
         page = page.child(how_it_works(cx));
         page = page.child(self.add_section(&members, cx));
         v_flex()
@@ -224,6 +394,62 @@ impl Render for TeamView {
 }
 
 impl TeamView {
+    /// The runtime's last refusal, unless the open form is already showing it.
+    fn roster_error(&self, cx: &Context<Self>) -> Option<String> {
+        let error = self
+            .shell
+            .upgrade()
+            .and_then(|shell| shell.read(cx).workspace().team.error.clone())?;
+        (self.error.as_deref() != Some(error.as_str())).then_some(error)
+    }
+
+    /// Helpers removed since the app started, each with a way back. Nothing a
+    /// person wrote for a helper is lost to one slip.
+    fn removed_section(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let removed = self.removed(cx);
+        if removed.is_empty() {
+            return None;
+        }
+        let t = design::tokens(cx);
+        Some(
+            v_flex()
+                .id("team-removed")
+                .test_support()
+                .w_full()
+                .gap(t.space.small)
+                .children(removed.into_iter().enumerate().map(|(index, member)| {
+                    let line = format!("You removed {}.", member.name);
+                    h_flex()
+                        .w_full()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(t.space.small)
+                        .child(
+                            div()
+                                .id(("team-removed-line", index))
+                                .test_support()
+                                .aria_label(line.clone())
+                                .min_w_0()
+                                .sovra_text(TextRole::Caption, cx)
+                                .text_color(t.text_secondary)
+                                .child(line),
+                        )
+                        .child(
+                            design::button(("team-member-restore", index), "Put back", cx)
+                                .small()
+                                .flex_shrink_0()
+                                .accessibility_label(format!(
+                                    "Put {} back on your team",
+                                    member.name
+                                ))
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    Self::send(TeamCommand::SaveMember(member.clone()), cx);
+                                })),
+                        )
+                })),
+        )
+    }
+
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
         let intro = "A group of AI helpers, each good at something different. A question can ask one helper or several, and the same helper can answer two parts at once.";
@@ -249,6 +475,14 @@ impl TeamView {
                         design::button("team-start-group", "Start a group chat", cx)
                             .flex_shrink_0()
                             .on_click(cx.listener(|view, _, _, cx| {
+                                // A helper removed or switched off since it was
+                                // picked cannot join (and cannot be un-picked).
+                                let members = view.members(cx);
+                                view.picked.retain(|id| {
+                                    members
+                                        .iter()
+                                        .any(|m| m.id == *id && m.active && !m.conductor)
+                                });
                                 if view.picked.len() < 2 {
                                     view.group_hint = Some("Pick at least two helpers.".into());
                                     cx.notify();
@@ -275,6 +509,15 @@ impl TeamView {
                             })),
                     ),
             )
+            .children(self.roster_error(cx).map(|message| {
+                div()
+                    .id("team-error")
+                    .test_support()
+                    .aria_label(message.clone())
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(cx.theme().danger)
+                    .child(message)
+            }))
             .children(self.group_hint.clone().map(|hint| {
                 div()
                     .id("team-group-hint")
@@ -307,13 +550,26 @@ impl TeamView {
         };
         let reset = member.builtin.then(|| {
             let id = member.id.clone();
-            design::button("team-form-reset", "Restore original", cx)
-                .ghost()
-                .on_click(cx.listener(move |view, _, _, cx| {
+            design::button(
+                "team-form-reset",
+                if self.confirm_reset {
+                    "Click again to restore"
+                } else {
+                    "Restore original"
+                },
+                cx,
+            )
+            .ghost()
+            .on_click(cx.listener(move |view, _, _, cx| {
+                if view.confirm_reset {
                     Self::send(TeamCommand::ResetMember { id: id.clone() }, cx);
-                    view.editing = None;
-                    cx.notify();
-                }))
+                    view.close_form();
+                } else {
+                    view.clear_confirmations();
+                    view.confirm_reset = true;
+                }
+                cx.notify();
+            }))
         });
         v_flex()
             .id("team-member-form")
@@ -380,17 +636,34 @@ impl TeamView {
                     .flex_wrap()
                     .gap(t.space.small)
                     .child(
-                        design::primary_button("team-form-save", "Save helper", cx)
-                            .on_click(cx.listener(|view, _, _, cx| view.save(cx))),
+                        design::primary_button(
+                            "team-form-save",
+                            if self.saving.is_some() {
+                                "Saving…"
+                            } else {
+                                "Save helper"
+                            },
+                            cx,
+                        )
+                        .disabled(self.saving.is_some())
+                        .on_click(cx.listener(|view, _, _, cx| view.save(cx))),
                     )
                     .child(
-                        design::button("team-form-cancel", "Cancel", cx).on_click(cx.listener(
-                            |view, _, _, cx| {
-                                view.editing = None;
-                                view.error = None;
-                                cx.notify();
+                        design::button(
+                            "team-form-cancel",
+                            if self.confirm_discard {
+                                "Click again to discard changes"
+                            } else {
+                                "Cancel"
                             },
-                        )),
+                            cx,
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            if view.may_leave_form(cx) {
+                                view.close_form();
+                                cx.notify();
+                            }
+                        })),
                     )
                     .children(reset),
             )
@@ -402,10 +675,15 @@ impl TeamView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
-        let templates: Vec<TeamMember> = helper_templates()
-            .into_iter()
-            .filter(|template| !members.iter().any(|m| m.name == template.name))
-            .collect();
+        // Only built while the ideas are showing.
+        let templates: Vec<TeamMember> = if self.adding {
+            helper_templates()
+                .into_iter()
+                .filter(|template| !members.iter().any(|m| m.name == template.name))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut section = v_flex()
             .id("team-add")
             .test_support()
@@ -617,9 +895,12 @@ fn member_card(
         t.chat.action_idle_opacity
     })
     .on_click(cx.listener(move |view, _, _, cx| {
+        // A form with changes is kept until the person asks twice.
+        if !view.may_leave_form(cx) {
+            return;
+        }
+        view.close_form();
         view.opened = Some(id.clone());
-        view.editing = None;
-        view.error = None;
         cx.notify();
     }))
     .child(member_identity(member, cx))
@@ -634,11 +915,20 @@ fn member_card(
     )
 }
 
+/// Where "Share with my group" stands for the open helper.
+enum ShareState {
+    Idle,
+    Sharing,
+    Told(String),
+}
+
 fn opened_helper(
     member: &TeamMember,
     index: usize,
     can_share: bool,
     picked: bool,
+    confirm_remove: bool,
+    share_state: ShareState,
     cx: &mut Context<TeamView>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
@@ -660,18 +950,36 @@ fn opened_helper(
             expertise: member.expertise.clone(),
             personality: member.personality.clone(),
         };
-        design::button(("team-member-share", index), "Share with my group", cx)
-            .ghost()
-            .small()
-            .on_click(cx.listener(move |_, _, _, cx| {
-                let _ = cx.global::<RuntimeClient>().0.send(Command::Group(
-                    sovra_core::group::GroupCommand::ShareTemplate {
-                        template: template.clone(),
-                        with: None,
-                    },
-                ));
-            }))
+        let id = member.id.clone();
+        let sharing = matches!(share_state, ShareState::Sharing);
+        design::button(
+            ("team-member-share", index),
+            if sharing {
+                "Sharing…"
+            } else {
+                "Share with my group"
+            },
+            cx,
+        )
+        .ghost()
+        .small()
+        .disabled(sharing)
+        .on_click(cx.listener(move |view, _, _, cx| {
+            view.share(&id, template.clone(), cx);
+        }))
     });
+    let share_notice = match share_state {
+        ShareState::Told(notice) => Some(
+            div()
+                .id(("team-member-share-notice", index))
+                .test_support()
+                .aria_label(notice.clone())
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(t.text_secondary)
+                .child(notice),
+        ),
+        ShareState::Idle | ShareState::Sharing => None,
+    };
     let toggled = member.clone();
     let edited = member.clone();
     let asked = member.id.clone();
@@ -679,12 +987,26 @@ fn opened_helper(
     let pick_id = member.id.clone();
     let remove = (!member.builtin).then(|| {
         let id = member.id.clone();
-        design::button(("team-member-remove", index), "Remove", cx)
-            .ghost()
-            .small()
-            .on_click(cx.listener(move |_, _, _, cx| {
+        design::button(
+            ("team-member-remove", index),
+            if confirm_remove {
+                "Click again to remove"
+            } else {
+                "Remove"
+            },
+            cx,
+        )
+        .ghost()
+        .small()
+        .on_click(cx.listener(move |view, _, _, cx| {
+            if view.confirm_remove.as_deref() == Some(id.as_str()) {
+                view.confirm_remove = None;
                 TeamView::send(TeamCommand::RemoveMember { id: id.clone() }, cx);
-            }))
+            } else {
+                view.confirm_remove = Some(id.clone());
+            }
+            cx.notify();
+        }))
     });
     v_flex()
         .id("team-member-open")
@@ -795,6 +1117,52 @@ fn opened_helper(
                 .children(share)
                 .children(remove),
         )
+        .children(share_notice)
+}
+
+/// A helper's picture from what was typed: the first whole emoji, plus any more
+/// that fit in four characters. Counting characters alone cut a family or flag
+/// emoji (several joined characters) in the middle.
+fn icon_from(text: &str) -> String {
+    const LIMIT: usize = 4;
+    let joins_previous = |c: char| {
+        matches!(
+            c,
+            '\u{200D}' | '\u{FE0E}' | '\u{FE0F}' | '\u{20E3}' | '\u{1F3FB}'..='\u{1F3FF}'
+                | '\u{E0020}'..='\u{E007F}'
+        )
+    };
+    let flag_letter = |c: char| ('\u{1F1E6}'..='\u{1F1FF}').contains(&c);
+    let mut icon = String::new();
+    let mut taken = 0;
+    let mut chars = text.chars().peekable();
+    while let Some(first) = chars.next() {
+        let mut cluster = String::from(first);
+        if flag_letter(first)
+            && let Some(second) = chars.next_if(|c| flag_letter(*c))
+        {
+            cluster.push(second);
+        }
+        while let Some(joiner) = chars.next_if(|c| joins_previous(*c)) {
+            cluster.push(joiner);
+            // What follows a joiner belongs to the same picture.
+            if joiner == '\u{200D}'
+                && let Some(joined) = chars.next()
+            {
+                cluster.push(joined);
+            }
+        }
+        let size = cluster.chars().count();
+        if taken > 0 && taken + size > LIMIT {
+            break;
+        }
+        icon.push_str(&cluster);
+        taken += size;
+        if taken >= LIMIT {
+            break;
+        }
+    }
+    icon
 }
 
 /// In the chat box: opens a new helper chat and leaves this conversation alone.
@@ -849,7 +1217,7 @@ pub(crate) fn composer_team_button(
 pub(crate) fn composer_team_note(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     if let Some(activity) = live_team_activity(shell) {
         return Some(
-            crate::agui_widgets::render_docked_team_board(&activity, cx).into_any_element(),
+            crate::agui_widgets::render_docked_team_board(activity, cx).into_any_element(),
         );
     }
     let blurb = sovra_core::teams::room_blurb(&shell.state.room, &shell.state.team.members)?;
@@ -897,16 +1265,44 @@ pub(crate) fn composer_team_note(shell: &Shell, cx: &mut Context<Shell>) -> Opti
 }
 
 /// The team card of the turn that is still running in this conversation.
-fn live_team_activity(shell: &Shell) -> Option<sovra_core::teams::TeamActivity> {
+///
+/// Only the running turn is looked at (the replies after the person's last
+/// message): a board left unfinished by an earlier turn that failed or was
+/// stopped must not dock over later answers.
+fn live_team_activity(shell: &Shell) -> Option<&sovra_core::teams::TeamActivity> {
     if !shell.state.is_generating {
         return None;
     }
-    shell.state.messages.iter().rev().find_map(|message| {
-        message.widgets.iter().find_map(|widget| match widget {
-            sovra_core::AgUiWidget::TeamActivity(activity) if !activity.finished => {
-                Some(activity.clone())
-            }
-            _ => None,
+    shell
+        .state
+        .messages
+        .iter()
+        .rev()
+        .take_while(|message| message.role != sovra_core::MessageRole::User)
+        .find_map(|message| {
+            message.widgets.iter().find_map(|widget| match widget {
+                sovra_core::AgUiWidget::TeamActivity(activity) if !activity.finished => {
+                    Some(activity)
+                }
+                _ => None,
+            })
         })
-    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::icon_from;
+
+    #[test]
+    fn a_helper_picture_is_never_cut_inside_an_emoji() {
+        let family = "👨\u{200D}👩\u{200D}👧\u{200D}👦";
+        assert_eq!(icon_from(family), family);
+        assert_eq!(icon_from(&format!("{family} and more")), family);
+        assert_eq!(icon_from("🇦🇪🇫🇷🇩🇪"), "🇦🇪🇫🇷");
+        assert_eq!(icon_from("👋🏽👋🏽👋🏽"), "👋🏽👋🏽");
+        assert_eq!(icon_from("❤\u{FE0F}"), "❤\u{FE0F}");
+        assert_eq!(icon_from("🌻"), "🌻");
+        assert_eq!(icon_from("abcdef"), "abcd");
+        assert_eq!(icon_from(""), "");
+    }
 }

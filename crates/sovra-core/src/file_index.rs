@@ -104,6 +104,9 @@ pub struct IndexedRoot {
     pub auto_refresh: bool,
     #[serde(default)]
     pub scan_options: ScanOptions,
+    /// The person marked this folder OK to train on. Off until they do.
+    #[serde(default)]
+    pub train_ok: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,6 +216,11 @@ pub enum IndexCommand {
     SetScanOptions {
         root_id: String,
         options: ScanOptions,
+    },
+    /// Mark the folder OK to train on, or take the mark away.
+    SetTrainOk {
+        root_id: String,
+        enabled: bool,
     },
     ConfigureSemantic {
         root_id: String,
@@ -548,8 +556,15 @@ impl IndexState {
                         self.passages.retain(|p| p.reference.root_id != root.id);
                         self.search_completed = false;
                     }
+                    // A scan reports the folder as it read it when the scan
+                    // began; the training mark may have changed since, and only
+                    // a full list carries the stored one.
+                    let train_ok = current.train_ok;
                     current.clone_from(root);
-                } else {
+                    current.train_ok = train_ok;
+                } else if !self.revoked_roots.contains(&root.id) {
+                    // A scan's last report can arrive after its folder was
+                    // removed; it must not put the folder back on the list.
                     self.roots.push(root.clone());
                 }
                 self.roots.sort_by(|a, b| a.path.cmp(&b.path));
@@ -673,6 +688,25 @@ pub trait FileIndex: Send + Sync + std::fmt::Debug {
             "Folder inclusion settings are unavailable in this session.".into(),
         ))
     }
+    /// Changes only the folder's training mark. It must not wait for a scan of
+    /// that folder, and a scan finishing afterwards must keep the new mark.
+    fn set_train_ok(&self, _: &str, _: bool) -> Result<(), IndexError> {
+        Err(IndexError(
+            "Marking folders OK to train on is unavailable in this session.".into(),
+        ))
+    }
+    /// About how many bytes of current text the folder holds, counted cheaply
+    /// (search headers included), so a reader can share room fairly before
+    /// reading anything.
+    fn training_size(&self, _root_id: &str) -> Result<u64, IndexError> {
+        Ok(0)
+    }
+    /// The current text of the folder, one string per file in path order,
+    /// without the search headers. Stops once `max_bytes` have been returned,
+    /// so a huge folder is never read whole.
+    fn training_text(&self, _root_id: &str, _max_bytes: usize) -> Result<Vec<String>, IndexError> {
+        Ok(Vec::new())
+    }
     /// Installs bounded native watches. Runtime performs periodic reconciliation
     /// even when this succeeds; callbacks may only mark a scope dirty.
     fn watch(
@@ -691,6 +725,15 @@ pub trait FileIndex: Send + Sync + std::fmt::Debug {
         self.search(query)
     }
     fn read(&self, reference: &PassageRef) -> Result<IndexPassage, IndexError>;
+    /// Reads several passages, one result per reference in the same order.
+    /// A search re-reads every passage it is about to return; a store can
+    /// answer that in one query instead of one per passage.
+    fn read_many(&self, references: &[PassageRef]) -> Vec<Result<IndexPassage, IndexError>> {
+        references
+            .iter()
+            .map(|reference| self.read(reference))
+            .collect()
+    }
     /// Read a keyset page without recounting a large folder on every expansion.
     fn map_folder(
         &self,
@@ -1059,6 +1102,7 @@ mod tests {
             completed_at: Some(1),
             auto_refresh: true,
             scan_options: ScanOptions::default(),
+            train_ok: false,
         };
         state.roots.push(root.clone());
         assert_eq!(state.capture_summary(), "1 folder connected. 1 checked.");
@@ -1088,6 +1132,72 @@ mod tests {
             state.capture_summary(),
             "7 folders connected. 1 reading now. 1 waiting to be read. 1 paused. 1 checked. 4 with items to review."
         );
+    }
+
+    /// Regression: a removed folder's last scan report put it back on the list.
+    #[test]
+    fn a_late_scan_report_does_not_bring_back_a_removed_folder() {
+        let root = IndexedRoot {
+            id: "chosen".into(),
+            path: "/chosen".into(),
+            status: IndexStatus::Scanning,
+            progress: IndexProgress::default(),
+            issues: vec![],
+            completed_at: None,
+            auto_refresh: true,
+            scan_options: ScanOptions::default(),
+            train_ok: false,
+        };
+        let mut state = IndexState::default();
+        state.apply(&IndexEvent::Roots(vec![root.clone()]));
+        state.apply(&IndexEvent::Roots(vec![]));
+        state.apply(&IndexEvent::Progress(IndexedRoot {
+            status: IndexStatus::Cancelled,
+            ..root.clone()
+        }));
+        assert_eq!(state.roots, []);
+        // A folder never listed is still shown from its first report, and one
+        // added again is shown again.
+        state.apply(&IndexEvent::Progress(IndexedRoot {
+            id: "new".into(),
+            path: "/new".into(),
+            ..root.clone()
+        }));
+        assert_eq!(state.roots.len(), 1);
+        state.apply(&IndexEvent::Roots(vec![root.clone()]));
+        state.apply(&IndexEvent::Progress(root));
+        assert_eq!(state.roots.len(), 1);
+        assert_eq!(state.roots[0].id, "chosen");
+    }
+
+    #[test]
+    fn a_scans_progress_keeps_the_training_mark_and_a_list_changes_it() {
+        let root = IndexedRoot {
+            id: "chosen".into(),
+            path: "/chosen".into(),
+            status: IndexStatus::Ready,
+            progress: IndexProgress::default(),
+            issues: vec![],
+            completed_at: Some(1),
+            auto_refresh: true,
+            scan_options: ScanOptions::default(),
+            train_ok: true,
+        };
+        let mut state = IndexState::default();
+        state.apply(&IndexEvent::Roots(vec![root.clone()]));
+        // The scan read the folder before the mark was switched on.
+        state.apply(&IndexEvent::Progress(IndexedRoot {
+            status: IndexStatus::Scanning,
+            train_ok: false,
+            ..root.clone()
+        }));
+        assert_eq!(state.roots[0].status, IndexStatus::Scanning);
+        assert!(state.roots[0].train_ok);
+        state.apply(&IndexEvent::Roots(vec![IndexedRoot {
+            train_ok: false,
+            ..root
+        }]));
+        assert!(!state.roots[0].train_ok);
     }
 
     #[test]
@@ -1277,6 +1387,7 @@ exact words"
             completed_at: None,
             auto_refresh: false,
             scan_options: ScanOptions::default(),
+            train_ok: false,
         }]));
         let request_id = state.begin_search();
         let passage = IndexPassage {
@@ -1322,6 +1433,7 @@ exact words"
             completed_at: None,
             auto_refresh: false,
             scan_options: ScanOptions::default(),
+            train_ok: false,
         }]));
         let request_id = state.begin_search();
         let passage = IndexPassage {

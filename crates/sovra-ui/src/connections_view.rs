@@ -22,8 +22,8 @@ use sovra_core::connection_catalogue::{
     LinkPhase, catalogue_from, whatsapp_phase,
 };
 use sovra_core::connections::{
-    ConnectionCommand, ConnectionsState, TelegramSettings, TelegramStatus, WhatsAppQrTicket,
-    WhatsAppSettings, WhatsAppStatus,
+    ChannelKind, ConnectionCommand, ConnectionsState, TelegramSettings, TelegramStatus,
+    WhatsAppQrTicket, WhatsAppSettings, WhatsAppStatus,
 };
 use sovra_core::models::ProviderKind;
 
@@ -152,6 +152,7 @@ impl ModelsView {
 
         if let WhatsAppStatus::Connected { device, online } = &state.whatsapp {
             let settings = state.settings;
+            let waiting_whatsapp = state.waiting_for_reconnect.contains(&ChannelKind::WhatsApp);
             section = section
                 .child(
                     v_flex()
@@ -172,11 +173,16 @@ impl ModelsView {
                                     "Shows as “{}” under Linked devices on your phone. Messages are end-to-end encrypted.",
                                     device.companion_name
                                 )
+                            } else if waiting_whatsapp {
+                                "Not connected. Press Reconnect to try again.".to_owned()
                             } else {
                                 "Reconnecting to WhatsApp…".to_owned()
                             },
                             cx,
                         ))
+                        .children((!*online).then(|| {
+                            reconnect_button("whatsapp-reconnect", ChannelKind::WhatsApp, cx)
+                        }))
                         .child(
                             h_flex()
                                 .w_full()
@@ -443,14 +449,44 @@ impl ModelsView {
                             cx,
                         ))
                         .child(
-                            div()
-                                .px(t.space.small)
-                                .py(t.space.hair)
-                                .rounded(t.radius.input)
-                                .bg(t.nav_active_background)
-                                .sovra_text(TextRole::SectionTitle, cx)
-                                .text_color(cx.theme().link)
-                                .child(code.clone()),
+                            h_flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(t.space.small)
+                                .child(
+                                    // A status: the code is replaced after ten minutes
+                                    // or a few wrong tries, and the new one is said.
+                                    div()
+                                        .id("telegram-code")
+                                        .test_support()
+                                        .role(gpui_kit::Role::Status)
+                                        .aria_label(format!("Code {code}"))
+                                        .px(t.space.small)
+                                        .py(t.space.hair)
+                                        .rounded(t.radius.input)
+                                        .bg(t.nav_active_background)
+                                        .sovra_text(TextRole::SectionTitle, cx)
+                                        .text_color(cx.theme().link)
+                                        .child(code.clone()),
+                                )
+                                .child({
+                                    let code = code.clone();
+                                    design::button("telegram-copy-code", "Copy code", cx)
+                                        .small()
+                                        .accessibility_label("Copy the code to paste into Telegram")
+                                        .on_click(move |_, _, cx| {
+                                            cx.write_to_clipboard(
+                                                gpui_kit::ClipboardItem::new_string(code.clone()),
+                                            );
+                                        })
+                                }),
+                        )
+                        .child(
+                            caption(
+                                "Send the numbers exactly as shown, with no spaces. The code works for about ten minutes and a few tries. If it changes here, send the new one.",
+                                cx,
+                            )
+                            .whitespace_normal(),
                         ),
                 );
             }
@@ -477,11 +513,16 @@ impl ModelsView {
                         .child(caption(
                             if *online {
                                 "Message your bot in Telegram and Sovra replies there.".to_owned()
+                            } else if state.waiting_for_reconnect.contains(&ChannelKind::Telegram) {
+                                "Not connected. Press Reconnect to try again.".to_owned()
                             } else {
                                 "Reconnecting to Telegram…".to_owned()
                             },
                             cx,
                         ))
+                        .children((!*online).then(|| {
+                            reconnect_button("telegram-reconnect", ChannelKind::Telegram, cx)
+                        }))
                         .child(
                             h_flex()
                                 .w_full()
@@ -719,6 +760,22 @@ impl ModelsView {
     }
 }
 
+/// Brings a linked account that is not connected back now, keeping its link.
+fn reconnect_button(
+    id: &'static str,
+    channel: ChannelKind,
+    cx: &mut Context<ModelsView>,
+) -> impl IntoElement + use<> {
+    h_flex().child(
+        design::button(id, "Reconnect", cx)
+            .small()
+            .accessibility_label(format!("Reconnect {}", channel.label()))
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.send_connection(ConnectionCommand::Reconnect { channel }, cx);
+            })),
+    )
+}
+
 /// QR codes have at most 177 modules a side, so the count always fits exactly.
 fn cells_f32(count: usize) -> f32 {
     u16::try_from(count).map_or(f32::MAX, f32::from)
@@ -824,16 +881,19 @@ impl ModelsView {
         cx: &mut Context<Self>,
     ) {
         self.manual_form = None;
+        self.discard_confirm = false;
         if kind == CatalogueKind::WebAddress
             && self.services_screen.mode == crate::service_connect_view::AddMode::RaspberryPi
         {
             self.services_screen.mode = crate::service_connect_view::AddMode::Web;
         }
+        // An account that only needs signing in again goes straight to it. A
+        // saved setup that was never connected keeps its Connect, Edit setup and
+        // Forget setup buttons: opening the card does not start a browser sign-in.
         if kind == CatalogueKind::Microsoft
             && matches!(
                 self.microsoft.state,
-                sovra_core::microsoft::MicrosoftState::NotConnected
-                    | sovra_core::microsoft::MicrosoftState::NeedsSignIn(_)
+                sovra_core::microsoft::MicrosoftState::NeedsSignIn(_)
             )
         {
             let _ = cx.global::<RuntimeClient>().0.send(Command::Microsoft(
@@ -1246,17 +1306,54 @@ impl ModelsView {
             .min_w_0()
             .gap(t.space.medium)
             .child(
-                design::button("connections-back", "All connections", cx).on_click(cx.listener(
-                    |view, _, _, cx| {
-                        view.open_kind = None;
-                        view.storage_form = None;
-                        view.storage_remove_confirm = None;
-                        view.connection_form = None;
-                        view.form_subscriptions.clear();
-                        view.manual_form = None;
-                        cx.notify();
-                    },
-                )),
+                h_flex()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .child(
+                        design::button(
+                            "connections-back",
+                            if self.discard_confirm {
+                                "Discard what you typed and go back"
+                            } else {
+                                "All connections"
+                            },
+                            cx,
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            // Never lose work on one press: a half-filled form
+                            // asks first, as Remove and Unlink do.
+                            let typing = view.storage_form_has_typing(cx)
+                                || view
+                                    .connection_form
+                                    .as_ref()
+                                    .is_some_and(|form| form.has_typing(cx))
+                                || view
+                                    .manual_form
+                                    .as_ref()
+                                    .is_some_and(|form| form.has_typing(cx));
+                            if typing && !view.discard_confirm {
+                                view.discard_confirm = true;
+                                cx.notify();
+                                return;
+                            }
+                            view.discard_confirm = false;
+                            view.open_kind = None;
+                            view.drop_storage_form();
+                            view.storage_remove_confirm = None;
+                            view.connection_form = None;
+                            view.form_subscriptions.clear();
+                            view.manual_form = None;
+                            cx.notify();
+                        })),
+                    )
+                    .children(self.discard_confirm.then(|| {
+                        design::button("connections-back-stay", "Keep editing", cx)
+                            .ghost()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.discard_confirm = false;
+                                cx.notify();
+                            }))
+                    })),
             )
             .children(feedback)
             .child(editor)

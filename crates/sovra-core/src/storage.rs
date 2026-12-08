@@ -62,11 +62,17 @@ fn invalid(text: &str) -> StorageError {
 pub struct StorageSecret(String);
 
 impl StorageSecret {
-    /// Trims what was typed; `None` when nothing is left. A leading `?` on a
-    /// pasted shared access signature is dropped.
+    /// Trims what was typed; `None` when nothing is left. The one leading `?` on a
+    /// pasted shared access signature is dropped. Any other secret keeps its `?`:
+    /// a password may start with one.
     pub fn new(value: impl Into<String>) -> Option<Self> {
         let value: String = value.into();
-        let value = value.trim().trim_start_matches('?').trim();
+        let value = value.trim();
+        // A signature is a query string that always carries its `sig=` part.
+        let value = value
+            .strip_prefix('?')
+            .filter(|rest| rest.split('&').any(|part| part.starts_with("sig=")))
+            .unwrap_or(value);
         (!value.is_empty()).then(|| Self(value.to_owned()))
     }
 
@@ -483,7 +489,8 @@ impl Listing {
         self.entries.sort_by(|a, b| {
             b.folder
                 .cmp(&a.folder)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                // Same order as comparing lowercase copies, without building them.
+                .then_with(|| crate::text_search::cmp_ignore_case(&a.name, &b.name))
                 .then_with(|| a.path.cmp(&b.path))
         });
         self.entries.dedup_by(|a, b| a.path == b.path);
@@ -632,6 +639,16 @@ pub trait StorageConnector: Send + Sync + std::fmt::Debug {
         path: &str,
         max_bytes: usize,
     ) -> Result<Vec<u8>, StorageError>;
+    /// Whether a file is already at `path`, asked about that exact file and
+    /// not read from a folder listing (a listing shows only its first page).
+    /// A refusal is an error, never "not there": the caller must not take it
+    /// as permission to overwrite.
+    async fn exists(
+        &self,
+        place: &StoragePlace,
+        secret: &StorageSecret,
+        path: &str,
+    ) -> Result<bool, StorageError>;
     /// Saves `bytes` as the file at `path`, replacing one already there.
     async fn write(
         &self,
@@ -678,9 +695,13 @@ pub enum StorageCommand {
     /// Read the saved places and check each one.
     Load,
     /// Check, then add or replace a place. `secret: None` keeps the saved one.
+    /// `token` comes back in the answer ([`StorageEvent::Saved`] or
+    /// [`StorageEvent::SaveRefused`]), so the page can tell which form's save
+    /// was answered.
     Save {
         place: StoragePlace,
         secret: Option<StorageSecret>,
+        token: u64,
     },
     /// Forget a place and its secret on this computer. Files in it are untouched.
     Remove {
@@ -705,13 +726,18 @@ pub enum StorageEvent {
         id: String,
         status: PlaceStatus,
     },
-    /// A save worked; the form can close.
+    /// A save worked; the form that sent `token` can close.
     Saved {
         id: String,
         name: String,
+        token: u64,
     },
-    /// A save was refused; the form stays open with this message.
-    SaveRefused(String),
+    /// A save was refused; the form that sent `token` stays open with this
+    /// message.
+    SaveRefused {
+        message: String,
+        token: u64,
+    },
     Listing {
         id: String,
         folder: String,
@@ -740,6 +766,9 @@ pub struct StorageBook {
     pub refused: Option<String>,
     /// Set by the last successful save, so the form closes.
     pub saved: Option<String>,
+    /// The token of the save that `saved` or `refused` answers. A form acts on
+    /// the answer only when this is the token it sent.
+    pub answered: Option<u64>,
     pub notice: Option<String>,
 }
 
@@ -762,13 +791,15 @@ impl StorageBook {
             StorageEvent::Status { id, status } => {
                 self.status.insert(id.clone(), status.clone());
             }
-            StorageEvent::Saved { id, name } => {
+            StorageEvent::Saved { id, name, token } => {
                 self.refused = None;
+                self.answered = Some(*token);
                 self.saved = Some(id.clone());
                 self.notice = Some(format!("{name} is linked. Sovra can use it now."));
             }
-            StorageEvent::SaveRefused(message) => {
+            StorageEvent::SaveRefused { message, token } => {
                 self.saved = None;
+                self.answered = Some(*token);
                 self.refused = Some(message.clone());
             }
             StorageEvent::Listing { id, folder, result } => {

@@ -146,20 +146,27 @@ pub fn transcript(previous: Option<&str>, turns: &[Turn]) -> String {
             format!("{head}… (cut)")
         }
     };
-    let mut steps: Vec<String> = turns
+    let steps: Vec<String> = turns
         .iter()
         .map(|turn| match turn {
-            Turn::User(text) => format!("User: {text}"),
-            Turn::Assistant(text) => format!("Assistant: {text}"),
+            Turn::User(text) => format!("User: {}", clip_message(text)),
+            Turn::Assistant(text) => format!("Assistant: {}", clip_message(text)),
             Turn::ToolCall { name, arguments } => format!("Tool call {name}: {}", clip(arguments)),
             Turn::ToolResult { name, output } => format!("Tool result {name}: {}", clip(output)),
         })
         .collect();
-    let mut total: usize = steps.iter().map(|step| step.chars().count() + 2).sum();
-    while total > MAX_TRANSCRIPT_CHARS && steps.len() > 1 {
-        total -= steps.remove(0).chars().count() + 2;
+    // Keep the newest steps that fit, always at least the last one.
+    let mut total = 0_usize;
+    let mut first = steps.len();
+    while first > 0 {
+        let size = steps[first - 1].chars().count() + 2;
+        if total + size > MAX_TRANSCRIPT_CHARS && first < steps.len() {
+            break;
+        }
+        total += size;
+        first -= 1;
     }
-    let body = steps.join("\n\n");
+    let body = steps[first..].join("\n\n");
     match previous {
         Some(summary) => format!(
             "<conversation-checkpoint>\n{}\n</conversation-checkpoint>\n\n<recent-context>\n{body}\n</recent-context>",
@@ -167,6 +174,32 @@ pub fn transcript(previous: Option<&str>, turns: &[Turn]) -> String {
         ),
         None => body,
     }
+}
+
+/// Most characters of one message the summary call reads. A pasted log can be
+/// larger than the whole transcript budget; its start and end say what it was.
+const MAX_MESSAGE_CHARS: usize = MAX_TRANSCRIPT_CHARS / 4;
+
+/// A message within [`MAX_MESSAGE_CHARS`]: the start and the end of a longer one,
+/// with a note of how much was left out between them.
+fn clip_message(text: &str) -> std::borrow::Cow<'_, str> {
+    let half = MAX_MESSAGE_CHARS / 2;
+    let Some((head_end, _)) = text.char_indices().nth(half) else {
+        return text.into();
+    };
+    let Some((tail_start, _)) = text.char_indices().rev().nth(half - 1) else {
+        return text.into();
+    };
+    if tail_start <= head_end {
+        return text.into();
+    }
+    let left_out = text[head_end..tail_start].chars().count();
+    format!(
+        "{}\n[… {left_out} characters left out …]\n{}",
+        &text[..head_end],
+        &text[tail_start..]
+    )
+    .into()
 }
 
 /// What the next conversation starts from, added to the helper's instruction.
@@ -254,5 +287,42 @@ mod tests {
         assert!(resume_section("## Objective\n- x").contains("summarised to save space"));
         assert!(looks_like_summary("## Objective\n- x"));
         assert!(!looks_like_summary("Sure, here you go!"));
+    }
+
+    #[test]
+    fn one_huge_message_and_a_long_session_stay_within_the_budget() {
+        use super::MAX_TRANSCRIPT_CHARS;
+        let pasted = format!("START {} END", "log line é\n".repeat(100_000));
+        let text = transcript(None, &[Turn::User(pasted.clone())]);
+        assert!(
+            text.chars().count() <= MAX_TRANSCRIPT_CHARS,
+            "{}",
+            text.len()
+        );
+        assert!(text.starts_with("User: START log line"));
+        assert!(text.ends_with(" END"));
+        assert!(text.contains("characters left out …]"));
+        let text = transcript(None, &[Turn::Assistant(pasted)]);
+        assert!(text.chars().count() <= MAX_TRANSCRIPT_CHARS);
+        // A short message is untouched.
+        assert_eq!(transcript(None, &[Turn::User("hi".into())]), "User: hi");
+
+        // Thousands of steps: the newest that fit are kept, in order.
+        let turns: Vec<Turn> = (0..50_000)
+            .map(|index| Turn::User(format!("message number {index}")))
+            .collect();
+        let text = transcript(None, &turns);
+        assert!(text.chars().count() <= MAX_TRANSCRIPT_CHARS);
+        assert!(text.ends_with("User: message number 49999"));
+        assert!(!text.contains("User: message number 0\n"));
+        let kept = text.matches("User: ").count();
+        assert!(kept > 100 && kept < 50_000, "{kept}");
+        let first: usize = text["User: message number ".len()..]
+            .split('\n')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(first + kept, 50_000, "a suffix, nothing skipped");
     }
 }

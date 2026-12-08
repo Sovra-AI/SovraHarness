@@ -63,6 +63,8 @@ struct SupportingDetail {
 )]
 pub(crate) struct MemoryView {
     state: MemoryReviewState,
+    /// The person's zone, from the runtime via the shell; UTC until reported.
+    zone: sovra_core::LocalZone,
     navigation_request: Option<u64>,
     models: Entity<ModelsView>,
     embedding_search: Entity<InputState>,
@@ -97,6 +99,13 @@ pub(crate) struct MemoryView {
     duplicates: Option<sovra_core::MemoryDuplicateReport>,
     /// A same-detail link is being stored. The picture stays up while that write runs.
     version_link: bool,
+    /// Earlier-version links already sent for the page on screen, so pressing
+    /// "Check for repeats" again does not send them again. The page itself does
+    /// not show a new link until it is loaded again.
+    links_sent: std::collections::HashSet<(FactId, FactId)>,
+    /// Close-wording pairs shown as joined while the store has yet to answer.
+    /// They go back to waiting when it refuses.
+    joins_waiting: Vec<sovra_core::MemoryStatementPair>,
     /// The saved detail being reworded before it is shared with the group.
     sharing: Option<FactId>,
     share_draft: Entity<TextareaState>,
@@ -105,6 +114,14 @@ pub(crate) struct MemoryView {
 }
 
 impl MemoryView {
+    /// Dates on this page are shown on the person's own day.
+    pub(crate) fn set_zone(&mut self, zone: sovra_core::LocalZone, cx: &mut Context<Self>) {
+        if self.zone != zone {
+            self.zone = zone;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn new(
         models: Entity<ModelsView>,
         window: &mut Window,
@@ -164,6 +181,7 @@ impl MemoryView {
             ),
         ];
         Self {
+            zone: sovra_core::LocalZone::utc(),
             models,
             embedding_search,
             choosing: false,
@@ -195,6 +213,8 @@ impl MemoryView {
             graph: graph::GraphState::default(),
             duplicates: None,
             version_link: false,
+            links_sent: std::collections::HashSet::new(),
+            joins_waiting: Vec::new(),
             sharing: None,
             share_to: None,
             share_draft: cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 5)),
@@ -287,6 +307,8 @@ impl MemoryView {
             && self.editing.is_none()
             && self.stopping.is_none()
             && !self.adding
+            // A repeat check being read is not thrown away by a background save.
+            && self.duplicates.is_none()
             && self.query.before.is_none()
             && self.search.read(cx).value().as_ref() == self.query.search
         {
@@ -405,8 +427,21 @@ impl MemoryView {
 
     /// A successful explicit navigation starts at the top; stale responses never scroll.
     pub(crate) fn apply(&mut self, event: &MemoryReviewEvent, cx: &mut Context<Self>) -> bool {
+        let linking = self.version_link;
         if self.state.apply(event) {
             self.version_link = false;
+            if linking && event.result.is_err() {
+                // The store kept nothing: the links may be sent again, and pairs
+                // shown as joined wait for the person once more.
+                self.links_sent.clear();
+                let waiting = std::mem::take(&mut self.joins_waiting);
+                if let Some(report) = &mut self.duplicates {
+                    for pair in waiting {
+                        report.exact.retain(|exact| exact != &pair);
+                        report.near.push(pair);
+                    }
+                }
+            }
             let reset_scroll =
                 self.navigation_request.take() == Some(event.request_id) && event.result.is_ok();
             match &event.result {
@@ -446,6 +481,8 @@ impl MemoryView {
                 }
                 Ok(MemoryReviewResult::Page(_)) => {
                     self.duplicates = None;
+                    self.links_sent.clear();
+                    self.joins_waiting.clear();
                     if let Some(sovra_core::MemoryGraphNodeId::Detail(id)) = &self.graph_selection
                         && !self.state.page.facts.iter().any(|fact| &fact.id == id)
                     {
@@ -453,6 +490,7 @@ impl MemoryView {
                     }
                 }
                 Ok(MemoryReviewResult::VersionLinked) => {
+                    self.joins_waiting.clear();
                     self.notice = Some(
                         "These now count as the same statement. Both stay, with the older one as an earlier version.".into(),
                     );
@@ -705,15 +743,9 @@ impl Render for MemoryView {
                     div()
                         .id("memory-learned-date")
                         .test_support()
-                        .aria_label(format!(
-                            "Saved {} · dates shown in UTC",
-                            exploration::date(detail.fact.created_at)
-                        ))
+                        .aria_label(exploration::saved_words(detail.fact.created_at, &self.zone))
                         .sovra_text(TextRole::Caption, cx)
-                        .child(format!(
-                            "Saved {} · dates shown in UTC",
-                            exploration::date(detail.fact.created_at)
-                        )),
+                        .child(exploration::saved_words(detail.fact.created_at, &self.zone)),
                 )
                 .child(
                     div()
@@ -986,6 +1018,8 @@ impl MemoryView {
                             input.set_value(worded.clone(), window, cx);
                         });
                         view.sharing = Some(target.clone());
+                        // Each share starts with everyone; "Just Sam" is chosen afresh.
+                        view.share_to = None;
                         view.editing = None;
                         view.stopping = None;
                         cx.notify();
@@ -994,7 +1028,11 @@ impl MemoryView {
         }
         let topics = sovra_core::group::shareable_topics(&detail.fact.entities, your_name);
         let others = self.models.read(cx).groups.others();
-        let chosen = self.share_to;
+        // Someone who has left the group is no longer a choice: the share goes to
+        // whoever the page says it goes to.
+        let chosen = self
+            .share_to
+            .filter(|person| others.iter().any(|(other, _)| other == person));
         let chosen_name = chosen.and_then(|person| {
             others
                 .iter()
@@ -1059,19 +1097,29 @@ impl MemoryView {
                                     view.state.error =
                                         Some(format!("That can't be shared: {error}."));
                                 } else {
-                                    let _ = cx.global::<RuntimeClient>().0.send(
+                                    let sent = cx.global::<RuntimeClient>().0.send(
                                         Command::Group(
                                             sovra_core::group::GroupCommand::Share {
                                                 text,
                                                 about: topics.clone(),
-                                                with: view.share_to,
+                                                with: chosen,
                                             },
                                         ),
                                     );
-                                    view.sharing = None;
-                                    view.notice = Some(format!(
-                                        "Shared with {group_name}. Their helpers can use it now."
-                                    ));
+                                    match sent {
+                                        Ok(()) => {
+                                            view.sharing = None;
+                                            view.notice = Some(format!(
+                                                "Shared with {group_name}. Their helpers can use it now."
+                                            ));
+                                        }
+                                        // Nothing left this computer: keep the words to try again.
+                                        Err(error) => {
+                                            view.state.error = Some(format!(
+                                                "That couldn't be shared: {error}. Your words are still here."
+                                            ));
+                                        }
+                                    }
                                 }
                                 cx.notify();
                             })),
@@ -1430,6 +1478,17 @@ mod tests {
                 assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
                     command,
                     Command::Models(sovra_core::models::ModelCommand::SetAgentSettings { settings }) if !settings.memory_enabled
+                )));
+                // About you's training mark starts off and is one switch.
+                assert_eq!(
+                    window.find("knowledge-personal-train-ok").label(),
+                    Some(crate::widgets::train_mark::LABEL)
+                );
+                click(window, "knowledge-personal-train-ok", height, cx);
+                assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                    command,
+                    Command::Models(sovra_core::models::ModelCommand::SetAgentSettings { settings })
+                        if settings.personal_train_ok && !settings.memory_enabled
                 )));
                 click(window, ("memory-open", 0usize), height, cx);
             })

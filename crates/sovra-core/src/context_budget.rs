@@ -74,8 +74,14 @@ impl ContextBudget {
             .context_tokens
             .unwrap_or(FALLBACK_WINDOW)
             .min(MAX_WINDOW);
+        // A request that names no output limit gets the model's own, or, when the
+        // model says nothing (local models often don't), an eighth of its window and
+        // at least the old 4,096, never a small fixed cap on its own: reasoning models
+        // count their thinking against this limit, so 4,096 cut off every sizeable
+        // file write (and often the whole reply) before the tool call. The quarter-of-
+        // the-window bound below still keeps a small model's input room.
         let output = requested_output
-            .unwrap_or(4096)
+            .unwrap_or(self.max_output_tokens.unwrap_or((window / 8).max(4096)))
             .min(self.max_output_tokens.unwrap_or(65_536))
             .min(window / 4)
             .min(65_536);
@@ -136,6 +142,44 @@ mod tests {
         assert!(media_input_units("video/mp4", Some(u64::MAX)) >= MAX_WINDOW);
     }
     #[test]
+    fn an_unstated_output_limit_takes_the_models_own() {
+        // Known model limit: the whole of it, within a quarter of the window.
+        let known = ContextBudget {
+            context_tokens: Some(1_048_576),
+            max_output_tokens: Some(65_536),
+        };
+        assert_eq!(known.allowance(None).unwrap().output_tokens, 65_536);
+        let small_window = ContextBudget {
+            context_tokens: Some(32_768),
+            max_output_tokens: Some(65_536),
+        };
+        assert_eq!(small_window.allowance(None).unwrap().output_tokens, 8192);
+        // Unknown model limit (a local model, say): an eighth of the window, capped.
+        let unknown = ContextBudget {
+            context_tokens: Some(1_048_576),
+            max_output_tokens: None,
+        };
+        assert_eq!(unknown.allowance(None).unwrap().output_tokens, 65_536);
+        let unknown_small = ContextBudget {
+            context_tokens: Some(32_768),
+            max_output_tokens: None,
+        };
+        assert_eq!(unknown_small.allowance(None).unwrap().output_tokens, 4096);
+        let unknown_tiny = ContextBudget {
+            context_tokens: Some(8192),
+            max_output_tokens: None,
+        };
+        assert_eq!(unknown_tiny.allowance(None).unwrap().output_tokens, 2048);
+        let unknown_large = ContextBudget {
+            context_tokens: Some(131_072),
+            max_output_tokens: None,
+        };
+        assert_eq!(unknown_large.allowance(None).unwrap().output_tokens, 16_384);
+        // An explicit request still wins, bounded by the model.
+        assert_eq!(known.allowance(Some(2048)).unwrap().output_tokens, 2048);
+    }
+
+    #[test]
     fn admission_reserves_output_and_framing_with_bounded_unknown_defaults() {
         let budget = ContextBudget {
             context_tokens: Some(8192),
@@ -148,12 +192,13 @@ mod tests {
                 output_tokens: 1024
             }
         );
+        // Nothing known: a 64K window keeps an eighth for output and 1K for framing.
         assert_eq!(
             ContextBudget::default()
                 .allowance(None)
                 .unwrap()
                 .input_units,
-            60_416
+            56_320
         );
         assert_eq!(
             ContextBudget {

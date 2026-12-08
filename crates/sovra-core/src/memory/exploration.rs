@@ -67,9 +67,7 @@ pub fn memory_neighborhood(anchor: &Fact, candidates: Vec<Fact>) -> MemoryNeighb
                 let mut shared = anchor
                     .entities
                     .iter()
-                    .filter(|name| {
-                        !name.eq_ignore_ascii_case("user") && fact.entities.contains(name)
-                    })
+                    .filter(|name| !super::is_self_label(name) && fact.entities.contains(name))
                     .cloned()
                     .collect::<Vec<_>>();
                 shared.sort();
@@ -119,7 +117,7 @@ mod tests {
 
     #[test]
     fn connections_explain_real_links_without_inventing_relationships() {
-        let mut anchor = fact("anchor", &["user", "Mira"]);
+        let mut anchor = fact("anchor", &["user", "you", "Mira"]);
         anchor.replaces = Some(FactId("before".into()));
         let mut before = fact("before", &[]);
         before.expired_at = Some(Timestamp(2));
@@ -131,6 +129,8 @@ mod tests {
             vec![
                 related.clone(),
                 fact("unrelated", &["user"]),
+                // Notes that say "you" are about the person, not a shared subject.
+                fact("unrelated-you", &["you"]),
                 stopped,
                 before,
                 related,

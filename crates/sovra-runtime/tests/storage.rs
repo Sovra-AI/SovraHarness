@@ -88,6 +88,16 @@ impl StorageConnector for FakeStorage {
         .tidy(folder, limit))
     }
 
+    async fn exists(
+        &self,
+        _place: &StoragePlace,
+        secret: &StorageSecret,
+        path: &str,
+    ) -> Result<bool, StorageError> {
+        Self::check(secret)?;
+        Ok(self.files.lock().unwrap().contains_key(path))
+    }
+
     async fn read(
         &self,
         _place: &StoragePlace,
@@ -185,9 +195,10 @@ fn a_place_is_kept_only_after_the_service_says_yes_and_survives_a_restart() {
         StorageCommand::Save {
             place: place.clone(),
             secret: StorageSecret::new("good"),
+            token: 7,
         },
     );
-    let StorageEvent::SaveRefused(message) = next(&client) else {
+    let StorageEvent::SaveRefused { message, token: 7 } = next(&client) else {
         panic!("an example address must be refused");
     };
     assert!(message.contains("< >"), "{message}");
@@ -198,11 +209,15 @@ fn a_place_is_kept_only_after_the_service_says_yes_and_survives_a_restart() {
         StorageCommand::Save {
             place: place.clone(),
             secret: StorageSecret::new("wrong"),
+            token: 7,
         },
     );
     assert_eq!(
         next(&client),
-        StorageEvent::SaveRefused("The storage service did not accept the sign-in.".into())
+        StorageEvent::SaveRefused {
+            message: "The storage service did not accept the sign-in.".into(),
+            token: 7
+        }
     );
     assert!(storage.secrets.lock().unwrap().is_empty(), "nothing kept");
 
@@ -211,6 +226,7 @@ fn a_place_is_kept_only_after_the_service_says_yes_and_survives_a_restart() {
         StorageCommand::Save {
             place,
             secret: StorageSecret::new("good"),
+            token: 7,
         },
     );
     let event = next(&client);
@@ -234,7 +250,8 @@ fn a_place_is_kept_only_after_the_service_says_yes_and_survives_a_restart() {
         next(&client),
         StorageEvent::Saved {
             id: saved.id.clone(),
-            name: "Family photos".into()
+            name: "Family photos".into(),
+            token: 7
         }
     );
 
@@ -253,6 +270,7 @@ fn a_place_is_kept_only_after_the_service_says_yes_and_survives_a_restart() {
         StorageCommand::Save {
             place: renamed,
             secret: None,
+            token: 7,
         },
     );
     let StorageEvent::Places(places) = next(&client) else {

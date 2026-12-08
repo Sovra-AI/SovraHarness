@@ -116,13 +116,30 @@ fn strip_citation_tokens(text: &str) -> String {
         let token_at = search_from + rel;
         out.push_str(&text[search_from..token_at]);
         let after_open = token_at + kind.prefix().len();
-        match text[after_open..].find(']') {
-            Some(close) => search_from = after_open + close + 1,
-            None => return out,
+        let tail = &text[after_open..];
+        match tail.find(']') {
+            Some(close) if token_like(&tail[..close]) => search_from = after_open + close + 1,
+            // A token still arriving: held back so it never flashes.
+            None if tail.is_empty() || token_like(tail) => return out,
+            // Ordinary words that happen to start like a token are kept.
+            Some(_) | None => {
+                out.push_str(kind.prefix());
+                search_from = after_open;
+            }
         }
     }
     out.push_str(&text[search_from..]);
     out
+}
+
+/// Whether `inner` could be a reference id: short, with no spaces or brackets.
+/// A sentence that merely mentions `[memory:` is not, so it is not swallowed.
+fn token_like(inner: &str) -> bool {
+    !inner.is_empty()
+        && inner.len() <= 512
+        && !inner
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control() || "[]()<>".contains(ch))
 }
 
 #[derive(Clone, Copy)]
@@ -265,6 +282,29 @@ mod tests {
         let full = hide_memory_citation_tokens(&growing);
         assert!(full.starts_with(first.as_ref()), "{first} -> {full}");
         assert_eq!(full, "Tea. ");
+    }
+
+    /// Regression: any text from `[memory:` to the next `]`, or to the end of
+    /// the reply, was removed even when it was ordinary words.
+    #[test]
+    fn words_that_only_start_like_a_token_are_not_swallowed() {
+        let explained = "To cite it, write [memory: then the id, then close it.";
+        assert_eq!(hide_memory_citation_tokens(explained), explained);
+        let unfinished = "Tea [memory:fact:1 and see [docs](x) for more";
+        assert_eq!(hide_memory_citation_tokens(unfinished), unfinished);
+        assert_eq!(
+            hide_memory_citation_tokens("Tea [memory:fact:1] and [source: a b] stay"),
+            "Tea  and [source: a b] stay"
+        );
+        // Once the opening is complete, kept text only ever grows as the
+        // reply streams in.
+        let mut previous = String::new();
+        let opened = explained.find("[memory:").unwrap() + "[memory:".len();
+        for end in opened..=explained.len() {
+            let shown = hide_memory_citation_tokens(&explained[..end]).into_owned();
+            assert!(shown.starts_with(&previous), "{previous:?} -> {shown:?}");
+            previous = shown;
+        }
     }
 
     #[test]

@@ -36,11 +36,22 @@ impl std::fmt::Debug for RetryHooks {
 pub(crate) struct RetryingLlm {
     inner: Arc<dyn Llm>,
     hooks: RetryHooks,
+    /// Told while a retry waits, so the pause is not read as a silent model.
+    waits: Option<crate::code_session::OtherWaits>,
 }
 
 impl RetryingLlm {
     pub(crate) fn new(inner: Arc<dyn Llm>, hooks: RetryHooks) -> Self {
-        Self { inner, hooks }
+        Self {
+            inner,
+            hooks,
+            waits: None,
+        }
+    }
+
+    pub(crate) fn reporting_waits(mut self, waits: crate::code_session::OtherWaits) -> Self {
+        self.waits = Some(waits);
+        self
     }
 
     /// Waits and returns `true` when `error` is worth another attempt.
@@ -49,6 +60,10 @@ impl RetryingLlm {
             return false;
         };
         (self.hooks.on_retry)(retry, &error.message);
+        let _wait = self
+            .waits
+            .as_ref()
+            .map(crate::code_session::OtherWaits::begin);
         (self.hooks.sleep)(Duration::from_millis(retry.delay_ms)).await;
         true
     }

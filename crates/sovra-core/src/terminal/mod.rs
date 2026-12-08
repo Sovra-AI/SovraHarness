@@ -25,11 +25,11 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-pub use classify::{Risk, always_asks, is_read_only, suggested_rule};
+pub use classify::{Launched, Risk, always_asks, is_read_only, launched, suggested_rule};
 pub use output::{LineDecoder, MAX_LINE_BYTES, MODEL_HEAD_BYTES, MODEL_TAIL_BYTES, OutputCapture};
 pub use parse::{
     CommandAnalysis, Joiner, MAX_ANALYSED_COMMAND_BYTES, Opaque, Redirect, SimpleCommand, Word,
-    analyse, program_name,
+    analyse, analyse_for, program_name,
 };
 
 /// The tool name the assistant calls.
@@ -256,9 +256,14 @@ impl AllowRule {
     }
 
     /// Whether this rule approves `command`. Commands that always ask, set unusual
-    /// environment variables, or hide their words behind variables never match.
+    /// environment variables, hide their words behind variables, or have the shell
+    /// write a file for them (`> file`) never match: a rule approves what a program
+    /// does, not where the shell sends its output.
     pub fn matches(&self, command: &SimpleCommand, os: HostOs) -> bool {
-        if always_asks(command) || !parse::assignments_are_safe(command) {
+        if always_asks(command)
+            || !parse::assignments_are_safe(command)
+            || command.writes_by_redirect()
+        {
             return false;
         }
         if command.words.len() < self.words.len() {
@@ -334,10 +339,10 @@ pub struct ApprovalPrompt {
 impl TerminalPolicy {
     /// Decides whether `command` runs now or asks first.
     pub fn evaluate(&self, command: &str, os: HostOs) -> Verdict {
-        let analysis = analyse(command);
+        let analysis = analyse_for(command, os);
         let mut risks = Vec::new();
         for simple in &analysis.commands {
-            classify::risks(simple, &mut risks);
+            classify::risks(simple, os, &mut risks);
         }
         if classify::pipes_download_into_code(&analysis.commands) {
             risks.push(Risk::RunsDownloadedCode);
@@ -638,6 +643,9 @@ pub enum TerminalEvent {
         policy: TerminalPolicy,
     },
     PolicyChanged(TerminalPolicy),
+    /// Something the person should know about their saved rules, in plain words:
+    /// the file could not be read and was kept aside, so the rules start again.
+    Notice(String),
     /// A call appeared or changed status.
     Call(TerminalCall),
     /// New output for a running call. `partial` is the unfinished last line;
@@ -671,6 +679,8 @@ pub struct CallView {
 pub struct TerminalState {
     pub host: Option<HostSystem>,
     pub policy: TerminalPolicy,
+    /// The latest [`TerminalEvent::Notice`], shown with the terminal's settings.
+    pub notice: Option<String>,
     calls: VecDeque<CallView>,
 }
 
@@ -683,6 +693,7 @@ impl TerminalState {
                 self.policy = policy.clone();
             }
             TerminalEvent::PolicyChanged(policy) => self.policy = policy.clone(),
+            TerminalEvent::Notice(text) => self.notice = Some(text.clone()),
             TerminalEvent::Call(call) => {
                 if let Some(index) = self.position(&call.call_id) {
                     self.calls[index].call = call.clone();

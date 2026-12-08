@@ -149,6 +149,11 @@ pub enum Event {
     ChatHistoryLoaded {
         threads: Vec<ChatThread>,
     },
+    /// Saved conversations could not be read or written (`Some`, in plain words
+    /// for the person), or that trouble is over (`None`).
+    ChatHistoryNotice {
+        message: Option<String>,
+    },
     /// The runtime is up and accepting commands.
     Ready {
         version: String,
@@ -241,6 +246,7 @@ impl Event {
             | Self::Training(_)
             | Self::Group(_)
             | Self::ChatHistoryLoaded { .. }
+            | Self::ChatHistoryNotice { .. }
             | Self::Ready { .. }
             | Self::Pong
             | Self::RouteEvaluated { .. }

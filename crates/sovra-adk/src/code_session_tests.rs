@@ -20,7 +20,11 @@ struct ScriptLlm {
 enum Step {
     Call(&'static str, Value),
     Say(&'static str),
+    /// Three events with nothing visible (tool-call arguments on the wire), then text.
+    Quiet(&'static str),
     Fail(&'static str),
+    /// The service says it is busy, before replying.
+    Busy,
 }
 
 #[async_trait::async_trait]
@@ -44,6 +48,7 @@ impl Llm for ScriptLlm {
             ));
             requests.len() - 1
         };
+        let mut items = Vec::new();
         let part = match self.steps.get(call).cloned().unwrap_or(Step::Say("Done.")) {
             Step::Call(name, args) => Part::FunctionCall {
                 name: name.into(),
@@ -52,7 +57,24 @@ impl Llm for ScriptLlm {
                 thought_signature: None,
             },
             Step::Say(text) => Part::Text { text: text.into() },
+            Step::Quiet(text) => {
+                for _ in 0..3 {
+                    items.push(Ok(LlmResponse {
+                        partial: true,
+                        ..LlmResponse::default()
+                    }));
+                }
+                Part::Text { text: text.into() }
+            }
             Step::Fail(message) => return Err(adk_core::AdkError::model(message)),
+            Step::Busy => {
+                return Err(adk_core::AdkError::new(
+                    adk_core::ErrorComponent::Model,
+                    adk_core::ErrorCategory::RateLimited,
+                    "test.busy",
+                    "slow down",
+                ));
+            }
         };
         let response = LlmResponse {
             content: Some(adk_core::Content {
@@ -64,16 +86,154 @@ impl Llm for ScriptLlm {
             turn_complete: true,
             ..LlmResponse::default()
         };
-        Ok(Box::pin(futures::stream::iter(vec![Ok(response)])))
+        items.push(Ok(response));
+        Ok(Box::pin(futures::stream::iter(items)))
     }
 }
 
 #[path = "code_goal_tests.rs"]
 mod goal;
 
+#[tokio::test]
+async fn a_stream_with_nothing_to_show_says_the_step_is_being_prepared() {
+    let (_, _, deltas, reply) = run(
+        vec![Step::Quiet("Done.")],
+        &[turn("hello", PermissionMode::Auto)],
+    )
+    .await;
+    assert_eq!(reply, "Done.");
+    // Three quiet events inside a second are one heartbeat, before the text.
+    assert_eq!(
+        deltas,
+        vec![CodeDelta::Preparing, CodeDelta::Text("Done.".into())]
+    );
+}
+
+/// A model whose stream yields its text only after a silence (tool-call arguments on
+/// the wire look exactly like this to the session).
+#[derive(Debug)]
+struct SlowLlm(std::time::Duration);
+
+#[async_trait::async_trait]
+impl Llm for SlowLlm {
+    fn name(&self) -> &'static str {
+        "slow"
+    }
+
+    async fn generate_content(
+        &self,
+        _request: LlmRequest,
+        _stream: bool,
+    ) -> adk_core::Result<LlmResponseStream> {
+        let silence = self.0;
+        Ok(Box::pin(futures::stream::once(async move {
+            tokio::time::sleep(silence).await;
+            Ok(LlmResponse {
+                content: Some(adk_core::Content {
+                    role: "model".into(),
+                    parts: vec![Part::Text {
+                        text: "Done.".into(),
+                    }],
+                }),
+                finish_reason: Some(FinishReason::Stop),
+                partial: false,
+                turn_complete: true,
+                ..LlmResponse::default()
+            })
+        })))
+    }
+}
+
+fn real_timer() -> crate::code_retry::RetryHooks {
+    crate::code_retry::RetryHooks {
+        sleep: Arc::new(|delay| Box::pin(tokio::time::sleep(delay))),
+        on_retry: Arc::new(|_, _: &str| {}),
+    }
+}
+
+#[tokio::test]
+async fn a_silent_stream_says_the_step_is_being_prepared_once_a_second() {
+    let harness = AdkHarness::with_llm_and_tools(
+        &AgentConfig::default(),
+        Arc::new(SlowLlm(std::time::Duration::from_millis(2300))) as Arc<dyn Llm>,
+        vec![],
+    )
+    .expect("harness");
+    let access = Arc::new(FakeAccess::default());
+    let helper = harness
+        .code_helper("code-slow", Arc::clone(&access) as Arc<dyn ProjectAccess>)
+        .with_retries(real_timer())
+        .with_stall(std::time::Duration::from_secs(30));
+    let (tx, rx) = async_channel::unbounded();
+    let reply = helper
+        .run_turn(&turn("hello", PermissionMode::Auto), &tx)
+        .await
+        .expect("turn");
+    drop(tx);
+    let mut deltas = Vec::new();
+    while let Ok(delta) = rx.recv().await {
+        deltas.push(delta);
+    }
+    assert_eq!(reply, "Done.");
+    // Two seconds of silence are two heartbeats, then the text.
+    assert_eq!(
+        deltas,
+        vec![
+            CodeDelta::Preparing,
+            CodeDelta::Preparing,
+            CodeDelta::Text("Done.".into())
+        ]
+    );
+}
+
+/// A model whose stream never yields: the request went out and nothing came back.
+#[derive(Debug)]
+struct SilentLlm;
+
+#[async_trait::async_trait]
+impl Llm for SilentLlm {
+    fn name(&self) -> &'static str {
+        "silent"
+    }
+
+    async fn generate_content(
+        &self,
+        _request: LlmRequest,
+        _stream: bool,
+    ) -> adk_core::Result<LlmResponseStream> {
+        Ok(Box::pin(futures::stream::pending()))
+    }
+}
+
+#[tokio::test]
+async fn a_model_that_goes_quiet_is_given_up_with_a_plain_error() {
+    let harness = AdkHarness::with_llm_and_tools(
+        &AgentConfig::default(),
+        Arc::new(SilentLlm) as Arc<dyn Llm>,
+        vec![],
+    )
+    .expect("harness");
+    let access = Arc::new(FakeAccess::default());
+    // The runtime's timer stands in for the bound; tests use a real short sleep.
+    let helper = harness
+        .code_helper("code-quiet", Arc::clone(&access) as Arc<dyn ProjectAccess>)
+        .with_retries(real_timer())
+        .with_stall(std::time::Duration::from_millis(50));
+    let (tx, _rx) = async_channel::unbounded();
+    let error = helper
+        .run_turn(&turn("hello", PermissionMode::Auto), &tx)
+        .await
+        .expect_err("a quiet model is an error, not a hang");
+    assert!(error.contains("stopped answering"), "{error}");
+}
+
 #[derive(Debug, Default)]
 struct FakeAccess {
     calls: Mutex<Vec<(String, CodeToolRequest)>>,
+    /// Items the helper's plan still has open.
+    plan_open: usize,
+    /// How long every call takes (a long command, an unanswered approval card).
+    takes: Option<std::time::Duration>,
 }
 
 #[async_trait::async_trait]
@@ -82,7 +242,14 @@ impl ProjectAccess for FakeAccess {
         "/work/app"
     }
 
+    fn plan_open(&self) -> usize {
+        self.plan_open
+    }
+
     async fn call(&self, call_id: &str, request: CodeToolRequest) -> CodeToolOutcome {
+        if let Some(takes) = self.takes {
+            tokio::time::sleep(takes).await;
+        }
         let outcome = match &request {
             CodeToolRequest::Read { .. } => CodeToolOutcome::Done("1\tpub fn add() {}".into()),
             CodeToolRequest::Command { .. } => CodeToolOutcome::Declined,
@@ -187,6 +354,215 @@ async fn a_turn_reads_edits_and_reports_through_project_access() {
         "Changed `add` in src/lib.rs:1; the test run was declined."
     );
     assert!(deltas.contains(&CodeDelta::Text(reply)));
+}
+
+#[tokio::test]
+async fn every_web_alias_reaches_project_access_instead_of_calling_network_directly() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let network_calls = Arc::new(AtomicUsize::new(0));
+    let searches = Arc::clone(&network_calls);
+    let pages = Arc::clone(&network_calls);
+    let search = crate::SearchClient::from_fn(move |_| {
+        searches.fetch_add(1, Ordering::Relaxed);
+        async { Ok("{\"results\":[]}".into()) }
+    })
+    .with_page_reader(move |_| {
+        pages.fetch_add(1, Ordering::Relaxed);
+        async { Err("network must be reached through project access".into()) }
+    });
+    let request = CodeTurn {
+        search: Some(search),
+        ..turn("Look up Rust documentation", PermissionMode::Manual)
+    };
+    let (_, access, _, _) = run(
+        vec![
+            Step::Call("web_search", json!({"queries":["Rust documentation"]})),
+            Step::Call("read_web_page", json!({"url":"https://docs.rs/"})),
+            Step::Call("webfetch", json!({"url":"https://docs.rs/"})),
+            Step::Say("Done."),
+        ],
+        &[request],
+    )
+    .await;
+    assert_eq!(
+        network_calls.load(Ordering::Relaxed),
+        0,
+        "the runtime permission boundary must own every network call"
+    );
+    assert_eq!(
+        access.calls.lock().unwrap().len(),
+        3,
+        "all aliases must be authorized and recorded"
+    );
+}
+
+#[tokio::test]
+async fn serialized_history_restores_messages_and_tool_results_in_a_new_helper() {
+    let first = Arc::new(ScriptLlm {
+        steps: vec![
+            Step::Call("read_file", json!({"path":"src/lib.rs"})),
+            Step::Say("Saved first response."),
+        ],
+        requests: Mutex::new(Vec::new()),
+    });
+    let harness =
+        AdkHarness::with_llm_and_tools(&AgentConfig::default(), first, Vec::new()).unwrap();
+    let helper = harness.code_helper("old-session", Arc::new(FakeAccess::default()));
+    let (deltas, _) = async_channel::unbounded();
+    helper
+        .run_turn(
+            &turn("Keep this first request", PermissionMode::Manual),
+            &deltas,
+        )
+        .await
+        .unwrap();
+    let bytes = serde_json::to_vec(&helper.history().await.unwrap()).unwrap();
+    drop(helper);
+    let second = Arc::new(ScriptLlm {
+        steps: vec![Step::Say("Restored.")],
+        requests: Mutex::new(Vec::new()),
+    });
+    let harness =
+        AdkHarness::with_llm_and_tools(&AgentConfig::default(), second.clone(), Vec::new())
+            .unwrap();
+    let restored = harness
+        .code_helper("new-session", Arc::new(FakeAccess::default()))
+        .with_history(serde_json::from_slice(&bytes).unwrap())
+        .await
+        .unwrap();
+    restored
+        .run_turn(
+            &turn("Continue after restart", PermissionMode::Manual),
+            &deltas,
+        )
+        .await
+        .unwrap();
+    let requests = second.requests.lock().unwrap();
+    assert!(requests[0].contains("Keep this first request"));
+    assert!(requests[0].contains("Saved first response."));
+    assert!(requests[0].contains("pub fn add() {}"));
+    assert!(requests[0].contains("Continue after restart"));
+}
+
+#[tokio::test]
+async fn serialized_history_rejects_future_versions_without_replacing_the_helper() {
+    let llm = Arc::new(ScriptLlm {
+        steps: Vec::new(),
+        requests: Mutex::new(Vec::new()),
+    });
+    let harness = AdkHarness::with_llm_and_tools(&AgentConfig::default(), llm, Vec::new()).unwrap();
+    let helper = harness.code_helper("history-version", Arc::new(FakeAccess::default()));
+    let mut value = serde_json::to_value(helper.history().await.unwrap()).unwrap();
+    value["version"] = json!(999);
+    assert!(
+        helper
+            .with_history(serde_json::from_value(value).unwrap())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn rewind_restores_the_original_generation_and_drops_later_tool_results() {
+    let llm = Arc::new(ScriptLlm {
+        steps: vec![
+            Step::Say("Keep this reply"),
+            Step::Call("read_file", json!({"path":"src/lib.rs"})),
+            Step::Say("Discard this reply"),
+            Step::Say(
+                "## Objective\n- Discard this compaction summary\n\n## Next Move\n1. Continue",
+            ),
+            Step::Say("Fresh continuation"),
+        ],
+        requests: Mutex::new(Vec::new()),
+    });
+    let harness =
+        AdkHarness::with_llm_and_tools(&AgentConfig::default(), llm.clone(), Vec::new()).unwrap();
+    let helper = harness.code_helper("rewind", Arc::new(FakeAccess::default()));
+    let (deltas, _) = async_channel::unbounded();
+    helper
+        .run_turn(&turn("Keep this request", PermissionMode::Manual), &deltas)
+        .await
+        .unwrap();
+    let mark = helper.history().await.unwrap().mark();
+    helper
+        .run_turn(
+            &turn("Discard this request", PermissionMode::Manual),
+            &deltas,
+        )
+        .await
+        .unwrap();
+    helper.compact().await.unwrap();
+    let original = helper.history().await.unwrap();
+    let mark = serde_json::from_slice(&serde_json::to_vec(&mark).unwrap()).unwrap();
+    let rewound = original.rewound(&mark).unwrap();
+    let helper = helper.with_history(rewound).await.unwrap();
+    helper
+        .run_turn(
+            &turn("Continue after rewind", PermissionMode::Manual),
+            &deltas,
+        )
+        .await
+        .unwrap();
+    let requests = llm.requests.lock().unwrap();
+    let last = requests.last().unwrap();
+    assert!(
+        last.contains("Keep this request") && last.contains("Keep this reply"),
+        "{last}"
+    );
+    assert!(
+        !last.contains("Discard") && !last.contains("pub fn add"),
+        "{last}"
+    );
+    assert!(last.contains("Continue after rewind"));
+    assert!(
+        serde_json::to_string(&original)
+            .unwrap()
+            .contains("Discard this reply")
+    );
+}
+
+#[tokio::test]
+async fn changing_models_keeps_prior_messages_and_tool_results() {
+    let first = Arc::new(ScriptLlm {
+        steps: vec![
+            Step::Call("read_file", json!({"path":"src/lib.rs"})),
+            Step::Say("First model response."),
+        ],
+        requests: Mutex::new(Vec::new()),
+    });
+    let second = Arc::new(ScriptLlm {
+        steps: vec![Step::Say("Second model response.")],
+        requests: Mutex::new(Vec::new()),
+    });
+    let access = Arc::new(FakeAccess::default());
+    let harness =
+        AdkHarness::with_llm_and_tools(&AgentConfig::default(), first, Vec::new()).unwrap();
+    let helper = harness.code_helper("switch-model", access);
+    let (deltas, _) = async_channel::unbounded();
+    helper
+        .run_turn(
+            &turn("Remember the first request", PermissionMode::Manual),
+            &deltas,
+        )
+        .await
+        .unwrap();
+    let switched = helper.with_harness(
+        AdkHarness::with_llm_and_tools(&AgentConfig::default(), second.clone(), Vec::new())
+            .unwrap(),
+    );
+    switched
+        .run_turn(
+            &turn("Use a different model now", PermissionMode::Manual),
+            &deltas,
+        )
+        .await
+        .unwrap();
+    let requests = second.requests.lock().unwrap();
+    assert!(requests[0].contains("Remember the first request"));
+    assert!(requests[0].contains("First model response."));
+    assert!(requests[0].contains("pub fn add() {}"));
+    assert!(requests[0].contains("Use a different model now"));
 }
 
 #[tokio::test]
@@ -341,7 +717,7 @@ fn the_target_device_reaches_every_turn() {
 fn fetch_and_skill_arguments_parse_like_opencode() {
     let fetch = parse(
         Kind::Fetch,
-        &json!({ "url": "https://docs.rs/serde#derive", "format": "text", "timeout": 999 }),
+        &json!({ "url": "https://docs.rs/serde#derive", "format": "text", "timeout": 120 }),
     )
     .expect("fetch");
     let CodeToolRequest::WebFetch(request) = fetch else {
@@ -353,8 +729,8 @@ fn fetch_and_skill_arguments_parse_like_opencode() {
         sovra_core::code::webfetch::FetchFormat::Text
     );
     assert_eq!(
-        request.timeout_secs,
-        sovra_core::code::webfetch::MAX_FETCH_TIMEOUT_SECS
+        request.timeout,
+        std::time::Duration::from_secs(sovra_core::code::webfetch::MAX_FETCH_TIMEOUT_SECS)
     );
     assert!(parse(Kind::Fetch, &json!({ "url": "file:///etc/passwd" })).is_err());
     assert!(
@@ -411,6 +787,27 @@ fn question_arguments_parse_like_opencode() {
         .is_err()
     );
     assert!(parse(Kind::Question, &json!({})).is_err());
+}
+
+#[test]
+fn page_timeouts_accept_fractions_and_reject_invalid_values() {
+    for timeout in [json!(0), json!(-1), json!(121), json!("1")] {
+        assert!(
+            parse(
+                Kind::Fetch,
+                &json!({"url":"https://example.com/","timeout":timeout})
+            )
+            .is_err()
+        );
+    }
+    let request = parse(
+        Kind::Fetch,
+        &json!({"url":"https://example.com/","timeout":0.125}),
+    )
+    .unwrap();
+    assert!(
+        matches!(request, CodeToolRequest::WebFetch(fetch) if fetch.timeout == std::time::Duration::from_millis(125))
+    );
 }
 
 #[test]
@@ -502,6 +899,16 @@ async fn compacting_summarises_and_the_next_turn_starts_from_the_summary() {
     helper.compact().await.expect("compacted");
     assert!(helper.take_compacted_notice());
     assert!(!helper.take_compacted_notice(), "the notice is taken once");
+    // A completed summary advances the generation before the next conversation
+    // is created. That in-between state must survive a restart too.
+    let saved = helper.history().await.expect("save completed compaction");
+    let bytes = serde_json::to_vec(&saved).expect("encode compaction");
+    drop(helper);
+    let helper = harness
+        .code_helper("restored-summary", Arc::new(FakeAccess::default()))
+        .with_history(serde_json::from_slice(&bytes).expect("decode compaction"))
+        .await
+        .expect("restore completed compaction");
     let reply = helper
         .run_turn(&turn("Now add tests", PermissionMode::Manual), &tx)
         .await
@@ -549,4 +956,211 @@ async fn a_summary_without_the_template_changes_nothing() {
         !helper.needs_compaction(),
         "no usage reported, so nothing to compact"
     );
+}
+
+#[test]
+fn an_empty_reply_is_nudged_a_bounded_number_of_times() {
+    use super::{CONTINUE_NUDGES, should_nudge};
+    assert!(should_nudge("", 0, 0));
+    assert!(should_nudge("  \n", 0, CONTINUE_NUDGES - 1));
+    assert!(!should_nudge("", 0, CONTINUE_NUDGES));
+    assert!(!should_nudge("Done: wrote App.tsx.", 0, 0));
+    // Narrating the next step and stopping, with plan items open, is a stall too.
+    assert!(should_nudge("I'm going to write styles.css now.", 4, 0));
+    assert!(!should_nudge("All done.", 0, 0));
+}
+
+/// Runs one turn with a 60 ms stall bound, the given access, and waits capped at
+/// 250 ms (so a retry pause outlasts the bound without slowing the test).
+async fn run_with_short_stall(
+    steps: Vec<Step>,
+    access: FakeAccess,
+    mode: PermissionMode,
+) -> (Result<String, String>, Vec<CodeDelta>) {
+    let llm = Arc::new(ScriptLlm {
+        steps,
+        requests: Mutex::new(Vec::new()),
+    });
+    let harness =
+        AdkHarness::with_llm_and_tools(&AgentConfig::default(), llm as Arc<dyn Llm>, vec![])
+            .expect("harness");
+    let hooks = crate::code_retry::RetryHooks {
+        sleep: Arc::new(|delay| {
+            Box::pin(tokio::time::sleep(
+                delay.min(std::time::Duration::from_millis(250)),
+            ))
+        }),
+        on_retry: Arc::new(|_, _: &str| {}),
+    };
+    let helper = harness
+        .code_helper("code-waits", Arc::new(access) as Arc<dyn ProjectAccess>)
+        .with_retries(hooks)
+        .with_stall(std::time::Duration::from_millis(60));
+    let (tx, rx) = async_channel::unbounded();
+    let outcome = helper.run_turn(&turn("go", mode), &tx).await;
+    drop(tx);
+    let mut deltas = Vec::new();
+    while let Ok(delta) = rx.recv().await {
+        deltas.push(delta);
+    }
+    (outcome, deltas)
+}
+
+/// Regression: the stall bound counted any silence, so a command, approval card,
+/// question or subagent that took longer than the bound ended the turn with "The
+/// model stopped answering".
+#[tokio::test]
+async fn a_tool_that_outlasts_the_stall_bound_does_not_end_the_turn() {
+    let access = FakeAccess {
+        takes: Some(std::time::Duration::from_millis(400)),
+        ..FakeAccess::default()
+    };
+    let (outcome, deltas) = run_with_short_stall(
+        vec![
+            Step::Call(
+                "run_command",
+                json!({ "command": "cargo build", "description": "Build" }),
+            ),
+            Step::Say("Built."),
+        ],
+        access,
+        PermissionMode::Auto,
+    )
+    .await;
+    assert_eq!(outcome.as_deref(), Ok("Built."));
+    // One heartbeat follows the tool's result (the model is then preparing its
+    // next step); none tick while the tool itself runs.
+    let preparing = deltas
+        .iter()
+        .filter(|delta| **delta == CodeDelta::Preparing)
+        .count();
+    assert!(
+        preparing <= 1,
+        "a running tool is not the model preparing a step: {deltas:?}"
+    );
+}
+
+/// Regression: the wait before a retry was counted as a silent model too.
+#[tokio::test]
+async fn a_retry_wait_that_outlasts_the_stall_bound_does_not_end_the_turn() {
+    let (outcome, _) = run_with_short_stall(
+        vec![Step::Busy, Step::Busy, Step::Say("Here.")],
+        FakeAccess::default(),
+        PermissionMode::Auto,
+    )
+    .await;
+    assert_eq!(outcome.as_deref(), Ok("Here."));
+}
+
+fn nudges(deltas: &[CodeDelta]) -> usize {
+    deltas
+        .iter()
+        .filter(|delta| matches!(delta, CodeDelta::Nudged { .. }))
+        .count()
+}
+
+async fn run_with_open_plan(steps: Vec<Step>, mode: PermissionMode) -> Vec<CodeDelta> {
+    let llm = Arc::new(ScriptLlm {
+        steps,
+        requests: Mutex::new(Vec::new()),
+    });
+    let harness =
+        AdkHarness::with_llm_and_tools(&AgentConfig::default(), llm as Arc<dyn Llm>, vec![])
+            .expect("harness");
+    let access = FakeAccess {
+        plan_open: 2,
+        ..FakeAccess::default()
+    };
+    let helper = harness.code_helper("code-plan", Arc::new(access) as Arc<dyn ProjectAccess>);
+    let (tx, rx) = async_channel::unbounded();
+    helper
+        .run_turn(&turn("a quick question", mode), &tx)
+        .await
+        .expect("turn");
+    drop(tx);
+    let mut deltas = Vec::new();
+    while let Ok(delta) = rx.recv().await {
+        deltas.push(delta);
+    }
+    deltas
+}
+
+fn todos_call() -> Step {
+    Step::Call(
+        "update_todos",
+        json!({ "todos": [
+            { "content": "Write the page", "status": "in_progress" },
+            { "content": "Write the styles", "status": "pending" },
+        ] }),
+    )
+}
+
+/// Regression: todos left open by an earlier turn made every later turn "carry
+/// on" unasked, up to three times, even after an unrelated quick answer.
+#[tokio::test]
+async fn open_todos_from_an_earlier_turn_do_not_make_this_turn_carry_on() {
+    let deltas = run_with_open_plan(
+        vec![Step::Say("It is in src/lib.rs.")],
+        PermissionMode::Auto,
+    )
+    .await;
+    assert_eq!(nudges(&deltas), 0, "{deltas:?}");
+}
+
+#[tokio::test]
+async fn a_plan_written_this_turn_and_left_open_is_still_nudged() {
+    let deltas = run_with_open_plan(
+        vec![todos_call(), Step::Say("I'm going to write the page now.")],
+        PermissionMode::Auto,
+    )
+    .await;
+    assert_eq!(nudges(&deltas), super::CONTINUE_NUDGES, "{deltas:?}");
+}
+
+#[tokio::test]
+async fn plan_mode_is_never_told_to_carry_on_with_open_todos() {
+    let deltas = run_with_open_plan(
+        vec![todos_call(), Step::Say("Here is the plan. Shall I start?")],
+        PermissionMode::Plan,
+    )
+    .await;
+    assert_eq!(nudges(&deltas), 0, "{deltas:?}");
+}
+
+#[tokio::test]
+async fn a_declined_step_or_a_question_leaves_the_next_move_with_the_developer() {
+    // `FakeAccess` declines every command.
+    let declined = run_with_open_plan(
+        vec![
+            todos_call(),
+            Step::Call(
+                "run_command",
+                json!({ "command": "rm -rf build", "description": "Clean" }),
+            ),
+            Step::Say("You declined that. What would you like instead?"),
+        ],
+        PermissionMode::Manual,
+    )
+    .await;
+    assert_eq!(nudges(&declined), 0, "{declined:?}");
+    let asked = run_with_open_plan(
+        vec![
+            todos_call(),
+            Step::Call(
+                "question",
+                json!({ "questions": [{
+                    "question": "Which framework?",
+                    "header": "Framework",
+                    "options": [
+                        { "label": "React", "description": "Use React" },
+                        { "label": "Vue", "description": "Use Vue" },
+                    ],
+                }] }),
+            ),
+            Step::Say("Thanks. Which should I start with?"),
+        ],
+        PermissionMode::Manual,
+    )
+    .await;
+    assert_eq!(nudges(&asked), 0, "{asked:?}");
 }

@@ -25,7 +25,7 @@ const LIVE_OUTPUT_LINES: usize = 3;
 fn call_icon(call: &CodeCall) -> IconName {
     match call.state {
         CallState::Asking => IconName::CircleAlert,
-        CallState::Running => IconName::LoaderCircle,
+        CallState::Running | CallState::Background => IconName::LoaderCircle,
         CallState::Declined | CallState::Refused => IconName::CircleX,
         CallState::Failed => IconName::TriangleAlert,
         CallState::Done => match call.kind {
@@ -42,6 +42,7 @@ fn state_label(state: CallState) -> &'static str {
     match state {
         CallState::Asking => "Waiting for you",
         CallState::Running => "Running",
+        CallState::Background => "Running in background",
         CallState::Done => "Done",
         CallState::Declined => "Declined",
         CallState::Refused => "Blocked",
@@ -444,9 +445,9 @@ impl CodeView {
         }
         if open {
             if let Some(change) = &call.change {
-                row = row.child(diff_view(change, cx));
+                row = row.child(diff_view(change, &call.call_id, cx));
             } else if !call.output.is_empty() {
-                row = row.child(output_view(&call.output, cx));
+                row = row.child(output_view(&call.output, &call.call_id, cx));
             }
         }
         if asking {
@@ -526,18 +527,21 @@ impl CodeView {
                 .child(options);
         }
         let (sid, cid) = (session_id.to_owned(), call_id.to_owned());
+        // Scoped by the call: two waiting cards must not share one button's state.
         card.child(
-            design::button("code-question-skip", "Skip", cx)
-                .ghost()
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    reply(
-                        view,
-                        &sid,
-                        &cid,
-                        QuestionReply::Dismissed { note: None },
-                        cx,
-                    );
-                })),
+            h_flex().id(("code-question", hash(call_id))).child(
+                design::button("code-question-skip", "Skip", cx)
+                    .ghost()
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        reply(
+                            view,
+                            &sid,
+                            &cid,
+                            QuestionReply::Dismissed { note: None },
+                            cx,
+                        );
+                    })),
+            ),
         )
         .into_any_element()
     }
@@ -560,7 +564,13 @@ impl CodeView {
                     cx,
                 );
             };
-        let mut buttons = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
+        // Scoped by the call: two waiting cards must not share one button's state.
+        let mut buttons = h_flex()
+            .id(("code-approval", hash(&call.call_id)))
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .gap(t.space.small);
         let (sid, cid) = (session_id.to_owned(), call.call_id.clone());
         buttons = buttons.child(
             design::primary_button("code-allow", "Allow", cx)
@@ -599,10 +609,15 @@ fn hash(text: &str) -> usize {
 }
 
 /// A change as a card in the conversation: the rows, capped so the card scrolls.
-pub(super) fn diff_view(change: &FileChange, cx: &mut Context<CodeView>) -> AnyElement {
+/// Keyed by the call, so two edits of one file keep separate scroll positions.
+pub(super) fn diff_view(
+    change: &FileChange,
+    call_id: &str,
+    cx: &mut Context<CodeView>,
+) -> AnyElement {
     let t = design::tokens(cx);
     div()
-        .id(("code-diff", hash(&change.path)))
+        .id(("code-diff", hash(call_id)))
         .w_full()
         .min_w_0()
         .max_h(t.diff.max_height)
@@ -658,10 +673,12 @@ pub(super) fn diff_rows(change: &FileChange, cx: &mut Context<CodeView>) -> AnyE
     lines.into_any_element()
 }
 
-fn output_view(output: &str, cx: &mut Context<CodeView>) -> AnyElement {
+/// Keyed by the call, not by the text: the scroll position inside a running
+/// command's output must survive each new line.
+fn output_view(output: &str, call_id: &str, cx: &mut Context<CodeView>) -> AnyElement {
     let t = design::tokens(cx);
     div()
-        .id(("code-output", hash(output)))
+        .id(("code-output", hash(call_id)))
         .w_full()
         .min_w_0()
         .max_h(t.diff.max_height)

@@ -69,6 +69,9 @@ enum Confirmation {
 
 pub(crate) struct DecisionsView {
     shell: WeakEntity<Shell>,
+    /// The person's zone, from the runtime via the shell: a review falls due
+    /// at their own midnight. UTC until reported.
+    zone: sovra_core::LocalZone,
     page: Page,
     editor: Option<Editor>,
     end_reason: Entity<TextareaState>,
@@ -205,6 +208,7 @@ impl DecisionsView {
     ) -> Self {
         Self {
             shell,
+            zone: sovra_core::LocalZone::utc(),
             page: Page::List,
             editor: None,
             end_reason: textarea("", window, cx),
@@ -227,7 +231,8 @@ impl DecisionsView {
         }
     }
 
-    fn book(&self, cx: &App) -> DecisionBook {
+    /// The shared decision book: a handle to it, not a copy of every record.
+    fn book(&self, cx: &App) -> std::sync::Arc<DecisionBook> {
         self.shell
             .upgrade()
             .map(|shell| shell.read(cx).state.decisions.clone())
@@ -281,6 +286,14 @@ impl DecisionsView {
             self.scroll.set_offset(gpui_kit::Point::default());
         }
         cx.notify();
+    }
+
+    /// Review dates fall due at the person's own midnight.
+    pub(crate) fn set_zone(&mut self, zone: sovra_core::LocalZone, cx: &mut Context<Self>) {
+        if self.zone != zone {
+            self.zone = zone;
+            cx.notify();
+        }
     }
 
     pub(crate) fn apply(&mut self, event: &DecisionEvent, cx: &mut Context<Self>) {
@@ -349,10 +362,10 @@ impl DecisionsView {
                 self.send(DecisionCommand::Load { offset: 0 }, cx);
             }
             Some(Confirmation::Accept) => {
-                if let Some(record) = self.book(cx).open {
+                if let Some(record) = self.book(cx).open.as_deref() {
                     self.send(
                         DecisionCommand::Accept {
-                            id: record.id,
+                            id: record.id.clone(),
                             expected_revision: record.revision,
                         },
                         cx,
@@ -360,10 +373,10 @@ impl DecisionsView {
                 }
             }
             Some(Confirmation::End) => {
-                if let Some(record) = self.book(cx).open {
+                if let Some(record) = self.book(cx).open.as_deref() {
                     self.send(
                         DecisionCommand::End {
-                            id: record.id,
+                            id: record.id.clone(),
                             expected_revision: record.revision,
                             reason: self.end_reason.read(cx).value().to_string(),
                         },
@@ -404,8 +417,8 @@ impl DecisionsView {
                             .child(record.question.clone()),
                     )
                     .child(format!(
-                        "{} · Review on {} (UTC)",
-                        record.status(now()).label(),
+                        "{} · Review on {}",
+                        record.status(now(), &self.zone).label(),
                         record.review_on
                     ))
                     .child(
@@ -450,7 +463,7 @@ impl DecisionsView {
             .child(input_field("Question", "decision-question", &editor.question, self.pending, cx))
             .child(text_field("Decision", "decision-outcome", &editor.decision, self.pending, cx))
             .child(text_field("Our criteria", "decision-criteria", &editor.criteria, self.pending, cx))
-            .child(input_field("Review on (YYYY-MM-DD, UTC)", "decision-review", &editor.review_on, self.pending, cx))
+            .child(input_field("Review on (YYYY-MM-DD)", "decision-review", &editor.review_on, self.pending, cx))
             .child(text_field("What would end this decision?", "decision-ends-when", &editor.ends_when, self.pending, cx))
             .child("Cited passages — include the file or source, page or lines, and the wording you relied on. These are the quotations you enter; Sovra does not certify them.");
         for (index, evidence) in editor.evidence.iter().enumerate() {
@@ -479,7 +492,12 @@ impl DecisionsView {
                         design::button(("decision-remove-evidence", index), "Remove passage", cx)
                             .disabled(self.pending || editor.evidence.len() == 1)
                             .on_click(cx.listener(move |view, _, _, cx| {
-                                if let Some(editor) = &mut view.editor {
+                                // The row may already be gone when two presses land
+                                // on the same drawn page; at least one passage stays.
+                                if let Some(editor) = &mut view.editor
+                                    && editor.evidence.len() > 1
+                                    && index < editor.evidence.len()
+                                {
                                     editor.evidence.remove(index);
                                 }
                                 cx.notify();
@@ -511,8 +529,9 @@ impl DecisionsView {
                             .checked(stop.cleared(cx))
                             .disabled(self.pending)
                             .on_click(cx.listener(move |view, checked: &bool, _, cx| {
-                                if let Some(editor) = &mut view.editor {
-                                    let stop = &mut editor.stops[index];
+                                if let Some(editor) = &mut view.editor
+                                    && let Some(stop) = editor.stops.get_mut(index)
+                                {
                                     stop.cleared_wording = checked
                                         .then(|| stop.condition.read(cx).value().to_string());
                                 }
@@ -523,7 +542,9 @@ impl DecisionsView {
                         design::button(("decision-remove-stop", index), "Remove hard stop", cx)
                             .disabled(self.pending)
                             .on_click(cx.listener(move |view, _, _, cx| {
-                                if let Some(editor) = &mut view.editor {
+                                if let Some(editor) = &mut view.editor
+                                    && index < editor.stops.len()
+                                {
                                     editor.stops.remove(index);
                                 }
                                 cx.notify();
@@ -571,19 +592,18 @@ impl DecisionsView {
             return div().child("This record has no saved version.");
         };
         let status = record.summary().map_or("Could not read status", |summary| {
-            summary.status(now()).label()
+            summary.status(now(), &self.zone).label()
         });
         let acceptance_error = self.person(cx).map_or_else(
             || Some("Sign in to accept a decision.".into()),
             |by| {
                 record
-                    .can_accept(&by, now())
+                    .can_accept(&by, now(), &self.zone)
                     .err()
                     .map(|error| error.to_string())
             },
         );
-        let edit = record.clone();
-        let copy = record.clone();
+        // The buttons read the open record when pressed: drawing copies nothing.
         let mut detail = v_flex()
             .w_full()
             .min_w_0()
@@ -596,7 +616,7 @@ impl DecisionsView {
                     .sovra_text(TextRole::SectionTitle, cx)
                     .child(status),
             )
-            .child(version_view(version, cx))
+            .child(version_view(version, &self.zone, cx))
             .child(
                 h_flex()
                     .flex_wrap()
@@ -604,7 +624,11 @@ impl DecisionsView {
                     .child(
                         design::button("decision-edit", "Save a new version", cx)
                             .disabled(self.pending)
-                            .on_click(cx.listener(move |view, _, window, cx| {
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                let book = view.book(cx);
+                                let Some(edit) = book.open.as_deref() else {
+                                    return;
+                                };
                                 if let Ok(current) = edit.current() {
                                     view.editor = Some(Editor::new(
                                         Some(edit.id.clone()),
@@ -623,9 +647,13 @@ impl DecisionsView {
                     )
                     .child(
                         design::button("decision-copy", "Copy record and history", cx).on_click(
-                            move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copy.text(now())));
-                            },
+                            cx.listener(|view, _, _, cx| {
+                                if let Some(record) = view.book(cx).open.as_deref() {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        record.text(now(), &view.zone),
+                                    ));
+                                }
+                            }),
                         ),
                     )
                     .child(
@@ -688,7 +716,7 @@ impl DecisionsView {
                             "Earlier version {} — historical, not the current position",
                             index + 1
                         ))
-                        .child(version_view(earlier, cx)),
+                        .child(version_view(earlier, &self.zone, cx)),
                 );
             }
             if record.versions.len() == 1 {
@@ -718,7 +746,11 @@ fn reading(label: &str, value: &str, cx: &App) -> gpui_kit::Div {
         )
 }
 
-fn version_view(version: &sovra_core::decisions::DecisionVersion, cx: &App) -> gpui_kit::Div {
+fn version_view(
+    version: &sovra_core::decisions::DecisionVersion,
+    zone: &sovra_core::LocalZone,
+    cx: &App,
+) -> gpui_kit::Div {
     let draft = &version.draft;
     let mut view = v_flex()
         .w_full()
@@ -727,7 +759,7 @@ fn version_view(version: &sovra_core::decisions::DecisionVersion, cx: &App) -> g
         .child(reading("Question", &draft.question, cx))
         .child(reading("Decision", &draft.decision, cx))
         .child(reading("Our criteria", &draft.criteria, cx))
-        .child(reading("Review on (UTC)", &draft.review_on, cx))
+        .child(reading("Review on", &draft.review_on, cx))
         .child(reading(
             "What would end this decision",
             &draft.ends_when,
@@ -736,7 +768,7 @@ fn version_view(version: &sovra_core::decisions::DecisionVersion, cx: &App) -> g
         .child(format!(
             "Drafted by {} · {}",
             version.drafted_by.name,
-            sovra_core::decisions::decision_time(version.saved_at)
+            sovra_core::decisions::decision_time(version.saved_at, zone)
         ));
     for evidence in &draft.evidence {
         view = view.child(reading(&evidence.reference, &evidence.passage, cx));
@@ -763,14 +795,14 @@ fn version_view(version: &sovra_core::decisions::DecisionVersion, cx: &App) -> g
         view = view.child(format!(
             "Accepted by {} · {}",
             accepted.by.name,
-            sovra_core::decisions::decision_time(accepted.at)
+            sovra_core::decisions::decision_time(accepted.at, zone)
         ));
     }
     if let Some(ended) = &version.ended {
         view = view.child(format!(
             "Ended by {} · {}: {}",
             ended.by.name,
-            sovra_core::decisions::decision_time(ended.at),
+            sovra_core::decisions::decision_time(ended.at, zone),
             ended.reason
         ));
     }

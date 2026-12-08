@@ -10,6 +10,46 @@ fn source() -> ArtifactSource {
 }
 
 #[test]
+fn only_written_kinds_can_be_marked_and_the_mark_starts_off() {
+    let trainable: Vec<ArtifactKind> = KINDS
+        .iter()
+        .map(|info| info.kind)
+        .filter(|kind| kind.trainable())
+        .collect();
+    assert_eq!(
+        trainable,
+        vec![
+            ArtifactKind::Document,
+            ArtifactKind::Checklist,
+            ArtifactKind::Table,
+            ArtifactKind::Code,
+            ArtifactKind::Note
+        ]
+    );
+    let draft = ArtifactDraft {
+        title: "Letter".into(),
+        kind: ArtifactKind::Document,
+        language: String::new(),
+        content: "Dear Ann".into(),
+        source: source(),
+    };
+    let artifact = Artifact::from_draft("a".into(), draft, Timestamp(1));
+    assert!(!artifact.train_ok);
+    // Saved before the mark existed: reads back unmarked, and an unmarked one
+    // is saved without the field.
+    let json = serde_json::to_value(&artifact).unwrap();
+    assert!(json.get("train_ok").is_none());
+    let read: Artifact = serde_json::from_value(json).unwrap();
+    assert!(!read.train_ok);
+    let marked = Artifact {
+        train_ok: true,
+        ..artifact
+    };
+    let read: Artifact = serde_json::from_value(serde_json::to_value(&marked).unwrap()).unwrap();
+    assert!(read.train_ok);
+}
+
+#[test]
 fn every_kind_has_one_row_in_order() {
     for (index, info) in KINDS.iter().enumerate() {
         assert_eq!(info.kind.info(), &KINDS[index]);
@@ -117,6 +157,37 @@ fn tables_export_as_csv_and_parse_from_either_form() {
     assert_eq!((headers.len(), rows.len()), (2, 1));
     assert!(parse_markdown_table("just words").is_none());
     assert_eq!(artifact.preview(), "Day | Meal");
+}
+
+/// Regression: a table already written as CSV was re-read by splitting on
+/// commas, so `"Smith, John"` became two cells in the saved file.
+#[test]
+fn a_csv_table_is_saved_as_written_and_an_escaped_pipe_stays_in_its_cell() {
+    let table = |content: &str| {
+        Artifact::from_draft(
+            "a".into(),
+            ArtifactDraft {
+                title: "People".into(),
+                kind: ArtifactKind::Table,
+                language: String::new(),
+                content: content.into(),
+                source: source(),
+            },
+            Timestamp(1),
+        )
+    };
+    let csv = "Name,Age\n\"Smith, John\",42\n\"Said \"\"hi\"\"\",7\n";
+    assert_eq!(table(csv).export_text(), csv);
+    let prose = "First, do this.\nThen, do that.\n";
+    assert_eq!(table(prose).export_text(), prose);
+    let piped = "| Rule | Means |\n|---|---|\n| a \\| b | either |\n";
+    assert_eq!(table(piped).export_text(), "Rule,Means\na | b,either\n");
+    let (headers, rows) = parse_markdown_table(piped).expect("markdown");
+    assert_eq!(headers, ["Rule", "Means"]);
+    assert_eq!(rows, [["a | b", "either"]]);
+    let (headers, rows) = parse_markdown_table("Day | Meal\n--- | ---\nMon | Soup").expect("bare");
+    assert_eq!(headers, ["Day", "Meal"]);
+    assert_eq!(rows, [["Mon", "Soup"]]);
 }
 
 #[test]

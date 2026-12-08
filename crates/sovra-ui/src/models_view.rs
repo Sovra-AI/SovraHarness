@@ -119,12 +119,46 @@ pub struct ModelsView {
     pub(crate) storage_form: Option<crate::storage_view::StorageForm>,
     /// The place whose Unlink was pressed once; a second press unlinks it.
     pub(crate) storage_remove_confirm: Option<String>,
+    /// The last token sent with a storage Save. Each save gets its own, so an
+    /// answer to a save whose form was closed is not taken for the form open
+    /// when it arrives.
+    pub(crate) storage_save_token: u64,
+    /// "All connections" was pressed over a half-filled form; a second press
+    /// throws the typing away.
+    pub(crate) discard_confirm: bool,
     pub(crate) connection_form: Option<ConnectionForm>,
     pub(crate) manual_form: Option<ManualModelForm>,
     pub(crate) form_subscriptions: Vec<Subscription>,
     pub(crate) pending_save: Option<String>,
     pub(crate) saved_form_refresh: Option<String>,
     pub(crate) pending_context_sync: Option<String>,
+    /// The saved instructions last written into their box. A draft typed over them
+    /// is only replaced when the saved text itself changes.
+    context_shown: Option<String>,
+    /// Goes up whenever the services or their model lists change, so lists made
+    /// from them are rebuilt then and not on every draw.
+    catalog_revision: u64,
+    /// Where each of `rows` sits in its service's model list, so drawing a row
+    /// does not search the list. Checked against the row's key when used.
+    row_places: Vec<usize>,
+    /// How many chat models every service lists together, counted when the
+    /// lists change and not on every draw.
+    chat_total: usize,
+    /// Goes up with every model error, so a view that sent a change can tell
+    /// that it may have been refused.
+    error_count: u64,
+    pub(crate) listed_chat:
+        std::cell::RefCell<Option<(u64, std::rc::Rc<Vec<crate::model_home::ListedChatModel>>)>>,
+    pub(crate) recommended: std::cell::RefCell<
+        Option<(
+            u64,
+            std::rc::Rc<Vec<sovra_core::models::RecommendedModelCard>>,
+        )>,
+    >,
+    /// How many other models "Change model" lists before "Show more".
+    pub(crate) change_shown: usize,
+    #[cfg(test)]
+    pub(crate) chat_list_builds: std::cell::Cell<usize>,
     pub(crate) last_saved_previews: std::collections::BTreeMap<String, String>,
     pub(crate) always_context_input: Entity<InputState>,
     pub(crate) delete_confirmation: Option<String>,
@@ -249,11 +283,17 @@ impl ModelsView {
                     view.read_filters(cx);
                 }
             }),
-            cx.subscribe_in(&change_search, window, |_, _, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::Change) {
-                    cx.notify();
-                }
-            }),
+            cx.subscribe_in(
+                &change_search,
+                window,
+                |view, _, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        // A new search starts from the first page again.
+                        view.change_shown = crate::model_home::CHANGE_PAGE;
+                        cx.notify();
+                    }
+                },
+            ),
             cx.subscribe_in(
                 &service_address,
                 window,
@@ -330,6 +370,8 @@ impl ModelsView {
             storage: sovra_core::storage::StorageBook::default(),
             storage_form: None,
             storage_remove_confirm: None,
+            storage_save_token: 0,
+            discard_confirm: false,
             microsoft: sovra_core::microsoft::MicrosoftConnection::default(),
             connection_form: None,
             manual_form: None,
@@ -337,6 +379,16 @@ impl ModelsView {
             pending_save: None,
             saved_form_refresh: None,
             pending_context_sync: None,
+            context_shown: None,
+            catalog_revision: 0,
+            row_places: Vec::new(),
+            chat_total: 0,
+            error_count: 0,
+            listed_chat: std::cell::RefCell::new(None),
+            recommended: std::cell::RefCell::new(None),
+            change_shown: crate::model_home::CHANGE_PAGE,
+            #[cfg(test)]
+            chat_list_builds: std::cell::Cell::new(0),
             last_saved_previews: std::collections::BTreeMap::new(),
             always_context_input,
             delete_confirmation: None,
@@ -373,6 +425,16 @@ impl ModelsView {
     pub fn state(&self) -> &ModelsState {
         &self.state
     }
+
+    /// See the field: changes when the services or their model lists do.
+    pub(crate) fn catalog_revision(&self) -> u64 {
+        self.catalog_revision
+    }
+
+    /// See the field: how many model errors have been shown so far.
+    pub(crate) fn error_count(&self) -> u64 {
+        self.error_count
+    }
     pub fn visible_models(&self) -> &[ModelKey] {
         &self.rows
     }
@@ -398,7 +460,41 @@ impl ModelsView {
     pub(crate) fn apply(&mut self, event: &ModelEvent, cx: &mut Context<Self>) {
         // Captured before apply, because a confirmed switch replaces the active model.
         let was_ready = self.state.has_active_llm();
+        // Only favourites and per-purpose choices can change which models are listed;
+        // zoom, appearance, language and the rest leave the list as it is.
+        let rows_stale = match event {
+            ModelEvent::PreferencesChanged(preferences) => {
+                preferences.favorites != self.state.preferences.favorites
+                    || preferences.purposes != self.state.preferences.purposes
+            }
+            ModelEvent::Loaded { .. }
+            | ModelEvent::CatalogLoaded { .. }
+            | ModelEvent::DetailsLoaded { .. }
+            | ModelEvent::ConnectionDeleted { .. } => true,
+            _ => false,
+        };
         self.state.apply(event);
+        if matches!(
+            event,
+            ModelEvent::Loaded { .. }
+                | ModelEvent::CatalogLoading { .. }
+                | ModelEvent::CatalogLoaded { .. }
+                | ModelEvent::CatalogFailed { .. }
+                | ModelEvent::DetailsLoaded { .. }
+                | ModelEvent::ConnectionDeleted { .. }
+        ) {
+            self.catalog_revision += 1;
+            self.chat_total = self
+                .state
+                .catalogs
+                .values()
+                .flat_map(|catalog| &catalog.snapshot.models)
+                .filter(|model| model.kind() == ModelKind::Chat)
+                .count();
+        }
+        if matches!(event, ModelEvent::Error(_)) {
+            self.error_count += 1;
+        }
         if let (Some(purpose), Some(key)) =
             (self.choosing_purpose, self.pending_activation.as_ref())
             && matches!(event, ModelEvent::PreferencesChanged(preferences) if preferences.purposes.get(&purpose) == Some(key))
@@ -479,7 +575,14 @@ impl ModelsView {
         if let ModelEvent::Loaded { preferences, .. }
         | ModelEvent::PreferencesChanged(preferences) = event
         {
-            self.pending_context_sync = Some(preferences.agent_settings.always_context.clone());
+            // Appearance, language, zoom and every other preference arrive here too.
+            // The instructions box is a draft with its own Save button, so it is
+            // rewritten only when the saved instructions changed.
+            let saved = &preferences.agent_settings.always_context;
+            if self.context_shown.as_ref() != Some(saved) {
+                self.context_shown = Some(saved.clone());
+                self.pending_context_sync = Some(saved.clone());
+            }
             let mode = match preferences.appearance {
                 Appearance::Dark => ThemeMode::Dark,
                 Appearance::Light => ThemeMode::Light,
@@ -490,14 +593,7 @@ impl ModelsView {
             design::set_interface_scale(preferences.interface_scale, cx);
             design::set_ui_language(preferences.language.clone(), cx);
         }
-        if matches!(
-            event,
-            ModelEvent::Loaded { .. }
-                | ModelEvent::CatalogLoaded { .. }
-                | ModelEvent::DetailsLoaded { .. }
-                | ModelEvent::ConnectionDeleted { .. }
-                | ModelEvent::PreferencesChanged(_)
-        ) {
+        if rows_stale {
             self.controls_dirty = true;
             self.rebuild_rows();
         }
@@ -511,28 +607,76 @@ impl ModelsView {
             .send(Command::Models(command))
         {
             self.state.apply(&ModelEvent::Error(error.to_string()));
+            self.error_count += 1;
+            // Nothing was sent, so nothing will answer: Save and the model
+            // buttons must not stay waiting.
+            self.pending_save = None;
+            self.pending_activation = None;
         }
         cx.notify();
     }
 
     pub(crate) fn rebuild_rows(&mut self) {
         let purpose = self.choosing_purpose;
-        let rows = self
+        // Looked up once per service and once per model, not once per row.
+        let kinds: std::collections::BTreeMap<&str, ProviderKind> = self
+            .state
+            .connections
+            .iter()
+            .map(|connection| (connection.id.as_str(), connection.kind))
+            .collect();
+        let places: std::collections::HashMap<(&str, &str), usize> = self
+            .state
+            .catalogs
+            .iter()
+            .flat_map(|(connection, catalog)| {
+                catalog
+                    .snapshot
+                    .models
+                    .iter()
+                    .enumerate()
+                    .map(move |(place, model)| ((connection.as_str(), model.id.as_str()), place))
+            })
+            .collect();
+        let (rows, row_places) = self
             .state
             .filtered_models(&self.filter)
             .into_iter()
             .filter(|(key, model)| {
                 purpose.is_none_or(|purpose| {
-                    self.state
-                        .connections
-                        .iter()
-                        .find(|connection| connection.id == key.connection_id)
-                        .is_some_and(|connection| purpose.accepts(model, connection.kind))
+                    kinds
+                        .get(key.connection_id.as_str())
+                        .is_some_and(|kind| purpose.accepts(model, *kind))
                 })
             })
-            .map(|(key, _)| key)
-            .collect();
+            .map(|(key, _)| {
+                // A place that is missing is found by searching when the row is drawn.
+                let place = places
+                    .get(&(key.connection_id.as_str(), key.model_id.as_str()))
+                    .copied()
+                    .unwrap_or(usize::MAX);
+                (key, place)
+            })
+            .unzip();
         self.rows = rows;
+        self.row_places = row_places;
+    }
+
+    /// The model shown in row `index`, without searching its service's list.
+    fn row_model(&self, index: usize) -> Option<&sovra_core::models::ModelInfo> {
+        let key = self.rows.get(index)?;
+        self.row_places
+            .get(index)
+            .and_then(|place| {
+                self.state
+                    .catalogs
+                    .get(&key.connection_id)?
+                    .snapshot
+                    .models
+                    .get(*place)
+            })
+            .filter(|model| model.id == key.model_id)
+            .or_else(|| self.state.model(key))
     }
 
     pub fn open_for_purpose(
@@ -575,7 +719,11 @@ impl ModelsView {
             kind: Some(ModelKind::Chat),
             ..ModelFilter::default()
         };
-        self.set_search("", window, cx);
+        // The pickers must say what the list shows, or the next keystroke in the
+        // search box would bring an old price or sort choice back.
+        self.reset_controls(window, cx);
+        self.rebuild_rows();
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.controls_dirty = true;
         cx.notify();
     }
@@ -704,6 +852,14 @@ impl ModelsView {
             sort: ModelSort::Newest,
             ..ModelFilter::default()
         };
+        self.reset_controls(window, cx);
+        self.rebuild_rows();
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        cx.notify();
+    }
+
+    /// Puts the search box and every picker back to "anything", chat models.
+    fn reset_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search
             .update(cx, |input, cx| input.set_value("", window, cx));
         for control in [
@@ -719,9 +875,6 @@ impl ModelsView {
         self.kind.update(cx, |select, cx| {
             select.set_selected_value(&ModelKind::Chat.value().to_owned(), window, cx);
         });
-        self.rebuild_rows();
-        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
-        cx.notify();
     }
 
     pub(crate) fn select_model(&mut self, key: ModelKey, cx: &mut Context<Self>) {
@@ -954,18 +1107,7 @@ impl ModelsView {
 
     fn header(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
-        let total: usize = self
-            .state
-            .catalogs
-            .values()
-            .map(|c| {
-                c.snapshot
-                    .models
-                    .iter()
-                    .filter(|m| m.kind() == ModelKind::Chat)
-                    .count()
-            })
-            .sum();
+        let total = self.chat_total;
         let loading = self.state.catalogs.values().any(|c| c.loading);
         let (scope_title, scope_desc) = self.scope_guide();
 
@@ -1229,8 +1371,7 @@ impl ModelsView {
         let t = design::tokens(cx);
         let key = self.rows[index].clone();
         let model = self
-            .state
-            .model(&key)
+            .row_model(index)
             .expect("rows derive from the current catalog");
         let favorite = self.state.preferences.favorites.contains(&key);
         let active = self.choosing_purpose.map_or_else(
@@ -1519,7 +1660,10 @@ impl ModelsView {
             self.state.notice = notice;
             self.state.error = error;
         }
+        self.settle_client_details(window, cx);
+        self.settle_closed_add_panel(window, cx);
         if self.groups_page {
+            self.settle_group_inputs(window, cx);
             return self.render_groups_page(cx);
         }
         if self.connections_page {

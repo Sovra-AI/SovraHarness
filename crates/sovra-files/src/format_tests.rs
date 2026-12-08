@@ -416,3 +416,22 @@ fn hwpx_preserves_xml_members_using_the_bounded_archive_reader() {
     assert!(file.text.contains("Invoice total 93"), "{}", file.text);
     assert!(file.text.contains("not rendered page layout"));
 }
+
+#[test]
+fn a_zipped_text_file_is_read_whatever_its_name_says() {
+    use flate2::{Compression, write::GzEncoder};
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder
+        .write_all(b"hello from the zipped log, total 93\n")
+        .unwrap();
+    let bytes = encoder.finish().unwrap();
+    for name in ["NOTES.GZ", "notes", "backup.gzip", "server.log.gz"] {
+        let content = prepare_bytes("zipped", name, &bytes).unwrap();
+        assert!(
+            content.text.contains("hello from the zipped log"),
+            "{name}: {} / {:?}",
+            content.text,
+            content.attachment.note
+        );
+    }
+}

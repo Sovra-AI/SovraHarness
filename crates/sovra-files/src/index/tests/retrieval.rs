@@ -451,3 +451,198 @@ fn saved_answer_pages_resume_after_newer_saves_without_duplicates() {
     );
     assert!(next.next_before.is_none());
 }
+
+#[test]
+fn every_connection_commits_without_syncing_the_log_each_time() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    store.add_root(&fixture.source()).unwrap();
+    for _ in 0..2 {
+        let mode: i64 = store
+            .connect()
+            .unwrap()
+            .query_row("PRAGMA synchronous", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode, 1, "NORMAL");
+    }
+}
+
+#[test]
+fn several_passages_are_read_in_one_go_in_the_order_asked() {
+    let fixture = Fixture::new();
+    fixture.write("one.txt", "The first orchid note.");
+    fixture.write("two.txt", "The second orchid note.");
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    let found = search(&store, "orchid");
+    assert_eq!(found.len(), 2);
+    let mut gone = found[0].reference.clone();
+    gone.version_id = "no-such-version".into();
+    let references = vec![found[1].reference.clone(), gone, found[0].reference.clone()];
+    let read = store.read_many(&references);
+    assert_eq!(read.len(), 3);
+    assert_eq!(read[0].as_ref().unwrap(), &found[1]);
+    assert!(read[1].is_err());
+    assert_eq!(read[2].as_ref().unwrap(), &found[0]);
+    for (reference, many) in references.iter().zip(&read) {
+        assert_eq!(&store.read(reference), many);
+    }
+}
+
+#[test]
+fn removing_a_small_folder_beside_a_large_one_keeps_search_right() {
+    let fixture = Fixture::new();
+    for n in 0..40 {
+        fixture.write(
+            &format!("big/{n}.txt"),
+            &format!("Orchid ledger entry {n}."),
+        );
+    }
+    let small = fixture.0.join("small");
+    std::fs::create_dir_all(&small).unwrap();
+    std::fs::write(small.join("note.txt"), "A single tulip memo.").unwrap();
+    let store = fixture.store();
+    let big = store.add_root(&fixture.source()).unwrap();
+    let little = store.add_root(&small).unwrap();
+    store.scan(&big.id, &Observer::default()).unwrap();
+    store.scan(&little.id, &Observer::default()).unwrap();
+    assert_eq!(search(&store, "tulip").len(), 1);
+    let triggers = |store: &LocalFileIndex| -> i64 {
+        store
+            .connect()
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type='trigger'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    let before = triggers(&store);
+
+    // The small one is deleted row by row; the search indexes are not rebuilt.
+    store.remove(&little.id).unwrap();
+    assert_eq!(search(&store, "tulip"), Vec::new());
+    assert_eq!(search(&store, "ledger").len(), 40);
+    assert_eq!(
+        search(&store, "entries").len(),
+        40,
+        "word forms still match"
+    );
+    assert_eq!(triggers(&store), before);
+
+    // The large one takes the rebuild path and leaves nothing behind.
+    store.remove(&big.id).unwrap();
+    assert_eq!(search(&store, "ledger"), Vec::new());
+    assert_eq!(triggers(&store), before);
+    let chunks: i64 = store
+        .connect()
+        .unwrap()
+        .query_row("SELECT count(*) FROM index_chunks", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(chunks, 0);
+}
+
+#[test]
+fn a_language_index_is_filled_in_steps_and_stays_current_meanwhile() {
+    use sovra_core::knowledge_analysis::Language;
+    let fixture = Fixture::new();
+    for n in 0..9 {
+        fixture.write(
+            &format!("{n}.txt"),
+            &format!("Les maisons du quartier {n}."),
+        );
+    }
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    let query = IndexQuery {
+        text: "maison".into(),
+        roots: vec![],
+        path_prefix: None,
+        limit: 40,
+    };
+    let db = store.connect().unwrap();
+    let past = std::time::Instant::now();
+    // Out of time at once: the table exists but nothing claims it is complete.
+    assert!(!matching::language_fill_in(&db, Language::French, past, 2).unwrap());
+    assert_eq!(
+        matching::language_ready(&db, Language::French).unwrap(),
+        None
+    );
+
+    // One step of two passages, then time runs out again.
+    let mut steps = 0;
+    let stepping = std::time::Instant::now() + Duration::from_secs(60);
+    let filled = |db: &Connection| -> i64 {
+        db.query_row(
+            "SELECT position FROM index_language_state WHERE name='index_stems_french'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(filled(&db), 0);
+    // A file changed and a file added while the fill is part-way.
+    fixture.write("0.txt", "Une maison rouge.");
+    fixture.write("new.txt", "Deux maisons vertes.");
+    store.scan(&root.id, &Observer::default()).unwrap();
+    while !matching::language_fill_in(&db, Language::French, stepping, 2).unwrap() {
+        steps += 1;
+        assert!(steps < 100);
+    }
+    assert!(
+        matching::language_ready(&db, Language::French)
+            .unwrap()
+            .is_some()
+    );
+    let found = store.search_language(&query, Language::French).unwrap();
+    assert_eq!(found.len(), 10, "{found:?}");
+
+    // Kept current by its triggers afterwards.
+    fixture.write("later.txt", "Trois maisons bleues.");
+    std::fs::remove_file(fixture.source().join("1.txt")).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    let found = store.search_language(&query, Language::French).unwrap();
+    assert_eq!(found.len(), 10, "{found:?}");
+    assert!(found.iter().any(|p| p.path == "later.txt"));
+    assert!(found.iter().all(|p| p.path != "1.txt"));
+}
+
+#[test]
+fn a_search_in_another_language_does_not_wait_for_or_break_a_running_scan() {
+    use sovra_core::knowledge_analysis::Language;
+    let fixture = Fixture::new();
+    fixture.write("maison.txt", "Les maisons du quartier.");
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    let query = IndexQuery {
+        text: "maisons".into(),
+        roots: vec![],
+        path_prefix: None,
+        limit: 4,
+    };
+    // A scan holds the write guard for as long as it runs.
+    let scanning = store.writes.lock().unwrap();
+    let found = store.search_language(&query, Language::French).unwrap();
+    assert_eq!(found.len(), 1, "exact words are still found meanwhile");
+    assert_eq!(
+        matching::language_ready(&store.connect().unwrap(), Language::French).unwrap(),
+        None,
+        "nothing was written behind the scan's back"
+    );
+    drop(scanning);
+    let stem = IndexQuery {
+        text: "maison".into(),
+        ..query
+    };
+    assert_eq!(
+        store
+            .search_language(&stem, Language::French)
+            .unwrap()
+            .len(),
+        1
+    );
+}

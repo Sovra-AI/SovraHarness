@@ -43,6 +43,9 @@ pub(crate) struct GitPanel {
     /// Removing a worktree asks once more before anything is sent.
     confirm_remove: bool,
     message: Entity<InputState>,
+    /// A commit went through: the message box is emptied on the next frame (a
+    /// failed commit keeps its message so it can be tried again).
+    clear_message: bool,
     branch: Entity<InputState>,
     _subscriptions: Vec<Subscription>,
 }
@@ -75,6 +78,7 @@ impl GitPanel {
             form: None,
             confirm_remove: false,
             message,
+            clear_message: false,
             branch,
             _subscriptions: subscriptions,
         }
@@ -102,7 +106,10 @@ impl GitPanel {
             .sessions
             .iter()
             .find(|session| session.id == *id)
-            .is_some_and(|session| sovra_worktree(std::path::Path::new(&session.folder)).is_some())
+            .is_some_and(|session| {
+                session.worktree_root.is_some()
+                    || sovra_worktree(std::path::Path::new(&session.folder)).is_some()
+            })
     }
 
     fn remove_prompt(cx: &mut Context<Self>) -> AnyElement {
@@ -156,6 +163,15 @@ impl GitPanel {
             .get(id)
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// The commit for `session_id` was made: the next commit starts with an empty
+    /// message, so Enter cannot commit new work under the old words.
+    pub(crate) fn committed(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        if self.session.as_deref() == Some(session_id) {
+            self.clear_message = true;
+            cx.notify();
+        }
     }
 
     fn send(&self, command: impl FnOnce(String) -> CodeCommand, cx: &mut Context<Self>) {
@@ -467,7 +483,11 @@ impl GitPanel {
 }
 
 impl Render for GitPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.clear_message) {
+            self.message
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
         let t = design::tokens(cx);
         let git = self.git(cx);
         let mut strip = v_flex()

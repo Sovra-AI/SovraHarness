@@ -18,9 +18,10 @@ use gpui_kit::{
 };
 use sovra_core::group::{
     BENEFITS, DetailStatus, FIND_NOTES_FROM, FIND_PEOPLE_FROM, FederatedSettings, GroupCommand,
-    GroupEvent, GroupPage, HOW_IT_WORKS, InviteKind, InvitePreview, NOTES_PAGE, PRIVACY_PROMISE,
-    PairingStage, Reachability, Role, SharedDetail, WHAT_IS_A_GROUP, removal_warning,
-    time_left_label,
+    GroupEvent, GroupPage, HOW_IT_WORKS, InviteKind, InvitePreview, NOTES_PAGE, OpHash,
+    PRIVACY_PROMISE, PairingStage, ROLE_CHOICES, Reachability, Role, SharedDetail, WHAT_IS_A_GROUP,
+    check_relay, check_share, correction_targets, relay_summary, removal_warning, role_explained,
+    role_name, time_left_label,
 };
 use sovra_core::models::ChromeKey;
 use sovra_core::{Command, Timestamp};
@@ -43,6 +44,20 @@ pub(crate) enum Setup {
 }
 
 /// The text boxes and choices on the Groups page.
+/// Which way into a group was pressed and is still under way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Starting {
+    Create,
+    Join,
+}
+
+/// A list of people to tick that can be shown in full.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Picker {
+    Audience,
+    Circle,
+}
+
 pub(crate) struct GroupsForm {
     group_name: Entity<InputState>,
     your_name: Entity<InputState>,
@@ -57,19 +72,54 @@ pub(crate) struct GroupsForm {
     /// How many notes are on the page; "Show more" adds a page.
     notes_shown: usize,
     invite_name: Entity<InputState>,
+    /// What the person being invited will be able to do. Member unless changed.
+    invite_role: Role,
+    /// The note being corrected, and the right words being typed for it.
+    correcting: Option<OpHash>,
+    correction: Entity<InputState>,
+    /// A correction sent for this note and not yet seen saved: the words stay.
+    correction_sent: Option<OpHash>,
+    /// "Use my own relay": the address being typed.
+    relay: Entity<InputState>,
+    _edit_changes: [gpui_kit::Subscription; 2],
+    /// "Try again" was pressed while Groups could not start.
+    retrying: bool,
     share: Entity<InputState>,
     _share_changes: gpui_kit::Subscription,
-    pending_note: Option<(
-        NoteDraft,
-        std::collections::BTreeSet<sovra_core::group::OpHash>,
-    )>,
+    pending_note: Option<(NoteDraft, std::collections::BTreeSet<OpHash>)>,
+    /// A share that a problem interrupted. The problem may have been about
+    /// something else, so the note is still recognised if it turns up saved.
+    unsettled_note: Option<(NoteDraft, std::collections::BTreeSet<OpHash>)>,
+    /// The same for a correction.
+    unsettled_correction: Option<OpHash>,
     shared_note: Option<NoteDraft>,
+    /// "Start the group" or "Join the group" by numbers was pressed and has not
+    /// ended yet.
+    starting: Option<Starting>,
+    /// The question sent to the group and not yet answered.
+    asking: Option<String>,
+    /// The circle sent to be saved; its name and ticks stay until it is.
+    circle_sent: Option<(
+        sovra_core::swarm::department::DepartmentId,
+        String,
+        std::collections::BTreeSet<sovra_core::group::PersonId>,
+    )>,
+    /// Why "Save circle" did nothing.
+    circle_problem: Option<&'static str>,
+    /// The relay address sent to be kept; it stays typed until it is.
+    relay_sent: Option<String>,
+    /// Boxes to empty at the next draw, once the runtime has kept what they held.
+    clear: Vec<(Entity<InputState>, String)>,
+    /// How many people the roster shows before "Show more".
+    people_shown: usize,
+    /// "Show everyone" was pressed above the share box, or in the circle form.
+    whole_lists: std::collections::BTreeSet<Picker>,
     ask: Entity<InputState>,
     join_code: Entity<InputState>,
     /// Share with the whole group (`None`) or just this person.
     share_with: Option<sovra_core::group::PersonId>,
     /// Or just this department (takes precedence when set).
-    share_department: Option<sovra_core::group::OpHash>,
+    share_department: Option<OpHash>,
     department_name: Entity<InputState>,
     /// People ticked for the department being made.
     department_members: std::collections::BTreeSet<sovra_core::group::PersonId>,
@@ -104,9 +154,46 @@ enum Panel {
     /// "How do I use this page?": the numbered steps of the open page. Open by
     /// itself while a new group is still getting started.
     HowTo,
+    /// "Relay settings…" under the connection card.
+    Relay,
 }
 
+/// How many people the roster shows before "Show more".
+const PEOPLE_PAGE: usize = 20;
+/// How many names a picker offers before "Show everyone".
+const PICKER_NAMES: usize = 12;
+
 impl GroupsForm {
+    /// Another group came on screen: nothing half-done in the last one (a leave
+    /// question, a chosen person, ticked circle members) is about this one.
+    /// Ends the wait for `which`, leaving the other kind of start alone.
+    fn stop(&mut self, which: Starting) {
+        if self.starting == Some(which) {
+            self.starting = None;
+        }
+    }
+
+    fn reset_for_another_group(&mut self) {
+        self.confirm_leave = false;
+        self.confirm_remove = None;
+        self.share_with = None;
+        self.share_department = None;
+        self.department_members.clear();
+        self.correcting = None;
+        self.correction_sent = None;
+        self.unsettled_correction = None;
+        self.pending_note = None;
+        self.unsettled_note = None;
+        self.shared_note = None;
+        self.asking = None;
+        self.circle_sent = None;
+        self.circle_problem = None;
+        self.notes_shown = NOTES_PAGE;
+        self.people_shown = PEOPLE_PAGE;
+        self.whole_lists.clear();
+        self.page = None;
+    }
+
     fn is_open(&self, panel: Panel) -> bool {
         self.open.contains(&panel)
     }
@@ -145,6 +232,7 @@ impl GroupsForm {
                     if matches!(event, InputEvent::Change) {
                         // A new search starts from the first page again.
                         view.groups_form.notes_shown = NOTES_PAGE;
+                        view.groups_form.people_shown = PEOPLE_PAGE;
                         cx.notify();
                     }
                 })
@@ -153,7 +241,25 @@ impl GroupsForm {
             redraw(&find_person, window, cx),
             redraw(&find_note, window, cx),
         ];
+        let correction = input("The right words", window, cx);
+        let relay = input("For example: https://relay.example.com", window, cx);
+        let notify =
+            |input: &Entity<InputState>, window: &mut Window, cx: &mut Context<ModelsView>| {
+                cx.subscribe_in(input, window, |_, _, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify();
+                    }
+                })
+            };
+        let edit_changes = [notify(&correction, window, cx), notify(&relay, window, cx)];
         Self {
+            invite_role: Role::Member,
+            correcting: None,
+            correction,
+            correction_sent: None,
+            relay,
+            _edit_changes: edit_changes,
+            retrying: false,
             find_person,
             find_note,
             _find_changes: find_changes,
@@ -167,7 +273,17 @@ impl GroupsForm {
             share,
             _share_changes: share_changes,
             pending_note: None,
+            unsettled_note: None,
+            unsettled_correction: None,
             shared_note: None,
+            starting: None,
+            asking: None,
+            circle_sent: None,
+            circle_problem: None,
+            relay_sent: None,
+            clear: Vec::new(),
+            people_shown: PEOPLE_PAGE,
+            whole_lists: std::collections::BTreeSet::new(),
             ask: input("For example: Who is our dentist?", window, cx),
             join_code: input("For example: 123 456", window, cx),
             share_with: None,
@@ -191,6 +307,14 @@ fn value(input: &Entity<InputState>, cx: &Context<ModelsView>) -> String {
 
 fn send(command: GroupCommand, cx: &mut Context<ModelsView>) {
     let _ = cx.global::<RuntimeClient>().0.send(Command::Group(command));
+}
+
+/// [`send`], saying whether the runtime took the command.
+fn sent(command: GroupCommand, cx: &mut Context<ModelsView>) -> bool {
+    cx.global::<RuntimeClient>()
+        .0
+        .send(Command::Group(command))
+        .is_ok()
 }
 
 /// A small coloured dot beside words that say the same thing ("Online now"), so
@@ -287,26 +411,143 @@ fn switch_row(
         )
 }
 
+/// A stable id for one role's button in a role picker.
+const fn role_id(role: Role) -> &'static str {
+    match role {
+        Role::Admin => "admin",
+        Role::Member => "member",
+        Role::Viewer => "viewer",
+        Role::Contributor => "contributor",
+    }
+}
+
+/// "What can they do?": one button per role, the chosen one selected, and one
+/// plain sentence saying what the chosen role allows. Used on each person and
+/// in the invite form, so the choice looks and reads the same everywhere.
+fn role_picker(
+    id: (&'static str, usize),
+    question: &str,
+    chosen: Role,
+    cx: &mut Context<ModelsView>,
+    choose: impl Fn(Role, &mut ModelsView, &mut Context<ModelsView>) + Clone + 'static,
+) -> AnyElement {
+    let t = design::tokens(cx);
+    let (prefix, index) = id;
+    let mut buttons = h_flex()
+        .id(SharedString::from(format!("{prefix}-choices-{index}")))
+        .role(gpui_kit::Role::Group)
+        .aria_label(question.to_owned())
+        .test_support()
+        .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .gap(t.space.small);
+    for role in ROLE_CHOICES {
+        let choose = choose.clone();
+        buttons = buttons.child(
+            design::button(
+                SharedString::from(format!("{prefix}-{}-{index}", role_id(role))),
+                role_name(role),
+                cx,
+            )
+            .small()
+            .selected(role == chosen)
+            .accessibility_label(format!("{}: {}", role_name(role), role_explained(role)))
+            .on_click(cx.listener(move |view, _, _, cx| {
+                if role != chosen {
+                    choose(role, view, cx);
+                }
+                cx.notify();
+            })),
+        );
+    }
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(t.space.compact)
+        .child(caption(question.to_owned(), cx))
+        .child(buttons)
+        .child(
+            words(role_explained(chosen), cx)
+                .id(SharedString::from(format!("{prefix}-explained-{index}")))
+                .role(gpui_kit::Role::Status)
+                .aria_label(role_explained(chosen))
+                .test_support(),
+        )
+        .into_any_element()
+}
+
 impl ModelsView {
     pub(crate) fn apply_group_event(&mut self, event: GroupEvent, cx: &mut Context<Self>) {
-        if let GroupEvent::Knowledge(details) = &event
-            && let Some((draft, before)) = &self.groups_form.pending_note
-            && details.iter().any(|detail| {
-                Some(detail.author) == self.groups.this_computer
-                    && detail.text == draft.text
-                    && detail.space == draft.space
-                    && !before.contains(&detail.id)
-            })
-        {
-            self.groups_form.shared_note = Some(draft.clone());
-            self.groups_form.pending_note = None;
-            self.groups.problem = None;
+        self.reset_when_the_group_changes(&event);
+        if let GroupEvent::Knowledge(details) = &event {
+            let me = self.groups.this_computer;
+            let saved = |waiting: &Option<(NoteDraft, std::collections::BTreeSet<OpHash>)>| {
+                waiting.as_ref().is_some_and(|(draft, before)| {
+                    details.iter().any(|detail| {
+                        Some(detail.author) == me
+                            && detail.text == draft.text
+                            && detail.space == draft.space
+                            && !before.contains(&detail.id)
+                    })
+                })
+            };
+            let form = &mut self.groups_form;
+            if saved(&form.pending_note) {
+                form.shared_note = form.pending_note.take().map(|(draft, _)| draft);
+                form.unsettled_note = None;
+                self.groups.problem = None;
+            } else if saved(&form.unsettled_note) {
+                // The problem shown meanwhile was about something else: the note
+                // was saved, so pressing Share again would make a second one.
+                form.shared_note = form.unsettled_note.take().map(|(draft, _)| draft);
+            }
         }
         if matches!(event, GroupEvent::Problem(_) | GroupEvent::LeftGroup) {
-            self.groups_form.pending_note = None;
+            let form = &mut self.groups_form;
+            // The words stay in the box to try again. The share is remembered in
+            // case this problem was not about it and the note is saved after all.
+            if let Some(pending) = form.pending_note.take() {
+                form.unsettled_note = Some(pending);
+            }
+            if let Some(sent) = form.correction_sent.take() {
+                form.unsettled_correction = Some(sent);
+            }
+            form.starting = None;
+            form.asking = None;
+            form.circle_sent = None;
+            form.relay_sent = None;
+        }
+        if let GroupEvent::Knowledge(details) = &event {
+            let me = self.groups.this_computer;
+            let saved = |old: Option<OpHash>| {
+                old.is_some_and(|old| {
+                    details
+                        .iter()
+                        .any(|detail| Some(detail.author) == me && detail.replaces.contains(&old))
+                })
+            };
+            let form = &mut self.groups_form;
+            if saved(form.correction_sent) || saved(form.unsettled_correction) {
+                // Saved: the corrected note is in the list now.
+                let old = form.correction_sent.take().or(form.unsettled_correction);
+                form.unsettled_correction = None;
+                if form.correcting == old {
+                    form.correcting = None;
+                }
+            }
+        }
+        self.settle_sent_forms(&event);
+        if matches!(
+            event,
+            GroupEvent::Unavailable(_) | GroupEvent::Loaded { .. }
+        ) {
+            self.groups_form.retrying = false;
         }
         if matches!(event, GroupEvent::LeftGroup) {
             self.groups_form.shared_note = None;
+            self.groups_form.unsettled_note = None;
+            self.groups_form.unsettled_correction = None;
         }
         if let GroupEvent::InviteReady { link, .. } = &event {
             if self.groups_form.copy_pending {
@@ -335,6 +576,96 @@ impl ModelsView {
         }
         self.groups.apply(event);
         cx.notify();
+    }
+
+    /// A "Leave this group?" question, a chosen person or ticked circle members
+    /// belong to the group they were made in, never to the one shown next.
+    fn reset_when_the_group_changes(&mut self, event: &GroupEvent) {
+        let loaded = self.groups.group.as_ref().map(|group| group.group);
+        let shown = |list: &[sovra_core::group::GroupSummary]| {
+            list.iter()
+                .find(|group| group.shown)
+                .map(|group| group.group)
+        };
+        let before = shown(&self.groups.memberships).or(loaded);
+        let after = match event {
+            GroupEvent::Memberships(list) => shown(list),
+            GroupEvent::Changed(group)
+            | GroupEvent::Loaded {
+                group: Some(group), ..
+            } => Some(group.group),
+            _ => return,
+        };
+        if before.is_some() && after != before {
+            self.groups_form.reset_for_another_group();
+        }
+    }
+
+    /// Forms keep what was typed until the runtime has kept it; this notices that
+    /// it has, and queues the boxes to be emptied at the next draw.
+    fn settle_sent_forms(&mut self, event: &GroupEvent) {
+        let form = &mut self.groups_form;
+        match event {
+            GroupEvent::Loaded { .. } | GroupEvent::Unavailable(_) | GroupEvent::Memberships(_) => {
+                form.starting = None;
+            }
+            GroupEvent::Changed(group) => {
+                form.stop(Starting::Create);
+                // Any change of the roster answers the save; the form is emptied
+                // only when the circle is there as it was sent.
+                if let Some((slug, name, members)) = form.circle_sent.take()
+                    && group
+                        .departments
+                        .values()
+                        .any(|circle| circle.slug == slug && circle.members == members)
+                {
+                    form.clear.push((form.department_name.clone(), name));
+                }
+            }
+            GroupEvent::Pairing(step) => {
+                if matches!(
+                    step,
+                    sovra_core::group::PairingStep::Admitted { .. }
+                        | sovra_core::group::PairingStep::Failed(_)
+                        | sovra_core::group::PairingStep::Cancel
+                ) {
+                    form.stop(Starting::Join);
+                }
+            }
+            GroupEvent::Relay(relay) => {
+                if let Some(sent) = form.relay_sent.take()
+                    && Some(&sent) == relay.as_ref()
+                {
+                    form.clear.push((form.relay.clone(), sent));
+                }
+            }
+            GroupEvent::Answers { question, .. } => {
+                if let Some(asked) = form.asking.take()
+                    && &asked == question
+                {
+                    form.clear.push((form.ask.clone(), asked));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Empties the boxes whose words the runtime has now kept, unless the person
+    /// has typed something else there since.
+    pub(crate) fn settle_group_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let form = &mut self.groups_form;
+        if form.clear.is_empty() {
+            return;
+        }
+        for (input, kept) in std::mem::take(&mut form.clear) {
+            if input.read(cx).value().trim() != kept {
+                continue;
+            }
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+            if input == self.groups_form.department_name {
+                self.groups_form.department_members.clear();
+            }
+        }
     }
 
     /// Opens one page inside the group (from the Skills page or a "Do this" step).
@@ -430,6 +761,11 @@ impl ModelsView {
                     .child(problem.message().to_owned()),
             );
         }
+        if let Some(why) = &view.unavailable {
+            return body
+                .child(self.render_unavailable(why, cx))
+                .into_any_element();
+        }
         if !view.loaded {
             return body
                 .child(caption("Getting your group ready…", cx))
@@ -503,11 +839,72 @@ impl ModelsView {
         if self.groups_form.is_open(Panel::Explain) {
             body = body.child(Self::render_explainer("groups-intro", true, cx));
         }
-        if let Some(steps) = self.render_first_steps(cx) {
+        // Worked out once for this draw: the list at the top and the open page
+        // both go by it.
+        let first_steps = self.groups.first_steps();
+        let new_group = !first_steps.is_empty();
+        if let Some(steps) = Self::render_first_steps(first_steps, cx) {
             body = body.child(steps);
         }
         body.child(self.render_page_tabs(cx))
-            .child(self.render_group_page(self.current_page(), cx))
+            .child(self.render_group_page(self.current_page(), new_group, cx))
+            .into_any_element()
+    }
+
+    /// Groups can't start on this computer: what is wrong, what to do, and one
+    /// button to try again once it is fixed.
+    fn render_unavailable(
+        &self,
+        why: &sovra_core::group::GroupProblem,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let retrying = self.groups_form.retrying;
+        v_flex()
+            .id("groups-unavailable")
+            .role(gpui_kit::Role::Status)
+            .aria_label(format!(
+                "Groups can't start on this computer yet. {}",
+                why.message()
+            ))
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .p(t.space.medium)
+            .sovra_surface(Surface::Subtle, cx)
+            .border_1()
+            .border_color(cx.theme().warning)
+            .child(heading("Groups can't start on this computer yet", cx))
+            .child(
+                words(why.message().to_owned(), cx)
+                    .id("groups-unavailable-why")
+                    .aria_label(why.message().to_owned())
+                    .test_support(),
+            )
+            .child(words(
+                "Nothing is lost: your groups and notes are kept, and everything else in Sovra works as usual.",
+                cx,
+            ))
+            .child(
+                h_flex().child(
+                    design::primary_button(
+                        "groups-try-again",
+                        if retrying { "Trying again…" } else { "Try again" },
+                        cx,
+                    )
+                    .accessibility_label("Try to start Groups again")
+                    .disabled(retrying)
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.groups_form.retrying = cx
+                            .global::<RuntimeClient>()
+                            .0
+                            .send(Command::Group(GroupCommand::Load))
+                            .is_ok();
+                        cx.notify();
+                    })),
+                ),
+            )
             .into_any_element()
     }
 
@@ -726,6 +1123,8 @@ impl ModelsView {
             .accessibility_label("Back to start or join")
             .on_click(cx.listener(|view, _, _, cx| {
                 view.groups_form.setup = Setup::Choose;
+                // Going back is a fresh start: no button stays "in progress".
+                view.groups_form.starting = None;
                 cx.notify();
             }))
     }
@@ -775,17 +1174,31 @@ impl ModelsView {
                     .flex_wrap()
                     .gap(t.space.small)
                     .child(
-                        design::primary_button("groups-create", "Start the group", cx).on_click(
-                            cx.listener(|view, _, _, cx| {
-                                let form = &view.groups_form;
-                                let command = GroupCommand::Create {
-                                    name: value(&form.group_name, cx),
-                                    your_name: value(&form.your_name, cx),
-                                    computer_name: value(&form.computer_name, cx),
-                                };
-                                send(command, cx);
-                            }),
-                        ),
+                        design::primary_button(
+                            "groups-create",
+                            if form.starting == Some(Starting::Create) {
+                                "Starting…"
+                            } else {
+                                "Start the group"
+                            },
+                            cx,
+                        )
+                        .disabled(form.starting == Some(Starting::Create))
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            // A second press before the group appears would start a second group.
+                            if view.groups_form.starting.is_some() {
+                                return;
+                            }
+                            let form = &view.groups_form;
+                            let command = GroupCommand::Create {
+                                name: value(&form.group_name, cx),
+                                your_name: value(&form.your_name, cx),
+                                computer_name: value(&form.computer_name, cx),
+                            };
+                            view.groups_form.starting =
+                                sent(command, cx).then_some(Starting::Create);
+                            cx.notify();
+                        })),
                     )
                     .child(Self::back_to_choose(cx)),
             )
@@ -796,7 +1209,9 @@ impl ModelsView {
         let form = &self.groups_form;
         let by_code = form.setup == Setup::JoinCode;
         let waiting = self.groups.join_waiting.clone();
-        let joining = matches!(self.groups.pairing, PairingStage::Connecting) || waiting.is_some();
+        let joining = matches!(self.groups.pairing, PairingStage::Connecting)
+            || waiting.is_some()
+            || (by_code && form.starting == Some(Starting::Join));
         let now = Timestamp(now_millis());
         let preview = (!by_code)
             .then(|| InvitePreview::of(&value(&form.join_link, cx), now))
@@ -924,13 +1339,19 @@ impl ModelsView {
                 .items_center()
                 .child(if by_code {
                     design::primary_button("groups-join-code-button", "Join the group", cx)
+                        .disabled(joining)
                         .on_click(cx.listener(|view, _, _, cx| {
+                            // The numbers work for one try: one press, one try.
+                            if view.groups_form.starting.is_some() {
+                                return;
+                            }
                             let form = &view.groups_form;
                             let command = GroupCommand::JoinWithCode {
                                 code: value(&form.join_code, cx),
                                 computer_name: value(&form.computer_name, cx),
                             };
-                            send(command, cx);
+                            view.groups_form.starting = sent(command, cx).then_some(Starting::Join);
+                            cx.notify();
                         }))
                 } else {
                     design::primary_button("groups-join-button", "Join the group", cx)
@@ -1205,12 +1626,129 @@ impl ModelsView {
                 .w_full()
                 .whitespace_normal(),
             )
+            .child(
+                h_flex().child(
+                    design::button(
+                        "groups-relay-toggle",
+                        if self.groups_form.is_open(Panel::Relay) {
+                            "Hide relay settings"
+                        } else {
+                            "Relay settings…"
+                        },
+                        cx,
+                    )
+                    .small()
+                    .ghost()
+                    .accessibility_label("Show or hide which relay this computer uses")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.groups_form.toggle(Panel::Relay);
+                        cx.notify();
+                    })),
+                ),
+            )
+            .children(
+                self.groups_form
+                    .is_open(Panel::Relay)
+                    .then(|| self.render_relay(cx)),
+            )
             .into_any_element()
     }
 
+    /// "Use my own relay": which relay this computer uses, and the one place to
+    /// change it. Most people never need to.
+    fn render_relay(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let current = self.groups.relay.as_ref();
+        let mut panel = v_flex()
+            .id("groups-relay")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .p(t.space.compact)
+            .sovra_surface(Surface::Matte, cx)
+            .child(
+                words(relay_summary(current.map(String::as_str)), cx)
+                    .id("groups-relay-now")
+                    .role(gpui_kit::Role::Status)
+                    .aria_label(relay_summary(current.map(String::as_str)))
+                    .test_support(),
+            )
+            .child(words(
+                "A relay helps your group's computers reach each other when they're on different networks. It passes messages along still locked, so it can't read them. Most people never need to change this.",
+                cx,
+            ));
+        if self.groups.network.reach == Reachability::SameNetworkOnly {
+            return panel
+                .child(words(
+                    "This computer was started in same-network mode, so it doesn't use a relay at all.",
+                    cx,
+                ))
+                .into_any_element();
+        }
+        let typed = value(&self.groups_form.relay, cx);
+        let checked = check_relay(&typed);
+        let ready = matches!(&checked, Ok(Some(relay)) if Some(relay) != current);
+        panel = panel.child(field(
+            "groups-relay-input",
+            "Use my own relay",
+            &self.groups_form.relay,
+            "If you or your workplace run a Sovra relay, paste its address here. Everyone in the group keeps working, whichever relay each computer uses.",
+            cx,
+        ));
+        if let Err(problem) = &checked {
+            let problem = problem.to_string();
+            panel = panel.child(
+                caption(problem.clone(), cx)
+                    .id("groups-relay-problem")
+                    .role(gpui_kit::Role::Status)
+                    .aria_label(problem)
+                    .test_support()
+                    .w_full()
+                    .whitespace_normal()
+                    .text_color(cx.theme().danger),
+            );
+        }
+        let mut buttons = h_flex().flex_wrap().gap(t.space.small).child(
+            design::primary_button("groups-relay-save", "Use this relay", cx)
+                .small()
+                .accessibility_label("Use the relay address typed above")
+                .disabled(!ready)
+                .on_click(cx.listener(|view, _, _, cx| {
+                    let relay = value(&view.groups_form.relay, cx);
+                    if matches!(check_relay(&relay), Ok(Some(_))) {
+                        // The address stays typed until this computer has kept it.
+                        let command = GroupCommand::SetRelay {
+                            relay: relay.clone(),
+                        };
+                        view.groups_form.relay_sent = sent(command, cx).then_some(relay);
+                    }
+                    cx.notify();
+                })),
+        );
+        if current.is_some() {
+            buttons = buttons.child(
+                design::button("groups-relay-default", "Use the standard relays again", cx)
+                    .small()
+                    .accessibility_label("Stop using your own relay and use the standard ones")
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        send(
+                            GroupCommand::SetRelay {
+                                relay: String::new(),
+                            },
+                            cx,
+                        );
+                    })),
+            );
+        }
+        panel.child(buttons).into_any_element()
+    }
+
     /// "Getting started": what this new group still has to do, each with a button.
-    fn render_first_steps(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let steps = self.groups.first_steps();
+    fn render_first_steps(
+        steps: Vec<sovra_core::group::FirstStep>,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         if steps.is_empty() {
             return None;
         }
@@ -1324,6 +1862,7 @@ impl ModelsView {
     fn render_group_page(
         &self,
         page: GroupPage,
+        new_group: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
@@ -1341,7 +1880,6 @@ impl ModelsView {
             && (self.groups.invite.is_some() || self.groups.short_code.is_some());
         // A group still getting started sees the steps; once it is going, the
         // page leads with what is in it and keeps the steps one press away.
-        let new_group = !self.groups.first_steps().is_empty();
         let steps_open = new_group != self.groups_form.is_open(Panel::HowTo);
         v_flex()
             .id(SharedString::from(format!("groups-pane-{}", page.id())))
@@ -1408,9 +1946,9 @@ impl ModelsView {
             people = people.child(
                 words(
                     if alone {
-                        "Tip: once someone else has joined, press Make admin next to their name. A second admin can still look after the group if this computer is lost or broken."
+                        "Tip: once someone else has joined, choose Admin under their name. A second admin can still look after the group, and let invited people in, if this computer is lost, broken or switched off."
                     } else {
-                        "Tip: make someone else an admin too, so the group can still be looked after if this computer is lost or broken. Press Make admin next to their name."
+                        "Tip: make someone else an admin too, so the group can still be looked after if this computer is lost or broken, and invited people can join while it's off. Choose Admin under their name."
                     },
                     cx,
                 )
@@ -1428,7 +1966,13 @@ impl ModelsView {
                 .p(t.space.compact)
                 .sovra_surface(Surface::Subtle, cx)
                 .child(words(
-                    "Leave the group on all your computers? Shared group items will no longer appear here. Copies you saved separately stay. If you are the only person, this ends the group; otherwise you can join again with a new invite.",
+                    format!(
+                        "Leave {} on all your computers? Shared group items will no longer appear here. Copies you saved separately stay. If you are the only person, this ends the group; otherwise you can join again with a new invite.",
+                        self.groups
+                            .group
+                            .as_ref()
+                            .map_or_else(|| "the group".to_owned(), |group| format!("“{}”", group.name)),
+                    ),
                     cx,
                 ))
                 .child(
@@ -1487,6 +2031,24 @@ impl ModelsView {
             String::new()
         };
         let found = self.groups.people_matching(&wanted);
+        // A big group comes a page at a time, like its notes.
+        let on_page = self.groups_form.people_shown.max(PEOPLE_PAGE);
+        let more = (found.len() > on_page).then(|| {
+            h_flex().child(
+                design::button(
+                    "groups-people-more",
+                    format!("Show {} more", (found.len() - on_page).min(PEOPLE_PAGE)),
+                    cx,
+                )
+                .small()
+                .accessibility_label("Show more people")
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.groups_form.people_shown =
+                        view.groups_form.people_shown.max(PEOPLE_PAGE) + PEOPLE_PAGE;
+                    cx.notify();
+                })),
+            )
+        });
         v_flex()
             .id("groups-roster")
             .test_support()
@@ -1513,7 +2075,7 @@ impl ModelsView {
                     .aria_label(count)
                     .test_support()
             }))
-            .children(found.into_iter().map(|(index, row)| {
+            .children(found.into_iter().take(on_page).map(|(index, row)| {
                 let person = row.person;
                 let person_key = format!("person:{}", person.to_hex());
                 let mine = row
@@ -1612,35 +2174,19 @@ impl ModelsView {
                     card = card.child(line);
                 }
                 if manage && !mine {
-                    let make_admin = row.role != Role::Admin;
-                    card = card.child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap(t.space.small)
-                            .child(
-                                design::button(
-                                    ("groups-role", index),
-                                    if make_admin {
-                                        "Make admin"
-                                    } else {
-                                        "Make a member again"
-                                    },
-                                    cx,
-                                )
-                                .ghost()
-                                .xsmall()
-                                .on_click(cx.listener(
-                                    move |_, _, _, cx| {
-                                        let role = if make_admin {
-                                            Role::Admin
-                                        } else {
-                                            Role::Member
-                                        };
-                                        send(GroupCommand::ChangeRole { person, role }, cx);
-                                    },
-                                )),
-                            )
-                            .child(if confirm.as_deref() == Some(person_key.as_str()) {
+                    let name = row.name.clone();
+                    card = card
+                        .child(role_picker(
+                            ("groups-role", index),
+                            &format!("What can {name} do?"),
+                            row.role,
+                            cx,
+                            move |role, _, cx| {
+                                send(GroupCommand::ChangeRole { person, role }, cx);
+                            },
+                        ))
+                        .child(h_flex().flex_wrap().gap(t.space.small).child(
+                            if confirm.as_deref() == Some(person_key.as_str()) {
                                 design::button(
                                     ("groups-remove-person-yes", index),
                                     "Yes, remove them",
@@ -1667,11 +2213,12 @@ impl ModelsView {
                                         cx.notify();
                                     },
                                 ))
-                            }),
-                    );
+                            },
+                        ));
                 }
                 card
             }))
+            .children(more)
     }
 
     fn render_invites(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1688,7 +2235,15 @@ impl ModelsView {
             invites = invites.child(caption("Making your invite link…", cx));
         }
         if let Some((code, expires_at)) = self.groups.short_code.clone() {
-            let minutes = (expires_at.millis() - now_millis()).max(0) / 60_000;
+            let now = Timestamp(now_millis());
+            let time_note = if expires_at.millis() <= now.millis() {
+                "These numbers have run out. Press the button again for new ones.".to_owned()
+            } else {
+                format!(
+                    "Both computers need to be on the same Wi-Fi. The numbers work for one try, for {}.",
+                    time_left_label(expires_at, now)
+                )
+            };
             invites = invites.child(
                 v_flex()
                     .id("groups-short-code-card")
@@ -1717,13 +2272,13 @@ impl ModelsView {
                         ],
                         cx,
                     ))
-                    .child(words(
-                        format!(
-                            "Both computers need to be on the same Wi-Fi. The numbers work for one try, for about {} minutes.",
-                            minutes + 1
-                        ),
-                        cx,
-                    )),
+                    .child(
+                        words(time_note.clone(), cx)
+                            .id("groups-short-code-time")
+                            .role(gpui_kit::Role::Status)
+                            .aria_label(time_note)
+                            .test_support(),
+                    ),
             );
         }
         if let Some((link, expires_at)) = self.groups.invite.clone() {
@@ -1753,7 +2308,7 @@ impl ModelsView {
                     &[
                         "Paste the link into an email or a message and send it. (Right-click and choose Paste, or press Ctrl and V.) They can be anywhere: the link works over the internet.",
                         "They need Sovra on their computer. Then they open Groups, choose Join a group, and paste the link.",
-                        "Have Sovra open on this computer when they join. If it's switched off, their computer keeps trying and joins as soon as yours is back.",
+                        "Have Sovra open on this computer when they join. If it's off, another admin's computer that is on can let them in. Otherwise theirs keeps trying and joins as soon as one of you is back.",
                     ],
                     cx,
                 ))
@@ -1822,6 +2377,13 @@ impl ModelsView {
                         "This is how they'll appear in your group.",
                         cx,
                     ))
+                    .child(role_picker(
+                        ("groups-invite-role", 0),
+                        "What can they do?",
+                        self.groups_form.invite_role,
+                        cx,
+                        |role, view, _| view.groups_form.invite_role = role,
+                    ))
                     .child(
                         h_flex()
                             .flex_wrap()
@@ -1836,11 +2398,9 @@ impl ModelsView {
                                 .disabled(self.groups_form.copy_pending)
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     let name = value(&view.groups_form.invite_name, cx);
+                                    let role = view.groups_form.invite_role;
                                     view.create_and_copy_invite(
-                                        GroupCommand::InvitePerson {
-                                            name,
-                                            role: Role::Member,
-                                        },
+                                        GroupCommand::InvitePerson { name, role },
                                         cx,
                                     );
                                 })),
@@ -1856,12 +2416,10 @@ impl ModelsView {
                                 )
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     let name = value(&view.groups_form.invite_name, cx);
+                                    let role = view.groups_form.invite_role;
                                     send(
                                         GroupCommand::ShowShortCode {
-                                            kind: InviteKind::Person {
-                                                name,
-                                                role: Role::Member,
-                                            },
+                                            kind: InviteKind::Person { name, role },
                                         },
                                         cx,
                                     );
@@ -1907,41 +2465,6 @@ impl ModelsView {
         }
         if !more {
             return invites;
-        }
-        if manage {
-            invites = invites.child(
-                v_flex()
-                    .w_full()
-                    .gap(t.space.small)
-                    .p(t.space.compact)
-                    .sovra_surface(Surface::Subtle, cx)
-                    .child(heading("Invite someone to help look after the group", cx))
-                    .child(words(
-                        "An admin can invite and remove people, like you. Type their name above, then press this instead.",
-                        cx,
-                    ))
-                    .child(
-                        h_flex().child(
-                            design::button(
-                                "groups-invite-admin",
-                                "Create admin invite link",
-                                cx,
-                            )
-                            .small()
-                            .disabled(self.groups_form.copy_pending)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                let name = value(&view.groups_form.invite_name, cx);
-                                view.create_and_copy_invite(
-                                    GroupCommand::InvitePerson {
-                                        name,
-                                        role: Role::Admin,
-                                    },
-                                    cx,
-                                );
-                            })),
-                        ),
-                    ),
-            );
         }
         invites.child(
             v_flex()
@@ -2104,8 +2627,11 @@ impl ModelsView {
                 .and_then(|group| group.owner_of(&device))
                 .map(|member| member.person)
         });
-        let can_add = self.groups.my_role().is_some_and(Role::writes);
+        let can_add = self.groups.can_add();
         let confirm = self.groups_form.confirm_remove.clone();
+        let correcting = self.groups_form.correcting;
+        let correction_sent = self.groups_form.correction_sent;
+        let correction_text = value(&self.groups_form.correction, cx);
         let artifacts = self
             .groups
             .artifacts
@@ -2117,11 +2643,22 @@ impl ModelsView {
             .test_support()
             .w_full()
             .gap(t.space.medium);
+        if let Some(notice) = self.groups.role_notice() {
+            section = section.child(
+                words(notice, cx)
+                    .id("groups-role-notice")
+                    .role(gpui_kit::Role::Status)
+                    .aria_label(notice)
+                    .test_support()
+                    .p(t.space.compact)
+                    .sovra_surface(Surface::Subtle, cx),
+            );
+        }
         if can_add {
             let draft = self.note_draft(cx);
             let sharing = self.groups_form.pending_note.is_some();
             let already_shared = self.groups_form.shared_note.as_ref() == Some(&draft);
-            let validation = sovra_core::group::check_share(&draft.text, &[]);
+            let validation = check_share(&draft.text, &[]);
             let status = if sharing {
                 "Sharing… Your words stay here until the note is saved."
             } else if already_shared {
@@ -2147,7 +2684,15 @@ impl ModelsView {
                             cx.notify();
                         })),
                 );
-            for (index, (person, name)) in self.groups.others().into_iter().enumerate() {
+            // A big group offers a few names, and the chosen one, until asked for all.
+            let others = self.groups.others();
+            let everyone = others.len();
+            let all = self.groups_form.whole_lists.contains(&Picker::Audience)
+                || everyone <= PICKER_NAMES;
+            for (index, (person, name)) in others.into_iter().enumerate() {
+                if !all && index >= PICKER_NAMES && chosen != Some(person) {
+                    continue;
+                }
                 audience = audience.child(
                     design::button(("groups-share-just", index), format!("Just {name}"), cx)
                         .small()
@@ -2158,6 +2703,21 @@ impl ModelsView {
                             view.groups_form.share_department = None;
                             cx.notify();
                         })),
+                );
+            }
+            if !all {
+                audience = audience.child(
+                    design::button(
+                        "groups-share-all-people",
+                        format!("Show all {everyone} people"),
+                        cx,
+                    )
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.groups_form.whole_lists.insert(Picker::Audience);
+                        cx.notify();
+                    })),
                 );
             }
             for (index, (department, name)) in self.groups.my_departments().into_iter().enumerate()
@@ -2206,7 +2766,7 @@ impl ModelsView {
                                 let draft = view.note_draft(cx);
                                 if view.groups_form.pending_note.is_some()
                                     || view.groups_form.shared_note.as_ref() == Some(&draft)
-                                    || sovra_core::group::check_share(&draft.text, &[]).is_err() { return; }
+                                    || check_share(&draft.text, &[]).is_err() { return; }
                                 let command = match view.groups_form.share_department {
                                     Some(department) => GroupCommand::ShareInDepartment { department, text: draft.text.clone(), about: Vec::new() },
                                     None => GroupCommand::Share { text: draft.text.clone(), about: Vec::new(), with: view.groups_form.share_with },
@@ -2344,9 +2904,103 @@ impl ModelsView {
                         ),
                     );
                 }
-                if detail.usable() {
+                if detail.usable() && correcting == Some(id) {
+                    let targets = correction_targets(detail);
+                    let sending = correction_sent == Some(id);
+                    let unchanged = correction_text.trim() == detail.text.trim();
+                    let valid = check_share(&correction_text, &[]).is_ok() && !unchanged;
+                    let explain = if targets.len() > 1 {
+                        "Write the right words. They replace every version people disagree about. Everyone sees the corrected note; the old ones stay in history."
+                    } else {
+                        "Write the right words. Everyone sees the corrected note instead; the old one stays in history."
+                    };
+                    row = row.child(
+                        v_flex()
+                            .id(("groups-correct-form", index))
+                            .test_support()
+                            .w_full()
+                            .min_w_0()
+                            .gap(t.space.small)
+                            .child(words(explain, cx))
+                            .child(
+                                Input::new(&self.groups_form.correction)
+                                    .id("groups-correct-input")
+                                    .aria_label("The right words for this note"),
+                            )
+                            .when(sending, |form| {
+                                form.child(caption("Saving the correction… Your words stay here until it's saved.", cx))
+                            })
+                            .child(
+                                h_flex()
+                                    .flex_wrap()
+                                    .gap(t.space.small)
+                                    .child(
+                                        design::primary_button(
+                                            ("groups-correct-save", index),
+                                            if sending { "Saving…" } else { "Save correction" },
+                                            cx,
+                                        )
+                                        .accessibility_label("Save the corrected note for everyone")
+                                        .disabled(sending || !valid)
+                                        .on_click(cx.listener(move |view, _, _, cx| {
+                                            let text = value(&view.groups_form.correction, cx);
+                                            if view.groups_form.correction_sent.is_some()
+                                                || check_share(&text, &[]).is_err()
+                                            {
+                                                return;
+                                            }
+                                            let sent = cx
+                                                .global::<RuntimeClient>()
+                                                .0
+                                                .send(Command::Group(GroupCommand::Correct {
+                                                    details: targets.clone(),
+                                                    text,
+                                                }))
+                                                .is_ok();
+                                            if sent {
+                                                view.groups_form.correction_sent = Some(id);
+                                                view.groups.problem = None;
+                                            } else {
+                                                view.groups.problem = Some(sovra_core::group::GroupProblem::Other(
+                                                    "Correcting isn't available right now. Your words are still here; try again.".into(),
+                                                ));
+                                            }
+                                            cx.notify();
+                                        })),
+                                    )
+                                    .child(
+                                        design::button(("groups-correct-cancel", index), "Cancel", cx)
+                                            .small()
+                                            .ghost()
+                                            .accessibility_label("Stop correcting this note")
+                                            .disabled(sending)
+                                            .on_click(cx.listener(|view, _, _, cx| {
+                                                view.groups_form.correcting = None;
+                                                cx.notify();
+                                            })),
+                                    ),
+                            ),
+                    );
+                } else if detail.usable() {
                     let mut actions = h_flex().flex_wrap().gap(t.space.small);
-                    if !mine {
+                    if can_add {
+                        let words_now = detail.text.clone();
+                        actions = actions.child(
+                            design::button(("groups-correct", index), "✏️ Correct", cx)
+                                .small()
+                                .accessibility_label("Correct this note: write the right words")
+                                .disabled(correction_sent.is_some())
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    let words_now = words_now.clone();
+                                    view.groups_form.correction.update(cx, |input, cx| {
+                                        input.set_value(words_now, window, cx);
+                                    });
+                                    view.groups_form.correcting = Some(id);
+                                    cx.notify();
+                                })),
+                        );
+                    }
+                    if !mine && can_add {
                         actions = actions.child(
                             design::button(("groups-agree", index), "👍 I agree", cx)
                                 .small()
@@ -2429,24 +3083,37 @@ impl ModelsView {
                     )
                     .child(h_flex().child(
                         design::primary_button("groups-ask", "Ask my group", cx).on_click(
-                            cx.listener(|view, _, window, cx| {
+                            cx.listener(|view, _, _, cx| {
                                 let question = value(&view.groups_form.ask, cx);
                                 if question.is_empty() {
                                     return;
                                 }
-                                view.groups_form
-                                    .ask
-                                    .update(cx, |input, cx| input.set_value("", window, cx));
-                                send(GroupCommand::AskGroup { question }, cx);
+                                // The question stays typed until its answers arrive.
+                                let command = GroupCommand::AskGroup {
+                                    question: question.clone(),
+                                };
+                                view.groups_form.asking = sent(command, cx).then_some(question);
+                                cx.notify();
                             }),
                         ),
                     ))
+                    .children(self.groups_form.asking.as_ref().map(|question| {
+                        let line = format!("Asking your group: {question}");
+                        caption(line.clone(), cx)
+                            .id("groups-asking")
+                            .role(gpui_kit::Role::Status)
+                            .aria_label(line)
+                            .test_support()
+                    }))
                     .child(words(
                         "Your question is sent to the computers in your group that have answering turned on.",
                         cx,
                     )),
             );
-        if let Some((question, answers)) = &self.groups.answers {
+        // While a new question is out, the last question's answers would read as its own.
+        if let Some((question, answers)) = &self.groups.answers
+            && self.groups_form.asking.is_none()
+        {
             let mut list = v_flex()
                 .id("groups-answers")
                 .test_support()
@@ -2575,7 +3242,7 @@ impl ModelsView {
             .test_support()
             .w_full()
             .gap(t.space.compact);
-        let Some(group) = self.groups.group.clone() else {
+        let Some(group) = self.groups.group.as_ref() else {
             return section;
         };
         let name_of = |person: &sovra_core::group::PersonId| {
@@ -2609,13 +3276,20 @@ impl ModelsView {
         if !self.groups.can_manage() {
             return section.child(words("Only an admin can make or change a circle.", cx));
         }
-        let ticked = self.groups_form.department_members.clone();
+        let ticked = &self.groups_form.department_members;
         let mut people = h_flex()
             .id("groups-department-people")
             .flex_wrap()
             .gap(t.space.small);
+        // A big group lists a few names, and the ticked ones, until asked for all.
+        let everyone = group.people.len();
+        let all =
+            self.groups_form.whole_lists.contains(&Picker::Circle) || everyone <= PICKER_NAMES;
         for (index, member) in group.people.values().enumerate() {
             let person = member.person;
+            if !all && index >= PICKER_NAMES && !ticked.contains(&person) {
+                continue;
+            }
             people = people.child(
                 design::button(("groups-department-person", index), member.name.clone(), cx)
                     .small()
@@ -2630,6 +3304,22 @@ impl ModelsView {
                     })),
             );
         }
+        if !all {
+            people = people.child(
+                design::button(
+                    "groups-department-everyone",
+                    format!("Show all {everyone} people"),
+                    cx,
+                )
+                .small()
+                .ghost()
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.groups_form.whole_lists.insert(Picker::Circle);
+                    cx.notify();
+                })),
+            );
+        }
+        let circle_problem = self.groups_form.circle_problem;
         section.child(
             v_flex()
                 .w_full()
@@ -2648,22 +3338,44 @@ impl ModelsView {
                 .child(people)
                 .child(h_flex().child(
                     design::primary_button("groups-department-save", "Save circle", cx)
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            let name = value(&view.groups_form.department_name, cx);
-                            let Some(slug) =
-                                sovra_core::swarm::department::DepartmentId::from_name(&name)
-                            else {
-                                return;
-                            };
-                            let members =
-                                std::mem::take(&mut view.groups_form.department_members);
-                            view.groups_form
-                                .department_name
-                                .update(cx, |input, cx| input.set_value("", window, cx));
-                            send(GroupCommand::SetDepartment { slug, name, members }, cx);
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        let name = value(&view.groups_form.department_name, cx);
+                        // A circle already shown under this name keeps its id.
+                        let slug = sovra_core::swarm::department::DepartmentId::resolve(
+                            &name,
+                            view.groups
+                                .group
+                                .iter()
+                                .flat_map(|group| group.departments.values())
+                                .map(|circle| (&circle.slug, circle.name.as_str())),
+                        );
+                        let Some(slug) = slug else {
+                            view.groups_form.circle_problem =
+                                Some("A circle's name needs at least one letter or number.");
                             cx.notify();
-                        })),
+                            return;
+                        };
+                        view.groups_form.circle_problem = None;
+                        // The name and the ticks stay until the circle is saved.
+                        let members = view.groups_form.department_members.clone();
+                        let command = GroupCommand::SetDepartment {
+                            slug: slug.clone(),
+                            name: name.clone(),
+                            members: members.clone(),
+                        };
+                        view.groups_form.circle_sent =
+                            sent(command, cx).then_some((slug, name, members));
+                        cx.notify();
+                    })),
                 ))
+                .children(circle_problem.map(|problem| {
+                    caption(problem, cx)
+                        .id("groups-department-problem")
+                        .role(gpui_kit::Role::Status)
+                        .aria_label(problem)
+                        .test_support()
+                        .text_color(cx.theme().danger)
+                }))
                 .child(words(
                     "Someone taken out of a circle stops getting its new notes. Notes they already had stay on their computer.",
                     cx,
@@ -2724,6 +3436,56 @@ impl ModelsView {
     }
 
     /// Helpers and schedules people shared: read the words, then use your own copy.
+    /// Makes this person's own copy of a shared helper, schedule or skill.
+    fn use_shared_template(&self, id: OpHash, cx: &mut Context<Self>) {
+        let Some(shared) = self.groups.templates.iter().find(|shared| shared.id == id) else {
+            return;
+        };
+        let command = match shared.template.clone() {
+            sovra_core::group::Template::Helper {
+                name,
+                icon,
+                role,
+                tagline,
+                instructions,
+                expertise,
+                personality,
+            } => Command::Teams(sovra_core::teams::TeamCommand::SaveMember(
+                sovra_core::teams::TeamMember {
+                    id: shared.helper_id(),
+                    name,
+                    icon,
+                    role,
+                    tagline,
+                    instructions,
+                    expertise,
+                    conductor: false,
+                    active: true,
+                    builtin: false,
+                    personality,
+                },
+            )),
+            sovra_core::group::Template::Schedule {
+                name,
+                cadence,
+                prompt,
+            } => Command::Schedule(sovra_core::ScheduleCommand::Create {
+                name,
+                cadence,
+                prompt,
+                send: None,
+            }),
+            sovra_core::group::Template::Skill {
+                name,
+                description,
+                instructions,
+            } => Command::Skills(sovra_core::skills::SkillCommand::Save(Box::new(
+                shared_skill(shared.helper_id(), name, description, instructions),
+            ))),
+        };
+        let _ = cx.global::<RuntimeClient>().0.send(command);
+    }
+
     fn render_templates(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
         let manage = self.groups.can_manage();
@@ -2737,31 +3499,37 @@ impl ModelsView {
                 "Using one makes your own copy on this computer. It can't do anything on your computer until you choose to use it.",
                 cx,
             ));
-        let shown: Vec<_> = self
+        let mut shown = self
             .groups
             .templates
             .iter()
             .filter(|shared| shared.is_latest())
-            .cloned()
-            .collect();
-        if shown.is_empty() {
+            .enumerate()
+            .peekable();
+        if shown.peek().is_none() {
             return section.child(words(
                 "Nothing shared yet. When someone shares a helper, skill or schedule, it shows up here.",
                 cx,
             ));
         }
-        for (index, shared) in shown.into_iter().enumerate() {
+        for (index, shared) in shown {
             let mine = shared.person.is_some() && shared.person == my_person;
             let id = shared.id;
-            let (title, kind) = match &shared.template {
+            let (title, kind, use_label) = match &shared.template {
                 sovra_core::group::Template::Helper {
                     icon, name, role, ..
-                } => (format!("{icon} {name}"), format!("Helper · {role}")),
-                sovra_core::group::Template::Schedule { name, cadence, .. } => {
-                    (name.clone(), format!("Schedule · {cadence}"))
-                }
+                } => (
+                    format!("{icon} {name}"),
+                    format!("Helper · {role}"),
+                    "Use this helper",
+                ),
+                sovra_core::group::Template::Schedule { name, cadence, .. } => (
+                    name.clone(),
+                    format!("Schedule · {cadence}"),
+                    "Add to my schedules",
+                ),
                 sovra_core::group::Template::Skill { name, .. } => {
-                    (name.clone(), "Skill".to_owned())
+                    (name.clone(), "Skill".to_owned(), "Use this skill")
                 }
             };
             let mut caption_text = format!("{kind} · shared by {}", shared.shared_by);
@@ -2769,68 +3537,10 @@ impl ModelsView {
                 caption_text.push_str(" · ");
                 caption_text.push_str(&label.to_lowercase());
             }
-            let use_button = match shared.template.clone() {
-                sovra_core::group::Template::Helper {
-                    name,
-                    icon,
-                    role,
-                    tagline,
-                    instructions,
-                    expertise,
-                    personality,
-                } => {
-                    let member = sovra_core::teams::TeamMember {
-                        id: shared.helper_id(),
-                        name,
-                        icon,
-                        role,
-                        tagline,
-                        instructions,
-                        expertise,
-                        conductor: false,
-                        active: true,
-                        builtin: false,
-                        personality,
-                    };
-                    design::button(("groups-template-use", index), "Use this helper", cx)
-                        .small()
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            let _ = cx.global::<RuntimeClient>().0.send(Command::Teams(
-                                sovra_core::teams::TeamCommand::SaveMember(member.clone()),
-                            ));
-                        }))
-                }
-                sovra_core::group::Template::Schedule {
-                    name,
-                    cadence,
-                    prompt,
-                } => design::button(("groups-template-use", index), "Add to my schedules", cx)
-                    .small()
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        let _ = cx.global::<RuntimeClient>().0.send(Command::Schedule(
-                            sovra_core::ScheduleCommand::Create {
-                                name: name.clone(),
-                                cadence: cadence.clone(),
-                                prompt: prompt.clone(),
-                                send: None,
-                            },
-                        ));
-                    })),
-                sovra_core::group::Template::Skill {
-                    name,
-                    description,
-                    instructions,
-                } => {
-                    let skill = shared_skill(shared.helper_id(), name, description, instructions);
-                    design::button(("groups-template-use", index), "Use this skill", cx)
-                        .small()
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            let _ = cx.global::<RuntimeClient>().0.send(Command::Skills(
-                                sovra_core::skills::SkillCommand::Save(Box::new(skill.clone())),
-                            ));
-                        }))
-                }
-            };
+            // The copy is made when the button is pressed, not on every draw.
+            let use_button = design::button(("groups-template-use", index), use_label, cx)
+                .small()
+                .on_click(cx.listener(move |view, _, _, cx| view.use_shared_template(id, cx)));
             let mut actions = h_flex().flex_wrap().gap(t.space.small).child(use_button);
             if mine || manage {
                 actions = actions.child(

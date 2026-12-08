@@ -10,13 +10,91 @@ use sovra_core::terminal::{CallStatus, TerminalOutcome, TerminalRequest};
 
 use super::{ArtifactRuntime, hosting};
 
+/// One build in progress. A build started by a helper lives inside the chat's
+/// reply, which can be stopped at any moment; whatever ends the build, this
+/// frees the website to be built again and takes its "Building…" status down.
+struct Building {
+    runtime: ArtifactRuntime,
+    id: String,
+}
+
+impl Building {
+    fn finished(&self) -> Event {
+        Event::Artifacts(ArtifactEvent::BuildStatus {
+            id: self.id.clone(),
+            message: None,
+        })
+    }
+}
+
+impl Drop for Building {
+    fn drop(&mut self) {
+        self.runtime
+            .inner
+            .building
+            .lock()
+            .expect("build list is not poisoned")
+            .remove(&self.id);
+        // Nothing can be awaited here; a full queue gets the event from a task.
+        if let Err(async_channel::TrySendError::Full(event)) =
+            self.runtime.inner.events.try_send(self.finished())
+            && let Ok(handle) = tokio::runtime::Handle::try_current()
+        {
+            let events = self.runtime.inner.events.clone();
+            drop(handle.spawn(async move {
+                let _ = events.send(event).await;
+            }));
+        }
+    }
+}
+
+/// The throwaway folder of one build, removed however the build ends.
+struct BuildFolder {
+    runtime: ArtifactRuntime,
+    path: std::path::PathBuf,
+}
+
+impl Drop for BuildFolder {
+    fn drop(&mut self) {
+        self.runtime
+            .inner
+            .build_dirs
+            .lock()
+            .expect("build folder list is not poisoned")
+            .retain(|directory| directory != &self.path);
+        let path = std::mem::take(&mut self.path);
+        let remove = move || {
+            if let Err(error) = std::fs::remove_dir_all(&path)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(%error, "could not remove website build directory");
+            }
+        };
+        // Deleting a dependency folder is slow; keep it off the async workers.
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => drop(handle.spawn_blocking(remove)),
+            Err(_) => remove(),
+        }
+    }
+}
+
 impl ArtifactRuntime {
     pub(super) async fn run_project(&self, id: &str, session: &str) -> ArtifactEvent {
-        if !self.inner.building.lock().await.insert(id.to_owned()) {
+        if !self
+            .inner
+            .building
+            .lock()
+            .expect("build list is not poisoned")
+            .insert(id.to_owned())
+        {
             return ArtifactEvent::Error(
                 "This website is already being built. Check its command in chat.".into(),
             );
         }
+        let building = Building {
+            runtime: self.clone(),
+            id: id.to_owned(),
+        };
         let _ = self
             .inner
             .events
@@ -26,15 +104,7 @@ impl ArtifactRuntime {
             }))
             .await;
         let result = self.build_project(id, session).await;
-        self.inner.building.lock().await.remove(id);
-        let _ = self
-            .inner
-            .events
-            .send(Event::Artifacts(ArtifactEvent::BuildStatus {
-                id: id.to_owned(),
-                message: None,
-            }))
-            .await;
+        drop(building);
         result.unwrap_or_else(ArtifactEvent::Error)
     }
 
@@ -62,7 +132,15 @@ impl ArtifactRuntime {
             .create(&path)
             .await
             .map_err(|e| format!("Couldn't prepare the website folder: {e}"))?;
-        self.inner.build_dirs.lock().await.push(path.clone());
+        self.inner
+            .build_dirs
+            .lock()
+            .expect("build folder list is not poisoned")
+            .push(path.clone());
+        let folder = BuildFolder {
+            runtime: self.clone(),
+            path: path.clone(),
+        };
         let result = async {
             for (name, content) in &project.files {
                 let target = path.join(name);
@@ -100,11 +178,7 @@ impl ArtifactRuntime {
         if let Err(error) = tokio::fs::remove_dir_all(&path).await {
             tracing::warn!(%error, "could not remove website build directory");
         }
-        self.inner
-            .build_dirs
-            .lock()
-            .await
-            .retain(|directory| directory != &path);
+        drop(folder);
         result
     }
 }

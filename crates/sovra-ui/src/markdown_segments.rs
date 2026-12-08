@@ -19,6 +19,37 @@ pub(crate) const SEGMENT_BYTES: usize = 1536;
 /// A plain paragraph longer than this is split between sentences.
 pub(crate) const SOFT_SPLIT_BYTES: usize = 3072;
 
+/// The openings of the hidden reference tokens (`sovra_core::memory::citations`).
+const CITATION_PREFIXES: [&str; 2] = ["[memory:", "[source:"];
+
+/// Cuts a trailing, still-arriving start of a `[memory:…]` / `[source:…]` token
+/// (`[`, `[mem`, `[source`) off text that is still streaming.
+///
+/// The transcript feeds Markdown by appending, so text on screen must only grow.
+/// Core hides a token once its whole opening has arrived; before that the opening
+/// would be shown and then vanish from the middle of the reply. Holding it back
+/// keeps the visible text append-only: if it turns out to be ordinary words it is
+/// released by a later, longer text.
+pub(crate) fn hold_back_partial_citation(text: &str) -> &str {
+    let bytes = text.as_bytes();
+    let longest = CITATION_PREFIXES[0].len() - 1;
+    for held in (1..=longest.min(bytes.len())).rev() {
+        let tail = &bytes[bytes.len() - held..];
+        if CITATION_PREFIXES
+            .iter()
+            .any(|prefix| prefix.as_bytes().starts_with(tail))
+        {
+            // `tail` is ASCII, so the cut is on a character boundary.
+            return &text[..text.len() - held];
+        }
+    }
+    text
+}
+
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about the line being read; an enum would be artificial"
+)]
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Segmenter {
     /// Byte offsets where segments after the first begin.
@@ -28,6 +59,14 @@ pub(crate) struct Segmenter {
     /// Inline markers on the current line when it is plain prose (eligible for
     /// sentence splits); `None` for headings, lists, quotes, tables and code.
     plain: Option<Markers>,
+    /// The markers at the end of the previous line, when that line was plain
+    /// prose of the paragraph still open: emphasis or a link can run on over
+    /// a line break. `None` when the next line starts a paragraph afresh or
+    /// follows a line that was not scanned (a list item, a quote, a table).
+    carried: Option<Markers>,
+    /// The previous line ended its own block (a heading or a code fence), so
+    /// the next line starts a paragraph even without a blank line between.
+    after_block: bool,
     /// How far into the current line sentence splits have been considered.
     line_scanned: usize,
     /// Start of the line being scanned (all earlier lines are complete).
@@ -69,7 +108,16 @@ impl Segmenter {
                     self.soft.push(false);
                     self.segment_start = line_start;
                 }
-                self.plain = first.is_alphabetic().then(Markers::default);
+                // Prose that continues a paragraph keeps the markers its
+                // earlier lines left open; with those unknown it is not split.
+                let fresh = self.previous_blank || line_start == 0 || self.after_block;
+                self.plain = if !first.is_alphabetic() {
+                    None
+                } else if fresh {
+                    Some(Markers::default())
+                } else {
+                    self.carried
+                };
                 self.line_scanned = line_start;
                 self.decided = true;
             }
@@ -86,7 +134,12 @@ impl Segmenter {
                 self.boundaries.clear();
                 self.soft.clear();
             }
+            let scanned = self.plain.is_some() && self.fence.is_none() && !self.keep_whole;
+            let was_fenced = self.fence.is_some();
             self.track_fence(line.trim_start());
+            self.carried = if scanned { self.plain } else { None };
+            self.after_block =
+                was_fenced || self.fence.is_some() || line.trim_start().starts_with('#');
             self.previous_blank = line.trim().is_empty();
             self.scanned = line_start + offset + 1;
             self.decided = false;
@@ -117,7 +170,13 @@ impl Segmenter {
         let Some(mut markers) = self.plain else {
             return;
         };
-        for (offset, c) in text[from..end].char_indices() {
+        // A caller that replaced earlier text instead of extending it must never
+        // panic the UI thread: a bad range is skipped, not sliced.
+        let Some(line) = text.get(from..end) else {
+            self.line_scanned = end;
+            return;
+        };
+        for (offset, c) in line.char_indices() {
             let at = from + offset;
             markers.count(c);
             if c.is_uppercase()
@@ -163,21 +222,41 @@ impl Segmenter {
     }
 }
 
-/// Inline code and emphasis markers seen on a line; a sentence split needs each
-/// of them balanced so it never lands inside `code`, *emphasis* or **strong** text.
+/// Inline markers seen so far in a paragraph; a sentence split needs each of
+/// them closed so it never lands inside `code`, *emphasis*, **strong** or
+/// ~~struck~~ text, or inside a [link](and its address). Two halves of any of
+/// those would be drawn as literal punctuation.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct Markers {
     backticks: usize,
     stars: usize,
     underscores: usize,
+    /// Open `[` not yet closed: link text.
+    brackets: usize,
+    /// Inside the `(…)` that directly follows `]`: a link's address and title.
+    destination: bool,
+    /// Inside `~~…~~`.
+    struck: bool,
+    /// The character before this one, to see `](` and `~~`.
+    previous: Option<char>,
 }
 
 impl Markers {
     fn count(&mut self, c: char) {
+        let previous = self.previous.replace(c);
         match c {
             '`' => self.backticks += 1,
             '*' => self.stars += 1,
             '_' => self.underscores += 1,
+            '[' => self.brackets += 1,
+            ']' => self.brackets = self.brackets.saturating_sub(1),
+            '(' if previous == Some(']') => self.destination = true,
+            ')' => self.destination = false,
+            '~' if previous == Some('~') => {
+                self.struck = !self.struck;
+                // A third tilde starts a new pair, it does not end this one.
+                self.previous = None;
+            }
             _ => {}
         }
     }
@@ -186,6 +265,9 @@ impl Markers {
         self.backticks.is_multiple_of(2)
             && self.stars.is_multiple_of(2)
             && self.underscores.is_multiple_of(2)
+            && self.brackets == 0
+            && !self.destination
+            && !self.struck
     }
 }
 
@@ -211,6 +293,41 @@ mod tests {
         starts.extend_from_slice(segmenter.boundaries());
         starts.push(text.len());
         starts.windows(2).map(|w| &text[w[0]..w[1]]).collect()
+    }
+
+    #[test]
+    fn a_partial_citation_opening_is_held_back_at_every_split_point() {
+        let reply = "Às you said [memory:fact:m1]. Then [source:ep-2] and [mem is a word [";
+        let mut shown = String::new();
+        for end in (0..=reply.len()).filter(|end| reply.is_char_boundary(*end)) {
+            let hidden = sovra_core::hide_memory_citation_tokens(&reply[..end]);
+            let visible = hold_back_partial_citation(&hidden);
+            assert!(
+                visible.starts_with(shown.as_str()),
+                "text on screen was rewritten at byte {end}: {shown:?} -> {visible:?}"
+            );
+            assert!(!visible.ends_with('['));
+            shown = visible.to_owned();
+        }
+        // Once the reply is complete nothing is held back any more.
+        assert_eq!(
+            sovra_core::hide_memory_citation_tokens(reply),
+            "Às you said . Then  and [mem is a word ["
+        );
+        assert_eq!(hold_back_partial_citation("plain"), "plain");
+        assert_eq!(hold_back_partial_citation("a [memory"), "a ");
+        assert_eq!(hold_back_partial_citation("a [sou"), "a ");
+        assert_eq!(hold_back_partial_citation("a [memory:"), "a [memory:");
+        assert_eq!(hold_back_partial_citation("a [x"), "a [x");
+    }
+
+    #[test]
+    fn a_replaced_text_never_panics_the_sentence_scan() {
+        let mut segmenter = Segmenter::default();
+        segmenter.advance("As you said [memo");
+        // Shorter up to the first newline than what was already scanned.
+        segmenter.advance("As you said .\n\nNext paragraph here.");
+        segmenter.advance("É");
     }
 
     #[test]
@@ -306,6 +423,75 @@ mod tests {
             );
             assert_eq!(piece.matches("**").count() % 2, 0, "split inside bold");
         }
+    }
+
+    /// Every boundary of `text`, scanned in small steps as a reply streams.
+    fn streamed_boundaries(text: &str) -> Vec<usize> {
+        let mut segmenter = Segmenter::default();
+        for end in (1..=text.len())
+            .step_by(13)
+            .chain([text.len()])
+            .filter(|end| text.is_char_boundary(*end))
+        {
+            segmenter.advance(&text[..end]);
+        }
+        let mut whole = Segmenter::default();
+        whole.advance(text);
+        assert_eq!(segmenter.boundaries(), whole.boundaries());
+        segmenter.boundaries().to_vec()
+    }
+
+    /// Regression (10.30): a soft split fell between "al. " and "Nature" in a
+    /// link's text, so both halves were drawn as literal brackets.
+    #[test]
+    fn sentence_splits_never_land_inside_a_link_or_struck_text() {
+        let filler = "Plain words fill the paragraph here. ".repeat(90);
+        for inside in [
+            "[Smith et al. Nature 2021](https://example.org/a. B)",
+            "[U.S. Department of Energy](https://example.org \"Title. More\")",
+            "~~old price. Now gone~~",
+            "~~~odd. Tildes~~",
+        ] {
+            let text = format!("{filler}See {inside} for more. Then it goes on. {filler}");
+            assert!(text.len() > 2 * SOFT_SPLIT_BYTES);
+            let start = text.find(inside).unwrap();
+            let range = start..start + inside.len();
+            let boundaries = streamed_boundaries(&text);
+            assert!(
+                boundaries.iter().any(|at| *at > range.end),
+                "the paragraph still splits after {inside:?}"
+            );
+            for at in boundaries {
+                assert!(
+                    !(range.start < at && at < range.end),
+                    "split at {at} inside {inside:?}"
+                );
+            }
+        }
+    }
+
+    /// Regression (10.30): markers were forgotten at each line break, so
+    /// emphasis that ran on over a hard-wrapped line could be cut in two.
+    #[test]
+    fn emphasis_that_spans_a_line_break_is_not_split() {
+        let filler = "Plain words fill the paragraph here. ".repeat(90);
+        let inside = "*emphasis that starts here\nand ends. Only on this line*";
+        let text = format!("{filler}Then {inside} closes. More follows. {filler}\n\n");
+        let start = text.find(inside).unwrap();
+        let range = start..start + inside.len();
+        let boundaries = streamed_boundaries(&text);
+        assert!(boundaries.iter().any(|at| *at > range.end));
+        for at in boundaries {
+            assert!(!(range.start < at && at < range.end), "split at {at}");
+        }
+
+        // A paragraph straight under a heading starts afresh and still splits.
+        let under_heading = format!("# Title with *one star\n{filler}{filler}");
+        assert_ne!(streamed_boundaries(&under_heading), Vec::<usize>::new());
+        // Prose that follows a list item with no blank line between is part of
+        // that item, whose markers were not counted: it is left whole.
+        let under_item = format!("- an item with *one star\n{filler}{filler}");
+        assert_eq!(streamed_boundaries(&under_item), [] as [usize; 0]);
     }
 
     #[test]

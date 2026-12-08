@@ -111,6 +111,48 @@ fn a_runaway_loop_is_stopped_by_its_instruction_budget() {
     assert!(error.contains("took too long"), "{error}");
 }
 
+/// Regression: only the instruction budget could stop a call, and on a slow
+/// computer that outlasts the minute the caller waits; the thread kept running.
+#[test]
+fn a_runaway_loop_is_stopped_by_the_clock_before_its_budget_runs_out() {
+    let spin = module(
+        "",
+        r#"(func (export "sovra_call") (param i32 i32 i32 i32) (result i64)
+             (loop $forever (br $forever))
+             (i64.const 0))"#,
+    );
+    let engine = WasmCodeEngine {
+        fuel: u64::MAX / 2,
+        max_time: std::time::Duration::from_millis(20),
+        ..WasmCodeEngine::default()
+    };
+    let code = engine.load(&spin, false).unwrap();
+    let started = std::time::Instant::now();
+    let error = code.call("spin", &json!({}), network()).unwrap_err();
+    assert!(error.contains("took too long"), "{error}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+}
+
+/// Work longer than one slice of instructions still finishes and answers.
+#[test]
+fn a_long_but_finite_call_runs_across_slices_and_answers() {
+    let counting = module(
+        "",
+        r#"(data (i32.const 64) "{\"text\":\"counted\"}")
+           (func (export "sovra_call") (param i32 i32 i32 i32) (result i64)
+             (local $n i32)
+             (loop $again
+               (local.set $n (i32.add (local.get $n) (i32.const 1)))
+               (br_if $again (i32.lt_u (local.get $n) (i32.const 60000000))))
+             (call $pack (i32.const 64) (i32.const 18)))"#,
+    );
+    let code = load(&counting, false);
+    assert_eq!(
+        code.call("count", &json!({}), network()),
+        Ok("counted".into())
+    );
+}
+
 #[test]
 fn memory_cannot_grow_past_the_cap() {
     // Asks for 128 MB; growth fails (returns -1) and the module reports it.

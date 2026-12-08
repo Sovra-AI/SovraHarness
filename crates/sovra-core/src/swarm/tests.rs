@@ -197,6 +197,47 @@ fn replicas_take_entries_only_with_a_matching_checkpoint() {
         Err(LedgerError::CheckpointMismatch)
     );
     assert!(replica.is_empty());
+    assert_eq!(
+        replica,
+        AuditLedger::new(ORIGIN),
+        "as if nothing was offered"
+    );
+    // The same holds for a replica that already has some of the history: a batch
+    // that fails part-way (a bad entry after good ones) leaves it exactly as it was.
+    let mut behind = AuditLedger::new(ORIGIN);
+    behind
+        .append(primary.entries()[0].clone(), &FakeVerifier)
+        .expect("valid");
+    let untouched = behind.clone();
+    let mut bad = primary.entries()[1..].to_vec();
+    bad[2].signature = fake_sign(&device(9), b"not this entry");
+    assert_eq!(
+        behind.extend_verified(bad, &checkpoint, &sequencer, &FakeVerifier),
+        Err(LedgerError::BadSignature)
+    );
+    assert_eq!(behind, untouched);
+    assert_eq!(behind.next_for(&device(1)), untouched.next_for(&device(1)));
+    behind
+        .extend_verified(
+            primary.entries()[1..].to_vec(),
+            &checkpoint,
+            &sequencer,
+            &FakeVerifier,
+        )
+        .expect("the rest, in full, matches");
+    assert_eq!(behind, primary);
+    for size in 0..=4 {
+        assert_eq!(
+            primary.checkpoint_at(size).map(|c| c.root),
+            Some(crate::swarm::merkle::root(
+                &primary.entries()[..usize::try_from(size).expect("small")]
+                    .iter()
+                    .map(LedgerEntry::leaf)
+                    .collect::<Vec<_>>()
+            ))
+        );
+    }
+    assert_eq!(primary.checkpoint_at(5), None);
     replica
         .extend_verified(
             primary.entries().to_vec(),

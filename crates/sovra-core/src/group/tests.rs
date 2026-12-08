@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use sha2::{Digest as _, Sha256};
 
 use super::*;
@@ -1338,7 +1340,7 @@ fn viewers_cannot_add_and_only_the_sharer_or_an_admin_can_remove_an_artifact() {
     let view = shared.view();
     assert_eq!(view.artifacts[&list].status, DetailStatus::Redacted);
     assert_eq!(
-        view.artifacts[&list].content, "",
+        &*view.artifacts[&list].content, "",
         "erased on every computer"
     );
     assert!(!view.artifacts[&list].is_latest());
@@ -1706,7 +1708,7 @@ fn removing_someone_retires_every_key_they_held_and_newcomers_can_be_granted() {
     let view = shared.view();
     assert_eq!(
         view.keys[&OpHash([2; 32])].missing(&current_devices(&shared.roster)),
-        std::collections::BTreeSet::from([device(4)]),
+        BTreeSet::from([device(4)]),
         "a newcomer still needs a copy"
     );
     assert_eq!(
@@ -1815,7 +1817,7 @@ fn a_two_person_space_is_its_own_lane_only_they_write_and_only_they_hold_keys() 
     assert_eq!(pair.other(&person(1)), Some(person(2)));
     assert_eq!(
         pair.audience(&roster),
-        std::collections::BTreeSet::from([device(1), device(2)])
+        BTreeSet::from([device(1), device(2)])
     );
     assert_eq!(
         spaces_of(&roster, &person(1)).len(),
@@ -2198,7 +2200,7 @@ fn admins_define_departments_whose_lanes_reach_only_current_members() {
     use crate::swarm::department::DepartmentId;
     let mut log = family_of_three();
     let legal = DepartmentId::new("legal").expect("valid slug");
-    let members = std::collections::BTreeSet::from([person(1), person(3)]);
+    let members = BTreeSet::from([person(1), person(3)]);
     // A member who is not an admin cannot create one.
     let refused = log.push(
         device(2),
@@ -2220,7 +2222,7 @@ fn admins_define_departments_whose_lanes_reach_only_current_members() {
         MembershipBody::SetDepartment {
             slug: legal.clone(),
             name: "Legal".into(),
-            members: std::collections::BTreeSet::from([person(9)]),
+            members: BTreeSet::from([person(9)]),
         },
     );
     assert_eq!(
@@ -2242,7 +2244,7 @@ fn admins_define_departments_whose_lanes_reach_only_current_members() {
     assert_eq!(roster.departments[&id].name, "Legal");
     assert_eq!(
         space.audience(&roster),
-        std::collections::BTreeSet::from([device(1), device(3)])
+        BTreeSet::from([device(1), device(3)])
     );
     assert!(!space.reaches(&roster, &device(2)));
     assert_eq!(space_of_lane(&roster, &space.lane(&log.group)), Some(space));
@@ -2256,10 +2258,7 @@ fn admins_define_departments_whose_lanes_reach_only_current_members() {
         MembershipBody::RemovePerson { person: person(3) },
     );
     let roster = log.state();
-    assert_eq!(
-        space.audience(&roster),
-        std::collections::BTreeSet::from([device(1)])
-    );
+    assert_eq!(space.audience(&roster), BTreeSet::from([device(1)]));
     assert!(space.includes(&roster, &person(3)));
     assert!(!space.includes_now(&roster, &person(3)));
     assert!(!space.reaches(&roster, &device(3)));
@@ -2500,6 +2499,7 @@ fn a_used_or_cancelled_invite_takes_its_link_off_the_screen_and_waiting_is_expla
         group_name: "Family".into(),
         inviter_name: "Mum".into(),
         tries: 2,
+        backups: 0,
     };
     assert_eq!(
         waiting.message(),
@@ -2734,4 +2734,1262 @@ fn a_piece_of_a_chat_is_shared_as_a_note_or_as_a_document_when_long() {
         }
         other => panic!("a long piece is a document: {other:?}"),
     }
+}
+
+// ---- viewers and contributors ------------------------------------------------
+
+/// Mum (admin), Dad (member), Grandad (viewer, 3) and the babysitter (contributor, 4).
+fn family_with_roles() -> Log {
+    let mut log = Log::family();
+    log.add(2, Role::Member, 2_000);
+    log.add(3, Role::Viewer, 2_100);
+    log.add(4, Role::Contributor, 2_200);
+    log
+}
+
+#[test]
+fn a_contributor_never_gets_the_groups_keys_or_history_but_a_viewer_does() {
+    let log = family_with_roles();
+    let roster = log.state();
+    let readers: BTreeSet<DeviceId> = [device(1), device(2), device(3)].into();
+    assert_eq!(Space::Group.audience(&roster), readers);
+    assert!(Space::Group.reaches(&roster, &device(3)), "a viewer reads");
+    assert!(
+        !Space::Group.reaches(&roster, &device(4)),
+        "a contributor gets no group history"
+    );
+    // Something shared just with the babysitter is theirs to read.
+    let pair = Space::pair(person(1), person(4));
+    assert!(pair.reaches(&roster, &device(4)));
+    assert!(pair.audience(&roster).contains(&device(4)));
+    assert_eq!(pair.contributor_devices(&roster, &device(4)), None);
+    assert_eq!(
+        Space::Group.contributor_devices(&roster, &device(4)),
+        Some([device(4)].into())
+    );
+    assert_eq!(Space::Group.contributor_devices(&roster, &device(2)), None);
+}
+
+#[test]
+fn readers_never_add_with_a_key_a_contributor_handed_out_and_vice_versa() {
+    let log = family_with_roles();
+    let mut shared = Shared::new(&log);
+    // The family's key, held by the readers only.
+    shared.push(device(1), 3_000, grant_body(1, &[1, 2, 3]));
+    // The babysitter's own key, handed to the readers and kept for themselves.
+    shared.push(device(4), 3_100, grant_body(2, &[1, 2, 3, 4]));
+    let view = shared.view();
+    let family = OpHash([1; 32]);
+    let babysitters = OpHash([2; 32]);
+    assert!(view.keys[&babysitters].granted_by.contains(&device(4)));
+    // Newer, but a contributor handed it out: readers keep using the family's.
+    assert_eq!(view.usable_key(&shared.roster), Some(family));
+    let (key, holders) = view.key_for(&shared.roster, &device(2));
+    assert_eq!(key, Some(family));
+    assert_eq!(holders, [device(1), device(2), device(3)].into());
+    // The babysitter adds only with their own key, held by readers and themselves.
+    let (key, holders) = view.key_for(&shared.roster, &device(4));
+    assert_eq!(key, Some(babysitters));
+    assert_eq!(holders, [device(1), device(2), device(3), device(4)].into());
+    // The babysitter's addition is accepted from a contributor; a viewer's is not.
+    let added = shared.share(device(4), 3_200, "Milk is running low", Vec::new());
+    assert!(shared.view().details.contains_key(&added));
+    let refused = shared.share(device(3), 3_300, "Grandad was here", Vec::new());
+    assert_eq!(
+        shared.view().rejected.get(&refused),
+        Some(&KnowledgeRejection::NotAllowed)
+    );
+}
+
+#[test]
+fn a_key_a_reader_regranted_after_a_contributor_still_stays_out_of_readers_use() {
+    let log = family_with_roles();
+    let mut shared = Shared::new(&log);
+    shared.push(device(4), 3_000, grant_body(2, &[1, 2, 3, 4]));
+    // An admin later hands the babysitter's key to someone: still not the family's.
+    shared.push(device(1), 3_100, grant_body(2, &[1]));
+    let view = shared.view();
+    assert_eq!(view.usable_key(&shared.roster), None);
+    assert_eq!(
+        view.key_for(&shared.roster, &device(4)).0,
+        None,
+        "a key someone else also handed out is no longer only theirs"
+    );
+}
+
+#[test]
+fn every_role_reads_its_own_plain_words_and_the_picker_offers_all_four() {
+    let unique: BTreeSet<Role> = ROLE_CHOICES.into_iter().collect();
+    assert_eq!(unique.len(), 4);
+    assert_eq!(
+        ROLE_CHOICES[0],
+        Role::Member,
+        "the everyday choice comes first"
+    );
+    for role in ROLE_CHOICES {
+        assert_ne!(role_name(role), "");
+        let explained = role_explained(role);
+        assert!(explained.ends_with('.'), "{role:?}: {explained}");
+        for jargon in ["lane", "key", "device", "agent", "persona"] {
+            assert!(
+                !explained
+                    .to_lowercase()
+                    .split_whitespace()
+                    .any(|word| word == jargon),
+                "{role:?} says {jargon}"
+            );
+        }
+    }
+    assert!(role_label(Role::Contributor).contains("can't read"));
+
+    let log = family_with_roles();
+    let mut view = GroupsView::default();
+    for (n, notice, adds) in [
+        (1u8, false, true),
+        (2, false, true),
+        (3, true, false),
+        (4, true, true),
+    ] {
+        view.apply(GroupEvent::Loaded {
+            this_computer: device(n),
+            group: Some(log.state()),
+        });
+        assert_eq!(view.role_notice().is_some(), notice, "computer {n}");
+        assert_eq!(view.can_add(), adds, "computer {n}");
+    }
+    let invite = PendingInvite {
+        id: InviteId([0; 32]),
+        kind: InviteKind::Person {
+            name: "Grandad".into(),
+            role: Role::Viewer,
+        },
+        expires_at: Timestamp(1),
+    };
+    assert_eq!(invite.who(), "Grandad (as a viewer)");
+}
+
+#[test]
+fn one_correction_of_a_disputed_note_replaces_every_version_in_the_dispute() {
+    let log = family_of_three();
+    let mut shared = Shared::new(&log);
+    let price = shared.share(device(1), 3_000, "Call-out fee is 60 pounds", Vec::new());
+    assert_eq!(
+        correction_targets(&shared.view().details[&price]),
+        vec![price]
+    );
+    let base = shared.view();
+    let dad = sign_knowledge(
+        base.draft(
+            device(2),
+            Timestamp(4_000),
+            share_body("Call-out fee is 65 pounds", vec![price]),
+        )
+        .expect("lane"),
+    );
+    let sam = sign_knowledge(
+        base.draft(
+            device(3),
+            Timestamp(4_001),
+            share_body("Call-out fee is 70 pounds", vec![price]),
+        )
+        .expect("lane"),
+    );
+    shared.ops.extend([dad.clone(), sam.clone()]);
+    let view = shared.view();
+    let mut targets = correction_targets(&view.details[&dad.hash()]);
+    targets.sort();
+    let mut both = vec![dad.hash(), sam.hash()];
+    both.sort();
+    assert_eq!(targets, both);
+    // Sending exactly those settles it.
+    let settled = shared.share(device(1), 5_000, "Call-out fee is 65 pounds", targets);
+    let view = shared.view();
+    assert_eq!(view.disputes.len(), 0);
+    assert_eq!(view.search("call-out fee", 5)[0].detail.id, settled);
+}
+
+// ---- letting people in while the inviting computer is off -------------------
+
+fn two_admins() -> Log {
+    let mut log = Log::family();
+    log.add(2, Role::Admin, 2_000);
+    log.add(3, Role::Member, 2_100);
+    log
+}
+
+#[test]
+fn only_admins_hand_invites_to_admins() {
+    let log = two_admins();
+    let roster = log.state();
+    assert!(may_hand_over_invites(&roster, &device(1), &device(2)));
+    assert!(may_hand_over_invites(&roster, &device(2), &device(1)));
+    assert!(!may_hand_over_invites(&roster, &device(1), &device(1)));
+    assert!(
+        !may_hand_over_invites(&roster, &device(1), &device(3)),
+        "a member never holds an invite's secret"
+    );
+    assert!(!may_hand_over_invites(&roster, &device(3), &device(1)));
+    assert!(!may_hand_over_invites(&roster, &device(9), &device(1)));
+}
+
+#[test]
+fn a_backup_admin_lets_someone_in_only_while_the_inviter_is_away() {
+    let now = Timestamp(10 * 60_000);
+    let a_second_ago = Timestamp(now.millis() - 1_000);
+    assert!(backup_may_admit(None, None, now));
+    assert!(!backup_may_admit(Some(a_second_ago), None, now));
+    assert!(backup_may_admit(
+        Some(Timestamp(now.millis() - ONLINE_WINDOW_MS)),
+        None,
+        now
+    ));
+    // Just tried and it didn't answer: it's away, however recently it was heard.
+    assert!(backup_may_admit(Some(a_second_ago), Some(now), now));
+    // A miss before it answered again doesn't count.
+    assert!(!backup_may_admit(
+        Some(a_second_ago),
+        Some(Timestamp(a_second_ago.millis() - 1)),
+        now
+    ));
+}
+
+#[test]
+fn an_admin_holds_another_admins_invite_and_it_is_still_used_only_once() {
+    let log = two_admins();
+    let group = log.group;
+    let now = Timestamp(10_000);
+    let grandad = Invite::new(
+        group,
+        InviteKind::Person {
+            name: "Grandad".into(),
+            role: Role::Viewer,
+        },
+        [4; 16],
+        now,
+    );
+    let mut mum = InviteBook::default();
+    mum.issue(grandad.clone());
+    let handover = mum.handover(now);
+    assert_eq!(handover.mine.len(), 1);
+    assert_eq!(handover.used, Vec::<InviteId>::new());
+
+    let mut dad = InviteBook::default();
+    dad.take_handover(device(1), &group, handover, now);
+    assert_eq!(dad.pending(now), [], "held invites are Mum's to list");
+    assert_eq!(dad.live(now), 0);
+
+    // Dad's computer answers for Mum's link only while hers is away.
+    let at_dad = join_transcript(&device(2), &device(7), &group);
+    let proof = grandad.proof(&at_dad);
+    assert_eq!(
+        dad.redeem_any(&proof, &at_dad, now, |_| false),
+        Err(RedeemError::InviterOnline)
+    );
+    assert_eq!(
+        dad.redeem(&proof, &at_dad, now),
+        Err(RedeemError::InviterOnline)
+    );
+    let redeemed = dad
+        .redeem_any(&proof, &at_dad, now, |issuer| *issuer == device(1))
+        .expect("Mum is away");
+    assert_eq!(redeemed.issuer, Some(device(1)));
+    assert_eq!(redeemed.invite, grandad);
+    assert_eq!(
+        dad.redeem_any(&proof, &at_dad, now, |_| true),
+        Err(RedeemError::AlreadyUsed)
+    );
+
+    // Dad tells Mum it was spent; her copy stops working too.
+    assert!(dad.is_behind(&mum.handover(now)), "Mum hasn't heard yet");
+    let back = dad.handover(now);
+    assert_eq!(back.used, vec![InviteId::of(&grandad)]);
+    assert_eq!(back.mine.len(), 0);
+    mum.take_handover(device(2), &group, back, now);
+    let at_mum = join_transcript(&device(1), &device(8), &group);
+    assert_eq!(
+        mum.redeem(&grandad.proof(&at_mum), &at_mum, now),
+        Err(RedeemError::AlreadyUsed)
+    );
+    assert_eq!(mum.pending(now), []);
+    assert!(
+        !dad.is_behind(&mum.handover(now)),
+        "nothing more to tell her"
+    );
+    // Saved and restored, the held invite keeps who made it.
+    let restored = InviteBook::restore(dad.saved(now), now);
+    assert_eq!(restored.saved(now)[0].issuer, Some(device(1)));
+}
+
+#[test]
+fn a_cancelled_invite_stops_working_on_every_admin_computer() {
+    let log = two_admins();
+    let group = log.group;
+    let now = Timestamp(10_000);
+    let laptop = Invite::new(group, InviteKind::OwnDevice, [5; 16], now);
+    let elsewhere = Invite::new(GroupId([42; 32]), InviteKind::OwnDevice, [6; 16], now);
+    let mut mum = InviteBook::default();
+    mum.issue(laptop.clone());
+    mum.issue(elsewhere);
+    let mut dad = InviteBook::default();
+    dad.take_handover(device(1), &group, mum.handover(now), now);
+    assert_eq!(
+        dad.saved(now).len(),
+        1,
+        "an invite for another group is never held"
+    );
+    // Dad cannot cancel Mum's invite for her; Mum can, and Dad hears it.
+    assert!(!dad.cancel(&InviteId::of(&laptop)));
+    assert!(mum.cancel(&InviteId::of(&laptop)));
+    dad.take_handover(device(1), &group, mum.handover(now), now);
+    let at_dad = join_transcript(&device(2), &device(7), &group);
+    assert_eq!(
+        dad.redeem_any(&laptop.proof(&at_dad), &at_dad, now, |_| true),
+        Err(RedeemError::Unknown)
+    );
+}
+
+#[test]
+fn held_invites_are_dropped_when_either_admin_stops_being_one() {
+    let group = two_admins().group;
+    let now = Timestamp(10_000);
+    let invite = Invite::new(group, InviteKind::OwnDevice, [5; 16], now);
+    let mut mum = InviteBook::default();
+    mum.issue(invite);
+    let mut dad = InviteBook::default();
+    dad.take_handover(device(1), &group, mum.handover(now), now);
+    dad.forget_held(true, |issuer| *issuer == device(1));
+    assert_eq!(dad.saved(now).len(), 1);
+    dad.forget_held(true, |_| false);
+    assert_eq!(dad.saved(now).len(), 0, "Mum is no longer an admin");
+    dad.take_handover(device(1), &group, mum.handover(now), now);
+    dad.forget_held(false, |_| true);
+    assert_eq!(dad.saved(now).len(), 0, "Dad is no longer an admin");
+    mum.forget_held(false, |_| false);
+    assert_eq!(mum.pending(now).len(), 1, "her own invites are untouched");
+}
+
+#[test]
+fn a_link_names_up_to_three_other_admins_and_old_links_still_read() {
+    let group = two_admins().group;
+    let link = JoinLink::new(
+        group,
+        "Family".into(),
+        device(1),
+        "Mum".into(),
+        InviteKind::OwnDevice,
+        [9; 16],
+        Timestamp(600_000),
+        None,
+        Vec::new(),
+    );
+    let plain = link.encode();
+    let with = link.with_backups(vec![device(1), device(2), device(3), device(4), device(5)]);
+    assert_eq!(with.backups, vec![device(2), device(3), device(4)]);
+    let parsed = JoinLink::parse(&with.encode(), Timestamp(0)).expect("valid");
+    assert_eq!(parsed.backups, vec![device(2), device(3), device(4)]);
+    assert!(with.encode().len() < MAX_JOIN_LINK_CHARS);
+    // A link made before backups existed reads with none.
+    assert_eq!(
+        JoinLink::parse(&plain, Timestamp(0))
+            .expect("valid")
+            .backups,
+        Vec::<DeviceId>::new()
+    );
+    let waiting = JoinWaiting {
+        group_name: "Family".into(),
+        inviter_name: "Mum".into(),
+        tries: 1,
+        backups: 2,
+    };
+    assert!(waiting.message().contains("or another admin's"));
+}
+
+#[test]
+fn invites_between_admins_need_membership_in_that_group() {
+    let log = two_admins();
+    let request = PeerRequest::Invites {
+        group: log.group,
+        mine: Vec::new(),
+        used: Vec::new(),
+    };
+    assert_eq!(
+        admits_request(Some(&log.state()), &device(2), &request),
+        Ok(())
+    );
+    assert_eq!(
+        admits_request(Some(&log.state()), &device(9), &request),
+        Err(Refusal::NotAMember)
+    );
+}
+
+// ---- when Groups cannot start -------------------------------------------------
+
+#[test]
+fn the_page_says_why_groups_cannot_start_until_a_load_succeeds() {
+    let mut view = GroupsView::default();
+    view.apply(GroupEvent::Unavailable(GroupProblem::NoKeychain));
+    assert_eq!(view.unavailable, Some(GroupProblem::NoKeychain));
+    assert!(!view.loaded);
+    let words = GroupProblem::NoKeychain.message();
+    assert!(words.contains("Try again"), "{words}");
+    assert!(GroupProblem::NoNetwork.message().contains("Try again"));
+    view.apply(GroupEvent::Loaded {
+        this_computer: device(1),
+        group: None,
+    });
+    assert_eq!(view.unavailable, None);
+    assert!(view.loaded);
+    view.apply(GroupEvent::Relay(Some("https://relay.example.com/".into())));
+    assert_eq!(view.relay.as_deref(), Some("https://relay.example.com/"));
+}
+
+// ---- review fixes: what one computer can make the others accept -------------
+
+/// A grant signed by `author` that names no earlier operation, as if written
+/// without having seen anything, with whatever clock the author likes.
+fn unseen_grant(
+    shared: &Shared,
+    author: u8,
+    at: i64,
+    key: u8,
+    copies: &[(u8, &[u8])],
+) -> KnowledgeOp {
+    sign_knowledge(UnsignedKnowledge {
+        group: shared.roster.group,
+        lane: shared.lane,
+        author: device(author),
+        seq: 1,
+        prev: None,
+        deps: Vec::new(),
+        at: Timestamp(at),
+        body: KnowledgeBody::KeyGrant {
+            key: OpHash([key; 32]),
+            grants: copies
+                .iter()
+                .map(|(n, sealed)| (device(*n), Bytes(sealed.to_vec())))
+                .collect(),
+        },
+    })
+}
+
+fn shuffled_knowledge(ops: &[KnowledgeOp], seed: u64) -> Vec<KnowledgeOp> {
+    let mut out = ops.to_vec();
+    let mut state = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+    for i in (1..out.len()).rev() {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let j = usize::try_from(state >> 33).expect("fits") % (i + 1);
+        out.swap(i, j);
+    }
+    out
+}
+
+#[test]
+fn a_rubbish_key_copy_with_an_early_clock_never_replaces_or_hides_the_honest_one() {
+    let log = family_with_roles();
+    let mut shared = Shared::new(&log);
+    let key = OpHash([1; 32]);
+    // Mum hands the family's key to the three readers.
+    shared.push(device(1), 3_000, grant_body(1, &[1, 2, 3]));
+    // Grandad's computer (a viewer) claims the same key at the start of time,
+    // naming nothing it has seen, with copies nobody can open.
+    let poisoned = unseen_grant(
+        &shared,
+        3,
+        0,
+        1,
+        &[(1, b"rubbish"), (2, b"rubbish"), (3, b"rubbish")],
+    );
+    shared.ops.push(poisoned);
+    for seed in 0..12 {
+        let ops = shuffled_knowledge(&shared.ops, seed);
+        let view = fold_knowledge(&shared.roster, shared.lane, &ops, &FakeVerifier);
+        let lane_key = &view.keys[&key];
+        for n in [1, 2] {
+            assert_eq!(
+                lane_key.grants[&device(n)],
+                Bytes(vec![n, 1]),
+                "the copy older code reads is Mum's (seed {seed})"
+            );
+            assert_eq!(
+                lane_key.copies_for(&device(n)),
+                [&Bytes(vec![n, 1]), &Bytes(b"rubbish".to_vec())],
+                "every copy is kept, the honest one first"
+            );
+            assert_eq!(lane_key.copies[&device(n)][&device(1)], Bytes(vec![n, 1]));
+        }
+    }
+}
+
+#[test]
+fn someone_who_left_cannot_swap_the_copies_of_a_key_the_group_still_reads() {
+    let mut log = family_of_three();
+    let mut shared = Shared::new(&log);
+    shared.push(device(1), 3_000, grant_body(1, &[1, 2, 3]));
+    log.push(
+        device(1),
+        4_000,
+        MembershipBody::RemovePerson { person: person(3) },
+    );
+    shared.roster = log.state();
+    // Sam's computer, now out of the group, replays a grant "from the start".
+    let replayed = unseen_grant(&shared, 3, 0, 1, &[(1, b"rubbish"), (2, b"rubbish")]);
+    shared.ops.push(replayed);
+    for seed in 0..12 {
+        let ops = shuffled_knowledge(&shared.ops, seed);
+        let view = fold_knowledge(&shared.roster, shared.lane, &ops, &FakeVerifier);
+        let lane_key = &view.keys[&OpHash([1; 32])];
+        assert_eq!(
+            lane_key.grants[&device(2)],
+            Bytes(vec![2, 1]),
+            "seed {seed}"
+        );
+        assert_eq!(lane_key.copies_for(&device(2)).len(), 2);
+    }
+}
+
+#[test]
+fn a_key_is_handed_on_only_by_a_computer_that_holds_it_or_may_add() {
+    let log = family_with_roles();
+    let mut shared = Shared::new(&log);
+    let key = OpHash([1; 32]);
+    // The key goes to Mum and Dad only; Grandad (a viewer) was never given it.
+    shared.push(device(1), 3_000, grant_body(1, &[1, 2]));
+    // Having seen that, his computer names more holders for it.
+    let meddling = shared.push(
+        device(3),
+        3_100,
+        KnowledgeBody::KeyGrant {
+            key,
+            grants: vec![
+                (device(2), Bytes(b"rubbish".to_vec())),
+                (device(9), Bytes(vec![9])),
+            ],
+        },
+    );
+    let view = shared.view();
+    assert_eq!(
+        view.rejected.get(&meddling.hash()),
+        Some(&KnowledgeRejection::NotAllowed)
+    );
+    let lane_key = &view.keys[&key];
+    assert_eq!(lane_key.granted_by, BTreeSet::from([device(1)]));
+    assert_eq!(lane_key.copies_for(&device(2)), [&Bytes(vec![2, 1])]);
+    assert!(!lane_key.grants.contains_key(&device(9)));
+    assert!(lane_key.usable(&Space::Group.audience(&shared.roster)));
+}
+
+#[test]
+fn honest_grants_still_work_for_every_role_that_makes_them() {
+    let mut log = family_with_roles();
+    let mut shared = Shared::new(&log);
+    shared.push(device(1), 3_000, grant_body(1, &[1, 2, 3]));
+    // Grandad (a viewer who holds the key) adds a second computer and hands it on.
+    log.push(
+        device(3),
+        3_500,
+        MembershipBody::AddDevice {
+            person: person(3),
+            device: device(13),
+            name: "Grandad's tablet".into(),
+        },
+    );
+    shared.roster = log.state();
+    assert!(shared.roster.admits(&device(13)));
+    let passed_on = shared.push(device(3), 3_600, grant_body(1, &[13]));
+    // A viewer may also need a key of its own (to take back something it shared
+    // before it became a viewer, after the old key was retired).
+    let fresh = shared.push(device(3), 3_700, grant_body(5, &[1, 2, 3, 13]));
+    // The contributor's own key, and an admin handing an existing key to someone.
+    let own = shared.push(device(4), 3_800, grant_body(6, &[1, 2, 3, 13, 4]));
+    let view = shared.view();
+    for op in [&passed_on, &fresh, &own] {
+        assert_eq!(view.rejected.get(&op.hash()), None);
+    }
+    assert_eq!(
+        view.keys[&OpHash([1; 32])].grants[&device(13)],
+        Bytes(vec![13, 1])
+    );
+    assert_eq!(
+        view.keys[&OpHash([1; 32])].missing(&current_devices(&shared.roster)),
+        BTreeSet::from([device(4)]),
+        "only the contributor, who never gets the readers' key"
+    );
+    assert!(view.keys.contains_key(&OpHash([5; 32])) && view.keys.contains_key(&OpHash([6; 32])));
+
+    // A key granted before its author left is still there afterwards.
+    log.push(
+        device(1),
+        4_000,
+        MembershipBody::RemovePerson { person: person(4) },
+    );
+    shared.roster = log.state();
+    let view = shared.view();
+    assert_eq!(view.rejected.get(&own.hash()), None);
+    assert_eq!(view.keys[&OpHash([6; 32])].grants.len(), 5);
+}
+
+#[test]
+fn oversized_grants_are_refused() {
+    let log = family_of_three();
+    let mut shared = Shared::new(&log);
+    let fat = shared.push(
+        device(2),
+        3_000,
+        KnowledgeBody::KeyGrant {
+            key: OpHash([1; 32]),
+            grants: vec![(device(1), Bytes(vec![0; MAX_SEALED_KEY_BYTES + 1]))],
+        },
+    );
+    let wide = shared.push(
+        device(3),
+        3_100,
+        KnowledgeBody::KeyGrant {
+            key: OpHash([2; 32]),
+            grants: (0..=MAX_KEY_GRANTS)
+                .map(|n| {
+                    let mut id = [0u8; 32];
+                    id[..8].copy_from_slice(&(n as u64).to_le_bytes());
+                    (DeviceId(id), Bytes(vec![1]))
+                })
+                .collect(),
+        },
+    );
+    let fine = shared.push(
+        device(1),
+        3_200,
+        KnowledgeBody::KeyGrant {
+            key: OpHash([3; 32]),
+            grants: vec![(device(1), Bytes(vec![0; MAX_SEALED_KEY_BYTES]))],
+        },
+    );
+    let view = shared.view();
+    for op in [&fat, &wide] {
+        assert_eq!(
+            view.rejected.get(&op.hash()),
+            Some(&KnowledgeRejection::InvalidDetail)
+        );
+    }
+    assert_eq!(view.rejected.get(&fine.hash()), None);
+    assert_eq!(
+        view.keys.keys().copied().collect::<Vec<_>>(),
+        [OpHash([3; 32])]
+    );
+}
+
+#[test]
+fn an_admin_with_no_computer_left_does_not_count_as_someone_who_can_manage() {
+    // Mum and Dad are both admins; Sam is a member.
+    let mut log = two_admins();
+    // Mum removes Dad's only computer. That is allowed: she can still manage.
+    let strip = log.push(
+        device(1),
+        3_000,
+        MembershipBody::RemoveDevice { device: device(2) },
+    );
+    let state = log.state();
+    assert!(state.applied.contains(&strip.hash()));
+    assert_eq!(state.admin_count(), 1, "Dad can sign nothing now");
+    assert!(state.needs_second_admin());
+    // Now Mum may neither leave, step down, nor remove her own last computer:
+    // each would leave Sam in a group nobody can ever manage again.
+    let leave = log.push(
+        device(1),
+        3_100,
+        MembershipBody::RemovePerson { person: person(1) },
+    );
+    let demote = log.push(
+        device(1),
+        3_200,
+        MembershipBody::ChangeRole {
+            person: person(1),
+            role: Role::Member,
+        },
+    );
+    let unplug = log.push(
+        device(1),
+        3_300,
+        MembershipBody::RemoveDevice { device: device(1) },
+    );
+    let state = log.state();
+    for op in [&leave, &demote, &unplug] {
+        assert_eq!(
+            state.rejected.get(&op.hash()),
+            Some(&Rejection::WouldLeaveNoAdmin)
+        );
+    }
+    assert!(state.admits(&device(1)));
+    for seed in 0..20 {
+        assert_eq!(
+            roster(&fold(log.group, &shuffled(&log.ops, seed), &FakeVerifier)),
+            roster(&state),
+            "seed {seed}"
+        );
+    }
+    // Dad, who cannot manage anyway, can still be demoted or removed.
+    let tidy = log.push(
+        device(1),
+        3_400,
+        MembershipBody::ChangeRole {
+            person: person(2),
+            role: Role::Member,
+        },
+    );
+    assert!(log.state().applied.contains(&tidy.hash()));
+}
+
+#[test]
+fn the_only_admin_cannot_remove_their_last_computer_while_others_remain() {
+    let mut log = Log::family();
+    log.add(2, Role::Member, 2_000);
+    let unplug = log.push(
+        device(1),
+        3_000,
+        MembershipBody::RemoveDevice { device: device(1) },
+    );
+    assert_eq!(
+        log.state().rejected.get(&unplug.hash()),
+        Some(&Rejection::WouldLeaveNoAdmin)
+    );
+    // With a second computer, replacing the first one is fine.
+    log.push(
+        device(1),
+        3_100,
+        MembershipBody::AddDevice {
+            person: person(1),
+            device: device(11),
+            name: "Mum's new laptop".into(),
+        },
+    );
+    let replace = log.push(
+        device(11),
+        3_200,
+        MembershipBody::RemoveDevice { device: device(1) },
+    );
+    let state = log.state();
+    assert!(state.applied.contains(&replace.hash()));
+    assert_eq!(state.admin_count(), 1);
+    // A member's last computer was never the group's problem.
+    let members = log.push(
+        device(11),
+        3_300,
+        MembershipBody::RemoveDevice { device: device(2) },
+    );
+    assert!(log.state().applied.contains(&members.hash()));
+    // Alone in the group, the admin may remove their only computer (it ends).
+    let mut alone = Log::family();
+    let last = alone.push(
+        device(1),
+        3_000,
+        MembershipBody::RemoveDevice { device: device(1) },
+    );
+    assert!(alone.state().applied.contains(&last.hash()));
+}
+
+#[test]
+fn everything_built_on_a_rejected_operation_is_rejected_whatever_the_hash_order() {
+    let mut log = Log::family();
+    log.add(2, Role::Member, 2_000);
+    let base = log.state();
+    // Dad's computer signs two histories: both are set aside.
+    let forks: Vec<MembershipOp> = ["One", "Two"]
+        .into_iter()
+        .map(|name| {
+            sign(base.draft(
+                device(2),
+                Timestamp(2_500),
+                MembershipBody::AddDevice {
+                    person: person(2),
+                    device: device(22),
+                    name: name.into(),
+                },
+            ))
+        })
+        .collect();
+    // Mum's computer builds three operations on one of them. Hashes decide the
+    // order operations are looked at, so try many.
+    for nonce in 0..40 {
+        let mut ops = log.ops.clone();
+        ops.extend(forks.iter().cloned());
+        let mut draft = base.draft(
+            device(1),
+            Timestamp(3_000 + nonce),
+            MembershipBody::Rename { name: "X".into() },
+        );
+        draft.deps.push(forks[0].hash());
+        let mut chain = vec![sign(draft)];
+        for step in 1..3 {
+            let prev = chain.last().expect("one so far");
+            chain.push(sign(UnsignedOp {
+                group: log.group,
+                author: device(1),
+                seq: prev.unsigned.seq + 1,
+                prev: Some(prev.hash()),
+                deps: Vec::new(),
+                at: Timestamp(3_000 + nonce + step),
+                body: MembershipBody::Rename { name: "Y".into() },
+            }));
+        }
+        ops.extend(chain.iter().cloned());
+        let state = fold(log.group, &ops, &FakeVerifier);
+        for op in &chain {
+            assert_eq!(
+                state.rejected.get(&op.hash()),
+                Some(&Rejection::ParentRejected),
+                "nonce {nonce}"
+            );
+        }
+        assert!(
+            state.pending.is_empty(),
+            "nothing waits for history that never comes"
+        );
+        assert_eq!(state.name, "Family");
+    }
+}
+
+/// Counts signature checks, to show a history is not checked again on each fold.
+struct CountingVerifier(std::sync::atomic::AtomicUsize);
+
+impl SignatureVerifier for CountingVerifier {
+    fn verify(&self, signer: &DeviceId, message: &[u8], signature: &Signature) -> bool {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        fake_signature(signer, message) == *signature
+    }
+}
+
+#[test]
+fn a_membership_signature_is_checked_once_however_often_the_history_is_folded() {
+    let mut log = two_admins();
+    log.push(
+        device(2),
+        3_000,
+        MembershipBody::Rename {
+            name: "Smiths".into(),
+        },
+    );
+    // Fresh copies, as loaded from disk: nothing remembered yet.
+    let saved = serde_json::to_string(&log.ops).unwrap();
+    let ops: Vec<MembershipOp> = serde_json::from_str(&saved).unwrap();
+    assert_eq!(
+        ops, log.ops,
+        "the saved form is unchanged and reads back equal"
+    );
+    assert!(
+        !saved.contains("signed"),
+        "what is remembered is never saved"
+    );
+    let verifier = CountingVerifier(std::sync::atomic::AtomicUsize::new(0));
+    let first = fold(log.group, &ops, &verifier);
+    let checks = verifier.0.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(checks, ops.len());
+    let second = fold(log.group, &ops, &verifier);
+    assert_eq!(
+        verifier.0.load(std::sync::atomic::Ordering::Relaxed),
+        checks
+    );
+    assert_eq!(first, second);
+    assert_eq!(first, log.state());
+
+    // A forged signature is remembered as forged, and a changed operation is
+    // judged afresh, never by what was remembered for the original.
+    let mut forged = ops[1].clone();
+    assert!(forged.signed_by_author(&FakeVerifier));
+    forged.signature = Signature([0; 64]);
+    assert!(!forged.signed_by_author(&FakeVerifier));
+    let mut altered = ops[1].clone();
+    altered.unsigned.at = Timestamp(1);
+    assert!(!altered.signed_by_author(&FakeVerifier));
+    let state = fold(log.group, &[forged.clone()], &FakeVerifier);
+    assert_eq!(
+        state.rejected.get(&forged.hash()),
+        Some(&Rejection::BadSignature)
+    );
+}
+
+#[test]
+fn leaving_or_finishing_a_pairing_takes_the_code_picture_down_with_the_link() {
+    let log = Log::family();
+    let ready = || GroupEvent::InviteReady {
+        link: "sovra://join/abc".into(),
+        expires_at: Timestamp(10_000),
+        qr: vec![vec![true, false]],
+    };
+    for finished in [
+        PairingStep::Cancel,
+        PairingStep::Failed(PairingFailure::Expired),
+    ] {
+        let mut view = GroupsView::default();
+        view.apply(GroupEvent::Loaded {
+            this_computer: device(1),
+            group: Some(log.state()),
+        });
+        view.apply(ready());
+        assert!(view.invite.is_some() && !view.invite_qr.is_empty());
+        view.apply(GroupEvent::Pairing(finished));
+        assert_eq!(view.invite, None);
+        assert_eq!(view.invite_qr, Vec::<Vec<bool>>::new());
+    }
+    let mut view = GroupsView::default();
+    view.apply(GroupEvent::Loaded {
+        this_computer: device(1),
+        group: Some(log.state()),
+    });
+    view.apply(ready());
+    view.apply(GroupEvent::LeftGroup);
+    assert_eq!(view.invite, None);
+    assert_eq!(view.invite_qr, Vec::<Vec<bool>>::new());
+}
+
+#[test]
+fn notes_are_found_by_words_spread_over_their_text_sharer_and_topics() {
+    let log = family_of_three();
+    let mut shared = Shared::new(&log);
+    shared.push(
+        device(2),
+        5_000,
+        KnowledgeBody::Share {
+            text: "The boiler service is on 12 March".into(),
+            about: vec!["House".into(), "Heating".into()],
+            valid_at: None,
+            replaces: Vec::new(),
+        },
+    );
+    shared.share(device(3), 6_000, "Grandad's birthday is 4 June", Vec::new());
+    let mut view = GroupsView::default();
+    view.apply(GroupEvent::Knowledge(
+        shared.view().details.values().cloned().collect(),
+    ));
+    let place = |word: &str| {
+        view.knowledge
+            .iter()
+            .position(|detail| detail.text.contains(word))
+            .expect("shared above")
+    };
+    let (boiler, birthday) = (place("boiler"), place("birthday"));
+    assert_eq!(view.notes_matching("   "), [0, 1], "an empty box shows all");
+    // One word from the text, one from a topic, one from who shared it.
+    assert_eq!(view.notes_matching("BOILER heating  person"), [boiler]);
+    assert_eq!(view.notes_matching("computer 3"), [birthday]);
+    assert_eq!(view.notes_matching("boiler birthday"), Vec::<usize>::new());
+    // A word is never matched across two fields.
+    assert_eq!(view.notes_matching("marchperson"), Vec::<usize>::new());
+}
+
+#[test]
+fn the_lane_map_is_kept_with_the_roster_and_never_goes_stale() {
+    let mut log = family_of_three();
+    let roster = log.state();
+    let first = lane_map(&roster);
+    assert_eq!(first.len(), 4, "the group and three pairs");
+    assert!(
+        std::sync::Arc::ptr_eq(&first, &lane_map(&roster)),
+        "worked out once"
+    );
+    assert_eq!(lanes_of(&roster), *first);
+    // A copy of the roster whose people change gets the right map, not the old one.
+    let mut changed = roster.clone();
+    changed.people.remove(&person(3));
+    assert_eq!(lane_map(&changed).len(), 2);
+    assert_eq!(
+        space_of_lane(
+            &changed,
+            &Space::pair(person(1), person(3)).lane(&log.group)
+        ),
+        None
+    );
+    // Remembering the map changes neither what a roster equals nor how it is saved.
+    assert_eq!(roster, log.state());
+    let saved = serde_json::to_string(&roster).unwrap();
+    assert_eq!(saved, serde_json::to_string(&log.state()).unwrap());
+    log.add(4, Role::Member, 5_000);
+    assert_eq!(lane_map(&log.state()).len(), 7);
+}
+
+#[test]
+fn many_saved_artifacts_are_judged_against_many_shared_ones_as_before() {
+    // The check as it was first written: every candidate's whole history first.
+    fn reference(
+        local_id: &str,
+        shared_from: &str,
+        title: &str,
+        content: &str,
+        me: &DeviceId,
+        shared: &[SharedArtifact],
+    ) -> SharingState {
+        let copied = OpHash::from_hex(shared_from)
+            .ok()
+            .filter(|id| shared.iter().any(|a| a.id == *id));
+        let link = copied.or_else(|| {
+            shared
+                .iter()
+                .filter(|a| !local_id.is_empty() && a.author == *me && a.origin == local_id)
+                .max_by_key(|a| (a.shared_at, a.id))
+                .map(|a| a.id)
+        });
+        let Some(link) = link else {
+            return SharingState::NotShared;
+        };
+        if shared.iter().any(|c| {
+            c.is_latest()
+                && lineage_ids(c.id, shared).contains(&link)
+                && c.title == title.trim()
+                && &*c.content == content
+        }) {
+            SharingState::UpToDate
+        } else {
+            SharingState::Changed { version_of: link }
+        }
+    }
+
+    let log = family_of_three();
+    let mut shared = Shared::new(&log);
+    let me = device(2);
+    let mut ids = Vec::new();
+    // 50 artifacts of 4 versions each: 200 shared versions.
+    for n in 0..50_i64 {
+        let mut previous = Vec::new();
+        for version in 0..4_i64 {
+            let author = if version % 2 == 0 { me } else { device(3) };
+            let id = shared
+                .push(
+                    author,
+                    3_000 + n * 10 + version,
+                    KnowledgeBody::ShareArtifact {
+                        title: format!("List {n}"),
+                        kind: crate::artifacts::ArtifactKind::Checklist,
+                        language: String::new(),
+                        content: format!("list {n} version {version}").into(),
+                        replaces: previous.clone(),
+                        origin: if author == me {
+                            format!("art-{n}")
+                        } else {
+                            String::new()
+                        },
+                    },
+                )
+                .hash();
+            previous = vec![id];
+            ids.push(id);
+        }
+    }
+    let all = shared.view().shared_artifacts();
+    assert_eq!(all.len(), 200);
+    let mut seen = BTreeSet::new();
+    for n in 0..100_usize {
+        let local_id = format!("art-{n}");
+        let from = if n % 3 == 0 {
+            ids[n * 2].to_hex()
+        } else {
+            String::new()
+        };
+        let title = format!(" List {} ", n % 60);
+        let content = format!("list {} version {}", n % 60, 3 - n % 4);
+        let got = sharing_state(&local_id, &from, &title, &content, &me, &all);
+        assert_eq!(
+            got,
+            reference(&local_id, &from, &title, &content, &me, &all),
+            "artifact {n}"
+        );
+        seen.insert(match got {
+            SharingState::NotShared => 0,
+            SharingState::UpToDate => 1,
+            SharingState::Changed { .. } => 2,
+        });
+    }
+    assert_eq!(seen.len(), 3, "the cases cover all three answers");
+}
+
+/// The text of a shared artifact is reference-counted in memory, and is still
+/// written and read as the plain string older versions and saved groups use.
+#[test]
+fn a_shared_artifacts_text_is_shared_in_memory_and_plain_on_disk() {
+    let body = KnowledgeBody::ShareArtifact {
+        title: "Packing list".into(),
+        kind: crate::artifacts::ArtifactKind::Document,
+        language: "markdown".into(),
+        content: "- passports\n- chargers".into(),
+        replaces: Vec::new(),
+        origin: String::new(),
+    };
+    let json = serde_json::to_value(&body).expect("encodes");
+    assert_eq!(json["content"], "- passports\n- chargers");
+    let old = r#"{"op":"share_artifact","title":"Packing list","kind":"document","language":"markdown","content":"- passports\n- chargers","replaces":[]}"#;
+    assert_eq!(
+        serde_json::to_string(&body).expect("encodes"),
+        old,
+        "byte for byte what was written before"
+    );
+    let back: KnowledgeBody = serde_json::from_str(old).expect("an older record still reads");
+    assert_eq!(back, body);
+    let KnowledgeBody::ShareArtifact { content, .. } = &body else {
+        unreachable!()
+    };
+    let copy = content.clone();
+    assert!(
+        std::sync::Arc::ptr_eq(content, &copy),
+        "a copy is a pointer"
+    );
+}
+
+/// A catch-up starts by comparing what each side holds in a few bytes; only
+/// lanes both computers may hold count, and any difference is noticed.
+#[test]
+fn two_computers_compare_what_they_hold_without_listing_it() {
+    let log = family_of_three();
+    let roster = log.state();
+    let mut shared = Shared::new(&log);
+    shared.share(
+        device(2),
+        3_000,
+        "The boiler is serviced in March",
+        Vec::new(),
+    );
+    shared.share(device(3), 3_100, "Bins go out on Tuesday", Vec::new());
+    let group_ops = shared.ops.clone();
+
+    // Something just between people 1 and 2, which computer 3 never holds.
+    let pair = Space::pair(person(1), person(2));
+    let private = sign_knowledge(UnsignedKnowledge {
+        group: log.group,
+        lane: pair.lane(&log.group),
+        author: device(1),
+        seq: 1,
+        prev: None,
+        deps: Vec::new(),
+        at: Timestamp(3_200),
+        body: share_body("A surprise for person 3", Vec::new()),
+    });
+    let with_private: Vec<KnowledgeOp> = group_ops.iter().cloned().chain([private]).collect();
+
+    let ones = knowledge_digests(&with_private);
+    let twos = knowledge_digests(&with_private);
+    let threes = knowledge_digests(&group_ops);
+    assert_eq!(ones.len(), 2, "one digest per lane");
+    assert!(same_knowledge(
+        &roster,
+        (&device(1), &ones),
+        (&device(2), &twos)
+    ));
+    // Computer 3 lacks the private lane, and that is as it should be.
+    assert!(same_knowledge(
+        &roster,
+        (&device(1), &ones),
+        (&device(3), &threes)
+    ));
+    assert!(same_knowledge(
+        &roster,
+        (&device(3), &threes),
+        (&device(1), &ones)
+    ));
+
+    // One note short in the group's lane: noticed from either side.
+    let behind = knowledge_digests(&group_ops[..1]);
+    assert!(!same_knowledge(
+        &roster,
+        (&device(1), &ones),
+        (&device(3), &behind)
+    ));
+    assert!(!same_knowledge(
+        &roster,
+        (&device(3), &behind),
+        (&device(1), &ones)
+    ));
+    // Nothing at all on one side, and the private lane missing where it belongs.
+    let nothing = std::collections::BTreeMap::new();
+    assert!(!same_knowledge(
+        &roster,
+        (&device(1), &ones),
+        (&device(3), &nothing)
+    ));
+    assert!(!same_knowledge(
+        &roster,
+        (&device(1), &ones),
+        (&device(2), &threes)
+    ));
+
+    // The same set gives the same digest in any order; a different one does not.
+    let hashes: BTreeSet<OpHash> = group_ops.iter().map(KnowledgeOp::hash).collect();
+    let digest = SetDigest::of(&hashes);
+    assert_eq!(digest.count, 2);
+    let fewer: BTreeSet<OpHash> = hashes.iter().take(1).copied().collect();
+    assert_ne!(SetDigest::of(&fewer), digest);
+    assert_eq!(SetDigest::of(&BTreeSet::new()).count, 0);
+}
+
+/// The check travels as JSON like every other message, and a Sovra from before
+/// it cannot read it, which is how the asker learns to send the full list.
+#[test]
+fn the_sync_check_round_trips_and_older_versions_cannot_read_it() {
+    let log = family_of_three();
+    let mut shared = Shared::new(&log);
+    shared.share(
+        device(2),
+        3_000,
+        "The boiler is serviced in March",
+        Vec::new(),
+    );
+    let request = PeerRequest::SyncCheck {
+        group: log.group,
+        membership: SetDigest::of(&log.ops.iter().map(MembershipOp::hash).collect()),
+        knowledge: knowledge_digests(&shared.ops),
+        from: PeerAddress {
+            device: device(2),
+            relay: None,
+            addrs: Vec::new(),
+        },
+    };
+    let json = serde_json::to_string(&request).expect("encodes");
+    assert!(json.contains(r#""request":"sync_check""#));
+    assert_eq!(
+        serde_json::from_str::<PeerRequest>(&json).expect("decodes"),
+        request
+    );
+    assert!(
+        json.len() < 1_000,
+        "small whatever the history: {}",
+        json.len()
+    );
+    let answer = PeerResponse::SyncChecked { same: true };
+    let json = serde_json::to_string(&answer).expect("encodes");
+    assert_eq!(
+        serde_json::from_str::<PeerResponse>(&json).expect("decodes"),
+        answer
+    );
+    // What an older Sovra knows of: the old requests still read as they did.
+    let old = PeerRequest::Sync {
+        group: log.group,
+        membership: BTreeSet::new(),
+        knowledge: BTreeSet::new(),
+        from: PeerAddress {
+            device: device(2),
+            relay: None,
+            addrs: Vec::new(),
+        },
+    };
+    let old_json = serde_json::to_string(&old).expect("encodes");
+    assert_eq!(
+        serde_json::from_str::<PeerRequest>(&old_json).expect("decodes"),
+        old
+    );
+}
+
+/// Answering a catch-up copies only what fits the round, in order.
+#[test]
+fn a_round_copies_only_the_operations_it_keeps() {
+    let log = family_of_three();
+    let mut shared = Shared::new(&log);
+    for n in 0..4_i64 {
+        shared.share_artifact(device(2), 3_000 + n, &"x".repeat(1_000), Vec::new());
+    }
+    let ops = shared.ops.clone();
+    let size = |op: &KnowledgeOp| serde_json::to_vec(op).expect("plain data").len();
+    let budget = size(&ops[0]) + size(&ops[1]) + 10;
+    assert_eq!(
+        take_within_budget(&ops, budget),
+        within_budget(ops.clone(), budget).0
+    );
+    assert_eq!(take_within_budget(&ops, 1).len(), 1, "always progress");
+    assert_eq!(take_within_budget(&ops, usize::MAX), ops);
+    assert_eq!(take_within_budget(&[], 10), Vec::new());
 }

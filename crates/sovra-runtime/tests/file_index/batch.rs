@@ -41,6 +41,7 @@ impl FileIndex for BatchStore {
             completed_at: None,
             auto_refresh: true,
             scan_options: sovra_core::file_index::ScanOptions::default(),
+            train_ok: false,
         };
         Ok(self
             .roots

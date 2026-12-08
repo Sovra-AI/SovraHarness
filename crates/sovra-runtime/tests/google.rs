@@ -220,3 +220,106 @@ fn a_saved_account_is_restored_on_start() {
     let client = start(google);
     assert_eq!(next_state(&client), GoogleState::Connected(saved));
 }
+
+/// A sign-in that waits, as the real one does, until the browser answers or
+/// someone cancels it.
+#[derive(Debug)]
+struct WaitingSignIn(Arc<(Mutex<bool>, std::sync::Condvar)>);
+
+impl GoogleSignIn for WaitingSignIn {
+    fn url(&self) -> &'static str {
+        "https://accounts.google.com/o/oauth2/v2/auth?test"
+    }
+    fn canceller(&self) -> SignInCanceller {
+        let gate = self.0.clone();
+        Arc::new(move || {
+            *gate.0.lock().unwrap() = true;
+            gate.1.notify_all();
+        })
+    }
+    fn wait(self: Box<Self>) -> Result<AuthorizationGrant, GoogleError> {
+        let mut cancelled = self.0.0.lock().unwrap();
+        while !*cancelled {
+            cancelled = self.0.1.wait(cancelled).unwrap();
+        }
+        Err(GoogleError::Cancelled)
+    }
+}
+
+#[derive(Debug, Default)]
+struct WaitingGoogle(FakeGoogle);
+
+#[async_trait::async_trait]
+impl GoogleConnector for WaitingGoogle {
+    fn unavailable_reason(&self) -> Option<String> {
+        None
+    }
+    fn desktop_client(&self) -> Option<sovra_core::google::DesktopClient> {
+        None
+    }
+    fn save_desktop_client(&self, _: &str, _: Option<String>) -> Result<(), GoogleError> {
+        Ok(())
+    }
+    fn restore(&self) -> Result<Option<GoogleAccount>, GoogleError> {
+        self.0.restore()
+    }
+    fn begin_sign_in(
+        &self,
+        _: &BTreeSet<GoogleService>,
+        _: Option<&str>,
+    ) -> Result<Box<dyn GoogleSignIn>, GoogleError> {
+        Ok(Box::new(WaitingSignIn(Arc::default())))
+    }
+    async fn complete_sign_in(
+        &self,
+        grant: AuthorizationGrant,
+    ) -> Result<GoogleAccount, GoogleError> {
+        self.0.complete_sign_in(grant).await
+    }
+    fn save(&self, account: &GoogleAccount) -> Result<(), GoogleError> {
+        self.0.save(account)
+    }
+    async fn revoke(&self) -> Result<(), GoogleError> {
+        self.0.revoke().await
+    }
+    fn forget(&self) -> Result<(), GoogleError> {
+        self.0.forget()
+    }
+    async fn call(&self, request: GoogleRequest) -> Result<serde_json::Value, GoogleError> {
+        self.0.call(request).await
+    }
+}
+
+/// Regression: quitting while the browser sign-in was still open left the
+/// blocked wait running, so the app never finished closing.
+#[test]
+fn quitting_during_a_browser_sign_in_still_stops() {
+    let client = sovra_runtime::start_with_services(
+        "test",
+        AgentConfig::default(),
+        RuntimeServices {
+            google: Some(Arc::new(WaitingGoogle::default())),
+            ..RuntimeServices::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        next_state(&client),
+        GoogleState::NotConnected,
+        "loads on start"
+    );
+    send(&client, GoogleCommand::Connect);
+    assert!(matches!(
+        next_state(&client),
+        GoogleState::Connecting { .. }
+    ));
+
+    let (done, stopped) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = done.send(client.shutdown_blocking());
+    });
+    let result = stopped
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the runtime stops although a sign-in was still waiting");
+    result.unwrap();
+}

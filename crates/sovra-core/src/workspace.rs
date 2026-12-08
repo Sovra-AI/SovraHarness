@@ -14,9 +14,8 @@ use crate::providers::ModelTier;
 use crate::routing_eval::evaluate_routing;
 use crate::routing_tree::{DecisionBackend, RouteEvaluation, RoutingConfig, SelectionMode};
 use crate::schedules::{
-    ScheduleEvent, ScheduleItem, ScheduleRun, ScheduleStats, ScheduleStatus, compute_stats,
-    create_in_book, default_schedules, delete_in_book, pause_in_book, resume_in_book,
-    run_now_in_book,
+    ScheduleEvent, ScheduleItem, ScheduleRun, ScheduleStats, ScheduleStatus, create_in_book,
+    default_schedules, delete_in_book, pause_in_book, resume_in_book, run_now_in_book,
 };
 use crate::specialists::{SpecialistAgentSpec, default_sovra_srx_agents};
 use crate::status::RuntimeStatus;
@@ -412,6 +411,14 @@ impl Default for UserProfile {
     }
 }
 
+/// A task's prompt waiting behind the answer a conversation is still writing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct QueuedScheduleRun {
+    session_id: String,
+    schedule_id: String,
+    prompt: String,
+}
+
 /// Pure, deterministic state of the entire Sovra desktop UI.
 #[expect(
     clippy::struct_excessive_bools,
@@ -433,6 +440,8 @@ pub struct WorkspaceState {
     pub threads: Vec<ChatThread>,
     pub history_filter: ChatHistoryFilter,
     pub history_search: String,
+    /// Why saved conversations could not be read or written, while that lasts.
+    pub chat_history_notice: Option<String>,
     pub history_collapsed: bool,
     pub renaming_thread_id: Option<String>,
     pub queued_prompts: Vec<String>,
@@ -445,6 +454,11 @@ pub struct WorkspaceState {
     pub config_cards: Vec<PersonalAiConfigCard>,
     pub schedules: Vec<ScheduleItem>,
     pub schedule_runs: Vec<ScheduleRun>,
+    /// This computer's time zone, as the runtime reports it (with the
+    /// schedules list, at startup and whenever it changes). Every page that
+    /// shows a day or a clock time uses it; `None` until reported, when pages
+    /// fall back to UTC. Only the runtime finds the zone; the UI never guesses.
+    pub local_zone: Option<crate::time_zone::LocalZone>,
     /// This computer's group, folded from [`Event::Group`](crate::Event::Group).
     pub groups: crate::group::GroupsView,
     pub specialists: Vec<SpecialistAgentSpec>,
@@ -480,7 +494,10 @@ pub struct WorkspaceState {
     pub team: crate::teams::TeamRoster,
     /// Saved artifacts, folded from [`Event::Artifacts`].
     pub artifacts: crate::artifacts::ArtifactLibrary,
-    pub decisions: crate::decisions::DecisionBook,
+    /// Shared, so the Decisions page reads it on every redraw without
+    /// copying every record; a decision event copies it only while a reader
+    /// still holds the old one.
+    pub decisions: std::sync::Arc<crate::decisions::DecisionBook>,
     /// Personal channel connections (`WhatsApp` Personal companion state, QR pairing, bridged messages).
     pub connections: crate::connections::ConnectionsState,
     /// The Google account, folded from [`Event::Google`].
@@ -503,6 +520,12 @@ pub struct WorkspaceState {
     /// automatically once a model is ready, so nobody has to type it twice.
     prompt_awaiting_setup: Option<(String, String)>,
     background_conversations: std::collections::BTreeMap<String, ConversationRun>,
+    /// "Run in chat" presses that found the chat busy: their prompts wait in
+    /// that conversation's queue, and the run is recorded when one goes out.
+    queued_schedule_runs: Vec<QueuedScheduleRun>,
+    /// Queued task runs whose prompt has just gone out, as
+    /// `(schedule_id, session_id)`, until the UI tells the scheduler.
+    started_schedule_runs: Vec<(String, String)>,
     observed_at: Timestamp,
     next_msg_seq: u64,
     session_namespace: u128,
@@ -535,6 +558,7 @@ impl WorkspaceState {
             threads: vec![initial_thread],
             history_filter: ChatHistoryFilter::Chats,
             history_search: String::new(),
+            chat_history_notice: None,
             history_collapsed: false,
             renaming_thread_id: None,
             queued_prompts: Vec::new(),
@@ -552,6 +576,7 @@ impl WorkspaceState {
             training: crate::training::TrainingState::default(),
             groups: crate::group::GroupsView::default(),
             schedule_runs: Vec::new(),
+            local_zone: None,
             specialists,
             routing,
             last_route_evaluation: None,
@@ -570,7 +595,7 @@ impl WorkspaceState {
             model_connections: Vec::new(),
             team: crate::teams::TeamRoster::default(),
             artifacts: crate::artifacts::ArtifactLibrary::default(),
-            decisions: crate::decisions::DecisionBook::default(),
+            decisions: std::sync::Arc::default(),
             connections: crate::connections::ConnectionsState::default(),
             google: crate::google::GoogleConnection::default(),
             github: crate::github::GitHubConnection::default(),
@@ -584,6 +609,8 @@ impl WorkspaceState {
             active_model_problem: None,
             prompt_awaiting_setup: None,
             background_conversations: std::collections::BTreeMap::new(),
+            queued_schedule_runs: Vec::new(),
+            started_schedule_runs: Vec::new(),
             observed_at: at,
             next_msg_seq: 0,
             session_namespace,
@@ -998,6 +1025,8 @@ impl WorkspaceState {
         };
         thread.deleted_at = Some(deleted_at.max(thread.updated_at));
         self.background_conversations.remove(session_id);
+        self.queued_schedule_runs
+            .retain(|queued| queued.session_id != session_id);
         if self.renaming_thread_id.as_deref() == Some(session_id) {
             self.renaming_thread_id = None;
         }
@@ -1044,8 +1073,16 @@ impl WorkspaceState {
         prompt: &str,
     ) -> Option<ScheduleItem> {
         let mut book = self.schedule_book();
-        let item =
-            create_in_book(&mut book, name, cadence, prompt, None, self.observed_at, 0).ok()?;
+        let item = create_in_book(
+            &mut book,
+            name,
+            cadence,
+            prompt,
+            None,
+            self.observed_at,
+            &self.local_zone_or_utc(),
+        )
+        .ok()?;
         self.apply_schedule_book(book);
         Some(item)
     }
@@ -1078,9 +1115,14 @@ impl WorkspaceState {
 
     fn apply_schedule_event(&mut self, event: &ScheduleEvent) {
         match event {
-            ScheduleEvent::Snapshot { schedules, runs } => {
+            ScheduleEvent::Snapshot {
+                schedules,
+                runs,
+                zone,
+            } => {
                 self.schedules.clone_from(schedules);
                 self.schedule_runs.clone_from(runs);
+                self.local_zone = Some(zone.clone());
             }
             ScheduleEvent::Fired {
                 schedule_id,
@@ -1088,12 +1130,28 @@ impl WorkspaceState {
                 name,
             } => {
                 if !self.threads.iter().any(|thread| thread.id == *session_id) {
-                    self.threads.push(ChatThread::new_scheduled(
+                    let mut thread = ChatThread::new_scheduled(
                         session_id.clone(),
                         schedule_id.clone(),
                         name,
                         self.observed_at,
-                    ));
+                    );
+                    // The chat shows what was asked, as it does when the person
+                    // asks. A message or search task sends text and asks nothing.
+                    let asked = self
+                        .schedules
+                        .iter()
+                        .find(|item| item.id == *schedule_id)
+                        .filter(|item| item.send.is_none() && item.research.is_none())
+                        .map(|item| crate::schedules::fire_prompt(&item.name, &item.prompt));
+                    if let Some(asked) = asked {
+                        let id = self.fresh_message_id("user");
+                        let mut message = ChatMessage::user(id, asked, "Just now");
+                        message.occurred_at = Some(self.observed_at);
+                        thread.messages.push(message);
+                        thread.refresh_summary(self.observed_at);
+                    }
+                    self.threads.push(thread);
                 }
             }
             ScheduleEvent::RunRecorded { run } => {
@@ -1186,6 +1244,12 @@ impl WorkspaceState {
             return None;
         }
         if self.models_loaded && !self.has_active_llm && !self.group_can_answer {
+            // One message already waits for setup: a second one queues behind
+            // it instead of replacing it, so both are sent, in order.
+            if self.prompt_awaiting_setup.is_some() {
+                self.queued_prompts.push(prompt.to_owned());
+                return None;
+            }
             self.append_user_turn(prompt);
             self.is_generating = false;
             self.prompt_awaiting_setup = Some((self.session_id.clone(), prompt.to_owned()));
@@ -1229,6 +1293,9 @@ impl WorkspaceState {
     pub fn interrupt_generation(&mut self) {
         self.is_generating = false;
         self.queued_prompts.clear();
+        self.queued_schedule_runs
+            .retain(|queued| queued.session_id != self.session_id);
+        stop_unfinished_boards(&mut self.messages);
         self.sync_active_thread();
     }
 
@@ -1275,28 +1342,48 @@ impl WorkspaceState {
         if paused {
             let _ = pause_in_book(&mut book, schedule_id);
         } else {
-            let _ = resume_in_book(&mut book, schedule_id, self.observed_at);
+            let _ = resume_in_book(
+                &mut book,
+                schedule_id,
+                self.observed_at,
+                &self.local_zone_or_utc(),
+            );
         }
         self.apply_schedule_book(book);
     }
 
+    /// Whether task `schedule_id` has a run that has not ended, or is already
+    /// waiting its turn in a busy chat.
+    pub fn schedule_is_running(&self, schedule_id: &str) -> bool {
+        self.schedule_runs
+            .iter()
+            .any(|run| run.schedule_id == schedule_id && run.finished_at.is_none())
+            || self
+                .queued_schedule_runs
+                .iter()
+                .any(|queued| queued.schedule_id == schedule_id)
+    }
+
+    /// Task runs that waited in a busy chat and whose prompt has now gone out,
+    /// as `(schedule_id, session_id)`. The caller tells the scheduler about
+    /// each, so the run has a record there as well; taking them empties the list.
+    pub fn take_started_schedule_runs(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.started_schedule_runs)
+    }
+
+    /// Runs a task in the open chat. Returns the prompt to send, or `None` when
+    /// nothing should be sent now: the task is already running
+    /// ([`Self::schedule_is_running`]), or the chat is busy and the prompt waits
+    /// its turn. A waiting run is recorded when its prompt goes out
+    /// ([`Self::take_started_schedule_runs`]).
     pub fn trigger_schedule(&mut self, schedule_id: &str) -> Option<String> {
-        let mut book = self.schedule_book();
-        let fire = run_now_in_book(
-            &mut book,
-            schedule_id,
-            Some(self.session_id.clone()),
-            self.observed_at,
-        )
-        .ok()
-        .flatten();
-        self.apply_schedule_book(book);
         let item = self.schedules.iter().find(|item| item.id == schedule_id)?;
+        // A second run beside one still going would have no record of its own.
+        if self.schedule_is_running(schedule_id) {
+            return None;
+        }
         let schedule_name = item.name.clone();
-        let prompt = fire.map_or_else(
-            || format!("[Schedule: {}] {}", item.name, item.prompt),
-            |fire| fire.prompt,
-        );
+        let prompt = crate::schedules::fire_prompt(&item.name, &item.prompt);
         if let Some(thread) = self.threads.iter_mut().find(|t| t.id == self.session_id)
             && thread.messages.is_empty()
         {
@@ -1306,11 +1393,50 @@ impl WorkspaceState {
         }
         self.history_filter = ChatHistoryFilter::Scheduled;
         self.active_tab = NavTab::Chat;
-        self.submit_prompt(&prompt)
+        let waiting = self.queued_prompts.len();
+        let Some(sent) = self.submit_prompt(&prompt) else {
+            // The chat is busy and the prompt joined its queue: remember which
+            // task it belongs to, so the run is recorded when it is sent.
+            if self.queued_prompts.len() > waiting {
+                self.queued_schedule_runs.push(QueuedScheduleRun {
+                    session_id: self.session_id.clone(),
+                    schedule_id: schedule_id.to_owned(),
+                    prompt: prompt.trim().to_owned(),
+                });
+            }
+            return None;
+        };
+        // The run is recorded only once its prompt really goes out, matching
+        // the runtime, which is told about this run in the same case.
+        self.record_chat_run(schedule_id);
+        Some(sent)
+    }
+
+    fn record_chat_run(&mut self, schedule_id: &str) {
+        let mut book = self.schedule_book();
+        let _ = run_now_in_book(
+            &mut book,
+            schedule_id,
+            Some(self.session_id.clone()),
+            self.observed_at,
+        );
+        self.apply_schedule_book(book);
     }
 
     pub fn schedule_stats(&self) -> ScheduleStats {
-        compute_stats(&self.schedule_book(), self.observed_at)
+        crate::schedules::compute_stats_for(
+            &self.schedules,
+            &self.schedule_runs,
+            self.observed_at,
+            &self.local_zone_or_utc(),
+        )
+    }
+
+    /// This computer's zone, or UTC before the runtime has reported it.
+    pub fn local_zone_or_utc(&self) -> crate::time_zone::LocalZone {
+        self.local_zone
+            .clone()
+            .unwrap_or_else(crate::time_zone::LocalZone::utc)
     }
 
     fn fold_event(&mut self, event: &Event) -> Option<String> {
@@ -1346,6 +1472,10 @@ impl WorkspaceState {
             }
             Event::Memory(crate::MemoryEvent::Status(status)) => {
                 self.memory_status = status.clone();
+                None
+            }
+            Event::ChatHistoryNotice { message } => {
+                self.chat_history_notice.clone_from(message);
                 None
             }
             Event::ChatHistoryLoaded { threads } => {
@@ -1468,7 +1598,7 @@ impl WorkspaceState {
                 None
             }
             Event::Decisions(event) => {
-                self.decisions.apply(event);
+                std::sync::Arc::make_mut(&mut self.decisions).apply(event);
                 None
             }
             Event::Connections(connection_event) => {
@@ -1523,6 +1653,10 @@ impl WorkspaceState {
                 None
             }
             Event::AgentResponseStarted { model, .. } => {
+                // A reply nobody typed for (a scheduled task) is running too.
+                // Without this its chat, when not on screen, dropped the text of
+                // every chunk and kept only an empty reply.
+                self.is_generating = true;
                 self.append_or_extend_assistant("");
                 if let Some(message) = self.messages.last_mut() {
                     message.model.get_or_insert_with(|| model.clone());
@@ -1571,6 +1705,13 @@ impl WorkspaceState {
     fn apply_agui(&mut self, session_id: &str, event: &crate::agui::AgUiEvent) -> Option<String> {
         use crate::agui::AgUiEvent;
         if session_id != self.session_id {
+            // A run that failed while another conversation was open must not
+            // leave its board reading "in progress" when that one is reopened.
+            if matches!(event, AgUiEvent::RunError { .. })
+                && let Some(thread) = self.threads.iter_mut().find(|t| t.id == session_id)
+            {
+                stop_unfinished_boards(&mut thread.messages);
+            }
             return None;
         }
         match event {
@@ -1679,6 +1820,7 @@ impl WorkspaceState {
             AgUiEvent::RunError { message } => {
                 self.is_generating = false;
                 self.team_subagents.clear();
+                stop_unfinished_boards(&mut self.messages);
                 self.append_or_extend_assistant(&format!("Note: {message}"));
                 self.sync_active_thread();
                 self.dequeue_next_prompt()
@@ -1797,6 +1939,18 @@ impl WorkspaceState {
                 .iter()
                 .any(|widget| matches!(widget, AgUiWidget::CodeWriting { .. }))
         {
+            // A newer reading of the same pool card replaces the one on this reply.
+            let replaced = if let AgUiWidget::Pool(incoming) = &widget {
+                last.widgets.iter().position(|existing| {
+                    matches!(existing, AgUiWidget::Pool(current) if current.same_kind(incoming))
+                })
+            } else {
+                None
+            };
+            if let Some(position) = replaced {
+                last.widgets[position] = widget;
+                return;
+            }
             if let AgUiWidget::Components { surface_id, version, .. } = &widget
                 && let Some(existing) = last.widgets.iter_mut().find(|existing| {
                     matches!(existing, AgUiWidget::Components { surface_id: id, .. } if id == surface_id)
@@ -1827,10 +1981,11 @@ impl WorkspaceState {
         if !self.has_active_llm || self.is_generating {
             return None;
         }
-        let (session_id, prompt) = self.prompt_awaiting_setup.take()?;
-        if session_id != self.session_id {
-            return None;
-        }
+        // Left in place when it belongs to another conversation, so it is
+        // still sent when that conversation is next asked.
+        let (_, prompt) = self
+            .prompt_awaiting_setup
+            .take_if(|(session_id, _)| *session_id == self.session_id)?;
         if let Some(last) = self.messages.last_mut()
             && last.role == crate::agui::MessageRole::Assistant
         {
@@ -1853,6 +2008,23 @@ impl WorkspaceState {
         }
         let next = self.queued_prompts.remove(0);
         self.append_user_turn(&next);
+        // A task's prompt that waited for this chat is a run from now on.
+        if let Some(index) = self
+            .queued_schedule_runs
+            .iter()
+            .position(|queued| queued.session_id == self.session_id && queued.prompt == next)
+        {
+            let queued = self.queued_schedule_runs.remove(index);
+            let still_there = self
+                .schedules
+                .iter()
+                .any(|item| item.id == queued.schedule_id);
+            if still_there && !self.schedule_is_running(&queued.schedule_id) {
+                self.record_chat_run(&queued.schedule_id);
+                self.started_schedule_runs
+                    .push((queued.schedule_id, queued.session_id));
+            }
+        }
         Some(next)
     }
 
@@ -1860,6 +2032,24 @@ impl WorkspaceState {
         self.ai_building = true;
         if let Some(first_assistant) = self.messages.get_mut(1) {
             first_assistant.widgets = vec![default_personal_ai_build_widget()];
+        }
+    }
+}
+
+/// Closes every team or research board still marked as running. A run that
+/// failed or was stopped sends no final board, and a board left open would
+/// read "in progress" for good and dock over later answers.
+fn stop_unfinished_boards(messages: &mut [ChatMessage]) {
+    const STOPPED: &str = "Stopped";
+    for message in messages {
+        for widget in &mut message.widgets {
+            match widget {
+                AgUiWidget::TeamActivity(activity) if !activity.finished => {
+                    activity.finish(STOPPED);
+                }
+                AgUiWidget::ResearchBoard(board) if !board.finished => board.finish(STOPPED),
+                _ => {}
+            }
         }
     }
 }
@@ -1922,6 +2112,78 @@ mod tests {
             None,
             "a card from a chat that is not open is not tied to this chat's messages"
         );
+    }
+
+    #[test]
+    fn a_failed_or_stopped_run_closes_its_board() {
+        let members = crate::teams::default_team();
+        let speaker = members[1].id.clone();
+        let live = |message: &str| crate::AgUiEvent::ActivitySnapshot {
+            message_id: message.into(),
+            activity: crate::LiveActivity::Team(crate::teams::TeamActivity::new(
+                1,
+                &members,
+                std::slice::from_ref(&speaker),
+            )),
+        };
+        let unfinished = |messages: &[ChatMessage]| {
+            messages
+                .iter()
+                .flat_map(|message| &message.widgets)
+                .filter(|widget| match widget {
+                    AgUiWidget::TeamActivity(activity) => !activity.finished,
+                    AgUiWidget::ResearchBoard(board) => !board.finished,
+                    _ => false,
+                })
+                .count()
+        };
+
+        // A run that reports an error.
+        let mut state = WorkspaceState::new(0);
+        let session = state.session_id.clone();
+        assert!(state.submit_prompt("/team plan the launch").is_some());
+        state.apply_event(&Event::AgUi {
+            session_id: session.clone(),
+            event: live("board"),
+        });
+        assert_eq!(unfinished(&state.messages), 1);
+        state.apply_event(&Event::AgUi {
+            session_id: session.clone(),
+            event: crate::AgUiEvent::RunError {
+                message: "Your team couldn't answer.".into(),
+            },
+        });
+        assert!(!state.is_generating);
+        assert_eq!(unfinished(&state.messages), 0);
+        let stored = &state
+            .threads
+            .iter()
+            .find(|thread| thread.id == session)
+            .unwrap()
+            .messages;
+        assert_eq!(unfinished(stored), 0, "the saved conversation agrees");
+
+        // A run the person stopped, with a research board as well.
+        let mut state = WorkspaceState::new(0);
+        let session = state.session_id.clone();
+        assert!(state.submit_prompt("/team plan the launch").is_some());
+        state.apply_event(&Event::AgUi {
+            session_id: session.clone(),
+            event: live("board"),
+        });
+        state.apply_event(&Event::AgUi {
+            session_id: session,
+            event: crate::AgUiEvent::ActivitySnapshot {
+                message_id: "research".into(),
+                activity: crate::LiveActivity::Research(crate::ResearchBoard::planning("Topic")),
+            },
+        });
+        assert_eq!(unfinished(&state.messages), 2);
+        state.interrupt_generation();
+        assert_eq!(unfinished(&state.messages), 0);
+        assert!(state.messages.iter().any(|message| message.widgets.iter().any(
+            |widget| matches!(widget, AgUiWidget::TeamActivity(activity) if activity.status == "Stopped")
+        )));
     }
 
     #[test]
@@ -2487,6 +2749,68 @@ mod tests {
         assert!(state.active_thread().unwrap().is_untouched_draft());
     }
 
+    /// Regression: "Run in chat" on a task that was already running started a
+    /// second run with no record, and a busy chat left a run that never ended.
+    #[test]
+    fn run_in_chat_records_a_run_only_when_its_prompt_goes_out() {
+        let mut state = WorkspaceState::new_at(1, Timestamp(100));
+        let item = state
+            .create_schedule("Brief", "every day at 9", "Give me a briefing")
+            .expect("a plain daily task is accepted");
+        let session = state.session_id.clone();
+        state.submit_prompt("Something else first");
+        assert_eq!(state.trigger_schedule(&item.id), None, "the chat is busy");
+        assert_eq!(state.schedule_runs, []);
+        assert_eq!(state.queued_prompts.len(), 1);
+        assert!(
+            state.schedule_is_running(&item.id),
+            "it is waiting its turn"
+        );
+        assert_eq!(
+            state.trigger_schedule(&item.id),
+            None,
+            "a second press does not queue the task twice"
+        );
+        assert_eq!(state.queued_prompts.len(), 1);
+        // Stop throws the waiting prompt away, and the run with it.
+        state.interrupt_generation();
+        assert!(!state.schedule_is_running(&item.id));
+        assert_eq!(state.take_started_schedule_runs(), []);
+
+        // Busy again: this time the answer finishes and the waiting task runs.
+        state.submit_prompt("Something else again");
+        assert_eq!(state.trigger_schedule(&item.id), None, "the chat is busy");
+        let next = state.apply_event(&Event::AgentCompleted {
+            session_id: session.clone(),
+        });
+        assert!(
+            matches!(&next, Some(crate::Command::RunPrompt { prompt, .. })
+                if prompt == "[Schedule: Brief] Give me a briefing"),
+            "{next:?}"
+        );
+        assert_eq!(state.schedule_runs.len(), 1, "the queued run has a record");
+        assert_eq!(state.schedule_runs[0].session_id, session);
+        assert_eq!(
+            state.take_started_schedule_runs(),
+            [(item.id.clone(), session.clone())]
+        );
+        assert_eq!(state.take_started_schedule_runs(), []);
+        assert_eq!(state.trigger_schedule(&item.id), None, "already running");
+        state.schedule_runs.clear();
+        state.interrupt_generation();
+
+        let sent = state.trigger_schedule(&item.id).expect("the chat is free");
+        assert_eq!(sent, "[Schedule: Brief] Give me a briefing");
+        assert_eq!(state.schedule_runs.len(), 1);
+        assert_eq!(state.schedule_runs[0].session_id, session);
+        let turns = state.messages.len();
+        assert_eq!(state.trigger_schedule(&item.id), None, "already running");
+        assert_eq!(state.schedule_runs.len(), 1);
+        assert_eq!(state.messages.len(), turns);
+        assert_eq!(state.queued_prompts, [] as [String; 0]);
+        assert_eq!(state.schedule_stats().total_schedules, 1);
+    }
+
     #[test]
     fn manages_multiple_chat_threads_and_scheduled_runs() {
         let mut state = WorkspaceState::new(0);
@@ -2697,6 +3021,48 @@ mod tests {
                 .is_none(),
             "it is sent only once"
         );
+    }
+
+    /// Regression: a second message typed before setup replaced the first,
+    /// which was then never sent.
+    #[test]
+    fn every_message_typed_before_setup_is_sent_in_order() {
+        let mut state = WorkspaceState::new(0);
+        let mut router =
+            crate::models::ModelConnection::new("router", crate::models::ProviderKind::OpenRouter);
+        router.has_credential = true;
+        state.apply_event(&Event::Models(crate::models::ModelEvent::Loaded {
+            connections: vec![router],
+            preferences: crate::models::ModelPreferences::default(),
+        }));
+        assert!(state.submit_prompt("First question").is_none());
+        assert!(state.submit_prompt("Second question").is_none());
+        assert_eq!(
+            state.messages.len(),
+            2,
+            "the first message and a setup card"
+        );
+        assert_eq!(state.queued_prompts, ["Second question"]);
+
+        let preferences = crate::models::ModelPreferences {
+            active: Some(ModelKey {
+                connection_id: "router".into(),
+                model_id: "chat".into(),
+            }),
+            ..crate::models::ModelPreferences::default()
+        };
+        let first = state.apply_event(&Event::Models(
+            crate::models::ModelEvent::PreferencesChanged(preferences),
+        ));
+        assert!(
+            matches!(first, Some(crate::Command::RunPrompt { prompt, .. }) if prompt == "First question")
+        );
+        let session_id = state.session_id.clone();
+        let second = state.apply_event(&Event::AgentCompleted { session_id });
+        assert!(
+            matches!(second, Some(crate::Command::RunPrompt { prompt, .. }) if prompt == "Second question")
+        );
+        assert_eq!(state.queued_prompts, [] as [String; 0]);
     }
 
     #[test]

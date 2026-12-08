@@ -77,10 +77,12 @@ pub fn model_destinations(
             .flat_map(|c| &c.snapshot.models)
             .chain(&connection.manual_models);
         let mut seen = BTreeSet::new();
+        // The same for every model of this connection, so it is worked out once; when
+        // it holds (an empty query always does) no model id needs lowercasing.
+        let name_matches = query.is_empty() || connection.name.to_lowercase().contains(&query);
         for model in models {
             if seen.insert(&model.id)
-                && (model.id.to_lowercase().contains(&query)
-                    || connection.name.to_lowercase().contains(&query))
+                && (name_matches || model.id.to_lowercase().contains(&query))
                 && let Some(target) = ModelDestination::for_work(connection, model, work)
             {
                 targets.insert(target.key.clone(), target);

@@ -303,3 +303,101 @@ async fn development_startup_policy_overrides_saved_state_but_keeps_revocation()
     );
     stop(&client, &events).await;
 }
+
+#[tokio::test]
+async fn a_busy_queue_is_told_to_the_client_in_its_own_words() {
+    let fixture = Fixture::new();
+    let endpoint = endpoint::Active::open(&fixture.0).await.unwrap();
+    let address = endpoint.listener.local_addr().unwrap();
+    // A queue with no room left: the request is authentic but cannot be taken.
+    let (sender, receiver) = async_channel::bounded(1);
+    let (parked, _parked_reply) = oneshot::channel();
+    sender
+        .try_send(Incoming {
+            generation: "parked".into(),
+            request: UiRequest::Inspect {},
+            reply: parked,
+        })
+        .unwrap();
+    let client = async {
+        let mut socket = tokio::net::TcpStream::connect(address).await.unwrap();
+        let request = json!({"token": endpoint.descriptor.token, "request": {"action": "inspect"}});
+        socket
+            .write_all(format!("{request}\n").as_bytes())
+            .await
+            .unwrap();
+        let mut reply = Vec::new();
+        socket.read_to_end(&mut reply).await.unwrap();
+        serde_json::from_slice::<Result<serde_json::Value, String>>(&reply).unwrap()
+    };
+    let server = async {
+        let (socket, _) = endpoint.listener.accept().await.unwrap();
+        endpoint::serve_connection(
+            socket,
+            &endpoint.descriptor.token,
+            endpoint.descriptor.generation.clone(),
+            sender.clone(),
+        )
+        .await
+    };
+    let (reply, served) =
+        tokio::time::timeout(REQUEST_TIMEOUT, async { tokio::join!(client, server) })
+            .await
+            .unwrap();
+    assert_eq!(reply, Err(endpoint::BUSY_TEXT.to_owned()));
+    assert!(served.is_ok());
+    assert_eq!(receiver.len(), 1, "only the parked request is queued");
+    endpoint.close().await;
+}
+
+#[tokio::test]
+async fn a_silent_connection_gives_up_its_place_quickly() {
+    let fixture = Fixture::new();
+    let endpoint = endpoint::Active::open(&fixture.0).await.unwrap();
+    let address = endpoint.listener.local_addr().unwrap();
+    let _silent = tokio::net::TcpStream::connect(address).await.unwrap();
+    let (socket, _) = endpoint.listener.accept().await.unwrap();
+    let (sender, _receiver) = async_channel::bounded(1);
+    let started = Instant::now();
+    let served = endpoint::serve_connection(
+        socket,
+        &endpoint.descriptor.token,
+        endpoint.descriptor.generation.clone(),
+        sender,
+    )
+    .await;
+    assert!(served.is_err());
+    assert!(started.elapsed() + Duration::from_secs(1) < REQUEST_TIMEOUT);
+    endpoint.close().await;
+}
+
+#[tokio::test]
+async fn a_descriptor_left_by_a_crash_is_removed_when_the_mode_is_off() {
+    let fixture = Fixture::new();
+    // A run that ended without closing: the lock is gone, the descriptor stays.
+    drop(endpoint::Active::open(&fixture.0).await.unwrap());
+    assert!(fixture.0.join("endpoint.json").exists());
+    let client = fixture.start();
+    let events = client.events();
+    assert!(!state(&events, false).await.enabled);
+    assert!(!fixture.0.join("endpoint.json").exists());
+    stop(&client, &events).await;
+}
+
+#[tokio::test]
+async fn a_descriptor_owned_by_a_running_app_is_left_alone() {
+    let fixture = Fixture::new();
+    let owner = endpoint::Active::open(&fixture.0).await.unwrap();
+    endpoint::remove_stale(&fixture.0).await;
+    assert!(fixture.0.join("endpoint.json").exists());
+    owner.close().await;
+}
+
+#[test]
+fn a_failing_listener_is_reported_once() {
+    let mut state = DevelopmentState::default();
+    assert!(note_listener_failure(&mut state));
+    assert!(!note_listener_failure(&mut state));
+    assert!(!note_listener_failure(&mut state));
+    assert!(state.error.is_some());
+}

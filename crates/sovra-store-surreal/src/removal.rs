@@ -51,7 +51,7 @@ impl SurrealStore {
         Ok(family)
     }
 
-    async fn commit_removal(
+    pub(super) async fn commit_removal(
         &self,
         family: Vec<RecordId>,
         revision: u64,
@@ -62,7 +62,7 @@ impl SurrealStore {
              UPDATE meta:memory_facts SET revision += 1;
              UPDATE meta:remembering SET revision += 1;
              LET $sources = array::union(
-                 (SELECT VALUE out FROM derived_from WHERE in IN $family),
+                 array::flatten((SELECT VALUE ->derived_from->episode FROM $family)),
                  (SELECT VALUE episode FROM memory_job WHERE fact_ids CONTAINSANY $family));
              ", super::sources::SOURCE_VERSION_FAMILY, "
              UPDATE $family SET stopped_at = stopped_at ?? $at,

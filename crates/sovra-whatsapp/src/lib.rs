@@ -13,6 +13,7 @@
 #![recursion_limit = "256"]
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -31,6 +32,7 @@ use whatsapp_rust::pair_code::PairCodeOptions;
 use whatsapp_rust::proto_helpers::{MessageBuilderExt as _, MessageExt as _};
 use whatsapp_rust::store::{AppSyncStore, SqliteStore};
 use whatsapp_rust::sync_task::MajorSyncTask;
+use whatsapp_rust::types::events::ConnectFailureReason;
 use whatsapp_rust::types::events::Event;
 use whatsapp_rust::types::events::LazyHistorySync;
 use whatsapp_rust::types::presence::ReceiptType;
@@ -135,6 +137,10 @@ impl MessagingChannel for WhatsAppChannel {
 
         let sink = events.clone();
         let book = Arc::clone(&self.book);
+        // The client reconnects by itself after every network blip or wake from
+        // sleep. The address book only has to be learned again once per start
+        // (it is kept in memory), not on each of those.
+        let replayed = Arc::new(AtomicBool::new(false));
         // Concurrent delivery does not drop a large address book. Contact rows
         // are independent, and an empty later name does not clear a saved one.
         let mut builder = Bot::builder()
@@ -144,6 +150,7 @@ impl MessagingChannel for WhatsAppChannel {
             .on_event(move |event, client| {
                 let sink = sink.clone();
                 let book = Arc::clone(&book);
+                let replayed = Arc::clone(&replayed);
                 async move {
                     let connected = matches!(event.as_ref(), Event::Connected(_));
                     for mapped in map_event(event.as_ref(), client.as_ref(), &book) {
@@ -152,7 +159,7 @@ impl MessagingChannel for WhatsAppChannel {
                     // The link is reported online before the replay, so a slow
                     // collection fetch cannot hide that the phone connected.
                     // The book lock is not held across this await.
-                    if connected {
+                    if connected && first_connect(&replayed) {
                         replay_contact_and_chat_collections(&client).await;
                     }
                 }
@@ -175,6 +182,7 @@ impl MessagingChannel for WhatsAppChannel {
         Ok(Arc::new(Session {
             client,
             handle: Mutex::new(Some(handle)),
+            live: Arc::clone(&self.live),
         }))
     }
 
@@ -189,15 +197,22 @@ impl MessagingChannel for WhatsAppChannel {
         let Some(client) = self.live_client() else {
             return Ok(AddressBookSnapshot::default());
         };
-        let groups = match client.groups().get_participating().await {
-            Ok(found) => Ok(found
-                .into_iter()
-                .filter_map(|(jid, meta)| map::map_group(&jid.to_non_ad_string(), &meta.subject))
-                .collect()),
-            Err(error) => {
-                tracing::warn!(%error, "whatsapp group list failed; keeping contacts already learned");
-                Err(())
+        let groups = if client.is_connected() {
+            match client.groups().get_participating().await {
+                Ok(found) => Ok(found
+                    .into_iter()
+                    .filter_map(|(jid, meta)| {
+                        map::map_group(&jid.to_non_ad_string(), &meta.subject)
+                    })
+                    .collect()),
+                Err(error) => {
+                    tracing::warn!(%error, "whatsapp group list failed; keeping contacts already learned");
+                    Err(())
+                }
             }
+        } else {
+            // Nothing to ask while the link is down: keep what is already known.
+            Err(())
         };
         // Read after the await so rows that arrived while groups were loading
         // are part of this snapshot. A group-list failure still returns them.
@@ -239,6 +254,27 @@ fn remove_if_present(path: &Path) -> Result<(), ChannelError> {
 struct Session {
     client: Arc<Client>,
     handle: Mutex<Option<BotHandle>>,
+    /// The channel's note of its live client, cleared when this session ends.
+    live: Arc<Mutex<Option<Arc<Client>>>>,
+}
+
+/// True for the first connect of a link and never again, however many arrive at
+/// once: the contact and chat collections are replayed once per start. A second
+/// replay beside the first would lower the saved versions while the first was
+/// still applying its snapshot.
+fn first_connect(replayed: &AtomicBool) -> bool {
+    !replayed.swap(true, Ordering::SeqCst)
+}
+
+/// Clears `live` when it still holds `mine`. A newer session's client, noted
+/// there since, is left alone.
+fn forget_if_live<T>(live: &Mutex<Option<Arc<T>>>, mine: &Arc<T>) {
+    let mut live = live
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if live.as_ref().is_some_and(|noted| Arc::ptr_eq(noted, mine)) {
+        *live = None;
+    }
 }
 
 impl std::fmt::Debug for Session {
@@ -302,6 +338,9 @@ impl ChannelSession for Session {
     }
 
     async fn logout(&self) {
+        // The channel stops handing out this client first: it is of no use once
+        // the link ends, and holding it would keep its store open.
+        forget_if_live(&self.live, &self.client);
         self.client.logout().await;
         if let Some(handle) = self.take_handle() {
             handle.shutdown().await;
@@ -309,6 +348,7 @@ impl ChannelSession for Session {
     }
 
     async fn stop(&self) {
+        forget_if_live(&self.live, &self.client);
         if let Some(handle) = self.take_handle() {
             handle.shutdown().await;
         } else {
@@ -319,6 +359,12 @@ impl ChannelSession for Session {
     fn own_chat_jid(&self) -> Option<String> {
         self.client.pn().map(|jid| jid.to_non_ad_string())
     }
+}
+
+/// Whether a refused connection is worth trying again without the person:
+/// the service is busy or broken, or the account is paused for a while.
+fn connect_failure_passes(reason: ConnectFailureReason) -> bool {
+    reason.should_reconnect() || reason == ConnectFailureReason::TempBanned
 }
 
 /// Turns the client's events into channel events. Many client events are irrelevant
@@ -344,9 +390,11 @@ fn map_event(event: &Event, client: &Client, book: &Mutex<map::LearnedBook>) -> 
         }],
         Event::PairingQrCodesExhausted(_) => vec![ChannelEvent::Failed {
             message: "The QR code expired before it was scanned. Click Connect WhatsApp to get a new one.".into(),
+            retry_after: None,
         }],
         Event::QrScannedWithoutMultidevice(_) => vec![ChannelEvent::Failed {
             message: "Your phone's WhatsApp needs the multi-device feature. Update WhatsApp on the phone and try again.".into(),
+            retry_after: None,
         }],
         Event::PairSuccess(pair) => vec![ChannelEvent::Scanned {
             device_label: if pair.platform.is_empty() {
@@ -357,6 +405,7 @@ fn map_event(event: &Event, client: &Client, book: &Mutex<map::LearnedBook>) -> 
         }],
         Event::PairError(error) => vec![ChannelEvent::Failed {
             message: format!("The phone did not finish linking: {}", error.error),
+            retry_after: None,
         }],
         Event::Connected(_) => vec![ChannelEvent::Connected {
             device: linked_device(client),
@@ -373,9 +422,11 @@ fn map_event(event: &Event, client: &Client, book: &Mutex<map::LearnedBook>) -> 
         }],
         Event::StreamReplaced(_) => vec![ChannelEvent::Failed {
             message: "WhatsApp was linked from another computer, so this link closed. Click Connect WhatsApp to link again.".into(),
+            retry_after: None,
         }],
         Event::ClientOutdated(_) => vec![ChannelEvent::Failed {
             message: "WhatsApp no longer accepts this version of the link. Update Sovra and try again.".into(),
+            retry_after: None,
         }],
         Event::TemporaryBan(ban) => vec![ChannelEvent::Failed {
             message: format!(
@@ -383,12 +434,18 @@ fn map_event(event: &Event, client: &Client, book: &Mutex<map::LearnedBook>) -> 
                 ban.expire.num_minutes(),
                 ban.code
             ),
+            // The pause ends by itself; the link is tried again then.
+            retry_after: Some(ban.expire.to_std().unwrap_or_default()),
         }],
         Event::ConnectFailure(failure) => vec![ChannelEvent::Failed {
             message: match &failure.message {
                 Some(text) if !text.is_empty() => format!("WhatsApp refused the connection: {text}"),
                 _ => format!("WhatsApp refused the connection ({:?}).", failure.reason),
             },
+            // A busy or broken server passes; a refusal of this account or
+            // this app does not.
+            retry_after: connect_failure_passes(failure.reason)
+                .then_some(std::time::Duration::ZERO),
         }],
         Event::Messages(batch) => {
             let own = own_users(client);
@@ -612,14 +669,86 @@ struct CollectedHistory {
     inline: Vec<OwnedInline>,
 }
 
+/// The four naming fields of one conversation as it lies in a history chunk,
+/// read without decoding anything else. A conversation carries every message
+/// of the chat (a year of them after pairing), and none of that is kept, so the
+/// messages are stepped over as raw bytes. `None` when the bytes are not a
+/// well-formed conversation.
+///
+/// Field numbers are those of `Conversation` in the pinned `waproto`: `id` 1,
+/// `name` 13, `displayName` 38, `pnJid` 39.
+fn chat_from_bytes(mut bytes: &[u8]) -> Option<OwnedChat> {
+    fn varint(bytes: &mut &[u8]) -> Option<u64> {
+        let mut value = 0u64;
+        for shift in (0..64).step_by(7) {
+            let (&byte, rest) = bytes.split_first()?;
+            *bytes = rest;
+            value |= u64::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return Some(value);
+            }
+        }
+        None
+    }
+    fn skip<'a>(bytes: &mut &'a [u8], len: usize) -> Option<&'a [u8]> {
+        let (taken, rest) = bytes.split_at_checked(len)?;
+        *bytes = rest;
+        Some(taken)
+    }
+    let mut chat = OwnedChat {
+        id: String::new(),
+        name: None,
+        display_name: None,
+        pn_jid: None,
+    };
+    while !bytes.is_empty() {
+        let key = varint(&mut bytes)?;
+        let field = key >> 3;
+        match key & 7 {
+            0 => {
+                varint(&mut bytes)?;
+            }
+            1 => {
+                skip(&mut bytes, 8)?;
+            }
+            5 => {
+                skip(&mut bytes, 4)?;
+            }
+            2 => {
+                let len = usize::try_from(varint(&mut bytes)?).ok()?;
+                let value = skip(&mut bytes, len)?;
+                let text = || std::str::from_utf8(value).ok().map(str::to_owned);
+                match field {
+                    1 => chat.id = text()?,
+                    13 => chat.name = Some(text()?),
+                    38 => chat.display_name = Some(text()?),
+                    39 => chat.pn_jid = Some(text()?),
+                    // Messages and everything else: not looked at.
+                    _ => {}
+                }
+            }
+            // Groups are not used by this message; anything else is not protobuf.
+            _ => return None,
+        }
+    }
+    Some(chat)
+}
+
 fn collect_history(history: &LazyHistorySync) -> CollectedHistory {
     let mut stream = history.stream();
-    let mut conversation = wa::Conversation::default();
     let mut chats = Vec::new();
     loop {
-        match stream.next_conversation_into(&mut conversation) {
-            Ok(true) => chats.push(owned_chat(&conversation)),
-            Ok(false) => break,
+        match stream.next_conversation_bytes() {
+            Ok(Some(bytes)) => {
+                if let Some(chat) = chat_from_bytes(bytes) {
+                    chats.push(chat);
+                } else {
+                    tracing::debug!(
+                        "skipped a whatsapp history conversation that could not be read"
+                    );
+                }
+            }
+            Ok(None) => break,
             Err(error) => {
                 tracing::warn!(%error, "whatsapp history chunk could not be streamed");
                 return collect_decoded(history.get());
@@ -824,6 +953,26 @@ pub fn qr_matrix(payload: &str) -> Vec<Vec<bool>> {
 mod tests {
     use super::*;
 
+    /// A busy service or a paused account passes by itself; an outdated app,
+    /// a refused device or an unknown answer needs the person.
+    #[test]
+    fn only_a_refusal_that_passes_by_itself_is_tried_again() {
+        for passes in [
+            ConnectFailureReason::ServiceUnavailable,
+            ConnectFailureReason::InternalServerError,
+            ConnectFailureReason::TempBanned,
+        ] {
+            assert!(connect_failure_passes(passes), "{passes:?}");
+        }
+        for lasting in [
+            ConnectFailureReason::ClientOutdated,
+            ConnectFailureReason::BadUserAgent,
+            ConnectFailureReason::Generic,
+        ] {
+            assert!(!connect_failure_passes(lasting), "{lasting:?}");
+        }
+    }
+
     #[test]
     fn only_a_message_answer_confirms_a_send_and_a_refusal_keeps_its_code() {
         assert_eq!(
@@ -970,6 +1119,107 @@ mod tests {
                     .any(|contact| contact.phone == "123456789012345")
             );
         }
+    }
+
+    #[test]
+    fn a_conversation_is_named_without_decoding_its_messages() {
+        let conversation = wa::Conversation {
+            id: "123456789012345@lid".into(),
+            name: Some("Ada Lovelace".into()),
+            display_name: Some("Ada".into()),
+            pn_jid: Some("447700900222@s.whatsapp.net".into()),
+            messages: (0..3).map(|_| wa::HistorySyncMsg::default()).collect(),
+            unread_count: Some(7),
+            ..Default::default()
+        };
+        let history = wa::HistorySync {
+            conversations: vec![conversation, wa::Conversation::default()],
+            ..Default::default()
+        };
+        let raw = whatsapp_rust::waproto::codec::history_sync_to_vec(&history);
+        let compressed = zlib_compress(&raw);
+        let lazy = LazyHistorySync::new(
+            whatsapp_rust::bytes::Bytes::from(compressed),
+            raw.len(),
+            0,
+            None,
+            None,
+        );
+        let collected = collect_history(&lazy);
+        assert_eq!(collected.chats.len(), 2);
+        let chat = &collected.chats[0];
+        assert_eq!(chat.id, "123456789012345@lid");
+        assert_eq!(chat.name.as_deref(), Some("Ada Lovelace"));
+        assert_eq!(chat.display_name.as_deref(), Some("Ada"));
+        assert_eq!(chat.pn_jid.as_deref(), Some("447700900222@s.whatsapp.net"));
+
+        // By hand: the messages field (2) holds bytes that are no message at all,
+        // which proves it is stepped over, beside a varint, a fixed64 and a fixed32.
+        let mut bytes = vec![0x0a, 3, b'a', b'@', b'b'];
+        bytes.extend([0x12, 4, 0xff, 0xfe, 0xfd, 0xfc]);
+        bytes.extend([0x30, 0xac, 0x02]);
+        bytes.extend([0x39, 1, 2, 3, 4, 5, 6, 7, 8]);
+        bytes.extend([0x45, 1, 2, 3, 4]);
+        bytes.extend([0x6a, 2, b'N', b'o']);
+        bytes.extend([0xb2, 0x02, 1, b'D']);
+        bytes.extend([0xba, 0x02, 1, b'P']);
+        let chat = chat_from_bytes(&bytes).expect("well formed");
+        assert_eq!(
+            (
+                chat.id.as_str(),
+                chat.name.as_deref(),
+                chat.display_name.as_deref(),
+                chat.pn_jid.as_deref()
+            ),
+            ("a@b", Some("No"), Some("D"), Some("P"))
+        );
+        // Cut short, or a name that is not text: not a conversation.
+        assert!(chat_from_bytes(&bytes[..bytes.len() - 1]).is_none());
+        assert!(chat_from_bytes(&[0x6a, 2, 0xff, 0xfe]).is_none());
+        assert!(chat_from_bytes(&[0x0b]).is_none());
+        assert!(chat_from_bytes(&[]).is_some_and(|chat| chat.id.is_empty()));
+    }
+
+    #[test]
+    fn contact_collections_are_replayed_once_per_start_however_often_it_reconnects() {
+        let replayed = AtomicBool::new(false);
+        let replays = (0..5).filter(|_| first_connect(&replayed)).count();
+        assert_eq!(replays, 1, "reconnects after the first do not replay again");
+        // Each start begins afresh: the handler makes a new flag.
+        assert!(first_connect(&AtomicBool::new(false)));
+        let src = link_source();
+        let handler = src.find(".on_event(").expect("handler");
+        let handler = &src[handler..src.find("if let Some(phone_number)").expect("pair")];
+        assert!(
+            handler.contains("if connected && first_connect(&replayed)"),
+            "the replay is behind the once-per-start gate"
+        );
+    }
+
+    #[test]
+    fn a_stopped_session_no_longer_leaves_its_client_with_the_channel() {
+        let mine = Arc::new(1u8);
+        let live = Mutex::new(Some(Arc::clone(&mine)));
+        forget_if_live(&live, &mine);
+        assert!(live.lock().expect("live").is_none());
+
+        // A newer session's client, noted since, is not this one's to clear.
+        let newer = Arc::new(1u8);
+        let live = Mutex::new(Some(Arc::clone(&newer)));
+        forget_if_live(&live, &mine);
+        assert!(live.lock().expect("live").is_some());
+
+        let src = link_source();
+        for ending in ["async fn logout(&self)", "async fn stop(&self)"] {
+            let body = &src[src.find(ending).expect("session ending")..];
+            let body = &body[..body.find("\n    }").expect("end of method")];
+            assert!(
+                body.contains("forget_if_live(&self.live, &self.client)"),
+                "{ending}"
+            );
+        }
+        let pull = &src[src.find("async fn pull_contacts").expect("pull")..];
+        assert!(pull.contains("if client.is_connected()"));
     }
 
     #[test]

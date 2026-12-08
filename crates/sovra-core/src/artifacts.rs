@@ -47,6 +47,9 @@ pub struct KindInfo {
     pub mime: &'static str,
     /// Whether "Open" shows it in the web browser (it renders there, not here).
     pub opens_in_browser: bool,
+    /// Whether it is written text a model can learn from, so it may be marked
+    /// OK to train on. Markup, pictures, data and projects are not.
+    pub trainable: bool,
 }
 
 /// One row per kind, in the order the library's filters show them.
@@ -60,6 +63,7 @@ pub const KINDS: [KindInfo; 10] = [
         extension: "md",
         mime: "text/markdown",
         opens_in_browser: false,
+        trainable: true,
     },
     KindInfo {
         kind: ArtifactKind::Checklist,
@@ -70,6 +74,7 @@ pub const KINDS: [KindInfo; 10] = [
         extension: "md",
         mime: "text/markdown",
         opens_in_browser: false,
+        trainable: true,
     },
     KindInfo {
         kind: ArtifactKind::Table,
@@ -80,6 +85,7 @@ pub const KINDS: [KindInfo; 10] = [
         extension: "csv",
         mime: "text/csv",
         opens_in_browser: false,
+        trainable: true,
     },
     KindInfo {
         kind: ArtifactKind::Code,
@@ -90,6 +96,7 @@ pub const KINDS: [KindInfo; 10] = [
         extension: "txt",
         mime: "text/plain",
         opens_in_browser: false,
+        trainable: true,
     },
     KindInfo {
         kind: ArtifactKind::Diagram,
@@ -100,6 +107,7 @@ pub const KINDS: [KindInfo; 10] = [
         extension: "mmd",
         mime: "text/vnd.mermaid",
         opens_in_browser: true,
+        trainable: false,
     },
     KindInfo {
         kind: ArtifactKind::Webpage,
@@ -110,6 +118,7 @@ pub const KINDS: [KindInfo; 10] = [
         extension: "html",
         mime: "text/html",
         opens_in_browser: true,
+        trainable: false,
     },
     KindInfo {
         kind: ArtifactKind::Picture,
@@ -120,6 +129,7 @@ pub const KINDS: [KindInfo; 10] = [
         extension: "svg",
         mime: "image/svg+xml",
         opens_in_browser: true,
+        trainable: false,
     },
     KindInfo {
         kind: ArtifactKind::Data,
@@ -130,6 +140,7 @@ pub const KINDS: [KindInfo; 10] = [
         extension: "json",
         mime: "application/json",
         opens_in_browser: false,
+        trainable: false,
     },
     KindInfo {
         kind: ArtifactKind::Note,
@@ -140,6 +151,7 @@ pub const KINDS: [KindInfo; 10] = [
         extension: "txt",
         mime: "text/plain",
         opens_in_browser: false,
+        trainable: true,
     },
     KindInfo {
         kind: ArtifactKind::Project,
@@ -150,6 +162,7 @@ pub const KINDS: [KindInfo; 10] = [
         extension: "json",
         mime: "application/json",
         opens_in_browser: true,
+        trainable: false,
     },
 ];
 
@@ -172,6 +185,11 @@ impl ArtifactKind {
 
     pub fn label(self) -> &'static str {
         self.info().label
+    }
+
+    /// Whether this kind can be marked OK to train on.
+    pub fn trainable(self) -> bool {
+        self.info().trainable
     }
 
     /// A library card shows this kind as source lines. The app does not run it.
@@ -276,6 +294,10 @@ pub struct Artifact {
     /// Earlier contents, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub versions: Vec<ArtifactVersion>,
+    /// The person marked it OK to train on. Off until they do; only kinds that
+    /// are written text can carry it ([`ArtifactKind::trainable`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub train_ok: bool,
 }
 
 impl Artifact {
@@ -292,6 +314,7 @@ impl Artifact {
             created_at: at,
             updated_at: at,
             versions: Vec::new(),
+            train_ok: false,
         }
     }
 
@@ -331,10 +354,12 @@ impl Artifact {
         format!("{stem}.{}", file_extension(self.kind, &self.language))
     }
 
-    /// The file contents for saving: tables become CSV so spreadsheets open them.
+    /// The file contents for saving: Markdown tables become CSV so spreadsheets
+    /// open them. Anything else, CSV included, is saved exactly as it is:
+    /// re-reading CSV by splitting on commas broke cells such as `"Smith, John"`.
     pub fn export_text(&self) -> String {
         if self.kind == ArtifactKind::Table
-            && let Some((headers, rows)) = parse_markdown_table(&self.content)
+            && let Some((headers, rows)) = markdown_table(&self.content)
         {
             let mut out = csv_line(&headers);
             for row in rows {
@@ -401,21 +426,28 @@ const SOURCE_CARD_SCAN: usize = 4_000;
 /// picture is split before each tag and indented, so the card is not one long
 /// sentence. This only rearranges text. It does not run or draw the page.
 pub fn source_card_lines(content: &str) -> Vec<String> {
-    let logical: Vec<&str> = content
+    // Only the first lines are shown, so only those are read: a card is drawn
+    // on every redraw, and a long document has thousands of lines.
+    let mut logical = content
         .lines()
         .map(str::trim_end)
-        .filter(|line| !line.trim().is_empty())
-        .collect();
-    match logical.as_slice() {
-        [] => Vec::new(),
-        [only] if looks_like_markup(only) => format_markup(only.trim()),
-        [only] => wrap_plain(only.trim()),
-        many => many
-            .iter()
-            .take(SOURCE_CARD_LINES)
-            .map(|line| truncate(line, SOURCE_CARD_WIDTH))
-            .collect(),
-    }
+        .filter(|line| !line.trim().is_empty());
+    let Some(first) = logical.next() else {
+        return Vec::new();
+    };
+    let Some(second) = logical.next() else {
+        return if looks_like_markup(first) {
+            format_markup(first.trim())
+        } else {
+            wrap_plain(first.trim())
+        };
+    };
+    [first, second]
+        .into_iter()
+        .chain(logical)
+        .take(SOURCE_CARD_LINES)
+        .map(|line| truncate(line, SOURCE_CARD_WIDTH))
+        .collect()
 }
 
 fn looks_like_markup(text: &str) -> bool {
@@ -652,26 +684,14 @@ pub fn clean_title(title: &str, kind: ArtifactKind) -> String {
 
 /// Headers and rows of a Markdown pipe table, or of CSV text.
 pub fn parse_markdown_table(text: &str) -> Option<(Vec<String>, Vec<Vec<String>>)> {
+    if let Some(table) = markdown_table(text) {
+        return Some(table);
+    }
     let lines: Vec<&str> = text
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .collect();
-    let split = |line: &str| -> Vec<String> {
-        line.trim_matches('|')
-            .split('|')
-            .map(|c| c.trim().to_owned())
-            .collect()
-    };
-    if lines.len() >= 2 && lines[0].contains('|') && is_separator(lines[1]) {
-        let headers = split(lines[0]);
-        let rows = lines[2..]
-            .iter()
-            .take_while(|l| l.contains('|'))
-            .map(|l| split(l))
-            .collect();
-        return Some((headers, rows));
-    }
     if lines.len() >= 2 && lines.iter().all(|l| l.contains(',')) {
         let split_csv = |l: &str| {
             l.split(',')
@@ -683,6 +703,43 @@ pub fn parse_markdown_table(text: &str) -> Option<(Vec<String>, Vec<Vec<String>>
         return Some((headers, rows));
     }
     None
+}
+
+/// Headers and rows of a Markdown pipe table only (a header line, then a
+/// separator line). CSV text is not one.
+fn markdown_table(text: &str) -> Option<(Vec<String>, Vec<Vec<String>>)> {
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let header = lines.next().filter(|line| line.contains('|'))?;
+    lines.next().filter(|line| is_separator(line))?;
+    let rows = lines
+        .take_while(|line| line.contains('|'))
+        .map(pipe_cells)
+        .collect();
+    Some((pipe_cells(header), rows))
+}
+
+/// The cells of one pipe-table row. `\|` is a pipe inside a cell, not a divider.
+fn pipe_cells(line: &str) -> Vec<String> {
+    let mut cells = vec![String::new()];
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' && chars.peek() == Some(&'|') {
+            chars.next();
+            cells.last_mut().expect("starts with one cell").push('|');
+        } else if c == '|' {
+            cells.push(String::new());
+        } else {
+            cells.last_mut().expect("starts with one cell").push(c);
+        }
+    }
+    // The pipes that frame the row are not cells.
+    if cells.len() > 1 && cells.last().is_some_and(|cell| cell.trim().is_empty()) {
+        cells.pop();
+    }
+    if cells.len() > 1 && cells[0].trim().is_empty() {
+        cells.remove(0);
+    }
+    cells.iter().map(|cell| cell.trim().to_owned()).collect()
 }
 
 fn is_separator(line: &str) -> bool {
@@ -877,6 +934,11 @@ pub enum ArtifactCommand {
         id: String,
         collection: String,
         pinned: bool,
+    },
+    /// Mark it OK to train on, or take the mark away.
+    SetTrainOk {
+        id: String,
+        enabled: bool,
     },
     RunProject {
         id: String,

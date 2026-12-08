@@ -2,7 +2,54 @@
 
 use std::collections::BTreeMap;
 
-use crate::models::{ModelKey, ModelsState};
+use crate::models::{ModelConnection, ModelKey, ModelsState, ProviderKind};
+
+/// A project selects a configured connection by its exact id, or an unambiguous
+/// provider name. Never silently fall back to another model or connection.
+pub fn configured_model_key(
+    reference: &str,
+    connections: &[ModelConnection],
+) -> Result<ModelKey, String> {
+    let (provider, model) = reference
+        .trim()
+        .split_once('/')
+        .ok_or("The configured Code model must be provider/model or connection-id/model.")?;
+    if model.contains('#') {
+        return Err("Configured model variants are not available yet. Choose a base model explicitly; the requested variant was not ignored.".into());
+    }
+    let connection = if let Some(exact) = connections
+        .iter()
+        .find(|connection| connection.id == provider)
+    {
+        exact
+    } else {
+        let kind = match provider {
+            "openrouter" => ProviderKind::OpenRouter,
+            "ollama" => ProviderKind::Ollama,
+            "anthropic" => ProviderKind::Anthropic,
+            "openai" | "openai-compatible" => ProviderKind::OpenAiCompatible,
+            _ => return Err("The configured Code model names an unknown connection. Add that connection in Models or use its saved connection id.".into()),
+        };
+        let mut matches = connections
+            .iter()
+            .filter(|connection| connection.kind == kind);
+        let first = matches
+            .next()
+            .ok_or("The configured Code model needs a connection in Models.")?;
+        if matches.next().is_some() {
+            return Err("The configured Code model matches several connections. Use a saved connection id to choose one.".into());
+        }
+        first
+    };
+    let key = ModelKey {
+        connection_id: connection.id.clone(),
+        model_id: model.to_owned(),
+    };
+    if !valid_model_key(&key) {
+        return Err("The configured Code model identity is invalid.".into());
+    }
+    Ok(key)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeModelChoice {
@@ -81,6 +128,43 @@ mod tests {
                 Vec::new()
             },
             ..ModelInfo::default()
+        }
+    }
+
+    #[test]
+    fn configured_models_resolve_exact_connections_and_unambiguous_providers() {
+        let local = ModelConnection::new("local-1", ProviderKind::Ollama);
+        let other = ModelConnection::new("local-2", ProviderKind::Ollama);
+        assert_eq!(
+            configured_model_key("ollama/org/model:latest", std::slice::from_ref(&local)).unwrap(),
+            ModelKey {
+                connection_id: "local-1".into(),
+                model_id: "org/model:latest".into()
+            }
+        );
+        assert!(configured_model_key("ollama/model", &[local.clone(), other.clone()]).is_err());
+        assert_eq!(
+            configured_model_key("local-2/model", &[local, other])
+                .unwrap()
+                .connection_id,
+            "local-2"
+        );
+        for reference in [
+            "model",
+            "/model",
+            "ollama/",
+            "unknown/model",
+            "ollama/model#high",
+            "ollama/bad\0model",
+        ] {
+            assert!(
+                configured_model_key(
+                    reference,
+                    &[ModelConnection::new("ollama", ProviderKind::Ollama)]
+                )
+                .is_err(),
+                "{reference}"
+            );
         }
     }
 

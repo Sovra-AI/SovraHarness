@@ -34,6 +34,7 @@ pub(crate) fn render(
     view: &CallView,
     index: usize,
     expanded: bool,
+    scroll: Option<&gpui_kit::ScrollHandle>,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
@@ -92,7 +93,7 @@ pub(crate) fn render(
                 .child(call.description.clone()),
         );
     }
-    card = card.child(terminal_pane(view, index, expanded, cx));
+    card = card.child(terminal_pane(view, index, expanded, scroll, cx));
 
     if !call.prompt.risks.is_empty() && call.status == CallStatus::AwaitingApproval {
         card = card.child(
@@ -175,6 +176,7 @@ fn terminal_pane(
     view: &CallView,
     index: usize,
     expanded: bool,
+    scroll: Option<&gpui_kit::ScrollHandle>,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
@@ -261,9 +263,24 @@ fn terminal_pane(
             .text_color(cx.theme().foreground.alpha(0.85))
             .child(output);
         pane = pane.child(if expanded {
-            body.max_h(t.chat.terminal_output_max_height)
-                .overflow_y_scroll()
-                .into_any_element()
+            let body = body
+                .max_h(t.chat.terminal_output_max_height)
+                .overflow_y_scroll();
+            match scroll {
+                Some(scroll) => {
+                    // "Show all output" on a running command keeps showing its
+                    // newest lines, as the collapsed card does, unless the reader
+                    // scrolled up inside the box. (The offsets are last frame's,
+                    // so "at the end" means before this update arrived.)
+                    if call.status == CallStatus::Running
+                        && scroll.offset().y <= -scroll.max_offset().y
+                    {
+                        scroll.scroll_to_bottom();
+                    }
+                    body.track_scroll(scroll).into_any_element()
+                }
+                None => body.into_any_element(),
+            }
         } else {
             body.into_any_element()
         });
@@ -290,8 +307,14 @@ fn terminal_pane(
                 IconName::ChevronRight
             })
             .on_click(cx.listener(move |shell, _, _, cx| {
-                if !shell.chat.terminal_expanded.remove(&call_id) {
+                if shell.chat.terminal_expanded.remove(&call_id) {
+                    shell.chat.terminal_scroll.remove(&call_id);
+                } else {
                     shell.chat.terminal_expanded.insert(call_id.clone());
+                    shell
+                        .chat
+                        .terminal_scroll
+                        .insert(call_id.clone(), gpui_kit::ScrollHandle::new());
                 }
                 shell.chat.remeasure_terminal();
                 shell.refresh_transcript(cx);
@@ -309,15 +332,25 @@ fn terminal_pane(
             }),
     );
     if total > 0 {
-        let copy_output = shown.join("\n");
+        // Joined when the button is pressed: a card keeps up to 500 long
+        // lines, and a running command redraws on every new line.
+        let call_id = call.call_id.clone();
         footer = footer.child(
             design::button(("terminal-copy-output", index), "Copy output", cx)
                 .ghost()
                 .xsmall()
                 .icon(IconName::Copy)
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copy_output.clone()));
-                }),
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    if let Some(output) = shell
+                        .state
+                        .terminal
+                        .calls()
+                        .find(|(_, view)| view.call.call_id == call_id)
+                        .map(|(_, view)| copy_text(view))
+                    {
+                        cx.write_to_clipboard(ClipboardItem::new_string(output));
+                    }
+                })),
         );
     }
     v_flex()
@@ -326,6 +359,23 @@ fn terminal_pane(
         .gap(t.space.hair)
         .child(pane)
         .child(footer)
+}
+
+/// Everything the card still holds of a command's output, one line per line.
+fn copy_text(view: &CallView) -> String {
+    joined_output(view.lines.iter().map(String::as_str), &view.partial)
+}
+
+/// `lines` and then the unfinished last line, joined with line breaks.
+fn joined_output<'a>(lines: impl Iterator<Item = &'a str>, partial: &'a str) -> String {
+    let mut text = String::new();
+    for line in lines.chain((!partial.is_empty()).then_some(partial)) {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(line);
+    }
+    text
 }
 
 /// `~/projects/app` for paths under the home folder; otherwise the last two parts.
@@ -436,7 +486,18 @@ fn approval_actions(
 
 #[cfg(test)]
 mod tests {
-    use super::short_folder;
+    use super::{joined_output, short_folder};
+
+    #[test]
+    fn copied_output_is_every_kept_line_and_the_unfinished_one() {
+        assert_eq!(
+            joined_output(["one", "two"].into_iter(), "thr"),
+            "one\ntwo\nthr"
+        );
+        assert_eq!(joined_output(["one", ""].into_iter(), ""), "one\n");
+        assert_eq!(joined_output(std::iter::empty(), "only"), "only");
+        assert_eq!(joined_output(std::iter::empty(), ""), "");
+    }
 
     #[test]
     fn folders_are_shortened_for_the_card() {

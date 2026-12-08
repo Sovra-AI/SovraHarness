@@ -27,46 +27,98 @@ impl PathPattern {
 
     /// Whether `relative` (a `/`-separated project-relative path) matches.
     pub fn matches(&self, relative: &str) -> bool {
-        let pattern: Vec<&str> = self.0.split('/').collect();
+        Self::matches_text(&self.0, relative)
+    }
+
+    /// As [`Self::matches`], for a file system that ignores letter case (macOS and
+    /// Windows) when `ignore_case` is set: there `prod.ENV` is the file `prod.env`,
+    /// so a rule about one must cover the other.
+    pub fn matches_folding(&self, relative: &str, ignore_case: bool) -> bool {
+        if ignore_case {
+            Self::matches_text(&self.0.to_lowercase(), &relative.to_lowercase())
+        } else {
+            self.matches(relative)
+        }
+    }
+
+    fn matches_text(pattern: &str, relative: &str) -> bool {
+        if !pattern.contains(['*', '?']) {
+            return pattern == relative;
+        }
+        if pattern == "**" {
+            return true;
+        }
         let path: Vec<&str> = relative.split('/').collect();
-        segments_match(&pattern, &path)
-    }
-}
-
-fn segments_match(pattern: &[&str], path: &[&str]) -> bool {
-    match pattern.split_first() {
-        None => path.is_empty(),
-        Some((&"**", rest)) => (0..=path.len()).any(|skip| segments_match(rest, &path[skip..])),
-        Some((first, rest)) => path.split_first().is_some_and(|(segment, remaining)| {
-            segment_matches(first, segment) && segments_match(rest, remaining)
-        }),
-    }
-}
-
-/// `*` and `?` matching inside one segment, by tracking which text prefixes the
-/// pattern so far can match. Linear in pattern × text, no backtracking blow-up.
-fn segment_matches(pattern: &str, text: &str) -> bool {
-    let text: Vec<char> = text.chars().collect();
-    let mut reachable = vec![false; text.len() + 1];
-    reachable[0] = true;
-    for symbol in pattern.chars() {
-        let mut next = vec![false; text.len() + 1];
-        for (at, _) in reachable.iter().enumerate().filter(|(_, hit)| **hit) {
-            match symbol {
-                '*' => next[at..].fill(true),
-                '?' if at < text.len() => next[at + 1] = true,
-                literal if text.get(at) == Some(&literal) => next[at + 1] = true,
-                _ => {}
+        let mut reachable = vec![false; path.len() + 1];
+        reachable[0] = true;
+        for segment in pattern.split('/') {
+            if segment == "**" {
+                for i in 1..reachable.len() {
+                    reachable[i] |= reachable[i - 1];
+                }
+            } else {
+                for i in (1..reachable.len()).rev() {
+                    reachable[i] = reachable[i - 1] && wildcard(segment, path[i - 1]);
+                }
+                reachable[0] = false;
             }
         }
-        reachable = next;
+        reachable[path.len()]
     }
-    reachable[text.len()]
+}
+
+/// Wildcards on Unicode characters, with constant scratch space and no recursion.
+/// Only the latest star needs retrying: earlier stars cannot improve a suffix that
+/// already matched. Worst-case work is bounded by pattern length × text length.
+pub(super) fn wildcard(pattern: &str, text: &str) -> bool {
+    let mut pattern = pattern.chars();
+    let mut text = text.chars();
+    let mut star = None;
+    loop {
+        let mut next_pattern = pattern.clone();
+        let mut next_text = text.clone();
+        match (next_pattern.next(), next_text.next()) {
+            (Some('*'), _) => {
+                pattern = next_pattern;
+                star = Some((pattern.clone(), text.clone()));
+                if pattern.as_str().is_empty() {
+                    return true;
+                }
+            }
+            (None, None) => return true,
+            (Some(p), Some(t)) if p == '?' || p == t => {
+                pattern = next_pattern;
+                text = next_text;
+            }
+            _ => {
+                let Some((after_star, consumed)) = &mut star else {
+                    return false;
+                };
+                if consumed.next().is_none() {
+                    return false;
+                }
+                pattern = after_star.clone();
+                text = consumed.clone();
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::PathPattern;
+
+    #[test]
+    fn letter_case_is_ignored_only_when_asked() {
+        let env = pattern("**/*.env");
+        assert!(!env.matches("config/prod.ENV"));
+        assert!(!env.matches_folding("config/prod.ENV", false));
+        assert!(env.matches_folding("config/prod.ENV", true));
+        let secrets = pattern("secrets/**");
+        assert!(secrets.matches_folding("Secrets/key.pem", true));
+        assert!(pattern("Secrets/key.pem").matches_folding("secrets/KEY.pem", true));
+        assert!(!secrets.matches_folding("Secrets/key.pem", false));
+    }
 
     fn pattern(text: &str) -> PathPattern {
         PathPattern::new(text).expect("valid pattern")
@@ -103,5 +155,49 @@ mod tests {
             assert_eq!(PathPattern::new(bad), None, "{bad:?}");
         }
         assert_eq!(pattern("./src/**").as_str(), "src/**");
+    }
+
+    #[test]
+    fn wildcard_matches_a_small_exhaustive_reference_including_unicode() {
+        fn reference(pattern: &[char], text: &[char]) -> bool {
+            match pattern.split_first() {
+                None => text.is_empty(),
+                Some(('*', rest)) => (0..=text.len()).any(|i| reference(rest, &text[i..])),
+                Some(('?', rest)) => !text.is_empty() && reference(rest, &text[1..]),
+                Some((first, rest)) => text.first() == Some(first) && reference(rest, &text[1..]),
+            }
+        }
+        fn strings(alphabet: &[char], max: usize) -> Vec<String> {
+            let mut all = vec![String::new()];
+            let mut level = vec![String::new()];
+            for _ in 0..max {
+                level = level
+                    .iter()
+                    .flat_map(|prefix| alphabet.iter().map(move |c| format!("{prefix}{c}")))
+                    .collect();
+                all.extend(level.iter().cloned());
+            }
+            all
+        }
+        for pattern in strings(&['a', 'é', '*', '?'], 4) {
+            for text in strings(&['a', 'é', '/'], 4) {
+                assert_eq!(
+                    super::wildcard(&pattern, &text),
+                    reference(
+                        &pattern.chars().collect::<Vec<_>>(),
+                        &text.chars().collect::<Vec<_>>()
+                    ),
+                    "{pattern:?} {text:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn repeated_globstars_are_bounded_and_match_zero_or_many_folders() {
+        let glob = pattern(&format!("{}end", "**/".repeat(40)));
+        assert!(!glob.matches(&"a/".repeat(80)));
+        assert!(glob.matches("end"));
+        assert!(glob.matches(&format!("{}end", "a/".repeat(80))));
     }
 }

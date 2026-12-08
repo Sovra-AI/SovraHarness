@@ -35,7 +35,12 @@ impl MemoryView {
                     .disabled(self.state.loading)
                     .on_click(cx.listener(|view, _, _, cx| {
                         let report = check_memory_duplicates(&view.state.page.facts);
-                        let links = unlinked(&view.state.page.facts, &report.exact);
+                        let mut links = unlinked(&view.state.page.facts, &report.exact);
+                        // Links sent for this page already are not sent again.
+                        links.retain(|link| {
+                            view.links_sent
+                                .insert((link.newer.clone(), link.older.clone()))
+                        });
                         view.duplicates = Some(report);
                         if links.is_empty() {
                             cx.notify();
@@ -161,12 +166,23 @@ fn near_block(
                     .self_start()
                     .max_w_full()
                     .on_click(cx.listener(move |view, _, _, cx| {
+                        let pair = view.duplicates.as_ref().and_then(|report| {
+                            report
+                                .near
+                                .iter()
+                                .find(|pair| pair.newer == newer && pair.older == older)
+                                .cloned()
+                        });
                         let confirmed = view
                             .duplicates
                             .as_mut()
                             .is_some_and(|report| confirm_memory_duplicate(report, &newer, &older));
-                        if confirmed && !stored_version_link(&view.state.page.facts, &newer, &older)
+                        if confirmed
+                            && !stored_version_link(&view.state.page.facts, &newer, &older)
+                            && view.links_sent.insert((newer.clone(), older.clone()))
                         {
+                            // Shown as joined now; put back if the store refuses.
+                            view.joins_waiting.extend(pair);
                             view.send(
                                 MemoryAction::KeepSameDetails(vec![MemorySameDetail {
                                     newer: newer.clone(),

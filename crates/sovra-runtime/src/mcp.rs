@@ -3,11 +3,13 @@
 //! The screen only sends [`sovra_core::mcp::McpCommand`]. This task owns HTTP,
 //! the loopback sign-in listeners, the saved list and the credential store.
 //! Tokens, header values and program settings are never written to events or
-//! logs. Slow work never holds up the actor: tool calls, sign-in waits and every
-//! program run in their own tasks, and reconnects are queued one per message so
-//! other commands interleave. Design: `docs/connected-services.md`.
+//! logs. Tool calls, sign-in waits and every program run in their own tasks, and
+//! reconnects are queued one per message so other commands interleave. Connecting
+//! to a web address still runs on the actor, one request at a time.
+//! Design: `docs/connected-services.md`.
 
 mod builtin;
+mod endpoints;
 mod pi_deployment;
 mod pi_discovery;
 mod pi_pairing;
@@ -31,27 +33,37 @@ use sovra_core::mcp::{
     InitializeOutcome, MAX_SERVICES, METHOD_HEADER, McpCommand, McpEvent, McpPhase, McpService,
     McpState, McpTransport, NAME_HEADER, PROTOCOL_HEADER, PROTOCOL_LEGACY, PROTOCOL_MODERN,
     RegistrationChoice, RegistrationOffer, RemoteCall, RemoteOutput, RemoteToolCaller, SecretKind,
-    SecretRecord, SignInCallback, TOOL_FAILED_TEXT, ToolOffer, accept_secret, approval_fingerprint,
-    authorization_issuer_ok, authorization_server_metadata_url, check_service_address,
-    choose_registration, dynamic_registration_document, env_name_allowed, header_allowed,
-    header_field_value, initialize_request, initialized_notification, interpret_initialize,
-    json_from_body, mirrored_name, name_for_program, parse_authorization_server,
-    parse_protected_resource, parse_server_settings, parse_sign_in_callback, parse_tool_list,
-    parse_tool_text, parse_tool_widget, program_display, program_id_for,
-    protected_resource_well_known_urls, request_origin, resource_metadata_parameter, rpc_result,
-    s256_challenge, secret_storage_id, service_id_for, token_may_be_sent, tools_call_request,
-    tools_list_request,
+    SecretRecord, SignInCallback, TOOL_FAILED_TEXT, ToolOffer, accept_secret,
+    approval_fingerprint_with_values, authorization_issuer_ok, authorization_server_metadata_url,
+    check_service_address, choose_registration, dynamic_registration_document, env_name_allowed,
+    expand_home, first_reply_left_out, header_allowed, header_field_value, initialize_request,
+    initialized_notification, interpret_initialize, json_from_body, json_from_sse_for,
+    mirrored_name, name_for_program, parse_authorization_server, parse_protected_resource,
+    parse_server_settings_on, parse_sign_in_callback, parse_tool_list_bounded, parse_tool_text,
+    parse_tool_widget, program_display, program_id_for, protected_resource_well_known_urls,
+    request_origin, resource_metadata_parameter, rpc_result, s256_challenge, secret_storage_id,
+    service_id_for, token_may_be_sent, tools_call_request, tools_list_request,
 };
 use sovra_core::models::ModelSecret;
 use sovra_core::{AgUiWidget, Event};
 use sovra_providers::{ModelRepository, SignInProof};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
-use url::Url;
 
 const CATALOGUE_ID: &str = "mcp-catalogue";
 const BODY_LIMIT: usize = 1024 * 1024;
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+/// Tests use a short one, so a tool that answers after it proves that tool
+/// calls have their own limit without a test half a minute long.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 4 } else { 20 });
+/// Tool calls kept waiting for one service while its connection is repaired.
+const MAX_PARKED_CALLS: usize = 32;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+/// A tool may work for a while (a search, a report); programs get the same.
+const CALL_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long one silent connection may hold a place at the sign-in door.
+const CALLBACK_READ_TIMEOUT: Duration = Duration::from_secs(10);
+/// Connections to the sign-in door read at once; more wait their turn.
+const CALLBACK_CONNECTIONS: usize = 8;
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
 const LOOPBACK_LIMIT: usize = 8 * 1024;
 const CATALOGUE_VERSION: u32 = 1;
@@ -77,9 +89,110 @@ enum Input {
     /// A sign-in page came back (or timed out) for one service.
     SignedIn {
         id: String,
+        /// Which wait this is, so a late answer from a replaced one is ignored.
+        generation: u64,
         pending: Box<PendingSignIn>,
         outcome: Result<SignInCallback, ConnectFailure>,
     },
+    /// A tool call found the service no longer accepts what Sovra holds.
+    CallFailed {
+        id: String,
+        /// The legacy session the call used, when it had one.
+        session: Option<String>,
+        kind: CallFailure,
+        /// The call itself, still unanswered, to make once more when the
+        /// connection has been repaired.
+        again: Option<Box<(RemoteCall, Option<CallReply>)>>,
+    },
+    /// One request of a connection came back from its task.
+    Connected {
+        id: String,
+        /// Which attempt this is, so an answer for a service that was removed,
+        /// paused or connected afresh meanwhile is ignored.
+        generation: u64,
+        step: Box<Step>,
+    },
+    /// The person's home folder, read once by the app.
+    Home(Option<PathBuf>),
+}
+
+/// The answer to the one request a connection has on the wire. Connecting is a
+/// chain of these: each is made from a task of its own and handed back here, so
+/// an address that never answers holds up nothing but its own card.
+enum Step {
+    /// The first request: the tool list (current protocol) or `initialize`.
+    Greeted {
+        requested: &'static str,
+        reply: Result<Reply, ConnectFailure>,
+        bearer: Option<String>,
+        authorized: bool,
+        retried: bool,
+    },
+    /// Where the service says to sign in; `None` when it names nowhere.
+    SignInFound(Result<Option<AuthorizationServer>, ConnectFailure>),
+    /// Sovra introduced itself to the sign-in service.
+    Registered(Result<Registration, ConnectFailure>),
+    /// The sign-in page's code was traded for a token.
+    Exchanged {
+        token: Option<String>,
+        issuer: String,
+        resource: String,
+    },
+    /// The tool list, asked for after the greeting.
+    Listed {
+        protocol: &'static str,
+        session: Option<String>,
+        server_name: Option<String>,
+        request_id: u64,
+        reply: Result<Reply, ConnectFailure>,
+    },
+}
+
+struct Registration {
+    /// Already listening for the sign-in page to come back.
+    listener: TcpListener,
+    redirect: String,
+    reply: Reply,
+}
+
+/// What a connection step needs to reach one service, copied out of the actor
+/// so the request can be made from a task.
+struct Wire {
+    http: reqwest::Client,
+    address: String,
+    headers: Vec<(String, String)>,
+}
+
+impl Wire {
+    async fn post(
+        &self,
+        protocol: &str,
+        session: Option<&str>,
+        bearer: Option<&str>,
+        body: &Value,
+    ) -> Result<Reply, ConnectFailure> {
+        post_mcp(
+            &self.http,
+            &self.address,
+            protocol,
+            session,
+            bearer,
+            &self.address,
+            body,
+            &self.headers,
+            REQUEST_TIMEOUT,
+        )
+        .await
+    }
+}
+
+/// Why a web tool call says the connection itself needs repair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CallFailure {
+    /// The saved sign-in or secret was refused.
+    SignInExpired,
+    /// The service forgot the session (it restarted).
+    SessionLost,
 }
 
 /// Everything needed to finish a sign-in once the browser comes back.
@@ -230,7 +343,11 @@ impl McpRuntime {
             board: Arc::clone(&board),
             next_rpc: 1,
             listeners: HashMap::new(),
+            connects: HashMap::new(),
+            retries: HashMap::new(),
+            home: None,
             programs: HashMap::new(),
+            next_generation: 1,
             pi_searches: tokio::task::JoinSet::new(),
             pi_pairing: None,
             pi_pairing_generation: 0,
@@ -261,6 +378,22 @@ impl McpRuntime {
 
     pub(crate) fn offers_for(&self, session: &str) -> Vec<ToolOffer> {
         self.board.offers_for(session)
+    }
+
+    /// The person's home folder, so `~/Documents` in a program's settings means
+    /// their Documents. The app reads it once and it is passed down to here.
+    pub(crate) fn set_home(&self, home: Option<PathBuf>) {
+        let _ = self.inbox.try_send(Input::Home(home));
+    }
+
+    /// Forgets which Raspberry Pi a chat picked, for when that chat is deleted.
+    /// Without it the list gains an entry per chat for as long as the app runs.
+    pub(crate) fn forget_session(&self, session_id: &str) {
+        self.board
+            .pi_sessions
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(session_id);
     }
 
     /// Every current offer, for tests that check the board.
@@ -296,6 +429,9 @@ impl Drop for McpRuntime {
 fn http_client() -> reqwest::Client {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
+        // An address that does not answer at all is given up sooner than one
+        // that is merely slow: connecting still happens on the actor.
+        .connect_timeout(CONNECT_TIMEOUT)
         .timeout(REQUEST_TIMEOUT)
         .build()
         .expect("the HTTP client uses the rustls defaults and does not follow redirects")
@@ -317,9 +453,16 @@ struct Actor {
     board: Arc<ToolBoard>,
     next_rpc: u64,
     /// One sign-in waiter per service, so several sign-ins can be open at once.
-    listeners: HashMap<String, tokio::task::JoinHandle<()>>,
+    listeners: HashMap<String, (u64, tokio::task::JoinHandle<()>)>,
+    /// The request each connecting service has on the wire (see [`Step`]).
+    connects: HashMap<String, (u64, tokio::task::JoinHandle<()>)>,
+    /// Tool calls waiting for a service whose connection is being repaired.
+    retries: HashMap<String, Vec<(RemoteCall, Option<CallReply>)>>,
+    home: Option<PathBuf>,
     /// Running programs by service id. Dropping one stops it.
     programs: HashMap<String, programs::ProgramHandle>,
+    /// Numbers each program start and sign-in wait (see `Input::SignedIn`).
+    next_generation: u64,
     /// Aborted on actor drop, including a forced runtime shutdown.
     pi_searches: tokio::task::JoinSet<()>,
     pi_pairing: Option<pi_pairing::PendingPairing>,
@@ -338,6 +481,9 @@ struct Live {
     approved: Option<String>,
     /// Extra headers for a web address, from the keychain. Never in events.
     headers: Vec<(String, String)>,
+    /// The person asked for this connection just now. Only then may a sign-in
+    /// page be opened; a start-up reconnect shows the Sign in button instead.
+    interactive: bool,
 }
 
 impl Live {
@@ -352,6 +498,7 @@ impl Live {
             uses_static: false,
             approved: None,
             headers: Vec::new(),
+            interactive: false,
         }
     }
 }
@@ -430,21 +577,24 @@ impl Vault {
         }
     }
 
-    async fn put(&mut self, id: &str, value: &str) {
+    /// Whether the value is now saved (an empty value is never saved).
+    async fn put(&mut self, id: &str, value: &str) -> bool {
         if value.is_empty() {
-            return;
+            return true;
         }
         match self {
             Self::Memory(map) => {
                 map.insert(id.to_owned(), value.to_owned());
+                true
             }
             Self::Repository(repository) => {
                 let repository = repository.clone();
                 let id = id.to_owned();
                 let secret = ModelSecret(value.to_owned());
-                let _ =
+                let saved =
                     tokio::task::spawn_blocking(move || repository.set_credential(&id, &secret))
                         .await;
+                matches!(saved, Ok(Ok(())))
             }
         }
     }
@@ -474,17 +624,40 @@ impl Actor {
                 } => self.pi_trust_question(request_id, question).await,
                 Input::PiPaired { request_id, result } => self.pi_paired(request_id, result).await,
                 Input::Command(command) => self.command(command).await,
-                Input::Invoke { request, reply } => self.perform_call(request, Some(reply)).await,
+                Input::Invoke { request, reply } => {
+                    self.perform_call(request, Some(reply), false).await;
+                }
                 Input::Program(update) => self.program_update(update).await,
                 Input::SignedIn {
                     id,
+                    generation,
                     pending,
                     outcome,
-                } => self.complete_sign_in(id, *pending, outcome).await,
+                } => {
+                    self.complete_sign_in(id, generation, *pending, outcome)
+                        .await;
+                }
+                Input::CallFailed {
+                    id,
+                    session,
+                    kind,
+                    again,
+                } => {
+                    self.call_failed(&id, session, kind, again).await;
+                }
+                Input::Connected {
+                    id,
+                    generation,
+                    step,
+                } => self.connected(id, generation, *step).await,
+                Input::Home(home) => self.home = home,
             }
         }
-        for (_, listener) in self.listeners.drain() {
+        for (_, (_, listener)) in self.listeners.drain() {
             listener.abort();
+        }
+        for (_, (_, connecting)) in self.connects.drain() {
+            connecting.abort();
         }
         // Dropping the handles stops every program and its children.
         self.programs.clear();
@@ -560,7 +733,7 @@ impl Actor {
                     arguments,
                     session_id: session_id.unwrap_or_default(),
                 };
-                self.perform_call(request, None).await;
+                self.perform_call(request, None, false).await;
             }
         }
     }
@@ -588,7 +761,7 @@ impl Actor {
     }
 
     async fn load(&mut self) {
-        let entries = self.read_catalogue().await;
+        let (entries, problem) = self.read_catalogue().await;
         self.services = Vec::with_capacity(entries.len());
         for entry in entries {
             let mut live = Live::new(McpService {
@@ -612,6 +785,9 @@ impl Actor {
         }
         self.sync_board();
         self.emit(McpEvent::Loaded(self.view_state())).await;
+        if let Some(problem) = problem {
+            self.emit(McpEvent::Notice(problem)).await;
+        }
         // One queued reconnect per service: a slow one never holds up the others,
         // and tool calls and screen commands interleave between them.
         for id in self.enabled_ids() {
@@ -627,23 +803,34 @@ impl Actor {
             .collect()
     }
 
-    async fn read_catalogue(&mut self) -> Vec<CatalogueEntry> {
-        if let Some(path) = &self.catalogue_path {
-            match tokio::fs::read(path).await {
-                Ok(bytes) => {
-                    return match serde_json::from_slice::<CatalogueFile>(&bytes) {
-                        Ok(file) if file.version == CATALOGUE_VERSION => file.services,
-                        Ok(_) | Err(_) => {
-                            tracing::warn!("unreadable connected services list; starting empty");
-                            Vec::new()
-                        }
-                    };
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+    /// The saved list, and what to tell the person when it could not be used.
+    async fn read_catalogue(&mut self) -> (Vec<CatalogueEntry>, Option<String>) {
+        if let Some(path) = self.catalogue_path.clone() {
+            let readable = match tokio::fs::read(&path).await {
+                Ok(bytes) => match serde_json::from_slice::<CatalogueFile>(&bytes) {
+                    Ok(file) if file.version == CATALOGUE_VERSION => return (file.services, None),
+                    // A list written by a newer Sovra, or a damaged one.
+                    Ok(_) | Err(_) => false,
+                },
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
                 Err(error) => {
                     tracing::warn!(%error, "could not read connected services list");
-                    return Vec::new();
+                    false
                 }
+            };
+            if !readable {
+                // The next save replaces the file, so the list that could not be
+                // read is moved aside first instead of being lost for good.
+                let kept =
+                    tokio::task::spawn_blocking(move || crate::terminal::set_file_aside(&path))
+                        .await
+                        .ok()
+                        .flatten();
+                tracing::warn!(
+                    kept = kept.is_some(),
+                    "unreadable connected services list; starting empty"
+                );
+                return (Vec::new(), Some(UNREADABLE_LIST_TEXT.to_owned()));
             }
         }
         // Older builds kept the list in the credential store, where Windows limits
@@ -660,7 +847,7 @@ impl Actor {
                 "moved connected services list to its file"
             );
         }
-        entries
+        (entries, None)
     }
 
     /// Private settings (program environment or web headers) for one service.
@@ -698,7 +885,12 @@ impl Actor {
         working_dir: Option<String>,
         enabled: bool,
     ) -> bool {
-        let command = command.trim().to_owned();
+        // The program is started directly, so no shell turns `~/Documents` into
+        // the person's Documents: it is written out here, and the card shows it.
+        let home = self.home.as_deref().and_then(std::path::Path::to_str);
+        let command = expand_home(command.trim(), home);
+        let args: Vec<String> = args.iter().map(|arg| expand_home(arg, home)).collect();
+        let working_dir = working_dir.map(|dir| expand_home(dir.trim(), home));
         if command.is_empty() {
             self.emit(McpEvent::Notice(ImportProblem::Empty.text().to_owned()))
                 .await;
@@ -787,6 +979,7 @@ impl Actor {
         });
         live.named_by_person = named_by_person;
         live.headers = headers;
+        self.cancel_connect(&id);
         self.services.retain(|existing| existing.service.id != id);
         self.services.push(live);
         self.publish(&id).await;
@@ -794,7 +987,23 @@ impl Actor {
     }
 
     async fn import(&mut self, text: &str) {
-        let drafts = match parse_server_settings(text) {
+        // Reading the settings may look at the disk (is this whole text one
+        // program?), so it is done off the actor.
+        let (pasted, home) = (text.to_owned(), self.home.clone());
+        let parsed = tokio::task::spawn_blocking(move || {
+            let is_file = |path: &str| std::path::Path::new(path).is_file();
+            parse_server_settings_on(
+                &pasted,
+                &sovra_core::mcp::ImportHost {
+                    os: sovra_core::terminal::HostOs::current(),
+                    home: home.as_deref().and_then(std::path::Path::to_str),
+                    is_file: &is_file,
+                },
+            )
+        })
+        .await
+        .unwrap_or(Err(ImportProblem::NotUnderstood));
+        let drafts = match parsed {
             Ok(drafts) => drafts,
             Err(problem) => {
                 self.emit(McpEvent::Notice(problem.text().to_owned())).await;
@@ -933,10 +1142,11 @@ impl Actor {
     }
 
     async fn approve(&mut self, id: &str) {
+        let settings = self.read_settings(id).await;
         let Some(live) = self.live_mut(id) else {
             return;
         };
-        let Some(fingerprint) = approval_fingerprint(&live.service.transport) else {
+        let Some(fingerprint) = fingerprint_of(&live.service.transport, &settings) else {
             return;
         };
         live.approved = Some(fingerprint);
@@ -958,7 +1168,12 @@ impl Actor {
         else {
             return;
         };
-        if live.approved != approval_fingerprint(&live.service.transport) {
+        let approved = live.approved.clone();
+        let transport = live.service.transport.clone();
+        // The approval covers the private settings' values too: they decide what
+        // runs as much as the command does.
+        let private_env = self.read_settings(id).await;
+        if approved.is_none() || approved != fingerprint_of(&transport, &private_env) {
             self.mark(id, McpPhase::NeedsApproval, McpPhase::NeedsApproval.label())
                 .await;
             return;
@@ -970,9 +1185,10 @@ impl Actor {
         };
         let spec = programs::ProgramSpec {
             id: id.to_owned(),
+            generation: self.generation(),
             program: command,
             args,
-            private_env: self.read_settings(id).await,
+            private_env,
             working_dir,
             environment: self.environment.clone(),
         };
@@ -984,20 +1200,54 @@ impl Actor {
         match update {
             programs::ProgramUpdate::Connected {
                 id,
+                generation,
                 server_name,
                 tools,
+                left_out,
             } => {
-                if self.programs.contains_key(&id) {
+                if self.program_is_current(&id, generation) {
                     self.store_catalogue(&id, PROTOCOL_MODERN, None, server_name, tools)
                         .await;
+                    self.note_left_out(&id, &left_out).await;
                 }
             }
-            programs::ProgramUpdate::Stopped { id, detail } => {
+            programs::ProgramUpdate::Stopped {
+                id,
+                generation,
+                detail,
+            } => {
+                // Last words from a program that was already replaced must not
+                // stop the one running now.
+                if !self.program_is_current(&id, generation) {
+                    return;
+                }
                 self.programs.remove(&id);
                 if self.live(&id).is_some_and(|live| live.service.enabled) {
                     self.mark(&id, McpPhase::Failed, &detail).await;
                 }
             }
+        }
+    }
+
+    fn program_is_current(&self, id: &str, generation: u64) -> bool {
+        self.programs
+            .get(id)
+            .is_some_and(|program| program.generation == generation)
+    }
+
+    fn generation(&mut self) -> u64 {
+        let generation = self.next_generation;
+        self.next_generation = self.next_generation.saturating_add(1);
+        generation
+    }
+
+    /// Says which of a service's tools Sovra did not keep.
+    async fn note_left_out(&mut self, id: &str, left_out: &[String]) {
+        let Some(name) = self.live(id).map(|live| live.service.name.clone()) else {
+            return;
+        };
+        if let Some(text) = left_out_notice(&name, left_out) {
+            self.emit(McpEvent::Notice(text)).await;
         }
     }
 
@@ -1019,11 +1269,13 @@ impl Actor {
         live.service.tools.clear();
         live.session = None;
         self.programs.remove(id);
-        if let Some(listener) = self.listeners.remove(id) {
+        if let Some((_, listener)) = self.listeners.remove(id) {
             listener.abort();
         }
+        self.cancel_connect(id);
         tracing::info!(service_id = %id, "service paused");
         self.publish(id).await;
+        self.flush_retries(id).await;
     }
 
     async fn set_tool_enabled(&mut self, id: &str, tool: String, enabled: bool) {
@@ -1064,11 +1316,20 @@ impl Actor {
             self.start_program(id).await;
             return;
         }
+        // Nobody asked just now (the app is starting, or a service was resumed):
+        // a service that wants a sign-in shows its button and opens no page.
+        self.set_interactive(id, false);
         self.mark(id, McpPhase::Connecting, McpPhase::Connecting.label())
             .await;
         let bearer = self.saved_bearer(id).await;
         let authorized = bearer.is_some();
-        self.establish(id, bearer, authorized, false).await;
+        self.establish(id, bearer, authorized, false);
+    }
+
+    fn set_interactive(&mut self, id: &str, interactive: bool) {
+        if let Some(live) = self.live_mut(id) {
+            live.interactive = interactive;
+        }
     }
 
     async fn saved_bearer(&mut self, id: &str) -> Option<String> {
@@ -1102,6 +1363,7 @@ impl Actor {
             return;
         }
         self.programs.remove(&id);
+        self.cancel_connect(&id);
         if let Some(secret) = secret
             .as_deref()
             .map(str::trim)
@@ -1116,10 +1378,17 @@ impl Actor {
         } else {
             checked.host.clone()
         };
-        // Reconnecting through the form keeps the person's tool switches.
-        let disabled_tools = self
+        // Reconnecting through the form keeps the person's tool switches and the
+        // headers that came with pasted settings.
+        let (disabled_tools, header_names, headers) = self
             .live(&id)
-            .map(|live| live.service.disabled_tools.clone())
+            .map(|live| {
+                (
+                    live.service.disabled_tools.clone(),
+                    live.service.header_names.clone(),
+                    live.headers.clone(),
+                )
+            })
             .unwrap_or_default();
         self.services.retain(|live| live.service.id != id);
         let mut live = Live::new(McpService {
@@ -1129,54 +1398,158 @@ impl Actor {
             phase: McpPhase::Connecting,
             message: McpPhase::Connecting.label().to_owned(),
             disabled_tools,
+            header_names,
             ..McpService::default()
         });
         live.named_by_person = named_by_person;
+        live.headers = headers;
+        live.interactive = true;
         self.services.push(live);
         self.publish(&id).await;
         tracing::info!(service_id = %id, "connecting service");
-        self.establish(&id, None, false, false).await;
+        self.establish(&id, None, false, false);
     }
 
-    async fn establish(
+    /// Hands one request of a connection to a task of its own. Its answer comes
+    /// back as [`Input::Connected`]; a newer step for the same service, a pause
+    /// or a removal cancels it.
+    fn connect_step(&mut self, id: &str, work: impl Future<Output = Step> + Send + 'static) {
+        let Some(inbox) = self.inbox.upgrade() else {
+            return;
+        };
+        let generation = self.generation();
+        let service = id.to_owned();
+        let task = self.handle.spawn(async move {
+            let step = Box::new(work.await);
+            let _ = inbox
+                .send(Input::Connected {
+                    id: service,
+                    generation,
+                    step,
+                })
+                .await;
+        });
+        if let Some((_, previous)) = self.connects.insert(id.to_owned(), (generation, task)) {
+            previous.abort();
+        }
+    }
+
+    fn cancel_connect(&mut self, id: &str) {
+        if let Some((_, connecting)) = self.connects.remove(id) {
+            connecting.abort();
+        }
+    }
+
+    /// Carries a connection on from the answer its last request got.
+    async fn connected(&mut self, id: String, generation: u64, step: Step) {
+        if self
+            .connects
+            .get(&id)
+            .is_none_or(|(current, _)| *current != generation)
+        {
+            return;
+        }
+        self.connects.remove(&id);
+        if self.live(&id).is_none_or(|live| !live.service.enabled) {
+            return;
+        }
+        match step {
+            Step::Greeted {
+                requested,
+                reply,
+                bearer,
+                authorized,
+                retried,
+            } => {
+                self.greeted(&id, requested, reply, bearer, authorized, retried)
+                    .await;
+            }
+            Step::SignInFound(Err(failure)) | Step::Registered(Err(failure)) => {
+                self.fail(&id, failure).await;
+            }
+            Step::SignInFound(Ok(None)) => self.use_static_secret(&id).await,
+            Step::SignInFound(Ok(Some(server))) => {
+                if let Some(live) = self.live_mut(&id) {
+                    live.issuer.clone_from(&server.issuer);
+                    live.auth = Some(server);
+                }
+                self.continue_registration(&id).await;
+            }
+            Step::Registered(Ok(registration)) => self.registered(&id, registration).await,
+            Step::Exchanged {
+                token,
+                issuer,
+                resource,
+            } => self.exchanged(&id, token, issuer, resource).await,
+            Step::Listed {
+                protocol,
+                session,
+                server_name,
+                request_id,
+                reply,
+            } => {
+                self.listed(&id, protocol, session, server_name, request_id, reply)
+                    .await;
+            }
+        }
+    }
+
+    fn wire(&self, id: &str) -> Option<Wire> {
+        let address = self.address_of(id)?;
+        Some(Wire {
+            http: self.http.clone(),
+            headers: self.headers_for(&address),
+            address,
+        })
+    }
+
+    /// Starts (or starts again) the conversation with a service.
+    fn establish(&mut self, id: &str, bearer: Option<String>, authorized: bool, retried: bool) {
+        self.greet(id, PROTOCOL_MODERN, bearer, authorized, retried);
+    }
+
+    fn greet(
         &mut self,
         id: &str,
+        requested: &'static str,
         bearer: Option<String>,
         authorized: bool,
         retried: bool,
     ) {
-        let Some(address) = self.address_of(id) else {
+        let Some(wire) = self.wire(id) else {
             return;
         };
         let request_id = self.rpc_id();
-        let body = tools_list_request(request_id, PROTOCOL_MODERN);
-        let reply = match self
-            .mcp_post(
-                &address,
-                PROTOCOL_MODERN,
-                None,
-                bearer.as_deref(),
-                &address,
-                &body,
-            )
-            .await
-        {
-            Ok(reply) => reply,
-            Err(failure) => return self.fail(id, failure).await,
+        let body = if requested == PROTOCOL_MODERN {
+            tools_list_request(request_id, requested)
+        } else {
+            initialize_request(request_id, requested)
         };
-        self.route(id, PROTOCOL_MODERN, reply, bearer, authorized, retried)
-            .await;
+        self.connect_step(id, async move {
+            let reply = wire.post(requested, None, bearer.as_deref(), &body).await;
+            Step::Greeted {
+                requested,
+                reply,
+                bearer,
+                authorized,
+                retried,
+            }
+        });
     }
 
-    async fn route(
+    async fn greeted(
         &mut self,
         id: &str,
-        requested: &str,
-        reply: Reply,
+        requested: &'static str,
+        reply: Result<Reply, ConnectFailure>,
         bearer: Option<String>,
         authorized: bool,
         retried: bool,
     ) {
+        let reply = match reply {
+            Ok(reply) => reply,
+            Err(failure) => return self.fail(id, failure).await,
+        };
         if reply.status == 401 {
             if authorized {
                 if self.live(id).is_some_and(|live| live.uses_static) {
@@ -1187,7 +1560,7 @@ impl Actor {
                         .await;
                 }
             } else {
-                self.authenticate(id, reply.www_authenticate).await;
+                self.authenticate(id, reply.www_authenticate);
             }
             return;
         }
@@ -1199,38 +1572,22 @@ impl Actor {
             } => {
                 self.store_catalogue(id, PROTOCOL_MODERN, None, name, tools)
                     .await;
-            }
-            InitializeOutcome::Modern { name, tools: None } => {
-                self.finish(id, PROTOCOL_MODERN, None, bearer, name).await;
-            }
-            InitializeOutcome::Legacy { name } => {
-                self.finish(id, PROTOCOL_LEGACY, reply.session, bearer, name)
+                // This reply already held the tool list: say what was left out
+                // of it, as the later list does.
+                self.note_left_out(id, &first_reply_left_out(&reply.body))
                     .await;
             }
+            InitializeOutcome::Modern { name, tools: None } => {
+                self.finish(id, PROTOCOL_MODERN, None, bearer, name);
+            }
+            InitializeOutcome::Legacy { name } => {
+                self.finish(id, PROTOCOL_LEGACY, reply.session, bearer, name);
+            }
             InitializeOutcome::Retry if requested == PROTOCOL_MODERN && !retried => {
-                Box::pin(self.establish(id, bearer, authorized, true)).await;
+                self.establish(id, bearer, authorized, true);
             }
             InitializeOutcome::FallBack if requested == PROTOCOL_MODERN => {
-                let Some(address) = self.address_of(id) else {
-                    return;
-                };
-                let request_id = self.rpc_id();
-                let body = initialize_request(request_id, PROTOCOL_LEGACY);
-                let legacy = match self
-                    .mcp_post(
-                        &address,
-                        PROTOCOL_LEGACY,
-                        None,
-                        bearer.as_deref(),
-                        &address,
-                        &body,
-                    )
-                    .await
-                {
-                    Ok(reply) => reply,
-                    Err(failure) => return self.fail(id, failure).await,
-                };
-                Box::pin(self.route(id, PROTOCOL_LEGACY, legacy, bearer, authorized, true)).await;
+                self.greet(id, PROTOCOL_LEGACY, bearer, authorized, true);
             }
             InitializeOutcome::FallBack | InitializeOutcome::Retry | InitializeOutcome::Failed => {
                 self.fail(id, ConnectFailure::Unreachable).await;
@@ -1238,36 +1595,15 @@ impl Actor {
         }
     }
 
-    async fn authenticate(&mut self, id: &str, www_authenticate: String) {
+    /// Asks the service where to sign in (see [`find_sign_in`]).
+    fn authenticate(&mut self, id: &str, www_authenticate: String) {
         let Some(address) = self.address_of(id) else {
             return;
         };
-        let discovered = match self.discover(&address, &www_authenticate).await {
-            Ok(discovered) => discovered,
-            Err(failure) => return self.fail(id, failure).await,
-        };
-        let Some(issuer) = discovered
-            .as_ref()
-            .and_then(|resource| resource.authorization_servers.first())
-            .cloned()
-        else {
-            return self.use_static_secret(id).await;
-        };
-        let Some(metadata_url) = authorization_server_metadata_url(&issuer) else {
-            return self.fail(id, ConnectFailure::SignIn).await;
-        };
-        let metadata = match self.get_text(&metadata_url).await {
-            Ok(body) => body,
-            Err(failure) => return self.fail(id, failure).await,
-        };
-        let Some(server) = parse_authorization_server(&metadata) else {
-            return self.fail(id, ConnectFailure::SignIn).await;
-        };
-        if let Some(live) = self.live_mut(id) {
-            live.issuer.clone_from(&server.issuer);
-            live.auth = Some(server);
-        }
-        self.continue_registration(id).await;
+        let (http, service) = (self.http.clone(), id.to_owned());
+        self.connect_step(id, async move {
+            Step::SignInFound(find_sign_in(&http, &service, &address, &www_authenticate).await)
+        });
     }
 
     async fn use_static_secret(&mut self, id: &str) {
@@ -1279,7 +1615,7 @@ impl Actor {
                 live.uses_static = true;
                 live.issuer.clear();
             }
-            Box::pin(self.establish(id, Some(secret), true, false)).await;
+            self.establish(id, Some(secret), true, false);
             return;
         }
         self.mark(id, McpPhase::Failed, ConnectFailure::NeedsSecret.text())
@@ -1304,6 +1640,13 @@ impl Actor {
             server_supports_metadata: server.supports_client_metadata,
             registration_endpoint: server.registration_endpoint.as_deref(),
         });
+        let asked_for = self.live(id).is_some_and(|live| live.interactive);
+        if !asked_for && choice != RegistrationChoice::AskPerson {
+            // Registering and opening a sign-in page wait for the Sign in button.
+            self.mark(id, McpPhase::NeedsSignIn, ConnectFailure::SignIn.text())
+                .await;
+            return;
+        }
         match choice {
             RegistrationChoice::AskPerson => {
                 self.mark(
@@ -1341,19 +1684,24 @@ impl Actor {
     }
 
     async fn register_dynamically(&mut self, id: &str, endpoint: String) {
-        let Ok(listener) = TcpListener::bind("127.0.0.1:0").await else {
+        if self
+            .address_of(id)
+            .is_none_or(|address| endpoints::check_sign_in_url(&endpoint, &address).is_none())
+        {
             return self.fail(id, ConnectFailure::SignIn).await;
-        };
-        let port = match listener.local_addr() {
-            Ok(address) => address.port(),
-            Err(_) => return self.fail(id, ConnectFailure::SignIn).await,
-        };
-        let redirect = format!("http://127.0.0.1:{port}/callback");
-        let document = dynamic_registration_document(&redirect);
-        let reply = match self.post_json(&endpoint, &document).await {
-            Ok(reply) => reply,
-            Err(failure) => return self.fail(id, failure).await,
-        };
+        }
+        let http = self.http.clone();
+        self.connect_step(id, async move {
+            Step::Registered(register(&http, &endpoint).await)
+        });
+    }
+
+    async fn registered(&mut self, id: &str, registration: Registration) {
+        let Registration {
+            listener,
+            redirect,
+            reply,
+        } = registration;
         let Some(material) = registered_client(reply.status, &reply.body) else {
             self.mark(
                 id,
@@ -1396,7 +1744,11 @@ impl Actor {
         };
         let proof = SignInProof::generate();
         let challenge = s256_challenge(proof.verifier());
-        let Ok(mut authorize) = Url::parse(&server.authorization_endpoint) else {
+        // This address is handed to the browser, so it is checked once more here:
+        // nothing but a secure web page may ever be opened.
+        let Some(mut authorize) =
+            endpoints::check_sign_in_url(&server.authorization_endpoint, &resource)
+        else {
             return self.fail(id, ConnectFailure::SignIn).await;
         };
         {
@@ -1430,6 +1782,7 @@ impl Actor {
         });
         let http = self.http.clone();
         let service_id = id.to_owned();
+        let generation = self.generation();
         // Wait in a task of its own: the browser can take minutes, and other
         // services must keep working meanwhile.
         let waiter = self.handle.spawn(async move {
@@ -1444,26 +1797,18 @@ impl Actor {
                     wait_for_sign_in(listener, expected_state),
                 )
                 .await
-                .map_err(|_| ConnectFailure::SignIn)
-                .and_then(|result| {
-                    result.map_err(|text| {
-                        if text == ConnectFailure::SignInMismatch.text() {
-                            ConnectFailure::SignInMismatch
-                        } else {
-                            ConnectFailure::SignIn
-                        }
-                    })
-                }),
+                .unwrap_or(Err(ConnectFailure::SignIn)),
             };
             let _ = inbox
                 .send(Input::SignedIn {
                     id: service_id,
+                    generation,
                     pending,
                     outcome,
                 })
                 .await;
         });
-        if let Some(previous) = self.listeners.insert(id.to_owned(), waiter) {
+        if let Some((_, previous)) = self.listeners.insert(id.to_owned(), (generation, waiter)) {
             previous.abort();
         }
     }
@@ -1471,9 +1816,18 @@ impl Actor {
     async fn complete_sign_in(
         &mut self,
         id: String,
+        generation: u64,
         pending: PendingSignIn,
         outcome: Result<SignInCallback, ConnectFailure>,
     ) {
+        // An answer from a wait that was replaced or cancelled is not this one's.
+        if self
+            .listeners
+            .get(&id)
+            .is_none_or(|(current, _)| *current != generation)
+        {
+            return;
+        }
         self.listeners.remove(&id);
         if self.live(&id).is_none_or(|live| !live.service.enabled) {
             return;
@@ -1488,125 +1842,106 @@ impl Actor {
         {
             return self.fail(&id, ConnectFailure::SignInMismatch).await;
         }
-        let Some(token) = self
-            .exchange_code(
-                &pending.server,
-                &pending.material,
-                &pending.redirect,
-                &pending.resource,
-                &pending.proof,
-                &callback,
-            )
-            .await
-        else {
-            return self.fail(&id, ConnectFailure::SignIn).await;
+        let resource = pending.resource.clone();
+        let http = self.http.clone();
+        self.connect_step(&id, async move {
+            let token = exchange_code(&http, &pending, &callback).await;
+            Step::Exchanged {
+                token,
+                issuer,
+                resource,
+            }
+        });
+    }
+
+    async fn exchanged(
+        &mut self,
+        id: &str,
+        token: Option<String>,
+        issuer: String,
+        resource: String,
+    ) {
+        let Some(token) = token else {
+            return self.fail(id, ConnectFailure::SignIn).await;
         };
-        self.store_secret(&issuer, &pending.resource, SecretKind::Access, &token)
-            .await;
-        if let Some(live) = self.live_mut(&id) {
+        if !self
+            .store_secret(&issuer, &resource, SecretKind::Access, &token)
+            .await
+        {
+            self.emit(McpEvent::Notice(SIGN_IN_NOT_SAVED_TEXT.to_owned()))
+                .await;
+        }
+        if let Some(live) = self.live_mut(id) {
             live.issuer.clone_from(&issuer);
             live.uses_static = false;
         }
-        Box::pin(self.establish(&id, Some(token), true, false)).await;
+        self.establish(id, Some(token), true, false);
     }
 
-    async fn exchange_code(
-        &self,
-        server: &AuthorizationServer,
-        material: &ClientMaterial,
-        redirect: &str,
-        resource: &str,
-        proof: &SignInProof,
-        callback: &SignInCallback,
-    ) -> Option<String> {
-        let mut pairs = vec![
-            ("grant_type", "authorization_code"),
-            ("code", callback.code.as_str()),
-            ("redirect_uri", redirect),
-            ("client_id", material.client_id.as_str()),
-            ("code_verifier", proof.verifier()),
-            ("resource", resource),
-        ];
-        if let Some(secret) = material.client_secret.as_deref() {
-            pairs.push(("client_secret", secret));
-        }
-        let body = form_body(&pairs);
-        let reply = self
-            .http
-            .post(&server.token_endpoint)
-            .header("Content-Type", "application/x-www-form-urlencoded")
-            .header("Accept", "application/json")
-            .body(body)
-            .send()
-            .await
-            .ok()?;
-        let status = reply.status().as_u16();
-        let text = read_limited(reply).await.ok()?;
-        if !(200..300).contains(&status) {
-            return None;
-        }
-        let value = json_from_body(&text)?;
-        let returned = value.get("iss").and_then(Value::as_str);
-        if !authorization_issuer_ok(&server.issuer, returned) {
-            return None;
-        }
-        value
-            .get("access_token")
-            .and_then(Value::as_str)
-            .filter(|token| !token.is_empty())
-            .map(str::to_owned)
-    }
-
-    async fn finish(
+    /// Tells the service the greeting is done and asks for its tools.
+    fn finish(
         &mut self,
         id: &str,
-        protocol: &str,
+        protocol: &'static str,
         session: Option<String>,
         bearer: Option<String>,
         server_name: Option<String>,
     ) {
-        let Some(address) = self.address_of(id) else {
+        let Some(wire) = self.wire(id) else {
             return;
         };
-        let session_header = (protocol == PROTOCOL_LEGACY)
-            .then_some(session.as_deref())
-            .flatten();
-        let _ = self
-            .mcp_post(
-                &address,
-                protocol,
-                session_header,
-                bearer.as_deref(),
-                &address,
-                &initialized_notification(),
-            )
-            .await;
         let request_id = self.rpc_id();
-        let body = tools_list_request(request_id, protocol);
-        let listed = match self
-            .mcp_post(
-                &address,
+        self.connect_step(id, async move {
+            let reply = {
+                let session_header = (protocol == PROTOCOL_LEGACY)
+                    .then_some(session.as_deref())
+                    .flatten();
+                let bearer = bearer.as_deref();
+                let _ = wire
+                    .post(
+                        protocol,
+                        session_header,
+                        bearer,
+                        &initialized_notification(),
+                    )
+                    .await;
+                let body = tools_list_request(request_id, protocol);
+                wire.post(protocol, session_header, bearer, &body).await
+            };
+            Step::Listed {
                 protocol,
-                session_header,
-                bearer.as_deref(),
-                &address,
-                &body,
-            )
-            .await
-        {
+                session,
+                server_name,
+                request_id,
+                reply,
+            }
+        });
+    }
+
+    async fn listed(
+        &mut self,
+        id: &str,
+        protocol: &'static str,
+        session: Option<String>,
+        server_name: Option<String>,
+        request_id: u64,
+        reply: Result<Reply, ConnectFailure>,
+    ) {
+        let listed = match reply {
             Ok(reply) => reply,
             Err(failure) => return self.fail(id, failure).await,
         };
         if listed.status == 401 {
             return self.fail(id, ConnectFailure::SignIn).await;
         }
-        let parsed = json_from_body(&listed.body);
+        let parsed = reply_json(&listed.body, request_id);
         let Some(result) = parsed.as_ref().and_then(rpc_result) else {
             return self.fail(id, ConnectFailure::Unreachable).await;
         };
-        let tools = parse_tool_list(result);
-        self.store_catalogue(id, protocol, session, server_name, tools)
+        let list = parse_tool_list_bounded(result);
+        self.store_catalogue(id, protocol, session, server_name, list.tools)
             .await;
+        self.note_left_out(id, &list.left_out).await;
     }
 
     async fn store_catalogue(
@@ -1626,6 +1961,16 @@ impl Actor {
         self.save_catalogue().await;
         tracing::info!(service_id = %id, tools = tool_count, "service connected");
         self.emit(McpEvent::Upsert(service)).await;
+        // Calls that found the old session gone are made again on the new one.
+        self.flush_retries(id).await;
+    }
+
+    /// Makes the tool calls that waited for this service's repair, once each:
+    /// on the new connection if there is one, else answered as unavailable.
+    async fn flush_retries(&mut self, id: &str) {
+        for (request, reply) in self.retries.remove(id).unwrap_or_default() {
+            self.perform_call(request, reply, true).await;
+        }
     }
 
     fn connected_service(
@@ -1683,12 +2028,14 @@ impl Actor {
                 .map(str::to_owned),
         };
         self.store_client(&issuer, &material).await;
+        self.set_interactive(&id, true);
         self.begin_sign_in(&id, material).await;
     }
 
     async fn sign_in(&mut self, id: String) {
+        self.set_interactive(&id, true);
         if self.auth_of(&id).is_none() {
-            Box::pin(self.establish(&id, None, false, false)).await;
+            self.establish(&id, None, false, false);
             return;
         }
         self.continue_registration(&id).await;
@@ -1708,9 +2055,11 @@ impl Actor {
         }
         let live = self.services.remove(position);
         self.programs.remove(&id);
-        if let Some(listener) = self.listeners.remove(&id) {
+        if let Some((_, listener)) = self.listeners.remove(&id) {
             listener.abort();
         }
+        self.cancel_connect(&id);
+        self.flush_retries(&id).await;
         let access = secret_storage_id(&live.issuer, &live.service.address, SecretKind::Access);
         let static_secret = secret_storage_id("", &live.service.address, SecretKind::Static);
         let settings = secret_storage_id("", &id, SecretKind::Settings);
@@ -1725,7 +2074,9 @@ impl Actor {
 
     /// Starts one tool call and returns at once; the answer arrives from a task of
     /// its own, so a slow service never holds up the others.
-    async fn perform_call(&mut self, request: RemoteCall, reply: Option<CallReply>) {
+    /// `retried` is a call being made again after its connection was repaired:
+    /// it is never repaired or repeated a second time.
+    async fn perform_call(&mut self, request: RemoteCall, reply: Option<CallReply>, retried: bool) {
         let allowed = (request.session_id.is_empty()
             || self
                 .board
@@ -1788,11 +2139,14 @@ impl Actor {
         let request_id = self.rpc_id();
         let body = tools_call_request(request_id, &snap.protocol, &request.tool, &arguments);
         let http = self.http.clone();
+        let inbox = self.inbox.clone();
+        let again = request.clone();
         drop(self.handle.spawn(async move {
+            let mut reply = reply;
             let session = (snap.protocol == PROTOCOL_LEGACY)
                 .then_some(snap.session.as_deref())
                 .flatten();
-            let (reply_text, widget) = match post_mcp(
+            let answered = post_mcp(
                 &http,
                 &snap.address,
                 &snap.protocol,
@@ -1801,15 +2155,55 @@ impl Actor {
                 &snap.address,
                 &body,
                 &headers,
+                CALL_TIMEOUT,
             )
-            .await
-            {
-                Ok(reply) if (200..300).contains(&reply.status) => json_from_body(&reply.body)
-                    .as_ref()
-                    .and_then(rpc_result)
-                    .map(|result| (parse_tool_text(result), parse_tool_widget(result)))
-                    .filter(|(text, _)| !text.is_empty())
-                    .unwrap_or_else(|| (TOOL_FAILED_TEXT.to_owned(), None)),
+            .await;
+            // A refused sign-in or a forgotten session is the connection's
+            // problem, not this call's: tell the actor so the card stops saying
+            // Connected and the connection is repaired.
+            let failure = match &answered {
+                Ok(reply) if reply.status == 401 => Some(CallFailure::SignInExpired),
+                Ok(reply) if reply.status == 404 && session.is_some() => {
+                    Some(CallFailure::SessionLost)
+                }
+                _ => None,
+            };
+            if let (Some(kind), Some(inbox)) = (failure, inbox.upgrade()) {
+                // A forgotten session is repaired without the person: the call
+                // goes back unanswered, to be made once more on the new one.
+                let again = (kind == CallFailure::SessionLost && !retried)
+                    .then(|| Box::new((again, reply.take())));
+                let handed_back = again.is_some();
+                let sent = inbox
+                    .send(Input::CallFailed {
+                        id: snap.id.clone(),
+                        session: snap.session.clone(),
+                        kind,
+                        again,
+                    })
+                    .await;
+                if handed_back {
+                    if let Err(async_channel::SendError(Input::CallFailed {
+                        again: Some(again),
+                        ..
+                    })) = sent
+                    {
+                        // Sovra is closing: answer the call as it stands.
+                        reply = again.1;
+                    } else {
+                        return;
+                    }
+                }
+            }
+            let (reply_text, widget) = match answered {
+                Ok(reply) if (200..300).contains(&reply.status) => {
+                    reply_json(&reply.body, request_id)
+                        .as_ref()
+                        .and_then(rpc_result)
+                        .map(|result| (parse_tool_text(result), parse_tool_widget(result)))
+                        .filter(|(text, _)| !text.is_empty())
+                        .unwrap_or_else(|| (TOOL_FAILED_TEXT.to_owned(), None))
+                }
                 Ok(reply) if reply.status == 401 => {
                     (ConnectFailure::SignIn.text().to_owned(), None)
                 }
@@ -1817,6 +2211,56 @@ impl Actor {
             };
             finish_call(&events, snap, tool, reply_text, widget, session_id, reply).await;
         }));
+    }
+
+    /// A tool call reported that the connection itself is no longer good.
+    async fn call_failed(
+        &mut self,
+        id: &str,
+        session: Option<String>,
+        kind: CallFailure,
+        again: Option<Box<(RemoteCall, Option<CallReply>)>>,
+    ) {
+        // Only a service that still looks connected is touched: a pause, a
+        // removal or a repair already under way wins.
+        let connected = self
+            .live(id)
+            .is_some_and(|live| live.service.enabled && live.service.phase == McpPhase::Connected);
+        let uses_static = self.live(id).is_some_and(|live| live.uses_static);
+        let same_session = self.live(id).is_some_and(|live| live.session == session);
+        match kind {
+            CallFailure::SignInExpired if !connected => {}
+            CallFailure::SignInExpired if uses_static => {
+                self.fail(id, ConnectFailure::NeedsSecret).await;
+            }
+            CallFailure::SignInExpired => {
+                tracing::info!(service_id = %id, "saved sign-in was refused during a tool call");
+                self.mark(id, McpPhase::NeedsSignIn, ConnectFailure::SignIn.text())
+                    .await;
+            }
+            CallFailure::SessionLost => {
+                // A newer session means another call already had this repaired.
+                if connected && same_session {
+                    tracing::info!(service_id = %id, "service forgot its session; connecting again");
+                    self.reconnect(id).await;
+                }
+            }
+        }
+        let Some(again) = again else {
+            return;
+        };
+        let (request, reply) = *again;
+        let parked = self.retries.get(id).map_or(0, Vec::len);
+        if self.connects.contains_key(id) && parked < MAX_PARKED_CALLS {
+            // Being repaired right now: the call waits for how that ends.
+            self.retries
+                .entry(id.to_owned())
+                .or_default()
+                .push((request, reply));
+        } else {
+            // Already repaired (go again now), or not coming back (say so).
+            self.perform_call(request, reply, true).await;
+        }
     }
 
     fn headers_for(&self, address: &str) -> Vec<(String, String)> {
@@ -1846,77 +2290,6 @@ impl Actor {
             text,
             widget: None,
         })
-    }
-
-    async fn discover(
-        &self,
-        address: &str,
-        www_authenticate: &str,
-    ) -> Result<Option<sovra_core::mcp::ProtectedResource>, ConnectFailure> {
-        if let Some(url) = resource_metadata_parameter(www_authenticate) {
-            let body = self.get_text(&url).await?;
-            return parse_protected_resource(&body)
-                .map(Some)
-                .ok_or(ConnectFailure::SignIn);
-        }
-        for url in protected_resource_well_known_urls(address) {
-            if let Ok(body) = self.get_text(&url).await
-                && let Some(resource) = parse_protected_resource(&body)
-            {
-                return Ok(Some(resource));
-            }
-        }
-        Ok(None)
-    }
-
-    async fn mcp_post(
-        &self,
-        url: &str,
-        protocol: &str,
-        session: Option<&str>,
-        bearer: Option<&str>,
-        bound_server: &str,
-        body: &Value,
-    ) -> Result<Reply, ConnectFailure> {
-        let headers = self.headers_for(bound_server);
-        post_mcp(
-            &self.http,
-            url,
-            protocol,
-            session,
-            bearer,
-            bound_server,
-            body,
-            &headers,
-        )
-        .await
-    }
-
-    async fn post_json(&self, url: &str, body: &Value) -> Result<Reply, ConnectFailure> {
-        let payload = serde_json::to_string(body).map_err(|_| ConnectFailure::Unreachable)?;
-        let response = self
-            .http
-            .post(url)
-            .header("Content-Type", "application/json")
-            .header("Accept", "application/json")
-            .body(payload)
-            .send()
-            .await
-            .map_err(|_| ConnectFailure::Unreachable)?;
-        reply_from(response).await
-    }
-
-    async fn get_text(&self, url: &str) -> Result<String, ConnectFailure> {
-        let reply = self.get_reply(url).await?;
-        if (200..300).contains(&reply.status) {
-            Ok(reply.body)
-        } else {
-            Err(ConnectFailure::SignIn)
-        }
-    }
-
-    async fn get_reply(&self, url: &str) -> Result<Reply, ConnectFailure> {
-        get_reply(&self.http, url).await
     }
 
     fn rpc_id(&mut self) -> u64 {
@@ -1966,13 +2339,24 @@ impl Actor {
         accept_secret(&record, issuer, server, kind).map(str::to_owned)
     }
 
-    async fn store_secret(&mut self, issuer: &str, server: &str, kind: SecretKind, value: &str) {
+    /// Whether the secret is now saved on this computer.
+    async fn store_secret(
+        &mut self,
+        issuer: &str,
+        server: &str,
+        kind: SecretKind,
+        value: &str,
+    ) -> bool {
         let record = SecretRecord::new(issuer, server, kind, value);
         let Ok(encoded) = serde_json::to_string(&record) else {
-            return;
+            return false;
         };
         let id = secret_storage_id(issuer, server, kind);
-        self.vault.put(&id, &encoded).await;
+        let saved = self.vault.put(&id, &encoded).await;
+        if !saved {
+            tracing::warn!(?kind, "a connected-service secret could not be saved");
+        }
+        saved
     }
 
     async fn store_client(&mut self, issuer: &str, material: &ClientMaterial) {
@@ -1997,6 +2381,11 @@ impl Actor {
         self.save_catalogue().await;
         let service = self.live(id).expect("service still exists").service.clone();
         self.emit(McpEvent::Upsert(service)).await;
+        // The repair some tool calls were waiting for has ended without a
+        // connection: they are answered now.
+        if phase != McpPhase::Connecting {
+            self.flush_retries(id).await;
+        }
     }
 
     async fn fail(&mut self, id: &str, failure: ConnectFailure) {
@@ -2077,7 +2466,8 @@ impl Actor {
         }
     }
 
-    /// Write-then-rename so a crash never leaves half a list.
+    /// Written beside the list, synced, then renamed over it, so a crash or a
+    /// power cut never leaves half a list.
     async fn write_catalogue_file(&self, entries: &[CatalogueEntry]) -> bool {
         let Some(path) = &self.catalogue_path else {
             return false;
@@ -2093,15 +2483,11 @@ impl Actor {
         let Ok(bytes) = serde_json::to_vec_pretty(&value) else {
             return false;
         };
-        let temporary = path.with_extension("json.tmp");
-        let written = async {
-            if let Some(parent) = path.parent() {
-                tokio::fs::create_dir_all(parent).await?;
-            }
-            tokio::fs::write(&temporary, bytes).await?;
-            tokio::fs::rename(&temporary, path).await
-        }
-        .await;
+        let path = path.clone();
+        let written =
+            tokio::task::spawn_blocking(move || crate::terminal::replace_file(&path, &bytes))
+                .await
+                .unwrap_or_else(|error| Err(std::io::Error::other(error)));
         if let Err(error) = &written {
             tracing::warn!(%error, "could not save connected services list");
         }
@@ -2121,6 +2507,60 @@ struct Snap {
     session: Option<String>,
     issuer: String,
     uses_static: bool,
+}
+
+const UNREADABLE_LIST_TEXT: &str = "Sovra couldn't read your saved list of MCP servers, so it started with an empty one. The old list is kept beside it, in a file whose name ends in “unreadable”.";
+const SIGN_IN_NOT_SAVED_TEXT: &str = "You're signed in, but Sovra couldn't save the sign-in on this computer, so it will ask again next time.";
+
+/// Fingerprint of a program together with its private settings' values.
+fn fingerprint_of(transport: &McpTransport, settings: &[(String, String)]) -> Option<String> {
+    let values: Vec<(&str, &str)> = settings
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    approval_fingerprint_with_values(transport, &values)
+}
+
+/// Every address in a service's sign-in details may be used for that service.
+fn sign_in_endpoints_ok(server: &AuthorizationServer, service_address: &str) -> bool {
+    let usable = |url: &str| endpoints::check_sign_in_url(url, service_address).is_some();
+    usable(&server.authorization_endpoint)
+        && usable(&server.token_endpoint)
+        && server.registration_endpoint.as_deref().is_none_or(usable)
+}
+
+/// One sentence naming the tools of `service` that were not kept.
+fn left_out_notice(service: &str, left_out: &[String]) -> Option<String> {
+    const NAMED: usize = 5;
+    if left_out.is_empty() {
+        return None;
+    }
+    let mut names = left_out
+        .iter()
+        .take(NAMED)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if left_out.len() > NAMED {
+        let more = format!(" and {} more", left_out.len() - NAMED);
+        names.push_str(&more);
+    }
+    Some(format!(
+        "{service} has tools Sovra can't use (too many, too large, or named like another tool), so these were left out: {names}."
+    ))
+}
+
+/// The reply to request `id` in a body that is JSON or an event stream. A
+/// stream may carry other messages; one that answers this id wins.
+fn reply_json(body: &str, id: u64) -> Option<Value> {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    serde_json::from_str::<Value>(trimmed)
+        .ok()
+        .or_else(|| json_from_sse_for(trimmed, Some(&json!(id))))
+        .or_else(|| json_from_body(trimmed))
 }
 
 const FULL_TEXT: &str =
@@ -2177,6 +2617,7 @@ async fn post_mcp(
     bound_server: &str,
     body: &Value,
     headers: &[(String, String)],
+    timeout: Duration,
 ) -> Result<Reply, ConnectFailure> {
     let Some(origin) = request_origin(url) else {
         return Err(ConnectFailure::Unreachable);
@@ -2184,6 +2625,7 @@ async fn post_mcp(
     let payload = serde_json::to_string(body).map_err(|_| ConnectFailure::Unreachable)?;
     let mut request = http
         .post(url)
+        .timeout(timeout)
         .header("Content-Type", "application/json")
         .header("Accept", ACCEPT_HEADER)
         .header(PROTOCOL_HEADER, protocol)
@@ -2224,6 +2666,151 @@ async fn post_mcp(
         .await
         .map_err(|_| ConnectFailure::Unreachable)?;
     reply_from(response).await
+}
+
+/// Where a service that answered "sign in first" says to do it: its own
+/// description, then the sign-in service's. `None` when it names nowhere (it
+/// wants a secret instead). Everything the service names is checked before
+/// Sovra asks it anything.
+async fn find_sign_in(
+    http: &reqwest::Client,
+    service_id: &str,
+    address: &str,
+    www_authenticate: &str,
+) -> Result<Option<AuthorizationServer>, ConnectFailure> {
+    let discovered = discover(http, address, www_authenticate).await?;
+    let Some(issuer) = discovered
+        .as_ref()
+        .and_then(|resource| resource.authorization_servers.first())
+        .cloned()
+    else {
+        return Ok(None);
+    };
+    // Everything from here on is named by the service, not by the person.
+    let Some(metadata_url) = endpoints::check_sign_in_url(&issuer, address)
+        .and_then(|_| authorization_server_metadata_url(&issuer))
+        .filter(|url| endpoints::check_sign_in_url(url, address).is_some())
+    else {
+        tracing::warn!(%service_id, "refused the sign-in address a service named");
+        return Err(ConnectFailure::SignIn);
+    };
+    let metadata = get_text(http, &metadata_url).await?;
+    let Some(server) = parse_authorization_server(&metadata)
+        .filter(|server| sign_in_endpoints_ok(server, address))
+    else {
+        tracing::warn!(%service_id, "refused a service's sign-in details");
+        return Err(ConnectFailure::SignIn);
+    };
+    Ok(Some(server))
+}
+
+async fn discover(
+    http: &reqwest::Client,
+    address: &str,
+    www_authenticate: &str,
+) -> Result<Option<sovra_core::mcp::ProtectedResource>, ConnectFailure> {
+    if let Some(url) = resource_metadata_parameter(www_authenticate) {
+        // Named by the service in a header: checked before Sovra asks it anything.
+        if endpoints::check_sign_in_url(&url, address).is_none() {
+            return Err(ConnectFailure::SignIn);
+        }
+        let body = get_text(http, &url).await?;
+        return parse_protected_resource(&body)
+            .map(Some)
+            .ok_or(ConnectFailure::SignIn);
+    }
+    for url in protected_resource_well_known_urls(address) {
+        if let Ok(body) = get_text(http, &url).await
+            && let Some(resource) = parse_protected_resource(&body)
+        {
+            return Ok(Some(resource));
+        }
+    }
+    Ok(None)
+}
+
+async fn get_text(http: &reqwest::Client, url: &str) -> Result<String, ConnectFailure> {
+    let reply = get_reply(http, url).await?;
+    if (200..300).contains(&reply.status) {
+        Ok(reply.body)
+    } else {
+        Err(ConnectFailure::SignIn)
+    }
+}
+
+/// Opens the door the sign-in page will come back to and introduces Sovra to
+/// the sign-in service (`endpoint` is already checked).
+async fn register(http: &reqwest::Client, endpoint: &str) -> Result<Registration, ConnectFailure> {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|_| ConnectFailure::SignIn)?;
+    let port = listener
+        .local_addr()
+        .map_err(|_| ConnectFailure::SignIn)?
+        .port();
+    let redirect = format!("http://127.0.0.1:{port}/callback");
+    let document = dynamic_registration_document(&redirect);
+    let payload = serde_json::to_string(&document).map_err(|_| ConnectFailure::Unreachable)?;
+    let response = http
+        .post(endpoint)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json")
+        .body(payload)
+        .send()
+        .await
+        .map_err(|_| ConnectFailure::Unreachable)?;
+    let reply = reply_from(response).await?;
+    Ok(Registration {
+        listener,
+        redirect,
+        reply,
+    })
+}
+
+/// Trades the code the sign-in page came back with for a token.
+async fn exchange_code(
+    http: &reqwest::Client,
+    pending: &PendingSignIn,
+    callback: &SignInCallback,
+) -> Option<String> {
+    let (server, material) = (&pending.server, &pending.material);
+    let mut pairs = vec![
+        ("grant_type", "authorization_code"),
+        ("code", callback.code.as_str()),
+        ("redirect_uri", pending.redirect.as_str()),
+        ("client_id", material.client_id.as_str()),
+        ("code_verifier", pending.proof.verifier()),
+        ("resource", pending.resource.as_str()),
+    ];
+    if let Some(secret) = material.client_secret.as_deref() {
+        pairs.push(("client_secret", secret));
+    }
+    let body = form_body(&pairs);
+    // The code, its proof and the client secret go only to a checked address.
+    let token_endpoint = endpoints::check_sign_in_url(&server.token_endpoint, &pending.resource)?;
+    let reply = http
+        .post(token_endpoint)
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .header("Accept", "application/json")
+        .body(body)
+        .send()
+        .await
+        .ok()?;
+    let status = reply.status().as_u16();
+    let text = read_limited(reply).await.ok()?;
+    if !(200..300).contains(&status) {
+        return None;
+    }
+    let value = json_from_body(&text)?;
+    let returned = value.get("iss").and_then(Value::as_str);
+    if !authorization_issuer_ok(&server.issuer, returned) {
+        return None;
+    }
+    value
+        .get("access_token")
+        .and_then(Value::as_str)
+        .filter(|token| !token.is_empty())
+        .map(str::to_owned)
 }
 
 async fn get_reply(http: &reqwest::Client, url: &str) -> Result<Reply, ConnectFailure> {
@@ -2288,13 +2875,25 @@ async fn reply_from(response: reqwest::Response) -> Result<Reply, ConnectFailure
     })
 }
 
-async fn read_limited(response: reqwest::Response) -> Result<String, ConnectFailure> {
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|_| ConnectFailure::Unreachable)?;
-    if bytes.len() > BODY_LIMIT {
+/// Reads a reply without trusting its declared length: it stops as soon as more
+/// than [`BODY_LIMIT`] has arrived, so a service can't fill memory.
+async fn read_limited(mut response: reqwest::Response) -> Result<String, ConnectFailure> {
+    if response
+        .content_length()
+        .is_some_and(|size| size > BODY_LIMIT as u64)
+    {
         return Err(ConnectFailure::Unreachable);
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| ConnectFailure::Unreachable)?
+    {
+        if chunk.len() > BODY_LIMIT.saturating_sub(bytes.len()) {
+            return Err(ConnectFailure::Unreachable);
+        }
+        bytes.extend_from_slice(&chunk);
     }
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
@@ -2308,40 +2907,104 @@ fn header_text(headers: &reqwest::header::HeaderMap, name: &str) -> Option<Strin
         .map(str::to_owned)
 }
 
+/// Waits at the loopback door for the browser to come back with the sign-in.
+///
+/// Each connection is read in a task of its own, so a browser's spare
+/// connection that sends nothing never delays the real one. A request that does
+/// not carry this sign-in's state gets the failure page and is otherwise
+/// ignored: any page or program on this computer can reach the port, and none
+/// of them may cancel the sign-in.
 async fn wait_for_sign_in(
     listener: TcpListener,
     expected_state: String,
-) -> Result<SignInCallback, String> {
+) -> Result<SignInCallback, ConnectFailure> {
+    let (found_tx, found_rx) = async_channel::bounded(1);
+    // Dropped with this future, which stops every connection still being read.
+    let mut connections = tokio::task::JoinSet::new();
     loop {
-        let (mut stream, peer) = listener
-            .accept()
-            .await
-            .map_err(|_| ConnectFailure::SignIn.text().to_owned())?;
-        if !peer.ip().is_loopback() {
-            continue;
+        tokio::select! {
+            found = found_rx.recv() => {
+                if let Ok(outcome) = found {
+                    return outcome;
+                }
+            }
+            accepted = listener.accept() => {
+                let (stream, peer) = accepted.map_err(|_| ConnectFailure::SignIn)?;
+                if !peer.ip().is_loopback() || connections.len() >= CALLBACK_CONNECTIONS {
+                    continue;
+                }
+                connections.spawn(answer_callback(
+                    stream,
+                    expected_state.clone(),
+                    found_tx.clone(),
+                ));
+            }
+            Some(_) = connections.join_next(), if !connections.is_empty() => {}
         }
-        let mut buffer = vec![0_u8; LOOPBACK_LIMIT];
-        let read = tokio::time::timeout(Duration::from_secs(10), stream.read(&mut buffer)).await;
-        let Ok(Ok(length)) = read else { continue };
-        let request = String::from_utf8_lossy(&buffer[..length]);
-        let line = request.lines().next().unwrap_or_default();
-        if !line.contains("/callback") {
-            let _ = stream
-                .write_all(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n")
-                .await;
-            continue;
-        }
-        let Some(callback) = parse_sign_in_callback(line) else {
-            let _ = stream.write_all(callback_page(false).as_bytes()).await;
-            return Err(ConnectFailure::SignInMismatch.text().to_owned());
-        };
-        let matches = constant_time_str_eq(&callback.state, &expected_state);
-        let _ = stream.write_all(callback_page(matches).as_bytes()).await;
-        if matches {
-            return Ok(callback);
-        }
-        return Err(ConnectFailure::SignInMismatch.text().to_owned());
     }
+}
+
+/// Reads one request at the sign-in door and answers it.
+async fn answer_callback(
+    mut stream: tokio::net::TcpStream,
+    expected_state: String,
+    found: Sender<Result<SignInCallback, ConnectFailure>>,
+) {
+    let Ok(line) =
+        tokio::time::timeout(CALLBACK_READ_TIMEOUT, read_request_line(&mut stream)).await
+    else {
+        return;
+    };
+    let Some(line) = line else { return };
+    if !line.contains("/callback") {
+        let _ = stream
+            .write_all(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n")
+            .await;
+        return;
+    }
+    let callback = parse_sign_in_callback(&line)
+        .filter(|callback| constant_time_str_eq(&callback.state, &expected_state));
+    let _ = stream
+        .write_all(callback_page(callback.is_some()).as_bytes())
+        .await;
+    let _ = stream.shutdown().await;
+    match callback {
+        Some(callback) => {
+            let _ = found.send(Ok(callback)).await;
+        }
+        // The sign-in page itself said no (it knows the state): stop waiting.
+        None if callback_state(&line)
+            .is_some_and(|state| constant_time_str_eq(&state, &expected_state)) =>
+        {
+            let _ = found.send(Err(ConnectFailure::SignIn)).await;
+        }
+        None => {}
+    }
+}
+
+/// The first line of an HTTP request, read until its line end (bounded).
+async fn read_request_line(stream: &mut tokio::net::TcpStream) -> Option<String> {
+    let mut buffer = Vec::new();
+    let mut chunk = [0_u8; 1024];
+    while !buffer.contains(&b'\n') && buffer.len() < LOOPBACK_LIMIT {
+        let length = stream.read(&mut chunk).await.ok()?;
+        if length == 0 {
+            break;
+        }
+        buffer.extend_from_slice(&chunk[..length]);
+    }
+    let text = String::from_utf8_lossy(&buffer);
+    let line = text.lines().next()?.trim();
+    (!line.is_empty()).then(|| line.to_owned())
+}
+
+/// The `state` a callback request carries, whatever else it does or doesn't.
+fn callback_state(request_line: &str) -> Option<String> {
+    let target = request_line.split_whitespace().nth(1)?;
+    let (_, query) = target.split_once('?')?;
+    url::form_urlencoded::parse(query.as_bytes())
+        .find(|(name, _)| name == "state")
+        .map(|(_, value)| value.into_owned())
 }
 
 #[cfg(test)]

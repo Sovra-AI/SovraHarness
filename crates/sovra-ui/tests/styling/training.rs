@@ -11,12 +11,13 @@ use sovra_core::{
     group::{ContentHash, DeviceId, GroupId},
     models::InterfaceScale,
     training::{
-        BaseModel, BucketSettings, CopyState, Delivery, HardwareInfo, HelpingPhase, LibraryModel,
-        LrSchedule, MetricPoint, ModelCard, ModelFacts, ModelHeader, ModelOrigin, ModelOutletState,
-        Outlet, RepeatCheck, RunSummary, SAMPLE_TEXT, TrainingBase, TrainingCommand,
-        TrainingEngineKind, TrainingEvent, TrainingGroup, TrainingHelp, TrainingMetrics,
-        TrainingPeer, TrainingPhase, TrainingPlan, TrainingPreset, TrainingProgress,
-        TrainingSettings, TrainingSource, TrainingState, Trial,
+        BaseModel, BucketSettings, CopyState, Delivery, HardwareInfo, HelpingPhase,
+        KnowledgeOrigin, KnowledgeOverview, LibraryModel, LrSchedule, MarkedSource, MetricPoint,
+        ModelCard, ModelFacts, ModelHeader, ModelOrigin, ModelOutletState, Outlet, PoolSet,
+        RepeatCheck, RunSummary, SAMPLE_TEXT, TrainingBase, TrainingCommand, TrainingEngineKind,
+        TrainingEvent, TrainingGroup, TrainingHelp, TrainingMetrics, TrainingPeer, TrainingPhase,
+        TrainingPlan, TrainingPreset, TrainingProgress, TrainingSettings, TrainingSource,
+        TrainingState, Trial,
     },
 };
 use sovra_runtime::Client;
@@ -748,6 +749,100 @@ fn advanced_edits_reach_the_plan_and_a_wrong_value_blocks_start(cx: &mut TestApp
     assert_eq!(started(&commands), recommended);
 }
 
+fn marked() -> KnowledgeOverview {
+    KnowledgeOverview {
+        sources: vec![
+            MarkedSource {
+                origin: KnowledgeOrigin::Folder,
+                name: "Family recipes from the blue notebook and the kitchen drawer".into(),
+                bytes: 180_000,
+            },
+            MarkedSource {
+                origin: KnowledgeOrigin::SavedWork,
+                name: "Letter to Ann".into(),
+                bytes: 2_000,
+            },
+            MarkedSource {
+                origin: KnowledgeOrigin::AboutYou,
+                name: "About you".into(),
+                bytes: 600,
+            },
+        ],
+        more_sources: 4,
+        bytes: 182_600,
+        trimmed: true,
+    }
+}
+
+#[gpui_kit::test]
+fn what_you_marked_is_shown_checked_and_becomes_the_plans_source(cx: &mut TestAppContext) {
+    for layout in SIZES {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let (window, commands, events) = open(cx, layout, mode);
+            let mut state = ready();
+            publish(&events, &state, cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                click(window, "training-source-knowledge", cx);
+                assert_eq!(
+                    label(window, "training-knowledge-summary"),
+                    "Checking what you marked…"
+                );
+            })
+            .expect("window open");
+            // Choosing it reads the marks, so changes made in Knowledge show.
+            assert_eq!(take(&commands), TrainingCommand::CheckKnowledge);
+
+            state.knowledge = Some(KnowledgeOverview::default());
+            publish(&events, &state, cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                assert!(
+                    label(window, "training-knowledge-summary")
+                        .starts_with("Nothing is marked yet")
+                );
+                assert!(label(window, "training-plan-problem").contains("OK to train on"));
+                click(window, "training-knowledge-pool", cx);
+                click(window, "training-start", cx);
+            })
+            .expect("window open");
+            nothing(&commands, "nothing marked: no pool folder and no start");
+
+            state.knowledge = Some(marked());
+            state.pool_set = Some(PoolSet {
+                folder: "/home/someone/.local/share/sovraharness/training/knowledge-set".into(),
+                parts: 2,
+                bytes: 1_500_000,
+                written_at_ms: 1,
+            });
+            publish(&events, &state, cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                assert_eq!(
+                    label(window, "training-knowledge-summary"),
+                    "7 places marked · 0.2 MB of text"
+                );
+                for index in 0..3usize {
+                    reveal(window, ("training-knowledge-source", index), cx);
+                }
+                assert!(
+                    label(window, ("training-knowledge-source", 1usize))
+                        .contains("Saved work · Letter to Ann")
+                );
+                reveal(window, "training-knowledge-refresh", cx);
+                assert!(label(window, "training-knowledge-pool-ready").contains("2 parts"));
+                click(window, "training-knowledge-pool", cx);
+            })
+            .expect("window open");
+            assert_eq!(take(&commands), TrainingCommand::PrepareForPool);
+
+            publish(&events, &state, cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                click(window, "training-start", cx);
+            })
+            .expect("window open");
+            assert_eq!(started(&commands).source, TrainingSource::Knowledge);
+        }
+    }
+}
+
 #[gpui_kit::test]
 fn pasted_text_and_a_chosen_file_become_the_plans_source(cx: &mut TestAppContext) {
     let (window, commands, events) = open(cx, DESK, ThemeMode::Light);
@@ -1221,4 +1316,282 @@ fn helping_your_group_shows_who_and_stops_on_request(cx: &mut TestAppContext) {
         started(&commands),
         TrainingPlan::recommended(&hardware(), true)
     );
+}
+
+mod real_models {
+    use super::*;
+    use sovra_core::training::{
+        ChartPoint, SourceKind, SourceSummary,
+        tune::{
+            AddonPlan, ChatTurn, DownloadStatus, ModelDownload, ModelKey, Speaker, Talk,
+            TaughtModel, TuneCommand, TunePhase, TuneRunState, TuneState, TunedCard,
+        },
+    };
+
+    const TAUGHT: ContentHash = ContentHash([5; 32]);
+    const LONG_NAME: &str = "A model with a name as long as a name may be, sixty letters.";
+
+    fn tune_command(commands: &Commands) -> TuneCommand {
+        match take(commands) {
+            TrainingCommand::Tune(command) => command,
+            other => panic!("expected a real model command, got {other:?}"),
+        }
+    }
+
+    fn downloads(statuses: [DownloadStatus; 3]) -> Vec<ModelDownload> {
+        ModelKey::ALL
+            .into_iter()
+            .zip(statuses)
+            .map(|(key, status)| ModelDownload { key, status })
+            .collect()
+    }
+
+    fn with_tune(tune: TuneState) -> TrainingState {
+        TrainingState { tune, ..ready() }
+    }
+
+    fn run(phase: TunePhase) -> TuneRunState {
+        let mut run = TuneRunState {
+            name: LONG_NAME.into(),
+            model: Some(ModelKey::SmolSmall),
+            preset: Some(TrainingPreset::Balanced),
+            source: Some(SourceSummary {
+                kind: SourceKind::Sample,
+                bytes: SAMPLE_TEXT.len() as u64,
+                file_name: None,
+            }),
+            phase,
+            step: 12,
+            total_steps: 25,
+            loss_milli: Some(2_400),
+            check_before_milli: Some(2_951),
+            check_now_milli: Some(2_620),
+            tokens_per_second: 64,
+            elapsed_ms: 110_000,
+            eta_ms: Some(120_000),
+            ..TuneRunState::default()
+        };
+        for step in 1..=12 {
+            run.record(ChartPoint {
+                round: step,
+                loss_milli: 3_000 - step * 40,
+                check_loss_milli: Some(2_951 - step * 20),
+            });
+        }
+        run
+    }
+
+    fn taught(id: ContentHash, name: &str, base: ModelKey) -> TaughtModel {
+        TaughtModel {
+            id,
+            card: TunedCard {
+                name: name.into(),
+                base,
+                base_revision: base.info().revision.into(),
+                plan: AddonPlan::RECOMMENDED,
+                steps: 25,
+                total_steps: 25,
+                check_before_milli: Some(2_951),
+                check_after_milli: Some(2_480),
+                source: SourceSummary {
+                    kind: SourceKind::File,
+                    bytes: 40_000,
+                    file_name: Some("grandmas-recipes-with-a-long-file-name.txt".into()),
+                },
+                made_unix_ms: 7,
+            },
+            bytes: 9_953_300,
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_real_model_downloads_teaches_and_talks_in_every_layout(cx: &mut TestAppContext) {
+        for layout in SIZES {
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                let (window, commands, events) = open(cx, layout, mode);
+                let mut state = with_tune(TuneState {
+                    available: true,
+                    downloads: downloads([DownloadStatus::Missing; 3]),
+                    free_disk_bytes: Some(41_000_000_000),
+                    ..TuneState::default()
+                });
+                publish(&events, &state, cx);
+                cx.update_window(window.into(), |_, window, cx| {
+                    for id in [
+                        "tune-card",
+                        "tune-model-small",
+                        "tune-model-balanced",
+                        "tune-model-capable",
+                        "tune-teach-balanced",
+                        "tune-teach-capable",
+                        "tune-taught-empty",
+                    ] {
+                        reveal(window, id, cx);
+                    }
+                    assert!(label(window, "tune-teach-small").contains("Download and teach"));
+                    // One press downloads and teaches; a second press waits.
+                    click(window, "tune-teach-small", cx);
+                    window.click("tune-teach-small", cx);
+                })
+                .expect("window open");
+                let TuneCommand::Teach(plan) = tune_command(&commands) else {
+                    panic!("the button teaches");
+                };
+                assert_eq!(plan.model, ModelKey::SmolSmall);
+                assert_eq!(plan.source, TrainingSource::Sample);
+                assert_eq!(plan.name, "My SmolLM2 135M Instruct");
+                nothing(&commands, "a pending teach must not be sent twice");
+
+                state.tune.downloads = downloads([
+                    DownloadStatus::Downloading {
+                        received: 120_000_000,
+                        bytes_per_second: 9_000_000,
+                    },
+                    DownloadStatus::Paused {
+                        received: 300_000_000,
+                    },
+                    DownloadStatus::Ready,
+                ]);
+                state.tune.run = Some(TuneRunState {
+                    step: 0,
+                    chart: Vec::new(),
+                    eta_ms: None,
+                    ..run(TunePhase::Downloading)
+                });
+                publish(&events, &state, cx);
+                cx.update_window(window.into(), |_, window, cx| {
+                    let teaching = window.find("tune-run").bounds();
+                    let choices = window.find("training-hardware").bounds();
+                    assert!(
+                        teaching.top() < choices.top(),
+                        "teaching in progress comes first"
+                    );
+                    for id in [
+                        "tune-status",
+                        "tune-progress",
+                        "tune-download-small",
+                        "tune-download-balanced",
+                        "tune-download-capable",
+                        "tune-remove-capable",
+                    ] {
+                        reveal(window, id, cx);
+                    }
+                    assert!(label(window, "tune-download-small").contains("120 MB of 271 MB"));
+                    click(window, ("tune-download-pause", 0usize), cx);
+                })
+                .expect("window open");
+                assert_eq!(tune_command(&commands), TuneCommand::PauseDownload);
+
+                state.tune.downloads = downloads([
+                    DownloadStatus::Ready,
+                    DownloadStatus::Missing,
+                    DownloadStatus::Ready,
+                ]);
+                state.tune.run = Some(run(TunePhase::Running));
+                publish(&events, &state, cx);
+                cx.update_window(window.into(), |_, window, cx| {
+                    for id in [
+                        "tune-chart",
+                        "tune-tile-step",
+                        "tune-tile-speed",
+                        "tune-tile-time",
+                        "tune-tile-before",
+                        "tune-tile-now",
+                        "tune-resume",
+                        "tune-stop",
+                    ] {
+                        reveal(window, id, cx);
+                    }
+                    assert!(label(window, "tune-tile-before").contains("2.951"));
+                    click(window, "tune-pause", cx);
+                })
+                .expect("window open");
+                assert_eq!(tune_command(&commands), TuneCommand::Pause);
+
+                let mut talk = Talk::new(TAUGHT);
+                talk.compare = true;
+                talk.push(ChatTurn {
+                    speaker: Speaker::Person,
+                    text: "How long do I bake the apple pie?".into(),
+                });
+                talk.push(ChatTurn {
+                    speaker: Speaker::Model,
+                    text: "Bake it for forty minutes until the top is golden. ".repeat(6),
+                });
+                talk.original = Some("Apple pie is a dessert. ".repeat(8));
+                state.tune.run = Some(TuneRunState {
+                    step: 25,
+                    result: Some(TAUGHT),
+                    eta_ms: None,
+                    ..run(TunePhase::Complete)
+                });
+                state.tune.taught = vec![
+                    taught(TAUGHT, LONG_NAME, ModelKey::SmolSmall),
+                    taught(ContentHash([6; 32]), "Garden notes", ModelKey::SmolMedium),
+                ];
+                state.tune.talk = Some(talk);
+                state.tune.notice = Some("Your taught model is ready. Talk to it below.".into());
+                state.tune.error = Some(
+                    "There is not enough free disk space for this model. Free up 1.2 GB more, then try again.".into(),
+                );
+                publish(&events, &state, cx);
+                cx.update_window(window.into(), |_, window, cx| {
+                    let finished = window.find("tune-run").bounds();
+                    let choices = window.find("tune-card").bounds();
+                    assert!(finished.top() > choices.top(), "a finished run makes way");
+                    for id in [
+                        "tune-notice",
+                        "tune-error",
+                        "tune-taught",
+                        "tune-talk-transcript",
+                        "tune-talk-original",
+                        "tune-compare",
+                        "tune-talk-new",
+                    ] {
+                        reveal(window, id, cx);
+                    }
+                    reveal(window, ("tune-taught", 1usize), cx);
+                    // The turns scroll inside the transcript; their words are there.
+                    assert!(label(window, ("tune-talk-turn", 0usize)).starts_with("You: How long"));
+                    assert!(label(window, ("tune-talk-turn", 1usize)).contains("forty minutes"));
+                    retype(window, "tune-talk-input", "And the oven heat?", cx);
+                    click(window, "tune-talk-send", cx);
+                })
+                .expect("window open");
+                assert_eq!(
+                    tune_command(&commands),
+                    TuneCommand::Talk {
+                        model: TAUGHT,
+                        message: "And the oven heat?".into(),
+                        compare: true,
+                    }
+                );
+
+                // Removing a download asks twice.
+                publish(&events, &state, cx);
+                cx.update_window(window.into(), |_, window, cx| {
+                    click(window, "tune-remove-capable", cx);
+                    assert!(label(window, "tune-remove-capable").contains("Yes, remove"));
+                    click(window, "tune-remove-capable", cx);
+                })
+                .expect("window open");
+                assert_eq!(
+                    tune_command(&commands),
+                    TuneCommand::RemoveDownload(ModelKey::QwenHalf)
+                );
+
+                // A taught model whose AI model was removed offers the download.
+                state.tune.downloads = downloads([DownloadStatus::Missing; 3]);
+                publish(&events, &state, cx);
+                cx.update_window(window.into(), |_, window, cx| {
+                    click(window, "tune-talk-download", cx);
+                })
+                .expect("window open");
+                assert_eq!(
+                    tune_command(&commands),
+                    TuneCommand::Download(ModelKey::SmolSmall)
+                );
+            }
+        }
+    }
 }

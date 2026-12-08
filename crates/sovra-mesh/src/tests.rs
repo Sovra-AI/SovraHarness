@@ -35,8 +35,10 @@ impl PeerHandler for Recorder {
             | PeerRequest::Work { .. }
             | PeerRequest::WorkNext { .. }
             | PeerRequest::WorkCancel { .. }
+            | PeerRequest::SyncCheck { .. }
             | PeerRequest::AuditSync { .. }
-            | PeerRequest::Training { .. } => PeerResponse::Refused {
+            | PeerRequest::Training { .. }
+            | PeerRequest::Invites { .. } => PeerResponse::Refused {
                 reason: Refusal::NotAMember,
             },
         }
@@ -304,7 +306,7 @@ async fn notes_and_artifacts_cross_the_real_network_in_complete_signed_rounds() 
                         title: format!("List {seq}"),
                         kind: sovra_core::artifacts::ArtifactKind::Checklist,
                         language: String::new(),
-                        content: content.clone(),
+                        content: content.clone().into(),
                         replaces: Vec::new(),
                         origin: String::new(),
                     }
@@ -1113,4 +1115,555 @@ async fn computers_on_this_sovra_deflate_and_still_talk_to_an_older_one_both_way
     old.close().await;
     while server.join_next().await.is_some() {}
     while old_server.join_next().await.is_some() {}
+}
+
+// ---- one connection, both ways; strangers kept within limits ----------------
+
+/// Like [`Sleepy`], and counts how many requests reached it.
+struct Held {
+    ready: std::sync::atomic::AtomicBool,
+    calls: AtomicUsize,
+}
+
+impl Held {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            ready: std::sync::atomic::AtomicBool::new(false),
+            calls: AtomicUsize::new(0),
+        })
+    }
+
+    async fn reached(&self, calls: usize) {
+        tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            while self.calls.load(Ordering::SeqCst) < calls {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the requests arrive");
+    }
+}
+
+#[async_trait::async_trait]
+impl PeerHandler for Held {
+    async fn handle(&self, _from: DeviceId, _request: PeerRequest) -> PeerResponse {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        while !self.ready.load(Ordering::SeqCst) {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        PeerResponse::Accepted
+    }
+}
+
+fn recorder() -> Arc<Recorder> {
+    Arc::new(Recorder {
+        seen_from: std::sync::Mutex::new(Vec::new()),
+        calls: AtomicUsize::new(0),
+    })
+}
+
+/// A computer with tighter limits than the standard ones.
+async fn bind_with(key: u8, limits: Limits) -> Mesh {
+    let mut mesh = Mesh::bind([key; 32], Reach::LocalOnly)
+        .await
+        .expect("binds");
+    mesh.intake = Arc::new(Intake {
+        limits,
+        ..Intake::default()
+    });
+    mesh
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn giving_up_on_a_request_does_not_cut_off_what_the_other_computer_is_sending() {
+    let a = Mesh::bind([41; 32], Reach::LocalOnly).await.expect("binds");
+    let b = Mesh::bind([42; 32], Reach::LocalOnly).await.expect("binds");
+    let a_handler = Held::new();
+    let mut a_server = serve(&a, a_handler.clone());
+    // B never answers, like a link too busy for a small question.
+    let mut b_server = serve(&b, Held::new());
+
+    // B is sending A a large document (here: A takes its time over it).
+    let mut slow = tokio::task::JoinSet::new();
+    {
+        let (b, address) = (b.clone(), a.address());
+        slow.spawn(async move { b.request(&address, sync_request(&b)).await });
+    }
+    a_handler.reached(1).await;
+    let shared = pooled(&b, &a.this_device());
+    assert!(shared.is_some());
+    assert!(
+        pooled(&a, &b.this_device()).is_some(),
+        "A sends its own requests on the connection B opened"
+    );
+
+    // On that same connection A asks B something small, and gives up.
+    let gave_up = tokio::time::timeout(
+        std::time::Duration::from_millis(300),
+        a.request(&b.address(), sync_request(&a)),
+    )
+    .await;
+    assert!(gave_up.is_err(), "no answer came in time");
+
+    // B's document still arrives: it was not cut off and sent again.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    a_handler.ready.store(true, Ordering::SeqCst);
+    let response = tokio::time::timeout(std::time::Duration::from_secs(20), slow.join_next())
+        .await
+        .expect("answers in time")
+        .expect("the request was started")
+        .expect("task finishes")
+        .expect("B's request was not cut off");
+    assert_eq!(response, PeerResponse::Accepted);
+    assert_eq!(
+        a_handler.calls.load(Ordering::SeqCst),
+        1,
+        "the document was sent once, not again on a new connection"
+    );
+    assert_eq!(pooled(&b, &a.this_device()), shared);
+
+    a.close().await;
+    b.close().await;
+    while a_server.join_next().await.is_some() {}
+    while b_server.join_next().await.is_some() {}
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn many_requests_at_once_share_one_connection_that_is_forgotten_when_it_closes() {
+    let a = Mesh::bind([43; 32], Reach::LocalOnly).await.expect("binds");
+    let b = Mesh::bind([44; 32], Reach::LocalOnly).await.expect("binds");
+    let mut a_server = serve(&a, recorder());
+    let mut b_server = serve(&b, recorder());
+
+    // As at startup: catching up, presence and the rest all go out together.
+    let mut requests = tokio::task::JoinSet::new();
+    for _ in 0..10 {
+        let (a, address) = (a.clone(), b.address());
+        requests.spawn(async move { a.request(&address, sync_request(&a)).await });
+    }
+    while let Some(answer) = requests.join_next().await {
+        answer.expect("task finishes").expect("delivered");
+    }
+    assert_eq!(
+        b.intake.incoming.load(Ordering::SeqCst),
+        1,
+        "ten requests opened one connection, not ten"
+    );
+    assert_eq!(a.pool.lock().expect("not poisoned").len(), 1);
+    assert_eq!(b.pool.lock().expect("not poisoned").len(), 1);
+    assert!(a.dials.lock().expect("not poisoned").is_empty());
+
+    // B goes away: A forgets the connection without having to ask again.
+    b.close().await;
+    while b_server.join_next().await.is_some() {}
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while pooled(&a, &b.this_device()).is_some() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a closed connection leaves the pool");
+
+    a.close().await;
+    while a_server.join_next().await.is_some() {}
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_computer_that_only_called_in_is_forgotten_when_it_goes() {
+    let a = Mesh::bind([45; 32], Reach::LocalOnly).await.expect("binds");
+    let b = Mesh::bind([46; 32], Reach::LocalOnly).await.expect("binds");
+    let mut b_server = serve(&b, recorder());
+    a.request(&b.address(), sync_request(&a))
+        .await
+        .expect("delivered");
+    assert!(pooled(&b, &a.this_device()).is_some());
+
+    a.close().await;
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while !b.pool.lock().expect("not poisoned").is_empty()
+            || b.intake.incoming.load(Ordering::SeqCst) != 0
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("nothing of the caller is kept");
+
+    b.close().await;
+    while b_server.join_next().await.is_some() {}
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn everyone_waiting_on_a_dial_that_fails_hears_so_without_dialling_again() {
+    let a = Mesh::bind([47; 32], Reach::LocalOnly).await.expect("binds");
+    let device = Mesh::device_for(&[48; 32]);
+    let Ok(Err(mut dialling)) = a.dial_turn(device).await else {
+        panic!("nobody else is dialling, so the turn is this one's");
+    };
+    let mut waiting = tokio::task::JoinSet::new();
+    for _ in 0..3 {
+        let a = a.clone();
+        waiting.spawn(async move { a.dial_turn(device).await.map(|turn| turn.is_ok()) });
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(waiting.try_join_next().is_none(), "they wait for the dial");
+
+    let unreachable = TransportError::Unreachable("nobody there".into());
+    dialling.failed = Some(unreachable.clone());
+    drop(dialling);
+    while let Some(heard) =
+        tokio::time::timeout(std::time::Duration::from_secs(20), waiting.join_next())
+            .await
+            .expect("woken when the dial ends")
+    {
+        assert_eq!(heard.expect("task finishes"), Err(unreachable.clone()));
+    }
+    assert!(a.dials.lock().expect("not poisoned").is_empty());
+
+    // A dial that was given up on (not failed) hands its turn to the next in line.
+    let Ok(Err(dialling)) = a.dial_turn(device).await else {
+        panic!("the turn is free again");
+    };
+    let mut next = tokio::task::JoinSet::new();
+    {
+        let a = a.clone();
+        next.spawn(async move { matches!(a.dial_turn(device).await, Ok(Err(_))) });
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    drop(dialling);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(20), next.join_next())
+            .await
+            .expect("woken")
+            .expect("the wait was started")
+            .expect("task finishes"),
+        "the one waiting dials next"
+    );
+    a.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_that_never_finishes_arriving_is_dropped() {
+    let b = bind_with(
+        49,
+        Limits {
+            read_base: std::time::Duration::from_millis(300),
+            read_per_mib: std::time::Duration::ZERO,
+            ..Limits::default()
+        },
+    )
+    .await;
+    let handler = recorder();
+    let mut server = serve(&b, handler.clone());
+
+    // Anyone with this computer's key can connect and start a request.
+    let stranger = older_sovra(50).await;
+    let connection = stranger
+        .connect(Mesh::target(&b.address()).expect("valid"), PEER_ALPN)
+        .await
+        .expect("connects");
+    let (mut send, _recv) = connection.open_bi().await.expect("opens");
+    send.write_all(b"{\"never finished").await.expect("writes");
+    let stopped = tokio::time::timeout(std::time::Duration::from_secs(20), send.stopped())
+        .await
+        .expect("the stream is let go of, not held open for good");
+    assert!(matches!(stopped, Ok(Some(_))), "{stopped:?}");
+    assert_eq!(handler.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(b.intake.reading.load(Ordering::SeqCst), 0);
+
+    connection.close(0u32.into(), b"done");
+    stranger.close().await;
+    b.close().await;
+    while server.join_next().await.is_some() {}
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_connection_carries_sixteen_requests_at_once_and_the_rest_wait() {
+    let a = Mesh::bind([51; 32], Reach::LocalOnly).await.expect("binds");
+    let b = Mesh::bind([52; 32], Reach::LocalOnly).await.expect("binds");
+    let handler = Held::new();
+    let mut server = serve(&b, handler.clone());
+
+    let mut requests = tokio::task::JoinSet::new();
+    for _ in 0..20 {
+        let (a, address) = (a.clone(), b.address());
+        requests.spawn(async move { a.request(&address, sync_request(&a)).await });
+    }
+    handler.reached(16).await;
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert_eq!(
+        handler.calls.load(Ordering::SeqCst),
+        16,
+        "no more than sixteen are open at once"
+    );
+
+    // Nothing was refused: the rest go through as the first ones finish.
+    handler.ready.store(true, Ordering::SeqCst);
+    while let Some(answer) =
+        tokio::time::timeout(std::time::Duration::from_secs(20), requests.join_next())
+            .await
+            .expect("answers in time")
+    {
+        assert_eq!(answer.expect("task finishes"), Ok(PeerResponse::Accepted));
+    }
+    assert_eq!(handler.calls.load(Ordering::SeqCst), 20);
+
+    a.close().await;
+    b.close().await;
+    while server.join_next().await.is_some() {}
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn requests_are_refused_once_those_arriving_hold_all_the_room_set_aside() {
+    let a = Mesh::bind([53; 32], Reach::LocalOnly).await.expect("binds");
+    let b = bind_with(
+        54,
+        Limits {
+            max_reading_bytes: 4096,
+            ..Limits::default()
+        },
+    )
+    .await;
+    let handler = recorder();
+    let mut server = serve(&b, handler.clone());
+
+    let refused = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        a.request(&b.address(), big_question(400_000)),
+    )
+    .await
+    .expect("refused at once, not left waiting");
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(handler.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(b.intake.reading.load(Ordering::SeqCst), 0, "given back");
+
+    // A request that fits is still answered.
+    a.request(&b.address(), sync_request(&a))
+        .await
+        .expect("delivered");
+    assert_eq!(handler.calls.load(Ordering::SeqCst), 1);
+
+    a.close().await;
+    b.close().await;
+    while server.join_next().await.is_some() {}
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn connections_beyond_the_limit_are_turned_away_until_one_closes() {
+    let a = Mesh::bind([55; 32], Reach::LocalOnly).await.expect("binds");
+    let c = Mesh::bind([56; 32], Reach::LocalOnly).await.expect("binds");
+    let b = bind_with(
+        57,
+        Limits {
+            max_incoming: 1,
+            ..Limits::default()
+        },
+    )
+    .await;
+    let mut server = serve(&b, recorder());
+
+    a.request(&b.address(), sync_request(&a))
+        .await
+        .expect("the first connection is taken");
+    let turned_away = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        c.request(&b.address(), sync_request(&c)),
+    )
+    .await
+    .expect("turned away at once");
+    assert!(
+        matches!(turned_away, Err(TransportError::Unreachable(_))),
+        "{turned_away:?}"
+    );
+
+    a.close().await;
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while b.intake.incoming.load(Ordering::SeqCst) != 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the closed connection is no longer counted");
+    c.request(&b.address(), sync_request(&c))
+        .await
+        .expect("there is room again");
+
+    c.close().await;
+    b.close().await;
+    while server.join_next().await.is_some() {}
+}
+
+#[tokio::test]
+async fn a_topic_whose_listener_ended_is_forgotten_so_it_can_be_joined_again() {
+    let topics = Topics::default();
+    let topic = [8; 32];
+    topics.lock().expect("not poisoned").insert(
+        topic,
+        Topic {
+            join: 7,
+            sender: None,
+        },
+    );
+    // A later join of the same topic is not this listener's to forget.
+    let other = [9; 32];
+    topics.lock().expect("not poisoned").insert(
+        other,
+        Topic {
+            join: 8,
+            sender: None,
+        },
+    );
+    for (topic, join) in [(topic, 7), (other, 99)] {
+        listen_topic(
+            n0_future::stream::iter([Err::<iroh_gossip::api::Event, _>("the link was lost")]),
+            Arc::new(Heard::default()),
+            Joining {
+                topics: topics.clone(),
+                topic,
+                join,
+            },
+        )
+        .await;
+    }
+    let left: Vec<[u8; 32]> = topics
+        .lock()
+        .expect("not poisoned")
+        .keys()
+        .copied()
+        .collect();
+    assert_eq!(left, vec![other]);
+}
+
+#[tokio::test]
+async fn saving_a_group_record_leaves_no_unfinished_files_behind() {
+    let dir = std::env::temp_dir().join(format!("sovra-mesh-saves-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = FileGroupStore::new(&dir);
+    let record = GroupRecord::default();
+    // Overlapping saves each write a file of their own before taking its place.
+    let (first, second) = tokio::join!(store.save(&record), store.save(&record));
+    first.expect("saved");
+    second.expect("saved");
+    assert_eq!(store.load().await.expect("loads"), record);
+    let names: Vec<String> = std::fs::read_dir(&dir)
+        .expect("the folder exists")
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    assert_eq!(names, vec!["group.json".to_owned()]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Knows nobody, like a computer asked by one outside all its groups.
+struct Stranger(Arc<Recorder>);
+
+#[async_trait::async_trait]
+impl PeerHandler for Stranger {
+    async fn handle(&self, from: DeviceId, request: PeerRequest) -> PeerResponse {
+        self.0.handle(from, request).await
+    }
+
+    async fn knows(&self, _from: DeviceId) -> bool {
+        false
+    }
+}
+
+/// Regression (14.2): a computer outside every group could make this one hold
+/// sixteen 8 MiB requests per connection. It now gets one small request at a time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_computer_nobody_knows_may_only_send_a_small_request() {
+    let a = Mesh::bind([71; 32], Reach::LocalOnly).await.expect("binds");
+    let b = Mesh::bind([72; 32], Reach::LocalOnly).await.expect("binds");
+    let seen = recorder();
+    let mut server = serve(&b, Arc::new(Stranger(seen.clone())));
+
+    let refused = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        a.request(&b.address(), big_question(400_000)),
+    )
+    .await
+    .expect("refused at once, not left waiting");
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(seen.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(b.intake.reading.load(Ordering::SeqCst), 0, "given back");
+
+    // What a stranger may send (a request to join is this small) still arrives.
+    a.request(&b.address(), sync_request(&a))
+        .await
+        .expect("delivered");
+    assert_eq!(seen.calls.load(Ordering::SeqCst), 1);
+
+    // The same large request from a computer that is known goes through.
+    let c = Mesh::bind([73; 32], Reach::LocalOnly).await.expect("binds");
+    let known = recorder();
+    let mut c_server = serve(&c, known.clone());
+    a.request(&c.address(), big_question(400_000))
+        .await
+        .expect("a known computer keeps the full allowance");
+    assert_eq!(known.calls.load(Ordering::SeqCst), 1);
+
+    a.close().await;
+    b.close().await;
+    c.close().await;
+    while server.join_next().await.is_some() {}
+    while c_server.join_next().await.is_some() {}
+}
+
+#[test]
+fn a_small_frame_for_a_stranger_is_never_unpacked_past_its_own_limit() {
+    let packed = frame(&big_question(400_000), true);
+    assert!(unframe_within::<PeerRequest>(&packed, true, 64 * 1024).is_err());
+    assert!(unframe_within::<PeerRequest>(&packed, true, MAX_PEER_MESSAGE_BYTES).is_ok());
+}
+
+/// Regression (14.16): a message of hundreds of kilobytes is packed and
+/// unpacked where the runtime says heavy work goes, and a small one is not
+/// sent there at all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn large_messages_are_packed_and_unpacked_off_the_async_threads() {
+    let a = Mesh::bind([81; 32], Reach::LocalOnly).await.expect("binds");
+    let b = Mesh::bind([82; 32], Reach::LocalOnly).await.expect("binds");
+    let counted = |count: Arc<AtomicUsize>| -> RunBlocking {
+        Arc::new(move |work| {
+            count.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                let _ = tokio::task::spawn_blocking(work).await;
+            })
+        })
+    };
+    let (sent_off, served_off) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    a.offload_with(counted(sent_off.clone()));
+    b.offload_with(counted(served_off.clone()));
+    let handler = recorder();
+    let mut server = serve(&b, handler.clone());
+
+    a.request(&b.address(), sync_request(&a))
+        .await
+        .expect("a small request is answered");
+    assert_eq!(sent_off.load(Ordering::SeqCst), 0, "small: done in place");
+    assert_eq!(served_off.load(Ordering::SeqCst), 0);
+
+    a.request(&b.address(), big_question(600_000))
+        .await
+        .expect("a large request is answered");
+    assert_eq!(handler.calls.load(Ordering::SeqCst), 2, "and understood");
+    assert_eq!(
+        sent_off.load(Ordering::SeqCst),
+        1,
+        "packed off the async threads"
+    );
+    assert_eq!(served_off.load(Ordering::SeqCst), 1, "unpacked there too");
+
+    a.close().await;
+    b.close().await;
+    while server.join_next().await.is_some() {}
+}
+
+/// Work handed over that never starts (a runtime shutting down) is done in
+/// place, so a message is never lost to it.
+#[tokio::test]
+async fn heavy_work_nobody_ran_is_done_in_place() {
+    let offload = Offload::default();
+    let _ = offload.0.set(Arc::new(|_work| Box::pin(async {})));
+    assert_eq!(offload.run(|| 7).await, Some(7));
 }

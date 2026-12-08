@@ -48,6 +48,7 @@ impl RuntimeStatus {
             | Event::AgUi { .. }
             | Event::FilePrepared(_)
             | Event::ChatHistoryLoaded { .. }
+            | Event::ChatHistoryNotice { .. }
             | Event::ChatTitleGenerated { .. }
             | Event::Pong
             | Event::RouteEvaluated { .. }

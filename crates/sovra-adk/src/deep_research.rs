@@ -9,12 +9,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use adk_agent::LlmAgentBuilder;
-use adk_core::{Content, EventTextDeltas, Tool};
+use adk_core::{Content, EventTextDeltas};
 use adk_runner::Runner;
 use adk_session::{CreateRequest, InMemorySessionService, SessionService};
 use async_channel::Sender;
 use futures::StreamExt as _;
-use futures::future::join_all;
 use sovra_core::artifacts::{ArtifactDraft, ArtifactKind, ArtifactSource};
 use sovra_core::{
     AgUiEvent, AgUiWidget, Event, LiveActivity, ParsedResearchGoal, ResearchBoard,
@@ -91,7 +90,7 @@ impl AdkHarness {
                 .into_goal(),
             ]
         } else {
-            parsed
+            capped_plan(parsed)
                 .into_iter()
                 .map(ParsedResearchGoal::into_goal)
                 .collect()
@@ -119,10 +118,19 @@ impl AdkHarness {
             .cloned()
             .collect();
 
-        let findings = run.research_parallel(&research_goals).await;
-        let Some(mut findings) = findings else {
+        let Some((mut findings, first_error)) = run.research_parallel(&research_goals).await else {
             return;
         };
+        // Nothing was found, so a document would be empty or written from the
+        // model's memory and still presented as research. Show the real reason.
+        if !research_goals.is_empty() && findings.is_empty() {
+            let reason = first_error.unwrap_or_else(|| "no helper returned findings".to_owned());
+            run.fail(&format!(
+                "The research could not be done, so no document was saved: {reason}"
+            ))
+            .await;
+            return;
+        }
 
         for goal in &deliverable_goals {
             run.set_goal(&goal.id, ResearchGoalState::Working);
@@ -311,9 +319,13 @@ impl ResearchRun<'_> {
 
     /// Runs research goals concurrently; updates the board as each finishes.
     /// Returns `None` if the UI disconnected.
-    async fn research_parallel(&self, goals: &[sovra_core::ResearchGoal]) -> Option<Vec<String>> {
+    /// Also returns the first goal's error, for a run where every goal failed.
+    async fn research_parallel(
+        &self,
+        goals: &[sovra_core::ResearchGoal],
+    ) -> Option<(Vec<String>, Option<String>)> {
         if goals.is_empty() {
-            return Some(Vec::new());
+            return Some((Vec::new(), None));
         }
         for goal in goals {
             self.set_goal(&goal.id, ResearchGoalState::Working);
@@ -322,25 +334,38 @@ impl ResearchRun<'_> {
             return None;
         }
 
-        let tasks = goals.iter().map(|goal| {
-            let goal = goal.clone();
-            async move {
-                let prompt = format!(
-                    "Research goal:\n{}\n\nOverall question:\n{}",
-                    goal.text, self.turn.prompt
-                );
+        // Built as owned, boxed futures before they are polled: a lazy `map` over
+        // borrowed goals inside `buffered` is not `Send` for every lifetime, which
+        // the runtime needs to spawn this run.
+        let mut tasks: Vec<futures::future::BoxFuture<'_, _>> = Vec::with_capacity(goals.len());
+        for goal in goals {
+            let goal_id = goal.id.clone();
+            let prompt = format!(
+                "Research goal:\n{}\n\nOverall question:\n{}",
+                goal.text, self.turn.prompt
+            );
+            tasks.push(Box::pin(async move {
                 let result = self
-                    .collect_text(&goal.id, RESEARCH_INSTRUCTION, &prompt, true)
+                    .collect_text(&goal_id, RESEARCH_INSTRUCTION, &prompt, true)
                     .await;
-                (goal.id, result)
-            }
-        });
+                (goal_id, result)
+            }));
+        }
 
-        let results = join_all(tasks).await;
+        // `buffered` keeps plan order, so the board updates stay deterministic.
+        let results: Vec<_> = futures::stream::iter(tasks)
+            .buffered(MAX_PARALLEL_GOALS)
+            .collect()
+            .await;
         let mut findings = Vec::new();
+        let mut first_error = None;
         let mut alive = true;
         for (goal_id, result) in results {
             match result {
+                Some(Ok(text)) if text.trim().is_empty() => {
+                    first_error.get_or_insert_with(|| "a helper returned nothing".to_owned());
+                    self.set_goal(&goal_id, ResearchGoalState::Failed);
+                }
                 Some(Ok(text)) => {
                     findings.push(format!("## Goal findings\n\n{text}"));
                     self.set_goal(&goal_id, ResearchGoalState::Done);
@@ -349,7 +374,8 @@ impl ResearchRun<'_> {
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .set_note(&goal_id, "Findings ready");
                 }
-                Some(Err(_)) => {
+                Some(Err(message)) => {
+                    first_error.get_or_insert(message);
                     self.set_goal(&goal_id, ResearchGoalState::Failed);
                 }
                 None => {
@@ -360,7 +386,7 @@ impl ResearchRun<'_> {
                 alive = false;
             }
         }
-        alive.then_some(findings)
+        alive.then_some((findings, first_error))
     }
 
     /// Runs one isolated helper and returns its full answer text (not streamed to chat).
@@ -508,10 +534,8 @@ impl AdkHarness {
                 .model(Arc::clone(&self.llm)),
             sovra_core::work::HELPER_MAX_STEPS,
         );
-        if with_search {
-            for tool in search_tools(&self.base_tools) {
-                builder = builder.tool(tool);
-            }
+        for tool in self.research_tools(with_search) {
+            builder = builder.tool(tool);
         }
         let agent = builder.build().map_err(crate::Error::AgentBuild)?;
         let sessions = Arc::new(InMemorySessionService::new());
@@ -534,15 +558,41 @@ impl AdkHarness {
     }
 }
 
-fn search_tools(tools: &[Arc<dyn Tool>]) -> Vec<Arc<dyn Tool>> {
-    tools
-        .iter()
-        .filter(|tool| {
-            let name = tool.name();
-            name == crate::web_search::WEB_SEARCH_TOOL_NAME
-                || name == crate::web_search::READ_WEB_PAGE_TOOL_NAME
+impl AdkHarness {
+    /// The web tools a research helper works with. They come from the search
+    /// client: the harness's stored tools never hold them, because the chat
+    /// keeps web search on its own specialist.
+    fn research_tools(&self, with_search: bool) -> Vec<Arc<dyn adk_core::Tool>> {
+        match &self.search {
+            Some(client) if with_search && self.web_search_enabled => {
+                crate::web_search::agent_tools(client)
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// Most research goals one run starts; the planner is asked for three to five.
+const MAX_RESEARCH_GOALS: usize = 6;
+/// Most write-ups after the research; the planner is asked for at most one.
+const MAX_DELIVERABLE_GOALS: usize = 1;
+/// Most research helpers working at once, so a long plan does not flood the AI service.
+const MAX_PARALLEL_GOALS: usize = 4;
+
+/// Keeps a plan to the size the planner was asked for, whatever it wrote. The
+/// board and the run both use the result, so they always agree.
+fn capped_plan(parsed: Vec<ParsedResearchGoal>) -> Vec<ParsedResearchGoal> {
+    let (mut research, mut deliverables) = (0_usize, 0_usize);
+    parsed
+        .into_iter()
+        .filter(|goal| {
+            let (count, limit) = match goal.kind {
+                ResearchGoalKind::Research => (&mut research, MAX_RESEARCH_GOALS),
+                ResearchGoalKind::Deliverable => (&mut deliverables, MAX_DELIVERABLE_GOALS),
+            };
+            *count += 1;
+            *count <= limit
         })
-        .cloned()
         .collect()
 }
 
@@ -570,11 +620,12 @@ pub fn new_research_run_id() -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::fmt::Write as _;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use adk_core::{Content, Llm, LlmRequest, LlmResponse, LlmResponseStream};
+    use adk_core::{Content, Llm, LlmRequest, LlmResponse, LlmResponseStream, Part};
     use sovra_core::artifacts::Artifact;
     use sovra_core::{
         AgUiEvent, AgUiWidget, AgentConfig, Event, LiveActivity, ResearchBoard, ResearchGoalState,
@@ -593,6 +644,30 @@ mod tests {
         goal_calls: Arc<AtomicUsize>,
         /// Streams the final document in pieces spread over a few seconds.
         slow_compose: bool,
+        /// Replaces the scripted plan when set.
+        plan: Option<String>,
+        /// Every research goal ends in a model error.
+        fail_goals: bool,
+        /// Tool names offered with each research goal's first request.
+        goal_tools: Arc<Mutex<Vec<Vec<String>>>>,
+    }
+
+    /// What one scripted research run is set up with.
+    #[derive(Default)]
+    struct Script {
+        slow_compose: bool,
+        plan: Option<String>,
+        fail_goals: bool,
+    }
+
+    /// What a scripted run produced and recorded.
+    struct Outcome {
+        events: Vec<Event>,
+        max_active: usize,
+        goal_calls: usize,
+        searches: usize,
+        saved: usize,
+        goal_tools: Vec<Vec<String>>,
     }
 
     #[async_trait::async_trait]
@@ -608,10 +683,12 @@ mod tests {
         ) -> adk_core::Result<LlmResponseStream> {
             let seen = format!("{request:?}");
             let text = if seen.contains("Create a research plan") {
-                "- [RESEARCH] Investigate heat pump efficiency ratings\n\
+                self.plan.clone().unwrap_or_else(|| {
+                    "- [RESEARCH] Investigate heat pump efficiency ratings\n\
                  - [RESEARCH] Compare running costs versus gas boilers\n\
                  - [DELIVERABLE] Write a homeowner summary table\n"
-                    .to_owned()
+                        .to_owned()
+                })
             } else if seen.contains("Write a clear, cited research document")
                 || seen.contains("final research document")
             {
@@ -638,6 +715,27 @@ mod tests {
                 "# Heat pumps vs gas boilers\n\nHeat pumps win on running cost in most climates.\n\n## Sources\n\n- Example Source — https://example.test/heat-pumps\n".to_owned()
             } else if seen.contains("complete this deliverable") {
                 "| Option | Running cost |\n| --- | --- |\n| Heat pump | Lower |\n| Gas boiler | Higher |\n".to_owned()
+            } else if self.fail_goals {
+                return Err(adk_core::AdkError::model("the AI service refused the key"));
+            } else if !seen.contains("FunctionResponse") {
+                // A goal's first step: search the web, as the instruction asks.
+                self.goal_tools
+                    .lock()
+                    .expect("goal tools")
+                    .push(request.tools.keys().cloned().collect());
+                let call = LlmResponse {
+                    content: Some(Content {
+                        role: "model".into(),
+                        parts: vec![Part::FunctionCall {
+                            name: "web_search".into(),
+                            args: serde_json::json!({ "queries": ["heat pump efficiency"] }),
+                            id: Some("search-1".into()),
+                            thought_signature: None,
+                        }],
+                    }),
+                    ..LlmResponse::default()
+                };
+                return Ok(Box::pin(futures::stream::iter(vec![Ok(call)])));
             } else {
                 let current = self.active.fetch_add(1, Ordering::SeqCst) + 1;
                 self.max_active.fetch_max(current, Ordering::SeqCst);
@@ -656,20 +754,37 @@ mod tests {
         }
     }
 
-    async fn run_research(slow_compose: bool) -> (Vec<Event>, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    async fn run_research(script: Script) -> Outcome {
         let active = Arc::new(AtomicUsize::new(0));
         let max_active = Arc::new(AtomicUsize::new(0));
         let goal_calls = Arc::new(AtomicUsize::new(0));
+        let goal_tools = Arc::new(Mutex::new(Vec::new()));
         let llm = Arc::new(ResearchLlm {
             active: Arc::clone(&active),
             max_active: Arc::clone(&max_active),
             goal_calls: Arc::clone(&goal_calls),
-            slow_compose,
+            slow_compose: script.slow_compose,
+            plan: script.plan,
+            fail_goals: script.fail_goals,
+            goal_tools: Arc::clone(&goal_tools),
         });
         let base =
             AdkHarness::with_llm_and_tools(&AgentConfig::default(), llm, vec![]).expect("harness");
-        let search = SearchClient::from_fn(|_query| async {
+        let searches = Arc::new(AtomicUsize::new(0));
+        let search_count = Arc::clone(&searches);
+        let search = SearchClient::from_fn(move |_query| {
+            search_count.fetch_add(1, Ordering::SeqCst);
+            async {
             Ok(r#"{"results":[{"title":"Example Source","url":"https://example.test/heat-pumps","snippet":"Efficient.","sources":["test"]}]}"#.into())
+            }
+        })
+        .with_page_reader(|url| async move {
+            Ok(sovra_core::WebPage {
+                url,
+                title: "Page".to_owned(),
+                text: "page text".to_owned(),
+                truncated: false,
+            })
         });
         let harness = base.with_web_search(search).expect("search");
         let saved = Arc::new(AtomicUsize::new(0));
@@ -695,21 +810,178 @@ mod tests {
         while let Ok(event) = rx.recv().await {
             out.push(event);
         }
-        assert_eq!(saved.load(Ordering::SeqCst), 1, "document must be saved");
-        (out, max_active, goal_calls)
+        Outcome {
+            events: out,
+            max_active: max_active.load(Ordering::SeqCst),
+            goal_calls: goal_calls.load(Ordering::SeqCst),
+            searches: searches.load(Ordering::SeqCst),
+            saved: saved.load(Ordering::SeqCst),
+            goal_tools: goal_tools.lock().expect("goal tools").clone(),
+        }
+    }
+
+    /// Regression: research helpers were given no tools at all, because the
+    /// harness never stores the web tools the runner looked for. They answered
+    /// from memory while the person was told the web had been searched.
+    #[tokio::test]
+    async fn research_helpers_are_given_the_web_tools_and_use_them() {
+        let outcome = run_research(Script::default()).await;
+        assert_eq!(outcome.goal_tools.len(), 2, "{:?}", outcome.goal_tools);
+        for tools in &outcome.goal_tools {
+            assert!(tools.iter().any(|name| name == "web_search"), "{tools:?}");
+            assert!(
+                tools.iter().any(|name| name == "read_web_page"),
+                "{tools:?}"
+            );
+        }
+        assert!(
+            outcome.searches >= 2,
+            "each research goal must reach the search client: {}",
+            outcome.searches
+        );
+    }
+
+    #[test]
+    fn a_research_runner_built_with_search_has_both_web_tools() {
+        let llm = Arc::new(ResearchLlm {
+            active: Arc::default(),
+            max_active: Arc::default(),
+            goal_calls: Arc::default(),
+            slow_compose: false,
+            plan: None,
+            fail_goals: false,
+            goal_tools: Arc::default(),
+        });
+        let base =
+            AdkHarness::with_llm_and_tools(&AgentConfig::default(), llm, vec![]).expect("harness");
+        assert!(base.research_tools(true).is_empty(), "no search client");
+        let search = SearchClient::from_fn(|_query| async { Ok("{}".to_owned()) })
+            .with_page_reader(|url| async move {
+                Ok(sovra_core::WebPage {
+                    url,
+                    title: "Page".to_owned(),
+                    text: "page text".to_owned(),
+                    truncated: false,
+                })
+            });
+        let harness = base.with_web_search(search).expect("search");
+        let names: Vec<String> = harness
+            .research_tools(true)
+            .iter()
+            .map(|tool| tool.name().to_owned())
+            .collect();
+        assert_eq!(names, ["web_search", "read_web_page"]);
+        assert!(harness.research_tools(false).is_empty());
+    }
+
+    /// Regression: a planner that wrote an essay started one helper per line,
+    /// all at once.
+    #[tokio::test]
+    async fn a_long_plan_is_capped_and_runs_a_few_goals_at_a_time() {
+        let plan = (0..40).fold(String::new(), |mut plan, line| {
+            let _ = writeln!(plan, "- Investigate question number {line} in depth");
+            plan
+        });
+        let outcome = run_research(Script {
+            plan: Some(plan),
+            ..Script::default()
+        })
+        .await;
+        assert_eq!(outcome.goal_tools.len(), super::MAX_RESEARCH_GOALS);
+        assert!(
+            outcome.max_active <= super::MAX_PARALLEL_GOALS,
+            "{}",
+            outcome.max_active
+        );
+        let board = last_board(&outcome.events);
+        assert_eq!(board.goals.len(), super::MAX_RESEARCH_GOALS, "{board:?}");
+        assert_eq!(outcome.saved, 1);
+    }
+
+    #[test]
+    fn a_plan_keeps_one_deliverable_and_six_research_goals() {
+        let plan = (0..9).fold(String::new(), |mut plan, line| {
+            let _ = writeln!(
+                plan,
+                "- [RESEARCH] Investigate topic {line}\n- [DELIVERABLE] Write table {line}"
+            );
+            plan
+        });
+        let kept = super::capped_plan(sovra_core::parse_research_plan(&plan));
+        let research = kept
+            .iter()
+            .filter(|goal| goal.kind == sovra_core::ResearchGoalKind::Research)
+            .count();
+        assert_eq!(research, super::MAX_RESEARCH_GOALS);
+        assert_eq!(kept.len() - research, super::MAX_DELIVERABLE_GOALS);
+    }
+
+    /// Regression: with every goal failed, an empty document was still saved
+    /// and announced as ready, and the real error was never shown.
+    #[tokio::test]
+    async fn research_where_every_goal_failed_reports_the_error_and_saves_nothing() {
+        let outcome = run_research(Script {
+            fail_goals: true,
+            ..Script::default()
+        })
+        .await;
+        assert_eq!(outcome.saved, 0, "nothing must be saved");
+        assert!(
+            !outcome
+                .events
+                .iter()
+                .any(|event| matches!(event, Event::AgUiSurface { .. })),
+            "{:?}",
+            outcome.events
+        );
+        let error = outcome.events.iter().find_map(|event| match event {
+            Event::AgUi {
+                event: AgUiEvent::RunError { message },
+                ..
+            } => Some(message.clone()),
+            _ => None,
+        });
+        assert!(
+            error
+                .as_deref()
+                .is_some_and(|message| message.contains("refused the key")),
+            "{error:?}"
+        );
+    }
+
+    fn last_board(events: &[Event]) -> ResearchBoard {
+        events
+            .iter()
+            .rev()
+            .find_map(|event| match event {
+                Event::AgUi {
+                    event:
+                        AgUiEvent::ActivitySnapshot {
+                            activity: LiveActivity::Research(board),
+                            ..
+                        },
+                    ..
+                } => Some(board.clone()),
+                _ => None,
+            })
+            .expect("a board snapshot")
     }
 
     #[tokio::test]
     async fn parallel_goals_overlap_emit_board_and_save_document() {
-        let (events, max_active, goal_calls) = run_research(false).await;
+        let Outcome {
+            events,
+            max_active,
+            goal_calls,
+            saved,
+            ..
+        } = run_research(Script::default()).await;
+        assert_eq!(saved, 1, "document must be saved");
         assert!(
-            max_active.load(Ordering::SeqCst) >= 2,
+            max_active >= 2,
             "independent research goals must overlap in time"
         );
-        assert!(
-            goal_calls.load(Ordering::SeqCst) >= 2,
-            "each research goal must run"
-        );
+        assert!(goal_calls >= 2, "each research goal must run");
 
         let agui: Vec<&AgUiEvent> = events
             .iter()
@@ -794,7 +1066,12 @@ mod tests {
     /// stall timer stopped deep research mid-document. It now reports progress.
     #[tokio::test]
     async fn a_slow_write_up_reports_its_progress_while_writing() {
-        let (events, _, _) = run_research(true).await;
+        let events = run_research(Script {
+            slow_compose: true,
+            ..Script::default()
+        })
+        .await
+        .events;
         let statuses: Vec<String> = events
             .iter()
             .filter_map(|event| match event {

@@ -105,6 +105,31 @@ enum EditorExit {
     ConfirmDiscard,
 }
 
+/// Whether a skill was sent to the group and no answer has come back yet.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sharing {
+    Idle,
+    Waiting,
+}
+
+impl SkillLibrary {
+    /// The group's answer to "Share with my group".
+    pub(crate) fn group_event(&mut self, event: &sovra_core::group::GroupEvent) {
+        use sovra_core::group::GroupEvent;
+        if self.sharing == Sharing::Idle {
+            return;
+        }
+        match event {
+            GroupEvent::Shared { group_name, .. } => {
+                self.notice = format!("Shared with {group_name}.");
+            }
+            GroupEvent::Problem(problem) => problem.message().clone_into(&mut self.notice),
+            _ => return,
+        }
+        self.sharing = Sharing::Idle;
+    }
+}
+
 pub(crate) struct SkillLibrary {
     search: Entity<InputState>,
     category: SkillCategoryFilter,
@@ -122,6 +147,8 @@ pub(crate) struct SkillLibrary {
     /// Draft value of [`Skill::auto_apply`]; saved with the form.
     auto_apply: bool,
     deleting: Option<String>,
+    /// A skill was sent to the group and the group has not answered yet.
+    sharing: Sharing,
     pub(crate) notice: String,
     /// Width of the skills column, which sets how many cards fit in a row.
     width_class: design::WidthClass,
@@ -198,6 +225,7 @@ impl SkillLibrary {
             advanced_open: false,
             auto_apply: true,
             deleting: None,
+            sharing: Sharing::Idle,
             notice: String::new(),
             width_class: design::WidthClass::Compact,
             picker: None,
@@ -476,7 +504,7 @@ fn render_header(
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    let total = shell.skills.search_all("").len();
+    let total = shell.skills.skills().len();
     let tip = format!(
         "{total} skills ready to use. In chat, type / to pick one, or /help to come back here."
     );
@@ -1177,7 +1205,8 @@ fn card(
     let toggle_name = name.clone();
     let delete_name = name.clone();
     let confirm_name = name.clone();
-    let editing = skill.clone();
+    // Looked up when clicked: a skill's full text is not copied per card per frame.
+    let edit_name = name.clone();
     let enabled = skill.enabled;
     let copy = skill.friendly_card_copy();
     let example_arguments = copy
@@ -1336,24 +1365,52 @@ fn card(
         }));
 
     if !skill.builtin && can_share {
-        // Only the words travel; any tools it asks for stay behind.
-        let template = sovra_core::group::Template::Skill {
-            name: skill.title.clone(),
-            description: skill.description.clone(),
-            instructions: skill.instructions.clone(),
-        };
+        let share_name = name.clone();
         actions = actions.child(
-            design::button(("skill-share", index), "Share with my group", cx)
-                .small()
-                .ghost()
-                .on_click(move |_, _, cx| {
-                    let _ = cx.global::<RuntimeClient>().0.send(Command::Group(
-                        sovra_core::group::GroupCommand::ShareTemplate {
-                            template: template.clone(),
-                            with: None,
-                        },
-                    ));
-                }),
+            design::button(
+                ("skill-share", index),
+                if view.sharing == Sharing::Waiting {
+                    "Sharing…"
+                } else {
+                    "Share with my group"
+                },
+                cx,
+            )
+            .small()
+            .ghost()
+            .disabled(view.sharing == Sharing::Waiting)
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                // One share at a time: a second click must not publish a copy.
+                if shell.skill_library.sharing == Sharing::Waiting {
+                    return;
+                }
+                let Some(skill) = shell.skills.find(&share_name) else {
+                    return;
+                };
+                // Only the words travel; any tools it asks for stay behind.
+                let template = sovra_core::group::Template::Skill {
+                    name: skill.title.clone(),
+                    description: skill.description.clone(),
+                    instructions: skill.instructions.clone(),
+                };
+                let sent = cx.global::<RuntimeClient>().0.send(Command::Group(
+                    sovra_core::group::GroupCommand::ShareTemplate {
+                        template,
+                        with: None,
+                    },
+                ));
+                shell.skill_library.sharing = if sent.is_ok() {
+                    Sharing::Waiting
+                } else {
+                    Sharing::Idle
+                };
+                shell.skill_library.notice = if sent.is_ok() {
+                    "Sharing with your group…".into()
+                } else {
+                    "Sovra could not share this skill. Try again.".into()
+                };
+                cx.notify();
+            })),
         );
     }
     if !skill.builtin
@@ -1367,7 +1424,9 @@ fn card(
                     .small()
                     .ghost()
                     .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.skill_library.edit(Some(editing.clone()), window, cx);
+                        if let Some(skill) = shell.skills.find(&edit_name).cloned() {
+                            shell.skill_library.edit(Some(skill), window, cx);
+                        }
                     })),
             )
             .child(

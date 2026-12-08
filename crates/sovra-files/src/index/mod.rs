@@ -54,6 +54,13 @@ fn entry_type(entry: &cap_std::fs::DirEntry) -> std::io::Result<cap_std::fs::Fil
 
 const SCHEMA_VERSION: i64 = 16;
 
+/// Removing a folder rebuilds the search indexes once when the folder holds at least
+/// one part in this many of all indexed passages; below that, row-by-row is cheaper.
+const REBUILD_SHARE: i64 = 4;
+
+/// How long one search may spend preparing a language's word-stem index.
+const LANGUAGE_FILL_BUDGET: Duration = Duration::from_secs(2);
+
 #[derive(Debug)]
 pub struct LocalFileIndex {
     directory: PathBuf,
@@ -65,6 +72,31 @@ impl LocalFileIndex {
         Self {
             directory,
             writes: Mutex::new(()),
+        }
+    }
+
+    /// The word-stem table to search for a language, or `None` while it is still
+    /// being filled. Filling is skipped while a scan or another writer is at work,
+    /// and is bounded so one search never waits for a whole index to be stemmed.
+    fn language_table(
+        &self,
+        db: &Connection,
+        language: sovra_core::knowledge_analysis::Language,
+    ) -> Result<Option<String>, IndexError> {
+        if let Some(table) = matching::language_ready(db, language).map_err(|e| db_error(&e))? {
+            return Ok(Some(table));
+        }
+        let _guard = match self.writes.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(guard)) => guard.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
+        };
+        let deadline = std::time::Instant::now() + LANGUAGE_FILL_BUDGET;
+        match matching::language_fill(db, language, deadline) {
+            Ok(true) => matching::language_ready(db, language).map_err(|e| db_error(&e)),
+            Ok(false) => Ok(None),
+            Err(error) if matching::busy(&error) => Ok(None),
+            Err(error) => Err(db_error(&error)),
         }
     }
 
@@ -111,11 +143,16 @@ impl LocalFileIndex {
                 "This file index was created by a newer Sovra version.".into(),
             ));
         }
-        db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;")
-            .map_err(|error| db_error(&error))?;
+        // `synchronous` belongs to the connection, not the file: set only by the
+        // connection that created the database, every later one synced the log on
+        // each commit. The index is derived data and stays consistent without that.
+        db.execute_batch(
+            "PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA synchronous=NORMAL;",
+        )
+        .map_err(|error| db_error(&error))?;
         if version < SCHEMA_VERSION {
             if version == 0 {
-                db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")
+                db.execute_batch("PRAGMA journal_mode=WAL;")
                     .map_err(|e| db_error(&e))?;
             }
             let tx = db
@@ -363,6 +400,7 @@ impl FileIndex for LocalFileIndex {
             completed_at: None,
             auto_refresh: true,
             scan_options: sovra_core::file_index::ScanOptions::default(),
+            train_ok: false,
         };
         db.execute(
             "INSERT INTO index_roots(id,path,identity,details) VALUES(?1,?2,?3,?4)",
@@ -435,6 +473,20 @@ impl FileIndex for LocalFileIndex {
         let mut root = get_root(&db, root_id)?;
         root.auto_refresh = enabled;
         save_root(&db, &root)
+    }
+
+    fn set_train_ok(&self, root_id: &str, enabled: bool) -> Result<(), IndexError> {
+        // Not behind `writes`: a scan holds that for as long as it runs, and
+        // `save_root` keeps whatever mark is stored when the scan saves.
+        set_train_mark(&self.connect()?, root_id, enabled)
+    }
+
+    fn training_size(&self, root_id: &str) -> Result<u64, IndexError> {
+        training_size(&self.connect()?, root_id)
+    }
+
+    fn training_text(&self, root_id: &str, max_bytes: usize) -> Result<Vec<String>, IndexError> {
+        training_text(&self.connect()?, root_id, max_bytes)
     }
 
     fn set_scan_options(
@@ -511,15 +563,33 @@ impl FileIndex for LocalFileIndex {
         // triggers, delete the grant, then rebuild search once. Grant-level
         // triggers stay so saved quotations, summaries and pending reviews
         // still follow the folder.
-        let triggers = suspend_row_triggers(&tx)?;
+        //
+        // The rebuild reads every chunk that remains, so it only pays when the
+        // folder is a large share of the index. A small folder beside a large one
+        // is deleted row by row instead.
+        let (leaving, total): (i64, i64) = tx
+            .query_row(
+                "SELECT (SELECT count(*) FROM index_files f JOIN index_versions v ON v.file_id=f.id JOIN index_version_chunks vc ON vc.version_id=v.id WHERE f.root_id=?1),(SELECT count(*) FROM index_chunks)",
+                [root_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|error| db_error(&error))?;
+        let rebuild = leaving.saturating_mul(REBUILD_SHARE) >= total;
+        let triggers = if rebuild {
+            suspend_row_triggers(&tx)?
+        } else {
+            Vec::new()
+        };
         tx.execute("DELETE FROM index_files WHERE root_id=?1", [root_id])
             .map_err(|error| db_error(&error))?;
         tx.execute("DELETE FROM index_chunks WHERE NOT EXISTS (SELECT 1 FROM index_version_chunks vc WHERE vc.chunk_id=index_chunks.id)", []).map_err(|error| db_error(&error))?;
-        tx.execute_batch(
-            "INSERT INTO index_fts(index_fts) VALUES('rebuild');
-             INSERT INTO index_word_forms(index_word_forms) VALUES('rebuild');",
-        )
-        .map_err(|error| db_error(&error))?;
+        if rebuild {
+            tx.execute_batch(
+                "INSERT INTO index_fts(index_fts) VALUES('rebuild');
+                 INSERT INTO index_word_forms(index_word_forms) VALUES('rebuild');",
+            )
+            .map_err(|error| db_error(&error))?;
+        }
         restore_row_triggers(&tx, &triggers)?;
         tx.execute("DELETE FROM index_roots WHERE id=?1", [root_id])
             .map_err(|error| db_error(&error))?;
@@ -561,10 +631,14 @@ impl FileIndex for LocalFileIndex {
         let (table, terms) = if literal {
             ("index_fts".to_owned(), terms)
         } else if language != sovra_core::knowledge_analysis::Language::English {
-            let table = matching::language_index(&db, language).map_err(|e| db_error(&e))?;
-            stemmed = language.stem_text(&query.text);
-            source = &stemmed;
-            (table, sovra_core::file_index::lexical_match(source))
+            if let Some(table) = self.language_table(&db, language)? {
+                stemmed = language.stem_text(&query.text);
+                source = &stemmed;
+                (table, sovra_core::file_index::lexical_match(source))
+            } else {
+                // Still being prepared: exact words are found meanwhile.
+                ("index_fts".into(), terms)
+            }
         } else if query
             .text
             .chars()
@@ -599,6 +673,43 @@ impl FileIndex for LocalFileIndex {
             Some(any) if found.is_empty() && any != terms => run(&any),
             _ => Ok(found),
         }
+    }
+
+    /// One connection and one compiled statement for the whole list, instead of
+    /// opening the database once per passage.
+    fn read_many(&self, references: &[PassageRef]) -> Vec<Result<IndexPassage, IndexError>> {
+        let gone = || {
+            IndexError("This indexed passage is no longer current or its folder was removed. Search again.".into())
+        };
+        let sql = format!(
+            "{PASSAGES} WHERE f.root_id=?1 AND f.id=?2 AND v.id=?3 AND vc.ordinal=?4 AND f.available=1 AND f.current_version=v.id"
+        );
+        let db = match self.connect() {
+            Ok(db) => db,
+            Err(error) => return references.iter().map(|_| Err(error.clone())).collect(),
+        };
+        let mut statement = match db.prepare(&sql) {
+            Ok(statement) => statement,
+            Err(error) => return references.iter().map(|_| Err(db_error(&error))).collect(),
+        };
+        references
+            .iter()
+            .map(|reference| {
+                statement
+                    .query_row(
+                        params![
+                            reference.root_id,
+                            reference.file_id,
+                            reference.version_id,
+                            reference.ordinal
+                        ],
+                        passage,
+                    )
+                    .optional()
+                    .map_err(|error| db_error(&error))?
+                    .ok_or_else(gone)
+            })
+            .collect()
     }
 
     fn read(&self, reference: &PassageRef) -> Result<IndexPassage, IndexError> {
@@ -645,13 +756,80 @@ fn get_root(db: &Connection, id: &str) -> Result<IndexedRoot, IndexError> {
     decode(&value)
 }
 
+/// Saves everything but the training mark, which only [`set_train_mark`]
+/// writes: a scan holds its copy of the folder for minutes, and saving that
+/// copy must not undo a mark changed meanwhile.
 fn save_root(db: &Connection, root: &IndexedRoot) -> Result<(), IndexError> {
     db.execute(
-        "UPDATE index_roots SET details=?2 WHERE id=?1",
+        "UPDATE index_roots SET details=json_set(?2,'$.train_ok',json(CASE WHEN json_extract(details,'$.train_ok') THEN 'true' ELSE 'false' END)) WHERE id=?1",
         params![root.id, encode(root)?],
     )
     .map_err(|error| db_error(&error))?;
     Ok(())
+}
+
+fn set_train_mark(db: &Connection, id: &str, enabled: bool) -> Result<(), IndexError> {
+    let changed = db
+        .execute(
+            "UPDATE index_roots SET details=json_set(details,'$.train_ok',json(?2)) WHERE id=?1",
+            params![id, if enabled { "true" } else { "false" }],
+        )
+        .map_err(|error| db_error(&error))?;
+    if changed == 0 {
+        return Err(IndexError(
+            "This folder is no longer indexed. Choose it again.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Current text of a folder's files in path order, one string per file, with
+/// the search headers taken off. Chunks of one file are contiguous slices of
+/// its text, so joining them restores the file.
+fn training_text(
+    db: &Connection,
+    root_id: &str,
+    max_bytes: usize,
+) -> Result<Vec<String>, IndexError> {
+    let mut statement = db
+        .prepare(
+            "SELECT f.id,c.body FROM index_files f JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_chunks c ON c.id=vc.chunk_id WHERE f.root_id=?1 AND f.available=1 ORDER BY f.path,vc.ordinal",
+        )
+        .map_err(|error| db_error(&error))?;
+    let mut rows = statement
+        .query([root_id])
+        .map_err(|error| db_error(&error))?;
+    let mut files: Vec<String> = Vec::new();
+    let mut current: Option<String> = None;
+    let mut total = 0usize;
+    while total < max_bytes
+        && let Some(row) = rows.next().map_err(|error| db_error(&error))?
+    {
+        let file: String = row.get(0).map_err(|error| db_error(&error))?;
+        let body: String = row.get(1).map_err(|error| db_error(&error))?;
+        let wording = sovra_core::file_index::passage_wording(&body);
+        let wording = &wording[..wording.floor_char_boundary(max_bytes - total)];
+        total += wording.len();
+        if current.as_deref() != Some(file.as_str()) {
+            current = Some(file);
+            files.push(String::new());
+        }
+        if let Some(text) = files.last_mut() {
+            text.push_str(wording);
+        }
+    }
+    files.retain(|text| !text.trim().is_empty());
+    Ok(files)
+}
+
+fn training_size(db: &Connection, root_id: &str) -> Result<u64, IndexError> {
+    db.query_row(
+        "SELECT COALESCE(SUM(length(CAST(c.body AS BLOB))),0) FROM index_files f JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_chunks c ON c.id=vc.chunk_id WHERE f.root_id=?1 AND f.available=1",
+        [root_id],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|bytes| u64::try_from(bytes).unwrap_or_default())
+    .map_err(|error| db_error(&error))
 }
 
 fn encode(root: &IndexedRoot) -> Result<String, IndexError> {
@@ -728,8 +906,16 @@ fn io_error(error: &std::io::Error) -> IndexError {
         error.kind()
     ))
 }
+const DB_ERROR: &str = "The local file index could not be updated: ";
+
 fn db_error(error: &rusqlite::Error) -> IndexError {
     IndexError(format!(
-        "The local file index could not be updated: {error}. Check available disk space and retry."
+        "{DB_ERROR}{error}. Check available disk space and retry."
     ))
+}
+
+/// Whether an error came from the database (busy, full, damaged) and not from the
+/// content being worked on.
+fn is_db_error(error: &IndexError) -> bool {
+    error.0.starts_with(DB_ERROR)
 }

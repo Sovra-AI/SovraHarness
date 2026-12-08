@@ -11,6 +11,7 @@ mod relations;
 mod table;
 pub use relations::Statement;
 pub mod topology;
+use crate::LocalZone;
 use rust_stemmers::{Algorithm, Stemmer};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -295,16 +296,23 @@ pub struct SourceAnalysis {
     pub bytes_read: usize,
 }
 
-pub fn analyze(text: &str, options: &AnalysisOptions) -> Result<SourceAnalysis, &'static str> {
-    analyze_with_limits(text, options, AnalysisScope::Preview)
+/// Analyze `text`. Dated readings count in minute, hour and day windows on
+/// `zone`'s clock, the person's own, which the runtime hands in.
+pub fn analyze(
+    text: &str,
+    options: &AnalysisOptions,
+    zone: &LocalZone,
+) -> Result<SourceAnalysis, &'static str> {
+    analyze_with_limits(text, options, AnalysisScope::Preview, zone)
 }
 
 /// Analyze an indexing window, retaining every recognized relationship in that window.
-pub fn analyze_indexed(text: &str) -> Result<SourceAnalysis, &'static str> {
+pub fn analyze_indexed(text: &str, zone: &LocalZone) -> Result<SourceAnalysis, &'static str> {
     analyze_with_limits(
         text,
         &AnalysisOptions::default(),
         AnalysisScope::IndexWindow,
+        zone,
     )
 }
 
@@ -326,6 +334,7 @@ fn analyze_with_limits(
     text: &str,
     options: &AnalysisOptions,
     scope: AnalysisScope,
+    zone: &LocalZone,
 ) -> Result<SourceAnalysis, &'static str> {
     options.validate()?;
     let end = text.floor_char_boundary(text.len().min(MAX_ANALYSIS_BYTES));
@@ -341,7 +350,7 @@ fn analyze_with_limits(
     if !inspect_mask(slice, options.mask_radius, &mut findings) {
         let table = table::parse(slice);
         if let Some(data) = &table {
-            table::inspect(data, options, &mut findings, &mut quantities, scope);
+            table::inspect(data, options, &mut findings, &mut quantities, scope, zone);
         }
         statements = relations::inspect(
             slice,
@@ -501,7 +510,7 @@ fn inspect_statements(
         if dates < scope.limit(5) {
             for word in &words {
                 let token = word.trim_matches(['(', ')', '.', ',', ';', '"']);
-                if table::timestamp(token).is_some() {
+                if table::is_date(token) {
                     dates += 1;
                     add(
                         FindingKind::Chronology,
@@ -530,7 +539,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        let a = analyze(csv, &options).unwrap();
+        let a = analyze(csv, &options, &LocalZone::utc()).unwrap();
         let details: Vec<_> = a.findings.iter().map(|f| f.detail.as_str()).collect();
         assert!(
             details
@@ -553,7 +562,8 @@ mod tests {
                 &AnalysisOptions {
                     window_seconds: 0,
                     ..options
-                }
+                },
+                &LocalZone::utc()
             )
             .is_err()
         );
@@ -577,7 +587,7 @@ mod table_formats {
             ..Default::default()
         };
         let md = "| sensor | value | unit |\n|---|---:|---|\n| left | 0.5 | kg |";
-        let result = analyze(md, &options).unwrap();
+        let result = analyze(md, &options, &LocalZone::utc()).unwrap();
         assert!(
             result
                 .findings
@@ -592,7 +602,7 @@ mod table_formats {
         }));
         let data =
             "```csv\nsubject,predicate,object\ngarden:Juniper,botany:contains,botany:seed\n```";
-        let result = analyze(data, &options).unwrap();
+        let result = analyze(data, &options, &LocalZone::utc()).unwrap();
         assert_eq!(result.statements[0].line, 3);
         assert_eq!(result.statements[0].predicate, "botany:contains");
         assert!(

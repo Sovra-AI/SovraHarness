@@ -3,7 +3,7 @@
 //! The repository's `SKILL.md` folders become skills and its MCP manifests become
 //! suggested connections, assembled into an ordinary version 1 package.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -189,6 +189,10 @@ impl GitHubPin {
     }
 }
 
+/// Most "left out" notes kept about same-named skills, so a repository of
+/// thousands cannot fill the screen.
+const MAX_LEFT_OUT_NOTES: usize = 64;
+
 /// What to download from a repository's file list.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RepositoryPlan {
@@ -256,7 +260,8 @@ pub fn plan_repository(tree_json: &[u8]) -> Result<RepositoryPlan, SkillError> {
         .collect();
     paths.sort();
     let mut plan = RepositoryPlan::default();
-    let mut names = BTreeSet::new();
+    // Each skill name with the path kept for it.
+    let mut names: BTreeMap<Option<String>, String> = BTreeMap::new();
     for (path, size) in &paths {
         let (path, size) = (path.clone(), *size);
         if path == ".mcp.json" || path == ".claude-plugin/plugin.json" || path == CODE_MANIFEST_PATH
@@ -282,7 +287,20 @@ pub fn plan_repository(tree_json: &[u8]) -> Result<RepositoryPlan, SkillError> {
             continue;
         }
         let folder = parts.last().map(|name| (*name).to_owned());
-        if names.contains(&folder) {
+        if let Some(kept) = names.get(&folder) {
+            // The same skill copied into `.claude/` (for example `skills/` and
+            // `.claude/skills/`) is one skill. Two folders of the same name
+            // anywhere else are different skills, and only one can be kept: say so.
+            if !kept.starts_with(".claude/")
+                && !path.starts_with(".claude/")
+                && plan.left_out.len() < MAX_LEFT_OUT_NOTES
+            {
+                plan.left_out.push(format!(
+                    "{} in {} (another skill in this repository has the same name)",
+                    skill_label(folder.as_deref()),
+                    skill_directory(&path)
+                ));
+            }
             continue;
         }
         if size > MAX_GITHUB_FILE_BYTES as u64 {
@@ -292,9 +310,8 @@ pub fn plan_repository(tree_json: &[u8]) -> Result<RepositoryPlan, SkillError> {
             ));
             continue;
         }
-        // The same skill copied into two places (for example `skills/` and
-        // `.claude/skills/`) is one skill; the first usable path in sorted order wins.
-        names.insert(folder.clone());
+        // The first usable path in sorted order wins.
+        names.insert(folder.clone(), path.clone());
         plan.skills.push(SkillPlan {
             folder,
             path,
@@ -310,13 +327,15 @@ pub fn plan_repository(tree_json: &[u8]) -> Result<RepositoryPlan, SkillError> {
             "This repository has sovra-plugin.json but no plugin.wasm beside it at the top of the repository.",
         ));
     }
-    plan_resources(&mut plan, &paths);
+    // Checked before the files are sorted into skills: a repository refused for
+    // its size should cost nothing more to refuse.
     if plan.skills.len() > MAX_GITHUB_SKILLS {
         return Err(SkillError(format!(
             "This repository has {} skills. Sovra can add up to {MAX_GITHUB_SKILLS} from one repository.",
             plan.skills.len()
         )));
     }
+    plan_resources(&mut plan, &paths);
     if plan.skills.is_empty() && plan.manifests.is_empty() {
         return Err(nothing_to_add(&plan.left_out));
     }
@@ -606,31 +625,35 @@ fn skill_directory(path: &str) -> &str {
 /// chosen first across the whole repository, so a few large schema files in one
 /// skill cannot use up the budget of every skill listed after it.
 fn plan_resources(plan: &mut RepositoryPlan, paths: &[(String, u64)]) {
-    let directories: Vec<String> = plan
+    let directories: HashMap<String, usize> = plan
         .skills
         .iter()
-        .map(|skill| skill_directory(&skill.path).to_owned())
+        .enumerate()
+        .map(|(index, skill)| (skill_directory(&skill.path).to_owned(), index))
         .collect();
     let mut candidates = Vec::new();
     for (path, size) in paths {
         if path.ends_with("/SKILL.md") || path == "SKILL.md" {
             continue;
         }
-        // The deepest skill folder containing the file owns it.
-        let owner = directories
-            .iter()
-            .enumerate()
-            .filter_map(|(index, directory)| {
-                let relative = if directory.is_empty() {
-                    Some(path.as_str())
+        // The deepest skill folder containing the file owns it: walk up from the
+        // file's own folder to the repository root, one lookup per level.
+        let mut folder = path.as_str();
+        let owner = loop {
+            folder = folder.rsplit_once('/').map_or("", |(parent, _)| parent);
+            if let Some(index) = directories.get(folder) {
+                let relative = if folder.is_empty() {
+                    path.as_str()
                 } else {
-                    path.strip_prefix(directory.as_str())
-                        .and_then(|rest| rest.strip_prefix('/'))
+                    &path[folder.len() + 1..]
                 };
-                relative.map(|relative| (index, directory.len(), relative))
-            })
-            .max_by_key(|(_, depth, _)| *depth);
-        let Some((index, _, relative)) = owner else {
+                break Some((*index, relative));
+            }
+            if folder.is_empty() {
+                break None;
+            }
+        };
+        let Some((index, relative)) = owner else {
             continue;
         };
         if !valid_resource_path(relative)

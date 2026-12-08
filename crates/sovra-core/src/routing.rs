@@ -9,8 +9,13 @@
 
 use crate::web_search::{WEB_SEARCH_AGENT_ID, is_explicit_web_search, refuses_web_search};
 
-/// Words that only current facts can answer. Matched as whole words.
-const CURRENT_FACT_WORDS: &[&str] = &[
+/// Words that only current facts can answer, wherever they appear. Matched as whole
+/// words.
+const CURRENT_FACT_WORDS: &[&str] = &["news", "headlines", "weather", "forecast", "election"];
+
+/// Everyday words that mean current facts only inside a question that looks something
+/// up: "how are you today?" and "remind me tomorrow" are not questions for the web.
+const TIME_WORDS: &[&str] = &[
     "latest",
     "newest",
     "current",
@@ -21,16 +26,57 @@ const CURRENT_FACT_WORDS: &[&str] = &[
     "tomorrow",
     "recent",
     "recently",
-    "news",
-    "headlines",
-    "weather",
-    "forecast",
     "price",
     "prices",
     "score",
     "scores",
-    "election",
     "upcoming",
+];
+
+/// Words that open a question which looks something up.
+const LOOKUP_WORDS: &[&str] = &[
+    "what", "what's", "whats", "who", "who's", "when", "where", "which",
+];
+
+/// Words that make the message about this conversation, the person's own things, or
+/// the meaning of a word. None of those is on the web.
+const NOT_A_LOOKUP_WORDS: &[&str] = &[
+    "i",
+    "i'm",
+    "i've",
+    "i'll",
+    "i'd",
+    "my",
+    "me",
+    "we",
+    "we've",
+    "our",
+    "you",
+    "your",
+    "told",
+    "said",
+    "remind",
+    "schedule",
+    "mean",
+    "means",
+    "meaning",
+    "define",
+    "definition",
+    "explain",
+];
+
+/// Polite openings that say "you" or "me" without being about the conversation.
+const POLITE_PHRASES: &[&[&str]] = &[
+    &["can", "you"],
+    &["could", "you"],
+    &["would", "you"],
+    &["will", "you"],
+    &["do", "you", "know"],
+    &["tell", "me"],
+    &["show", "me"],
+    &["give", "me"],
+    &["find", "me"],
+    &["let", "me", "know"],
 ];
 
 /// Phrases that only current facts can answer.
@@ -79,9 +125,16 @@ pub fn required_delegate<'a>(
         {
             return Some("CommunicationsAgent");
         }
+        // "Remind me to check the weather tomorrow" is a job for the reminder helper;
+        // forcing a search would mean no reminder is made.
+        let reminder = offered.contains(&"SchedulerAgent")
+            && words
+                .iter()
+                .any(|w| matches!(w.as_str(), "remind" | "reminder" | "schedule"));
         // "Do not search the web" is an instruction, not a search request.
         (!refuses_web_search(latest_user_text)
-            && (is_explicit_web_search(latest_user_text) || needs_current_facts(latest_user_text)))
+            && (is_explicit_web_search(latest_user_text)
+                || (!reminder && needs_current_facts(latest_user_text))))
         .then_some(WEB_SEARCH_AGENT_ID)
     })?;
     offered.iter().copied().find(|tool| *tool == wanted)
@@ -90,20 +143,54 @@ pub fn required_delegate<'a>(
 /// True when the question asks about something that changes over time, so an
 /// answer from a model's training data would be stale. Messages carrying code
 /// are left to the orchestrator: "the current directory" is not news.
+///
+/// A word such as "news" or "weather" is enough. A word such as "today" or "price" is
+/// not: it counts only in a question that looks something up and is not about the
+/// conversation itself.
 pub fn needs_current_facts(text: &str) -> bool {
     if text.contains("```") {
         return false;
     }
-    let lower = text.to_lowercase();
+    let lower = text.to_lowercase().replace('’', "'");
     let words: Vec<&str> = lower
-        .split(|c: char| !c.is_alphanumeric())
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
         .filter(|word| !word.is_empty())
         .collect();
     let joined = words.join(" ");
-    words.iter().any(|word| CURRENT_FACT_WORDS.contains(word))
-        || CURRENT_FACT_PHRASES
+    let has_phrase = |phrase: &str| format!(" {joined} ").contains(&format!(" {phrase} "));
+    if words.iter().any(|word| CURRENT_FACT_WORDS.contains(word))
+        || CURRENT_FACT_PHRASES.iter().any(|phrase| has_phrase(phrase))
+    {
+        return true;
+    }
+    if !words.iter().any(|word| TIME_WORDS.contains(word)) {
+        return false;
+    }
+    let looks_up = lower.contains('?')
+        || words.iter().any(|word| LOOKUP_WORDS.contains(word))
+        || has_phrase("how much")
+        || has_phrase("is there");
+    looks_up && !about_the_conversation(&words)
+}
+
+/// True when the words left after polite openings ("can you tell me…") still speak of
+/// the person, the assistant or what was said, or ask what a word means.
+fn about_the_conversation(words: &[&str]) -> bool {
+    let mut at = 0;
+    while at < words.len() {
+        let polite = POLITE_PHRASES
             .iter()
-            .any(|phrase| format!(" {joined} ").contains(&format!(" {phrase} ")))
+            .find(|phrase| words[at..].starts_with(phrase));
+        if let Some(phrase) = polite {
+            at += phrase.len();
+            continue;
+        }
+        if NOT_A_LOOKUP_WORDS.contains(&words[at]) {
+            return true;
+        }
+        at += 1;
+    }
+    false
 }
 
 #[cfg(test)]
@@ -204,6 +291,59 @@ mod tests {
                 "{question}"
             );
         }
+    }
+
+    /// Regression: any message holding "today", "tomorrow", "current" or "price" was
+    /// sent to the search helper, replacing a greeting or a reminder with a web search.
+    #[test]
+    fn everyday_time_words_alone_do_not_force_a_web_search() {
+        for prompt in [
+            "Good morning, how are you today?",
+            "Remind me tomorrow to call mum",
+            "What did I tell you yesterday?",
+            "Summarise what we decided today",
+            "Explain how alternating current works",
+            "What does a credit score mean?",
+            "What is my current plan?",
+            "The price was fine, thanks",
+        ] {
+            assert_eq!(required_delegate(prompt, &OFFERED, None), None, "{prompt}");
+        }
+        for question in [
+            "What is the latest stable release of Rust?",
+            "What is the price of gold right now",
+            "What's the current price of bitcoin?",
+            "Can you tell me the current price of bitcoin?",
+            "Who is the current prime minister of Japan?",
+            "Is the museum open today?",
+            "How much is a train ticket to Leeds today",
+        ] {
+            assert_eq!(
+                required_delegate(question, &OFFERED, None),
+                Some(WEB_SEARCH_AGENT_ID),
+                "{question}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reminder_goes_to_the_reminder_helper_not_the_web() {
+        let offered = [WEB_SEARCH_AGENT_ID, "SchedulerAgent"];
+        for prompt in [
+            "Remind me to check the weather tomorrow",
+            "Schedule the news summary for 8am",
+        ] {
+            assert_eq!(required_delegate(prompt, &offered, None), None, "{prompt}");
+        }
+        // Without the reminder helper the weather question is still looked up.
+        assert_eq!(
+            required_delegate("Remind me to check the weather tomorrow", &OFFERED, None),
+            Some(WEB_SEARCH_AGENT_ID)
+        );
+        assert_eq!(
+            required_delegate("Search the web for a reminder app", &offered, None),
+            Some(WEB_SEARCH_AGENT_ID)
+        );
     }
 
     #[test]

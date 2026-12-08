@@ -42,7 +42,10 @@ impl std::fmt::Debug for Microsoft {
 impl Microsoft {
     pub fn new(vault: Arc<dyn AsyncSecretVault>) -> Result<Self, MicrosoftError> {
         let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
+            // The whole-exchange limit for the small JSON calls. A file download
+            // sets its own longer limit; `read_timeout` still ends a stalled one.
+            .timeout(http::REQUEST_TIMEOUT)
+            .read_timeout(http::REQUEST_TIMEOUT)
             .connect_timeout(Duration::from_secs(10))
             .redirect(reqwest::redirect::Policy::none())
             .user_agent("Sovra")
@@ -370,27 +373,86 @@ impl MicrosoftSession for Session {
             }
             state.retry_at = None;
         }
-        let access = match self.access(&mut state).await {
-            Ok(access) => access,
-            Err(error) => {
-                remember_throttle(&mut state, &error);
-                return Err(error);
-            }
-        };
-        if !state.stored.account.active(request.service()) {
-            // A refresh can return narrower grants. Reconnect so runtime replaces
-            // its old permission snapshot with the permissions actually granted.
-            return Err(MicrosoftError::SignInNeeded);
-        }
-        let result = api::call(&self.http, &self.endpoints.graph, &access, &request).await;
-        if matches!(result, Err(MicrosoftError::SignInNeeded)) {
-            state.access = None;
-        }
+        // A rejected access token says nothing about the saved sign-in: the token
+        // may have lapsed while the computer slept or been withdrawn early. Renew
+        // it once and try again before telling the person to sign in.
+        let result = renewing_once(&mut GraphAttempt {
+            session: self,
+            state: &mut state,
+            request: &request,
+        })
+        .await;
         if let Err(error) = &result {
             remember_throttle(&mut state, error);
         }
         result
     }
+}
+
+/// One request and the access token it is sent with. A trait so the renewal rule
+/// below is tested without a network.
+#[async_trait::async_trait]
+trait Attempt: Send {
+    type Output: Send;
+    /// The current access token, renewed first when none is cached or it is stale.
+    async fn access(&mut self) -> Result<String, MicrosoftError>;
+    async fn send(&mut self, access: &str) -> Result<Self::Output, MicrosoftError>;
+    /// Drops the cached access token so the next `access` renews it.
+    fn forget_access(&mut self);
+}
+
+struct GraphAttempt<'a> {
+    session: &'a Session,
+    state: &'a mut SessionState,
+    request: &'a MicrosoftRequest,
+}
+
+#[async_trait::async_trait]
+impl Attempt for GraphAttempt<'_> {
+    type Output = MicrosoftOutput;
+
+    async fn access(&mut self) -> Result<String, MicrosoftError> {
+        let access = self.session.access(self.state).await?;
+        if !self.state.stored.account.active(self.request.service()) {
+            // A refresh can return narrower grants. Reconnect so runtime replaces
+            // its old permission snapshot with the permissions actually granted.
+            return Err(MicrosoftError::SignInNeeded);
+        }
+        Ok(access)
+    }
+
+    async fn send(&mut self, access: &str) -> Result<MicrosoftOutput, MicrosoftError> {
+        api::call(
+            &self.session.http,
+            &self.session.endpoints.graph,
+            access,
+            self.request,
+        )
+        .await
+    }
+
+    fn forget_access(&mut self) {
+        self.state.access = None;
+    }
+}
+
+/// Sends with the current access token. When Microsoft rejects that token (401),
+/// forgets it, gets a new one and sends once more. Only a failed renewal or a
+/// second rejection reaches the caller as "sign in again". A 401 means the request
+/// was refused before it ran, so sending it again cannot repeat a write.
+async fn renewing_once<A: Attempt>(attempt: &mut A) -> Result<A::Output, MicrosoftError> {
+    let token = attempt.access().await?;
+    let first = attempt.send(&token).await;
+    if !matches!(first, Err(MicrosoftError::SignInNeeded)) {
+        return first;
+    }
+    attempt.forget_access();
+    let token = attempt.access().await?;
+    let second = attempt.send(&token).await;
+    if matches!(second, Err(MicrosoftError::SignInNeeded)) {
+        attempt.forget_access();
+    }
+    second
 }
 
 fn remember_throttle(state: &mut SessionState, error: &MicrosoftError) {

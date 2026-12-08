@@ -12,15 +12,18 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use async_channel::Sender;
+use futures::StreamExt as _;
+use futures::stream::FuturesUnordered;
 use rmcp::ServiceExt as _;
 use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation};
 use rmcp::transport::TokioChildProcess;
 use serde_json::{Value, json};
 use sovra_core::AgUiWidget;
 use sovra_core::mcp::{
-    McpToolInfo, TOOL_FAILED_TEXT, parse_tool_list, parse_tool_text, parse_tool_widget,
+    McpToolInfo, TOOL_FAILED_TEXT, ToolList, parse_tool_list_bounded, parse_tool_text,
+    parse_tool_widget,
 };
-use tokio::io::{AsyncBufReadExt as _, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, BufReader};
 use tokio::sync::{Mutex, oneshot};
 
 /// First start may download the program (`npx -y`), which can take a while.
@@ -31,10 +34,17 @@ const HEALTH_EVERY: Duration = Duration::from_secs(3);
 /// Error-output lines kept for the "what went wrong" message.
 const STDERR_LINES: usize = 12;
 const STDERR_LINE_BYTES: usize = 300;
+/// Most of one error-output line read into memory; the rest of it is skipped.
+const STDERR_READ_BYTES: u64 = 4 * 1024;
+/// Tool calls one program answers at the same time; more wait their turn.
+const CALLS_AT_ONCE: usize = 8;
 
 /// What to start. `private_env` values come from the keychain.
 pub(super) struct ProgramSpec {
     pub id: String,
+    /// Which start of this service this is. It comes back with every update, so
+    /// news from a program that was since replaced is not taken for the new one's.
+    pub generation: u64,
     pub program: String,
     pub args: Vec<String>,
     pub private_env: Vec<(String, String)>,
@@ -49,11 +59,18 @@ pub(super) struct ProgramSpec {
 pub(super) enum ProgramUpdate {
     Connected {
         id: String,
+        generation: u64,
         server_name: Option<String>,
         tools: Vec<McpToolInfo>,
+        /// Tools Sovra did not keep (see `parse_tool_list_bounded`).
+        left_out: Vec<String>,
     },
     /// It could not start, or it stopped by itself. `detail` is its last words.
-    Stopped { id: String, detail: String },
+    Stopped {
+        id: String,
+        generation: u64,
+        detail: String,
+    },
 }
 
 pub(super) struct ToolAnswer {
@@ -80,6 +97,8 @@ enum Request {
 
 /// A running program. Dropping it stops the program and its children.
 pub(super) struct ProgramHandle {
+    /// The start this handle belongs to (see [`ProgramSpec::generation`]).
+    pub(super) generation: u64,
     requests: Sender<Request>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -111,8 +130,13 @@ pub(super) fn start(
     handle: &tokio::runtime::Handle,
 ) -> ProgramHandle {
     let (requests, inbox) = async_channel::bounded(64);
+    let generation = spec.generation;
     let task = handle.spawn(run(spec, inbox, updates));
-    ProgramHandle { requests, task }
+    ProgramHandle {
+        generation,
+        requests,
+        task,
+    }
 }
 
 fn client_info() -> ClientConfig {
@@ -151,6 +175,7 @@ async fn run(
     updates: Sender<super::Input>,
 ) {
     let id = spec.id.clone();
+    let generation = spec.generation;
     let (base_env, search_path) = match &spec.environment {
         Some(environment) => (
             environment.variables().await,
@@ -191,7 +216,11 @@ async fn run(
                 format!("The program couldn't start: {error}")
             };
             let _ = updates
-                .send(super::Input::Program(ProgramUpdate::Stopped { id, detail }))
+                .send(super::Input::Program(ProgramUpdate::Stopped {
+                    id,
+                    generation,
+                    detail,
+                }))
                 .await;
             return;
         }
@@ -215,6 +244,7 @@ async fn run(
             return stopped(
                 &updates,
                 id,
+                generation,
                 &last_words,
                 "The program started but didn't answer.",
             )
@@ -224,6 +254,7 @@ async fn run(
             return stopped(
                 &updates,
                 id,
+                generation,
                 &last_words,
                 "The program took too long to start.",
             )
@@ -234,30 +265,47 @@ async fn run(
         .peer_info()
         .and_then(|info| info.server_info.as_ref().map(|server| server.name.clone()))
         .filter(|name| !name.trim().is_empty());
-    let tools = match tokio::time::timeout(CALL_TIMEOUT, client.list_all_tools()).await {
-        Ok(Ok(tools)) => serde_json::to_value(&tools)
-            .map(|tools| parse_tool_list(&json!({ "tools": tools })))
-            .unwrap_or_default(),
-        Ok(Err(error)) => {
-            tracing::warn!(service_id = %id, %error, "program did not list its tools");
-            Vec::new()
-        }
-        Err(_) => Vec::new(),
-    };
-    tracing::info!(service_id = %id, tools = tools.len(), "program connected");
+    let ToolList { tools, left_out } =
+        match tokio::time::timeout(CALL_TIMEOUT, client.list_all_tools()).await {
+            Ok(Ok(tools)) => serde_json::to_value(&tools)
+                .map(|tools| parse_tool_list_bounded(&json!({ "tools": tools })))
+                .unwrap_or_default(),
+            Ok(Err(error)) => {
+                tracing::warn!(service_id = %id, %error, "program did not list its tools");
+                ToolList::default()
+            }
+            Err(_) => ToolList::default(),
+        };
+    tracing::info!(
+        service_id = %id,
+        tools = tools.len(),
+        left_out = left_out.len(),
+        "program connected"
+    );
     let _ = updates
         .send(super::Input::Program(ProgramUpdate::Connected {
             id: id.clone(),
+            generation,
             server_name,
             tools,
+            left_out,
         }))
         .await;
 
     let mut health = tokio::time::interval(HEALTH_EVERY);
     health.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let is_pi_server = spec
+        .args
+        .first()
+        .is_some_and(|arg| arg == sovra_core::raspberry_pi::SERVER_FLAG);
+    // Calls in flight. They are polled here beside the inbox and the health
+    // check, so one slow tool holds up neither the next call nor the notice that
+    // the program quit. Dropping one (the caller gave up, or this task ends)
+    // tells the program to cancel that request.
+    let mut calls = FuturesUnordered::new();
     loop {
         tokio::select! {
-            request = inbox.recv() => {
+            request = inbox.recv(), if calls.len() < CALLS_AT_ONCE => {
                 let Ok(Request::Call { tool, arguments, mut reply }) = request else {
                     break;
                 };
@@ -266,35 +314,55 @@ async fn run(
                     Value::Object(map) => Some(map),
                     _ => None,
                 };
-                let deadline = if spec.args.first().is_some_and(|arg| arg == sovra_core::raspberry_pi::SERVER_FLAG) && params.name == "deploy_project" { Duration::from_mins(30) } else { CALL_TIMEOUT };
-                let result = tokio::select! { () = reply.closed() => continue, result = tokio::time::timeout(deadline, client.call_tool(params)) => result };
-                let answer = match result {
-                    Ok(Ok(result)) => serde_json::to_value(&result)
-                        .ok()
-                        .and_then(|value| {
-                            let text = parse_tool_text(&value);
-                            let widget = parse_tool_widget(&value);
-                            (!text.is_empty()).then_some(ToolAnswer { text, widget })
-                        })
-                        .unwrap_or_else(ToolAnswer::failed),
-                    Ok(Err(error)) => {
-                        tracing::warn!(service_id = %id, %error, "program tool call failed");
-                        ToolAnswer::failed()
-                    }
-                    Err(_) => ToolAnswer {
-                        text: "The service took too long to answer.".to_owned(),
-                        widget: None,
-                    },
+                let deadline = if is_pi_server && params.name == "deploy_project" {
+                    Duration::from_mins(30)
+                } else {
+                    CALL_TIMEOUT
                 };
-                let _ = reply.send(answer);
+                let (client, id) = (&client, &id);
+                calls.push(async move {
+                    let result = tokio::select! {
+                        () = reply.closed() => return,
+                        result = tokio::time::timeout(deadline, client.call_tool(params)) => result,
+                    };
+                    let answer = match result {
+                        Ok(Ok(result)) => serde_json::to_value(&result)
+                            .ok()
+                            .and_then(|value| {
+                                let text = parse_tool_text(&value);
+                                let widget = parse_tool_widget(&value);
+                                (!text.is_empty()).then_some(ToolAnswer { text, widget })
+                            })
+                            .unwrap_or_else(ToolAnswer::failed),
+                        Ok(Err(error)) => {
+                            tracing::warn!(service_id = %id, %error, "program tool call failed");
+                            ToolAnswer::failed()
+                        }
+                        Err(_) => ToolAnswer {
+                            text: "The service took too long to answer.".to_owned(),
+                            widget: None,
+                        },
+                    };
+                    let _ = reply.send(answer);
+                });
             }
+            Some(()) = calls.next(), if !calls.is_empty() => {}
             _ = health.tick() => {
                 if client.is_transport_closed() || client.is_closed() {
-                    return stopped(&updates, id, &last_words, "The program stopped by itself.").await;
+                    drop(calls);
+                    return stopped(
+                        &updates,
+                        id,
+                        generation,
+                        &last_words,
+                        "The program stopped by itself.",
+                    )
+                    .await;
                 }
             }
         }
     }
+    drop(calls);
     // Paused or removed: close politely; the group guard ends any leftovers.
     let _ = tokio::time::timeout(Duration::from_secs(3), client.cancel()).await;
 }
@@ -302,6 +370,7 @@ async fn run(
 async fn stopped(
     updates: &Sender<super::Input>,
     id: String,
+    generation: u64,
     last_words: &Mutex<VecDeque<String>>,
     fallback: &str,
 ) {
@@ -317,28 +386,96 @@ async fn stopped(
         )
     };
     let _ = updates
-        .send(super::Input::Program(ProgramUpdate::Stopped { id, detail }))
+        .send(super::Input::Program(ProgramUpdate::Stopped {
+            id,
+            generation,
+            detail,
+        }))
         .await;
 }
 
-async fn collect_stderr(
-    stderr: tokio::process::ChildStderr,
+/// Keeps the program's last error-output lines. It reads bytes, not text, and
+/// keeps reading to the end whatever arrives: a byte that is not valid text or a
+/// huge line must never make Sovra close the pipe, which would end a program
+/// the next time it wrote to it.
+async fn collect_stderr<R: AsyncRead + Unpin>(
+    stderr: R,
     sink: std::sync::Arc<Mutex<VecDeque<String>>>,
 ) {
-    let mut lines = BufReader::new(stderr).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
+    let mut reader = BufReader::new(stderr);
+    let mut bytes = Vec::new();
+    loop {
+        bytes.clear();
+        let read = (&mut reader)
+            .take(STDERR_READ_BYTES)
+            .read_until(b'\n', &mut bytes)
+            .await;
+        if !matches!(read, Ok(length) if length > 0) {
+            break;
         }
-        let mut kept: String = line.chars().take(STDERR_LINE_BYTES).collect();
-        if kept.len() < line.len() {
-            kept.push('…');
+        // A line longer than the bound: the rest of it is read and dropped.
+        if !bytes.ends_with(b"\n") && !skip_line(&mut reader).await {
+            keep_line(&bytes, &sink).await;
+            break;
         }
-        let mut buffer = sink.lock().await;
-        if buffer.len() == STDERR_LINES {
-            buffer.pop_front();
+        keep_line(&bytes, &sink).await;
+    }
+}
+
+/// Reads and drops up to the next line end. `false` at the end of the output.
+async fn skip_line<R: AsyncBufRead + Unpin>(reader: &mut R) -> bool {
+    loop {
+        let Ok(buffer) = reader.fill_buf().await else {
+            return false;
+        };
+        if buffer.is_empty() {
+            return false;
         }
-        buffer.push_back(kept);
+        let (used, found) = match buffer.iter().position(|byte| *byte == b'\n') {
+            Some(index) => (index + 1, true),
+            None => (buffer.len(), false),
+        };
+        reader.consume(used);
+        if found {
+            return true;
+        }
+    }
+}
+
+async fn keep_line(bytes: &[u8], sink: &Mutex<VecDeque<String>>) {
+    let text = String::from_utf8_lossy(bytes);
+    let line = text.trim();
+    if line.is_empty() {
+        return;
+    }
+    let mut kept: String = line.chars().take(STDERR_LINE_BYTES).collect();
+    if kept.len() < line.len() {
+        kept.push('…');
+    }
+    let mut buffer = sink.lock().await;
+    if buffer.len() == STDERR_LINES {
+        buffer.pop_front();
+    }
+    buffer.push_back(kept);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn error_output_is_read_to_the_end_whatever_it_holds() {
+        let mut output = b"caf\xff broken text\n".to_vec();
+        // One line with no end for a megabyte: bounded in memory, then skipped.
+        output.extend(std::iter::repeat_n(b'x', 1024 * 1024));
+        output.extend_from_slice(b"\n\nlast words\nno line end");
+        let sink = std::sync::Arc::new(Mutex::new(VecDeque::new()));
+        collect_stderr(output.as_slice(), std::sync::Arc::clone(&sink)).await;
+        let lines: Vec<String> = sink.lock().await.iter().cloned().collect();
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert_eq!(lines[0], "caf\u{fffd} broken text");
+        assert!(lines[1].starts_with("xxxx") && lines[1].chars().count() <= STDERR_LINE_BYTES + 1);
+        assert_eq!(lines[2], "last words");
+        assert_eq!(lines[3], "no line end");
     }
 }

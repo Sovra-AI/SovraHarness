@@ -582,8 +582,8 @@ impl TrainingBase {
     }
 }
 
-/// The text a run learns from. Always an explicit choice: never chats, memories,
-/// folders or shared notes.
+/// The text a run learns from. Always an explicit choice: never chats or shared
+/// notes, and knowledge only where the person marked it OK to train on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrainingSource {
     Sample,
@@ -591,6 +591,10 @@ pub enum TrainingSource {
     /// A plain-text file the person picked. Core only checks the name; the runtime
     /// reads it, bounded, and turns it into text.
     File(PathBuf),
+    /// The folders, saved work and About you details marked OK to train on, as
+    /// they are when the run starts. The runtime reads them and
+    /// [`super::assemble`] decides the text.
+    Knowledge,
 }
 
 /// Checks that `text` is usable for training: 32 bytes to 4 MiB, not blank.
@@ -630,13 +634,13 @@ impl TrainingSource {
         Ok(match self {
             Self::Sample => Some(SAMPLE_TEXT),
             Self::Text(text) => Some(text),
-            Self::File(_) => None,
+            Self::File(_) | Self::Knowledge => None,
         })
     }
 
     pub fn validate(&self) -> Result<(), TrainingError> {
         match self {
-            Self::Sample => Ok(()),
+            Self::Sample | Self::Knowledge => Ok(()),
             Self::Text(text) => check_text(text),
             Self::File(path) => {
                 let named = path.file_name().is_some();
@@ -662,7 +666,7 @@ impl TrainingSource {
     /// The chosen file's name without its folders, cut to a displayable length.
     pub fn file_name(&self) -> Option<String> {
         match self {
-            Self::Sample | Self::Text(_) => None,
+            Self::Sample | Self::Text(_) | Self::Knowledge => None,
             Self::File(path) => display_name(path),
         }
     }
@@ -674,6 +678,7 @@ impl TrainingSource {
                 Self::Sample => SourceKind::Sample,
                 Self::Text(_) => SourceKind::Text,
                 Self::File(_) => SourceKind::File,
+                Self::Knowledge => SourceKind::Knowledge,
             },
             bytes: bytes as u64,
             file_name: self.file_name(),
@@ -697,6 +702,8 @@ pub enum SourceKind {
     Sample,
     Text,
     File,
+    /// Knowledge marked OK to train on.
+    Knowledge,
 }
 
 /// Which text a run uses, without the text.

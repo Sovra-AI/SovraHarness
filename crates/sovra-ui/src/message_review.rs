@@ -35,6 +35,19 @@ pub(crate) fn trust_prompt(
     })
 }
 
+/// What "Save" keeps: the message with who it was from and to, and how it went.
+fn receipt(message: &OutboundMessage) -> String {
+    format!(
+        "{}\nFrom: {}\nTo: {} ({})\n\n{}\n\n{}",
+        message.channel.label(),
+        message.sender,
+        message.recipient_label,
+        message.recipient_display(),
+        message.text,
+        message.delivery.label()
+    )
+}
+
 pub(crate) fn render(
     message: &OutboundMessage,
     index: usize,
@@ -114,32 +127,37 @@ pub(crate) fn render(
                     }),
             )
     });
-    let text = format!(
-        "{}\nFrom: {}\nTo: {} ({})\n\n{}\n\n{}",
-        message.channel.label(),
-        message.sender,
-        message.recipient_label,
-        message.recipient_display(),
-        message.text,
-        message.delivery.label()
-    );
-    let source = sovra_core::artifacts::ArtifactSource {
-        session_id: message.session_id.clone(),
-        message_id: message.id.clone(),
-        author: "Sovra".into(),
-        shared_from: String::new(),
-    };
+    let (save_id, save_session) = (message.id.clone(), message.session_id.clone());
     actions = actions.child(
         design::button(("message-review-save", index), "Save", cx)
             .ghost()
             .accessibility_label("Save this message and its receipt")
-            .on_click(move |_, _, cx| {
-                let draft =
-                    sovra_core::artifacts::draft_from_reply(&text, source.clone(), "Saved message");
+            // The receipt is written when Save is pressed, from the message as
+            // it is then; drawing the card copies no text.
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                let Some(message) = shell
+                    .state
+                    .connections
+                    .outbound_messages
+                    .iter()
+                    .find(|message| message.id == save_id && message.session_id == save_session)
+                else {
+                    return;
+                };
+                let draft = sovra_core::artifacts::draft_from_reply(
+                    &receipt(message),
+                    sovra_core::artifacts::ArtifactSource {
+                        session_id: message.session_id.clone(),
+                        message_id: message.id.clone(),
+                        author: "Sovra".into(),
+                        shared_from: String::new(),
+                    },
+                    "Saved message",
+                );
                 let _ = cx.global::<RuntimeClient>().0.send(Command::Artifacts(
                     sovra_core::artifacts::ArtifactCommand::Save(draft),
                 ));
-            }),
+            })),
     );
     v_flex()
         .id(("message-review", index))

@@ -25,7 +25,6 @@ const MAX_UNANSWERED_RESENDS: u32 = 3;
 const STOPPED: &str = "Stopped before it could be sent.";
 const CLOSED_MID_SEND: &str =
     "Sovra closed while this was being sent. Check the chat before sending it again.";
-const CLOSED: &str = "Sovra closed before this finished.";
 
 /// The exact work of an unfinished timed send.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -219,7 +218,7 @@ pub fn due_retries(book: &mut ScheduleBook, now: Timestamp) -> Vec<DueFire> {
         fires.push(DueFire {
             schedule_id: item.id.clone(),
             name: item.name.clone(),
-            prompt: fire_prompt(item),
+            prompt: fire_prompt(&item.name, &item.prompt),
             session_id: run.session_id.clone(),
             send: pending.send.clone(),
             research: pending.research.clone(),
@@ -256,7 +255,7 @@ pub fn recover_runs(book: &mut ScheduleBook, now: Timestamp) -> bool {
         let reason = if run.pending.is_some() {
             CLOSED_MID_SEND
         } else {
-            CLOSED
+            super::CLOSED_REASON
         };
         close(run, RunOutcome::Failed, Some(reason.to_owned()), now);
         changed = true;

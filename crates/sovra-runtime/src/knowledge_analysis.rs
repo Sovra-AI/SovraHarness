@@ -98,6 +98,8 @@ impl Sources {
             .acquire_owned()
             .await
             .map_err(|_| "Analysis stopped.".to_owned())?;
+        // Read now, so readings count on the person's clock even after a move.
+        let zone = crate::user_zone();
         let result = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             if let Some(media) = self.media {
@@ -110,7 +112,7 @@ impl Sources {
                     }
                 }
             }
-            Exploration::from_excerpts(excerpts, &request.options, notices)
+            Exploration::from_excerpts(excerpts, &request.options, &zone, notices)
         })
         .await
         .map_err(|_| "Analysis was interrupted.".to_owned())?
@@ -184,10 +186,9 @@ impl Sources {
                 .search_source_language(query, crate::now(), language)
                 .await
                 .map_err(|e| e.to_string())?;
-            MemoryContext {
-                sources,
-                ..Default::default()
-            }
+            let mut found = MemoryContext::default();
+            found.sources = sources;
+            found
         } else {
             reader.search(query).await.map_err(|e| e.to_string())?
         };
@@ -255,14 +256,9 @@ impl Sources {
         Ok(excerpts)
     }
 }
+/// When something was learned, on the person's clock with its offset written.
 fn iso_time(at: sovra_core::Timestamp) -> String {
-    time::OffsetDateTime::from_unix_timestamp(at.0.div_euclid(1000))
-        .ok()
-        .and_then(|t| {
-            t.format(&time::format_description::well_known::Rfc3339)
-                .ok()
-        })
-        .unwrap_or_else(|| format!("{} ms since 1970 UTC", at.0))
+    crate::user_zone().rfc3339(at)
 }
 fn file_excerpt(hit: IndexPassage) -> Excerpt {
     let wording = sovra_core::file_index::passage_wording(&hit.text);

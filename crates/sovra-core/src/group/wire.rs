@@ -13,7 +13,7 @@
 //! transport authenticates who is speaking (the QUIC handshake proves the key), so
 //! handlers receive a trusted [`DeviceId`] and decide everything else here, purely.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -21,6 +21,13 @@ use std::sync::Arc;
 /// Work the transport needs run in the background (one task per connection). The
 /// runtime provides this so every task has an owner and is cancelled on shutdown.
 pub type Spawn = Arc<dyn Fn(Pin<Box<dyn Future<Output = ()> + Send>>) + Send + Sync>;
+
+/// Runs a piece of plain computing (no waiting on the network) somewhere it does
+/// not hold up the async threads, and finishes when it has run. The runtime
+/// provides this; a transport uses it for work that takes a noticeable fraction
+/// of a second, such as packing or unpacking a message of several megabytes.
+pub type RunBlocking =
+    Arc<dyn Fn(Box<dyn FnOnce() + Send>) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -67,6 +74,88 @@ pub fn within_budget(ops: Vec<KnowledgeOp>, budget: usize) -> (Vec<KnowledgeOp>,
     (kept, trimmed)
 }
 
+/// [`within_budget`] over operations where they lie: only the ones kept are
+/// copied, and looking stops at the first that does not fit. For answering a
+/// catch-up from a long history without copying all of it to keep a megabyte.
+pub fn take_within_budget<'a>(
+    ops: impl IntoIterator<Item = &'a KnowledgeOp>,
+    budget: usize,
+) -> Vec<KnowledgeOp> {
+    let mut used = 0usize;
+    let mut kept = Vec::new();
+    for op in ops {
+        let size = serde_json::to_vec(op).map_or(usize::MAX, |bytes| bytes.len());
+        if !kept.is_empty() && used.saturating_add(size) > budget {
+            break;
+        }
+        used = used.saturating_add(size);
+        kept.push(op.clone());
+    }
+    kept
+}
+
+/// What a computer holds of one set of operations, in forty-odd bytes: how many,
+/// and a hash over their hashes in order. Two computers whose digests agree hold
+/// the same set, so a catch-up can start by comparing these instead of sending
+/// every hash it has (see [`PeerRequest::SyncCheck`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetDigest {
+    pub count: u64,
+    pub sum: super::keys::ContentHash,
+}
+
+impl SetDigest {
+    /// The digest of `hashes`. A cryptographic hash over the sorted hashes, not a
+    /// sum or an exclusive-or of them: those can be made to collide on purpose.
+    pub fn of(hashes: &BTreeSet<OpHash>) -> Self {
+        let mut hasher = Sha256::new();
+        hasher.update(b"sovra-set-digest-v1");
+        for hash in hashes {
+            hasher.update(hash.as_bytes());
+        }
+        Self {
+            count: u64::try_from(hashes.len()).unwrap_or(u64::MAX),
+            sum: super::keys::ContentHash(hasher.finalize().into()),
+        }
+    }
+}
+
+/// The digest of each lane's knowledge operations.
+pub fn knowledge_digests<'a>(
+    ops: impl IntoIterator<Item = &'a KnowledgeOp>,
+) -> BTreeMap<super::knowledge::LaneId, SetDigest> {
+    let mut lanes: BTreeMap<super::knowledge::LaneId, BTreeSet<OpHash>> = BTreeMap::new();
+    for op in ops {
+        lanes
+            .entry(op.unsigned().lane)
+            .or_default()
+            .insert(op.hash());
+    }
+    lanes
+        .iter()
+        .map(|(lane, hashes)| (*lane, SetDigest::of(hashes)))
+        .collect()
+}
+
+/// Whether two computers hold the same knowledge in every lane both may hold.
+/// A lane only one of them is in (a two-person space, a circle) is left out:
+/// nothing in it travels between them. A lane absent on one side counts as empty.
+pub fn same_knowledge(
+    roster: &GroupState,
+    (me, mine): (&DeviceId, &BTreeMap<super::knowledge::LaneId, SetDigest>),
+    (them, theirs): (&DeviceId, &BTreeMap<super::knowledge::LaneId, SetDigest>),
+) -> bool {
+    let lanes = super::space::lane_map(roster);
+    mine.keys()
+        .chain(theirs.keys())
+        .filter(|lane| {
+            lanes
+                .get(lane)
+                .is_some_and(|space| space.reaches(roster, me) && space.reaches(roster, them))
+        })
+        .all(|lane| mine.get(lane) == theirs.get(lane))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "request", rename_all = "snake_case")]
 pub enum PeerRequest {
@@ -83,6 +172,19 @@ pub enum PeerRequest {
         group: GroupId,
         membership: BTreeSet<OpHash>,
         knowledge: BTreeSet<OpHash>,
+        from: PeerAddress,
+    },
+    /// "Do you hold what I hold?": asked before a [`Self::Sync`], which lists
+    /// every hash and so grows with the group's history. Answered with
+    /// [`PeerResponse::SyncChecked`]; when both hold the same there is nothing
+    /// more to send. A computer on a Sovra from before this request cannot read
+    /// it and answers [`Refusal::Malformed`]: the asker then sends the full
+    /// `Sync`, as it always did.
+    SyncCheck {
+        group: GroupId,
+        membership: SetDigest,
+        /// Per lane, so two computers that share only some lanes can still agree.
+        knowledge: BTreeMap<super::knowledge::LaneId, SetDigest>,
         from: PeerAddress,
     },
     Push {
@@ -125,7 +227,7 @@ pub enum PeerRequest {
     /// computer's history goes (see `crate::swarm::audit::FleetAudit`).
     AuditSync {
         group: GroupId,
-        have: std::collections::BTreeMap<DeviceId, u64>,
+        have: BTreeMap<DeviceId, u64>,
     },
     /// Training between group computers: work packets for a shared run, finding
     /// such a run, and fetching finished models. Membership alone starts no work
@@ -134,6 +236,14 @@ pub enum PeerRequest {
     Training {
         group: GroupId,
         work: crate::training::TrainingPeerRequest,
+    },
+    /// Between admin computers only: "these are my invites, and these of yours I
+    /// spent", so any admin who is online can let an invited person in while the
+    /// inviting computer is off (see `group::may_hand_over_invites`).
+    Invites {
+        group: GroupId,
+        mine: Vec<super::pairing::SavedInvite>,
+        used: Vec<super::pairing::InviteId>,
     },
 }
 
@@ -151,6 +261,11 @@ pub enum PeerResponse {
         knowledge: Vec<KnowledgeOp>,
         want_membership: BTreeSet<OpHash>,
         want_knowledge: BTreeSet<OpHash>,
+    },
+    /// The answer to [`PeerRequest::SyncCheck`]: whether both computers hold the
+    /// same membership history and the same knowledge in every lane they share.
+    SyncChecked {
+        same: bool,
     },
     Accepted,
     /// A few short answers from the asked computer's own memory.
@@ -233,13 +348,15 @@ pub fn admits_request(
             };
         }
         PeerRequest::Sync { group, .. }
+        | PeerRequest::SyncCheck { group, .. }
         | PeerRequest::Push { group, .. }
         | PeerRequest::Ask { group, .. }
         | PeerRequest::Work { group, .. }
         | PeerRequest::WorkNext { group, .. }
         | PeerRequest::WorkCancel { group, .. }
         | PeerRequest::AuditSync { group, .. }
-        | PeerRequest::Training { group, .. } => group,
+        | PeerRequest::Training { group, .. }
+        | PeerRequest::Invites { group, .. } => group,
     };
     match roster {
         Some(state) if state.group != *group => Err(Refusal::WrongGroup),
@@ -335,6 +452,13 @@ pub enum TransportError {
 #[async_trait::async_trait]
 pub trait PeerHandler: Send + Sync {
     async fn handle(&self, from: DeviceId, request: PeerRequest) -> PeerResponse;
+    /// Whether `from` is a computer this one already knows (in one of its
+    /// groups). The transport holds far less for a computer that is not: the
+    /// only thing a stranger may send is a small request to join. The default
+    /// knows everyone, which keeps the full allowance.
+    async fn knows(&self, _from: DeviceId) -> bool {
+        true
+    }
 }
 
 /// Receives broadcasts on a topic. Broadcasts carry no trusted sender: handlers
@@ -386,6 +510,17 @@ pub trait GroupTransport: Send + Sync {
     fn route_to(&self, _device: &DeviceId) -> Option<Route> {
         None
     }
+    /// Moves this computer onto `relay` (checked by `group::check_relay`), or back
+    /// to the standard relays with `None`, without restarting. Fails, in words for
+    /// the log, when that can only happen on the next start. Transports without
+    /// relays (tests) have nothing to move.
+    async fn use_relay(&self, _relay: Option<String>) -> Result<(), String> {
+        Ok(())
+    }
+    /// Gives the transport somewhere to do heavy computing off the async threads
+    /// (see [`RunBlocking`]). Optional: without it, or for a transport with
+    /// nothing heavy to do, the work is done where it arises.
+    fn offload_with(&self, _run: RunBlocking) {}
     /// Accepts connections and hands each request to `handler`, until [`Self::close`].
     /// Each connection runs on `spawn`.
     async fn serve(&self, handler: Arc<dyn PeerHandler>, spawn: Spawn);
@@ -448,6 +583,16 @@ pub struct GroupRecord {
     /// Other computers' signed word for this computer's history, re-checked on start.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub audit_witnesses: Vec<crate::swarm::audit::WitnessMark>,
+    /// Computers caught rewriting their audit history from a signed checkpoint
+    /// alone, which leaves no entry behind as proof. Saved so the warning is
+    /// still shown after a restart.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub audit_forked: BTreeSet<DeviceId>,
+    /// The keys to the group's shared items that this computer holds, each
+    /// sealed to this computer's own device key, by key id. Kept so a restart
+    /// does not depend on opening the copies in the history again.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub lane_keys: BTreeMap<OpHash, super::Bytes>,
 }
 
 /// Why the group record could not be read or written.

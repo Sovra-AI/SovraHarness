@@ -1672,6 +1672,60 @@ fn artifact_save_waits_for_confirmation_and_preserves_changes_after_failure(
     .unwrap();
 }
 
+/// Regression (9.30): an answer that never came left "Saving…" and its
+/// disabled buttons until the app was restarted.
+#[gpui_kit::test]
+fn a_save_that_is_never_answered_stops_waiting_and_can_be_tried_again(cx: &mut TestAppContext) {
+    let (window, shell, commands, events) = open(cx, 1280., 1000.);
+    let original = artifact("doc", ArtifactKind::Document, "Original content", 1);
+    events
+        .send_blocking(Event::Artifacts(ArtifactEvent::Loaded(vec![original])))
+        .unwrap();
+    settle(cx);
+    drain(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.open_artifact("doc", cx));
+        window.render_frame(cx);
+        window.click("artifact-edit", cx);
+        window.click("artifact-edit-title", cx);
+        window.input("Changed", cx);
+        window.click("artifact-edit-save", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("artifact-save-error").is_none());
+    })
+    .unwrap();
+    let edits = |commands: &async_channel::Receiver<Command>| {
+        drain(commands)
+            .iter()
+            .filter(|command| matches!(command, Command::Artifacts(ArtifactCommand::Edit { .. })))
+            .count()
+    };
+    assert_eq!(edits(&commands), 1);
+    // Still waiting a little later: a second press sends nothing.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(10));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("artifact-save-error").is_none());
+        window.click("artifact-edit-save", cx);
+    })
+    .unwrap();
+    assert_eq!(edits(&commands), 0);
+    // Nothing ever answers: the page says so, keeps the text, and Save works again.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(31));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("artifact-save-error").visible());
+        assert!(window.find("artifact-edit-form").visible());
+        window.click("artifact-edit-save", cx);
+    })
+    .unwrap();
+    assert_eq!(edits(&commands), 1);
+}
+
 #[gpui_kit::test]
 fn completed_artifact_save_does_not_hide_newer_typing(cx: &mut TestAppContext) {
     let (window, shell, commands, events) = open(cx, 1280., 1000.);
@@ -1706,4 +1760,146 @@ fn completed_artifact_save_does_not_hide_newer_typing(cx: &mut TestAppContext) {
     assert!(drain(&commands).iter().any(|command| matches!(command,
         Command::Artifacts(ArtifactCommand::Edit {title, ..}) if title.contains("Newer")
     )));
+}
+
+#[gpui_kit::test]
+fn removing_a_helper_asks_twice(cx: &mut TestAppContext) {
+    let (window, shell, commands, events) = open(cx, 1280., 820.);
+    let mut members = default_team();
+    let mut own = members[1].clone();
+    own.id = "gardener".into();
+    own.name = "Gardener".into();
+    own.builtin = false;
+    own.conductor = false;
+    members.push(own);
+    let index = members.len() - 1;
+    events
+        .send_blocking(Event::Teams(TeamEvent::Loaded { members }))
+        .expect("headless test fixture is available");
+    settle(cx);
+    drain(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Team, cx));
+        window.render_frame(cx);
+        click_on_team_page(window, ("team-member", index), cx);
+        window.render_frame(cx);
+        click_on_team_page(window, ("team-member-remove", index), cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find(("team-member-remove", index)).label(),
+            Some("Click again to remove")
+        );
+    })
+    .unwrap();
+    assert!(
+        !drain(&commands)
+            .iter()
+            .any(|command| matches!(command, Command::Teams(TeamCommand::RemoveMember { .. }))),
+        "one click must not remove a helper"
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        click_on_team_page(window, ("team-member-remove", index), cx);
+    })
+    .unwrap();
+    assert!(drain(&commands).iter().any(|command| matches!(
+        command,
+        Command::Teams(TeamCommand::RemoveMember { id }) if id == "gardener"
+    )));
+    // The removed helper is not lost: the page offers to put it back, with
+    // everything that was written for it.
+    events
+        .send_blocking(Event::Teams(TeamEvent::MemberRemoved {
+            id: "gardener".into(),
+        }))
+        .expect("headless test fixture is available");
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find(("team-removed-line", 0usize)).label(),
+            Some("You removed Gardener.")
+        );
+        click_on_team_page(window, ("team-member-restore", 0usize), cx);
+    })
+    .unwrap();
+    let back = drain(&commands)
+        .into_iter()
+        .find_map(|command| match command {
+            Command::Teams(TeamCommand::SaveMember(member)) => Some(member),
+            _ => None,
+        })
+        .expect("Put back saves the helper again");
+    assert_eq!(back.id, "gardener");
+    assert_eq!(back.name, "Gardener");
+    events
+        .send_blocking(Event::Teams(TeamEvent::MemberSaved(back)))
+        .expect("headless test fixture is available");
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("team-removed").is_none());
+        assert!(shell.read(cx).workspace().team.get("gardener").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn a_team_turn_that_failed_does_not_dock_its_board_over_later_answers(cx: &mut TestAppContext) {
+    let (window, shell, commands, events) = open(cx, 1280., 820.);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.send_prompt_text("@priya is coffee healthy?", window, cx);
+        });
+    })
+    .unwrap();
+    let session = shell.read_with(cx, |shell, _| shell.workspace().session_id.clone());
+    let members = default_team();
+    let mut activity = TeamActivity::new(1, &members, &["priya".into()]);
+    activity.set("priya", SpeakerState::Speaking);
+    let send = |event: AgUiEvent, cx: &mut TestAppContext| {
+        events
+            .send_blocking(Event::AgUi {
+                session_id: session.clone(),
+                event,
+            })
+            .unwrap();
+        settle(cx);
+    };
+    send(AgUiEvent::RunStarted { run_id: "r".into() }, cx);
+    send(
+        AgUiEvent::ActivitySnapshot {
+            message_id: "r-team".into(),
+            activity: LiveActivity::Team(activity),
+        },
+        cx,
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("team-dock").is_some(),
+            "the live board docks above the message box while the team works"
+        );
+    })
+    .unwrap();
+    // The turn fails: no closing snapshot ever marks the board finished.
+    send(
+        AgUiEvent::RunError {
+            message: "Your team couldn't answer.".into(),
+        },
+        cx,
+    );
+    assert!(!shell.read_with(cx, |shell, _| shell.workspace().is_generating));
+    drain(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.send_prompt_text("And what about tea?", window, cx);
+        });
+        window.render_frame(cx);
+        assert!(shell.read(cx).workspace().is_generating);
+        assert!(
+            window.try_find("team-dock").is_none(),
+            "a board from an earlier, failed turn must not dock over this answer"
+        );
+    })
+    .unwrap();
 }

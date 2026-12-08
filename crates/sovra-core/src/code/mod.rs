@@ -34,28 +34,28 @@ mod turns;
 pub mod webfetch;
 
 pub use agents::{CodeAgent, default_rules, session_rules};
-pub use checkpoints::{Before, Checkpoint, CheckpointLog};
+pub use checkpoints::{Before, Checkpoint, CheckpointLog, RestoreFile};
 pub use commands::{
     MAX_COMMAND_FILE_BYTES, MAX_COMMAND_NAME_CHARS, MAX_SHELL_BLOCKS, SlashCommand,
     SlashCommandSource, command_name, expand, parse_command, shell_blocks,
 };
 pub use config::{
-    InstructionSource, MAX_CONFIG_BYTES, MAX_INSTRUCTION_SOURCE_FILES, MAX_RULES, Placeholder,
-    ProjectConfig, classify_instruction_source, fill, parse_config, placeholders,
+    ConfigVariables, InstructionSource, MAX_CONFIG_BYTES, MAX_INSTRUCTION_SOURCE_FILES, MAX_RULES,
+    Placeholder, ProjectConfig, classify_instruction_source, fill, parse_config, placeholders,
 };
 pub use devices::{
     DEVICE_MODELS, DeviceKind, DeviceModel, DeviceTarget, MAX_ADDRESS_CHARS, device_model,
     exact_models,
 };
-pub use diff::{DiffLine, DiffLineKind, FileChange, MAX_DIFF_LINES};
+pub use diff::{DiffLine, DiffLineKind, FileChange, MAX_DIFF_LINE_CHARS, MAX_DIFF_LINES};
 pub use formatter::{
     BUILTIN_FORMATTERS, BuiltinFormatter, Detection, Formatter, FormatterConfig, FormatterOverride,
     command_line, formatters_for,
 };
 pub use git::{
     FileState, GitFile, GitStatus, GitWorktree, MAX_BRANCH_CHARS, MAX_COMMIT_MESSAGE_BYTES,
-    MAX_STATUS_FILES, WORKTREES_DIR, sovra_worktree, valid_branch_name, valid_commit_message,
-    worktree_folder,
+    MAX_STATUS_FILES, WORKTREES_DIR, alternative_worktree_folder, configured_worktree_folder,
+    sovra_worktree, valid_branch_name, valid_commit_message, valid_worktree_root, worktree_folder,
 };
 pub use glob::PathPattern;
 pub use headless::{
@@ -63,7 +63,7 @@ pub use headless::{
     attach_files, continue_session, event_session, headless_line, headless_step,
 };
 pub use mode::PermissionMode;
-pub use models::{CodeModelChoice, code_model_choices, valid_model_key};
+pub use models::{CodeModelChoice, code_model_choices, configured_model_key, valid_model_key};
 pub use output::{
     DEFAULT_SEARCH_LIMIT, TAIL_LINES, alternate_name, clamp_line, did_you_mean, format_glob,
     format_grep, format_listing, not_found_message, number_lines,
@@ -77,7 +77,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub use turns::{
     Activity, CallKind, CallState, CodeAnswer, CodeCall, CodeEntry, CodeTranscript, Live,
-    MAX_ENTRIES, MAX_OUTPUT_CHARS, MAX_PROMPT_BYTES, output_tail,
+    MAX_ENTRIES, MAX_OUTPUT_CHARS, MAX_PROMPT_BYTES, OutputTail, Transcripts, output_tail,
 };
 
 /// Bound text retained for an unsent turn, independently of the storage format.
@@ -106,7 +106,7 @@ pub struct CodeSessionSummary {
     /// The project folder as an absolute path.
     pub folder: String,
     pub mode: PermissionMode,
-    /// `None` follows the app's selected chat model until a session model is chosen.
+    /// `None` follows the project model, then the app's selected chat model.
     #[serde(default)]
     pub model: Option<crate::models::ModelKey>,
     #[serde(default)]
@@ -119,6 +119,60 @@ pub struct CodeSessionSummary {
     /// follow the project or choose.
     #[serde(default)]
     pub language: Option<String>,
+    /// Root of the worktree Sovra created for this session, including custom paths.
+    /// Older default-location worktrees are recognized from their folder names.
+    #[serde(default)]
+    pub worktree_root: Option<String>,
+    /// How much the helper thinks before each step; `ModelDefault` is Sovra's light
+    /// default for coding (see `code_thinking_label`).
+    #[serde(default)]
+    pub thinking: crate::ai_tiers::ThinkingLevel,
+}
+
+/// The thinking levels a Code project offers, deepest last. The model's own default
+/// is not offered: for coding Sovra treats it as "think a little", which keeps every
+/// step to seconds, and anyone who wants more picks it here.
+pub const CODE_THINKING_LEVELS: [crate::ai_tiers::ThinkingLevel; 5] = [
+    crate::ai_tiers::ThinkingLevel::Off,
+    crate::ai_tiers::ThinkingLevel::Low,
+    crate::ai_tiers::ThinkingLevel::Medium,
+    crate::ai_tiers::ThinkingLevel::High,
+    crate::ai_tiers::ThinkingLevel::Max,
+];
+
+/// The level a project's setting means for coding: the light level stands in for the
+/// model's default.
+pub fn code_thinking(level: crate::ai_tiers::ThinkingLevel) -> crate::ai_tiers::ThinkingLevel {
+    match level {
+        crate::ai_tiers::ThinkingLevel::ModelDefault => crate::ai_tiers::ThinkingLevel::Low,
+        other => other,
+    }
+}
+
+/// A project's thinking level in plain words, for the chip and the picker.
+pub fn code_thinking_label(level: crate::ai_tiers::ThinkingLevel) -> &'static str {
+    match code_thinking(level) {
+        crate::ai_tiers::ThinkingLevel::ModelDefault | crate::ai_tiers::ThinkingLevel::Low => {
+            "Think a little"
+        }
+        crate::ai_tiers::ThinkingLevel::Off => "No thinking",
+        crate::ai_tiers::ThinkingLevel::Medium => "Think",
+        crate::ai_tiers::ThinkingLevel::High => "Think hard",
+        crate::ai_tiers::ThinkingLevel::Max => "Think deeply",
+    }
+}
+
+/// One line on what a level costs and gives, for the picker.
+pub fn code_thinking_hint(level: crate::ai_tiers::ThinkingLevel) -> &'static str {
+    match code_thinking(level) {
+        crate::ai_tiers::ThinkingLevel::ModelDefault | crate::ai_tiers::ThinkingLevel::Low => {
+            "fast; good for most coding"
+        }
+        crate::ai_tiers::ThinkingLevel::Off => "fastest; simple edits",
+        crate::ai_tiers::ThinkingLevel::Medium => "slower; trickier changes",
+        crate::ai_tiers::ThinkingLevel::High => "slow; plans and hard bugs",
+        crate::ai_tiers::ThinkingLevel::Max => "slowest; the hardest problems",
+    }
 }
 
 /// Languages the start page offers; any other is typed into the request.
@@ -196,6 +250,11 @@ pub enum CodeCommand {
     SetLanguage {
         session_id: String,
         language: Option<String>,
+    },
+    /// How much the helper thinks before each step in this project.
+    SetThinking {
+        session_id: String,
+        level: crate::ai_tiers::ThinkingLevel,
     },
     SetModel {
         session_id: String,
@@ -299,6 +358,13 @@ pub enum CodeCommand {
     CheckBoardAccess {
         address: String,
     },
+    /// The person confirmed a board this computer had never met
+    /// (`BoardAccess::ConfirmIdentity`). Its identity is recorded only if the
+    /// board still answers with this `fingerprint`; then the check runs again.
+    TrustBoard {
+        address: String,
+        fingerprint: String,
+    },
     /// Adds this computer's SSH key to a board with its password, once, as
     /// `ssh-copy-id` does. The password is never stored or sent back.
     AddBoardKey {
@@ -373,6 +439,11 @@ pub enum CodeEvent {
         sandboxed: bool,
     },
     Opened(CodeSessionSummary),
+    /// A saved conversation restored after a process restart or archive.
+    ConversationRestored {
+        session_id: String,
+        transcript: CodeTranscript,
+    },
     Renamed {
         session_id: String,
         title: String,
@@ -388,6 +459,10 @@ pub enum CodeEvent {
     LanguageChanged {
         session_id: String,
         language: Option<String>,
+    },
+    ThinkingChanged {
+        session_id: String,
+        level: crate::ai_tiers::ThinkingLevel,
     },
     ModelChanged {
         session_id: String,
@@ -408,11 +483,30 @@ pub enum CodeEvent {
         session_id: String,
         prompt: String,
     },
+    /// Owned session work that uses the model without adding a user message.
+    CompactionStarted {
+        session_id: String,
+    },
+    /// A completed background result wakes the existing request without inventing
+    /// another user message or resetting its undo boundary.
+    ContinuationStarted {
+        session_id: String,
+    },
+    /// All admitted model work and commands have finished, including delivery of
+    /// background results. Headless callers may exit after this acknowledgement.
+    SessionIdle {
+        session_id: String,
+    },
     /// Streamed reply text; `thinking` marks reasoning shown only on request.
     Delta {
         session_id: String,
         thinking: bool,
         text: String,
+    },
+    /// The model is sending something that cannot be shown yet (a file change or
+    /// command being spelled out), so the helper is preparing a step, not stalled.
+    Preparing {
+        session_id: String,
     },
     /// A tool call appeared or changed state.
     Call {
@@ -546,7 +640,7 @@ pub struct CodeState {
     pub error: Option<String>,
     pub instructions: BTreeMap<String, Vec<ProjectInstruction>>,
     pub draft_errors: BTreeMap<String, String>,
-    pub transcripts: BTreeMap<String, CodeTranscript>,
+    pub transcripts: Transcripts,
     pub goals: BTreeMap<String, goal::GoalState>,
     pub git: BTreeMap<String, SessionGit>,
     /// Rules saved with "Always allow this" during this run, per session.
@@ -706,6 +800,12 @@ impl CodeState {
                     self.error = None;
                 }
             }
+            CodeEvent::ThinkingChanged { session_id, level } => {
+                if let Some(session) = self.sessions.iter_mut().find(|s| s.id == *session_id) {
+                    session.thinking = *level;
+                    self.error = None;
+                }
+            }
             CodeEvent::ModeChanged { session_id, mode } => {
                 let sandboxed = self.sandboxed;
                 if let Some(session) = self
@@ -754,15 +854,35 @@ impl CodeState {
                     self.active = self.first_open();
                 }
             }
+            CodeEvent::ConversationRestored {
+                session_id,
+                transcript,
+            } => {
+                self.transcripts
+                    .insert(session_id.clone(), transcript.clone());
+                self.questions.remove(session_id);
+            }
             CodeEvent::TurnStarted { session_id, prompt } => {
                 self.transcript(session_id).start(prompt);
                 self.error = None;
             }
+            CodeEvent::CompactionStarted { session_id } => {
+                let transcript = self.transcript(session_id);
+                transcript.running = true;
+                transcript.notice("Summarising older messages…");
+            }
+            CodeEvent::ContinuationStarted { session_id } => {
+                let transcript = self.transcript(session_id);
+                transcript.running = true;
+                transcript.notice("Continuing after a background command finished…");
+            }
+            CodeEvent::SessionIdle { .. } => {}
             CodeEvent::Delta {
                 session_id,
                 thinking,
                 text,
             } => self.transcript(session_id).delta(*thinking, text),
+            CodeEvent::Preparing { session_id } => self.transcript(session_id).preparing(),
             CodeEvent::Call { session_id, call } => self.transcript(session_id).call(call),
             CodeEvent::Todos { session_id, items } => {
                 self.transcript(session_id).todos.clone_from(items);
@@ -905,7 +1025,7 @@ impl CodeState {
     }
 
     fn transcript(&mut self, session_id: &str) -> &mut CodeTranscript {
-        self.transcripts.entry(session_id.to_owned()).or_default()
+        self.transcripts.entry_mut(session_id)
     }
 
     /// The session the tab shows, when one is open.

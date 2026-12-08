@@ -35,10 +35,19 @@ impl Scan<'_> {
         before: &Metadata,
     ) -> Result<bool, IndexError> {
         let mut visible = false;
-        let mut first = stream(file, before.len(), self.root, self.observer, |text| {
-            visible |= !text.trim().is_empty();
-            Ok(())
-        })?;
+        let mut escaped = false;
+        let mut first = stream_with(
+            file,
+            before.len(),
+            self.root,
+            self.observer,
+            None,
+            Some(&mut escaped),
+            |text| {
+                visible |= !text.trim().is_empty();
+                Ok(())
+            },
+        )?;
         if first.is_none()
             && !self.observer.cancelled()
             && let Some(encoding) = legacy::detect(file, before.len(), self.root, self.observer)?
@@ -51,6 +60,26 @@ impl Scan<'_> {
                 self.root,
                 self.observer,
                 Some(encoding),
+                |text| {
+                    visible |= !text.trim().is_empty();
+                    Ok(())
+                },
+            )?;
+        }
+        // The escape sequence that announces ISO-2022-JP also turns up in terminal
+        // logs and notes about encodings. When the Japanese reading did not hold,
+        // the file is read as the Unicode text it was being read as.
+        let plain = first.is_none() && escaped && !self.observer.cancelled();
+        if plain {
+            file.seek(SeekFrom::Start(0)).map_err(|e| io_error(&e))?;
+            visible = false;
+            first = stream_with(
+                file,
+                before.len(),
+                self.root,
+                self.observer,
+                None,
+                None,
                 |text| {
                     visible |= !text.trim().is_empty();
                     Ok(())
@@ -117,34 +146,58 @@ impl Scan<'_> {
                 Encoding::Legacy(encoding) => Some(encoding),
                 Encoding::Utf8 | Encoding::Utf16 { .. } | Encoding::Utf32 { .. } => None,
             };
-            let second = stream_encoded(
+            // A decoded block ends wherever the read buffer did, usually inside a
+            // line. Its last passage is held back and joined to the next block, so no
+            // passage is cut at a block edge and no word is split across two.
+            let mut pending = String::new();
+            let observer = self.observer;
+            let mut save = |text: &str, hold_last: bool| -> Result<usize, IndexError> {
+                let parts = chunks(text);
+                let keep = parts.len() - usize::from(hold_last && !parts.is_empty());
+                let mut context =
+                    sovra_core::file_index::PassageContext::new(path, text, carry.as_deref());
+                let mut consumed = 0;
+                for chunk in &parts[..keep] {
+                    observer.saving_passage(ordinal.cast_unsigned() + 1);
+                    let stored = context.passage(chunk.start_line, chunk.body);
+                    let chunk_id = digest(stored.as_bytes());
+                    tx.execute_cached("INSERT INTO index_chunks(id,body) VALUES(?1,?2) ON CONFLICT(id) DO NOTHING", params![chunk_id, stored]).map_err(|e| db_error(&e))?;
+                    tx.execute_cached("INSERT INTO index_version_chunks(version_id,ordinal,chunk_id,start_line,end_line) VALUES(?1,?2,?3,?4,?5)",
+                    params![version, ordinal, chunk_id, line.saturating_add(chunk.start_line - 1), line.saturating_add(chunk.end_line - 1)]).map_err(|e| db_error(&e))?;
+                    ordinal += 1;
+                    consumed += chunk.body.len();
+                }
+                let saved = &text[..consumed];
+                // The section in force where the held-back text begins.
+                if let Some(section) =
+                    sovra_core::file_index::PassageContext::new(path, saved, None).last_section()
+                {
+                    carry = Some(section.to_owned());
+                }
+                line = line.saturating_add(
+                    u32::try_from(saved.bytes().filter(|b| *b == b'\n').count())
+                        .unwrap_or(u32::MAX),
+                );
+                Ok(consumed)
+            };
+            let mut again = false;
+            let second = stream_with(
                 file,
                 before.len(),
                 self.root,
                 self.observer,
                 legacy,
+                (!plain).then_some(&mut again),
                 |text| {
-                    let mut context =
-                        sovra_core::file_index::PassageContext::new(path, text, carry.as_deref());
-                    for chunk in chunks(text) {
-                        self.observer.saving_passage(ordinal.cast_unsigned() + 1);
-                        let stored = context.passage(chunk.start_line, chunk.body);
-                        let chunk_id = digest(stored.as_bytes());
-                        tx.execute_cached("INSERT INTO index_chunks(id,body) VALUES(?1,?2) ON CONFLICT(id) DO NOTHING", params![chunk_id, stored]).map_err(|e| db_error(&e))?;
-                        tx.execute_cached("INSERT INTO index_version_chunks(version_id,ordinal,chunk_id,start_line,end_line) VALUES(?1,?2,?3,?4,?5)",
-                        params![version, ordinal, chunk_id, line.saturating_add(chunk.start_line - 1), line.saturating_add(chunk.end_line - 1)]).map_err(|e| db_error(&e))?;
-                        ordinal += 1;
-                    }
-                    if let Some(section) = context.last_section() {
-                        carry = Some(section.to_owned());
-                    }
-                    line = line.saturating_add(
-                        u32::try_from(text.bytes().filter(|b| *b == b'\n').count())
-                            .expect("bounded block"),
-                    );
+                    pending.push_str(text);
+                    let consumed = save(&pending, true)?;
+                    pending.drain(..consumed);
                     Ok(())
                 },
             )?;
+            if second.is_some() && !self.observer.cancelled() {
+                save(&pending, false)?;
+            }
             if self.observer.cancelled() {
                 return Ok(true);
             }
@@ -176,6 +229,7 @@ fn changed() -> IndexError {
 
 /// None means non-text, invalid/incomplete Unicode or cancellation. Source bytes
 /// are hashed before decoding, so changes in encoding are distinct saved versions.
+#[cfg(test)]
 fn stream(
     file: &mut impl std::io::Read,
     length: u64,
@@ -192,6 +246,30 @@ fn stream_encoded(
     root: &mut IndexedRoot,
     observer: &dyn ScanObserver,
     encoding: Option<&'static encoding_rs::Encoding>,
+    visit: impl FnMut(&str) -> Result<(), IndexError>,
+) -> Result<Option<Source>, IndexError> {
+    let mut escaped = false;
+    stream_with(
+        file,
+        length,
+        root,
+        observer,
+        encoding,
+        Some(&mut escaped),
+        visit,
+    )
+}
+
+/// `escaped` set: unmarked Unicode text stops at an ISO-2022-JP escape sequence and
+/// says so through the flag, so the caller can try the Japanese decoder. Unset: the
+/// sequence is read as the ordinary characters it is made of.
+fn stream_with(
+    file: &mut impl std::io::Read,
+    length: u64,
+    root: &mut IndexedRoot,
+    observer: &dyn ScanObserver,
+    encoding: Option<&'static encoding_rs::Encoding>,
+    mut escaped: Option<&mut bool>,
     mut visit: impl FnMut(&str) -> Result<(), IndexError>,
 ) -> Result<Option<Source>, IndexError> {
     if observer.cancelled() {
@@ -221,7 +299,12 @@ fn stream_encoded(
         if observer.cancelled() {
             return Ok(None);
         }
-        if bom == 0 && decoder.encoding == Encoding::Utf8 && escape.feed(&buffer[..used]) {
+        if let Some(escaped) = escaped.as_deref_mut()
+            && bom == 0
+            && decoder.encoding == Encoding::Utf8
+            && escape.feed(&buffer[..used])
+        {
+            *escaped = true;
             return Ok(None);
         }
         let Some(valid) = decoder.decode(&buffer[..used], &mut output, remaining == 0) else {
@@ -294,6 +377,7 @@ mod tests {
             completed_at: None,
             auto_refresh: false,
             scan_options: sovra_core::file_index::ScanOptions::default(),
+            train_ok: false,
         }
     }
 

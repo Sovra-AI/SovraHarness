@@ -105,6 +105,12 @@ impl Actor {
             work,
             reply,
         } = incoming;
+        // The asker gave up waiting (it only waits so long). Serving it now
+        // would hand out a packet nobody holds, and count it against a helper
+        // that never received it.
+        if reply.is_closed() {
+            return;
+        }
         if work.validate().is_err() {
             let _ = reply.send(TrainingPeerResponse::Rejected);
             return;
@@ -138,7 +144,35 @@ impl Actor {
             | TrainingPeerRequest::Received { .. }
             | TrainingPeerRequest::Announce { .. } => self.serve_delivery(group, from, work).await,
         };
-        let _ = reply.send(response);
+        self.answer(from, reply, response);
+    }
+
+    /// Sends the answer. A packet whose asker gave up while it was being made
+    /// ready never left: it is taken back at once, so its stretch of text is
+    /// not locked until the lease runs out and the helper is not counted as
+    /// holding a packet it never received.
+    fn answer(
+        &mut self,
+        from: DeviceId,
+        reply: tokio::sync::oneshot::Sender<TrainingPeerResponse>,
+        response: TrainingPeerResponse,
+    ) {
+        let assigned = matches!(response, TrainingPeerResponse::Assigned(_));
+        if reply.send(response).is_ok() || !assigned {
+            return;
+        }
+        if let Some(session) = &mut self.session {
+            session.abandon(from);
+        }
+        self.leases.remove(&from);
+        if let Some(unanswered) = self.unanswered.get_mut(&from) {
+            unanswered.0 = unanswered.0.saturating_sub(1);
+            if unanswered.0 == 0 {
+                self.unanswered.remove(&from);
+            }
+        }
+        self.apply_peer_status();
+        self.unpublished = true;
     }
 
     /// Whether `from` may be given work of the current run: the run was started
@@ -192,12 +226,15 @@ impl Actor {
                 work,
                 reply,
             } = waiting;
+            if reply.is_closed() {
+                continue;
+            }
             let response = if self.session.is_some() && self.serves(group, from).await {
                 self.peer_work(group, from, work).await
             } else {
                 TrainingPeerResponse::Unavailable
             };
-            let _ = reply.send(response);
+            self.answer(from, reply, response);
         }
     }
 
@@ -415,6 +452,12 @@ impl Actor {
     }
 
     pub(super) async fn start_help(&mut self, device: DeviceId) -> Result<(), String> {
+        if self.tune_working() {
+            self.state.notice = Some(
+                "This computer is teaching a real AI model. Pause that before helping.".into(),
+            );
+            return Ok(());
+        }
         if self.state.busy() || self.slice.is_some() {
             self.state.notice = Some(
                 if self.state.phase.busy() {

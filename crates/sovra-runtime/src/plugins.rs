@@ -1,7 +1,10 @@
 //! Static catalog downloads; package admission and persistence stay separate from
 //! executable MCP connections. Called by the owned, serialized skills worker.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 use sovra_core::plugins::{
     GitHubHosts, GitHubPin, GitHubRepository, InstalledPlugin, MAX_CATALOG_BYTES, MAX_PLUGIN_BYTES,
@@ -25,17 +28,34 @@ pub(crate) struct PluginServices {
     pub(crate) code: Arc<code::CodeTools>,
 }
 
-pub(crate) async fn download(url: &str, limit: usize) -> Result<Vec<u8>, SkillError> {
-    check_download_url(url)?;
+/// How long a download may go without any data arriving. A slow connection that
+/// is still delivering keeps going; a stalled one is given up.
+pub(crate) const DOWNLOAD_IDLE: Duration = Duration::from_secs(20);
+/// The longest any one download may take, however steadily it trickles.
+pub(crate) const DOWNLOAD_LONGEST: Duration = Duration::from_mins(10);
+
+/// One downloader for every catalog page and package: building a client loads
+/// the trust roots each time, and a shared one reuses its connections.
+fn downloader() -> Result<reqwest::Client, SkillError> {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
     // Pages URLs are direct static resources. Refuse redirects so a catalog
     // cannot bypass address validation or silently switch download publishers.
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(20))
         .connect_timeout(Duration::from_secs(10))
+        .read_timeout(DOWNLOAD_IDLE)
+        .timeout(DOWNLOAD_LONGEST)
         .build()
         .map_err(|_| SkillError("The plugin downloader could not start.".into()))?;
-    let response = client
+    Ok(CLIENT.get_or_init(|| client).clone())
+}
+
+pub(crate) async fn download(url: &str, limit: usize) -> Result<Vec<u8>, SkillError> {
+    check_download_url(url)?;
+    let response = downloader()?
         .get(url)
         .header("Accept", "application/json")
         .send()

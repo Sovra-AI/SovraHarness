@@ -27,7 +27,7 @@ use sha2::{Digest as _, Sha256};
 use super::dag::{self, DagNode};
 use super::fold::GroupState;
 use super::keys::{DeviceId, GroupId, OpHash, PersonId, Signature, SignatureVerifier};
-use super::lane_keys::{Bytes, LaneKey};
+use super::lane_keys::{Bytes, LaneKey, MAX_GRANT_COPIES, MAX_KEY_GRANTS, MAX_SEALED_KEY_BYTES};
 use super::shared_artifact::{MAX_ORIGIN_CHARS, SharedArtifact, check_artifact};
 use super::space::Space;
 use crate::Timestamp;
@@ -76,7 +76,10 @@ pub enum KnowledgeBody {
         title: String,
         kind: ArtifactKind,
         language: String,
-        content: String,
+        /// Reference-counted: an operation, its opened copy and every view of it
+        /// share one text. In JSON it is a plain string, as it always was.
+        #[serde(with = "super::shared_artifact::shared_text")]
+        content: std::sync::Arc<str>,
         replaces: Vec<OpHash>,
         /// The sharer's own library id for it, so their later edits of that artifact
         /// are shared as its new versions. Not meaningful on other computers.
@@ -429,6 +432,11 @@ fn fold_lane<'a>(
     let mut agreements: Vec<(OpHash, PersonId)> = Vec::new();
     let mut withdrawals: Vec<OpHash> = Vec::new();
     let mut redactions: Vec<OpHash> = Vec::new();
+    // Which grant supplied the copy in `LaneKey::grants` for (key, computer), and
+    // whether its author could add at the time of folding.
+    let mut preferred: BTreeMap<(OpHash, DeviceId), (OpHash, bool)> = BTreeMap::new();
+    // The accepted grants of each key, to tell whether a later grant's author saw one.
+    let mut granted: BTreeMap<OpHash, Vec<OpHash>> = BTreeMap::new();
 
     for hash in &order.order {
         let op = candidates[hash];
@@ -483,19 +491,76 @@ fn fold_lane<'a>(
             // make what the group already shared under their key unreadable. Their key
             // is retired for new content by `LaneKey::usable` instead.
             KnowledgeBody::KeyGrant { key, grants } => {
-                let entry = view.keys.entry(*key).or_default();
-                entry.created_at = Some(
-                    entry
-                        .created_at
-                        .map_or(op.unsigned.at, |at| at.min(op.unsigned.at)),
-                );
-                for (device, sealed) in grants {
-                    entry
-                        .grants
-                        .entry(*device)
-                        .or_insert_with(|| sealed.clone());
+                // Whether the author may add right now: such a computer's copy is
+                // preferred over one from a viewer or from someone who has left.
+                let trusted = |device: &DeviceId| {
+                    current.contains_key(device)
+                        && roster.role_of(device).is_some_and(super::Role::writes)
+                };
+                let holds = view.keys.get(key).is_some_and(|entry| {
+                    entry.granted_by.contains(&author) || entry.copies.contains_key(&author)
+                });
+                // Judged by what the author had seen, never by the fold's order among
+                // grants that did not see each other: that order follows clocks their
+                // authors set, and must not let a late grant void an honest first one.
+                let saw_key = granted
+                    .get(key)
+                    .is_some_and(|earlier| earlier.iter().any(|grant| order.saw(hash, grant)));
+                if grants.len() > MAX_KEY_GRANTS
+                    || grants
+                        .iter()
+                        .any(|(_, sealed)| sealed.0.len() > MAX_SEALED_KEY_BYTES)
+                {
+                    Err(KnowledgeRejection::InvalidDetail)
+                } else if saw_key && !holds && !trusted(&author) {
+                    // A key its author knew to exist is handed on only by a computer
+                    // that was given it (or made it). Someone who can't add, or has
+                    // left, has no business naming more holders for a key they never
+                    // had.
+                    Err(KnowledgeRejection::NotAllowed)
+                } else {
+                    granted.entry(*key).or_default().push(*hash);
+                    let entry = view.keys.entry(*key).or_default();
+                    entry.granted_by.insert(author);
+                    entry.created_at = Some(
+                        entry
+                            .created_at
+                            .map_or(op.unsigned.at, |at| at.min(op.unsigned.at)),
+                    );
+                    for (device, sealed) in grants {
+                        // Every copy is kept (bounded), by who signed it, so a
+                        // rubbish copy can never be the only one a computer has.
+                        let copies = entry.copies.entry(*device).or_default();
+                        if copies.len() >= MAX_GRANT_COPIES
+                            && !copies.contains_key(&author)
+                            && trusted(&author)
+                            && let Some(evicted) =
+                                copies.keys().rev().find(|other| !trusted(other)).copied()
+                        {
+                            copies.remove(&evicted);
+                        }
+                        if copies.len() < MAX_GRANT_COPIES {
+                            copies.entry(author).or_insert_with(|| sealed.clone());
+                        }
+                        // The one copy older code reads: the first, unless a grant
+                        // made without seeing it comes from a computer that may add
+                        // and the first did not. The fold's order among grants that
+                        // did not see each other follows clocks their authors set,
+                        // so it must not decide alone whose copy is used.
+                        let slot = (*key, *device);
+                        match preferred.get(&slot) {
+                            Some((first, first_trusted))
+                                if order.saw(hash, first)
+                                    || *first_trusted
+                                    || !trusted(&author) => {}
+                            _ => {
+                                entry.grants.insert(*device, sealed.clone());
+                                preferred.insert(slot, (*hash, trusted(&author)));
+                            }
+                        }
+                    }
+                    Ok(())
                 }
-                Ok(())
             }
             KnowledgeBody::Sealed { .. } => Err(KnowledgeRejection::InvalidDetail),
             KnowledgeBody::ShareTemplate { template, replaces } => {
@@ -682,7 +747,7 @@ fn fold_lane<'a>(
         }
         if let Some(target) = view.artifacts.get_mut(&id) {
             target.title.clear();
-            target.content.clear();
+            target.content = std::sync::Arc::from("");
             target.status = DetailStatus::Redacted;
         }
         if let Some(target) = view.templates.get_mut(&id) {
@@ -904,27 +969,117 @@ fn bm25(query: &BTreeSet<String>, docs: &[Vec<String>]) -> Vec<f32> {
     let total = docs.len() as f32;
     #[expect(clippy::cast_precision_loss, reason = "word counts are small")]
     let average = docs.iter().map(Vec::len).sum::<usize>() as f32 / total;
+    // How rare each query term is depends only on the term, so it is worked out
+    // once here. Inside the loop below it was a scan of every document for every
+    // (document, term) pair: quadratic in the number of notes.
+    let rarity: Vec<f32> = query
+        .iter()
+        .map(|term| {
+            #[expect(clippy::cast_precision_loss, reason = "counts are small")]
+            let containing = docs.iter().filter(|w| w.contains(term)).count() as f32;
+            ((total - containing + 0.5) / (containing + 0.5) + 1.0).ln()
+        })
+        .collect();
     docs.iter()
         .map(|words| {
             #[expect(clippy::cast_precision_loss, reason = "word counts are small")]
             let length = words.len() as f32;
             query
                 .iter()
-                .map(|term| {
+                .zip(&rarity)
+                .map(|(term, idf)| {
                     #[expect(clippy::cast_precision_loss, reason = "counts are small")]
                     let frequency = words.iter().filter(|w| *w == term).count() as f32;
                     if frequency == 0.0 {
                         return 0.0;
                     }
-                    #[expect(clippy::cast_precision_loss, reason = "counts are small")]
-                    let containing = docs.iter().filter(|w| w.contains(term)).count() as f32;
-                    let idf = ((total - containing + 0.5) / (containing + 0.5) + 1.0).ln();
                     idf * frequency * (K1 + 1.0)
                         / (frequency + K1 * (1.0 - B + B * length / average.max(1.0)))
                 })
                 .sum()
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The ranking as it was first written: rarity recomputed for every pair.
+    #[expect(clippy::cast_precision_loss, reason = "counts are small")]
+    fn bm25_reference(query: &BTreeSet<String>, docs: &[Vec<String>]) -> Vec<f32> {
+        let total = docs.len() as f32;
+        let average = docs.iter().map(Vec::len).sum::<usize>() as f32 / total;
+        docs.iter()
+            .map(|words| {
+                let length = words.len() as f32;
+                query
+                    .iter()
+                    .map(|term| {
+                        let frequency = words.iter().filter(|w| *w == term).count() as f32;
+                        if frequency == 0.0 {
+                            return 0.0;
+                        }
+                        let containing = docs.iter().filter(|w| w.contains(term)).count() as f32;
+                        let idf = ((total - containing + 0.5) / (containing + 0.5) + 1.0).ln();
+                        idf * frequency * (1.2 + 1.0)
+                            / (frequency + 1.2 * (1.0 - 0.75 + 0.75 * length / average.max(1.0)))
+                    })
+                    .sum()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn ranking_scores_are_exactly_what_they_were_before_the_speed_up() {
+        let vocabulary = [
+            "boiler",
+            "service",
+            "dentist",
+            "school",
+            "milk",
+            "car",
+            "insurance",
+            "holiday",
+            "garden",
+            "wifi",
+            "password",
+            "recipe",
+        ];
+        // Reproducible documents of varied length, some empty, with repeats.
+        let mut state = 7_u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            usize::try_from(state >> 40).expect("fits")
+        };
+        let docs: Vec<Vec<String>> = (0..300)
+            .map(|n| {
+                (0..(n % 23))
+                    .map(|_| vocabulary[next() % vocabulary.len()].to_owned())
+                    .collect()
+            })
+            .collect();
+        for words in [
+            vec!["boiler"],
+            vec!["milk", "recipe", "garden"],
+            vec!["nothing", "matches"],
+            vec!["wifi", "password", "absent", "car", "school"],
+        ] {
+            let query: BTreeSet<String> = words.into_iter().map(str::to_owned).collect();
+            let fast = bm25(&query, &docs);
+            let slow = bm25_reference(&query, &docs);
+            assert_eq!(fast.len(), docs.len());
+            for (a, b) in fast.iter().zip(&slow) {
+                assert_eq!(a.to_bits(), b.to_bits());
+            }
+        }
+        assert_eq!(
+            bm25(&BTreeSet::from(["milk".to_owned()]), &[]),
+            Vec::<f32>::new()
+        );
+    }
 }
 
 /// One shared detail ranked for a question.
@@ -1044,6 +1199,13 @@ impl KnowledgeView {
         templates
     }
 
+    /// How many shared details and shared artifact versions this view holds
+    /// (the second is what [`Self::shared_artifacts`]`.len()` would say), without
+    /// copying or sorting anything.
+    pub fn shared_counts(&self) -> (usize, usize) {
+        (self.details.len(), self.artifacts.len())
+    }
+
     /// Shared artifacts, newest first: the latest version of each (both, when two
     /// were made at once), then older and withdrawn versions.
     pub fn shared_artifacts(&self) -> Vec<SharedArtifact> {
@@ -1085,6 +1247,28 @@ impl KnowledgeView {
     /// The newest lane key that may encrypt new content in this view's space.
     pub fn usable_key(&self, roster: &GroupState) -> Option<OpHash> {
         super::lane_keys::usable_key(&self.keys, &self.space.audience(roster))
+    }
+
+    /// The key `me` should add with, and the computers that must hold it. A
+    /// reader uses the space's newest usable key, held by the space's audience. A
+    /// Contributor uses a key of its own (see [`super::contributor_key`]), held
+    /// by the readers and its own person's computers.
+    pub fn key_for(
+        &self,
+        roster: &GroupState,
+        me: &DeviceId,
+    ) -> (Option<OpHash>, BTreeSet<DeviceId>) {
+        let audience = self.space.audience(roster);
+        match self.space.contributor_devices(roster, me) {
+            None => (
+                super::lane_keys::usable_key(&self.keys, &audience),
+                audience,
+            ),
+            Some(mine) => {
+                let key = super::lane_keys::contributor_key(&self.keys, &audience, &mine);
+                (key, audience.union(&mine).copied().collect())
+            }
+        }
     }
 
     /// The next operation this computer should sign in this lane.

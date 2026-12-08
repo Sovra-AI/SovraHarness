@@ -55,7 +55,7 @@ fn main() -> anyhow::Result<ExitCode> {
         .context("could not load the reference phone identity safely")?;
         return sovra_runtime::run_remote_reference(
             data_dir.join("remote-control-reference"),
-            &remote_transport(secret),
+            &remote_transport(Arc::new(move || Some(secret))),
         )
         .context("remote reference client failed")
         .map(|()| ExitCode::SUCCESS);
@@ -182,6 +182,13 @@ fn main() -> anyhow::Result<ExitCode> {
             code: Some(sovra_runtime::CodeConfig {
                 directory: data_dir.as_path().join("code"),
                 global_instructions: global_instruction_files(),
+                variables: Arc::new(sovra_core::code::ConfigVariables::new(
+                    std::env::vars_os()
+                        .filter_map(|(name, value)| {
+                            Some((name.into_string().ok()?, value.into_string().ok()?))
+                        })
+                        .collect(),
+                )),
                 global_config: directories::UserDirs::new()
                     .map(|dirs| dirs.home_dir().join(".config").join("opencode")),
                 global_commands: directories::UserDirs::new().map(|dirs| {
@@ -204,6 +211,7 @@ fn main() -> anyhow::Result<ExitCode> {
                 engine: Arc::new(sovra_train::BurnTrainingEngine::default()),
                 directory: data_dir.as_path().join("training"),
                 outlets: Some(model_outlets),
+                tuner: Some(Arc::new(sovra_tune::CandleTuneEngine::new())),
             }),
             memory: Some(memory),
             memory_extraction_slots: read_memory_extraction_slots(),
@@ -241,7 +249,7 @@ fn main() -> anyhow::Result<ExitCode> {
                 directory: data_dir.as_path().join("storage"),
             }),
             development: Some(development),
-            remote_control: remote_services(&data_dir),
+            remote_control: Some(remote_services(&data_dir)),
             probes: Vec::new(),
             terminal: Some(terminal_config(data_dir.as_path())),
             mcp_sample_program: std::env::current_exe().ok(),
@@ -251,7 +259,7 @@ fn main() -> anyhow::Result<ExitCode> {
                     .join("connected-services")
                     .join("services.json"),
             ),
-            groups: group_services(&data_dir),
+            groups: Some(group_services(&data_dir)),
             schedules: Some(Arc::new(sovra_runtime::JsonScheduleStore::new(
                 data_dir.as_path().join("schedules.json"),
             ))),
@@ -367,9 +375,19 @@ fn read_searxng_base_url() -> Option<String> {
     reason = "sovra-app is the composition root and reads process environment variables once at startup"
 )]
 fn read_gemini_api_key() -> Option<String> {
-    std::env::var("GEMINI_API_KEY")
-        .ok()
-        .or_else(|| std::env::var("GOOGLE_API_KEY").ok())
+    first_non_blank(
+        std::env::var("GEMINI_API_KEY").ok(),
+        std::env::var("GOOGLE_API_KEY").ok(),
+    )
+}
+
+/// The first value that says something. A variable that is set but empty
+/// (`export GEMINI_API_KEY=` in a shell profile) must not hide the next one.
+fn first_non_blank(first: Option<String>, second: Option<String>) -> Option<String> {
+    [first, second]
+        .into_iter()
+        .flatten()
+        .find(|value| !value.trim().is_empty())
 }
 
 /// Keeps the Telegram bot token beside the model keys, under one fixed credential id.
@@ -498,9 +516,11 @@ fn device_key(credentials: &dyn sovra_providers::CredentialStore, entry: &str) -
 
 /// Groups: the device key, where the group record lives, and how far the network
 /// reaches (`SOVRA_GROUP_REACH=local` keeps it to direct, same-network connections;
-/// `relay` forces every packet through a relay).
-fn group_services(data_dir: &std::path::Path) -> Option<sovra_runtime::GroupServices> {
-    let secret = device_key(credential_store(data_dir).as_ref(), GROUP_DEVICE_KEY)?;
+/// `relay` forces every packet through a relay). The device key is read from the
+/// credential store on every try, so a locked keychain that is unlocked later
+/// works after Try again, without restarting.
+fn group_services(data_dir: &std::path::Path) -> sovra_runtime::GroupServices {
+    let credentials = credential_store(data_dir);
     // `relay` sends everything through a relay, to check a group still works on a
     // network that blocks direct connections. Anything else reaches the internet.
     let reach = match std::env::var_os("SOVRA_GROUP_REACH") {
@@ -508,13 +528,20 @@ fn group_services(data_dir: &std::path::Path) -> Option<sovra_runtime::GroupServ
         Some(value) if value == "relay" => sovra_mesh::Reach::RelayOnly,
         Some(_) | None => sovra_mesh::Reach::Internet,
     };
-    Some(sovra_runtime::GroupServices {
-        transport: Box::new(move || {
+    sovra_runtime::GroupServices {
+        transport: Box::new(move |relay: Option<String>| {
+            let credentials = credentials.clone();
             Box::pin(async move {
-                sovra_mesh::Mesh::bind(secret, reach)
+                let Some(secret) = device_key(credentials.as_ref(), GROUP_DEVICE_KEY) else {
+                    return Err(sovra_core::group::GroupProblem::NoKeychain);
+                };
+                sovra_mesh::Mesh::bind_with_relay(secret, reach, relay.as_deref())
                     .await
                     .map(|mesh| Arc::new(mesh) as Arc<dyn sovra_core::group::GroupTransport>)
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| {
+                        tracing::warn!(%error, "group network could not start");
+                        sovra_core::group::GroupProblem::NoNetwork
+                    })
             })
         }),
         store: Arc::new(sovra_mesh::FileGroupStore::new(data_dir.join("groups"))),
@@ -525,26 +552,33 @@ fn group_services(data_dir: &std::path::Path) -> Option<sovra_runtime::GroupServ
         more: Some(Arc::new(sovra_mesh::FileGroupStores::new(
             data_dir.join("groups"),
         ))),
-    })
+        // "Use my own relay", kept for this computer whichever groups it is in.
+        network: Some(data_dir.join("groups").join("network.json")),
+    }
 }
 
 /// Phone access has its own key and lifetime, independent of Groups and MCP.
-fn remote_services(data_dir: &std::path::Path) -> Option<sovra_runtime::RemoteConfig> {
-    let secret = device_key(
-        credential_store(data_dir).as_ref(),
-        "remote-control-device-key",
-    )?;
-    Some(sovra_runtime::RemoteConfig {
+/// Like Groups, the key is read from the credential store each time phone control
+/// is switched on, never while the app is starting: a locked or slow keychain
+/// cannot hold up the window, and one unlocked later works on the next try.
+fn remote_services(data_dir: &std::path::Path) -> sovra_runtime::RemoteConfig {
+    let credentials = credential_store(data_dir);
+    sovra_runtime::RemoteConfig {
         directory: data_dir.join("remote-control"),
-        transport: remote_transport(secret),
+        transport: remote_transport(Arc::new(move || {
+            device_key(credentials.as_ref(), "remote-control-device-key")
+        })),
         qr: Arc::new(sovra_whatsapp::qr_matrix),
-    })
+    }
 }
+
+/// Where a phone-control endpoint gets its device key when it is opened.
+type DeviceKeySource = Arc<dyn Fn() -> Option<[u8; 32]> + Send + Sync>;
 
 /// Phone control sits on every one of n0's public relays at once, so a phone reaches it
 /// through whichever relay its network allows. `SOVRA_REMOTE_RELAY=https://…[,https://…]`
 /// replaces them with relays you run (`packaging/relay`); phones follow the pairing code.
-fn remote_transport(secret: [u8; 32]) -> sovra_runtime::RemoteEndpointFactory {
+fn remote_transport(key: DeviceKeySource) -> sovra_runtime::RemoteEndpointFactory {
     let local = std::env::var_os("SOVRA_REMOTE_REACH").is_some_and(|value| value == "local");
     let relays: Vec<String> = std::env::var_os("SOVRA_REMOTE_RELAY")
         .and_then(|value| value.into_string().ok())
@@ -559,7 +593,14 @@ fn remote_transport(secret: [u8; 32]) -> sovra_runtime::RemoteEndpointFactory {
         .unwrap_or_default();
     Arc::new(move || {
         let relays = relays.clone();
+        let key = key.clone();
         Box::pin(async move {
+            let Some(secret) = key() else {
+                return Err(
+                    "Sovra couldn't open this computer's keychain. Unlock it and try again."
+                        .to_owned(),
+                );
+            };
             let endpoint = if local {
                 sovra_mesh::RemoteMesh::bind(secret, sovra_mesh::Reach::LocalOnly).await
             } else if !relays.is_empty() {
@@ -622,4 +663,21 @@ fn ollama_programs() -> Vec<std::path::PathBuf> {
         programs.push(std::path::PathBuf::from(local).join("Programs/Ollama/ollama.exe"));
     }
     programs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_non_blank;
+
+    #[test]
+    fn an_empty_first_key_does_not_hide_the_second() {
+        let some = |text: &str| Some(text.to_owned());
+        assert_eq!(first_non_blank(some("a"), some("b")), some("a"));
+        assert_eq!(first_non_blank(some(""), some("b")), some("b"));
+        assert_eq!(first_non_blank(some("  \t"), some("b")), some("b"));
+        assert_eq!(first_non_blank(None, some("b")), some("b"));
+        assert_eq!(first_non_blank(some("a"), None), some("a"));
+        assert_eq!(first_non_blank(some(""), some(" ")), None);
+        assert_eq!(first_non_blank(None, None), None);
+    }
 }

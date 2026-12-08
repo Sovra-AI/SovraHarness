@@ -14,6 +14,18 @@ package version.
 
 ## [Unreleased]
 
+- **Test fix:** the terminal's new-session test reads the shell's process group
+  instead of `ps -o sid`, which macOS does not have, so it passes on a Mac too.
+
+- **Timed messages to a saved person by name, still only to people you saved.**
+  A helper can schedule a message to "Dad" when exactly one saved person matches,
+  and it is stored as that person. A typed number, chat id or group id is still
+  refused for a timed message, because nobody reviews it before it leaves. Retries,
+  server-confirmed sends, `every 10 minutes` and `every 10 minutes for 1 hour`
+  now work beside time zones, the one-hour limit on late messages and the
+  two-hour limit on chat runs. A scheduled search for one saved person runs beside
+  the scheduler, so a slow search does not delay other tasks.
+
 - **Timed messages are tried again instead of being dropped.** A WhatsApp or
   Telegram text that came due while the link was down, including the first
   seconds after the app starts, was marked failed and never sent. It now waits
@@ -78,11 +90,460 @@ package version.
   1 hour" is one WhatsApp job: it sends at the start and every 10 minutes through
   50 minutes, then stops. It does not send again at 60 minutes or on the next day.
 
+- **Stop and approvals answer straight away in the Code tab.** Slow folder snapshots
+  no longer hold them up, and one slow or unreachable connected service no longer
+  stalls every other tool. A tool call that failed because the service forgot the
+  session is tried once more by itself.
+- **Raspberry Pi set-up asks "Is this your board?" first.** No password is sent to a
+  board Sovra has not seen before until you confirm its fingerprint.
+- **Saved details load far faster with a large memory.** Looking up related details
+  took over a minute at a few thousand saved details; it now takes about a
+  millisecond. Remembering no longer checks for work four times a second, and a
+  job that only waited its turn is no longer counted as failed.
+- **You are told when chat history cannot be loaded or saved,** in a row above the
+  chat list, and when saved terminal rules could not be read (Settings, Terminal).
+- **WhatsApp and Telegram links recover by themselves** after a passing failure and
+  offer Reconnect when they need you. A long Telegram message waits out a "slow
+  down" answer and sends the rest.
+- **A helper that replaces a file in online storage keeps a backup copy first,**
+  beside the file. If the copy cannot be made, nothing is replaced.
+- **A saved AI connection that can no longer be used is shown with its problem**
+  and can be deleted, instead of disappearing.
+- **Groups.** Sealed notes still open when two members hand out the same key at
+  once. Two computers that already hold the same things compare a short summary
+  instead of their full lists; older versions still work. "Cancel download" stops
+  only the model you chose. A stuck teaching run has "Start over".
+- **Chat.** The sidebar no longer rebuilds while a reply streams. "Run in chat"
+  pressed while the chat is busy is recorded when it really starts. A failed team
+  turn no longer shows as in progress forever. A save or share that gets no answer
+  stops waiting after 30 seconds. A removed helper can be put back until you close
+  Sovra.
+- **Quitting waits for Sovra to finish saving.**
+- **When the AI chosen for a difficulty level is not ready,** Sovra now uses your
+  chat model instead of showing the set-up card.
+- **Phone control:** the reference phone starts a fresh session after an answer
+  whose outcome is unknown, so input is never sent on a connection being closed.
+
+- **A reply that mentions a saved memory no longer crashes or scrambles while it is
+  being written.**
+- **Deleting asks first.** Removing a conversation, a scheduled task or a helper now
+  takes a second click, and "Restore original" on a helper asks too.
+- **What you typed is kept.** Typed "Personal instructions" are no longer wiped by an
+  unrelated settings change. "Add server", saving an online storage place, asking a
+  group and "+ New chat" keep your words until the action really succeeds. Stop gives
+  back the messages that were waiting to send.
+- **Groups page: smaller fixes.** Double-clicking "Start the group" no longer makes
+  two groups. A "Leave this group?" question no longer carries over to a different
+  group. A circle keeps the name you typed, in any language. The short join code
+  counts down by itself.
+- **Microsoft stays connected after your laptop sleeps.** One "not signed in" answer
+  used to mark the whole connection as needing sign-in. Sovra now renews the sign-in
+  and tries once more first. On Windows, a long Microsoft sign-in is saved in several
+  parts so it fits.
+- **"Run in chat" is hidden for message and research tasks,** where it could not do
+  what it said. A helper can add at most 100 tasks, with a name of up to 120
+  characters. A task that runs by itself can read your task list but not change it.
+- **Sovra does less when nothing is happening.** The welcome hint no longer redraws
+  the window many times a second. The memory map is no longer laid out again on
+  every pointer move, and its labels appear the first time it is shown. The Models
+  page, the Skills menu, saved work and several lists do less repeated work.
+- **Local AI answers start sooner.** Calls to a local model reuse one connection
+  instead of checking the server from scratch each time.
+- **GitHub issues with more than 100 comments show the right comments,** large file
+  downloads are no longer cut off at 30 seconds, and old log files are cleared.
+- **Released apps can carry their sign-in ids.** The release build reads the GitHub
+  and Google client ids from the repository's settings when they are set there.
+- **Build checks are stricter.** A cancelled check run now counts as failed, a
+  release that failed can be tried again by a later push, the business-source
+  licence is allowed only for the database crates that use it, and a direct
+  dependency on GPUI is refused.
+
+- **A saved group that cannot be read is kept, not deleted.** If a group's file could
+  not be opened at start, Sovra removed it or saved an empty group over it. The file
+  is now left alone, Sovra tells you there is a problem, and opening Groups or
+  pressing "Check now" reads it again. The same care now applies to helpers, sign-in
+  accounts and online storage places: when they cannot be read, nothing is saved over
+  them and Sovra tries again.
+- **Linking a Telegram bot is safer.** The link code is now eight random digits, stops
+  working after ten minutes or five wrong tries, and a fresh one is shown. A code
+  from before a restart is never reused.
+- **A helper can only schedule a message to you or to someone saved in People.**
+  Asked in chat to schedule a WhatsApp or Telegram message to a typed number, it now
+  offers to send it now, with the usual review, or to schedule it once the person is
+  saved. Tasks you create yourself on the Schedules page are unchanged. A helper can
+  add at most 100 tasks.
+- **Deep research searches the web again.** Its helpers were not being given the web
+  search and page-reading tools. A plan is now limited to six goals, four at a time,
+  and a run where every goal failed says so instead of "document is ready".
+- **The Code helper is no longer cut off while it is working.** Two minutes of
+  silence used to end the turn even while a command was running, an approval was
+  waiting or a retry was pending.
+- **Connected services: safer sign-in and steadier tools.** A service's sign-in
+  address must be a secure one, and a public service can no longer point Sovra at an
+  address inside your network. A service that needs sign-in shows a **Sign in**
+  button instead of opening the browser at start. Tool calls get two minutes instead
+  of 20 seconds, an expired sign-in is noticed and repaired, and a very large reply
+  is refused while it is being read.
+- **Quitting always finishes.** Quitting while "Connect Google" was waiting for the
+  browser left Sovra running in the background, which also stopped schedules from
+  working the next time it was opened. Quitting while a teaching run was "Finishing"
+  no longer leaves that run stuck.
+- **Scheduled tasks: a run given up on is really stopped.** A run that never ended
+  was marked failed after two hours but kept going. It is now stopped, deleting a
+  task stops its open run, and "Run in chat" on a task that is already running says
+  "That task is already running."
+- **Saving to online storage no longer replaces a file by surprise.** In a folder
+  with more than 200 files, a save could overwrite a file without being asked to.
+- **Sovra opens faster with a lot of saved memory.** The memory database rebuilt
+  every search index each time it opened. It now does so only when the layout
+  changes. Removing a connected folder no longer rebuilds the search index for
+  everything left, and scanning a folder writes to disk far less often.
+- **Groups over the internet: steadier and harder to abuse.** Giving up on one slow
+  request no longer cuts off the other computer mid-transfer. A computer that is not
+  yet known to be a member is limited in how many requests it can open and how much
+  it can send. Closed connections are forgotten.
+- **WhatsApp and Telegram: smaller fixes.** WhatsApp no longer downloads its contact
+  and chat lists again on every reconnect. A Telegram link that could not be reached
+  at start is tried again, a stopped link no longer changes what is shown, and after
+  Sovra has not been listening for a while, old messages are recorded but not
+  answered.
+- **The self-hosted relay's limits are real.** Two settings in `packaging/relay`
+  did nothing. The file now uses the speed limit the relay does apply, and its
+  README says plainly that the relay is open to anyone.
+- **The Code tab uses less memory.** A long-running command's output is kept as a
+  bounded tail instead of in full.
+
+- **A scheduled task's answer is no longer lost when you are in another chat.** A
+  task that ran while a different chat was on screen left an empty reply in its own
+  chat, though the run was marked as finished. Its chat now shows what was asked and
+  the full answer.
+- **Scheduled tasks: smaller fixes.** "Run in chat" on a one-time message no longer
+  cancels the message, and no longer starts a second run beside one already going.
+  Switching a paused one-time task back on keeps its time, and one that already ran
+  cannot be switched on again by mistake. "Every N hours" no longer drifts later with
+  each run. A long run is no longer pushed out of a full history, so it cannot start
+  twice.
+- **The Code helper asks before more commands.** It now asks before a command reads
+  a `.env` file or anything outside your project, before commands that look harmless
+  but can write files or start programs (`sort -o`, `uniq in out`, `tree -o`,
+  `git grep -O`, `git reflog expire`), and before commands hidden inside another
+  (`sh -c`, `xargs`, `find -exec`, `python -c`, `${ … }`). "Always allow" no longer
+  covers sending a command's output into a file. A rule that blocks a command also
+  blocks other spellings of it (`/usr/bin/git push`, `git -C . push`). On Windows,
+  commands are read the way PowerShell reads them. Auto mode also stops for more Git
+  commands that lose work, such as `git push --force-with-lease` and deleting
+  branches.
+- **A connected program asks for approval once more after this update.** How Sovra
+  remembers an approved program changed so that later changes to it are noticed more
+  reliably. A connected service can no longer flood Sovra with thousands of tools.
+- **Password and key files are never read from a connected folder.** Files such as
+  `.ssh`, `.env`, `.aws`, `id_rsa`, `*.pem`, `*.key` and `*.kdbx` are skipped even when
+  hidden files are switched on.
+- **Groups are harder to break.** A member's computer can no longer make others lose
+  the key to notes the group already shared by sending a bad copy of it. A group can
+  no longer be left with nobody able to manage it: the last admin who still has a
+  computer cannot leave, step down or remove that computer while others remain.
+  Circles can be named in any language. An invite link with long names and many
+  addresses is shortened so it always works, and a link from a newer Sovra says to
+  update instead of "damaged". In private shared training, a broken number in a
+  contribution drops it whole, and a round only finishes when most computers confirm
+  they saw the same list of who took part.
+- **Messages reach the right helper and the right AI.** Ordinary words no longer
+  misroute a message ("current" is not "rent", "trust" is not "Rust", "improve" is
+  not "prove", "Stockholm" is not "stock"). "How are you today?" and "Remind me
+  tomorrow" no longer force a web search. Housing questions go to the housing helper.
+  Long messages in Chinese, Japanese, Thai, Lao, Khmer and Burmese are no longer
+  treated as short simple questions, and a passing "quickly" no longer sends code to
+  the simple AI.
+- **Connections page shows the right status.** A new install no longer shows "Needs
+  you" for an online AI or "Linked" for a local AI nobody set up, Anthropic
+  connections show their status, and one switched-off server no longer hides a
+  working one. The masked preview of a saved key never shows more than a quarter of
+  it.
+- **Chat and saved work: smaller fixes.** A helper that chose to say nothing no
+  longer shows a `<pass/>` bubble. Saving a table keeps cells such as "Smith, John"
+  whole. A reply that mentions "[memory:" in ordinary words is shown in full. Two
+  messages typed before setup finished are both sent, in order. The "Sources" list
+  shows the right title with numbered markers. Emails show apostrophes and dashes,
+  not codes such as `&#8217;`. TypeScript files are no longer counted as videos.
+- **Less repeated work.** Searching shared group notes, opening and syncing large
+  groups, the Models page, schedule figures, team reply streaming and reading skill
+  lists from GitHub all do less copying and recomputing.
+
+- **A run missed while Sovra was closed still catches up after you travel.** If
+  Sovra was closed when a task was due and you open it in another time zone, the
+  missed run now still happens once (a message more than an hour late is marked as
+  missed, as before), instead of being dropped. A catch-up counts for the day that
+  was missed, so the day it happens on still gets its own run, and no day gets two.
+- **A repeating task rings like a phone alarm after you travel.** When your computer's
+  time zone changes, a daily, weekday or weekly task now runs at its next time on the
+  new clock. Before, a task could skip a day: a daily 21:30 set up in Dubai after
+  21:30, then opened in London at 17:40, waited until tomorrow instead of running at
+  21:30 tonight. It still never runs twice for one day, so if it already ran today
+  before the move, it waits for tomorrow. Flying east past the time no longer runs it
+  straight away; it runs at the next one. Dated one-off tasks keep their date and
+  time, "in 3 hours" keeps its moment, and a run missed while Sovra was closed (with
+  no move) still catches up once.
+- **"What happened over time?" counts on your own day.** When Sovra groups dated
+  readings in a table by minute, hour or day, it now uses your clock and time zone
+  instead of UTC. A day runs from your midnight to your next midnight, so a reading
+  late in the evening counts on the right day, and a day when the clocks change is 23
+  or 25 hours long and says so. An hour starts on the hour by your clock, even in a
+  half-hour zone such as India, and the hour that happens twice when the clocks go
+  back shows as two separate hours, each with its offset. A date written without a
+  time (such as `2026-12-07`) now means that date where you are, not midnight in UTC,
+  so it no longer lands on the day before or after; a time written without an offset
+  is read on your clock too. The results name your time zone instead of "(UTC)".
+- **Other times you see follow your clock too.** In Knowledge search results, when a
+  file was indexed or a detail was recorded or learned is shown on your clock with
+  its offset, not in UTC. Memory pages no longer say "dates shown in UTC" for dates
+  that were already on your day; they name your zone. Decision records show when a
+  version was drafted, accepted or ended by your clock, with the offset written so a
+  copied record still names the exact moment.
+- **Scheduled times are read the way you wrote them.** "Every day at 9.30 pm" (with a
+  dot) used to be saved as 9:30 in the morning; it is now 9:30 in the evening. "Every
+  night at 12", "12 midnight" and "tonight at 12" used to mean noon; they now mean
+  midnight, and "tonight at 12" is the midnight coming up tonight. "At 12" alone and
+  "12 noon" still mean noon.
+- **Several days, or every day but one, are refused instead of guessed.** "Mondays and
+  Fridays at 9" used to run on Mondays only, and "every day except Sunday" ran on
+  Sundays only. Sovra now says in plain words that it can run a task on one day of the
+  week, and suggests making one task for each day. Nothing is saved.
+- **"Today at 9" is no longer refused by mistake.** In a time zone ahead of UTC, early
+  in the morning, the Schedules form could say "That time has already passed" for a
+  time later today and not save it. The form now uses this computer's own time zone,
+  as Sovra's scheduler reports it.
+- **Dates are shown on your own day.** The Knowledge pages (when a detail or source was
+  saved, when a relationship was recorded or replaced, the day a saved answer was read)
+  now show the day by your clock, not by UTC, so something saved late in the evening no
+  longer shows tomorrow's or yesterday's date. A decision's **Review on** date now falls
+  due at your own midnight. Outlook calendar events are shown on your own clock, so a
+  9:00 meeting reads as 9:00 (with your time zone named), and an all-day event keeps
+  its date.
+- **Sovra's AI knows your local date, time and time zone.** Every chat, helper and team
+  reply is now told the time on your clock and where you are, so "what day is it",
+  "tomorrow" and "this week" mean your day, not one worked out in UTC. Web searches
+  for "today", looking up what you said on a given date, and Google Tasks due "today"
+  use your own day too.
+- **Scheduled tasks follow your real time zone, by name.** Sovra now uses your
+  computer's time zone (for example Dubai or London) with its own daylight-saving
+  rules, and the Schedules page says which ("Times are in London time"). A task at
+  9:00 runs at 9:00 by your clock on both sides of a clock change, even if Sovra was
+  closed when the clocks changed, and "tomorrow at 9" or "next Friday at 4pm" set
+  before a change still runs at that time. A time the clocks skip runs straight after
+  the jump, and a time that happens twice runs once. If you travel or change your
+  computer's zone, tasks keep their time on the new clock, like a phone alarm. "In 3
+  hours" is still three hours. Half-hour zones such as India work too. Tasks saved by
+  older versions carry over without losing or repeating a run. A one-off can also
+  name a date, such as "on 25 Dec at 9", and the task list shows that date.
+- **A scheduled task can ask your team of helpers.** Start the task with `/team`, like
+  `/team plan this week's meals`, and it goes to your helpers the same way it does in
+  chat. Before, `/team` in a task was refused. `/team` with nothing after it is refused
+  with a plain hint.
+- **A scheduled deep-research or coding task is marked finished when it ends.** These
+  runs report their end differently from ordinary chat, and the scheduler was not
+  listening. A `/deep-research` task finished its report but stayed "running" for two
+  hours, and every later time was recorded as **Skipped**. The scheduler now hears
+  both kinds of ending, with the reason when one fails.
+- **A timed message is never sent long after its time.** If Sovra was closed at the
+  set time, a timed WhatsApp or Telegram message (or search note) used to go out
+  whenever Sovra next opened, even days later. It now goes out only within an hour of
+  its time; later than that it is recorded as **Didn't finish** with the reason, and a
+  repeating message waits for its next time. Ordinary tasks still catch up once.
+- **Two open copies of Sovra no longer run a task twice.** Only one running Sovra owns
+  the schedules. A second copy on the same data says so in plain words, runs no tasks
+  and saves nothing, so a timed message cannot go out twice and one copy cannot replace
+  the other's tasks. It takes over within a minute of the first one closing. A schedules
+  file that could not be opened is never replaced by an empty one; Sovra retries instead.
+- **A scheduled task can use a skill.** Start the task with the skill's name, like
+  `/web-search today's headlines`, and it runs with that skill, the same as in chat.
+  Before, every task was sent with its name in front, so the skill was never picked up.
+  A skill that is unknown, switched off, or only opens a page is refused in plain words
+  before anything is saved. The Schedules form and the chat helper both say how.
+- **Clock changes are followed while Sovra stays open.** The time zone is now read at
+  least once a minute instead of only at startup, so after daylight saving a 9:00 task
+  still runs at 9:00 without a restart. A task in the skipped hour runs straight after
+  the change; one in the repeated hour runs once. Saving also flushes the folder, so a
+  power cut right after a save cannot bring back the old schedules file.
+- **Saving a one-off task no longer sticks on "Saving…".** A task like "tomorrow at 9"
+  was saved, but the Schedules form waited forever with a greyed-out button, because the
+  page placed the time in UTC while Sovra placed it on this computer's clock. The form now
+  closes once the task is saved, and checks dated wording in the saved tasks' time zone.
+- **Schedules run when you meant.** "Every day at 9 pm" (with a space) ran at 9 a.m.;
+  it now runs at 21:00, and "every evening at 7" means 19:00. "Noon", "midnight",
+  "hourly" and "every two hours" are understood, and "tomorrow at 9", "today at 5 pm",
+  "tonight" or "next Monday at 8" make a single run at that time. Wording a task
+  cannot follow ("every 30 minutes", "every 2 days", "monthly", "weekly" with no day)
+  used to become every day at 9:00 without a word; now it is refused in plain words and
+  nothing is saved. A chat-prompt run that never reports an end is closed after two
+  hours instead of making every later run "Skipped" until a restart (timed messages
+  stay open, so nothing is ever sent twice). A run with no AI connected, or
+  one you stopped, is recorded as **Didn't finish** with the reason, never as
+  **Succeeded**. A slow scheduled web search no longer holds up other tasks. A damaged
+  `schedules.json` is copied aside before anything is saved over it, and saves are
+  flushed to disk. After a daylight-saving change or travel, tasks keep their
+  wall-clock time at the next start. Runs more than a week ahead show their date.
+- **A faster Schedules timeline.** The 30-day timeline draws in half the time on a full
+  book (46.8 µs → 21.6 µs), measured by the new `schedules` benchmark.
+- **Training: teach a real AI model.** A new **Teach a real AI model** section
+  on Training lists three open chat models (SmolLM2 135M Instruct, SmolLM2
+  360M Instruct and Qwen2.5 0.5B Instruct, all Apache 2.0), each with its
+  download size, a time estimate for this computer, its licence in plain words
+  and whether it fits this computer's memory. Nothing is preselected. One
+  button downloads the model, checks every file against a pinned revision,
+  size and SHA-256, and teaches a small helper on top of it from the text
+  chosen above (the sample, pasted text, a file or what you marked OK to train
+  on), on this computer's processor with the model itself left unchanged. The
+  download shows progress and speed, can be paused, cancelled and continued
+  after an interruption (only the rest of a file is fetched), and checks free
+  disk space first. Teaching shows a chart and how surprised the model is by
+  text it never learned from, before and now; it gives way to chat, saves every
+  minute, and Pause, a crash or quitting keep everything up to the last save.
+  **Finish now** keeps what it learned. Finished models appear under **Your
+  taught AI models** with **Talk to it**, which streams replies and can show
+  the original model's answer to the same message beside it. **Remove
+  download** frees the disk space and keeps taught models. The engine is the new
+  `sovra-tune` crate on candle, which Laya already compiles in, so the
+  executable grows by only the new code; model weights are never in it.
+  Registered on the Skills page as **Teach a real AI model your own words**.
+- **Groups: choose what each person can do.** Under each person on **People**,
+  an admin picks **Member**, **Viewer** (can read, can't add, agree or correct),
+  **Contributor** (can add, can't read the group's notes) or **Admin**, with one
+  plain sentence saying what the choice allows. The invite form has the same
+  picker, so a link can invite a viewer or a contributor; the separate admin
+  invite button is gone. A Contributor's computer is never given the group's or
+  a circle's keys or history: it seals what it adds with a key of its own that
+  only the readers hold, and readers never use a key a non-reader handed out.
+  Things shared just with that person stay readable to them. Viewers and
+  contributors see a line on **Shared notes** saying what they can do.
+- **Groups: correct a shared note.** Every note has **✏️ Correct** for people
+  who can add. It opens the words in place; **Save correction** replaces the
+  note for everyone and keeps the old one in history. On a note people disagree
+  about, one correction replaces every version in the disagreement. The words
+  stay in the box until the corrected note is seen saved.
+- **Groups: join while the inviting computer is off.** Admin computers now hand
+  their invites to the group's other admin computers (only admin to admin, over
+  the group's encrypted connection), and a link names up to three of them. When
+  the inviting computer does not answer, the joining computer asks those
+  instead, and any of them that is on lets the person in. One uses a held invite
+  only while the computer that made it is away, then tells every admin it was
+  spent; cancelling an invite stops it on every admin computer.
+- **Groups: use your own relay.** **Relay settings…** under how this computer is
+  connected shows which relay it uses and takes the address of one you run
+  (`packaging/relay`). The address is checked (`https://` only, no name or
+  password in it), kept in `groups/network.json`, applied straight away and used
+  from every later start; **Use the standard relays again** goes back.
+- **Groups: say why they can't start.** When the computer's password store
+  (keychain) can't keep the group key, or the network can't start, the Groups
+  page now says so in plain words with **Try again**, instead of staying on
+  "Getting your group ready…". Try again reads the keychain afresh, so unlocking
+  it is enough; no restart. A session started without Groups says so too.
+
+- **Teach an AI only from what you marked.** Folders (on each card in
+  **Knowledge → Files**), written saved work (documents, checklists, tables, code
+  and notes) and the details under **Knowledge → About you** now have an
+  **OK to train on** switch. Every switch starts off. On **Training**, the new
+  **Use what I marked** choice shows how many places are marked and how much text
+  that is, and **Start training** reads the marks again so a switch turned off a
+  moment ago is never used. When more is marked than one run uses (4 MiB), each
+  place gets an even share, text that appears twice is used once, and places take
+  turns, so the same marks always give the same text. A folder's switch answers at
+  once even while the folder is being read. **Make ready for a computer pool**
+  writes up to 64 MiB of the marked text to `training/knowledge-set/` as numbered
+  parts of at most 960 KiB, a `manifest.json` with each part's BLAKE3 hash (the
+  name the Computer pool gives the same file) and where the text came from, and a
+  plain-words `README.txt`. The folder is swapped in whole. A `dist-alloc` job
+  uses it with `dataset create` and `--partition`, and each part fits one
+  Kubernetes ConfigMap. The Skills page lists it as **Teach an AI only from what
+  you marked**.
+
+- **Your helpers keep who you are in mind in every chat.** The lasting details about
+  you (your name, what you like, where you live, the people in your life) now go with
+  every private chat, whatever you ask, instead of only when your words happened to
+  match. Notes you typed under **About you** come first, then details from your chats,
+  up to 20. Helpers use them quietly rather than reading them back, and the extractor
+  now always catches details like your name, family, pets, diet and how you like
+  replies. Correcting or stopping a detail changes the next reply.
+- **Recall does less repeated work.** A turn that uses tools no longer searches your
+  saved details again before every step, and the "About you" and recent-detail reads
+  are shared across turns until a detail changes. On a 2,000-detail store those reads
+  took about 17 ms and 12 ms each turn; when nothing changed they are now skipped.
+
+- **A release waits for the tests.** A version is published only after the same
+  checks that run on every push pass on that revision. Version 0.9.0 was published
+  from a revision whose tests had failed. The checks also became steadier: a run left
+  without a macOS runner is rerun by itself (up to twice), a test that hangs is stopped
+  after five minutes and named, one run reports every failing test, the committed
+  `plugin.wasm` is checked against its source, and the workflow files are linted
+  (actionlint, zizmor). That check found that `plugin.wasm` came out differently on a
+  computer with the Rust `rust-src` component installed; it now builds to the same
+  bytes on macOS and Linux either way, and the committed file is rebuilt. Dependabot waits a week before proposing a new version and no
+  longer proposes SurrealDB 4.
+
 - **The guided tour steps aside once taken.** After someone finishes or skips the
   tour, the sidebar's **Take a guided tour** button, the setup bar's **Quick tour**
   button and the Models page's **Take a tour** button disappear.
   **Settings → Take a tour** still starts it again, and the tour's last step now
   points there.
+- **Code conversations survive restarting Sovra.** Private atomic saves retain
+  messages, tool results, todos and undo checkpoints. Invalid saved history is
+  preserved and reported. Completed requests are saved before they are reported
+  as finished; manual summaries can be stopped without losing earlier context.
+
+- **Background Code results continue the current task automatically.** Completed
+  command results are saved before delivery. **Stop** holds them for the next explicit
+  request. Headless runs wait for commands and follow-up replies to settle, and
+  report failure for failed background commands. Cancelling a foreground command
+  stops its owned process; commands moved to the background stay owned by their
+  session, keep running after the model finishes and settle on their own result.
+
+- **Code keeps context when changing models and reloads project rules.** Switching
+  models preserves earlier messages and tool results. Invalid configurations and
+  unsupported security settings stop new work with a visible error; unsupported
+  non-security settings are named in the conversation. Permissions and formatter
+  settings refresh between turns, and imported connected-tool denies apply even
+  after a saved approval.
+
+- **Code applies project model, snapshot and worktree settings.** An explicit
+  session model overrides the project default; unknown or ambiguous connections
+  produce an error. `snapshots: false` prevents project captures and edit backups
+  while retaining stale-write checks. Configured worktree directories are used,
+  survive restart, and removal checks Git registration, protects the main
+  repository and refuses dirty trees. Saved tool reports can be read past their
+  inline preview through a permission-checked route limited to the current session.
+
+- **Code configuration reaches the helper.** Environment and home-file placeholders
+  resolve from startup configuration with JSON escaping, and configured instruction
+  files are included in model turns. Independent instruction, skill and agent-file
+  discovery runs concurrently.
+
+- **Code permissions and approved edits are checked more carefully.** Search and
+  todo calls honor their configured rules; an outside-folder prompt cannot hide
+  a command deny. Corrected file names and edit hints respect read permissions.
+  Approving an edit checks for newer file contents before writing and records an
+  undo checkpoint only after success. Explicit line-ending changes and existing
+  UTF-8 byte-order marks are preserved, and incomplete large searches are labelled.
+
+- **Code web tools use the same permission checks.** Web searches check every query,
+  and page-reading aliases check fetch rules. Search results no longer open pages
+  automatically in Code. The **Web search** switch controls these tools. Page clients
+  check DNS answers before connecting and use direct connections so proxies cannot
+  bypass that check. Page reads share one deadline across redirects and challenge
+  retries; fractional timeout values are supported and invalid ones rejected.
+
+- **Code searches and rule matching are faster.** Sparse searches use bounded
+  parallel file reads (a four-worker pool that preserves result order, permission
+  filtering and search limits); dense searches keep their early serial exit.
+  Permission and path matching no longer backtrack recursively. Offline Criterion
+  suites measure these paths, config parsing and edits; the workloads and results
+  are in `docs/benchmarks/`. A shared upstream/Rust permission fixture checks the
+  rules against OpenCode on each platform's path conventions.
+
+- **Turn rewind records what each request changed.** Completed file spans and
+  compact conversation markers restrict a rewind to that request's files and
+  refuse to overwrite later edits. What is verified and what is still limited is
+  tracked in `docs/opencode-implementation-progress.md`, beside the audit it
+  works through (`docs/opencode-implementation-audit.md`).
 
 - **Every Raspberry Pi and Pico gets its own pins.** The Raspberry Pi and Pico panels on
   Plugins ask **Which model is it?** (optional, starting at **Not sure**) with all 39
@@ -323,6 +784,45 @@ package version.
   with a long session on Gemini), the conversation now says "The helper finished without
   answering or doing anything. Send the request again, or pick another model under
   More." instead of leaving your message unanswered.
+- **Code: choose how much the helper thinks, per project.** A chip above the box says
+  which model is working and how hard it thinks ("google/gemini-3.8-flash · Think a
+  little"); one click opens More, where **How much the helper thinks** offers No
+  thinking, Think a little (fast; good for most coding), Think, Think hard and Think
+  deeply, each with what it costs. The choice is saved with the project and the
+  helper is rebuilt with it at once.
+- **Code answers in seconds, not minutes, on reasoning models.** Unless you chose a
+  thinking level, a Code session asks the model for light reasoning, through each
+  service's own setting (OpenRouter, Ollama, OpenAI-compatible; Anthropic is set on
+  its client). Reasoning models' defaults thought for tens of thousands of tokens
+  before each file (minutes of silence per step); the light setting makes the same tool
+  calls in about ten seconds. A chosen level wins.
+- **Reasoning models no longer get cut off mid-thought.** A request that named no output
+  limit was capped at 4,096 tokens; models that count their reasoning against that
+  limit (Gemini via OpenRouter, local reasoning models) had any sizeable file write, and
+  often the whole reply, cut off before the tool call, so the helper looked like it had
+  stopped for no reason. The limit is now the model's own, or an eighth of its window
+  when the model doesn't say, on every service.
+- **Code: a long file no longer looks like a stall.** While the model spells out a
+  file change or command (tool-call arguments, which OpenAI-style services only hand
+  over when the step ends, so nothing arrives for a while), the status card says
+  "Preparing the next step…" with "Writing out a file change or a command to run"
+  once a second, instead of "Writing the reply… · waiting 1m 33s" for an 860-line
+  file.
+- **Code: a model that goes quiet is given up, not waited on forever.** If nothing
+  arrives from the model for two minutes mid-step (an overloaded machine, a dropped
+  connection), the turn ends with "The model stopped answering for 120 seconds. Send the
+  request again; if it keeps happening, pick another model under More." instead of a
+  spinner for an hour.
+- **Code: the helper carries on by itself.** When the model ends a step without a word,
+  or narrates its next step and stops while its own plan still has items open (Gemini
+  does both), Sovra tells it to do the next step now, up to three times, and says so in
+  the conversation ("The helper stopped with 6 plan items still open; Sovra told it to
+  carry on (1 of 3)"), instead of leaving a half-done plan on screen. Only after that
+  does the conversation say it stopped and how to continue.
+- **Code: More opens where you can see it.** The More panel (permissions, model,
+  language, instructions, name, git) and the board panel now sit above the conversation
+  in their own scroll instead of inside it, where a long turn pushed them out of view and
+  More looked like it did nothing.
 - **Code: a helper that stops mid-plan says so.** When a turn ends with plan items still
   open and no explanation, the conversation says how many are left and that sending
   "continue" (or a /goal) carries on, instead of a plan that just sits there.
@@ -627,6 +1127,8 @@ package version.
 
 - Hover over a Knowledge map point or its label to highlight its direct connections. The rest of the map turns grey until the pointer moves away.
 
+- **Out of credits.** When a reply stops because it would use more credits than you have while other work is still running, the note says you can wait or add credits at https://openrouter.ai/settings/credits.
+
 - The Knowledge map fills the desktop workspace. Scroll over any point or label to zoom around the pointer. Search and filters open on demand.
 
 - **Explore all your knowledge on one map.** Open the map from Knowledge, show the collections you want and follow a relationship back to the wording behind it. Folder and finding counts cover the index, and you can draw more records as you explore.
@@ -698,6 +1200,14 @@ package version.
   grown by Anna" in quotation marks although the file holds only a table row.
   Helpers are now told to quote only wording that appears in a passage and to
   describe a table row instead; the same model then answered plainly.
+
+- **Safer spreadsheet reading.** A damaged or deliberately crafted .xls, .xlsb or .ods attachment can no longer crash Sovra or use up its memory (spreadsheet reader updated for RUSTSEC-2026-0628).
+
+- **Safer JSON reading.** `serde_json` 1.0.154 → 1.0.157 for RUSTSEC-2026-0649 (a raw JSON value read from a map could hold more than one value) and RUSTSEC-2026-0650 (crafted input could overflow the stack past the nesting limit).
+
+- **Work log clock.** A second report of a step that is already on the log leaves the clock where it was.
+
+- **Computer pool cards in chat.** Setting up a pool, adding a computer, checking the pool, and running a job each show a card on the reply. The card lists the setup steps, every computer and what it offers, or the job, where it was placed, and the files brought back. A computer that stopped responding is shown as lost. Helpers draw the card with the new **Show a computer pool card** skill, which the Computer pool plugin's instructions use, and anything that looks like the pool's join secret is left off it.
 
 ## [0.9.0] — 2026-11-24
 

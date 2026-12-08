@@ -52,11 +52,26 @@ impl DepartmentId {
         &self.0
     }
 
-    /// The slug for a name a person typed ("Legal & HR" → `legal-hr`), or `None`
-    /// when the name has no letters or digits to keep.
+    /// The id for a name a person typed, or `None` when the name has no letters
+    /// or digits in any script.
+    ///
+    /// - A name in plain Latin letters and digits keeps its readable slug
+    ///   ("Legal & HR" → `legal-hr`), as it always has, so saved ids still match.
+    /// - A name with any other letters ("法務", "Юристы", "Légal") cannot be spelled
+    ///   in a slug without dropping them, which used to refuse the name or merge
+    ///   two different names into one id. It gets `d-` and twelve hex digits of the
+    ///   hash of the name instead (lowercased, spaces collapsed).
+    ///
+    /// To change a department that already exists, look it up by the name people
+    /// see first: [`Self::resolve`].
     pub fn from_name(name: &str) -> Option<Self> {
+        let folded = name
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>()
+            .join(" ");
         let mut slug = String::new();
-        for c in name.trim().chars().flat_map(char::to_lowercase) {
+        for c in folded.chars() {
             if c.is_ascii_alphanumeric() {
                 slug.push(c);
             } else if !slug.is_empty() && !slug.ends_with('-') {
@@ -64,7 +79,35 @@ impl DepartmentId {
             }
         }
         let slug: String = slug.chars().take(MAX_DEPARTMENT_ID_CHARS).collect();
-        Self::new(slug.trim_end_matches('-')).ok()
+        let slug = slug.trim_end_matches('-');
+        let lossy = folded.chars().any(|c| c.is_alphanumeric() && !c.is_ascii());
+        if lossy {
+            let hex = blake3::hash(folded.as_bytes()).to_hex();
+            return Self::new(format!("d-{}", &hex[..12])).ok();
+        }
+        Self::new(slug).ok()
+    }
+
+    /// The id to save a department under when a person types `name`: the id of
+    /// the department already shown under that name (ignoring case and extra
+    /// spaces), else [`Self::from_name`]. Departments made before ids could hold
+    /// every script keep their old id this way.
+    pub fn resolve<'a>(
+        name: &str,
+        existing: impl IntoIterator<Item = (&'a Self, &'a str)>,
+    ) -> Option<Self> {
+        let fold = |text: &str| {
+            text.split_whitespace()
+                .map(str::to_lowercase)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let wanted = fold(name);
+        existing
+            .into_iter()
+            .find(|(_, shown)| !wanted.is_empty() && fold(shown) == wanted)
+            .map(|(id, _)| id.clone())
+            .or_else(|| Self::from_name(name))
     }
 }
 
@@ -294,6 +337,59 @@ mod tests {
         );
         assert_eq!(DepartmentId::from_name("—!"), None);
         assert!(DepartmentId::from_name(&"a b ".repeat(40)).is_some());
+    }
+
+    #[test]
+    fn a_name_in_any_script_gets_its_own_id_and_latin_names_keep_theirs() {
+        for name in ["法務", "Юристы", "فريق", "Νομικό", "משפטי", "Légal"] {
+            let made = DepartmentId::from_name(name).expect(name);
+            assert!(made.as_str().starts_with("d-"), "{name}: {made}");
+            assert_eq!(made.as_str().len(), 14);
+            // The same name always gives the same id, whatever its case or spacing.
+            assert_eq!(
+                DepartmentId::from_name(&format!("  {} ", name.to_uppercase())),
+                Some(made)
+            );
+        }
+        // Names that used to lose their letters and land on one id no longer do.
+        assert_ne!(
+            DepartmentId::from_name("Légal"),
+            DepartmentId::from_name("Lugal")
+        );
+        assert_ne!(
+            DepartmentId::from_name("法務"),
+            DepartmentId::from_name("財務")
+        );
+        assert_ne!(
+            DepartmentId::from_name("Équipe A"),
+            DepartmentId::from_name("quipe A")
+        );
+        // Plain names keep the ids already saved in group histories.
+        for (name, slug) in [
+            ("Legal", "legal"),
+            ("Legal & HR", "legal-hr"),
+            ("Finance — EMEA 2", "finance-emea-2"),
+        ] {
+            assert_eq!(DepartmentId::from_name(name), Some(id(slug)), "{name}");
+        }
+        assert_eq!(DepartmentId::from_name("   "), None);
+    }
+
+    #[test]
+    fn typing_the_name_of_an_existing_department_finds_its_saved_id() {
+        // Made before ids could hold accents: saved as `l-gal`, shown as "Légal".
+        let old = id("l-gal");
+        let existing = [(&old, "Légal")];
+        assert_eq!(
+            DepartmentId::resolve(" légal ", existing),
+            Some(old.clone())
+        );
+        assert_eq!(
+            DepartmentId::resolve("Lugal", existing),
+            Some(id("lugal")),
+            "a new name gets its own id"
+        );
+        assert_eq!(DepartmentId::resolve("  ", existing), None);
     }
 
     #[test]

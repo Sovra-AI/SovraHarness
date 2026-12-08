@@ -251,6 +251,11 @@ impl SurrealStore {
             .ok_or_else(|| MemoryError::Backend("source admission returned no episode".into()))
     }
 
+    /// Jobs are never deleted, so the table grows by one row per remembered message
+    /// for the life of the profile, and this runs several times a second. The jobs
+    /// that could be due are read through the two state indexes first; every other
+    /// test, including the one that reads the linked source, then runs on those few
+    /// rows instead of on every finished job.
     pub(super) async fn claim(&self, at: Timestamp) -> Result<Option<MemoryClaim>, MemoryError> {
         let lease = at
             .millis()
@@ -261,9 +266,13 @@ impl SurrealStore {
              LET $policy = (SELECT * FROM ONLY meta:remembering);
              UPDATE memory_job SET state = 'failed', error = 'Remembering was interrupted too many times.'
                  WHERE state = 'processing' AND lease_until <= $now AND attempts >= $attempts;
-             LET $next = (SELECT id, created_at FROM memory_job
+             LET $due = array::union(
+                 (SELECT id, created_at, session_id, generation, attempts, episode FROM memory_job
+                     WHERE state = 'pending' AND retry_at <= $now),
+                 (SELECT id, created_at, session_id, generation, attempts, episode FROM memory_job
+                     WHERE state = 'processing' AND lease_until <= $now));
+             LET $next = (SELECT id, created_at FROM $due
                  WHERE $policy.enabled AND generation = $policy.generation AND attempts < $attempts AND episode.revoked_at IS NONE
-                 AND ((state = 'pending' AND retry_at <= $now) OR (state = 'processing' AND lease_until <= $now))
                  AND array::len((SELECT id FROM memory_job
                      WHERE session_id = $parent.session_id AND state IN ['pending', 'processing']
                      AND (created_at < $parent.created_at OR (created_at = $parent.created_at AND id < $parent.id)) LIMIT 1)) = 0
@@ -453,6 +462,87 @@ impl SurrealStore {
         Ok(())
     }
 
+    /// Puts a claimed job back in line with the attempt it was charged taken off
+    /// again. Only the holder of the claim may do it; a claim that ran out and
+    /// was taken by someone else is refused, since the token no longer matches.
+    pub(super) async fn release(
+        &self,
+        claim: &MemoryClaim,
+        at: Timestamp,
+    ) -> Result<(), MemoryError> {
+        self.query(
+            "BEGIN TRANSACTION;
+            LET $job = (SELECT * FROM ONLY $job_id);
+            IF $job.generation != $generation OR $job.state != 'processing' OR $job.token != $lease_token {
+                THROW 'memory lease is stale or remembering is paused';
+            };
+            UPDATE $job_id SET state = 'pending', attempts = math::max([attempts - 1, 0]),
+                retry_at = $now, token = NONE;
+            COMMIT TRANSACTION;",
+            (
+                "job_id",
+                job_id(&claim.episode.id)?,
+                "lease_token",
+                claim.token.clone(),
+                "generation",
+                claim.generation,
+                "now",
+                at.millis(),
+            ),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Moves the end of a live claim to a full lease after `at`. A claim that
+    /// already ran out is not revived: someone else may be about to take it.
+    pub(super) async fn extend_claim(
+        &self,
+        claim: &MemoryClaim,
+        at: Timestamp,
+    ) -> Result<Timestamp, MemoryError> {
+        let lease = at
+            .millis()
+            .checked_add(MEMORY_LEASE_MILLIS)
+            .ok_or_else(|| MemoryError::InvalidInput("invalid memory lease time".into()))?;
+        self.query(
+            "BEGIN TRANSACTION;
+            LET $job = (SELECT * FROM ONLY $job_id);
+            LET $policy = (SELECT * FROM ONLY meta:remembering);
+            IF !$policy.enabled OR $policy.generation != $generation OR $job.generation != $generation
+                OR $job.state != 'processing' OR $job.token != $lease_token OR $job.lease_until <= $now {
+                THROW 'memory lease is stale or remembering is paused';
+            };
+            UPDATE $job_id SET lease_until = math::max([lease_until, $lease]);
+            COMMIT TRANSACTION;",
+            ExtendBindings {
+                job_id: job_id(&claim.episode.id)?,
+                lease_token: claim.token.clone(),
+                generation: claim.generation,
+                now: at.millis(),
+                lease,
+            },
+        )
+        .await?;
+        Ok(Timestamp(lease.max(claim.lease_until.millis())))
+    }
+
+    /// The earliest moment the clock makes a job claimable: a retry that is not
+    /// due yet, or a claim that has not run out yet. Both reads use the state
+    /// indexes and only see jobs that are still waiting or being worked on.
+    pub(super) async fn next_due(&self, at: Timestamp) -> Result<Option<Timestamp>, MemoryError> {
+        let mut found = self
+            .query(
+                "SELECT VALUE retry_at FROM memory_job WHERE state = 'pending' AND retry_at > $now;
+                 SELECT VALUE lease_until FROM memory_job WHERE state = 'processing' AND lease_until > $now;",
+                ("now", at.millis()),
+            )
+            .await?;
+        let retries: Vec<i64> = found.take(0).map_err(|error| backend(&error))?;
+        let leases: Vec<i64> = found.take(1).map_err(|error| backend(&error))?;
+        Ok(retries.into_iter().chain(leases).min().map(Timestamp))
+    }
+
     pub(super) async fn read_job(&self, episode: &EpisodeId) -> Result<MemoryJob, MemoryError> {
         let row: Option<JobRow> = self
             .query(
@@ -607,6 +697,15 @@ struct FinishBindings {
     writes: Vec<facts::FactWrite>,
 }
 #[derive(Debug, SurrealValue)]
+struct ExtendBindings {
+    job_id: RecordId,
+    lease_token: String,
+    generation: u64,
+    now: i64,
+    lease: i64,
+}
+
+#[derive(Debug, SurrealValue)]
 struct FailBindings {
     job_id: RecordId,
     lease_token: String,
@@ -756,6 +855,38 @@ mod scheduling_tests {
                     .await
                     .is_err()
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod claim_plan_tests {
+    use super::*;
+
+    /// The claim runs several times a second over a table that only grows. Both of
+    /// its candidate reads must stay on an index in the pinned engine.
+    #[tokio::test]
+    async fn due_jobs_are_read_through_the_state_indexes() {
+        let store = SurrealStore::open(crate::StoreConfig::in_memory())
+            .await
+            .unwrap();
+        for (filter, index) in [
+            ("state = 'pending' AND retry_at <= 5", "memory_job_due"),
+            (
+                "state = 'processing' AND lease_until <= 5",
+                "memory_job_lease",
+            ),
+        ] {
+            let plan: surrealdb::types::Value = store
+                .db
+                .query(format!("SELECT id FROM memory_job WHERE {filter} EXPLAIN;"))
+                .await
+                .unwrap()
+                .take(0)
+                .unwrap();
+            let plan = plan.to_sql();
+            assert!(plan.contains("IndexScan") && plan.contains(index), "{plan}");
+            assert!(!plan.contains("TableScan"), "{plan}");
         }
     }
 }

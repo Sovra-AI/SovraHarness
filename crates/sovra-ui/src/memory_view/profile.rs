@@ -144,7 +144,7 @@ impl MemoryView {
                                 .child(
                                     div()
                                         .sovra_text(TextRole::Caption, cx)
-                                        .child(exploration::date(item.created_at)),
+                                        .child(exploration::date(item.created_at, &self.zone)),
                                 )
                                 .child(label)
                                 .child(

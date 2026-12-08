@@ -132,7 +132,7 @@ impl MemoryView {
                     .sovra_surface(Surface::Subtle, cx)
                     .child(div().sovra_text(TextRole::Caption, cx).child(format!(
                         "{} · {} · {}",
-                        exploration::date(source.occurred_at),
+                        exploration::date(source.occurred_at, &self.zone),
                         kind_label(source.kind),
                         source.metadata.author_label()
                     )))
@@ -232,9 +232,10 @@ impl MemoryView {
                     .child("Original record"),
             )
             .child(div().sovra_text(TextRole::Caption, cx).child(format!(
-                "{} · {} UTC",
+                "{} · {} ({})",
                 kind_label(source.kind),
-                exploration::date(source.occurred_at)
+                exploration::date(source.occurred_at, &self.zone),
+                self.zone.label(source.occurred_at)
             )))
             .child(
                 div()
@@ -335,16 +336,18 @@ impl MemoryView {
                     .sovra_text(TextRole::Caption, cx)
                     .child("Original wording · may contain earlier claims, questions or plans"),
             )
-            .child(
+            .child({
+                // One shared string for the label and the words: one copy per draw, not two.
+                let content = gpui_kit::SharedString::from(&source.content);
                 div()
                     .id("memory-source")
                     .test_support()
-                    .aria_label(source.content.clone())
+                    .aria_label(content.clone())
                     .w_full()
                     .min_w_0()
                     .sovra_text(TextRole::Reading, cx)
-                    .child(source.content.clone()),
-            )
+                    .child(content)
+            })
     }
 }
 

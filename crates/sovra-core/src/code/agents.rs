@@ -263,6 +263,7 @@ mod tests {
         let command = ToolAction::Command {
             command: "cargo test".into(),
             directories: Vec::new(),
+            reads: Vec::new(),
         };
         assert_eq!(
             decide(&set, &command, context(PermissionMode::Manual)),
@@ -371,6 +372,7 @@ mod tests {
         let command = ToolAction::Command {
             command: "rg TODO".into(),
             directories: Vec::new(),
+            reads: Vec::new(),
         };
         assert_eq!(decide(&explore, &command, auto), Decision::Allow);
         assert_eq!(
@@ -384,6 +386,7 @@ mod tests {
                 &ToolAction::Command {
                     command: "cargo build".into(),
                     directories: Vec::new(),
+                    reads: Vec::new(),
                 },
                 context(PermissionMode::Manual)
             ),

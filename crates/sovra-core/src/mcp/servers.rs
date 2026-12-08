@@ -118,6 +118,9 @@ pub enum ImportProblem {
     TooMany,
     /// A command that chains several commands or redirects output.
     NotOneProgram,
+    /// A word such as `$HOME/notes`: nothing fills it in, because the program is
+    /// started directly and not by a shell.
+    UnfilledVariable,
 }
 
 impl ImportProblem {
@@ -134,6 +137,9 @@ impl ImportProblem {
             Self::NotOneProgram => {
                 "Paste a single program and its options, without && or other commands."
             }
+            Self::UnfilledVariable => {
+                "Write folders out in full, such as /Users/you/Documents, instead of a name starting with $."
+            }
         }
     }
 }
@@ -143,13 +149,59 @@ impl ImportProblem {
 /// object, a web address, or a command line such as
 /// `npx -y @modelcontextprotocol/server-filesystem ~/Documents`.
 pub fn parse_server_settings(text: &str) -> Result<Vec<ServerDraft>, ImportProblem> {
+    parse_server_settings_on(text, &ImportHost::unknown())
+}
+
+/// What is known about the computer the programs will run on. The reading
+/// itself stays pure: the adapter answers the one question about the disk.
+#[derive(Clone, Copy)]
+pub struct ImportHost<'a> {
+    pub os: crate::terminal::HostOs,
+    /// The person's home folder, for a leading `~/`.
+    pub home: Option<&'a str>,
+    /// Whether a full path names a file on this computer. It settles
+    /// `"command": "/Applications/My Tool.app/Contents/MacOS/server"` written
+    /// without `args`: one program whose path has spaces, not a program and its
+    /// arguments.
+    pub is_file: &'a dyn Fn(&str) -> bool,
+}
+
+fn no_file(_: &str) -> bool {
+    false
+}
+
+impl ImportHost<'_> {
+    /// This computer's system, no home folder and no look at the disk.
+    pub fn unknown() -> Self {
+        Self {
+            os: crate::terminal::HostOs::current(),
+            home: None,
+            is_file: &no_file,
+        }
+    }
+}
+
+impl std::fmt::Debug for ImportHost<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ImportHost")
+            .field("os", &self.os)
+            .finish_non_exhaustive()
+    }
+}
+
+/// As [`parse_server_settings`], for the computer `host` describes.
+pub fn parse_server_settings_on(
+    text: &str,
+    host: &ImportHost<'_>,
+) -> Result<Vec<ServerDraft>, ImportProblem> {
     let text = text.trim();
     if text.is_empty() {
         return Err(ImportProblem::Empty);
     }
     if text.starts_with('{') {
         let value: Value = serde_json::from_str(text).map_err(|_| ImportProblem::NotUnderstood)?;
-        return drafts_from_json(&value);
+        return drafts_from_json(&value, host);
     }
     if text.starts_with("http://") || text.starts_with("https://") {
         return Ok(vec![ServerDraft {
@@ -161,10 +213,55 @@ pub fn parse_server_settings(text: &str) -> Result<Vec<ServerDraft>, ImportProbl
             },
         }]);
     }
-    program_from_command_line(text).map(|draft| vec![draft])
+    program_from_command_line_on(text, host.os, host.home).map(|draft| vec![draft])
 }
 
-fn drafts_from_json(value: &Value) -> Result<Vec<ServerDraft>, ImportProblem> {
+/// How many of `drafts` would be new entries in a list that already holds the
+/// services `known` (by id). An entry the runtime would refuse (a bad address)
+/// or that replaces a known one takes no room, and neither does a repeat.
+pub fn count_new_services(drafts: &[ServerDraft], known: &[&str]) -> usize {
+    let mut seen = std::collections::HashSet::new();
+    drafts
+        .iter()
+        .filter_map(|draft| match &draft.setup {
+            DraftSetup::Web { address, .. } => super::check_service_address(address)
+                .ok()
+                .map(|checked| super::service_id_for(&checked.url)),
+            DraftSetup::Program { command, args, .. } => Some(program_id_for(command.trim(), args)),
+        })
+        .filter(|id| !known.contains(&id.as_str()) && seen.insert(id.clone()))
+        .count()
+}
+
+/// A leading `~/` (or a lone `~`) written out as the home folder. The program is
+/// started directly, so no shell would do it.
+pub fn expand_home(word: &str, home: Option<&str>) -> String {
+    let Some(home) = home.map(|home| home.trim_end_matches(['/', '\\'])) else {
+        return word.to_owned();
+    };
+    match word.strip_prefix("~/") {
+        Some(rest) => format!("{home}/{rest}"),
+        None if word == "~" => home.to_owned(),
+        None => word.to_owned(),
+    }
+}
+
+/// Whether `path` starts at the top of a disk (`/…`, `C:\…`, `\\server\…`).
+fn is_full_path(path: &str, os: crate::terminal::HostOs) -> bool {
+    let bytes = path.as_bytes();
+    path.starts_with('/')
+        || (os == crate::terminal::HostOs::Windows
+            && (path.starts_with("\\\\")
+                || (bytes.len() > 2
+                    && bytes[0].is_ascii_alphabetic()
+                    && bytes[1] == b':'
+                    && matches!(bytes[2], b'\\' | b'/'))))
+}
+
+fn drafts_from_json(
+    value: &Value,
+    host: &ImportHost<'_>,
+) -> Result<Vec<ServerDraft>, ImportProblem> {
     let root = value.as_object().ok_or(ImportProblem::NotUnderstood)?;
     let map = ["mcpServers", "servers", "context_servers"]
         .iter()
@@ -197,7 +294,7 @@ fn drafts_from_json(value: &Value) -> Result<Vec<ServerDraft>, ImportProblem> {
     }
     entries
         .into_iter()
-        .map(|(name, entry)| draft_from_entry(name, entry))
+        .map(|(name, entry)| draft_from_entry(name, entry, host))
         .collect()
 }
 
@@ -245,6 +342,7 @@ fn strings(value: Option<&Value>) -> Vec<String> {
 fn draft_from_entry(
     name: String,
     entry: &Map<String, Value>,
+    host: &ImportHost<'_>,
 ) -> Result<ServerDraft, ImportProblem> {
     let enabled = !entry
         .get("disabled")
@@ -268,9 +366,10 @@ fn draft_from_entry(
         });
     }
     // Zed nests the program: `"command": {"path", "args", "env"}`.
-    let (command, mut args, mut env) = match entry.get("command") {
+    let (command, args_given, mut args, mut env) = match entry.get("command") {
         Some(Value::String(command)) => (
             command.trim().to_owned(),
+            entry.contains_key("args"),
             strings(entry.get("args")),
             string_pairs(entry.get("env")),
         ),
@@ -281,6 +380,7 @@ fn draft_from_entry(
                 .unwrap_or_default()
                 .trim()
                 .to_owned(),
+            nested.contains_key("args"),
             strings(nested.get("args")),
             string_pairs(nested.get("env")),
         ),
@@ -289,9 +389,19 @@ fn draft_from_entry(
     if command.is_empty() {
         return Err(ImportProblem::NotUnderstood);
     }
-    // `"command": "npx -y pkg"` with no args: split it the way a shell would.
-    let command = if args.is_empty() && command.contains(' ') {
-        let parsed = program_from_command_line(&command)?;
+    // `"command": "npx -y pkg"` with no `args` at all: split it the way a shell
+    // would. With `args` written, even empty, the command is the program's whole
+    // path, spaces included (`C:\Program Files\nodejs\node.exe`).
+    let whole = expand_home(&command, host.home);
+    let command = if !args_given
+        && command.contains(' ')
+        && is_full_path(&whole, host.os)
+        && (host.is_file)(&whole)
+    {
+        // The whole text is a program that exists: its path has spaces in it.
+        whole
+    } else if !args_given && command.contains(' ') {
+        let parsed = program_from_command_line_on(&command, host.os, host.home)?;
         let DraftSetup::Program {
             command,
             args: parsed_args,
@@ -329,7 +439,38 @@ fn draft_from_entry(
 /// private settings. Chains, pipes and redirects are refused: the program is
 /// started directly, never through a shell.
 pub fn program_from_command_line(text: &str) -> Result<ServerDraft, ImportProblem> {
-    let analysis = crate::terminal::analyse(text);
+    program_from_command_line_on(text, crate::terminal::HostOs::current(), None)
+}
+
+/// As [`program_from_command_line`], reading the line the way the shell on `os`
+/// does (on Windows a backslash is part of a path, not an escape). A leading `~/`
+/// becomes `home` when it is given. A `$NAME` word is refused: the program is
+/// started directly, so nothing would fill it in.
+pub fn program_from_command_line_on(
+    text: &str,
+    os: crate::terminal::HostOs,
+    home: Option<&str>,
+) -> Result<ServerDraft, ImportProblem> {
+    let text = text.trim();
+    // `C:\Program Files\nodejs\node.exe server.js`: Windows finds the program at
+    // the first `.exe`, spaces and all.
+    let (program, text) = match windows_program(text, os) {
+        Some((program, rest)) => (Some(program), rest),
+        None => (None, text),
+    };
+    if program.is_some() && text.trim().is_empty() {
+        return Ok(ServerDraft {
+            name: String::new(),
+            enabled: true,
+            setup: DraftSetup::Program {
+                command: program.unwrap_or_default().to_owned(),
+                args: Vec::new(),
+                env: Vec::new(),
+                working_dir: None,
+            },
+        });
+    }
+    let analysis = crate::terminal::analyse_for(text, os);
     if !analysis.is_clear() {
         return Err(ImportProblem::NotOneProgram);
     }
@@ -343,12 +484,22 @@ pub fn program_from_command_line(text: &str) -> Result<ServerDraft, ImportProble
     if !simple.redirects.is_empty() || simple.joiner != crate::terminal::Joiner::Sequence {
         return Err(ImportProblem::NotOneProgram);
     }
-    let mut words = simple
-        .wrappers
-        .iter()
-        .flat_map(|wrapper| wrapper.split(' ').map(str::to_owned));
-    let mut all: Vec<String> = words.by_ref().collect();
-    all.extend(simple.words.iter().map(|word| word.text.clone()));
+    if simple.words.iter().any(|word| word.dynamic) {
+        return Err(ImportProblem::UnfilledVariable);
+    }
+    let mut all: Vec<String> = program.map(str::to_owned).into_iter().collect();
+    all.extend(
+        simple
+            .wrappers
+            .iter()
+            .flat_map(|wrapper| wrapper.split(' ').map(str::to_owned)),
+    );
+    all.extend(
+        simple
+            .words
+            .iter()
+            .map(|word| expand_home(&word.text, home)),
+    );
     let mut parts = all.into_iter();
     let command = parts.next().ok_or(ImportProblem::Empty)?;
     let env = simple
@@ -369,6 +520,35 @@ pub fn program_from_command_line(text: &str) -> Result<ServerDraft, ImportProble
             working_dir: None,
         },
     })
+}
+
+/// An unquoted Windows program path with spaces in it, and what follows it.
+fn windows_program(text: &str, os: crate::terminal::HostOs) -> Option<(&str, &str)> {
+    let bytes = text.as_bytes();
+    let rooted = (bytes.len() > 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/'))
+        || text.starts_with("\\\\");
+    if os != crate::terminal::HostOs::Windows || !rooted {
+        return None;
+    }
+    let lower = text.to_ascii_lowercase();
+    [".exe", ".cmd", ".bat", ".com"]
+        .iter()
+        .filter_map(|extension| {
+            lower.match_indices(extension).find_map(|(at, _)| {
+                let end = at + extension.len();
+                lower[end..]
+                    .chars()
+                    .next()
+                    .is_none_or(char::is_whitespace)
+                    .then_some(end)
+            })
+        })
+        .min()
+        .filter(|end| text[..*end].contains(' '))
+        .map(|end| (&text[..end], &text[end..]))
 }
 
 /// Package runners: the word after them (and their own flags) names what runs.
@@ -497,6 +677,26 @@ fn quote_word(word: &str) -> String {
 /// remembered against it, so any change to the command, options, settings names
 /// or folder asks again.
 pub fn approval_fingerprint(transport: &McpTransport) -> Option<String> {
+    approval_fingerprint_with_values(transport, &[])
+}
+
+/// As [`approval_fingerprint`], also covering the *values* of the program's
+/// settings (`NODE_OPTIONS`, `PATH`, `LD_PRELOAD` decide what runs as much as the
+/// command does). `values` are `(name, value)` pairs; only a digest of each value
+/// is mixed in, so the fingerprint never reveals a secret.
+pub fn approval_fingerprint_with_values(
+    transport: &McpTransport,
+    values: &[(&str, &str)],
+) -> Option<String> {
+    // Every section is counted and every item is length-prefixed, so a word can't
+    // move between the options and the setting names without changing the result.
+    fn item(hasher: &mut Sha256, bytes: &[u8]) {
+        hasher.update(u64::try_from(bytes.len()).unwrap_or(u64::MAX).to_le_bytes());
+        hasher.update(bytes);
+    }
+    fn count(hasher: &mut Sha256, len: usize) {
+        hasher.update(u64::try_from(len).unwrap_or(u64::MAX).to_le_bytes());
+    }
     let McpTransport::Program {
         command,
         args,
@@ -507,16 +707,33 @@ pub fn approval_fingerprint(transport: &McpTransport) -> Option<String> {
         return None;
     };
     let mut hasher = Sha256::new();
-    for part in std::iter::once(command)
-        .chain(args)
-        .chain(env_names)
-        .chain(working_dir)
-    {
-        hasher.update(part.as_bytes());
-        hasher.update([0]);
+    hasher.update(FINGERPRINT_VERSION);
+    item(&mut hasher, command.as_bytes());
+    count(&mut hasher, args.len());
+    for arg in args {
+        item(&mut hasher, arg.as_bytes());
+    }
+    count(&mut hasher, env_names.len());
+    for name in env_names {
+        item(&mut hasher, name.as_bytes());
+    }
+    count(&mut hasher, usize::from(working_dir.is_some()));
+    if let Some(dir) = working_dir {
+        item(&mut hasher, dir.as_bytes());
+    }
+    let mut values: Vec<&(&str, &str)> = values.iter().collect();
+    values.sort_unstable();
+    count(&mut hasher, values.len());
+    for (name, value) in values {
+        item(&mut hasher, name.as_bytes());
+        item(&mut hasher, &Sha256::digest(value.as_bytes()));
     }
     Some(super::hex_of(&hasher.finalize()))
 }
+
+/// Changes whenever the fingerprint's layout does, so an approval made under an
+/// older layout is asked for once more instead of being trusted blindly.
+const FINGERPRINT_VERSION: &[u8] = b"sovra-program-approval-v2\0";
 
 /// Plain-English facts shown before a program first runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

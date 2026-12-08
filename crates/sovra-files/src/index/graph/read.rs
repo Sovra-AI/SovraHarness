@@ -38,18 +38,122 @@ pub(super) fn relation(
     Ok(relation)
 }
 
+/// How long one traversal may read before it returns what it has.
+const TRAVERSAL_BUDGET: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// What one traversal has already read. A hub entity appears in most of the
+/// relationships around it; without this it and its citations were read again for
+/// every one of them.
+#[derive(Default)]
+struct Seen {
+    entities: BTreeMap<String, GraphEntity>,
+    sources: BTreeMap<u64, GraphSource>,
+}
+
+impl Seen {
+    fn source(
+        &mut self,
+        db: &Connection,
+        id: u64,
+        roots: &[String],
+    ) -> Result<&GraphSource, IndexError> {
+        Ok(match self.sources.entry(id) {
+            std::collections::btree_map::Entry::Occupied(known) => known.into_mut(),
+            std::collections::btree_map::Entry::Vacant(empty) => {
+                empty.insert(source(db, id, roots)?)
+            }
+        })
+    }
+
+    /// The entity with every one of its citations checked against the grants.
+    fn entity(
+        &mut self,
+        db: &Connection,
+        id: &str,
+        roots: &[String],
+    ) -> Result<&GraphEntity, IndexError> {
+        if !self.entities.contains_key(id) {
+            let record: String = db
+                .prepare_cached("SELECT details FROM index_knowledge_entities WHERE id=?1")
+                .map_err(|e| db_error(&e))?
+                .query_row([id], |r| r.get(0))
+                .optional()
+                .map_err(|e| db_error(&e))?
+                .ok_or_else(missing)?;
+            let entity: GraphEntity = decode(&record)?;
+            for source in &entity.evidence {
+                self.source(db, *source, roots)?;
+            }
+            self.entities.insert(id.to_owned(), entity);
+        }
+        Ok(&self.entities[id])
+    }
+
+    /// Same checks as [`relation`], reading each entity and citation once.
+    fn relation(
+        &mut self,
+        db: &Connection,
+        id: &str,
+        roots: &[String],
+    ) -> Result<GraphRelation, IndexError> {
+        let (details, expired): (String, Option<i64>) = db
+            .prepare_cached("SELECT details,expired FROM index_knowledge_relations WHERE id=?1")
+            .map_err(|e| db_error(&e))?
+            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
+            .map_err(|e| db_error(&e))?
+            .ok_or_else(missing)?;
+        let mut relation: GraphRelation = decode(&details)?;
+        relation.expired_at = expired
+            .map(u64::try_from)
+            .transpose()
+            .map_err(|_| missing())?;
+        relation.sources_current = true;
+        for source in &relation.evidence {
+            relation.sources_current &= self.source(db, *source, roots)?.current;
+        }
+        for endpoint in [&relation.subject, &relation.object] {
+            match endpoint {
+                GraphEndpoint::Entity(id) => {
+                    self.entity(db, id, roots)?;
+                }
+                GraphEndpoint::Source(id) => {
+                    self.source(db, *id, roots)?;
+                }
+            }
+        }
+        Ok(relation)
+    }
+}
+
+/// A relationship whose own citations all point at the current version of an
+/// available file. Applied in SQL so the candidate list holds rows that can be shown:
+/// a rescanned file leaves its earlier relationships behind, and a thousand of those
+/// used to fill the list before one current relationship was reached.
+const CURRENT_RELATION: &str = "NOT EXISTS (
+    SELECT 1 FROM index_knowledge_relation_sources rs
+    JOIN index_knowledge_evidence e ON e.id=rs.evidence_id
+    LEFT JOIN index_files f ON f.id=e.file_id
+    WHERE rs.relation_id=r.id AND NOT coalesce(f.available=1 AND f.current_version=e.version_id,0)
+)";
+
 pub(super) fn query(db: &Connection, query: &GraphQuery) -> Result<GraphPage, IndexError> {
     for root in &query.roots {
         super::super::get_root(db, root)?;
     }
     let mut frontier = Vec::new();
+    let mut seen = Seen::default();
+    // Entities already used as a starting point; expanding one again only fetches
+    // the relationships it has already given.
+    let mut expanded = BTreeSet::new();
     if let Some(id) = &query.entity_id {
-        entity(db, id, &query.roots)?;
+        seen.entity(db, id, &query.roots)?;
         frontier.push(id.clone());
+        expanded.insert(id.clone());
     }
     let mut visited = BTreeSet::new();
-    let mut nodes = BTreeMap::new();
-    let mut sources = BTreeMap::new();
+    let mut nodes = BTreeSet::new();
+    let mut sources = BTreeSet::new();
     let mut relations = vec![];
     let mut truncated = false;
     let mut boundary = None;
@@ -62,13 +166,16 @@ pub(super) fn query(db: &Connection, query: &GraphQuery) -> Result<GraphPage, In
     } else {
         "AND ?8 IS NULL"
     };
+    let current_filter = if query.include_stale {
+        "1"
+    } else {
+        CURRENT_RELATION
+    };
+    // A fold that knows every alphabet; SQLite's own `lower` folds only A to Z.
+    let wanted = super::super::matching::fold(query.text.as_deref().unwrap_or(""));
     let recorded = query.recorded_at.unwrap_or_else(now);
     'walk: for hop in 0..query.hops {
-        let text = if hop == 0 {
-            query.text.as_deref().unwrap_or("")
-        } else {
-            ""
-        };
+        let text = if hop == 0 { wanted.as_str() } else { "" };
         let adjacent = if frontier.is_empty() {
             "?3='[]'"
         } else {
@@ -85,8 +192,9 @@ pub(super) fn query(db: &Connection, query: &GraphQuery) -> Result<GraphPage, In
             LEFT JOIN index_knowledge_entities o ON o.id=r.object
             WHERE r.created<=?1 AND (?2 OR r.expired IS NULL OR r.expired>?1)
             AND {adjacent} {predicate_filter}
-            AND (?4='' OR instr(lower(json_extract(r.details,'$.statement')),lower(?4))>0 OR instr(lower(json_extract(s.details,'$.label')),lower(?4))>0 OR instr(lower(json_extract(o.details,'$.label')),lower(?4))>0)
+            AND (?4='' OR instr(sovra_fold(coalesce(json_extract(r.details,'$.statement'),'')),?4)>0 OR instr(sovra_fold(coalesce(json_extract(s.details,'$.label'),'')),?4)>0 OR instr(sovra_fold(coalesce(json_extract(o.details,'$.label'),'')),?4)>0)
             AND {GRANTED_RELATION}
+            AND {current_filter}
             AND (?6 IS NULL OR r.created<?6 OR (r.created=?6 AND r.id>?7))
             AND NOT EXISTS (SELECT 1 FROM index_knowledge_evidence e WHERE e.id IN (
                 SELECT evidence_id FROM index_knowledge_relation_sources WHERE relation_id=r.id
@@ -129,12 +237,13 @@ pub(super) fn query(db: &Connection, query: &GraphQuery) -> Result<GraphPage, In
                 truncated = true;
                 break 'walk;
             }
-            if started.elapsed() > std::time::Duration::from_secs(5) {
-                return Err(IndexError(
-                    "Knowledge traversal took too long. Restrict the folders or entity.".into(),
-                ));
+            if started.elapsed() > TRAVERSAL_BUDGET {
+                // What was gathered is still true; say there is more instead of
+                // discarding it.
+                truncated = true;
+                break 'walk;
             }
-            let record = relation(db, &id, &query.roots)?;
+            let record = seen.relation(db, &id, &query.roots)?;
             let cursor = sovra_core::file_index::graph::GraphCursor {
                 recorded_at: u64::try_from(recorded_at).map_err(|_| missing())?,
                 id,
@@ -158,39 +267,46 @@ pub(super) fn query(db: &Connection, query: &GraphQuery) -> Result<GraphPage, In
             for endpoint in [&record.subject, &record.object] {
                 match endpoint {
                     GraphEndpoint::Entity(id) => {
-                        let node = entity(db, id, &query.roots)?;
-                        for id in &node.evidence {
-                            sources.insert(*id, evidence(db, *id, &query.roots)?.source);
-                        }
+                        let node = seen.entity(db, id, &query.roots)?;
+                        sources.extend(node.evidence.iter().copied());
                         if match query.direction {
                             GraphDirection::Either => true,
                             GraphDirection::Outgoing => endpoint == &record.object,
                             GraphDirection::Incoming => endpoint == &record.subject,
-                        } {
+                        } && !expanded.contains(id)
+                        {
                             next.insert(id.clone());
                         }
-                        nodes.insert(id.clone(), node);
+                        nodes.insert(id.clone());
                     }
                     GraphEndpoint::Source(id) => {
-                        sources.insert(*id, evidence(db, *id, &query.roots)?.source);
+                        sources.insert(*id);
                     }
                 }
             }
-            for id in &record.evidence {
-                sources.insert(*id, evidence(db, *id, &query.roots)?.source);
-            }
+            sources.extend(record.evidence.iter().copied());
             relations.push(record);
             boundary = Some(cursor);
         }
         if next.is_empty() {
             break;
         }
+        expanded.extend(next.iter().cloned());
         frontier = next.into_iter().collect();
     }
+    // Everything shown was read, and checked against the grants, on the way.
+    let entities = nodes
+        .iter()
+        .filter_map(|id| seen.entities.get(id).cloned())
+        .collect();
+    let sources = sources
+        .iter()
+        .filter_map(|id| seen.sources.get(id).cloned())
+        .collect();
     Ok(GraphPage {
-        entities: nodes.into_values().collect(),
+        entities,
         relations,
-        sources: sources.into_values().collect(),
+        sources,
         truncated,
         next: if truncated && query.hops == 1 {
             boundary

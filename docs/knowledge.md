@@ -15,6 +15,17 @@ off to pause both; your saved history stays available. Messages used for learnin
 may be sent to your selected AI service, even though the resulting details are
 stored on this computer.
 
+**OK to train on**, below it, lets [Training](training.md#train-from-what-you-marked)
+learn from your current saved details. It starts off. Folders under **Files** and
+written saved work each have their own switch, which also starts off.
+
+Your helpers keep the lasting details about you in mind in every private chat,
+whatever you ask: your name, what you like, where you live, the people in your life.
+These are the notes you typed under **About you** first, then details from chats
+that are about you (up to 20, newest first). They shape the reply without being
+read back to you. A detail about someone else is used only when a question
+mentions it. Correct or stop a detail here and the next reply uses the change.
+
 Search saved details by a name, topic or project, then choose **Search / refresh**.
 Open a detail to inspect its wording, dates and supporting record. An original
 record can be saved even when no useful detail was extracted from it. Extraction
@@ -84,7 +95,7 @@ world-validity dates, corrections, and withdrawn evidence.
 | What type of dataset fits? | Column names, finite numeric values, dates, units and missing cells provide the evidence. Optional named profiles keep ties visible. An unrecognized table is reported as unknown. |
 | Do the measurements agree? | Decimal readings keep their original units and use compatible base units for comparison. Supply `value,unit,instrument,calibration_date,reference,uncertainty` for context. Add `reference_value,reference_unit,tolerance` for an accuracy check. Tolerance and uncertainty use the reading’s unit. Supported dimensions are mass, length, time, volume, temperature, pressure and ratio. |
 | Which forms match? | Select English, French, German, Spanish, Italian, Portuguese, Dutch or Arabic under **Search options**. Word stems and observed changes explain matches. Folder identifiers such as `SITE-778` retain literal-token retrieval. Black-and-white image masks and plain `P1` bitmap text report foreground, erosion, dilation and inner-boundary pixel counts for a stated square and zero border. |
-| What happened over time? | Dated table rows use event time, including out-of-order readings. Minute, hour and day windows give UTC counts and means per instrument and compatible unit. A date without a time means midnight UTC. |
+| What happened over time? | Dated table rows use event time, including out-of-order readings. Minute, hour and day windows follow your own clock and time zone, and give counts and means per instrument and compatible unit. A day runs from your midnight to your next midnight, so a day the clocks change is 23 or 25 hours long and says so. Hour and minute windows start on the hour by your clock (in India an hour starts at 15:00 there, not 15:30), and name your zone and its offset, so the hour that happens twice when the clocks go back shows as two hours. A time with an offset or `Z` keeps its exact moment. A date without a time (`2026-12-07`), or a time without an offset (`2026-12-07T09:30`), is read on your clock, so a dated row lands on its own day. |
 | What does each result mean? | Source type, provenance, line numbers, measurement units, and wording are readable in text. Possible interpretations retain their label. A shared numeric value establishes agreement on the quantity alone. |
 
 CSV, TSV and Markdown pipe tables can carry observations. Each analysis takes up
@@ -168,7 +179,8 @@ in that section are illustrative rather than your own saved facts.
 
 Search your folders, then press **Save this answer** under a passage. The card
 under **Answers you saved** names the file, the lines, the wording, and the day
-that version was read. That day is the UTC day Sovra read the version. It is
+that version was read. That day is the day Sovra read the version, on your own
+clock (this computer's time zone). It is
 not a date written in the file, and it is not the file's modified time. A later edit
 of the file does not replace the saved wording. A new search shows the updated
 text. Saved cards survive an app restart. Removing the folder also deletes its saved quotations. See

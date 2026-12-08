@@ -199,6 +199,14 @@ struct ControlRefresh {
     selection: bool,
 }
 
+/// The shared conversation a frame renders from; see `CodeView::session_transcript`.
+struct TranscriptCache {
+    session_id: String,
+    /// Code revision, entry count, entries dropped from the front, running.
+    stamp: (u64, usize, usize, bool),
+    transcript: std::sync::Arc<CodeTranscript>,
+}
+
 pub(crate) struct CodeView {
     shell: WeakEntity<Shell>,
     width_class: design::WidthClass,
@@ -238,6 +246,18 @@ pub(crate) struct CodeView {
     scroll: gpui_kit::ScrollHandle,
     /// Transcript length and last entry size last rendered, to follow new output.
     follow: (usize, usize),
+    /// Bumped by every Code event. What a frame derives from the Code state (the
+    /// conversation, the files pane) is reused until this moves, so typing and
+    /// the once-a-second timer do not copy the whole session again.
+    /// The session and saved board address last put into the address box.
+    written_address: Option<(Option<String>, String)>,
+    code_revision: u64,
+    transcript_cache: Option<TranscriptCache>,
+    /// How often the conversation handle was let go; a test checks the shell
+    /// does it before every Code event.
+    #[cfg(test)]
+    pub(crate) transcript_releases: usize,
+    files_cache: std::cell::RefCell<Option<(String, u64, std::rc::Rc<files::FilesView>)>>,
     /// A request carried over from chat, placed in the next open session's composer.
     carried: Option<String>,
     git: Entity<git::GitPanel>,
@@ -254,6 +274,8 @@ pub(crate) struct CodeView {
     folder_path: Entity<InputState>,
     /// The session's language for new code.
     language: Entity<Selector>,
+    /// How much the helper thinks in this project.
+    thinking: Entity<Selector>,
     /// The editor for the file in front, keyed by session and path.
     editor: Option<((String, String), Entity<EditorState>)>,
     /// The last finished edit the middle pane followed, so it follows each one once.
@@ -288,7 +310,23 @@ impl CodeView {
             InputState::new(window, cx).placeholder("…or type a folder path and press Enter")
         });
         let language = selector(Vec::new(), window, cx);
+        let thinking = selector(Vec::new(), window, cx);
         let subscriptions = vec![
+            cx.subscribe(&thinking, |view, _, event, cx| {
+                let SelectEvent::Confirm(Some(value)) = event else {
+                    return;
+                };
+                if let (Some(session), Some(level)) = (view.active(cx), thinking_from_value(value))
+                {
+                    view.send(
+                        CodeCommand::SetThinking {
+                            session_id: session.id,
+                            level,
+                        },
+                        cx,
+                    );
+                }
+            }),
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&find, |view, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -472,6 +510,12 @@ impl CodeView {
             show_thinking: false,
             scroll: gpui_kit::ScrollHandle::new(),
             follow: (0, 0),
+            written_address: None,
+            code_revision: 0,
+            transcript_cache: None,
+            #[cfg(test)]
+            transcript_releases: 0,
+            files_cache: std::cell::RefCell::new(None),
             carried: None,
             git,
             files_open: None,
@@ -480,6 +524,7 @@ impl CodeView {
             find,
             folder_path,
             language,
+            thinking,
             editor: None,
             followed_call: None,
             followed_path: None,
@@ -596,6 +641,7 @@ impl CodeView {
         state: &CodeState,
         cx: &mut Context<Self>,
     ) {
+        self.code_revision = self.code_revision.wrapping_add(1);
         if self
             .pending
             .as_ref()
@@ -636,6 +682,10 @@ impl CodeView {
                 self.panels.rename = false;
                 self.refresh.selection = true;
                 self.refresh_folders(&session.id, state, cx);
+            }
+            CodeEvent::Committed { session_id, .. } => {
+                self.git
+                    .update(cx, |panel, cx| panel.committed(session_id, cx));
             }
             CodeEvent::FileOpened { .. } => {
                 // The editor is rebuilt with the fresh text on the next frame.
@@ -725,6 +775,7 @@ impl CodeView {
             CodeEvent::ModeChanged { .. }
             | CodeEvent::ModelChanged { .. }
             | CodeEvent::LanguageChanged { .. }
+            | CodeEvent::ThinkingChanged { .. }
             | CodeEvent::DeviceChanged { .. } => self.refresh.selection = true,
             CodeEvent::GoalChanged { .. }
             | CodeEvent::InstructionsLoaded { .. }
@@ -733,7 +784,6 @@ impl CodeView {
             | CodeEvent::FilesFound { .. }
             | CodeEvent::FileFailed { .. }
             | CodeEvent::Git { .. }
-            | CodeEvent::Committed { .. }
             | CodeEvent::GitFailed { .. }
             | CodeEvent::ApprovalSaved { .. }
             | CodeEvent::ApprovalsCleared { .. }
@@ -743,8 +793,13 @@ impl CodeView {
             | CodeEvent::BoardAccess { .. }
             | CodeEvent::DraftSaved { .. }
             | CodeEvent::DraftFailed { .. }
+            | CodeEvent::SessionIdle { .. }
+            | CodeEvent::ConversationRestored { .. }
             | CodeEvent::Undone { .. } => {}
-            CodeEvent::TurnStarted { session_id, .. } => {
+            // Summarising and carrying on after a background command are work too.
+            CodeEvent::TurnStarted { session_id, .. }
+            | CodeEvent::CompactionStarted { session_id }
+            | CodeEvent::ContinuationStarted { session_id } => {
                 // A session resumed mid-turn replays its start; keep the first time.
                 self.turn_started
                     .entry(session_id.clone())
@@ -753,7 +808,9 @@ impl CodeView {
                     .insert(session_id.clone(), std::time::Instant::now());
                 self.ensure_turn_ticker(cx);
             }
-            CodeEvent::Delta { session_id, .. } | CodeEvent::Todos { session_id, .. } => {
+            CodeEvent::Delta { session_id, .. }
+            | CodeEvent::Preparing { session_id }
+            | CodeEvent::Todos { session_id, .. } => {
                 self.last_activity
                     .insert(session_id.clone(), std::time::Instant::now());
             }
@@ -1063,13 +1120,18 @@ impl CodeView {
 
     fn sync_controls(&mut self, snapshot: &Snapshot, window: &mut Window, cx: &mut Context<Self>) {
         if self.refresh.models {
-            self.choices = self
+            let choices = self
                 .shell
                 .upgrade()
                 .map(|s| s.read(cx).code_model_choices(cx))
                 .unwrap_or_default();
             self.refresh.models = false;
-            self.refresh.selection = true;
+            // Download progress and status events arrive constantly; the pickers
+            // are only rebuilt when the list of models really changed.
+            if choices != self.choices {
+                self.choices = choices;
+                self.refresh.selection = true;
+            }
         }
         let selected = snapshot.active.as_ref().map(|s| s.id.clone());
         if selected != self.selected {
@@ -1130,6 +1192,33 @@ impl CodeView {
             select.set_items(SearchableVec::new(languages), window, cx);
             select.set_selected_value(&session_language, window, cx);
         });
+        let levels: Vec<Choice> = sovra_core::code::CODE_THINKING_LEVELS
+            .into_iter()
+            .map(|level| {
+                Choice::new(
+                    level.wire_name().unwrap_or("low"),
+                    &format!(
+                        "{} · {}",
+                        sovra_core::code::code_thinking_label(level),
+                        sovra_core::code::code_thinking_hint(level)
+                    ),
+                )
+            })
+            .collect();
+        let session_thinking = snapshot
+            .active
+            .as_ref()
+            .map_or(sovra_core::ai_tiers::ThinkingLevel::ModelDefault, |s| {
+                s.thinking
+            });
+        let session_thinking = sovra_core::code::code_thinking(session_thinking)
+            .wire_name()
+            .unwrap_or("low")
+            .to_owned();
+        self.thinking.update(cx, |select, cx| {
+            select.set_items(SearchableVec::new(levels), window, cx);
+            select.set_selected_value(&session_thinking, window, cx);
+        });
         self.model.update(cx, |select, cx| {
             select.set_items(SearchableVec::new(choices), window, cx);
             let value = snapshot
@@ -1154,9 +1243,15 @@ impl CodeView {
                 .to_owned();
             select.set_selected_value(&value, window, cx);
         });
+        // The address box is only written when the session or its saved address
+        // changed: an unrelated event must not undo what is being typed.
         let address = current.map(|d| d.address).unwrap_or_default();
-        self.address
-            .update(cx, |input, cx| input.set_value(address, window, cx));
+        let written = (self.selected.clone(), address.clone());
+        if self.written_address.as_ref() != Some(&written) {
+            self.written_address = Some(written);
+            self.address
+                .update(cx, |input, cx| input.set_value(address, window, cx));
+        }
     }
 
     fn draft(
@@ -1464,42 +1559,71 @@ impl CodeView {
         else {
             return self.welcome(snapshot, cx);
         };
-        let transcript = self.shell.upgrade().and_then(|shell| {
-            shell
-                .read(cx)
-                .state
-                .code
-                .transcripts
-                .get(&session.id)
-                .cloned()
-        });
-        let entries = transcript.as_ref().map_or(0, |t| t.entries.len());
+        let transcript = self.session_transcript(&session.id, cx);
+        let transcript = transcript.as_deref();
+        let entries = transcript.map_or(0, |t| t.entries.len());
         let tail = transcript
-            .as_ref()
             .and_then(|t| t.entries.last())
             .map(entry_size)
             .unwrap_or_default();
         if (entries, tail) != self.follow {
-            // New output keeps the newest line in view, as a terminal does.
+            // New output keeps the newest line in view, as a terminal does, but
+            // only for a reader who is at the end: someone who scrolled up to read
+            // a diff is left where they are. Their own new message always shows.
+            let asked = entries != self.follow.0
+                && transcript
+                    .and_then(|t| t.entries.last())
+                    .is_some_and(|entry| matches!(entry, sovra_core::code::CodeEntry::Prompt(_)));
+            let at_end = self.scroll.offset().y
+                <= -(self.scroll.max_offset().y
+                    - t.layout.control_height.to_pixels(window.rem_size()));
             self.follow = (entries, tail);
-            self.scroll.scroll_to_bottom();
+            if asked || at_end {
+                self.scroll.scroll_to_bottom();
+            }
         }
-        let mut column = v_flex()
+        // More and the board panel sit above the conversation in their own bounded
+        // scroll: inside the conversation's scroll they were pushed off the top as soon
+        // as a long turn kept the newest output in view, so More looked like it did
+        // nothing.
+        let strip = match self.panels.strip {
+            Strip::Connect => Some(self.connect_panel(cx)),
+            Strip::More => Some(self.more_strip(&session, snapshot, cx)),
+            Strip::None => None,
+        };
+        let strip = strip.map(|panel| {
+            div()
+                .id("code-strip-scroll")
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .flex_shrink_0()
+                .max_h(gpui_kit::relative(0.5))
+                .overflow_y_scroll()
+                .px(t.space.large)
+                .pt(t.space.large)
+                .child(
+                    h_flex().w_full().min_w_0().justify_center().child(
+                        div()
+                            .w_full()
+                            .max_w(t.chat.column_width)
+                            .min_w_0()
+                            .child(panel),
+                    ),
+                )
+        });
+        let column = v_flex()
             .w_full()
             .max_w(t.chat.column_width)
             .min_w_0()
             .gap(t.space.large)
-            .p(t.space.large);
-        match self.panels.strip {
-            Strip::Connect => column = column.child(self.connect_panel(cx)),
-            Strip::More => column = column.child(self.more_strip(&session, snapshot, cx)),
-            Strip::None => {}
-        }
-        column = column.child(self.transcript(&session.id, session.mode, transcript.as_ref(), cx));
+            .p(t.space.large)
+            .child(self.transcript(&session.id, session.mode, transcript, cx));
         v_flex()
             .size_full()
             .min_w_0()
             .min_h_0()
+            .children(strip)
             .child(
                 div()
                     .id("code-workspace-scroll")
@@ -1511,8 +1635,56 @@ impl CodeView {
                     .track_scroll(&self.scroll)
                     .child(h_flex().w_full().min_w_0().justify_center().child(column)),
             )
-            .child(self.composer(&session, snapshot, transcript.as_ref(), window, cx))
+            .child(self.composer(&session, snapshot, transcript, window, cx))
             .into_any_element()
+    }
+
+    /// The session's conversation for this frame. The shell owns it and cannot be
+    /// borrowed across the calls that build the page, so a shared handle to it
+    /// is kept (no copy) and taken again only after a Code event (or when it
+    /// visibly differs). The handle is let go before the next event is folded
+    /// in ([`Self::release_transcript`]), so that change copies nothing either.
+    fn session_transcript(
+        &mut self,
+        session_id: &str,
+        cx: &App,
+    ) -> Option<std::sync::Arc<CodeTranscript>> {
+        let shell = self.shell.upgrade()?;
+        let transcripts = &shell.read(cx).state.code.transcripts;
+        let Some(live) = transcripts.get(session_id) else {
+            self.transcript_cache = None;
+            return None;
+        };
+        let stamp = (
+            self.code_revision,
+            live.entries.len(),
+            live.removed_entries,
+            live.running,
+        );
+        if let Some(cache) = &self.transcript_cache
+            && cache.session_id == session_id
+            && cache.stamp == stamp
+        {
+            return Some(cache.transcript.clone());
+        }
+        let transcript = transcripts.shared(session_id)?;
+        self.transcript_cache = Some(TranscriptCache {
+            session_id: session_id.to_owned(),
+            stamp,
+            transcript: transcript.clone(),
+        });
+        Some(transcript)
+    }
+
+    /// Lets go of the conversation handle kept for drawing. Called before a
+    /// Code event is folded into the state: with no reader left, the change is
+    /// made in place instead of on a copy of the whole conversation.
+    pub(crate) fn release_transcript(&mut self) {
+        self.transcript_cache = None;
+        #[cfg(test)]
+        {
+            self.transcript_releases += 1;
+        }
     }
 
     /// Where the project runs. With a session it changes that session's target; on
@@ -1733,6 +1905,21 @@ impl CodeView {
                                 .cursor_pointer()
                                 .id("code-language")
                                 .accessibility_label("Language for new code")
+                                .disabled(self.pending.is_some())
+                                .size_full(),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .flex_basis(t.diff.picker_width)
+                        .min_w_0()
+                        .h(t.layout.control_height)
+                        .child(
+                            Select::new(&self.thinking)
+                                .cursor_pointer()
+                                .id("code-thinking-level")
+                                .accessibility_label("How much the helper thinks")
                                 .disabled(self.pending.is_some())
                                 .size_full(),
                         ),
@@ -1968,6 +2155,28 @@ impl CodeView {
             }
             menu
         });
+        // What is doing the work and how hard it thinks, where the request is written;
+        // one click opens More to change either.
+        let model_name = session
+            .model
+            .as_ref()
+            .map_or_else(|| "the chat model".to_owned(), |key| key.model_id.clone());
+        let setup = design::button(
+            "code-setup-chip",
+            format!(
+                "{model_name} · {}",
+                sovra_core::code::code_thinking_label(session.thinking)
+            ),
+            cx,
+        )
+        .ghost()
+        .small()
+        .icon(IconName::Settings)
+        .tooltip("The model and how much it thinks. Click to change them under More.")
+        .on_click(cx.listener(|view, _, _, cx| {
+            view.panels.strip = Strip::More;
+            cx.notify();
+        }));
         // The modes, in plain words, where the request is written; Shift+Tab cycles.
         let mut modes = h_flex()
             .id("code-modes")
@@ -2059,6 +2268,7 @@ impl CodeView {
                     .map(|goal| self.goal_panel(&session.id, goal, cx)),
             )
             .children(slash_menu)
+            .child(h_flex().w_full().min_w_0().child(setup))
             .child(modes)
             .child(
                 h_flex().w_full().min_w_0().justify_center().child(
@@ -2600,6 +2810,13 @@ enum SlashTarget {
     Skill { name: String, rest: String },
 }
 
+/// A picker value back into a thinking level.
+fn thinking_from_value(value: &str) -> Option<sovra_core::ai_tiers::ThinkingLevel> {
+    sovra_core::code::CODE_THINKING_LEVELS
+        .into_iter()
+        .find(|level| level.wire_name() == Some(value))
+}
+
 /// A picker value back into a language; `any` is no preference.
 fn language_from_value(value: &str) -> Option<String> {
     (value != "any").then(|| value.to_owned())
@@ -2657,6 +2874,10 @@ fn acknowledges(command: &CodeCommand, event: &CodeEvent) -> bool {
         | (
             CodeCommand::SetLanguage { session_id: a, .. },
             CodeEvent::LanguageChanged { session_id: b, .. },
+        )
+        | (
+            CodeCommand::SetThinking { session_id: a, .. },
+            CodeEvent::ThinkingChanged { session_id: b, .. },
         )
         | (
             CodeCommand::SetDevice { session_id: a, .. },

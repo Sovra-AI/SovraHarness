@@ -6,7 +6,10 @@
 //! - Content operations are `Sealed`: the inner operation, encrypted with a lane key
 //!   and bound (as associated data) to the group, lane, key and author.
 //! - A key may encrypt **new** content only while no computer that was ever given it
-//!   has since been removed. So removing someone retires every key they held, and the
+//!   has since been removed, and every computer that handed it out still reads the
+//!   space. A **Contributor** (can add, can't read) never gets the group's keys: it
+//!   seals what it adds with a key of its own, handed to the readers, which readers
+//!   never use for new content of theirs. So removing someone retires every key they held, and the
 //!   next share makes a fresh key for the computers still in the group, which is the
 //!   rotation. History stays readable to current members and to newcomers, who are
 //!   granted the older keys when they join; removed computers keep only what they
@@ -55,13 +58,58 @@ pub struct LaneKey {
     pub grants: BTreeMap<DeviceId, Bytes>,
     /// When it was first granted (its creation), for choosing the newest usable key.
     pub created_at: Option<Timestamp>,
+    /// Every computer that signed a grant of it. A key someone outside the
+    /// readers ever handed out may be known to them, so readers stop using it.
+    pub granted_by: BTreeSet<DeviceId>,
+    /// Every sealed copy offered to each computer, by the computer that signed the
+    /// grant (at most [`MAX_GRANT_COPIES`] each). `grants` holds only one of them,
+    /// and anyone in the space can sign a grant, so a copy that does not open must
+    /// never be the only one kept: see [`LaneKey::copies_for`].
+    pub copies: BTreeMap<DeviceId, BTreeMap<DeviceId, Bytes>>,
 }
 
+/// The most sealed copies of one key kept for one computer (one per granting
+/// computer). Honest groups hand a computer its copy once or twice.
+pub const MAX_GRANT_COPIES: usize = 8;
+
+/// The most computers one grant may name. A fixed number, not the roster's size:
+/// a grant must be judged the same on a computer whose roster is a step behind.
+pub const MAX_KEY_GRANTS: usize = 1_024;
+
+/// The longest sealed copy of a lane key in a grant, in bytes. A real one is a
+/// 32-byte key plus the sealing overhead (under 100 bytes).
+pub const MAX_SEALED_KEY_BYTES: usize = 256;
+
 impl LaneKey {
-    /// Whether it may encrypt new content: every computer that holds it is still in
-    /// the space's `audience` (nobody removed, nobody outside a two-person space).
+    /// Whether it may encrypt new content: every computer that holds it, and every
+    /// computer that handed it out, is still in the space's `audience` (nobody
+    /// removed, nobody outside a two-person space, nobody who can't read).
     pub fn usable(&self, audience: &BTreeSet<DeviceId>) -> bool {
         self.grants.keys().all(|device| audience.contains(device))
+            && self
+                .granted_by
+                .iter()
+                .all(|device| audience.contains(device))
+    }
+
+    /// Every sealed copy of this key offered to `device`, the fold's preferred one
+    /// first. A computer opening its key should try each until one opens and
+    /// decrypts what was sealed with the key: a group member can sign a grant whose
+    /// copy is rubbish, and that must not hide an honest copy.
+    pub fn copies_for(&self, device: &DeviceId) -> Vec<&Bytes> {
+        let preferred = self.grants.get(device);
+        let mut copies: Vec<&Bytes> = preferred.into_iter().collect();
+        for copy in self
+            .copies
+            .get(device)
+            .into_iter()
+            .flat_map(BTreeMap::values)
+        {
+            if Some(copy) != preferred && !copies.contains(&copy) {
+                copies.push(copy);
+            }
+        }
+        copies
     }
 
     /// Computers in `audience` that still need a copy.
@@ -90,6 +138,28 @@ pub fn usable_key(
 ) -> Option<OpHash> {
     keys.iter()
         .filter(|(_, key)| key.usable(audience))
+        .max_by_key(|(id, key)| (key.created_at, **id))
+        .map(|(id, _)| *id)
+}
+
+/// The newest key a Contributor may add with: one only its own person's computers
+/// (`mine`) ever handed out, held by nobody beyond the readers (`audience`) and
+/// those computers. A Contributor never holds the readers' keys, so what it adds
+/// is readable by the group but nothing the group shares is readable by it.
+pub fn contributor_key(
+    keys: &BTreeMap<OpHash, LaneKey>,
+    audience: &BTreeSet<DeviceId>,
+    mine: &BTreeSet<DeviceId>,
+) -> Option<OpHash> {
+    keys.iter()
+        .filter(|(_, key)| {
+            !key.granted_by.is_empty()
+                && key.granted_by.is_subset(mine)
+                && key
+                    .grants
+                    .keys()
+                    .all(|device| audience.contains(device) || mine.contains(device))
+        })
         .max_by_key(|(id, key)| (key.created_at, **id))
         .map(|(id, _)| *id)
 }

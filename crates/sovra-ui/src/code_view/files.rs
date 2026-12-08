@@ -39,6 +39,8 @@ pub(super) struct FilesView {
     states: BTreeMap<String, FileState>,
     /// The helper's latest change per file in this session, newest last.
     changes: Vec<FileChange>,
+    /// The paths in `changes`, for the tree's per-row lookup.
+    changed: std::collections::BTreeSet<String>,
 }
 
 /// The key under which a session's folder is remembered as expanded or requested.
@@ -79,7 +81,22 @@ fn file_name(path: &str) -> &str {
 }
 
 impl CodeView {
-    pub(super) fn files_view(&self, session_id: &str, cx: &App) -> FilesView {
+    /// What the files pane shows, built once per Code event and shared by the
+    /// tree and the editor (both ask on every frame).
+    pub(super) fn files_view(&self, session_id: &str, cx: &App) -> std::rc::Rc<FilesView> {
+        if let Some((cached_session, revision, view)) = &*self.files_cache.borrow()
+            && cached_session == session_id
+            && *revision == self.code_revision
+        {
+            return view.clone();
+        }
+        let view = std::rc::Rc::new(self.build_files_view(session_id, cx));
+        *self.files_cache.borrow_mut() =
+            Some((session_id.to_owned(), self.code_revision, view.clone()));
+        view
+    }
+
+    fn build_files_view(&self, session_id: &str, cx: &App) -> FilesView {
         let Some(shell) = self.shell.upgrade() else {
             return FilesView::default();
         };
@@ -103,7 +120,9 @@ impl CodeView {
                     .collect()
             })
             .unwrap_or_default();
-        let mut changes: Vec<FileChange> = Vec::new();
+        // The latest change per path, newest last; one pass, one copy per file.
+        let mut latest: Vec<Option<&FileChange>> = Vec::new();
+        let mut slot_of: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
         for entry in state
             .transcripts
             .get(session_id)
@@ -113,10 +132,14 @@ impl CodeView {
             if let CodeEntry::Call(call) = entry
                 && let Some(change) = &call.change
             {
-                changes.retain(|earlier| earlier.path != change.path);
-                changes.push(change.clone());
+                if let Some(earlier) = slot_of.insert(change.path.as_str(), latest.len()) {
+                    latest[earlier] = None;
+                }
+                latest.push(Some(change));
             }
         }
+        let changes: Vec<FileChange> = latest.into_iter().flatten().cloned().collect();
+        let changed = changes.iter().map(|change| change.path.clone()).collect();
         match state.files.get(session_id) {
             Some(files) => FilesView {
                 folders: files.folders.clone(),
@@ -125,10 +148,12 @@ impl CodeView {
                 active: files.active.clone(),
                 states,
                 changes,
+                changed,
             },
             None => FilesView {
                 states,
                 changes,
+                changed,
                 ..FilesView::default()
             },
         }
@@ -422,7 +447,7 @@ impl CodeView {
                 && self
                     .expanded_folders
                     .contains(&folder_key(session_id, &entry.path));
-            let changed = view.changes.iter().any(|change| change.path == entry.path);
+            let changed = view.changed.contains(&entry.path);
             let colour = match view.states.get(&entry.path) {
                 _ if changed => Some(cx.theme().warning),
                 Some(FileState::Added | FileState::Untracked) => Some(t.diff.added_text),
@@ -621,8 +646,9 @@ impl CodeView {
         let change = self
             .files_view(&session.id, cx)
             .changes
-            .into_iter()
-            .find(|change| change.path == active);
+            .iter()
+            .find(|change| change.path == active)
+            .cloned();
         let shows_changes = change.is_some() && self.tab_body == TabBody::Changes;
         let mut row = h_flex()
             .id("code-file-tabs")

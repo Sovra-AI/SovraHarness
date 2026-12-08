@@ -6,9 +6,8 @@ use crate::{
 };
 use gpui_kit::component::{Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, Context, Focusable as _, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, div,
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
 use sovra_core::raspberry_pi::Board;
 
@@ -246,12 +245,8 @@ pub(crate) fn render_chat_card(
     card = card.child(
         design::primary_button(("pi-chat-build", index), "Build a project", cx).on_click(
             cx.listener(|shell, _, window, cx| {
-                shell.fill_composer_draft("/coding ", window, cx);
-                shell
-                    .composer_input
-                    .read(cx)
-                    .focus_handle(cx)
-                    .focus(window, cx);
+                // What is already typed is what they want to build: keep it.
+                shell.start_composer_command("/coding ", window, cx);
             }),
         ),
     );

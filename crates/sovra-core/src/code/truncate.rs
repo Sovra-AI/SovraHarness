@@ -91,7 +91,7 @@ pub fn output_file_name(unique: u64) -> String {
 /// Whether `name` is a saved output file that cleanup may remove.
 pub fn is_output_file(name: &str) -> bool {
     name.strip_prefix("tool_").is_some_and(|rest| {
-        rest.len() >= 12 && rest.bytes().take(12).all(|byte| byte.is_ascii_hexdigit())
+        (12..=16).contains(&rest.len()) && rest.bytes().all(|byte| byte.is_ascii_hexdigit())
     })
 }
 
@@ -204,5 +204,7 @@ mod tests {
         assert!(!is_output_file("tool_123"));
         assert!(!is_output_file("notes.txt"));
         assert!(!is_output_file("tool_zzzzzzzzzzzz"));
+        assert!(!is_output_file("tool_0123456789ab/../../secret"));
+        assert!(!is_output_file("tool_0123456789ab.txt"));
     }
 }

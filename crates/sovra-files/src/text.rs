@@ -14,24 +14,25 @@ pub(super) struct Text<'a> {
 
 pub(super) fn decode_with_limit(bytes: &[u8], limit: usize) -> Result<Option<Text<'_>>, FileError> {
     let decoded = if bytes.starts_with(&[0xff, 0xfe, 0, 0]) {
-        utf32(&bytes[4..], true).map(|text| Text {
-            content: Cow::Owned(text),
-            encoding: "UTF-32LE",
-            guessed: false,
-        })
+        utf32(&bytes[4..], true)
+            .filter(|text| printable(text))
+            .map(|text| Text {
+                content: Cow::Owned(text),
+                encoding: "UTF-32LE",
+                guessed: false,
+            })
     } else if bytes.starts_with(&[0, 0, 0xfe, 0xff]) {
-        utf32(&bytes[4..], false).map(|text| Text {
-            content: Cow::Owned(text),
-            encoding: "UTF-32BE",
-            guessed: false,
-        })
+        utf32(&bytes[4..], false)
+            .filter(|text| printable(text))
+            .map(|text| Text {
+                content: Cow::Owned(text),
+                encoding: "UTF-32BE",
+                guessed: false,
+            })
     } else if let Some((encoding, bom)) = Encoding::for_bom(bytes) {
         transcode(&bytes[bom..], encoding, false)
-    } else if bytes
-        .windows(3)
-        .any(|part| matches!(part, b"\x1b$B" | b"\x1b$@" | b"\x1b(J"))
-    {
-        transcode(bytes, ISO_2022_JP, true)
+    } else if let Some(text) = iso_2022_jp(bytes) {
+        Some(text)
     } else if let Ok(text) = std::str::from_utf8(bytes) {
         if printable(text) {
             Some(Text {
@@ -62,7 +63,21 @@ pub(super) fn decode_with_limit(bytes: &[u8], limit: usize) -> Result<Option<Tex
             limit / (1024 * 1024)
         )));
     }
-    Ok(decoded.filter(|text| printable(&text.content)))
+    // Every branch above has already refused text with forbidden control characters.
+    Ok(decoded)
+}
+
+/// ISO-2022-JP is a seven-bit encoding announced by an escape sequence. A file with
+/// any byte above that range is something else that merely contains the sequence (a
+/// terminal log, a note about encodings), and so is one the strict decode refuses;
+/// both go on to the ordinary checks instead of being called "not text".
+fn iso_2022_jp(bytes: &[u8]) -> Option<Text<'_>> {
+    (bytes.is_ascii()
+        && bytes
+            .windows(3)
+            .any(|part| matches!(part, b"\x1b$B" | b"\x1b$@" | b"\x1b(J")))
+    .then(|| transcode(bytes, ISO_2022_JP, true))
+    .flatten()
 }
 
 fn transcode<'a>(bytes: &'a [u8], encoding: &'static Encoding, guessed: bool) -> Option<Text<'a>> {
@@ -148,6 +163,23 @@ mod tests {
         let (encoded, _, errors) = ISO_2022_JP.encode(source);
         assert!(!errors);
         assert_eq!(decode(&encoded).unwrap().unwrap().content, source);
+    }
+
+    #[test]
+    fn unicode_text_that_mentions_the_japanese_escape_sequence_is_still_text() {
+        // A terminal log or a note about encodings, not ISO-2022-JP.
+        let accented = "café \u{1b}$B and more";
+        let text = decode(accented.as_bytes()).unwrap().unwrap();
+        assert_eq!(text.content, accented);
+        assert_eq!(text.encoding, "UTF-8");
+        // Plain ASCII where the sequence is not followed by valid Japanese bytes.
+        let broken = b"log line \x1b$B \n end";
+        assert!(
+            ISO_2022_JP
+                .decode_without_bom_handling_and_without_replacement(broken)
+                .is_none()
+        );
+        assert_eq!(decode(broken).unwrap().unwrap().encoding, "UTF-8");
     }
 
     #[test]

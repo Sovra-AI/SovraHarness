@@ -24,6 +24,10 @@ mod growth;
 mod retrieval_evaluation;
 
 #[cfg(test)]
+#[path = "store/recall_timings.rs"]
+mod recall_timings;
+
+#[cfg(test)]
 #[path = "store/profile.rs"]
 mod profile;
 
@@ -1167,6 +1171,94 @@ async fn expired_leases_recover_and_old_workers_cannot_write() {
     assert_eq!(
         store.memory_job(&id).await.unwrap().state,
         sovra_core::MemoryJobState::Failed
+    );
+}
+
+/// A job that only stood in line is given back: it is due at once, no attempt
+/// is counted and nothing is recorded as an error.
+#[tokio::test]
+async fn a_claim_given_back_counts_no_attempt_and_an_extended_claim_is_not_taken_by_another() {
+    let store = open_store().await;
+    let id = store
+        .enqueue_memory(memory_input("s1", "m1"))
+        .await
+        .unwrap();
+    assert_eq!(store.memory_next_due(Timestamp(2_000)).await.unwrap(), None);
+    let mut now = Timestamp(2_000);
+    // Given back far more often than a job may fail.
+    for _ in 0..sovra_core::MAX_MEMORY_ATTEMPTS * 3 {
+        let claim = store.claim_memory(now).await.unwrap().unwrap();
+        assert_eq!(claim.attempt, 1);
+        // While it is claimed the clock next matters when the claim runs out.
+        assert_eq!(
+            store.memory_next_due(now).await.unwrap(),
+            Some(claim.lease_until)
+        );
+        store.release_memory(&claim, now).await.unwrap();
+        // Only the holder gives it back, and only once.
+        assert!(store.release_memory(&claim, now).await.is_err());
+        now = Timestamp(now.millis() + 1);
+    }
+    let job = store.memory_job(&id).await.unwrap();
+    assert_eq!(job.state, sovra_core::MemoryJobState::Pending);
+    assert_eq!(job.error, None);
+
+    // A claim kept for longer stays with its holder past its first end.
+    let claim = store.claim_memory(now).await.unwrap().unwrap();
+    let later = Timestamp(claim.lease_until.millis() - 1_000);
+    let until = store.extend_memory_claim(&claim, later).await.unwrap();
+    assert_eq!(
+        until,
+        Timestamp(later.millis() + sovra_core::MEMORY_LEASE_MILLIS)
+    );
+    assert!(
+        store
+            .claim_memory(claim.lease_until)
+            .await
+            .unwrap()
+            .is_none(),
+        "the first end has passed but the claim was extended"
+    );
+    assert_eq!(store.memory_next_due(later).await.unwrap(), Some(until));
+    // The result is still accepted from the holder after the first end.
+    store
+        .complete_memory(&claim, vec![], "test-model", claim.lease_until)
+        .await
+        .unwrap();
+    assert_eq!(store.memory_next_due(until).await.unwrap(), None);
+
+    // A claim that has run out cannot be extended: someone else may take it.
+    let other = store
+        .enqueue_memory(memory_input("s2", "m2"))
+        .await
+        .unwrap();
+    let stale = store.claim_memory(until).await.unwrap().unwrap();
+    assert!(
+        store
+            .extend_memory_claim(&stale, stale.lease_until)
+            .await
+            .is_err()
+    );
+    // A failed job waiting out its delay is what the clock is next needed for.
+    let again = store
+        .claim_memory(stale.lease_until)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(again.attempt, 2);
+    store
+        .fail_memory(&again, "The model was busy.", stale.lease_until)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.memory_next_due(stale.lease_until).await.unwrap(),
+        Some(Timestamp(
+            stale.lease_until.millis() + sovra_core::MEMORY_RETRY_MILLIS
+        ))
+    );
+    assert_eq!(
+        store.memory_job(&other).await.unwrap().state,
+        sovra_core::MemoryJobState::Pending
     );
 }
 

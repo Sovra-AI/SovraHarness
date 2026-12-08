@@ -13,8 +13,8 @@ use gpui_kit::{
     fill, point, size,
 };
 use sovra_core::{
-    ScheduleItem, ScheduleStatus, TimelineMark, TimelineMarkKind, TimelineRange, WorkspaceState,
-    timeline_marks,
+    LaneMark, ScheduleItem, ScheduleStatus, TimelineMarkKind, TimelineRange, WorkspaceState,
+    lane_marks,
 };
 
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
@@ -85,6 +85,21 @@ pub(crate) fn render_schedules_view(
 
     if !form.compact || !form.open {
         page = page.child(render_stats(stats, form.compact, cx));
+    }
+    // Which clock the times below are on, once the scheduler has said.
+    if let Some(zone) = &state.local_zone {
+        page = page.child(
+            div()
+                .id("schedules-time-zone")
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .sovra_text(TextRole::Caption, cx)
+                .child(design::paragraph(format!(
+                    "Times are in {}.",
+                    zone.label(state.now())
+                ))),
+        );
     }
 
     if let Some(error) = form.error {
@@ -204,9 +219,11 @@ fn render_schedule_form(
         .child(div().id("schedule-cadence-label").test_support().sovra_text(TextRole::Caption, cx).child("When should it run?"))
         .child(Input::new(form.cadence).id("schedule-cadence-input").aria_label("When should it run?").disabled(form.status.saving()))
         .child(div().id("schedule-cadence-help").test_support().sovra_text(TextRole::Caption, cx)
-            .text_color(t.text_secondary).child("Try: every weekday at 9, every 4 hours, or in 1 minute. Leave blank for every day at 9:00."))
+            .text_color(t.text_secondary).child("Try: every weekday at 9, Fridays at 4pm, every 4 hours, tomorrow at 9, or in 10 minutes. Leave blank for every day at 9:00."))
         .child(div().id("schedule-prompt-label").test_support().sovra_text(TextRole::Caption, cx).child("What should Sovra do?"))
         .child(Input::new(form.prompt).id("schedule-prompt-input").aria_label("What should Sovra do?").disabled(form.status.saving()))
+        .child(div().id("schedule-prompt-help").test_support().sovra_text(TextRole::Caption, cx).text_color(t.text_secondary)
+            .child("Write it in plain words. To use a skill, start with its name, like /web-search today's headlines."))
         .child(div().sovra_text(TextRole::Caption, cx).text_color(t.text_secondary)
             .child("Keep Sovra open and your computer awake for the task to run."))
         .child(h_flex().w_full().flex_wrap().justify_end().child(
@@ -222,17 +239,16 @@ fn render_schedule_list(
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
+    // Each task's newest run, found once for the whole list.
+    let latest = sovra_core::latest_runs(&state.schedule_runs);
     v_flex()
         .id("schedules-list")
         .test_support()
         .gap(t.space.small)
-        .children(
-            state
-                .schedules
-                .iter()
-                .enumerate()
-                .map(|(idx, item)| render_schedule_row(state, item, idx, can_share, compact, cx)),
-        )
+        .children(state.schedules.iter().enumerate().map(|(idx, item)| {
+            let last = latest.get(item.id.as_str()).copied();
+            render_schedule_row(state, item, last, idx, can_share, compact, cx)
+        }))
 }
 
 fn render_schedules_placeholder(
@@ -278,7 +294,11 @@ fn render_stats(
     let t = design::tokens(cx);
     let on_now = format!("{} of {}", stats.active_schedules, stats.total_schedules);
     let ran = stats.runs_today.to_string();
-    let rate = format!("{}%", stats.success_rate_pct);
+    // A rate needs at least one run that finished or failed in the window;
+    // "0%" on a brand-new task would read as "everything failed".
+    let rate = stats
+        .success_rate()
+        .map_or_else(|| "No runs yet".to_owned(), |rate| format!("{rate}%"));
     if compact {
         return h_flex()
             .w_full()
@@ -345,8 +365,7 @@ fn render_timeline(
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let theme = cx.theme();
-    let book = schedule_book(state);
-    let marks = timeline_marks(&book, state.now(), range);
+    let marks = lane_marks(&state.schedules, &state.schedule_runs, state.now(), range);
     #[expect(
         clippy::cast_precision_loss,
         reason = "lane count is a handful of rows"
@@ -380,16 +399,10 @@ fn render_timeline(
             .collect(),
         marks: marks
             .iter()
-            .filter_map(|mark| {
-                let lane = state
-                    .schedules
-                    .iter()
-                    .position(|item| item.id == mark.schedule_id)?;
-                Some(PlacedMark {
-                    lane,
-                    kind: mark.kind,
-                    at: unit(mark.at.0, state.now().0, range.duration_ms()),
-                })
+            .map(|mark| PlacedMark {
+                lane: mark.lane,
+                kind: mark.kind,
+                at: unit(mark.at.0, state.now().0, range.duration_ms()),
             })
             .collect(),
     };
@@ -496,8 +509,10 @@ fn render_timeline(
             .child(
                 v_flex()
                     .absolute()
-                    .top(t.space.small)
-                    .left(t.space.small)
+                    // Same origin and padding as the drawn lanes, so each name
+                    // sits on its own line of dots.
+                    .top(t.space.medium)
+                    .left_0()
                     .w(t.graph.timeline_label_width)
                     .children(state.schedules.iter().enumerate().map(|(idx, item)| {
                         div()
@@ -546,12 +561,28 @@ fn render_timeline(
                             .child("Later"),
                     ),
             )
-            .child(render_legend(&marks, cx))
+            .child(render_legend(&state.schedules, &marks, cx))
     }
 }
 
-fn render_legend(marks: &[TimelineMark], cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+fn render_legend(
+    schedules: &[ScheduleItem],
+    marks: &[LaneMark],
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
+    // One chip per task and outcome with a count: an hourly task must not put
+    // hundreds of identical chips under the chart.
+    let mut chips: Vec<(&LaneMark, usize)> = Vec::new();
+    for mark in marks {
+        match chips
+            .iter_mut()
+            .find(|(first, _)| first.lane == mark.lane && first.kind == mark.kind)
+        {
+            Some((_, count)) => *count += 1,
+            None => chips.push((mark, 1)),
+        }
+    }
     h_flex()
         .id("schedules-timeline-legend")
         .test_support()
@@ -559,8 +590,11 @@ fn render_legend(marks: &[TimelineMark], cx: &mut Context<Shell>) -> impl IntoEl
         .flex_wrap()
         .gap(t.space.small)
         .items_center()
-        .children(marks.iter().enumerate().map(|(idx, mark)| {
+        .children(chips.into_iter().enumerate().map(|(idx, (mark, count))| {
             let (fill_color, ring) = mark_ink(mark.kind, cx);
+            let name = schedules
+                .get(mark.lane)
+                .map_or("", |item| item.name.as_str());
             let label = match mark.kind {
                 TimelineMarkKind::Succeeded => "Finished",
                 TimelineMarkKind::Failed => "Didn't finish",
@@ -571,7 +605,7 @@ fn render_legend(marks: &[TimelineMark], cx: &mut Context<Shell>) -> impl IntoEl
             h_flex()
                 .id(("schedule-run-mark", idx))
                 .test_support()
-                .aria_label(format!("{} · {label}", mark.schedule_name))
+                .aria_label(chip_label(name, label, count))
                 .items_center()
                 .gap(t.space.compact)
                 .child(if ring {
@@ -593,9 +627,18 @@ fn render_legend(marks: &[TimelineMark], cx: &mut Context<Shell>) -> impl IntoEl
                     div()
                         .sovra_text(TextRole::Caption, cx)
                         .text_color(t.text_secondary)
-                        .child(format!("{} · {label}", mark.schedule_name)),
+                        .child(chip_label(name, label, count)),
                 )
         }))
+}
+
+/// "News · Finished", with "×24" when the same outcome happened more than once.
+fn chip_label(name: &str, outcome: &str, count: usize) -> String {
+    if count > 1 {
+        format!("{name} · {outcome} ×{count}")
+    } else {
+        format!("{name} · {outcome}")
+    }
 }
 
 fn mark_ink(kind: TimelineMarkKind, cx: &Context<Shell>) -> (Hsla, bool) {
@@ -612,6 +655,7 @@ fn mark_ink(kind: TimelineMarkKind, cx: &Context<Shell>) -> (Hsla, bool) {
 fn render_schedule_row(
     state: &WorkspaceState,
     item: &ScheduleItem,
+    last_run: Option<&sovra_core::ScheduleRun>,
     idx: usize,
     can_share: bool,
     compact: bool,
@@ -640,6 +684,12 @@ fn render_schedule_row(
                     ));
             })
     });
+    let confirm_delete =
+        crate::shell::PendingDelete::is(cx, &crate::shell::PendingDelete::schedule(&item.id));
+    // "Run in chat" only asks the AI about the task's words. A task that sends a
+    // message (or researches and sends) would look as if it ran while nothing
+    // was sent, so those tasks do not offer it.
+    let runs_in_chat = item.send.is_none() && item.research.is_none();
     let t = design::tokens(cx);
     let theme = cx.theme();
     let schedule_id_toggle = item.id.clone();
@@ -652,15 +702,10 @@ fn render_schedule_row(
         theme.muted_foreground
     };
     let cadence = item.cadence_label();
-    let next = item.next_run_label(state.now());
-    let last = item.last_result_label(&state.schedule_runs, state.now());
+    let next = item.next_run_label(state.now(), &state.local_zone_or_utc());
+    let last = ScheduleItem::result_label(last_run, state.now());
     let timing = format!("{cadence} · Next: {next} · {last}");
     let action = if is_active { "Pause" } else { "Resume" };
-    let run_action = if item.send.is_some() || item.research.is_some() {
-        "Send now"
-    } else {
-        "Run in chat"
-    };
     // A zero flex basis measures the timing at one character wide, so one task
     // becomes taller than the page. The name and timing take the row's width,
     // and each action keeps a capped height so the row can scroll fully into view.
@@ -744,9 +789,9 @@ fn render_schedule_row(
                             shell.toggle_schedule(&schedule_id_toggle, cx);
                         })),
                 )
-                .child(
-                    design::button(("schedule-run", idx), run_action, cx)
-                        .accessibility_label(run_action)
+                .children(runs_in_chat.then(|| {
+                    design::button(("schedule-run", idx), "Run in chat", cx)
+                        .accessibility_label("Run schedule now in chat")
                         .icon(IconName::Play)
                         .small()
                         .h(control)
@@ -754,31 +799,36 @@ fn render_schedule_row(
                         .max_h(control)
                         .on_click(cx.listener(move |shell, _, window, cx| {
                             shell.run_schedule_in_chat(&schedule_id_run, window, cx);
-                        })),
-                )
+                        }))
+                }))
                 .children(shared.map(|button| button.h(control).min_h(control).max_h(control)))
                 .child(
-                    design::button(("schedule-delete", idx), "Delete", cx)
-                        .accessibility_label("Delete")
-                        .ghost()
-                        .small()
-                        .px(t.space.small)
-                        .h(control)
-                        .min_h(control)
-                        .max_h(control)
-                        .on_click(cx.listener(move |shell, _, _, cx| {
-                            shell.delete_schedule(&schedule_id_delete, cx);
-                        })),
+                    // Deleting asks twice: the first click only arms the button.
+                    design::button(
+                        ("schedule-delete", idx),
+                        if confirm_delete {
+                            "Click again to delete"
+                        } else {
+                            "Delete"
+                        },
+                        cx,
+                    )
+                    .accessibility_label(if confirm_delete {
+                        "Click again to delete this schedule"
+                    } else {
+                        "Delete schedule"
+                    })
+                    .ghost()
+                    .small()
+                    .px(t.space.small)
+                    .h(control)
+                    .min_h(control)
+                    .max_h(control)
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.request_delete_schedule(&schedule_id_delete, cx);
+                    })),
                 ),
         )
-}
-
-fn schedule_book(state: &WorkspaceState) -> sovra_core::ScheduleBook {
-    sovra_core::ScheduleBook {
-        next_seq: 0,
-        schedules: state.schedules.clone(),
-        runs: state.schedule_runs.clone(),
-    }
 }
 
 #[expect(
@@ -879,5 +929,16 @@ fn paint_timeline(bounds: Bounds<Pixels>, scene: &TimelineScene, window: &mut Wi
         } else {
             window.paint_quad(fill(square, color).corner_radii(dot * 0.5));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chip_label;
+
+    #[test]
+    fn repeated_runs_share_one_legend_chip_with_a_count() {
+        assert_eq!(chip_label("News", "Finished", 1), "News · Finished");
+        assert_eq!(chip_label("News", "Finished", 24), "News · Finished ×24");
     }
 }

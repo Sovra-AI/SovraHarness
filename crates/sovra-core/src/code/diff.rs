@@ -7,6 +7,10 @@ use serde::{Deserialize, Serialize};
 const CONTEXT: usize = 3;
 /// Lines a change card keeps; the counts stay exact past this.
 pub const MAX_DIFF_LINES: usize = 400;
+/// Characters kept of one line. A minified bundle or a one-line lockfile is a
+/// single line of megabytes; the card shows its start, and every copy of the
+/// change (events, the transcript, the saved session) stays small.
+pub const MAX_DIFF_LINE_CHARS: usize = 2_000;
 /// Above this many cell comparisons the changed middle is shown as remove-then-add
 /// instead of aligned line by line, so one huge edit can't stall the runtime.
 const MAX_ALIGN_CELLS: usize = 1_000_000;
@@ -147,7 +151,7 @@ fn window(ops: &[Op], old: &[&str], new: &[&str]) -> (Vec<DiffLine>, bool) {
         let line = match *op {
             Op::Same(i) if near(index) => DiffLine {
                 kind: DiffLineKind::Context,
-                text: old[i].to_owned(),
+                text: clipped(old[i]),
             },
             Op::Same(_) => {
                 gap = true;
@@ -155,11 +159,11 @@ fn window(ops: &[Op], old: &[&str], new: &[&str]) -> (Vec<DiffLine>, bool) {
             }
             Op::Remove(i) => DiffLine {
                 kind: DiffLineKind::Removed,
-                text: old[i].to_owned(),
+                text: clipped(old[i]),
             },
             Op::Add(j) => DiffLine {
                 kind: DiffLineKind::Added,
-                text: new[j].to_owned(),
+                text: clipped(new[j]),
             },
         };
         if gap && !lines.is_empty() {
@@ -177,9 +181,35 @@ fn window(ops: &[Op], old: &[&str], new: &[&str]) -> (Vec<DiffLine>, bool) {
     (lines, false)
 }
 
+/// `line` cut to [`MAX_DIFF_LINE_CHARS`], ending in `…` when anything was cut.
+fn clipped(line: &str) -> String {
+    match line.char_indices().nth(MAX_DIFF_LINE_CHARS - 1) {
+        Some((end, last)) if end + last.len_utf8() < line.len() => format!("{}…", &line[..end]),
+        _ => line.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{DiffLineKind, FileChange, MAX_DIFF_LINES};
+    use super::{DiffLineKind, FileChange, MAX_DIFF_LINE_CHARS, MAX_DIFF_LINES};
+
+    #[test]
+    fn a_huge_single_line_is_kept_short() {
+        let before = "a".repeat(5 * 1024 * 1024);
+        let after = format!("{}b", "é".repeat(3 * 1024 * 1024));
+        let change = FileChange::between("bundle.min.js", Some(&before), &after);
+        assert_eq!((change.added, change.removed), (1, 1));
+        let bytes: usize = change.lines.iter().map(|line| line.text.len()).sum();
+        assert!(bytes < 10 * 1024, "{bytes}");
+        for line in &change.lines {
+            assert_eq!(line.text.chars().count(), MAX_DIFF_LINE_CHARS);
+            assert!(line.text.ends_with('…'));
+        }
+        // A line of exactly the limit is whole.
+        let exact = "é".repeat(MAX_DIFF_LINE_CHARS);
+        let change = FileChange::between("a", None, &exact);
+        assert_eq!(change.lines[0].text, exact);
+    }
 
     fn numbered(count: usize) -> String {
         (1..=count).fold(String::new(), |mut text, n| {

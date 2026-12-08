@@ -39,6 +39,7 @@ fn client_full(
                 global_instructions,
                 global_commands: None,
                 global_config: None,
+                variables: std::sync::Arc::default(),
                 projects: Some(root.join("projects")),
                 skill_files: None,
                 home: None,
@@ -140,6 +141,47 @@ async fn load(client: &crate::Client) -> Vec<CodeSessionSummary> {
     };
     assert!(!sandboxed);
     sessions
+}
+
+#[tokio::test]
+async fn invalid_policy_is_visible_and_blocks_opening_or_sending_until_repaired() {
+    let temp = tempfile::tempdir().unwrap();
+    let client = client(&temp.path().join("code"));
+    let config = temp.path().join("opencode.json");
+    std::fs::write(&config, r#"{"policies":[{"effect":"deny"}]}"#).unwrap();
+    send(
+        &client,
+        CodeCommand::Open {
+            folder: temp.path().to_str().unwrap().into(),
+        },
+    );
+    assert!(
+        matches!(next(&client).await, CodeEvent::Error(message) if message.contains("policies") && message.contains("opencode.json"))
+    );
+    std::fs::write(&config, "{}").unwrap();
+    let session = open(&client, temp.path()).await;
+    std::fs::write(&config, "{ broken").unwrap();
+    send(
+        &client,
+        CodeCommand::Send {
+            session_id: session.id.clone(),
+            prompt: "Do nothing".into(),
+        },
+    );
+    assert!(
+        matches!(next(&client).await, CodeEvent::Error(message) if message.contains("opencode.json"))
+    );
+    std::fs::write(&config, "{}").unwrap();
+    send(
+        &client,
+        CodeCommand::Send {
+            session_id: session.id,
+            prompt: "Do nothing".into(),
+        },
+    );
+    assert!(matches!(next(&client).await, CodeEvent::TurnStarted { .. }));
+    assert!(matches!(next(&client).await, CodeEvent::TurnEnded { .. }));
+    stop(client).await;
 }
 
 #[tokio::test]
@@ -520,6 +562,117 @@ async fn persisted_sessions_are_owner_private() {
 }
 
 #[tokio::test]
+async fn configured_worktrees_survive_restart_and_remove_only_the_owned_tree() {
+    let repo = super::git::tests::repository();
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("code");
+    let custom = temp.path().join("custom-worktrees");
+    std::fs::write(
+        repo.path().join("opencode.json"),
+        serde_json::to_vec(&serde_json::json!({"worktree":{"directory":custom}})).unwrap(),
+    )
+    .unwrap();
+    let first = client(&data);
+    let source = open(&first, repo.path()).await;
+    send(
+        &first,
+        CodeCommand::NewWorktree {
+            session_id: source.id,
+            branch: "feat/custom".into(),
+        },
+    );
+    let CodeEvent::Opened(created) = next_matching(&first, |event| {
+        matches!(
+            event,
+            CodeEvent::Opened(_) | CodeEvent::Error(_) | CodeEvent::GitFailed { .. }
+        )
+    })
+    .await
+    else {
+        panic!("configured worktree should open");
+    };
+    assert_eq!(
+        std::fs::canonicalize(&created.folder).unwrap(),
+        std::fs::canonicalize(custom.join("feat-custom")).unwrap()
+    );
+    stop(first).await;
+    let second = client(&data);
+    send(
+        &second,
+        CodeCommand::Resume {
+            session_id: created.id.clone(),
+        },
+    );
+    next_matching(&second, |event| matches!(event, CodeEvent::Opened(_))).await;
+    let uncommitted = Path::new(&created.folder).join("uncommitted.txt");
+    std::fs::write(&uncommitted, "Keep this work").unwrap();
+    send(
+        &second,
+        CodeCommand::RemoveWorktree {
+            session_id: created.id.clone(),
+        },
+    );
+    let refusal = next_matching(&second, |event| {
+        matches!(
+            event,
+            CodeEvent::Archived { .. } | CodeEvent::GitFailed { .. } | CodeEvent::Error(_)
+        )
+    })
+    .await;
+    assert!(
+        matches!(refusal, CodeEvent::GitFailed { .. }),
+        "{refusal:?}"
+    );
+    assert!(uncommitted.exists());
+    std::fs::remove_file(uncommitted).unwrap();
+    send(
+        &second,
+        CodeCommand::RemoveWorktree {
+            session_id: created.id.clone(),
+        },
+    );
+    let event = next_matching(&second, |event| {
+        matches!(
+            event,
+            CodeEvent::Archived { .. } | CodeEvent::GitFailed { .. } | CodeEvent::Error(_)
+        )
+    })
+    .await;
+    assert!(matches!(event, CodeEvent::Archived { .. }), "{event:?}");
+    assert!(!Path::new(&created.folder).exists());
+    assert!(repo.path().join("README.md").exists());
+    stop(second).await;
+}
+
+#[tokio::test]
+async fn snapshots_false_does_not_capture_the_project_before_a_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    let data = temp.path().join("code");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::write(project.join("opencode.json"), r#"{"snapshots":false}"#).unwrap();
+    std::fs::write(project.join("private-work.txt"), "Do not keep a backup").unwrap();
+    let client = client(&data);
+    let session = open(&client, &project).await;
+    send(
+        &client,
+        CodeCommand::Send {
+            session_id: session.id,
+            prompt: "Explain the project".into(),
+        },
+    );
+    next_matching(&client, |event| {
+        matches!(event, CodeEvent::TurnEnded { .. })
+    })
+    .await;
+    assert!(
+        !data.join("snapshot").exists(),
+        "snapshots:false must take effect before model preparation"
+    );
+    stop(client).await;
+}
+
+#[tokio::test]
 async fn sending_without_file_access_explains_the_problem() {
     let temp = tempfile::tempdir().unwrap();
     let client = client_without_files(&temp.path().join("code"));
@@ -755,6 +908,71 @@ async fn instructions_prefer_agents_md_per_folder_and_the_first_global_file() {
 }
 
 #[tokio::test]
+async fn config_changes_revoke_commands_in_an_already_live_session() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    std::fs::create_dir_all(project.join(".opencode/commands")).unwrap();
+    std::fs::write(
+        project.join(".opencode/commands/check.md"),
+        "Result: !`echo allowed`.",
+    )
+    .unwrap();
+    let config = project.join("opencode.json");
+    std::fs::write(
+        &config,
+        r#"{"permissions":[{"action":"shell","effect":"allow"}]}"#,
+    )
+    .unwrap();
+    let client = client(&temp.path().join("code"));
+    let session = open(&client, &project).await;
+    assert_eq!(next_slash(&client).await.len(), 1);
+    for (effect, expected) in [
+        ("allow", "Result: allowed."),
+        (
+            "deny",
+            "Result: `echo allowed` (not run: this session asks before such commands).",
+        ),
+        ("allow", "Result: allowed."),
+    ] {
+        std::fs::write(
+            &config,
+            format!(r#"{{"permissions":[{{"action":"shell","effect":"{effect}"}}]}}"#),
+        )
+        .unwrap();
+        send(
+            &client,
+            CodeCommand::RunSlash {
+                session_id: session.id.clone(),
+                name: "check".into(),
+                arguments: String::new(),
+            },
+        );
+        let CodeEvent::TurnStarted { prompt, .. } = next(&client).await else {
+            panic!("Expected expanded prompt");
+        };
+        assert_eq!(prompt, expected);
+        assert!(matches!(next(&client).await, CodeEvent::TurnEnded { .. }));
+    }
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn unsupported_non_security_settings_are_visible_without_disclosing_values() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(
+        temp.path().join("opencode.json"),
+        r#"{"warming":"private-value"}"#,
+    )
+    .unwrap();
+    let client = client(&temp.path().join("code"));
+    let session = open(&client, temp.path()).await;
+    assert!(
+        matches!(next(&client).await, CodeEvent::Notice { session_id, text } if session_id == session.id && text.contains("warming") && !text.contains("private-value"))
+    );
+    stop(client).await;
+}
+
+#[tokio::test]
 async fn slash_commands_are_listed_expanded_and_sent_with_safe_blocks_run() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
@@ -807,7 +1025,7 @@ async fn slash_commands_are_listed_expanded_and_sent_with_safe_blocks_run() {
 }
 
 #[tokio::test]
-async fn revert_to_a_request_restores_files_changed_by_anything() {
+async fn a_failed_turn_cannot_revert_unrelated_editor_changes() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
     std::fs::create_dir_all(&project).unwrap();
@@ -825,7 +1043,7 @@ async fn revert_to_a_request_restores_files_changed_by_anything() {
     );
     assert!(matches!(next(&client).await, CodeEvent::TurnStarted { .. }));
     assert!(matches!(next(&client).await, CodeEvent::TurnEnded { .. }));
-    // What a command or an editor might do while the helper works.
+    // These changes happen after a failed request and do not belong to it.
     std::fs::write(project.join("a.txt"), "after\n").unwrap();
     std::fs::write(project.join("b.txt"), "new\n").unwrap();
     send(
@@ -835,15 +1053,12 @@ async fn revert_to_a_request_restores_files_changed_by_anything() {
             turn: 1,
         },
     );
-    assert!(matches!(
-        next(&client).await,
-        CodeEvent::Undone { files: 2, .. }
-    ));
+    assert!(matches!(next(&client).await, CodeEvent::Error(_)));
     assert_eq!(
         std::fs::read_to_string(project.join("a.txt")).unwrap(),
-        "before\n"
+        "after\n"
     );
-    assert!(!project.join("b.txt").exists());
+    assert!(project.join("b.txt").exists());
     send(
         &client,
         CodeCommand::RevertTo {
@@ -853,6 +1068,150 @@ async fn revert_to_a_request_restores_files_changed_by_anything() {
     );
     assert!(matches!(next(&client).await, CodeEvent::Error(_)));
     stop(client).await;
+}
+
+#[tokio::test]
+async fn revert_restores_the_saved_boundary_and_preserves_later_editor_work() {
+    use sovra_core::code::{Before, CodeEntry, CodeTranscript};
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    let data = temp.path().join("code");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("owned.txt"), "before\n").unwrap();
+    let initial = client(&data);
+    let session = open(&initial, &project).await;
+    stop(initial).await;
+    let shadow = super::shadow::Shadow::new(&data, Path::new(&session.folder));
+    let before = shadow.snapshot().await.unwrap();
+    std::fs::write(project.join("owned.txt"), "helper\n").unwrap();
+    let after = shadow.snapshot().await.unwrap();
+    let history: sovra_adk::CodeHistory = serde_json::from_value(serde_json::json!({
+        "version": 1, "current": {"generation": 0, "summary": null, "used": 0}, "conversations": {}
+    }))
+    .unwrap();
+    let shared = super::turn::Shared::new(&session.id, &session.folder, session.mode);
+    shared.record_tree(before);
+    shared.begin_turn();
+    shared.remember_rewind(history.mark(), &CodeTranscript::default());
+    shared.record_completed_tree(Some(after));
+    shared
+        .checkpoints
+        .lock()
+        .unwrap()
+        .record(1, "owned.txt", Before::Missing);
+    let transcript = CodeTranscript {
+        entries: vec![
+            CodeEntry::Prompt("reverted request".into()),
+            CodeEntry::Reply {
+                text: "reverted reply".into(),
+                thinking: String::new(),
+            },
+        ],
+        undoable: true,
+        todos: vec![sovra_core::code::TodoItem {
+            content: "reverted todo".into(),
+            status: sovra_core::code::TodoStatus::Completed,
+        }],
+        ..CodeTranscript::default()
+    };
+    let (store, _) = super::store::Store::open(data.clone()).unwrap();
+    store
+        .save_conversation(session.clone(), shared.saved(Some(history), transcript))
+        .await
+        .unwrap();
+    drop(store);
+    std::fs::write(project.join("external.txt"), "editor\n").unwrap();
+    std::fs::write(project.join("owned.txt"), "newer editor save\n").unwrap();
+    let resumed = client(&data);
+    send(
+        &resumed,
+        CodeCommand::Resume {
+            session_id: session.id.clone(),
+        },
+    );
+    next_matching(&resumed, |e| {
+        matches!(e, CodeEvent::ConversationRestored { .. })
+    })
+    .await;
+    send(
+        &resumed,
+        CodeCommand::RevertTo {
+            session_id: session.id.clone(),
+            turn: 1,
+        },
+    );
+    assert!(
+        matches!(next_matching(&resumed, |e| matches!(e, CodeEvent::Error(_))).await, CodeEvent::Error(message) if message.contains("owned.txt"))
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.join("owned.txt")).unwrap(),
+        "newer editor save\n"
+    );
+    std::fs::write(project.join("owned.txt"), "helper\n").unwrap();
+    // Make the atomic destination unwritable without weakening storage checks.
+    // A failed save must roll files back before any success acknowledgement.
+    let conversation = data.join(format!("conversation-{}.json", session.id));
+    let backup = data.join("fixture-original.json");
+    std::fs::rename(&conversation, &backup).unwrap();
+    std::fs::create_dir(&conversation).unwrap();
+    send(
+        &resumed,
+        CodeCommand::RevertTo {
+            session_id: session.id.clone(),
+            turn: 1,
+        },
+    );
+    let failed = next_matching(&resumed, |e| {
+        matches!(e, CodeEvent::Error(_) | CodeEvent::Undone { .. })
+    })
+    .await;
+    assert!(matches!(failed, CodeEvent::Error(message) if message.contains("could not be saved")));
+    assert_eq!(
+        std::fs::read_to_string(project.join("owned.txt")).unwrap(),
+        "helper\n"
+    );
+    std::fs::remove_dir(&conversation).unwrap();
+    std::fs::rename(&backup, &conversation).unwrap();
+    send(
+        &resumed,
+        CodeCommand::RevertTo {
+            session_id: session.id.clone(),
+            turn: 1,
+        },
+    );
+    let CodeEvent::ConversationRestored { transcript, .. } = next_matching(&resumed, |e| {
+        matches!(e, CodeEvent::ConversationRestored { .. })
+    })
+    .await
+    else {
+        unreachable!()
+    };
+    assert!(transcript.entries.is_empty() && transcript.todos.is_empty() && !transcript.undoable);
+    next_matching(&resumed, |e| matches!(e, CodeEvent::Undone { .. })).await;
+    stop(resumed).await;
+    assert_eq!(
+        std::fs::read_to_string(project.join("owned.txt")).unwrap(),
+        "before\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.join("external.txt")).unwrap(),
+        "editor\n"
+    );
+    let (store, _) = super::store::Store::open(data).unwrap();
+    let saved = store.conversation(&session).await.unwrap().unwrap();
+    assert_eq!(saved.turn, 0);
+    assert!(
+        saved.checkpoints.turns().next().is_none()
+            && saved.trees.is_empty()
+            && saved.rewind_points.is_empty()
+    );
+    assert!(
+        !saved
+            .transcript
+            .entries
+            .iter()
+            .any(|entry| matches!(entry, CodeEntry::Prompt(_) | CodeEntry::Reply { .. }))
+    );
 }
 
 #[tokio::test]
@@ -1091,6 +1450,33 @@ async fn the_language_choice_is_saved_with_the_session() {
     assert!(matches!(next(&client).await, CodeEvent::Error(_)));
     let saved = load(&client).await;
     assert_eq!(saved[0].language.as_deref(), Some("Python"));
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn a_project_remembers_how_much_the_helper_thinks() {
+    use sovra_core::ai_tiers::ThinkingLevel;
+    let temp = tempfile::tempdir().unwrap();
+    let client = client(&temp.path().join("code"));
+    let project = temp.path().join("think");
+    std::fs::create_dir_all(&project).unwrap();
+    let session = open(&client, &project).await;
+    send(
+        &client,
+        CodeCommand::SetThinking {
+            session_id: session.id.clone(),
+            level: ThinkingLevel::High,
+        },
+    );
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::ThinkingChanged {
+            level: ThinkingLevel::High,
+            ..
+        }
+    ));
+    let saved = load(&client).await;
+    assert_eq!(saved[0].thinking, ThinkingLevel::High);
     stop(client).await;
 }
 

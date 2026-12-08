@@ -13,6 +13,7 @@ struct Endpoint {
     incoming: Receiver<Box<dyn RemoteHandshake>>,
     sender: Sender<Box<dyn RemoteHandshake>>,
     closed: AtomicBool,
+    addrs: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -67,7 +68,7 @@ impl RemoteEndpoint for Endpoint {
         PeerAddress {
             device: DeviceId([7; 32]),
             relay: None,
-            addrs: vec!["127.0.0.1:1234".into()],
+            addrs: self.addrs.clone(),
         }
     }
     async fn accept(&self) -> Result<Box<dyn RemoteHandshake>, TransportError> {
@@ -118,13 +119,21 @@ impl RemoteReply for Reply {
     }
 }
 
-struct Fixture(PathBuf);
+struct Fixture(PathBuf, Vec<String>);
 impl Fixture {
     fn new() -> Self {
-        Self(std::env::temp_dir().join(format!("sovra-phone-{}", nonce().unwrap().to_hex())))
+        Self::with_addresses(vec!["127.0.0.1:1234".into()])
+    }
+    /// A computer whose network reports exactly these addresses.
+    fn with_addresses(addrs: Vec<String>) -> Self {
+        Self(
+            std::env::temp_dir().join(format!("sovra-phone-{}", nonce().unwrap().to_hex())),
+            addrs,
+        )
     }
     fn start(&self) -> (crate::Client, Receiver<Arc<Endpoint>>) {
         let (output, endpoints) = async_channel::bounded(8);
+        let addrs = self.1.clone();
         let client = crate::start_with_services(
             "test",
             AgentConfig::default(),
@@ -134,12 +143,14 @@ impl Fixture {
                     qr: Arc::new(|_| Vec::new()),
                     transport: Arc::new(move || {
                         let output = output.clone();
+                        let addrs = addrs.clone();
                         Box::pin(async move {
                             let (sender, incoming) = async_channel::bounded(16);
                             let endpoint = Arc::new(Endpoint {
                                 incoming,
                                 sender,
                                 closed: AtomicBool::new(false),
+                                addrs,
                             });
                             output
                                 .send(endpoint.clone())
@@ -450,4 +461,70 @@ async fn a_late_connected_message_cannot_retain_a_finished_connection() {
     actor.record_connection(generation, 1, connection.clone());
     assert!(connection.requests.is_closed());
     assert_eq!(actor.connections.len(), 0);
+}
+
+/// Regression (17.1): a computer with more than 16 network addresses (several
+/// network cards, containers, a VPN) could not show a pairing code at all.
+#[tokio::test]
+async fn a_computer_with_many_network_addresses_still_gets_a_pairing_code() {
+    let mut addrs: Vec<String> = (0..39).map(|n| format!("172.17.0.{n}:1234")).collect();
+    addrs.push("192.168.1.20:1234".into());
+    let fixture = Fixture::with_addresses(addrs);
+    let (client, _endpoints) = fixture.start();
+    assert_eq!(state(&client).await.generation, None);
+    send(&client, RemoteCommand::Start);
+    let started = state(&client).await;
+    assert_eq!(started.error, None);
+    let invitation = started.invitation.expect("a pairing code is shown");
+    assert_eq!(invitation.address.addrs.len(), PairingTicket::MAX_ADDRS);
+    assert_eq!(
+        invitation.address.addrs[0], "192.168.1.20:1234",
+        "the home network address is kept, ahead of container ones"
+    );
+    invitation.encode().expect("fits a pairing code");
+    stop(&client, &fixture).await;
+}
+
+/// Regression (7.32): with every place taken, the longest-connected phone that
+/// is not paired is hung up on, so a paired phone can get in; a paired phone is
+/// never the one to go, and nothing happens while there is room.
+#[tokio::test]
+async fn a_full_table_makes_room_by_dropping_an_unpaired_phone() {
+    let (events, _) = async_channel::unbounded();
+    let mut actor = Actor::new(None, events).await;
+    let paired = DeviceId([1; 32]);
+    actor.policy = RemoteAccess::restore(vec![sovra_core::remote_control::PairedPhone {
+        device: paired,
+        name: "My phone".into(),
+    }])
+    .unwrap();
+    let mut connections = Vec::new();
+    // The phones' ends, kept so each connection stays open until it is closed here.
+    let mut phones = Vec::new();
+    // The paired phone connected first; fourteen strangers followed.
+    for id in 1..=15u64 {
+        let (phone, requests) = async_channel::bounded::<IncomingRequest>(1);
+        phones.push(phone);
+        let peer = if id == 1 {
+            paired
+        } else {
+            DeviceId([u8::try_from(id).unwrap() + 100; 32])
+        };
+        let connection = Arc::new(Connection { peer, requests });
+        actor.connections.insert(id, connection.clone());
+        actor.tasks.spawn(std::future::pending());
+        connections.push(connection);
+    }
+    actor.make_room();
+    assert!(
+        connections.iter().all(|c| !c.requests.is_closed()),
+        "with a place free nobody is hung up on"
+    );
+    // The sixteenth place is taken by a phone still connecting.
+    actor.tasks.spawn(std::future::pending());
+    actor.make_room();
+    let closed: Vec<bool> = connections.iter().map(|c| c.requests.is_closed()).collect();
+    assert!(!closed[0], "the paired phone stays");
+    assert!(closed[1], "the longest-connected unpaired phone goes");
+    assert_eq!(closed.iter().filter(|closed| **closed).count(), 1);
 }

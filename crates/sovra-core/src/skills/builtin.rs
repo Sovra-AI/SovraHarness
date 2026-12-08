@@ -25,6 +25,8 @@ impl Skill {
             "code" => "Work on a software project",
             "goal" => "Keep working toward a coding goal",
             "training" => "Teach your own AI model with your group",
+            "train-on-marked" => "Teach an AI only from what you marked",
+            "teach-real-model" => "Teach a real AI model your own words",
             "files" => "Attach files or photos",
             "file-explorer" => "Browse folders and read files",
             "index-folder" => "Connect folders on your computer",
@@ -47,6 +49,9 @@ impl Skill {
             "share-memory" => "Share something Sovra remembers with your group",
             "ask-group" => "Ask your family or team's memories",
             "share-privately" => "Share something with just one person",
+            "group-roles" => "Choose what each person in your group can do",
+            "correct-note" => "Fix a note your group shared",
+            "own-relay" => "Use your own relay for your group",
             "add-computer" => "Add another computer to my group",
             "share-helper" => "Share a helper, skill or schedule with your group",
             "share-ai" => "Let a free computer in your group do the answering",
@@ -70,6 +75,7 @@ impl Skill {
             "confirm" => "Show a clear yes/no choice card",
             "alert" => "Highlight an important reminder",
             "progress" => "Show a step-by-step progress bar",
+            "pool-card" => "See your computer pool at a glance",
             "coding" => "Build a website or get help with code",
             "deep-research" => "Deep research with a living board",
             "stock-market" => "Stock market & company helper",
@@ -119,6 +125,8 @@ impl Skill {
             "goal" => ("Make the opening times on my garden club website easy to read on a phone, and check that the tests pass.".into(), "/goal Make the opening times easy to read on a phone, and check that the tests pass.".into()),
             "code" => ("Open the folder for my garden club website and make the opening times easier to read.".into(), "/code".into()),
             "training" => ("Open Training and press Start training to try the garden sample, or paste your family's recipes or choose a text file first. Watch the chart as it learns, then press Try it to see what it writes. Leave Train with my group on and everyone in your group gets the finished model. Turn on Add finished models to Ollama to run it with ollama run.".to_owned(), "/training".to_owned()),
+            "train-on-marked" => ("In Knowledge, switch on OK to train on for your Recipes folder. Then open Training, choose Use what I marked and press Start training. Or press Make ready for a computer pool and ask Sovra to train on your pool.".to_owned(), "/train-on-marked".to_owned()),
+            "teach-real-model" => ("Open Training, paste your grandmother's recipes, then press Download and teach on Small and quick. When it finishes, press Talk to it and ask how to make her apple pie, with the original AI model's answer shown beside it.".to_owned(), "/teach-real-model".to_owned()),
             "files" => (
                 "Opens your computer's file picker so you can attach documents or pictures."
                     .to_owned(),
@@ -143,7 +151,7 @@ impl Skill {
                 "/models ".to_owned(),
             ),
             "knowledge" => (
-                "Read saved details and earlier helper replies, open their original sources, follow changes over time, edit or remove a remembered detail, or browse your connected files.".to_owned(),
+                "See what Sovra knows about you — your name, what you like, the people in your life — which your helpers keep in mind in every chat. Read the original message behind each detail, follow changes over time, edit or remove a detail, or browse your connected files.".to_owned(),
                 "/knowledge ".to_owned(),
             ),
             "schedules" => (
@@ -217,6 +225,18 @@ impl Skill {
                 "Opens Groups → Shared notes. Write something like “Sam's surprise party is on Friday”, choose Just Dad, and press Share. Only you and Dad can see it; it never goes to anyone else's computer.".to_owned(),
                 "/share-privately ".to_owned(),
             ),
+            "group-roles" => (
+                "Opens Groups → People. Under Grandad's name, choose Viewer so he can read the family's notes without changing them, or Contributor for a babysitter who can add to the shopping list but can't read the family's notes. When you invite someone, choose the same way before you press Create invite link.".to_owned(),
+                "/group-roles ".to_owned(),
+            ),
+            "correct-note" => (
+                "Opens Groups → Shared notes. Under “The boiler service is on 12 March”, press Correct, change it to 19 March, and press Save correction. Everyone's helpers use the new date, and the old note stays in history.".to_owned(),
+                "/correct-note ".to_owned(),
+            ),
+            "own-relay" => (
+                "Opens Groups. Under how this computer is connected, press Relay settings…, paste your relay's address, like https://relay.example.com, and press Use this relay. Use the standard relays again goes back at any time.".to_owned(),
+                "/own-relay ".to_owned(),
+            ),
             "ask-group" => (
                 "Opens Groups → Ask the group. Ask a question like “Who is our dentist?” and the computers in your group that allow it look in their own memory and send back a short answer with who it came from. Your memories stay on your computer unless you turn on Answer questions from my group.".to_owned(),
                 "/ask-group ".to_owned(),
@@ -275,6 +295,10 @@ impl Skill {
             ),
             "alert" => sample_pair("alert", "Reminder to check passport renewal dates"),
             "progress" => sample_pair("progress", "Show our 4-step moving checklist progress"),
+            "pool-card" => sample_pair(
+                "pool-card",
+                "Show which of my computers are in the pool and what each one is doing",
+            ),
             "coding" => (
                 "Example: “Build a website for our garden club with meeting times and upcoming events”".to_owned(),
                 "Build a website for our garden club with meeting times and upcoming events".to_owned(),
@@ -477,6 +501,20 @@ pub fn builtin_skills() -> Vec<Skill> {
             &[],
         ),
         action(
+            "train-on-marked",
+            "Teach an AI only from what you marked",
+            "Switch on OK to train on for a folder, a piece of saved work or the details under About you. Every switch starts off. Training can then learn from only those, or make them ready as a folder your computer pool or Kubernetes cluster can use.",
+            SkillAction::Training,
+            &["ok-to-train"],
+        ),
+        action(
+            "teach-real-model",
+            "Teach a real AI model your own words",
+            "Pick one of three real chat AI models made openly by others, and one button downloads it, checks it and teaches it from text you choose, right on this computer. Then talk to your taught version and see how its answers differ from the original. Pausing or closing Sovra never loses what it learned.",
+            SkillAction::Training,
+            &["teach-real", "real-model"],
+        ),
+        action(
             "explore-knowledge",
             "Explore your connected sources",
             "Open one map of your local knowledge, follow connections back to their sources, or search for matching wording and measurements.",
@@ -605,7 +643,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "add-computer",
             "Add a computer",
-            "Open Groups to add another of your computers or a new person: in the same room with six numbers and four matching pictures, or from anywhere with an invite link or QR code.",
+            "Open Groups to add another of your computers or a new person: in the same room with six numbers and four matching pictures, or from anywhere with an invite link or QR code. If the inviting computer is off, another admin's computer can let them in.",
             SkillAction::Groups(GroupPage::Invite),
             &["pair", "same-room-code"],
         ),
@@ -615,6 +653,27 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Open Groups to share a note, document or list with just one person in your group. It is locked so only your two computers can read it.",
             SkillAction::Groups(GroupPage::Notes),
             &["just-you-and", "private-share"],
+        ),
+        action(
+            "group-roles",
+            "Who can do what",
+            "Open Groups to choose what each person can do: Member, Viewer (can read, can't add), Contributor (can add, can't read the group's notes) or Admin. Choose it when you invite them, or change it later under their name.",
+            SkillAction::Groups(GroupPage::People),
+            &["viewer", "contributor", "roles"],
+        ),
+        action(
+            "correct-note",
+            "Correct a shared note",
+            "Open Groups to fix a note someone shared: press Correct, write the right words and save. Everyone sees the corrected note, the old one stays in history, and when two people disagree one correction settles it.",
+            SkillAction::Groups(GroupPage::Notes),
+            &["fix-note", "correction"],
+        ),
+        action(
+            "own-relay",
+            "Use my own relay",
+            "Open Groups to point this computer at a relay you or your workplace run, instead of the standard public ones, so your group's computers meet through it. Messages stay locked either way.",
+            SkillAction::Groups(GroupPage::People),
+            &["relay", "self-hosted-relay"],
         ),
         action(
             "ask-group",
@@ -836,6 +895,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Use when displaying measured progress from completed work.",
             "render_progress",
             "Use render_progress only for progress supported by real completed work or user-supplied measurements. Never invent a completion percentage.",
+        ),
+        (
+            "pool-card",
+            "Show a computer pool card",
+            "Use while setting up, checking or running a job on a computer pool, to show the setup steps, each computer, or the job on one card.",
+            crate::pool::SHOW_POOL_CARD_TOOL_NAME,
+            "Use show_pool_card after a command has shown the pool's real state: card=setup for the setup steps, card=computers for every computer, card=job for one job. Call it again when things change. Never put the join token or invite contents in it, and never invent computers, progress or results.",
         ),
     ] {
         skills.push(Skill {

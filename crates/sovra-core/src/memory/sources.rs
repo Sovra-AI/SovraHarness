@@ -196,9 +196,16 @@ impl MemorySourceEvidence {
                             text.get(..term.len())
                                 .is_some_and(|text| text.eq_ignore_ascii_case(term.as_bytes()))
                         } else {
+                            // A copy is lowercased only where the first
+                            // letter already matches, not at every offset.
                             source.content[offset..]
                                 .get(..term.len())
-                                .is_some_and(|text| text.to_lowercase() == *term)
+                                .is_some_and(|text| {
+                                    let mut wanted = term.chars();
+                                    text.chars().next().is_some_and(|first| {
+                                        first.to_lowercase().all(|ch| wanted.next() == Some(ch))
+                                    }) && text.to_lowercase() == *term
+                                })
                         }
                     })
                     .then_some(offset)
@@ -389,6 +396,29 @@ mod review_tests {
         assert!(evidence.quote.len() <= 1536);
         source.kind = EpisodeKind::ToolResult;
         assert!(MemorySourceEvidence::private_admitted(&source, &query).is_err());
+    }
+
+    #[test]
+    fn a_word_with_accents_is_found_whatever_its_capitals() {
+        let filler = "x ".repeat(400);
+        for written in ["CAFÉ Lumière", "café lumière", "Οδός ΟΔΟΣ"] {
+            let source = Episode {
+                id: EpisodeId("episode:note".into()),
+                session_id: "chat".into(),
+                kind: EpisodeKind::Note,
+                content: format!("{filler}{written} is where we met."),
+                occurred_at: Timestamp(1),
+            };
+            let wanted = written.split(' ').next_back().unwrap();
+            let query = MemorySearch {
+                text: wanted.to_lowercase(),
+                ..MemorySearch::default()
+            };
+            let evidence = MemorySourceEvidence::private_admitted(&source, &query).unwrap();
+            let at = source.content.rfind(wanted).unwrap();
+            assert_eq!(evidence.start, at - 256, "{written}");
+            assert!(evidence.quote.contains(wanted), "{written}");
+        }
     }
 
     #[test]

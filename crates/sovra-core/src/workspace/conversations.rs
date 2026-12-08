@@ -289,6 +289,98 @@ mod tests {
         );
     }
 
+    /// Regression: a task that fired while another chat was on screen left an
+    /// empty reply in its own chat, because nothing kept its live text.
+    #[test]
+    fn a_task_that_fires_behind_another_chat_keeps_its_question_and_reply() {
+        let mut state = WorkspaceState::new_at(1, Timestamp(100));
+        let visible = state.session_id.clone();
+        let item = state
+            .create_schedule("Morning news", "every day at 9", "Summarise the news")
+            .expect("a plain daily task is accepted");
+        let session = format!("{}-at-200", item.id);
+        let model = crate::ResponseModel {
+            route: None,
+            model_id: "fixture".into(),
+            name: "Fixture".into(),
+            provider: String::new(),
+        };
+        state.apply_event(&Event::Schedule(crate::ScheduleEvent::Fired {
+            schedule_id: item.id.clone(),
+            session_id: session.clone(),
+            name: item.name,
+        }));
+        state.apply_event(&Event::AgentResponseStarted {
+            session_id: session.clone(),
+            model,
+        });
+        for text in ["Good ", "morning."] {
+            state.apply_event(&Event::AgentChunk {
+                session_id: session.clone(),
+                text: text.into(),
+            });
+        }
+        let next = state.apply_event(&Event::AgentCompleted {
+            session_id: session.clone(),
+        });
+        assert_eq!(next, None);
+        assert_eq!(state.session_id, visible);
+        assert!(state.messages.is_empty(), "the open chat is untouched");
+        assert!(!state.is_generating);
+        let thread = state
+            .threads
+            .iter()
+            .find(|thread| thread.id == session)
+            .unwrap();
+        assert_eq!(thread.title, "Morning news");
+        assert_eq!(thread.messages.len(), 2);
+        assert_eq!(thread.messages[0].role, crate::MessageRole::User);
+        assert_eq!(
+            thread.messages[0].text,
+            "[Schedule: Morning news] Summarise the news"
+        );
+        assert_eq!(thread.messages[1].text, "Good morning.");
+        assert_eq!(thread.last_message_preview, "Good morning.");
+        assert!(
+            !state.background_conversations.contains_key(&session),
+            "a finished run is not kept"
+        );
+        assert!(state.select_thread(&session));
+        assert!(!state.is_generating);
+        assert_eq!(state.messages.last().unwrap().text, "Good morning.");
+    }
+
+    /// A message task sends its text and has no reply, so its chat gets no question.
+    #[test]
+    fn a_message_task_that_fires_adds_no_question_to_its_chat() {
+        let mut state = WorkspaceState::new_at(1, Timestamp(100));
+        let mut item = state
+            .create_schedule("Wake Ryan", "every day at 9", "Send Ryan a message")
+            .expect("a plain daily task is accepted");
+        item.send = Some(crate::ScheduledSend {
+            channel: crate::ChannelKind::WhatsApp,
+            recipient: "+44 7000 000000".into(),
+            text: "wake up".into(),
+            alternatives: Vec::new(),
+            stop_after_last: false,
+        });
+        state.schedules = vec![item.clone()];
+        for schedule_id in [item.id.as_str(), "sched-unknown"] {
+            let session = format!("{schedule_id}-at-200");
+            state.apply_event(&Event::Schedule(crate::ScheduleEvent::Fired {
+                schedule_id: schedule_id.into(),
+                session_id: session.clone(),
+                name: "Wake Ryan".into(),
+            }));
+            let thread = state
+                .threads
+                .iter()
+                .find(|thread| thread.id == session)
+                .unwrap();
+            assert_eq!(thread.messages, []);
+        }
+    }
+
     fn team_event(state: &mut WorkspaceState, session: &str, event: AgUiEvent) {
         state.apply_event(&Event::AgUi {
             session_id: session.into(),

@@ -104,8 +104,8 @@ async fn projects_build_assets_and_preserve_source_on_denied_commands() {
             assert!(response.text().await.unwrap().contains("Built app"));
         }
         assert_eq!(runtime.get(&artifact.id).await.unwrap().content, source);
-        assert!(runtime.inner.build_dirs.lock().await.is_empty());
-        assert!(runtime.inner.building.lock().await.is_empty());
+        assert!(runtime.inner.build_dirs.lock().unwrap().is_empty());
+        assert!(runtime.inner.building.lock().unwrap().is_empty());
         runtime.stop().await;
     }
 }
@@ -123,4 +123,72 @@ async fn output_requires_index_and_rejects_symlinks() {
         assert!(collect_output(&root).await.is_err());
     }
     tokio::fs::remove_dir_all(&root).await.unwrap();
+}
+
+/// A terminal whose approval card nobody answers.
+#[derive(Debug)]
+struct SilentTerminal(HostSystem);
+
+#[async_trait::async_trait]
+impl TerminalAccess for SilentTerminal {
+    fn host(&self) -> &HostSystem {
+        &self.0
+    }
+    async fn run(&self, _: TerminalRequest) -> TerminalOutcome {
+        std::future::pending().await
+    }
+}
+
+/// Regression: a build started by a helper is dropped when the chat is
+/// stopped. The website then stayed "being built" for the whole session.
+#[tokio::test]
+async fn a_build_cancelled_part_way_can_be_built_again() {
+    let (events, seen) = async_channel::unbounded();
+    let runtime = ArtifactRuntime::new(
+        None,
+        events,
+        std::env::temp_dir().join("sovra-project-cancel-test"),
+        Some(Arc::new(SilentTerminal(HostSystem {
+            os: HostOs::Linux,
+            os_version: String::new(),
+            arch: "test".into(),
+            shell: ShellKind::Sh,
+            shell_path: "/bin/sh".into(),
+            working_dir: String::new(),
+        }))),
+    );
+    let source = serde_json::json!({"files": {"package.json": "{\"scripts\":{\"build\":\"vite build\"}}", "src/App.jsx": "export default () => null"}}).to_string();
+    let artifact = runtime
+        .save(ArtifactDraft {
+            title: "App".into(),
+            kind: ArtifactKind::Project,
+            content: source,
+            language: "website-project".into(),
+            source: ArtifactSource::default(),
+        })
+        .await
+        .unwrap();
+
+    for _ in 0..2 {
+        // Stopping the chat drops the build while it waits for an approval.
+        let cancelled = tokio::time::timeout(
+            std::time::Duration::from_millis(300),
+            runtime.run_project(&artifact.id, "test-chat"),
+        )
+        .await;
+        assert!(cancelled.is_err(), "the build was still waiting");
+        assert!(
+            runtime.inner.building.lock().unwrap().is_empty(),
+            "the website can be built again"
+        );
+        assert!(runtime.inner.build_dirs.lock().unwrap().is_empty());
+        let mut statuses = Vec::new();
+        while let Ok(event) = seen.try_recv() {
+            if let Event::Artifacts(ArtifactEvent::BuildStatus { message, .. }) = event {
+                statuses.push(message.is_some());
+            }
+        }
+        assert_eq!(statuses, [true, false], "the Building status is taken down");
+    }
+    runtime.stop().await;
 }

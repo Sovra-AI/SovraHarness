@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 mod delivery;
 mod export;
 mod hardware;
+mod knowledge;
 mod library;
 mod metrics;
 mod models;
@@ -19,12 +20,19 @@ mod outlets;
 mod plan;
 mod repeats;
 mod sample;
+pub mod tune;
 mod work;
 
 use crate::group::{ContentHash, DeviceId, GroupId};
 pub use delivery::{ModelAssembly, held, model_part, offers};
 pub use export::{exports_to_gguf, gguf_needs_output_offsets, to_gguf};
 pub use hardware::{HardwareInfo, MAX_GPUS, MAX_HARDWARE_TEXT_CHARS, TrainingEngineKind};
+pub use knowledge::{
+    KnowledgeOrigin, KnowledgeOverview, KnowledgePiece, KnowledgeSet, MAX_LISTED_SOURCES,
+    MAX_POOL_SET_BYTES, MAX_SOURCE_NAME_CHARS, MarkedSource, POOL_PART_BYTES, POOL_README,
+    POOL_SET_FOLDER, POOL_SET_FORMAT, PoolSet, assemble, clean_text, fair_shares, pool_manifest,
+    pool_part_name, pool_parts,
+};
 pub use library::{
     Delivery, LibraryModel, MAX_DELIVERIES, MAX_LIBRARY_MODELS, MAX_RECEIVED_BYTES,
     MAX_RECEIVED_MODELS, MAX_TRAINED_BY_CHARS, MAX_TRIAL_PROMPT_BYTES, ModelCard, ModelOrigin,
@@ -112,6 +120,12 @@ pub enum TrainingCommand {
     BackUp(ModelId),
     /// Add one library model to the Ollama on this computer now.
     AddToOllama(ModelId),
+    /// Read again what is marked OK to train on, for the page's summary.
+    CheckKnowledge,
+    /// Write the text marked OK to train on to a folder a computer pool can use.
+    PrepareForPool,
+    /// Teach a real AI model, or talk to one that was taught.
+    Tune(tune::TuneCommand),
 }
 
 impl TrainingCommand {
@@ -129,6 +143,9 @@ impl TrainingCommand {
                 }
             }
             Self::Try { prompt, .. } => check_trial_prompt(prompt),
+            Self::Tune(command) => command
+                .validate()
+                .map_err(|error| TrainingError::InvalidSetting(error.to_string())),
             Self::SaveBucket { settings, secret } => {
                 settings.validate()?;
                 secret.as_deref().map_or(Ok(()), check_bucket_secret)
@@ -138,6 +155,8 @@ impl TrainingCommand {
             | Self::SetAutomaticOllama(_)
             | Self::BackUp(_)
             | Self::AddToOllama(_)
+            | Self::CheckKnowledge
+            | Self::PrepareForPool
             | Self::Load
             | Self::Pause
             | Self::Resume
@@ -229,6 +248,14 @@ pub struct TrainingState {
     pub trial: Option<Trial>,
     /// Where finished models go besides the library, and what has been sent.
     pub outlets: ModelOutletState,
+    /// What is marked OK to train on, once it has been read. Never the text.
+    pub knowledge: Option<KnowledgeOverview>,
+    /// Reading the marked knowledge, or writing it out for a pool, right now.
+    pub knowledge_busy: bool,
+    /// The folder last made ready for a computer pool.
+    pub pool_set: Option<PoolSet>,
+    /// Teaching real AI models: downloads, the run, taught models and talking.
+    pub tune: tune::TuneState,
 }
 
 /// Another computer of the group, as the page lists it.
@@ -343,6 +370,10 @@ pub enum TrainingError {
     InvalidCheckpoint,
     #[error("Training could not finish this step. The last saved step is kept.")]
     Step,
+    #[error(
+        "Nothing is marked OK to train on yet. In Knowledge, switch on OK to train on for a folder, a piece of saved work or About you."
+    )]
+    NothingMarked,
 }
 
 /// Constructed in the composition root; no Burn dependency crosses this boundary.

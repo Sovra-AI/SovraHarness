@@ -192,8 +192,10 @@ pub fn headless_step(event: &CodeEvent, auto: bool) -> HeadlessStep {
                 }
             },
         },
-        CodeEvent::TurnEnded { error, .. } => HeadlessStep::Finish(error.is_none()),
-        CodeEvent::Error(_) => HeadlessStep::Finish(false),
+        CodeEvent::TurnEnded { error: Some(_), .. } | CodeEvent::Error(_) => {
+            HeadlessStep::Finish(false)
+        }
+        CodeEvent::SessionIdle { .. } => HeadlessStep::Finish(true),
         _ => HeadlessStep::Continue,
     }
 }
@@ -261,6 +263,7 @@ pub fn headless_line(event: &CodeEvent, timestamp: u64) -> Option<String> {
             )
         }
         CodeEvent::Todos { items, .. } => ("todos", json!({ "items": items })),
+        CodeEvent::Preparing { .. } => ("preparing", json!({})),
         CodeEvent::TurnEnded {
             error, undoable, ..
         } => (
@@ -283,6 +286,15 @@ pub fn headless_line(event: &CodeEvent, timestamp: u64) -> Option<String> {
             },
             json!({ "message": text }),
         ),
+        CodeEvent::CompactionStarted { .. } => (
+            "notice",
+            json!({ "message": "Summarising older messages…" }),
+        ),
+        CodeEvent::ContinuationStarted { .. } => (
+            "notice",
+            json!({ "message": "Continuing after a background command finished…" }),
+        ),
+        CodeEvent::SessionIdle { .. } => ("session_idle", json!({})),
         CodeEvent::GitFailed { message, .. } => (
             "error",
             json!({ "error": { "type": "git", "message": message } }),
@@ -308,18 +320,24 @@ pub fn headless_line(event: &CodeEvent, timestamp: u64) -> Option<String> {
 pub fn event_session(event: &CodeEvent) -> Option<&str> {
     match event {
         CodeEvent::Opened(session) => Some(&session.id),
-        CodeEvent::Renamed { session_id, .. }
+        CodeEvent::ConversationRestored { session_id, .. }
+        | CodeEvent::Renamed { session_id, .. }
         | CodeEvent::GoalChanged { session_id, .. }
         | CodeEvent::GoalAccepted { session_id, .. }
         | CodeEvent::InstructionsLoaded { session_id, .. }
         | CodeEvent::ModeChanged { session_id, .. }
         | CodeEvent::LanguageChanged { session_id, .. }
+        | CodeEvent::ThinkingChanged { session_id, .. }
         | CodeEvent::ModelChanged { session_id, .. }
         | CodeEvent::DraftSaved { session_id, .. }
         | CodeEvent::DraftFailed { session_id, .. }
         | CodeEvent::Archived { session_id }
         | CodeEvent::TurnStarted { session_id, .. }
+        | CodeEvent::CompactionStarted { session_id }
+        | CodeEvent::ContinuationStarted { session_id }
+        | CodeEvent::SessionIdle { session_id }
         | CodeEvent::Delta { session_id, .. }
+        | CodeEvent::Preparing { session_id }
         | CodeEvent::Call { session_id, .. }
         | CodeEvent::Todos { session_id, .. }
         | CodeEvent::TurnEnded { session_id, .. }
@@ -357,6 +375,7 @@ fn state_name(state: CallState) -> &'static str {
     match state {
         CallState::Asking => "asking",
         CallState::Running => "running",
+        CallState::Background => "background",
         CallState::Done => "done",
         CallState::Declined => "declined",
         CallState::Refused => "refused",
@@ -435,6 +454,7 @@ mod tests {
     #[test]
     fn continue_picks_the_folders_latest_session() {
         let session = |id: &str, folder: &str, archived: bool| CodeSessionSummary {
+            thinking: crate::ai_tiers::ThinkingLevel::default(),
             id: id.into(),
             title: id.into(),
             folder: folder.into(),
@@ -444,6 +464,7 @@ mod tests {
             archived,
             device: None,
             language: None,
+            worktree_root: None,
         };
         let sessions = [
             session("newest-other", "/other", false),
@@ -497,8 +518,14 @@ mod tests {
             error: error.map(str::to_owned),
             undoable: false,
         };
+        assert_eq!(headless_step(&ended(None), false), HeadlessStep::Continue);
         assert_eq!(
-            headless_step(&ended(None), false),
+            headless_step(
+                &CodeEvent::SessionIdle {
+                    session_id: "s".into()
+                },
+                false
+            ),
             HeadlessStep::Finish(true)
         );
         assert_eq!(

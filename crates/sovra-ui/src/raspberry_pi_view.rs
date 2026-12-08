@@ -454,17 +454,10 @@ impl ModelsView {
                     || format!("{} first project", board.name),
                     |title| title.chars().take(160).collect(),
                 );
-            let draft = sovra_core::artifacts::ArtifactDraft {
-                title: format!("{} notes", board.name),
-                kind: sovra_core::artifacts::ArtifactKind::Document,
-                language: String::new(),
-                content: text.clone(),
-                source: sovra_core::artifacts::ArtifactSource {
-                    author: board.name.into(),
-                    ..Default::default()
-                },
-            };
-            let copied = text.clone();
+            // Save and Copy read the result when pressed: drawing copies only its id.
+            let board_name = board.name;
+            let save_id = service.id.clone();
+            let copy_id = service.id.clone();
             panel = panel.child(
                 h_flex()
                     .w_full()
@@ -477,11 +470,25 @@ impl ModelsView {
                             cx,
                         )
                         .small()
-                        .on_click(move |_, _, cx| {
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            let Some(text) = view.services_screen.pi.results.text.get(&save_id)
+                            else {
+                                return;
+                            };
+                            let draft = sovra_core::artifacts::ArtifactDraft {
+                                title: format!("{board_name} notes"),
+                                kind: sovra_core::artifacts::ArtifactKind::Document,
+                                language: String::new(),
+                                content: text.clone(),
+                                source: sovra_core::artifacts::ArtifactSource {
+                                    author: board_name.into(),
+                                    ..Default::default()
+                                },
+                            };
                             let _ = cx.global::<RuntimeClient>().0.send(Command::Artifacts(
-                                sovra_core::artifacts::ArtifactCommand::Save(draft.clone()),
+                                sovra_core::artifacts::ArtifactCommand::Save(draft),
                             ));
-                        }),
+                        })),
                     )
                     .child(
                         design::button(
@@ -491,11 +498,13 @@ impl ModelsView {
                         )
                         .small()
                         .ghost()
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                                copied.clone(),
-                            ));
-                        }),
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            if let Some(text) = view.services_screen.pi.results.text.get(&copy_id) {
+                                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                    text.clone(),
+                                ));
+                            }
+                        })),
                     ),
             );
             panel = panel.child(

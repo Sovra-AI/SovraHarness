@@ -3,9 +3,13 @@ use super::{IO_TIMEOUT, WorkerMessage, failure};
 use async_channel::Sender;
 use sovra_core::{
     group::DeviceId,
-    remote_control::{ErrorCode, RemoteHandshake},
+    remote_control::{ErrorCode, RemoteHandshake, RemoteResponse},
 };
 use tokio::sync::oneshot;
+
+/// How many "not paired" or "wrong invitation" answers one connection gets
+/// before it is closed.
+const MAX_REFUSALS: u8 = 3;
 
 pub(super) async fn serve(
     id: u64,
@@ -28,6 +32,7 @@ pub(super) async fn serve(
         connection.close();
         return id;
     }
+    let mut refusals = 0_u8;
     loop {
         let Ok(Ok(incoming)) = tokio::time::timeout(IO_TIMEOUT, connection.receive()).await else {
             break;
@@ -52,10 +57,25 @@ pub(super) async fn serve(
                 "Request timed out or access changed. Inspect before retrying.",
             ),
         };
+        // A phone that is not paired, or keeps showing a wrong invitation, is
+        // told so a few times and then hung up on: it must not hold one of the
+        // few connection places (and the shared request budget) by asking again
+        // and again.
+        let refused = matches!(
+            &response,
+            RemoteResponse::Error {
+                code: ErrorCode::NotPaired | ErrorCode::InvalidInvitation,
+                ..
+            }
+        );
+        if refused {
+            refusals += 1;
+        }
         if !matches!(
             tokio::time::timeout(IO_TIMEOUT, incoming.reply.send(response)).await,
             Ok(Ok(()))
-        ) {
+        ) || refusals >= MAX_REFUSALS
+        {
             break;
         }
     }

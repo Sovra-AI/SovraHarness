@@ -17,6 +17,9 @@ authors = ["Sovra"]
 csv = "1.4.0"
 rust-stemmers = "1.2.0"
 rust_decimal = { version = "1.43.0", default-features = false, features = ["std", "serde"] }
+# Statistical benchmarks stay in dev-dependencies and never ship with the app.
+criterion = { version = "=0.8.2", default-features = false, features = ["cargo_bench_support"] }
+cpu-time = "=1.0.0"
 # Cross-platform USB serial enumeration for the bundled Pico plugin. No port is opened.
 serialport = { version = "=4.10.1", default-features = false }
 # Local network discovery for the Pi setup; runtime owns its bounded lifetime.
@@ -27,6 +30,7 @@ sovra-adk = { path = "crates/sovra-adk" }
 sovra-core = { path = "crates/sovra-core" }
 sovra-laya = { path = "crates/sovra-laya" }
 sovra-train = { path = "crates/sovra-train" }
+sovra-tune = { path = "crates/sovra-tune" }
 sovra-files = { path = "crates/sovra-files" }
 sovra-github = { path = "crates/sovra-github" }
 sovra-google = { path = "crates/sovra-google" }
@@ -162,6 +166,11 @@ sysinfo = { version = "0.37.2", default-features = false, features = ["system"] 
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting"] }
+# This computer's time zone, readable from any thread at any moment, so a
+# daylight-saving change is seen while the app stays open (sovra-runtime only).
+# Already compiled for other crates; Windows carries its own zone data, so the
+# app stays one file.
+jiff = "1.1.0"
 # `process`: the terminal tool runs shell commands (sovra-runtime only).
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "io-std", "fs", "process"] }
 tracing = "0.1.44"
@@ -172,6 +181,16 @@ url = "2.5.9"
 # pure-Rust tensor stack compiled into the executable. No server or Python. Library only:
 # no CLI, and no hf-hub client (the runtime downloads and verifies the weights itself).
 laya-candle = { version = "=0.1.2", default-features = false }
+# Teaching real AI models (sovra-tune only): the same candle tensors, tokenizer and
+# safetensors reader Laya already compiles into the executable, so real models add
+# no second tensor library. Processor only (no CUDA/Metal features): data files
+# only, nothing downloaded is ever run as code.
+candle-core = { version = "=0.11.1", default-features = false }
+candle-nn = { version = "=0.11.1", default-features = false }
+safetensors = { version = "=0.8.0", default-features = false, features = ["std"] }
+tokenizers = { version = "=0.22.2", default-features = false, features = ["fancy-regex"] }
+# Free disk space before a model download (sovra-runtime); already built for surrealkv.
+fs2 = "=0.4.3"
 # Sealed-box plugin code (sovra-wasm only). A pure-Rust interpreter: no machine
 # code is generated, fuel bounds every call. The text format is left out of the
 # app; `wat` is only for tests that write modules by hand.
@@ -181,7 +200,7 @@ wat = "1.228.0"
 # zip 9.x; its startup hook is unchanged. Keep the choice explicit until stable.
 velopack = "=1.3.39-g8d2844f"
 # Local document parsers only: no hosted OCR, model downloads, servers, or native PDFium.
-xberg = { version = "=1.5.4", default-features = false, features = ["pdf", "office", "excel-wasm", "email", "html", "xml", "iwork", "hwp", "notebook", "mdx"] }
+xberg = { version = "=1.5.5", default-features = false, features = ["pdf", "office", "excel-wasm", "email", "html", "xml", "iwork", "hwp", "notebook", "mdx"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

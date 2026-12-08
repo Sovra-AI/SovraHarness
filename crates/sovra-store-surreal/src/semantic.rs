@@ -8,7 +8,7 @@ use sovra_core::{
     models::{ModelDestination, ProviderKind},
     validate_memory_vectors,
 };
-use surrealdb::types::{RecordId, SurrealValue, ToSql as _};
+use surrealdb::types::{RecordId, SurrealValue, ToSql};
 
 use super::{
     SurrealStore, backend, parse_id,
@@ -80,11 +80,16 @@ impl SurrealStore {
         let schema = target
             .as_ref()
             .map_or_else(String::new, |_| schema::semantic_table(generation));
+        // Recorded so the next open sees these definitions as applied and leaves them be.
+        let recorded = target
+            .as_ref()
+            .map(|_| schema::fingerprint(&[&schema::semantic_definitions(generation, None)]));
         self.query(&format!("BEGIN TRANSACTION;
             IF (SELECT VALUE generation FROM ONLY meta:memory_semantic) != $previous {{ THROW 'semantic memory selection changed'; }};
             UPDATE meta:memory_semantic SET generation = $generation, target_json = $target, dimension = NONE, revision += 1;
             {schema}
-            COMMIT TRANSACTION;"), ("previous", previous.generation, "generation", generation, "target", json)).await?;
+            UPSERT meta:schema SET semantic = $semantic;
+            COMMIT TRANSACTION;"), ("previous", previous.generation, "generation", generation, "target", json, "semantic", recorded)).await?;
         Ok(MemorySemanticState {
             generation,
             setting: target.map(|target| MemorySemanticSetting {
@@ -164,6 +169,87 @@ impl SurrealStore {
             .collect())
     }
 
+    /// Looks over the next stretch of saved details and returns the first few that
+    /// have no vector yet. Reading a stretch at a time means an index that is up
+    /// to date is checked in a handful of reads, not one read per eight details.
+    pub(super) async fn embedding_backlog(
+        &self,
+        setting: &MemorySemanticSetting,
+        after: Option<sovra_core::MemoryCursor>,
+    ) -> Result<(Vec<MemoryEmbeddingInput>, Option<sovra_core::MemoryCursor>), MemoryError> {
+        self.active_semantics(setting).await?;
+        let before_id = after
+            .as_ref()
+            .map(|cursor| parse_id(&cursor.id.0, "fact"))
+            .transpose()?;
+        let before_time = after.as_ref().map(|cursor| cursor.created_at.millis());
+        // The same details `embedding_inputs` accepts, in the order the review
+        // list pages them, so a place to continue means the same in both.
+        let rows: Vec<BacklogRow> = self
+            .query(
+                "SELECT id, created_at FROM fact WHERE stopped_at IS NONE \
+                 AND (->derived_from->episode.kind)[0] IN ['user_message', 'note'] \
+                 AND ($before_time = NONE OR created_at < $before_time \
+                     OR (created_at = $before_time AND id < $before_id)) \
+                 ORDER BY created_at DESC, id DESC LIMIT $limit;",
+                (
+                    "before_time",
+                    before_time,
+                    "before_id",
+                    before_id,
+                    "limit",
+                    BACKLOG_STRETCH,
+                ),
+            )
+            .await?
+            .take(0)
+            .map_err(|error| backend(&error))?;
+        if rows.is_empty() {
+            return Ok((Vec::new(), None));
+        }
+        let indexed: Vec<RecordId> = self
+            .query(
+                &format!(
+                    "SELECT VALUE fact FROM {} WHERE fact IN $ids;",
+                    table(setting.generation)
+                ),
+                (
+                    "ids",
+                    rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>(),
+                ),
+            )
+            .await?
+            .take(0)
+            .map_err(|error| backend(&error))?;
+        let indexed: std::collections::HashSet<String> =
+            indexed.iter().map(ToSql::to_sql).collect();
+        let mut wanted = Vec::new();
+        let mut reached = rows.len() - 1;
+        for (position, row) in rows.iter().enumerate() {
+            if indexed.contains(&row.id.to_sql()) {
+                continue;
+            }
+            wanted.push(FactId(row.id.to_sql()));
+            if wanted.len() == MEMORY_EMBEDDING_BATCH {
+                reached = position;
+                break;
+            }
+        }
+        // A short stretch read to its end is the end of the saved details.
+        let next = (reached + 1 < rows.len() || rows.len() == BACKLOG_STRETCH).then(|| {
+            sovra_core::MemoryCursor {
+                created_at: Timestamp(rows[reached].created_at),
+                id: FactId(rows[reached].id.to_sql()),
+            }
+        });
+        let inputs = if wanted.is_empty() {
+            Vec::new()
+        } else {
+            self.embedding_inputs(setting, &wanted).await?
+        };
+        Ok((inputs, next))
+    }
+
     pub(super) async fn save_vectors(
         &self,
         setting: &MemorySemanticSetting,
@@ -178,10 +264,20 @@ impl SurrealStore {
             ));
         }
         let table = table(setting.generation);
-        let index = if current.dimension.is_none() {
-            schema::semantic_index(setting.generation, dimension)
+        let (index, recorded) = if current.dimension.is_none() {
+            // Recorded so the next open does not rebuild the index it finds here.
+            (
+                format!(
+                    "{}\nUPSERT meta:schema SET semantic = $semantic;",
+                    schema::semantic_index(setting.generation, dimension)
+                ),
+                Some(schema::fingerprint(&[&schema::semantic_definitions(
+                    setting.generation,
+                    Some(dimension),
+                )])),
+            )
         } else {
-            String::new()
+            (String::new(), None)
         };
         let rows: Vec<_> = vectors
             .into_iter()
@@ -210,7 +306,7 @@ impl SurrealStore {
                 UPSERT $row.id CONTENT {{ fact: $row.fact, vector: $row.vector }};
             }};
             COMMIT TRANSACTION;"), VectorBindings {
-                generation: setting.generation, target: destination(&setting.target)?, policy_generation: policy.generation, dimension, rows,
+                generation: setting.generation, target: destination(&setting.target)?, policy_generation: policy.generation, dimension, rows, semantic: recorded,
             }).await?;
         Ok(())
     }
@@ -294,6 +390,14 @@ struct StateRow {
     target_json: Option<String>,
     dimension: Option<usize>,
 }
+/// How many saved details one look for missing vectors reads.
+const BACKLOG_STRETCH: usize = 256;
+
+#[derive(Debug, SurrealValue)]
+struct BacklogRow {
+    id: RecordId,
+    created_at: i64,
+}
 #[derive(Debug, SurrealValue)]
 struct InputRow {
     id: RecordId,
@@ -312,6 +416,7 @@ struct VectorBindings {
     policy_generation: u64,
     dimension: usize,
     rows: Vec<VectorRow>,
+    semantic: Option<String>,
 }
 #[derive(Debug, SurrealValue)]
 struct HitRow {

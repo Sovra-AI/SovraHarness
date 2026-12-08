@@ -376,3 +376,69 @@ async fn subject_directory_pages_filters_and_excludes_old_or_stopped_details() {
         .unwrap();
     assert_eq!(none.subjects, Vec::<sovra_core::MemorySubject>::new());
 }
+
+#[tokio::test]
+async fn about_you_offers_current_notes_and_details_naming_the_person_newest_first() {
+    let store = open_store().await;
+    store
+        .enqueue_memory(memory_input("s1", "m1"))
+        .await
+        .unwrap();
+    let claim = store.claim_memory(Timestamp(2_000)).await.unwrap().unwrap();
+    let detail = |content: &str, entities: &[&str]| sovra_core::MemoryCandidate {
+        entities: entities.iter().map(|&name| name.to_owned()).collect(),
+        ..candidate(content)
+    };
+    let ids = store
+        .complete_memory(
+            &claim,
+            vec![
+                detail("User lives in Lisbon", &["user", "Lisbon"]),
+                detail("You live in Lisbon city", &["You"]),
+                detail("Lisbon is sunny", &["Lisbon"]),
+                detail("USER moved to Lisbon", &["User"]),
+            ],
+            "test-model",
+            Timestamp(2_010),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), 4);
+    store
+        .invalidate_fact(&ids[3], Timestamp(2_020))
+        .await
+        .unwrap();
+    let note = store
+        .remember_note(sovra_core::MemoryNote {
+            text: "Call me Sam".into(),
+        })
+        .await
+        .unwrap();
+
+    let offered = store.profile_facts(10).await.unwrap();
+    let words = offered
+        .iter()
+        .map(|fact| fact.content.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(offered[0].id, note, "the newest first");
+    assert!(words.contains(&"User lives in Lisbon"));
+    assert!(words.contains(&"You live in Lisbon city"));
+    assert!(!words.contains(&"Lisbon is sunny"), "not about the person");
+    assert!(
+        !words.contains(&"USER moved to Lisbon"),
+        "no longer current"
+    );
+    assert_eq!(offered.len(), 3);
+    assert!(offered.iter().all(sovra_core::is_about_person));
+    assert_eq!(store.profile_facts(1).await.unwrap().len(), 1);
+    assert_eq!(
+        store.profile_facts(0).await.unwrap(),
+        Vec::<sovra_core::Fact>::new()
+    );
+    assert!(
+        store
+            .profile_facts(sovra_core::MAX_RECALL_RESULTS + 1)
+            .await
+            .is_err()
+    );
+}

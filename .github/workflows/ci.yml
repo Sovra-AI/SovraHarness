@@ -1,12 +1,17 @@
 # Pull requests and pushes to main. Local definition of done remains `cargo xtask ci`.
+# The Release workflow also calls this file, so nothing is published from a
+# revision that fails these jobs.
 #
-# Layout (GitHub Free private-repo minutes; macOS is 10× Linux):
-#   lint     Ubuntu — fmt, layering, styles, docs, deny, shear, clippy
-#   test     macOS  — nextest, including headless GPUI UI tests
-#   nearby   Ubuntu — same-room code tests (macOS 15 runners block local multicast)
-#   compile  Windows — cargo check so the shipped OS still builds
+# Layout (macOS arm64 runners are the scarce ones, so only the tests use them):
+#   lint      Ubuntu — fmt, layering, styles, docs, plugin.wasm, deny, shear, clippy
+#   test      macOS  — nextest, including headless GPUI UI tests
+#   nearby    Ubuntu — same-room code tests (macOS 15 runners block local multicast)
+#   compile   Windows — cargo check so the shipped OS still builds
+#   workflows Ubuntu — actionlint and zizmor over .github
 #   changelog PR-only — CHANGELOG.md must change (label skip-changelog to skip)
-#   CI       aggregator — the single status to require once GitHub Team is on
+#   CI        aggregator — the single status to require in a ruleset on main
+#
+# A job that never reaches a runner is rerun by rerun-stranded.yml.
 name: CI
 
 on:
@@ -15,6 +20,12 @@ on:
   pull_request:
   merge_group:
   workflow_dispatch:
+    inputs:
+      revision:
+        description: Optional release tag or commit to validate
+        type: string
+        required: false
+  workflow_call:
     inputs:
       revision:
         description: Optional release tag or commit to validate
@@ -36,7 +47,7 @@ env:
 jobs:
   lint:
     name: Lint
-    # fmt, layering, styles, docs, deny, shear, clippy
+    # fmt, layering, styles, docs, plugin.wasm, deny, shear, clippy
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -56,6 +67,7 @@ jobs:
       - run: cargo xtask check-deps
       - run: cargo xtask check-styles
       - run: cargo xtask check-docs
+      - run: cargo xtask check-plugin
       - run: cargo deny --all-features check
       - run: cargo shear
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -63,7 +75,8 @@ jobs:
   test:
     name: Test
     runs-on: macos-15
-    # A cold build of the test executables alone takes over 45 minutes.
+    # A cold build of the test executables alone takes over 45 minutes. A test
+    # that hangs is stopped by the profile's slow-timeout, not by this limit.
     timeout-minutes: 180
     env:
       CARGO_BUILD_JOBS: 3
@@ -101,7 +114,10 @@ jobs:
       - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
         with:
           tool: cargo-nextest@0.9.149
-      - run: cargo nextest run --locked --package sovra-app --package sovra-mesh --profile nearby
+      # The profile runs two tests: one in sovra-mesh's unit tests (`--lib`) and one
+      # in sovra-app's two_computers. Naming those targets keeps cargo from linking
+      # the eight other whole-application test executables only to run nothing in them.
+      - run: cargo nextest run --locked --package sovra-app --package sovra-mesh --lib --test two_computers --profile nearby
 
   compile:
     name: Compile (${{ matrix.os }})
@@ -121,6 +137,29 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo check --workspace --locked --all-targets
+
+  workflows:
+    name: Workflows
+    # A workflow mistake otherwise shows up only when the workflow next runs,
+    # which for the Release workflow is the next release.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+      - name: actionlint
+        # rhysd/actionlint 1.7.12, pinned by digest. The image carries shellcheck,
+        # so the `run:` scripts are checked as well.
+        run: |
+          docker run --rm --volume "$PWD:/repo:ro" --workdir /repo \
+            rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: zizmor@1.32.0
+      - name: zizmor
+        run: zizmor --no-progress --offline .github
 
   changelog:
     name: Changelog
@@ -145,23 +184,36 @@ jobs:
 
   CI:
     name: CI
-    if: always() && !cancelled()
-    needs: [lint, test, nearby, compile, changelog]
+    # `always()` on its own, so this job also runs when the run was cancelled or a
+    # job never got a runner. It then fails below, because a cancelled job's result
+    # is not `success`. With `!cancelled()` it was skipped instead, and a skipped
+    # required check counts as passing: the pull request could merge untested.
+    if: always()
+    needs: [lint, test, nearby, compile, workflows, changelog]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: All required jobs passed
+        env:
+          LINT: ${{ needs.lint.result }}
+          TEST: ${{ needs.test.result }}
+          NEARBY: ${{ needs.nearby.result }}
+          COMPILE: ${{ needs.compile.result }}
+          WORKFLOWS: ${{ needs.workflows.result }}
+          CHANGELOG: ${{ needs.changelog.result }}
         run: |
-          echo "lint=${{ needs.lint.result }}"
-          echo "test=${{ needs.test.result }}"
-          echo "nearby=${{ needs.nearby.result }}"
-          echo "compile=${{ needs.compile.result }}"
-          echo "changelog=${{ needs.changelog.result }}"
-          test "${{ needs.lint.result }}" = success
-          test "${{ needs.test.result }}" = success
-          test "${{ needs.nearby.result }}" = success
-          test "${{ needs.compile.result }}" = success
-          case "${{ needs.changelog.result }}" in
+          echo "lint=$LINT"
+          echo "test=$TEST"
+          echo "nearby=$NEARBY"
+          echo "compile=$COMPILE"
+          echo "workflows=$WORKFLOWS"
+          echo "changelog=$CHANGELOG"
+          test "$LINT" = success
+          test "$TEST" = success
+          test "$NEARBY" = success
+          test "$COMPILE" = success
+          test "$WORKFLOWS" = success
+          case "$CHANGELOG" in
             success|skipped) ;;
             *) exit 1 ;;
           esac

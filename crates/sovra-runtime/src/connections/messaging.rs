@@ -50,6 +50,16 @@ enum FailureClass {
 }
 
 impl SendFailure {
+    /// A send whose task ended without an answer. It may have gone out, and
+    /// its id is lost with the task, so it is never repeated.
+    pub(super) fn lost(error: ChannelError) -> Self {
+        Self {
+            error,
+            class: FailureClass::Unconfirmed,
+            wire_id: None,
+        }
+    }
+
     fn not_sent(error: ChannelError) -> Self {
         Self {
             error,
@@ -71,6 +81,9 @@ impl SendFailure {
 pub(super) struct MessagingState {
     bindings: BTreeMap<String, (u64, Arc<dyn ChannelSession>)>,
     pub sends: JoinSet<(String, Result<String, SendFailure>)>,
+    /// Which message each send task carries, so a task that dies without
+    /// returning still ends its message.
+    pub sending: BTreeMap<tokio::task::Id, String>,
     /// Message id → the send waiting for the service's answer to it.
     answers: BTreeMap<String, oneshot::Sender<Answer>>,
     /// Receipts that beat their own send's bookkeeping.
@@ -613,10 +626,12 @@ impl Actor {
             self.messaging.answers.insert(wire_id, tell);
             answer
         });
-        self.messaging.sends.spawn(async move {
+        let carried = id.clone();
+        let task = self.messaging.sends.spawn(async move {
             let result = deliver(session, &recipient, &text, wire_id, answer).await;
             (id, result)
         });
+        self.messaging.sending.insert(task.id(), carried);
     }
 
     /// The service's answer to a message handed over under `message_id`.
@@ -733,6 +748,23 @@ impl Actor {
     async fn publish_message(&mut self, message: OutboundMessage) -> bool {
         let event = ConnectionEvent::OutboundChanged(message);
         self.state.apply(&event);
+        // A binding is only needed while its message waits for a review or is
+        // being sent. Each one holds its session open, so none outlives that.
+        let waiting: std::collections::BTreeSet<&str> = self
+            .state
+            .outbound_messages
+            .iter()
+            .filter(|m| {
+                matches!(
+                    m.delivery,
+                    MessageDelivery::Review | MessageDelivery::Sending
+                )
+            })
+            .map(|m| m.id.as_str())
+            .collect();
+        self.messaging
+            .bindings
+            .retain(|id, _| waiting.contains(id.as_str()));
         let persisted = match &self.store {
             Some(store) => store.save_connections(&self.state).await.is_ok(),
             None => true,
@@ -765,24 +797,28 @@ async fn deliver(
     wire_id: Option<String>,
     answer: Option<oneshot::Receiver<Answer>>,
 ) -> Result<String, SendFailure> {
-    let handover = async {
-        match &wire_id {
-            Some(wire_id) => session.send_text_as(recipient, text, wire_id).await,
-            None => session.send_text(recipient, text).await,
-        }
+    let handed = match &wire_id {
+        Some(wire_id) => tokio::time::timeout(
+            HANDOVER_TIMEOUT,
+            session.send_text_as(recipient, text, wire_id),
+        )
+        .await
+        .map_or(Err(None), |result| result.map_err(Some)),
+        // A service that paces long messages asks to slow down; wait it out.
+        None => super::send_patiently(session.as_ref(), recipient, text, HANDOVER_TIMEOUT).await,
     };
     let unconfirmed = |wire_id: Option<String>| SendFailure {
         error: unavailable("Sending could not be confirmed."),
         class: FailureClass::Unconfirmed,
         wire_id,
     };
-    let message_id = match tokio::time::timeout(HANDOVER_TIMEOUT, handover).await {
-        Err(_) => return Err(unconfirmed(wire_id)),
+    let message_id = match handed {
+        Err(None) => return Err(unconfirmed(wire_id)),
         // An adapter error usually means nothing left this computer, but a
         // request can fail after the service already has it. Under an id of
         // its own a repeat cannot arrive twice, so it is worth another try.
         // Without one, a repeat could be a second copy.
-        Ok(Err(error)) => {
+        Err(Some(error)) => {
             let class = if wire_id.is_some() {
                 FailureClass::NotSent
             } else {
@@ -794,7 +830,7 @@ async fn deliver(
                 wire_id,
             });
         }
-        Ok(Ok(message_id)) => message_id,
+        Ok(message_id) => message_id,
     };
     let Some(answer) = answer else {
         return Ok(message_id);
@@ -903,6 +939,13 @@ mod tests {
         let (actor, commands, _) = actor_observed(session);
         (actor, commands)
     }
+    /// The actor and everything it tells the screen.
+    fn actor_with_events(
+        session: Arc<Session>,
+    ) -> (Actor, async_channel::Receiver<sovra_core::Event>) {
+        let (actor, _, told) = actor_observed(session);
+        (actor, told)
+    }
     fn actor_observed(
         session: Arc<Session>,
     ) -> (
@@ -955,7 +998,13 @@ mod tests {
             telegram,
             pending_code: None,
             telegram_code: String::new(),
+            telegram_guard: super::super::new_telegram_guard(),
             replies: BTreeMap::new(),
+            queued: BTreeMap::new(),
+            reply_sends: JoinSet::new(),
+            people_burst: None,
+            replies_leaving: Vec::new(),
+            retries: BTreeMap::new(),
             messaging: MessagingState::default(),
             inbox: inbox.downgrade(),
             probes: Vec::new(),
@@ -1147,6 +1196,131 @@ mod tests {
             Ok(sovra_core::Event::Connections(ConnectionEvent::Notice(_)))
         ));
         assert_eq!(session.sent.lock().unwrap().len(), 0);
+    }
+
+    fn telegram_message(id: &str, text: &str) -> sovra_core::connections::IncomingMessage {
+        sovra_core::connections::IncomingMessage {
+            id: id.into(),
+            chat_jid: "777".into(),
+            sender_jid: "777".into(),
+            sender_name: "Sam".into(),
+            text: text.into(),
+            from_me: false,
+            chat: sovra_core::connections::ChatKind::Direct,
+            backlog: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_second_message_in_a_chat_waits_and_gets_an_answer_of_its_own() {
+        let session = Arc::new(Session::default());
+        let mut actor = actor(session.clone());
+        let chat = ChannelKind::Telegram.session_id("777");
+        let chunk = |text: &str| sovra_core::Event::AgentChunk {
+            session_id: chat.clone(),
+            text: text.into(),
+        };
+        let done = || sovra_core::Event::AgentCompleted {
+            session_id: chat.clone(),
+        };
+        actor
+            .record_and_answer(
+                ChannelKind::Telegram,
+                telegram_message("a", "Hi"),
+                "Sam".into(),
+                true,
+            )
+            .await;
+        actor.agent_event(chunk("aaa")).await;
+        // The second message arrives while the first is still being answered.
+        actor
+            .record_and_answer(
+                ChannelKind::Telegram,
+                telegram_message("b", "What's on my calendar?"),
+                "Sam".into(),
+                true,
+            )
+            .await;
+        actor.agent_event(chunk("aaa")).await;
+        actor.agent_event(done()).await;
+        let first = actor.reply_sends.join_next().await.unwrap().unwrap();
+        assert_eq!(first.message_id.as_deref(), Some("a"));
+        actor.reply_sent(first).await;
+        // Only now is the second one answered, from a clean start.
+        actor.agent_event(chunk("bbb")).await;
+        actor.agent_event(done()).await;
+        let second = actor.reply_sends.join_next().await.unwrap().unwrap();
+        assert_eq!(second.message_id.as_deref(), Some("b"));
+        actor.reply_sent(second).await;
+        assert_eq!(
+            *session.sent.lock().unwrap(),
+            [
+                ("777".to_owned(), "aaaaaa".to_owned()),
+                ("777".to_owned(), "bbb".to_owned())
+            ],
+            "each message gets its whole answer and nothing of the other's"
+        );
+        assert!(actor.replies.is_empty() && actor.queued.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_burst_of_contacts_is_told_and_saved_once() {
+        let (mut actor, told) = actor_with_events(Arc::new(Session::default()));
+        for n in 0..500 {
+            actor.fold_contacts(&[sovra_core::people::SyncedContact {
+                name: format!("Person {n}"),
+                phone: format!("+4479460{n:05}"),
+                removed: false,
+            }]);
+        }
+        actor.end_people_burst().await;
+        // The same contacts again (a reconnect replays them) change nothing.
+        for n in 0..500 {
+            actor.fold_contacts(&[sovra_core::people::SyncedContact {
+                name: format!("Person {n}"),
+                phone: format!("+4479460{n:05}"),
+                removed: false,
+            }]);
+        }
+        actor.end_people_burst().await;
+        let mut updates = 0;
+        while let Ok(event) = told.try_recv() {
+            if matches!(
+                event,
+                sovra_core::Event::Connections(ConnectionEvent::PeopleChanged(_))
+            ) {
+                updates += 1;
+            }
+        }
+        assert_eq!(
+            updates, 1,
+            "one update for the whole burst, none for a replay"
+        );
+        assert_eq!(actor.state.people.people.len(), 500);
+    }
+
+    #[tokio::test]
+    async fn a_binding_goes_when_its_message_is_no_longer_waiting() {
+        let session = Arc::new(Session::default());
+        let mut actor = actor(session);
+        for n in 0..30 {
+            actor
+                .send_scheduled(
+                    &format!("sched-{n}-at-0"),
+                    ChannelKind::WhatsApp,
+                    "+44 7347 529758",
+                    format!("message {n}"),
+                    None,
+                )
+                .await;
+            let (id, result) = actor.messaging.sends.join_next().await.unwrap().unwrap();
+            actor.sent_message(&id, result).await;
+        }
+        assert!(
+            actor.messaging.bindings.is_empty(),
+            "{} bindings still hold their session",
+            actor.messaging.bindings.len()
+        );
     }
 
     #[tokio::test]
@@ -1562,5 +1736,153 @@ mod tests {
             .unwrap();
         assert_eq!(asked["status"], json!("Review"));
         assert_eq!(session.sent.lock().unwrap().len(), 4);
+    }
+
+    /// Asks for a pause on its first `slow` calls, having "sent" the first
+    /// line of whatever it was given.
+    struct Throttled {
+        slow: Mutex<usize>,
+        wait: Duration,
+        calls: Mutex<Vec<String>>,
+    }
+    #[async_trait::async_trait]
+    impl ChannelSession for Throttled {
+        async fn send_text(&self, _chat: &str, text: &str) -> Result<String, ChannelError> {
+            self.calls.lock().unwrap().push(text.to_owned());
+            let mut slow = self.slow.lock().unwrap();
+            if *slow == 0 {
+                return Ok("last".into());
+            }
+            *slow -= 1;
+            let (_, unsent) = text.split_once('\n').unwrap_or(("", text));
+            Err(ChannelError::SlowDown {
+                retry_after: self.wait,
+                sent_parts: usize::from(unsent.len() < text.len()),
+                unsent: unsent.to_owned(),
+                message: "Slow down.".into(),
+            })
+        }
+        async fn logout(&self) {}
+        async fn stop(&self) {}
+        fn own_chat_jid(&self) -> Option<String> {
+            None
+        }
+    }
+
+    /// Regression: a long answer cut short by the service's rate limit was
+    /// left half sent and reported as failed.
+    #[tokio::test(start_paused = true)]
+    async fn a_send_asked_to_slow_down_waits_and_sends_the_rest() {
+        let session = Throttled {
+            slow: Mutex::new(2),
+            wait: Duration::from_secs(7),
+            calls: Mutex::new(Vec::new()),
+        };
+        let started = tokio::time::Instant::now();
+        let sent =
+            super::super::send_patiently(&session, "5", "one\ntwo\nthree", Duration::from_secs(30))
+                .await
+                .expect("the whole answer goes out");
+        assert_eq!(sent, "last");
+        assert_eq!(
+            *session.calls.lock().unwrap(),
+            ["one\ntwo\nthree", "two\nthree", "three"],
+            "only what was not sent yet is sent again"
+        );
+        assert!(
+            started.elapsed() >= Duration::from_secs(14),
+            "it waited as asked"
+        );
+
+        // A service that keeps saying no, or asks for a long pause, is not
+        // waited on for ever: the person hears that part did not go out.
+        let stubborn = Throttled {
+            slow: Mutex::new(usize::MAX),
+            wait: Duration::from_secs(1),
+            calls: Mutex::new(Vec::new()),
+        };
+        let error =
+            super::super::send_patiently(&stubborn, "5", "one\ntwo", Duration::from_secs(30))
+                .await
+                .expect_err("gives up")
+                .expect("with the service's reason");
+        assert!(matches!(error, ChannelError::Failed(_)), "{error:?}");
+        assert!(
+            error.to_string().contains("Part of this message was sent"),
+            "{error}"
+        );
+        assert_eq!(
+            stubborn.calls.lock().unwrap().len(),
+            super::super::MAX_SLOW_DOWNS + 1
+        );
+        let long = Throttled {
+            slow: Mutex::new(1),
+            wait: Duration::from_hours(1),
+            calls: Mutex::new(Vec::new()),
+        };
+        let error = super::super::send_patiently(&long, "5", "one", Duration::from_secs(30))
+            .await
+            .expect_err("an hour is not waited out");
+        assert_eq!(error, Some(ChannelError::Failed("Slow down.".into())));
+        assert_eq!(long.calls.lock().unwrap().len(), 1);
+    }
+
+    fn whatsapp_failed(retry_after: Option<Duration>) -> sovra_core::connections::ChannelEvent {
+        sovra_core::connections::ChannelEvent::Failed {
+            message: "WhatsApp paused this account.".into(),
+            retry_after,
+        }
+    }
+
+    /// Regression: a failure on a linked account left it shown as connected
+    /// with no session, and nothing tried again.
+    #[tokio::test(start_paused = true)]
+    async fn a_passing_failure_on_a_linked_account_is_tried_again_and_a_lasting_one_waits() {
+        let (mut actor, told) = actor_with_events(Arc::new(Session::default()));
+        actor
+            .whatsapp_event(whatsapp_failed(Some(Duration::from_mins(30))))
+            .await;
+        assert!(
+            matches!(
+                actor.state.whatsapp,
+                WhatsAppStatus::Connected { online: false, .. }
+            ),
+            "{:?}",
+            actor.state.whatsapp
+        );
+        assert!(actor.whatsapp.session.is_none());
+        assert!(
+            actor.retries.contains_key(&ChannelKind::WhatsApp),
+            "a later try is booked"
+        );
+        assert!(actor.state.waiting_for_reconnect.is_empty());
+
+        // The same failure with nothing to wait out: no try is left booked.
+        actor.whatsapp_event(whatsapp_failed(None)).await;
+        assert!(!actor.retries.contains_key(&ChannelKind::WhatsApp));
+        assert!(
+            actor
+                .state
+                .waiting_for_reconnect
+                .contains(&ChannelKind::WhatsApp)
+        );
+        let mut waiting = false;
+        while let Ok(event) = told.try_recv() {
+            waiting |= matches!(
+                event,
+                sovra_core::Event::Connections(ConnectionEvent::WaitingForReconnect {
+                    channel: ChannelKind::WhatsApp,
+                    waiting: true,
+                })
+            );
+        }
+        assert!(waiting, "the screen is told Sovra stopped trying");
+    }
+
+    #[test]
+    fn a_pause_the_service_named_is_never_cut_short_by_the_usual_wait() {
+        let usual = super::super::retry_wait(0);
+        assert_eq!(usual.max(Duration::from_mins(30)), Duration::from_mins(30));
+        assert_eq!(usual.max(Duration::ZERO), usual);
     }
 }

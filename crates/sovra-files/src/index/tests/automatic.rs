@@ -12,7 +12,7 @@ use sovra_core::{
 fn finish(store: &LocalFileIndex) -> DiscoveryOverview {
     let auto = store.automatic().unwrap();
     for _ in 0..100 {
-        if !auto.advance().unwrap() {
+        if !auto.advance(&sovra_core::LocalZone::utc()).unwrap() {
             return auto.overview(None).unwrap().unwrap();
         }
     }
@@ -252,4 +252,33 @@ fn a_descriptive_phrase_still_finds_passages_with_some_of_its_words() {
         store.search(&query("Sam latest")).unwrap().is_empty(),
         "two words stay exact"
     );
+}
+
+#[test]
+fn a_file_that_cannot_be_analysed_does_not_hold_up_the_files_behind_it() {
+    let fixture = Fixture::new();
+    fixture.write("Work/a.txt", "Painting depends on Priming.\n");
+    fixture.write("Work/b.txt", "Sanding depends on Painting.\n");
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    // A saved position past the end of the passage: the same error on every try.
+    let broken = store
+        .connect()
+        .unwrap()
+        .execute(
+            "UPDATE index_auto_files SET byte_offset=1000000 WHERE file_id=(SELECT id FROM index_files WHERE path='Work/a.txt')",
+            [],
+        )
+        .unwrap();
+    assert_eq!(broken, 1);
+    let report = finish(&store);
+    assert!(!report.working);
+    let page = store
+        .knowledge()
+        .unwrap()
+        .query(&GraphQuery::default())
+        .unwrap();
+    assert_eq!(page.relations.len(), 1, "{page:?}");
+    assert!(page.relations[0].statement.contains("Sanding"));
 }

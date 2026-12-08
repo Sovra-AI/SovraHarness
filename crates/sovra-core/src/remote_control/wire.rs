@@ -90,7 +90,44 @@ pub struct PairingTicket {
     pub secret: InvitationSecret,
 }
 
+/// How likely a phone is to reach this computer at `address`, best first. A pairing code
+/// has room for only some addresses, so the ones left out are the least useful.
+fn address_rank(address: &str) -> u8 {
+    use std::net::IpAddr;
+    let Ok(address) = address.parse::<std::net::SocketAddr>() else {
+        return u8::MAX;
+    };
+    match address.ip() {
+        IpAddr::V4(ip) if ip.is_loopback() || ip.is_unspecified() => 6,
+        IpAddr::V4(ip) if ip.is_link_local() => 5,
+        // 172.16.0.0/12 is where container bridges live by default; a home or office
+        // network is nearly always 192.168.x.x or 10.x.x.x.
+        IpAddr::V4(ip) if ip.is_private() && ip.octets()[0] == 172 => 4,
+        IpAddr::V4(ip) if ip.is_private() => 0,
+        IpAddr::V4(_) => 1,
+        IpAddr::V6(ip) if ip.is_loopback() || ip.is_unspecified() => 6,
+        IpAddr::V6(ip) if ip.segments()[0] & 0xffc0 == 0xfe80 => 5,
+        IpAddr::V6(ip) if ip.segments()[0] & 0xfe00 == 0xfc00 => 3,
+        IpAddr::V6(_) => 2,
+    }
+}
+
 impl PairingTicket {
+    /// The most network addresses a pairing code carries.
+    pub const MAX_ADDRS: usize = 16;
+
+    /// Keeps the addresses a phone is most likely to reach, at most [`Self::MAX_ADDRS`]:
+    /// the home or office network first, then public addresses, then IPv6, with
+    /// container bridges, link-local and loopback addresses the first to go. Whoever
+    /// builds a ticket calls this; [`Self::decode`] stays strict about what arrives.
+    pub fn fit_addresses(addrs: &mut Vec<String>) {
+        let mut seen = std::collections::BTreeSet::new();
+        addrs.retain(|address| seen.insert(address.clone()));
+        // Stable: within one kind the endpoint's own order is kept.
+        addrs.sort_by_key(|address| address_rank(address));
+        addrs.truncate(Self::MAX_ADDRS);
+    }
+
     pub fn encode(&self) -> Result<String, WireError> {
         self.validate()?;
         let payload = serde_json::to_string(self).map_err(|_| WireError)?;
@@ -129,7 +166,7 @@ impl PairingTicket {
     }
 
     fn validate(&self) -> Result<(), WireError> {
-        if self.version != PROTOCOL_VERSION || self.address.addrs.len() > 16 {
+        if self.version != PROTOCOL_VERSION || self.address.addrs.len() > Self::MAX_ADDRS {
             return Err(WireError);
         }
         for address in &self.address.addrs {
@@ -217,6 +254,62 @@ mod tests {
         bad.address.relay = None;
         bad.address.addrs = vec!["not an address".into()];
         assert!(bad.encode().is_err());
+    }
+
+    #[test]
+    fn a_computer_with_many_network_addresses_still_gets_a_pairing_code() {
+        // Ten container bridges, a VPN, and several long IPv6 addresses per adapter.
+        let mut addrs: Vec<String> = (0..12)
+            .map(|n| format!("172.{}.0.1:54321", 17 + n))
+            .collect();
+        addrs.push("127.0.0.1:54321".into());
+        addrs.push("169.254.10.20:54321".into());
+        addrs.extend((0..8).map(|n| format!("[fe80::1234:5678:9abc:{n:04x}]:54321")));
+        addrs.extend((0..8).map(|n| format!("[2001:0db8:85a3:1234:5678:8a2e:0370:{n:04x}]:54321")));
+        addrs.extend((0..7).map(|n| format!("[fd12:3456:789a:1234:5678:8a2e:0370:{n:04x}]:54321")));
+        addrs.push("203.0.113.9:54321".into());
+        addrs.push("192.168.1.20:54321".into());
+        addrs.push("192.168.1.20:54321".into());
+        addrs.push("10.0.0.7:54321".into());
+        assert!(addrs.len() >= 40);
+        let ticket = |addrs: Vec<String>| PairingTicket {
+            version: PROTOCOL_VERSION,
+            address: PeerAddress {
+                device: DeviceId([7; 32]),
+                relay: Some("https://relay.example.com/".into()),
+                addrs,
+            },
+            secret: InvitationSecret([9; 32]),
+        };
+        assert_eq!(
+            ticket(addrs.clone()).encode(),
+            Err(WireError),
+            "unfitted, this many addresses are refused"
+        );
+
+        PairingTicket::fit_addresses(&mut addrs);
+        assert_eq!(addrs.len(), PairingTicket::MAX_ADDRS);
+        assert_eq!(
+            &addrs[..3],
+            ["192.168.1.20:54321", "10.0.0.7:54321", "203.0.113.9:54321"],
+            "the home network and the public address come first, once each"
+        );
+        assert!(addrs[3..11].iter().all(|a| a.starts_with("[2001:")));
+        assert!(
+            !addrs.iter().any(|a| a.starts_with("172.")
+                || a.starts_with("127.")
+                || a.starts_with("169.254.")
+                || a.starts_with("[fe80:")),
+            "bridges, loopback and link-local are the first to go: {addrs:?}"
+        );
+        let link = ticket(addrs.clone()).encode().expect("fits a pairing code");
+        assert!(link.len() <= MAX_TICKET_BYTES);
+        assert_eq!(PairingTicket::decode(&link), Ok(ticket(addrs)));
+
+        // A short list is left as it is, in its own order within each kind.
+        let mut few = vec!["10.0.0.7:1".to_owned(), "192.168.1.20:1".to_owned()];
+        PairingTicket::fit_addresses(&mut few);
+        assert_eq!(few, ["10.0.0.7:1", "192.168.1.20:1"]);
     }
 
     #[test]

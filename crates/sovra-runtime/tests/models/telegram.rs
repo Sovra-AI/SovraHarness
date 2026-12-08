@@ -8,7 +8,8 @@ use sovra_core::connections::{
     ANSWER_FAILED_REPLY, ChannelError, ChannelEvent, ChannelSession, ChannelSink,
     ChannelStartOptions, ChatKind, ConnectionCommand, ConnectionEvent, IncomingMessage,
     LinkedDevice, MessagingChannel, PollOutcome, TELEGRAM_ASK_FOR_CODE_REPLY,
-    TELEGRAM_LINKED_REPLY, TelegramStatus,
+    TELEGRAM_CODE_EXPIRED_REPLY, TELEGRAM_LINK_MAX_WRONG_ATTEMPTS, TELEGRAM_LINKED_REPLY,
+    TelegramStatus,
 };
 
 const TOKEN: &str = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw5";
@@ -186,7 +187,8 @@ async fn telegram_bot_connects_links_its_owner_and_answers() {
         unreachable!()
     };
     assert_eq!(bot_username, "sovra_test_bot");
-    assert_eq!(code.len(), 6);
+    assert_eq!(code.len(), 8);
+    assert!(code.chars().all(|c| c.is_ascii_digit()));
     assert_eq!(
         bot.tokens_seen.lock().unwrap().as_slice(),
         [Some(TOKEN.to_owned())],
@@ -277,4 +279,78 @@ async fn telegram_bot_connects_links_its_owner_and_answers() {
     assert!(bot.session.stopped.load(Ordering::SeqCst));
     assert!(bot.forgotten.load(Ordering::SeqCst) >= 2);
     stop(client).await;
+}
+
+async fn awaiting_code(client: &Client) -> String {
+    match telegram_status(client, |s| {
+        matches!(s, TelegramStatus::AwaitingOwner { .. })
+    })
+    .await
+    {
+        TelegramStatus::AwaitingOwner { code, .. } => code,
+        _ => unreachable!(),
+    }
+}
+
+#[tokio::test]
+async fn a_telegram_code_guessed_at_too_often_is_replaced_and_links_nobody() {
+    let bot = Arc::new(ScriptedBot::default());
+    let client = sovra_runtime::start_with_messaging(
+        "tg-guess-test",
+        AgentConfig::default(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        sovra_runtime::MessagingChannels {
+            whatsapp: None,
+            telegram: Some(bot.clone()),
+        },
+    )
+    .unwrap();
+    event(&client, |e| matches!(e, Event::Ready { .. })).await;
+    let connect = || {
+        client
+            .send(Command::Connections(ConnectionCommand::ConnectTelegram {
+                token: TOKEN.into(),
+            }))
+            .unwrap();
+    };
+    connect();
+    let first = awaiting_code(&client).await;
+    // Connecting again never hands out the same code: it comes from the
+    // computer's secure random source, not from the clock.
+    connect();
+    let code = awaiting_code(&client).await;
+    assert_ne!(first, code);
+
+    // A stranger guesses. Only the first wrong guess gets an answer.
+    for guess in 0..TELEGRAM_LINK_MAX_WRONG_ATTEMPTS {
+        bot.message("999", "Alex", &format!("0000000{guess}x"));
+    }
+    // After that many wrong guesses even the right code links nobody: a new
+    // code is shown in Settings instead, and the sender is told once.
+    bot.message(OWNER_CHAT, "Sam", &code);
+    let replaced = awaiting_code(&client).await;
+    assert_ne!(replaced, code, "the guessed-at code is thrown away");
+    // Replies leave on their own tasks, so the two may land in either order.
+    let mut sent = wait_for_sent(&bot, 2).await;
+    sent.sort_by(|a, b| b.0.cmp(&a.0));
+    assert_eq!(
+        sent,
+        [
+            ("999".to_owned(), TELEGRAM_ASK_FOR_CODE_REPLY.to_owned()),
+            (
+                OWNER_CHAT.to_owned(),
+                TELEGRAM_CODE_EXPIRED_REPLY.to_owned()
+            ),
+        ],
+        "one hint for the guesser, one notice for the owner, and no flood"
+    );
+
+    // The new code from Settings links the owner.
+    bot.message(OWNER_CHAT, "Sam", &replaced);
+    let linked = telegram_status(&client, TelegramStatus::is_connected).await;
+    assert_eq!(linked.owner_chat_id(), Some(OWNER_CHAT));
 }

@@ -56,6 +56,16 @@ impl ProjectFiles for PausedFolder {
     fn write(&self, _: &str, _: &str, _: &[u8]) -> Result<(), ProjectFileError> {
         panic!("explorer must not write")
     }
+    fn write_text_checked(
+        &self,
+        _: &str,
+        _: &str,
+        _: Option<&str>,
+        _: &str,
+        _: bool,
+    ) -> Result<Option<Before>, ProjectFileError> {
+        panic!("explorer must not write")
+    }
     fn snapshot(&self, _: &str, _: &str) -> Result<Before, ProjectFileError> {
         panic!("explorer must not snapshot")
     }
@@ -103,6 +113,7 @@ async fn file_explorer_reads_without_blocking_ping_and_preserves_request_ids() {
                 home: None,
                 skill_library: None,
                 agent_files: None,
+                variables: Arc::default(),
             }),
             ..RuntimeServices::default()
         },

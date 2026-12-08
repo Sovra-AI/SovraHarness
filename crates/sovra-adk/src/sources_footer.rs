@@ -27,6 +27,8 @@ struct State {
     pending: Option<LlmResponse>,
     called: bool,
     done: bool,
+    /// A stream error waiting behind the chunk that was held back.
+    failed: Option<adk_core::AdkError>,
 }
 
 #[async_trait::async_trait]
@@ -60,9 +62,13 @@ impl Llm for SourcesFooter {
             pending: None,
             called: false,
             done: false,
+            failed: None,
         };
         Ok(Box::pin(stream::unfold(state, |mut state| async move {
             loop {
+                if let Some(error) = state.failed.take() {
+                    return Some((Err(error), state));
+                }
                 if state.done {
                     return None;
                 }
@@ -81,6 +87,11 @@ impl Llm for SourcesFooter {
                     }
                     Some(Err(error)) => {
                         state.done = true;
+                        // The chunk held back was already said; show it, then the error.
+                        if let Some(previous) = state.pending.take() {
+                            state.failed = Some(error);
+                            return Some((Ok(previous), state));
+                        }
                         return Some((Err(error), state));
                     }
                     None => {
@@ -222,5 +233,59 @@ mod tests {
             LlmRequest::new("says", vec![Content::new("user").with_text("hi")]),
         );
         assert_eq!(out, "Hello");
+    }
+
+    /// Says two chunks, then the stream fails.
+    struct FailsMidway;
+
+    #[async_trait::async_trait]
+    impl Llm for FailsMidway {
+        fn name(&self) -> &'static str {
+            "fails"
+        }
+
+        async fn generate_content(
+            &self,
+            _request: LlmRequest,
+            _stream: bool,
+        ) -> adk_core::Result<LlmResponseStream> {
+            let said = |text: &str| {
+                Ok(LlmResponse {
+                    content: Some(Content::new("model").with_text(text)),
+                    ..LlmResponse::default()
+                })
+            };
+            Ok(Box::pin(stream::iter(vec![
+                said("Rust "),
+                said("1.99.1"),
+                Err(adk_core::AdkError::model("connection dropped")),
+            ])))
+        }
+    }
+
+    /// Regression: the chunk held back for the footer was lost when the stream
+    /// failed, so the last words before the error never reached the person.
+    #[test]
+    fn a_stream_that_fails_still_shows_the_last_chunk_before_the_error() {
+        let llm = SourcesFooter::wrap(Arc::new(FailsMidway));
+        let items: Vec<adk_core::Result<LlmResponse>> = futures::executor::block_on(async {
+            llm.generate_content(after_specialist("[x](https://example.test)"), true)
+                .await
+                .expect("stream")
+                .collect()
+                .await
+        });
+        let said: Vec<String> = items
+            .iter()
+            .filter_map(|item| item.as_ref().ok())
+            .flat_map(|chunk| chunk.content.iter().flat_map(|content| &content.parts))
+            .filter_map(|part| match part {
+                Part::Text { text } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, ["Rust ", "1.99.1"]);
+        assert_eq!(items.len(), 3);
+        assert!(items[2].is_err(), "the error still ends the stream");
     }
 }

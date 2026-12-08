@@ -7,9 +7,9 @@
 use std::path::PathBuf;
 
 use sovra_core::training::{
-    Architecture, HardwareInfo, LibraryModel, LocalOptimizer, LrSchedule, MAX_NAME_CHARS,
-    MAX_TEXT_BYTES, MIN_TEXT_BYTES, SAMPLE_TEXT, TrainingBase, TrainingPlan, TrainingPreset,
-    TrainingSettings, TrainingSource, check_name,
+    Architecture, HardwareInfo, KnowledgeOverview, LibraryModel, LocalOptimizer, LrSchedule,
+    MAX_NAME_CHARS, MAX_TEXT_BYTES, MIN_TEXT_BYTES, SAMPLE_TEXT, TrainingBase, TrainingError,
+    TrainingPlan, TrainingPreset, TrainingSettings, TrainingSource, check_name,
 };
 
 use super::knobs::read_settings;
@@ -23,6 +23,8 @@ pub(super) enum SourceChoice {
     Sample,
     Text,
     File,
+    /// What the person marked OK to train on.
+    Knowledge,
 }
 
 /// The facts a choice is weighed against: this computer, the library, and how
@@ -34,6 +36,8 @@ pub(super) struct Facts<'a> {
     pub pasted_bytes: usize,
     pub pasted_blank: bool,
     pub in_group: bool,
+    /// What is marked OK to train on, once the runtime has read it.
+    pub knowledge: Option<&'a KnowledgeOverview>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,11 +89,16 @@ impl Form {
         }
     }
 
-    fn text_bytes(&self, facts: Facts<'_>) -> usize {
+    pub(super) fn text_bytes(&self, facts: Facts<'_>) -> usize {
         match self.source {
             SourceChoice::Sample => SAMPLE_TEXT.len(),
             SourceChoice::Text => facts.pasted_bytes.max(MIN_TEXT_BYTES),
             SourceChoice::File => FILE_NOMINAL_BYTES,
+            SourceChoice::Knowledge => facts.knowledge.map_or(FILE_NOMINAL_BYTES, |overview| {
+                usize::try_from(overview.bytes)
+                    .unwrap_or(MAX_TEXT_BYTES)
+                    .max(MIN_TEXT_BYTES)
+            }),
         }
     }
 
@@ -238,9 +247,9 @@ impl Form {
         }
     }
 
-    /// Why Start cannot be pressed yet, in plain words. Cheap enough to ask on
-    /// every frame: it never looks at the pasted text itself.
-    pub(super) fn problem(&self, typed_name: &str, facts: Facts<'_>) -> Option<String> {
+    /// Why the chosen text cannot be used yet, in plain words. Both kinds of
+    /// teaching on the page share it.
+    pub(super) fn source_problem(&self, facts: Facts<'_>) -> Option<String> {
         match (self.source, &self.file) {
             (SourceChoice::Text, _)
                 if facts.pasted_blank || facts.pasted_bytes < MIN_TEXT_BYTES =>
@@ -261,7 +270,38 @@ impl Form {
                     return Some(error.to_string());
                 }
             }
-            (SourceChoice::Sample | SourceChoice::Text, _) => {}
+            // Not read yet: the runtime reads it again at Start and says so
+            // there if nothing is marked.
+            (SourceChoice::Knowledge, _)
+                if facts.knowledge.is_some_and(|overview| !overview.usable()) =>
+            {
+                return Some(TrainingError::NothingMarked.to_string());
+            }
+            (SourceChoice::Sample | SourceChoice::Text | SourceChoice::Knowledge, _) => {}
+        }
+        None
+    }
+
+    /// The chosen text as a source. `pasted` is only called when pasted
+    /// text is the chosen source.
+    pub(super) fn source(&self, pasted: impl FnOnce() -> String) -> Result<TrainingSource, String> {
+        Ok(match self.source {
+            SourceChoice::Sample => TrainingSource::Sample,
+            SourceChoice::Text => TrainingSource::Text(pasted()),
+            SourceChoice::File => TrainingSource::File(
+                self.file
+                    .clone()
+                    .ok_or_else(|| "Choose a text file, or try the sample.".to_owned())?,
+            ),
+            SourceChoice::Knowledge => TrainingSource::Knowledge,
+        })
+    }
+
+    /// Why Start cannot be pressed yet, in plain words. Cheap enough to ask on
+    /// every frame: it never looks at the pasted text itself.
+    pub(super) fn problem(&self, typed_name: &str, facts: Facts<'_>) -> Option<String> {
+        if let Some(problem) = self.source_problem(facts) {
+            return Some(problem);
         }
         let Some(architecture) = self.architecture(facts.models) else {
             return Some(
@@ -294,15 +334,7 @@ impl Form {
         let architecture = self
             .architecture(facts.models)
             .ok_or_else(|| "Choose a starting point.".to_owned())?;
-        let source = match self.source {
-            SourceChoice::Sample => TrainingSource::Sample,
-            SourceChoice::Text => TrainingSource::Text(pasted()),
-            SourceChoice::File => TrainingSource::File(
-                self.file
-                    .clone()
-                    .ok_or_else(|| "Choose a text file, or try the sample.".to_owned())?,
-            ),
-        };
+        let source = self.source(pasted)?;
         let plan = TrainingPlan {
             name: self.name(typed_name, facts.models),
             base: self.base,

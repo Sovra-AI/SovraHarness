@@ -103,7 +103,8 @@ impl FindingQuery {
 
 pub trait AutomaticIndex: Send + Sync {
     /// Advance a bounded portion of saved data. More work can resume after restart.
-    fn advance(&self) -> Result<bool, IndexError>;
+    /// Dated readings count in day windows on `zone`'s clock, the person's own.
+    fn advance(&self, zone: &crate::LocalZone) -> Result<bool, IndexError>;
     fn findings(&self, kind: FindingKind, before: Option<i64>) -> Result<FindingPage, IndexError> {
         self.search(&FindingQuery {
             kind,
@@ -134,7 +135,11 @@ pub fn source_claim(
     wording: &str,
 ) -> Option<GraphDraft> {
     use EntityKind::{Category, Document, Organization, Person, Project, Section, Task, Topic};
-    let predicate = claim.predicate.to_lowercase().replace([' ', '-'], "_");
+    let raw = claim.predicate.to_lowercase();
+    // Spaces and hyphens are folded only to reach a built-in name ("part of",
+    // "part-of"). A declared name keeps its hyphen: `food:grown-by` saved as
+    // `food:grown_by` would be a name nobody declared and nobody could look up.
+    let predicate = raw.replace([' ', '-'], "_");
     let (left, right) = match predicate.as_str() {
         "part_of" => (Section, Document),
         "depends_on" => (Task, Task),
@@ -153,7 +158,13 @@ pub fn source_claim(
     {
         Some(kind) => kind.clone(),
         None => RelationKind::Property(DomainProperty {
-            id: predicate.try_into().ok()?,
+            id: if raw.contains(':') {
+                raw.replace(' ', "_")
+            } else {
+                predicate
+            }
+            .try_into()
+            .ok()?,
             subject: left.clone(),
             object: right.clone(),
         }),
@@ -199,7 +210,8 @@ mod tests {
     #[test]
     fn indexed_measurements_and_dates_cover_the_window() {
         let text = "100 kg measured on 2024-02-01.\n".repeat(40);
-        let report = crate::knowledge_analysis::analyze_indexed(&text).unwrap();
+        let report =
+            crate::knowledge_analysis::analyze_indexed(&text, &crate::LocalZone::utc()).unwrap();
         assert_eq!(report.quantities.len(), 40);
         assert_eq!(
             report
@@ -219,7 +231,8 @@ mod tests {
             ordinal: 0,
         };
         let wording = "Basil is a kind of herb.";
-        let analysis = crate::knowledge_analysis::analyze_indexed(wording).unwrap();
+        let analysis =
+            crate::knowledge_analysis::analyze_indexed(wording, &crate::LocalZone::utc()).unwrap();
         let mut claim = analysis.statements[0].clone();
         let edge = source_claim(&claim, &reference, wording).unwrap();
         assert_eq!(edge.entities[0].kind, EntityKind::Category);
@@ -233,5 +246,45 @@ mod tests {
         assert!(
             matches!(&custom.relations[0].relation,RelationKind::Property(p) if p.subject==custom.entities[0].kind)
         );
+    }
+
+    #[test]
+    fn a_declared_relationship_name_keeps_its_hyphen_and_built_ins_still_fold() {
+        let reference = PassageRef {
+            root_id: "r".into(),
+            file_id: "f".into(),
+            version_id: "v".into(),
+            ordinal: 0,
+        };
+        let mut claim = Statement {
+            subject: "Orange".into(),
+            subject_type: Some("crop".into()),
+            object_type: None,
+            predicate: "ag:grown-by".into(),
+            object: "Grove Farm".into(),
+            line: 1,
+            explicit: true,
+        };
+        let custom = source_claim(&claim, &reference, "row").unwrap();
+        let RelationKind::Property(property) = &custom.relations[0].relation else {
+            panic!("a declared name is a property");
+        };
+        assert_eq!(property.id.as_ref(), "ag:grown-by");
+        // Without a namespace the wording is folded as before.
+        claim.predicate = "Grown-By".into();
+        let plain = source_claim(&claim, &reference, "row").unwrap();
+        assert!(
+            matches!(&plain.relations[0].relation, RelationKind::Property(p) if p.id.as_ref() == "grown_by")
+        );
+        for spelling in ["Part Of", "part-of", "part_of"] {
+            claim.predicate = spelling.into();
+            claim.subject_type = None;
+            let built_in = source_claim(&claim, &reference, "row").unwrap();
+            assert_eq!(
+                built_in.relations[0].relation,
+                RelationKind::PartOf,
+                "{spelling}"
+            );
+        }
     }
 }

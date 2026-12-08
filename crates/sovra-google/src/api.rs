@@ -10,7 +10,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::GoogleAdapter;
-use crate::http::{CallError, FILE_LIMIT, read_bytes, read_json};
+use crate::http::{CallError, DOWNLOAD_TIMEOUT, FILE_LIMIT, read_bytes, read_json};
 use crate::mail;
 
 const GMAIL: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
@@ -100,8 +100,11 @@ fn text(value: &Value) -> String {
 /// Path segments the model supplies (ids) may only be Google id characters.
 fn safe_id(id: &str) -> Result<&str> {
     let id = id.trim();
+    // An id made only of dots (`.`, `..`) is a path step, not an id: the URL
+    // parser would walk it to a different endpoint. Real ids never start with one.
     if !id.is_empty()
         && id.len() <= 256
+        && !id.starts_with('.')
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
@@ -116,6 +119,13 @@ fn safe_id(id: &str) -> Result<&str> {
 
 fn now() -> OffsetDateTime {
     OffsetDateTime::now_utc()
+}
+
+/// `2026-12-07`: the date at `at` in the named calendar zone, if Sovra knows it.
+fn date_in(zone: &str, at: jiff::Timestamp) -> Option<String> {
+    jiff::tz::TimeZone::get(zone)
+        .ok()
+        .map(|zone| zone.to_datetime(at).date().to_string())
 }
 
 fn rfc3339(at: OffsetDateTime) -> String {
@@ -450,7 +460,7 @@ impl Api<'_> {
                 }));
             }
         };
-        let (bytes, _) = read_bytes(request, FILE_LIMIT).await?;
+        let (bytes, _) = read_bytes(request.timeout(DOWNLOAD_TIMEOUT), FILE_LIMIT).await?;
         Ok(json!({
             "name": meta["name"],
             "kind": kind_of(&mime),
@@ -513,7 +523,17 @@ impl Api<'_> {
                 })
             })
             .collect();
-        Ok(json!({ "today": rfc3339(now()).get(..10), "count": tasks.len(), "tasks": tasks }))
+        // Task due dates are days, so "today" is the day in the person's own
+        // calendar zone: early morning east of UTC is still yesterday in UTC.
+        let zone = self.time_zone().await;
+        let today = date_in(&zone, jiff::Timestamp::now())
+            .unwrap_or_else(|| rfc3339(now()).get(..10).unwrap_or_default().to_owned());
+        Ok(json!({
+            "today": today,
+            "your_time_zone": zone,
+            "count": tasks.len(),
+            "tasks": tasks,
+        }))
     }
 
     async fn add_task(&self, title: &str, notes: Option<&str>, due: Option<&str>) -> Result<Value> {
@@ -559,10 +579,25 @@ fn kind_of(mime: &str) -> &'static str {
 mod tests {
     use super::*;
 
+    /// 02:00 on 8 December in Dubai is still 7 December in UTC; tasks due
+    /// "today" are the person's 8 December.
+    #[test]
+    fn today_is_the_calendars_own_day() {
+        // 2026-12-07T22:00:00Z.
+        let at = jiff::Timestamp::from_second(1_796_680_800).expect("instant");
+        assert_eq!(date_in("Asia/Dubai", at).as_deref(), Some("2026-12-08"));
+        assert_eq!(date_in("UTC", at).as_deref(), Some("2026-12-07"));
+        assert_eq!(date_in("Not/AZone", at), None);
+    }
+
     #[test]
     fn ids_from_the_model_cannot_escape_the_path() {
         assert_eq!(safe_id(" 18c2f_a-B.9 ").ok(), Some("18c2f_a-B.9"));
         assert!(safe_id("../drafts").is_err());
+        assert!(safe_id(".").is_err());
+        assert!(safe_id("..").is_err());
+        assert!(safe_id(" .. ").is_err());
+        assert!(safe_id(".hidden").is_err());
         assert!(safe_id("abc?alt=media").is_err());
         assert!(safe_id("").is_err());
     }

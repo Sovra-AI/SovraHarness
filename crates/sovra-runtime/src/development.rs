@@ -21,6 +21,14 @@ use tokio::{
 pub use server::run_development_mcp;
 
 pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a new connection has to show its credential. Any local account can
+/// reach the loopback port; a silent connection must not hold a place for the
+/// whole request time.
+pub(super) const CREDENTIAL_TIMEOUT: Duration = Duration::from_secs(1);
+/// After the listener fails, how long before it is tried again. A lasting
+/// failure (no file descriptors left) would otherwise spin this task.
+const LISTENER_RETRY: Duration = Duration::from_millis(250);
+const LISTENER_FAILED_TEXT: &str = "Development listener failed; switch the mode off and on.";
 pub(super) const MAX_FRAME: usize = 32 * 1024;
 pub(super) const MAX_RESPONSE: usize = 8 * 1024 * 1024;
 
@@ -90,6 +98,10 @@ async fn run(
     let mut active = None;
     if initially_enabled {
         activate(&config, &mut state, &mut active).await;
+    } else {
+        // A crash leaves the last run's descriptor behind; with the mode off,
+        // nothing would ever remove it.
+        endpoint::remove_stale(&config.directory).await;
     }
     publish(&events, &state).await;
     let (incoming_tx, incoming) = async_channel::bounded::<Incoming>(8);
@@ -97,6 +109,10 @@ async fn run(
     let mut pending: BTreeMap<u64, Pending> = BTreeMap::new();
     let mut sequence = 0_u64;
     let mut expiry = tokio::time::interval(Duration::from_millis(100));
+    // It only ticks while a request waits, so it must not replay missed ticks.
+    expiry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // Set after a listener failure; the listener rests until then.
+    let mut retry_at: Option<tokio::time::Instant> = None;
     loop {
         tokio::select! {
             biased;
@@ -114,6 +130,7 @@ async fn run(
                             state.enabled = false;
                             state.generation = None;
                             state.error = None;
+                            retry_at = None;
                             publish(&events, &state).await;
                         } else if active.is_none() {
                             activate(&config, &mut state, &mut active).await;
@@ -136,7 +153,7 @@ async fn run(
                     }
                 }
             }
-            accepted = accept(active.as_ref().map(|endpoint: &endpoint::Active| &endpoint.listener)), if active.is_some() && tasks.len() < 16 => {
+            accepted = accept(active.as_ref().map(|endpoint: &endpoint::Active| &endpoint.listener)), if active.is_some() && retry_at.is_none() && tasks.len() < 16 => {
                 match accepted {
                     Ok((stream, _)) => {
                         if let Some(endpoint) = &active {
@@ -150,17 +167,21 @@ async fn run(
                     }
                     Err(error) => {
                         tracing::warn!(%error, "development listener failed");
-                        state.error = Some("Development listener failed; switch the mode off and on.".into());
-                        publish(&events, &state).await;
+                        retry_at = Some(tokio::time::Instant::now() + LISTENER_RETRY);
+                        // Said once, not once per failed attempt.
+                        if note_listener_failure(&mut state) {
+                            publish(&events, &state).await;
+                        }
                     }
                 }
             }
+            () = rest_until(retry_at), if retry_at.is_some() => retry_at = None,
             request = incoming.recv() => {
                 if let Ok(Incoming { generation: incoming_generation, request, reply }) = request {
                     if reply.is_closed() { continue; }
                     if let Some(generation) = state.generation.clone().filter(|_| state.accepts(&incoming_generation)) {
                         if pending.len() >= 8 {
-                            let _ = reply.send(Err("Development mode is busy; inspect again shortly.".into()));
+                            let _ = reply.send(Err(endpoint::BUSY_TEXT.into()));
                             continue;
                         }
                         sequence += 1;
@@ -175,7 +196,7 @@ async fn run(
                 }
             }
             _ = tasks.join_next(), if !tasks.is_empty() => {}
-            _ = expiry.tick() => {
+            _ = expiry.tick(), if !pending.is_empty() => {
                 pending.retain(|_, request| request.deadline > Instant::now() && !request.reply.is_closed());
             }
         }
@@ -185,6 +206,22 @@ async fn run(
     pending.clear();
     if let Some(endpoint) = active {
         endpoint.close().await;
+    }
+}
+
+/// Records a listener failure. `true` when that changed what the screen shows.
+fn note_listener_failure(state: &mut DevelopmentState) -> bool {
+    if state.error.as_deref() == Some(LISTENER_FAILED_TEXT) {
+        return false;
+    }
+    state.error = Some(LISTENER_FAILED_TEXT.into());
+    true
+}
+
+async fn rest_until(until: Option<tokio::time::Instant>) {
+    match until {
+        Some(until) => tokio::time::sleep_until(until).await,
+        None => std::future::pending().await,
     }
 }
 

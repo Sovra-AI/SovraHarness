@@ -90,12 +90,11 @@ impl AdkHarness {
             return;
         }
         let tools = run.tools();
-        let reply = match run.collect(&tools).await {
-            Some(Ok(text)) => text,
-            Some(Err(message)) => {
-                run.fail(&message).await;
-                return;
-            }
+        // A run that stops with an error (the step limit, a dropped connection)
+        // may already have written files. Those are still saved below.
+        let (reply, stopped) = match run.collect(&tools).await {
+            Some(Ok(text)) => (text, None),
+            Some(Err(message)) => (String::new(), Some(message)),
             None => return,
         };
         let workspace = run
@@ -106,7 +105,9 @@ impl AdkHarness {
         let pieces = match package_code(&workspace, &turn.prompt) {
             Ok(pieces) => pieces,
             Err(message) => {
-                run.fail(&friendly_empty(&message)).await;
+                // Nothing to keep, so why the run stopped is what matters.
+                run.fail(&stopped.unwrap_or_else(|| friendly_empty(&message)))
+                    .await;
                 return;
             }
         };
@@ -119,8 +120,13 @@ impl AdkHarness {
                 None => return,
             }
         }
-        let mut note = closing_note(&reply, &pieces);
+        let mut note = match &stopped {
+            Some(reason) => stopped_early_note(reason),
+            None => closing_note(&reply, &pieces),
+        };
+        // Unfinished work is kept, never delivered to a device.
         if failures.is_empty()
+            && stopped.is_none()
             && let Some(target) = &run.deployment
         {
             let project = sovra_core::raspberry_pi::board(target.board_id())
@@ -498,6 +504,18 @@ fn friendly_empty(message: &str) -> String {
     }
 }
 
+/// What the person reads when the run stopped with an error but files were kept.
+fn stopped_early_note(reason: &str) -> String {
+    let reason = if sovra_core::work::is_step_limit_error(reason) {
+        "it took more steps than one request allows"
+    } else {
+        reason.trim().trim_end_matches('.')
+    };
+    format!(
+        "I stopped early ({reason}). What I had written is saved; it may be unfinished, so ask me to carry on."
+    )
+}
+
 fn closing_note(model_text: &str, saved: &[SavedCode]) -> String {
     let trimmed = model_text.trim();
     let plain = !trimmed.is_empty()
@@ -537,6 +555,8 @@ mod tests {
     struct ScriptLlm {
         calls: AtomicUsize,
         pages: Vec<serde_json::Value>,
+        /// After the pages, the model fails instead of closing.
+        fail_after: bool,
     }
 
     #[async_trait::async_trait]
@@ -551,6 +571,9 @@ mod tests {
             _stream: bool,
         ) -> adk_core::Result<LlmResponseStream> {
             let call = self.calls.fetch_add(1, Ordering::SeqCst);
+            if self.fail_after && call >= self.pages.len() {
+                return Err(adk_core::AdkError::model("connection dropped"));
+            }
             let response = if let Some(args) = self.pages.get(call) {
                 LlmResponse {
                     content: Some(adk_core::Content {
@@ -588,9 +611,17 @@ mod tests {
     }
 
     async fn run(pages: Vec<serde_json::Value>) -> (Vec<Event>, Vec<ArtifactDraft>) {
+        run_script(pages, false).await
+    }
+
+    async fn run_script(
+        pages: Vec<serde_json::Value>,
+        fail_after: bool,
+    ) -> (Vec<Event>, Vec<ArtifactDraft>) {
         let llm = std::sync::Arc::new(ScriptLlm {
             calls: AtomicUsize::new(0),
             pages,
+            fail_after,
         });
         let base =
             AdkHarness::with_llm_and_tools(&AgentConfig::default(), llm, vec![]).expect("harness");
@@ -662,6 +693,53 @@ mod tests {
         }));
     }
 
+    /// Regression: a run that ended in an error threw away every file already
+    /// written, though the preview had shown them.
+    #[tokio::test]
+    async fn files_written_before_an_error_are_still_saved() {
+        let (events, drafts) = run_script(
+            vec![page(
+                "index.html",
+                "<title>Garden club</title><p>Meetings on Tuesday.</p>",
+            )],
+            true,
+        )
+        .await;
+        assert_eq!(drafts.len(), 1, "{events:?}");
+        assert!(drafts[0].content.contains("Tuesday"));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            Event::AgUiSurface {
+                widget: sovra_core::AgUiWidget::ArtifactSaved { .. },
+                ..
+            }
+        )));
+        assert!(events.iter().any(|event| {
+            matches!(
+                event,
+                Event::AgUi { event: sovra_core::AgUiEvent::TextMessageContent { delta, .. }, .. }
+                    if delta.contains("I stopped early") && delta.contains("saved")
+            )
+        }));
+        assert!(matches!(
+            events.last(),
+            Some(Event::AgUi {
+                event: sovra_core::AgUiEvent::RunFinished { .. },
+                ..
+            })
+        ));
+        // With nothing written, the error itself is shown.
+        let (events, drafts) = run_script(vec![], true).await;
+        assert_eq!(drafts, []);
+        assert!(events.iter().any(|event| {
+            matches!(
+                event,
+                Event::AgUi { event: sovra_core::AgUiEvent::RunError { message }, .. }
+                    if message.contains("connection dropped")
+            )
+        }));
+    }
+
     #[tokio::test]
     async fn coding_shortcut_saves_a_framework_project() {
         let (_, drafts) = run(vec![
@@ -723,6 +801,7 @@ mod tests {
                 std::sync::Arc::new(ScriptLlm {
                     calls: AtomicUsize::new(0),
                     pages: vec![page("main.py", "print('Hello Pi')")],
+                    fail_after: false,
                 }),
                 vec![],
             )

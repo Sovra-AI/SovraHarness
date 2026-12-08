@@ -43,10 +43,13 @@ mod my_ais_view;
 mod native_surface;
 mod onboarding_bar;
 mod plugin_browser;
+mod pool_card;
 mod raspberry_pi_gpio_view;
 mod raspberry_pi_pairing_view;
 mod raspberry_pi_view;
 mod remote_control_view;
+#[cfg(test)]
+mod review_tests;
 mod schedules_view;
 mod service_connect_view;
 mod settings_view;
@@ -101,11 +104,12 @@ pub fn init(client: Client, cx: &mut App) {
     code_view::init(cx);
     cx.set_global(RuntimeClient(client));
     cx.on_app_quit(|cx| {
-        let _ = cx
-            .global::<RuntimeClient>()
-            .0
-            .send(sovra_core::Command::Shutdown);
-        async {}
+        let client = cx.global::<RuntimeClient>().0.clone();
+        let _ = client.send(sovra_core::Command::Shutdown);
+        // Where the event loop never returns (macOS exits from the terminate
+        // callback), this hook is the only wait the runtime gets. GPUI bounds
+        // the wait, so a slow drain cannot hold the quit.
+        client.stopped()
     })
     .detach();
     app_menu::init(PRODUCT_NAME, cx);

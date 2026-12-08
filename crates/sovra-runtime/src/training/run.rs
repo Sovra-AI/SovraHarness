@@ -96,6 +96,26 @@ fn millis(since: Instant) -> u64 {
 }
 
 impl Actor {
+    /// The text a run learns from: the sample, pasted text, a file read now,
+    /// or what is marked OK to train on, read as it is now so a mark switched
+    /// off a moment ago is never used. Nothing else can teach a model.
+    pub(super) async fn source_text(&mut self, source: &TrainingSource) -> Result<String, String> {
+        if let Some(text) = source.text().map_err(|error| error.to_string())? {
+            return Ok(text.to_owned());
+        }
+        match source.clone() {
+            TrainingSource::File(path) => {
+                tokio::task::spawn_blocking(move || storage::read_text_file(&path))
+                    .await
+                    .map_err(|_| "Sovra could not read that file.".to_owned())?
+            }
+            TrainingSource::Knowledge => self.knowledge_text().await,
+            TrainingSource::Sample | TrainingSource::Text(_) => {
+                Err(TrainingError::InvalidInput.to_string())
+            }
+        }
+    }
+
     /// Reopens the saved run, if there is one, as paused or complete. It never
     /// starts training by itself, and it never restores sharing with the group.
     pub(super) async fn load(&mut self) -> Result<(), String> {
@@ -165,6 +185,12 @@ impl Actor {
     }
 
     pub(super) async fn start(&mut self, plan: TrainingPlan) -> Result<(), String> {
+        if self.tune_working() {
+            return Err(
+                "This computer is teaching a real AI model. Pause it before starting another training."
+                    .into(),
+            );
+        }
         if self.state.phase.busy() || self.slice.is_some() || self.held_by_help() {
             self.state.notice = Some(
                 if self.state.phase.busy() {
@@ -204,16 +230,7 @@ impl Actor {
         } else {
             None
         };
-        let text = if let Some(text) = plan.source.text().map_err(|error| error.to_string())? {
-            text.to_owned()
-        } else {
-            let TrainingSource::File(path) = plan.source.clone() else {
-                return Err(TrainingError::InvalidInput.to_string());
-            };
-            tokio::task::spawn_blocking(move || storage::read_text_file(&path))
-                .await
-                .map_err(|_| "Sovra could not read that file.".to_owned())??
-        };
+        let text = self.source_text(&plan.source).await?;
         // The person's own training comes before help Sovra started by itself.
         self.yield_auto_help();
         // The run being replaced keeps its file; what it learned so far also
@@ -494,6 +511,12 @@ impl Actor {
     pub(super) async fn resume(&mut self) -> Result<(), String> {
         if self.state.phase != TrainingPhase::Paused {
             return Ok(());
+        }
+        if self.tune_working() {
+            return Err(
+                "This computer is teaching a real AI model. Pause it before resuming this training."
+                    .into(),
+            );
         }
         if self.held_by_help() {
             self.state.notice = Some(

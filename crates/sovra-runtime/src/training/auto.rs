@@ -119,6 +119,8 @@ impl Actor {
             && self.auto.permitted
             && !self.auto.latched
             && !self.state.busy()
+            // Teaching a real model uses every core; help waits for it.
+            && !self.tune_working()
             // A paused run that is shared with the group keeps that choice;
             // helping someone else would end it.
             && self.state.sharing.is_none()

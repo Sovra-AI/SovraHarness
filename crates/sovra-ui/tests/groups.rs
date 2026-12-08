@@ -32,6 +32,12 @@ const MUM: DeviceId = DeviceId([1; 32]);
 const DAD: DeviceId = DeviceId([2; 32]);
 
 fn family() -> GroupState {
+    let (group, ops) = family_ops();
+    fold(group, &ops, &AcceptAll)
+}
+
+/// The signed history behind `family`, to extend in a test.
+fn family_ops() -> (GroupId, Vec<sovra_core::group::MembershipOp>) {
     let nonce = [9; 16];
     let group = GroupId::derive(&MUM, &nonce);
     let unsigned = UnsignedOp {
@@ -65,7 +71,7 @@ fn family() -> GroupState {
         let draft = fold(group, &ops, &AcceptAll).draft(MUM, Timestamp(2), body);
         ops.push(draft.sign(Signature([0; 64])));
     }
-    fold(group, &ops, &AcceptAll)
+    (group, ops)
 }
 
 fn dads_detail() -> SharedDetail {
@@ -128,12 +134,16 @@ fn page(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App, id: &str) {
     if window.try_find(button.clone()).is_none() {
         press(window, cx, "groups-more-pages");
     }
-    press(window, cx, &button);
+    press(window, cx, button);
 }
 
 /// Scrolls the Groups page until the control is fully on screen, then clicks it.
-fn press(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App, id: &str) {
-    let button = gpui_kit::SharedString::from(id.to_owned());
+fn press(
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+    id: impl Into<gpui_kit::ElementId>,
+) {
+    let button: gpui_kit::ElementId = id.into();
     for _ in 0..60 {
         let pane = window.find("groups-scroll").bounds();
         let target = window.find(button.clone()).bounds();
@@ -1345,7 +1355,7 @@ fn the_page_keeps_it_simple_and_asks_before_deleting(cx: &mut TestAppContext) {
         assert!(card.bottom() <= form.top(), "the result comes first");
         assert!(window.find("groups-invite-warning").visible());
         assert!(
-            window.try_find("groups-invite-admin").is_none(),
+            window.try_find("groups-invite-computer").is_none(),
             "extra ways to invite wait behind a toggle"
         );
     })
@@ -1516,7 +1526,7 @@ fn artifact_sharing_and_keeping_wait_for_confirmation_and_allow_retry(cx: &mut T
     shared.title = letter.title;
     shared.kind = letter.kind;
     shared.language = letter.language;
-    shared.content = letter.content;
+    shared.content = letter.content.into();
     group_event(&events, GroupEvent::Artifacts(vec![dads_list(), shared]));
     settle(cx);
     cx.update_window(window.into(), |_, window, cx| {
@@ -1657,7 +1667,7 @@ fn changes_to_a_private_artifact_confirm_in_the_original_audience(cx: &mut TestA
     changed.title = local.title;
     changed.kind = local.kind;
     changed.language = local.language;
-    changed.content = local.content;
+    changed.content = local.content.into();
     group_event(&events, GroupEvent::Artifacts(vec![changed]));
     settle(cx);
     cx.update_window(window.into(), |_, window, cx| {
@@ -1706,6 +1716,7 @@ fn waiting_for_mum() -> sovra_core::group::JoinWaiting {
         group_name: "Family".into(),
         inviter_name: "Mum".into(),
         tries: 2,
+        backups: 0,
     }
 }
 
@@ -2469,4 +2480,656 @@ fn a_chat_message_is_shared_with_a_group_in_one_press(cx: &mut TestAppContext) {
         );
     })
     .expect("window open");
+}
+
+/// The family, with Dad's role changed to `role` by Mum.
+fn family_with_dad_as(role: Role) -> GroupState {
+    let (group, mut ops) = family_ops();
+    let draft = fold(group, &ops, &AcceptAll).draft(
+        MUM,
+        Timestamp(4),
+        MembershipBody::ChangeRole {
+            person: PersonId([20; 32]),
+            role,
+        },
+    );
+    ops.push(draft.sign(Signature([0; 64])));
+    fold(group, &ops, &AcceptAll)
+}
+
+fn in_group_as(events: &async_channel::Sender<Event>, this_computer: DeviceId, group: GroupState) {
+    group_event(
+        events,
+        GroupEvent::Loaded {
+            this_computer,
+            group: Some(group),
+        },
+    );
+    group_event(events, GroupEvent::Knowledge(vec![dads_detail()]));
+    group_event(events, connected(false));
+}
+
+#[gpui_kit::test]
+fn when_groups_cannot_start_the_page_says_why_and_tries_again(cx: &mut TestAppContext) {
+    let (window, shell, commands, events) = open(cx, 1280., 2400.);
+    group_event(&events, GroupEvent::Unavailable(GroupProblem::NoKeychain));
+    settle(cx);
+    drain(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+        window.render_frame(cx);
+        assert!(window.find("groups-unavailable").visible());
+        assert_eq!(
+            window
+                .find("groups-unavailable-why")
+                .label()
+                .map(str::to_owned),
+            Some(GroupProblem::NoKeychain.message().to_owned()),
+            "it says what is wrong instead of 'Getting your group ready…'"
+        );
+        window.click("groups-try-again", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("groups-try-again").disabled(),
+            Some(true),
+            "one try at a time"
+        );
+    })
+    .expect("window open");
+    assert!(drain(&commands).contains(&Command::Group(GroupCommand::Load)));
+
+    // Still not ready: the button comes back.
+    group_event(&events, GroupEvent::Unavailable(GroupProblem::NoKeychain));
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_ne!(window.find("groups-try-again").disabled(), Some(true));
+    })
+    .expect("window open");
+
+    // The keychain was unlocked: the group appears.
+    in_group_as(&events, MUM, family());
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("groups-unavailable").is_none());
+        assert!(window.find("groups-header").visible());
+    })
+    .expect("window open");
+}
+
+#[gpui_kit::test]
+fn an_admin_chooses_what_each_person_can_do(cx: &mut TestAppContext) {
+    let (window, shell, commands, events) = open(cx, 1280., 2400.);
+    in_group_as(&events, MUM, family());
+    settle(cx);
+    drain(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+        window.render_frame(cx);
+        page(window, cx, "people");
+        assert!(
+            window.try_find("groups-role-choices-0").is_none(),
+            "no picker on yourself"
+        );
+        assert!(window.find("groups-role-choices-1").visible());
+        assert_eq!(
+            window.find("groups-role-explained-1").label(),
+            Some(sovra_core::group::role_explained(Role::Member))
+        );
+        press(window, cx, "groups-role-viewer-1");
+    })
+    .expect("window open");
+    assert!(
+        drain(&commands).contains(&Command::Group(GroupCommand::ChangeRole {
+            person: PersonId([20; 32]),
+            role: Role::Viewer,
+        }))
+    );
+    group_event(
+        &events,
+        GroupEvent::Changed(family_with_dad_as(Role::Viewer)),
+    );
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("groups-role-explained-1").label(),
+            Some(sovra_core::group::role_explained(Role::Viewer))
+        );
+        page(window, cx, "invite");
+        press(window, cx, "groups-invite-name");
+        window.input("Babysitter", cx);
+        window.render_frame(cx);
+        press(window, cx, "groups-invite-role-contributor-0");
+        assert_eq!(
+            window.find("groups-invite-role-explained-0").label(),
+            Some(sovra_core::group::role_explained(Role::Contributor))
+        );
+        press(window, cx, "groups-invite-member");
+    })
+    .expect("window open");
+    assert!(
+        drain(&commands).contains(&Command::Group(GroupCommand::InvitePerson {
+            name: "Babysitter".into(),
+            role: Role::Contributor,
+        }))
+    );
+}
+
+#[gpui_kit::test]
+fn a_shared_note_is_corrected_in_place_and_the_words_wait_until_saved(cx: &mut TestAppContext) {
+    let (window, shell, commands, events) = open(cx, 1280., 2400.);
+    in_group_as(&events, MUM, family());
+    settle(cx);
+    drain(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+        window.render_frame(cx);
+        press(window, cx, ("groups-correct", 0usize).into_id());
+        assert!(window.find(("groups-correct-form", 0usize)).visible());
+        assert_eq!(
+            window.find(("groups-correct-save", 0usize)).disabled(),
+            Some(true),
+            "nothing changed yet"
+        );
+        press(window, cx, "groups-correct-input");
+        window.input(" — moved to 14 March", cx);
+        window.render_frame(cx);
+        press(window, cx, ("groups-correct-save", 0usize).into_id());
+    })
+    .expect("window open");
+    let corrected = "The boiler service is booked for 12 March — moved to 14 March";
+    assert!(
+        drain(&commands).contains(&Command::Group(GroupCommand::Correct {
+            details: vec![OpHash([7; 32])],
+            text: corrected.into(),
+        }))
+    );
+    // Not saved yet: the box stays open with the words in it.
+    group_event(&events, GroupEvent::Knowledge(vec![dads_detail()]));
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find(("groups-correct-form", 0usize)).visible());
+    })
+    .expect("window open");
+    let mut fixed = dads_detail();
+    fixed.id = OpHash([8; 32]);
+    fixed.author = MUM;
+    fixed.text = corrected.into();
+    fixed.replaces = vec![OpHash([7; 32])];
+    group_event(&events, GroupEvent::Knowledge(vec![fixed]));
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("groups-correct-form", 0usize)).is_none());
+    })
+    .expect("window open");
+}
+
+#[gpui_kit::test]
+fn viewers_read_only_and_are_told_so(cx: &mut TestAppContext) {
+    let (window, shell, _commands, events) = open(cx, 1280., 2400.);
+    in_group_as(&events, DAD, family_with_dad_as(Role::Viewer));
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+        window.render_frame(cx);
+        assert!(window.find("groups-role-notice").visible());
+        assert!(window.find(("groups-detail", 0usize)).visible(), "can read");
+        assert!(window.try_find("groups-share-input").is_none());
+        assert!(window.try_find(("groups-correct", 0usize)).is_none());
+        assert!(window.try_find(("groups-agree", 0usize)).is_none());
+    })
+    .expect("window open");
+}
+
+#[gpui_kit::test]
+fn your_own_relay_is_typed_checked_and_can_be_undone(cx: &mut TestAppContext) {
+    let (window, shell, commands, events) = open(cx, 1280., 2400.);
+    in_group_as(&events, MUM, family());
+    settle(cx);
+    drain(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+        window.render_frame(cx);
+        assert!(window.try_find("groups-relay").is_none(), "tucked away");
+        press(window, cx, "groups-relay-toggle");
+        assert!(
+            window
+                .find("groups-relay-now")
+                .label()
+                .is_some_and(|said| said.contains("standard relays"))
+        );
+        assert_eq!(window.find("groups-relay-save").disabled(), Some(true));
+        press(window, cx, "groups-relay-input");
+        window.input("http://relay.example.com", cx);
+        window.render_frame(cx);
+        assert!(window.find("groups-relay-problem").visible());
+        assert_eq!(window.find("groups-relay-save").disabled(), Some(true));
+    })
+    .expect("window open");
+    assert!(
+        drain(&commands).is_empty(),
+        "nothing sent for a bad address"
+    );
+
+    // Starting again with a fresh window keeps the steps simple to follow.
+    let (window, shell, commands, events) = open(cx, 1280., 2400.);
+    in_group_as(&events, MUM, family());
+    settle(cx);
+    drain(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+        window.render_frame(cx);
+        press(window, cx, "groups-relay-toggle");
+        press(window, cx, "groups-relay-input");
+        window.input("relay.example.com", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("groups-relay-problem").is_none());
+        press(window, cx, "groups-relay-save");
+    })
+    .expect("window open");
+    assert!(
+        drain(&commands).contains(&Command::Group(GroupCommand::SetRelay {
+            relay: "relay.example.com".into()
+        }))
+    );
+    group_event(
+        &events,
+        GroupEvent::Relay(Some("https://relay.example.com/".into())),
+    );
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("groups-relay-now").label(),
+            Some("Using your own relay: https://relay.example.com/")
+        );
+        press(window, cx, "groups-relay-default");
+    })
+    .expect("window open");
+    assert!(
+        drain(&commands).contains(&Command::Group(GroupCommand::SetRelay {
+            relay: String::new()
+        }))
+    );
+}
+
+#[gpui_kit::test]
+fn roles_corrections_relays_and_problems_fit_every_window_and_double_text(cx: &mut TestAppContext) {
+    fn inside_column(window: &gpui_kit::Window, ids: &[gpui_kit::ElementId], what: &str) {
+        let column = window.find("groups-column").bounds();
+        for id in ids {
+            let bounds = window.find(id.clone()).bounds();
+            assert!(
+                bounds.size.width <= column.size.width + px(1.),
+                "{what}: {id:?} is wider than the groups column"
+            );
+            assert!(
+                bounds.origin.x >= column.origin.x - px(1.),
+                "{what}: {id:?} starts outside the groups column"
+            );
+        }
+    }
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+            let what = format!("{mode:?} {width}x{height}@{scale}");
+            let restyle = |cx: &mut TestAppContext| {
+                cx.update(|cx| {
+                    Theme::change(mode, None, cx);
+                    design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+                });
+            };
+
+            let (window, shell, _commands, events) = open(cx, width, height);
+            restyle(cx);
+            group_event(&events, GroupEvent::Unavailable(GroupProblem::NoKeychain));
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+                window.render_frame(cx);
+                inside_column(
+                    window,
+                    &["groups-unavailable".into(), "groups-try-again".into()],
+                    &what,
+                );
+            })
+            .expect("window open");
+
+            in_group_as(&events, MUM, family());
+            group_event(
+                &events,
+                GroupEvent::Relay(Some(format!("https://{}.example.com/", "r".repeat(200)))),
+            );
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                press(window, cx, ("groups-correct", 0usize).into_id());
+                press(window, cx, "groups-relay-toggle");
+                inside_column(
+                    window,
+                    &[
+                        ("groups-correct-form", 0usize).into_id(),
+                        ("groups-correct-save", 0usize).into_id(),
+                        "groups-relay".into(),
+                        "groups-relay-now".into(),
+                        "groups-relay-input".into(),
+                        "groups-relay-default".into(),
+                    ],
+                    &what,
+                );
+                page(window, cx, "people");
+                inside_column(
+                    window,
+                    &[
+                        "groups-role-choices-1".into(),
+                        "groups-role-admin-1".into(),
+                        "groups-role-explained-1".into(),
+                    ],
+                    &what,
+                );
+                page(window, cx, "invite");
+                inside_column(
+                    window,
+                    &[
+                        "groups-invite-role-choices-0".into(),
+                        "groups-invite-role-contributor-0".into(),
+                    ],
+                    &what,
+                );
+            })
+            .expect("window open");
+
+            let (window, shell, _commands, events) = open(cx, width, height);
+            restyle(cx);
+            in_group_as(&events, DAD, family_with_dad_as(Role::Contributor));
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+                window.render_frame(cx);
+                inside_column(window, &["groups-role-notice".into()], &what);
+            })
+            .expect("window open");
+        }
+    }
+}
+
+trait IntoId {
+    fn into_id(self) -> gpui_kit::ElementId;
+}
+
+impl IntoId for (&'static str, usize) {
+    fn into_id(self) -> gpui_kit::ElementId {
+        self.into()
+    }
+}
+
+#[gpui_kit::test]
+fn pressing_start_the_group_twice_starts_one_group(cx: &mut TestAppContext) {
+    let (window, shell, commands, events) = open(cx, 1280., 2400.);
+    group_event(
+        &events,
+        GroupEvent::Loaded {
+            this_computer: MUM,
+            group: None,
+        },
+    );
+    settle(cx);
+    drain(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+        window.render_frame(cx);
+        window.click("groups-choose-start", cx);
+        window.render_frame(cx);
+        // Two presses land before the runtime has said the group exists.
+        window.click("groups-create", cx);
+        window.click("groups-create", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("groups-create").disabled(), Some(true));
+        assert_eq!(window.find("groups-create").label(), Some("Starting…"));
+    })
+    .expect("window open");
+    let created = drain(&commands)
+        .iter()
+        .filter(|command| matches!(command, Command::Group(GroupCommand::Create { .. })))
+        .count();
+    assert_eq!(created, 1, "a second press must not start a second group");
+    // A refusal lets the person try again.
+    group_event(
+        &events,
+        GroupEvent::Problem(GroupProblem::Other("Give the group a name.".into())),
+    );
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_ne!(window.find("groups-create").disabled(), Some(true));
+    })
+    .expect("window open");
+}
+
+#[gpui_kit::test]
+fn a_leave_question_does_not_follow_you_into_another_group(cx: &mut TestAppContext) {
+    let (window, shell, commands, events) = open(cx, 1280., 2400.);
+    group_event(
+        &events,
+        GroupEvent::Memberships(vec![
+            membership("Family", 0, 2, true),
+            membership("Work", 7, 12, false),
+        ]),
+    );
+    group_event(
+        &events,
+        GroupEvent::Loaded {
+            this_computer: MUM,
+            group: Some(family()),
+        },
+    );
+    settle(cx);
+    drain(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+        window.render_frame(cx);
+        page(window, cx, "people");
+        press(window, cx, "groups-leave-ask");
+        assert!(window.find("groups-leave-confirm").visible());
+    })
+    .expect("window open");
+    // The other group comes on screen with the question still unanswered.
+    group_event(
+        &events,
+        GroupEvent::Memberships(vec![
+            membership("Family", 0, 2, false),
+            membership("Work", 7, 12, true),
+        ]),
+    );
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        page(window, cx, "people");
+        assert!(
+            window.try_find("groups-leave-confirm").is_none(),
+            "the question was asked about the other group"
+        );
+        assert!(window.try_find("groups-leave").is_none());
+    })
+    .expect("window open");
+    assert!(!drain(&commands).contains(&Command::Group(GroupCommand::Leave)));
+}
+
+#[gpui_kit::test]
+fn a_note_saved_after_an_unrelated_problem_is_still_shown_as_shared(cx: &mut TestAppContext) {
+    let (window, shell, commands, events) = open(cx, 1280., 2400.);
+    group_event(
+        &events,
+        GroupEvent::Loaded {
+            this_computer: MUM,
+            group: Some(family()),
+        },
+    );
+    settle(cx);
+    drain(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+        window.render_frame(cx);
+        window.click("groups-share-input", cx);
+        window.input("Bins go out on Thursday", cx);
+        window.render_frame(cx);
+        window.click("groups-share", cx);
+    })
+    .expect("window open");
+    settle(cx);
+    drain(&commands);
+    // Something else went wrong meanwhile; the note itself is then saved.
+    group_event(
+        &events,
+        GroupEvent::Problem(GroupProblem::Other("That invite ran out.".into())),
+    );
+    let mut saved = dads_detail();
+    saved.author = MUM;
+    saved.id = OpHash([8; 32]);
+    saved.text = "Bins go out on Thursday".into();
+    group_event(&events, GroupEvent::Knowledge(vec![saved]));
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .find("groups-share-status")
+                .label()
+                .is_some_and(|label| label.starts_with("Shared.")),
+            "the note is in the list, so it is not offered for sharing again"
+        );
+        assert_eq!(window.find("groups-share").disabled(), Some(true));
+    })
+    .expect("window open");
+}
+
+#[gpui_kit::test]
+fn a_circle_keeps_its_name_and_people_until_it_is_saved(cx: &mut TestAppContext) {
+    let (window, shell, commands, events) = open(cx, 1280., 3200.);
+    group_event(
+        &events,
+        GroupEvent::Loaded {
+            this_computer: MUM,
+            group: Some(family()),
+        },
+    );
+    settle(cx);
+    drain(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+        window.render_frame(cx);
+        page(window, cx, "departments");
+        // A name with no letter or number says so instead of doing nothing.
+        window.click("groups-department-name", cx);
+        window.input("!!!", cx);
+        window.click("groups-department-save", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("groups-department-problem").label(),
+            Some("A circle's name needs at least one letter or number.")
+        );
+    })
+    .expect("window open");
+    assert!(
+        !drain(&commands)
+            .iter()
+            .any(|command| matches!(command, Command::Group(GroupCommand::SetDepartment { .. })))
+    );
+}
+
+#[gpui_kit::test]
+fn an_existing_circle_is_found_by_its_name_and_the_form_waits_for_the_save(
+    cx: &mut TestAppContext,
+) {
+    let (window, shell, commands, events) = open(cx, 1280., 3200.);
+    // A circle whose saved id is not what its name would make today.
+    let mut roster = family();
+    let slug = sovra_core::swarm::department::DepartmentId::new("old-legal-id").expect("valid");
+    let id = sovra_core::group::department_ref(&roster.group, &slug);
+    let me = roster.owner_of(&MUM).expect("Mum").person;
+    roster.departments.insert(
+        id,
+        sovra_core::group::GroupDepartment {
+            slug,
+            name: "Legal".into(),
+            members: BTreeSet::new(),
+            ever: BTreeSet::new(),
+        },
+    );
+    group_event(
+        &events,
+        GroupEvent::Loaded {
+            this_computer: MUM,
+            group: Some(roster.clone()),
+        },
+    );
+    settle(cx);
+    drain(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+        window.render_frame(cx);
+        page(window, cx, "departments");
+        window.click(("groups-department-person", 0usize), cx);
+        window.click("groups-department-name", cx);
+        window.input("  legal ", cx);
+        window.click("groups-department-save", cx);
+        window.render_frame(cx);
+    })
+    .expect("window open");
+    settle(cx);
+    let sent = drain(&commands);
+    let saved = sent.iter().find_map(|command| match command {
+        Command::Group(GroupCommand::SetDepartment { slug, members, .. }) => {
+            Some((slug.as_str().to_owned(), members.clone()))
+        }
+        _ => None,
+    });
+    let (saved_slug, members) = saved.expect("the circle is sent");
+    assert_eq!(
+        saved_slug, "old-legal-id",
+        "the circle shown as Legal is changed, not a new one made"
+    );
+    assert_eq!(members.len(), 1);
+    // A refusal keeps everything in place.
+    group_event(
+        &events,
+        GroupEvent::Problem(GroupProblem::Other("Only an admin can do that.".into())),
+    );
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("groups-department-save", cx);
+    })
+    .expect("window open");
+    settle(cx);
+    assert!(
+        drain(&commands).iter().any(|command| matches!(
+            command,
+            Command::Group(GroupCommand::SetDepartment { slug, members, .. })
+                if slug.as_str() == "old-legal-id" && members.len() == 1
+        )),
+        "the name and the ticked people are still there to send again"
+    );
+    // Saved: the form is emptied for the next circle.
+    if let Some(circle) = roster.departments.get_mut(&id) {
+        circle.members = members;
+    }
+    let _ = me;
+    group_event(&events, GroupEvent::Changed(roster));
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("groups-department-save", cx);
+    })
+    .expect("window open");
+    settle(cx);
+    assert!(
+        !drain(&commands)
+            .iter()
+            .any(|command| matches!(command, Command::Group(GroupCommand::SetDepartment { .. }))),
+        "a saved circle empties the form"
+    );
 }

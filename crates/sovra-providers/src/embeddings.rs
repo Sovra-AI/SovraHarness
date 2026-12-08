@@ -10,7 +10,7 @@ use sovra_core::file_index::{
 use sovra_core::models::{ModelConnection, ModelSecret, ModelWork, ProviderKind};
 
 use crate::ModelRepository;
-use crate::connection::{authorize, client, endpoint};
+use crate::connection::{authorize, endpoint};
 use crate::transport::read_json;
 
 #[derive(Debug)]
@@ -18,6 +18,9 @@ pub struct HttpEmbedder {
     connection: ModelConnection,
     secret: ModelSecret,
     target: EmbeddingTarget,
+    /// The repository's shared client: a new embedder is made for every batch,
+    /// and each must not open a new connection.
+    http: reqwest::Client,
 }
 
 impl HttpEmbedder {
@@ -30,7 +33,11 @@ impl HttpEmbedder {
         let resolved = repository
             .resolve_destination(target, ModelWork::Embeddings)
             .map_err(|e| IndexError(e.to_string()))?;
+        let http = repository
+            .http_client(&resolved.connection)
+            .map_err(|e| IndexError(e.to_string()))?;
         Ok(Self {
+            http,
             connection: resolved.connection,
             secret: resolved.secret,
             target: target.clone(),
@@ -67,9 +74,10 @@ impl TextEmbedder for HttpEmbedder {
                 ));
             }
         };
-        let http = client(&self.connection).map_err(|e| IndexError(e.to_string()))?;
         let request = authorize(
-            http.post(endpoint(&self.connection, suffix)).json(&body),
+            self.http
+                .post(endpoint(&self.connection, suffix))
+                .json(&body),
             &self.connection,
             &self.secret,
         );

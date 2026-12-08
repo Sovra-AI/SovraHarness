@@ -1,5 +1,5 @@
 //! Private, authenticated, bounded local IPC behind the stdio MCP transport.
-use super::{Incoming, MAX_FRAME, MAX_RESPONSE, REQUEST_TIMEOUT};
+use super::{CREDENTIAL_TIMEOUT, Incoming, MAX_FRAME, MAX_RESPONSE, REQUEST_TIMEOUT};
 use crate::private_storage::{
     io_error, private_directory, private_file, random_secret, read_private, write_private,
 };
@@ -44,26 +44,9 @@ pub(super) struct Active {
 impl Active {
     pub(super) async fn open(directory: &Path) -> Result<Self, String> {
         let root = directory.to_owned();
-        let lock = tokio::task::spawn_blocking(move || {
-            private_directory(&root)?;
-            let lock_path = root.join("owner.lock");
-            if lock_path.exists() {
-                private_file(&lock_path)?;
-            }
-            let mut options = std::fs::OpenOptions::new();
-            options.read(true).write(true).create(true).truncate(false);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt as _;
-                options.mode(0o600);
-            }
-            let file = options.open(lock_path).map_err(|error| io_error(&error))?;
-            file.try_lock()
-                .map_err(|_| "Another Sovra instance owns development mode.".to_owned())?;
-            Ok::<_, String>(file)
-        })
-        .await
-        .map_err(|_| "Development setup task failed.".to_owned())??;
+        let lock = tokio::task::spawn_blocking(move || owner_lock(&root))
+            .await
+            .map_err(|_| "Development setup task failed.".to_owned())??;
         let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
             .await
             .map_err(|error| io_error(&error))?;
@@ -92,6 +75,48 @@ impl Active {
         {
             tracing::warn!(%error, "could not remove development endpoint; listener is revoked");
         }
+    }
+}
+
+/// Takes the lock that says this app owns development mode in `root`. Blocking.
+fn owner_lock(root: &Path) -> Result<File, String> {
+    private_directory(root)?;
+    let lock_path = root.join("owner.lock");
+    if lock_path.exists() {
+        private_file(&lock_path)?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let file = options.open(lock_path).map_err(|error| io_error(&error))?;
+    file.try_lock()
+        .map_err(|_| "Another Sovra instance owns development mode.".to_owned())?;
+    Ok(file)
+}
+
+/// Removes a descriptor left by a run that ended without closing (a crash).
+/// The bridge would otherwise send that run's token to whatever listens on its
+/// old port now. Nothing is touched while another app holds the owner lock.
+pub(super) async fn remove_stale(directory: &Path) {
+    let root = directory.to_owned();
+    let removed = tokio::task::spawn_blocking(move || {
+        let descriptor = root.join("endpoint.json");
+        if std::fs::symlink_metadata(&descriptor).is_err() {
+            return false;
+        }
+        let Ok(_lock) = owner_lock(&root) else {
+            return false;
+        };
+        std::fs::remove_file(descriptor).is_ok()
+    })
+    .await
+    .unwrap_or(false);
+    if removed {
+        tracing::info!("removed a development endpoint left by an earlier run");
     }
 }
 
@@ -138,7 +163,9 @@ pub(super) async fn serve_connection(
     generation: String,
     incoming: Sender<Incoming>,
 ) -> Result<(), String> {
-    let bytes = read_frame(&mut stream, MAX_FRAME).await?;
+    let bytes = tokio::time::timeout(CREDENTIAL_TIMEOUT, read_frame(&mut stream, MAX_FRAME))
+        .await
+        .map_err(|_| "Development client sent no request in time.".to_owned())??;
     let envelope: Envelope =
         serde_json::from_slice(&bytes).map_err(|_| "Invalid development request")?;
     if envelope.token.len() != token.len()
@@ -151,29 +178,52 @@ pub(super) async fn serve_connection(
     {
         return Err("Invalid development credential.".into());
     }
-    envelope.request.validate().map_err(str::to_owned)?;
-    let (reply, receiver) = oneshot::channel();
-    incoming
-        .try_send(Incoming {
-            generation,
-            request: envelope.request,
-            reply,
-        })
-        .map_err(|_| "Development mode is busy")?;
-    let result = tokio::select! {
-        result = receiver => result.unwrap_or_else(|_| Err("Request expired or development mode was disabled; inspect before retrying an action.".into())),
-        _ = stream.read_u8() => return Err("Development client disconnected or sent extra input.".into()),
+    // The credential was right, so from here every refusal is told to the
+    // client in its own words. (A wrong credential gets silence, above.)
+    let Some(result) = answer(&mut stream, generation, envelope.request, &incoming).await else {
+        return Err("Development client disconnected or sent extra input.".into());
     };
     let mut bytes =
         serde_json::to_vec(&result).map_err(|_| "Could not encode development reply")?;
     if bytes.len() >= MAX_RESPONSE {
-        return Err("UI snapshot exceeds the response limit.".into());
+        bytes = serde_json::to_vec(&Err::<serde_json::Value, _>(RESPONSE_TOO_LARGE))
+            .map_err(|_| "Could not encode development reply")?;
     }
     bytes.push(b'\n');
     stream
         .write_all(&bytes)
         .await
         .map_err(|error| io_error(&error))
+}
+
+const RESPONSE_TOO_LARGE: &str = "UI snapshot exceeds the response limit.";
+pub(super) const BUSY_TEXT: &str = "Development mode is busy; inspect again shortly.";
+
+/// The reply for one authenticated request; `None` when the client went away.
+async fn answer(
+    stream: &mut TcpStream,
+    generation: String,
+    request: UiRequest,
+    incoming: &Sender<Incoming>,
+) -> Option<Result<serde_json::Value, String>> {
+    if let Err(problem) = request.validate() {
+        return Some(Err(problem.to_owned()));
+    }
+    let (reply, receiver) = oneshot::channel();
+    if incoming
+        .try_send(Incoming {
+            generation,
+            request,
+            reply,
+        })
+        .is_err()
+    {
+        return Some(Err(BUSY_TEXT.to_owned()));
+    }
+    tokio::select! {
+        result = receiver => Some(result.unwrap_or_else(|_| Err("Request expired or development mode was disabled; inspect before retrying an action.".into()))),
+        _ = stream.read_u8() => None,
+    }
 }
 
 pub(super) async fn call(

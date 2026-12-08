@@ -8,6 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Free disk space before a model download.
+fs2 = { workspace = true }
 tempfile = { workspace = true }
 serialport = { workspace = true }
 russh = { workspace = true }
@@ -26,7 +28,7 @@ sovra-adk = { workspace = true }
 sovra-core = { workspace = true }
 sovra-providers = { workspace = true }
 thiserror = { workspace = true }
-time = { workspace = true, features = ["local-offset"] }
+jiff = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }

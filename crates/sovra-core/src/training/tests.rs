@@ -139,6 +139,27 @@ fn a_snapshot_carries_the_whole_page_and_replaces_what_was_there() {
             running: true,
         }),
         outlets: ModelOutletState::default(),
+        knowledge: Some(KnowledgeOverview {
+            sources: vec![MarkedSource {
+                origin: KnowledgeOrigin::Folder,
+                name: "Recipes".into(),
+                bytes: 4096,
+            }],
+            more_sources: 0,
+            bytes: 4096,
+            trimmed: false,
+        }),
+        knowledge_busy: true,
+        pool_set: Some(PoolSet {
+            folder: "/data/training/knowledge-set".into(),
+            parts: 1,
+            bytes: 4096,
+            written_at_ms: 7,
+        }),
+        tune: tune::TuneState {
+            available: true,
+            ..tune::TuneState::default()
+        },
     };
     let mut state = TrainingState::default();
     state.apply(&TrainingEvent::new(full.clone()));

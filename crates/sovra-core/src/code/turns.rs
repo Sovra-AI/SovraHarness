@@ -1,9 +1,11 @@
 //! What a Code session shows while the helper works: the conversation, each tool
 //! call with its approval state, changes and output, and the todo list. Folded from
-//! runtime events; the runtime never keeps a second copy for the UI.
+//! runtime events. Runtime persistence and the UI fold the same pure reducer
+//! independently; they never share mutable view state.
 
 use super::diff::FileChange;
 use super::tools::{TodoItem, TodoStatus};
+use serde::{Deserialize, Serialize};
 
 /// Entries one session keeps on screen; older ones scroll away for good.
 pub const MAX_ENTRIES: usize = 600;
@@ -28,7 +30,7 @@ pub enum CodeAnswer {
 }
 
 /// What kind of tool call a row shows; picks its icon and how it expands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CallKind {
     /// Reading, listing, finding or searching.
     Look,
@@ -40,11 +42,13 @@ pub enum CallKind {
     Service,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CallState {
     /// Waiting on the approval card.
     Asking,
     Running,
+    /// Owned by the session after the model's tool call has returned.
+    Background,
     Done,
     Declined,
     /// A rule or the mode refused it without asking.
@@ -54,12 +58,12 @@ pub enum CallState {
 
 impl CallState {
     pub fn settled(self) -> bool {
-        !matches!(self, Self::Asking | Self::Running)
+        !matches!(self, Self::Asking | Self::Running | Self::Background)
     }
 }
 
 /// One tool call as the transcript shows it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodeCall {
     pub call_id: String,
     pub kind: CallKind,
@@ -73,7 +77,7 @@ pub struct CodeCall {
     pub change: Option<FileChange>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CodeEntry {
     /// The developer's message.
     Prompt(String),
@@ -91,14 +95,19 @@ pub enum CodeEntry {
 }
 
 /// One session's live transcript.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodeTranscript {
     pub entries: Vec<CodeEntry>,
+    /// Absolute positions remain stable when the bounded visible prefix expires.
+    #[serde(default)]
+    pub removed_entries: usize,
     pub running: bool,
     pub todos: Vec<TodoItem>,
     /// Whether the latest turn changed files that Undo can restore.
     pub undoable: bool,
     /// What the model's stream was last doing, for the status while it works.
+    /// Never saved: a restored session is waiting, not mid-stream.
+    #[serde(skip)]
     pub live: Live,
 }
 
@@ -110,6 +119,8 @@ pub enum Live {
     Deciding,
     Thinking,
     Writing,
+    /// Spelling out a file change or command (tool-call arguments on the wire).
+    Preparing,
 }
 
 /// What the helper is doing right now, in plain words, for the status that replaces a
@@ -212,7 +223,85 @@ fn state_label_words(state: CallState) -> &'static str {
         CallState::Failed => "didn't work",
         CallState::Refused => "refused",
         CallState::Running => "running",
+        CallState::Background => "running in the background",
         CallState::Asking => "waiting for you",
+    }
+}
+
+/// Every session's transcript, each behind a shared handle.
+///
+/// The Code page draws from the transcript on every frame and cannot hold the
+/// state borrowed while it builds its rows, so it used to copy the whole
+/// conversation (every prompt, reply, tool output and diff line) once per
+/// event. It now takes [`Self::shared`], which copies nothing. A change copies
+/// the transcript only if a reader still holds the old one, so a reader lets
+/// go of its handle before the next event is folded in.
+///
+/// Reads and writes look like the map this replaced.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Transcripts(std::collections::BTreeMap<String, std::sync::Arc<CodeTranscript>>);
+
+impl Transcripts {
+    pub fn get(&self, session_id: &str) -> Option<&CodeTranscript> {
+        self.0.get(session_id).map(std::sync::Arc::as_ref)
+    }
+
+    /// The session's transcript to keep across a frame without copying it.
+    pub fn shared(&self, session_id: &str) -> Option<std::sync::Arc<CodeTranscript>> {
+        self.0.get(session_id).cloned()
+    }
+
+    pub fn insert(
+        &mut self,
+        session_id: String,
+        transcript: CodeTranscript,
+    ) -> Option<CodeTranscript> {
+        self.0
+            .insert(session_id, std::sync::Arc::new(transcript))
+            .map(std::sync::Arc::unwrap_or_clone)
+    }
+
+    pub fn remove(&mut self, session_id: &str) -> Option<CodeTranscript> {
+        self.0
+            .remove(session_id)
+            .map(std::sync::Arc::unwrap_or_clone)
+    }
+
+    /// The session's transcript to change, made empty first when it is new.
+    /// Copies it only while a reader still holds a handle from [`Self::shared`].
+    pub fn entry_mut(&mut self, session_id: &str) -> &mut CodeTranscript {
+        if !self.0.contains_key(session_id) {
+            self.0
+                .insert(session_id.to_owned(), std::sync::Arc::default());
+        }
+        let shared = self
+            .0
+            .get_mut(session_id)
+            .expect("the transcript was added just above when it was missing");
+        std::sync::Arc::make_mut(shared)
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &CodeTranscript)> {
+        self.0
+            .iter()
+            .map(|(session_id, transcript)| (session_id.as_str(), transcript.as_ref()))
+    }
+}
+
+impl std::ops::Index<&str> for Transcripts {
+    type Output = CodeTranscript;
+
+    /// Panics when the session has no transcript, as a map does; tests use it.
+    fn index(&self, session_id: &str) -> &CodeTranscript {
+        &self.0[session_id]
     }
 }
 
@@ -250,7 +339,8 @@ impl CodeTranscript {
                     if call.kind == CallKind::Command {
                         commands_run += 1;
                     }
-                } else {
+                } else if call.state != CallState::Background {
+                    // A background command belongs to the session, not this step.
                     running = Some(call);
                 }
             }
@@ -269,6 +359,12 @@ impl CodeTranscript {
                     ("Thinking…".to_owned(), thought.and_then(last_line))
                 }
                 Live::Writing => ("Writing the reply…".to_owned(), None),
+                // Tool-call arguments stream without anything to show until the step
+                // ends; a long file looked like a stall before this state existed.
+                Live::Preparing => (
+                    "Preparing the next step…".to_owned(),
+                    Some("Writing out a file change or a command to run".to_owned()),
+                ),
                 Live::Deciding if turn.is_empty() => {
                     ("Reading your request and planning…".to_owned(), None)
                 }
@@ -295,6 +391,41 @@ impl CodeTranscript {
             files_changed: self.changes_this_turn().len(),
             commands_run,
             plan,
+        }
+    }
+
+    pub fn cursor(&self) -> usize {
+        self.removed_entries.saturating_add(self.entries.len())
+    }
+
+    /// Rewinds only a prefix still present in the bounded transcript. Older model
+    /// history remains durable, but a missing visible boundary must not be guessed.
+    pub fn rewound(&self, cursor: usize, todos: Vec<TodoItem>) -> Result<Self, String> {
+        let length = cursor
+            .checked_sub(self.removed_entries)
+            .filter(|length| *length <= self.entries.len())
+            .ok_or("That request is outside the retained transcript; its files were preserved.")?;
+        Ok(Self {
+            entries: self.entries[..length].to_vec(),
+            removed_entries: self.removed_entries,
+            todos,
+            running: false,
+            undoable: false,
+            live: Live::Deciding,
+        })
+    }
+
+    /// Processes and approval waiters are not durable. Preserve their visible
+    /// output while making interruption explicit when loading saved history.
+    pub fn recover(&mut self) {
+        self.running = false;
+        for entry in &mut self.entries {
+            if let CodeEntry::Call(call) = entry
+                && !call.state.settled()
+            {
+                call.state = CallState::Failed;
+                call.note = Some("Stopped when this session closed.".into());
+            }
         }
     }
 
@@ -332,6 +463,10 @@ impl CodeTranscript {
         self.live = Live::Deciding;
     }
 
+    pub(super) fn preparing(&mut self) {
+        self.live = Live::Preparing;
+    }
+
     pub(super) fn delta(&mut self, thinking: bool, chunk: &str) {
         self.live = if thinking {
             Live::Thinking
@@ -365,7 +500,17 @@ impl CodeTranscript {
             _ => None,
         });
         match existing {
-            Some(existing) => existing.clone_from(call),
+            Some(existing) => {
+                if existing.state.settled() && !call.state.settled() {
+                    return;
+                }
+                let background =
+                    existing.state == CallState::Background && call.state == CallState::Running;
+                existing.clone_from(call);
+                if background {
+                    existing.state = CallState::Background;
+                }
+            }
             None => self.push(CodeEntry::Call(call.clone())),
         }
     }
@@ -404,10 +549,10 @@ impl CodeTranscript {
                 });
             }
         }
-        // A turn that ends leaves no card waiting and nothing running.
+        // Background commands belong to the session and have their own completion.
         for entry in &mut self.entries {
             if let CodeEntry::Call(call) = entry
-                && !call.state.settled()
+                && matches!(call.state, CallState::Asking | CallState::Running)
             {
                 call.state = CallState::Failed;
                 call.note
@@ -445,6 +590,7 @@ impl CodeTranscript {
     fn push(&mut self, entry: CodeEntry) {
         if self.entries.len() == MAX_ENTRIES {
             self.entries.remove(0);
+            self.removed_entries = self.removed_entries.saturating_add(1);
         }
         self.entries.push(entry);
     }
@@ -452,13 +598,61 @@ impl CodeTranscript {
 
 /// Keeps the end of `output` within [`MAX_OUTPUT_CHARS`], on a character boundary.
 pub fn output_tail(output: &str) -> String {
-    let count = output.chars().count();
-    if count <= MAX_OUTPUT_CHARS {
+    tail_with_note(output, 0)
+}
+
+/// The last [`MAX_OUTPUT_CHARS`] characters of `output`, found from its end, with a
+/// note counting what came before: the part of `output` left out plus `earlier`
+/// characters already dropped.
+fn tail_with_note(output: &str, earlier: usize) -> String {
+    let start = output
+        .char_indices()
+        .rev()
+        .nth(MAX_OUTPUT_CHARS - 1)
+        .map_or(0, |(offset, _)| offset);
+    let skip = earlier + output[..start].chars().count();
+    if skip == 0 {
         return output.to_owned();
     }
-    let skip = count - MAX_OUTPUT_CHARS;
-    let tail: String = output.chars().skip(skip).collect();
-    format!("… {skip} earlier characters not shown\n{tail}")
+    format!(
+        "… {skip} earlier characters not shown\n{}",
+        &output[start..]
+    )
+}
+
+/// The end of a command's output, kept as the output arrives. Gives what
+/// [`output_tail`] gives for the whole output without holding the whole output or
+/// reading it again for every chunk.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OutputTail {
+    /// At least the last [`MAX_OUTPUT_CHARS`] characters received.
+    kept: String,
+    /// Characters dropped from the front of `kept`.
+    dropped: usize,
+}
+
+impl OutputTail {
+    /// Adds the next piece of output.
+    pub fn push(&mut self, chunk: &str) {
+        self.kept.push_str(chunk);
+        // Trimming on every chunk would copy the tail each time; letting it grow to
+        // a few times the limit first keeps the cost proportional to the output.
+        if self.kept.len() > MAX_OUTPUT_CHARS * 8 {
+            let start = self
+                .kept
+                .char_indices()
+                .rev()
+                .nth(MAX_OUTPUT_CHARS - 1)
+                .map_or(0, |(offset, _)| offset);
+            self.dropped += self.kept[..start].chars().count();
+            self.kept.drain(..start);
+        }
+    }
+
+    /// What the call's row shows now.
+    pub fn shown(&self) -> String {
+        tail_with_note(&self.kept, self.dropped)
+    }
 }
 
 #[cfg(test)]
@@ -466,6 +660,73 @@ mod tests {
     use super::{CallKind, CallState, CodeCall, CodeEntry, CodeTranscript, MAX_ENTRIES};
     use crate::code::diff::FileChange;
     use crate::code::tools::{TodoItem, TodoStatus};
+
+    /// 9.2: the Code page shares the transcript instead of copying it, and a
+    /// change copies it only while a reader still holds the old one.
+    #[test]
+    fn a_shared_transcript_is_copied_only_while_a_reader_holds_it() {
+        let mut transcripts = super::Transcripts::default();
+        assert!(transcripts.is_empty());
+        transcripts.entry_mut("s1").start("first");
+        let before = std::ptr::from_ref(transcripts.get("s1").unwrap());
+
+        // No reader: the next change is made in place.
+        transcripts.entry_mut("s1").delta(false, "reply");
+        assert_eq!(std::ptr::from_ref(transcripts.get("s1").unwrap()), before);
+
+        // A reader's handle is the same transcript, not a copy of it.
+        let reader = transcripts.shared("s1").unwrap();
+        assert_eq!(std::sync::Arc::as_ptr(&reader), before);
+        let seen = reader.entries.len();
+        // While it is held, a change leaves what the reader sees untouched.
+        transcripts.entry_mut("s1").start("second");
+        assert_eq!(reader.entries.len(), seen);
+        assert!(transcripts["s1"].entries.len() > seen);
+        // Let go first, as the page does before an event, and nothing is copied.
+        drop(reader);
+        let now = std::ptr::from_ref(transcripts.get("s1").unwrap());
+        transcripts.entry_mut("s1").delta(false, "more");
+        assert_eq!(std::ptr::from_ref(transcripts.get("s1").unwrap()), now);
+
+        // It still reads and writes like the map it replaced.
+        assert_eq!(transcripts.len(), 1);
+        assert_eq!(
+            transcripts.iter().map(|(id, _)| id).collect::<Vec<_>>(),
+            ["s1"]
+        );
+        let taken = transcripts.insert("s1".into(), CodeTranscript::default());
+        assert!(taken.is_some_and(|old| !old.entries.is_empty()));
+        assert_eq!(transcripts.remove("s1"), Some(CodeTranscript::default()));
+        assert_eq!(transcripts.get("s1"), None);
+        assert_eq!(transcripts.shared("s1"), None);
+    }
+
+    #[test]
+    fn rewind_uses_absolute_positions_and_refuses_expired_or_future_boundaries() {
+        let mut transcript = CodeTranscript::default();
+        transcript.start("keep");
+        transcript.delta(false, "kept reply");
+        let cursor = transcript.cursor();
+        transcript.start("discard");
+        transcript.delta(false, "discarded reply");
+        let rewound = transcript.rewound(cursor, Vec::new()).unwrap();
+        assert_eq!(rewound.entries.len(), 2);
+        assert!(!rewound.running);
+        assert!(transcript.rewound(99, Vec::new()).is_err());
+        for _ in 0..MAX_ENTRIES {
+            transcript.start("later");
+        }
+        assert!(transcript.removed_entries > cursor);
+        assert!(transcript.rewound(cursor, Vec::new()).is_err());
+        assert_eq!(
+            transcript
+                .rewound(transcript.cursor(), Vec::new())
+                .unwrap()
+                .entries
+                .len(),
+            MAX_ENTRIES
+        );
+    }
 
     fn call(id: &str, state: CallState) -> CodeCall {
         CodeCall {
@@ -533,6 +794,13 @@ mod tests {
         );
         transcript.todos.clear();
 
+        transcript.preparing();
+        let preparing = transcript.activity();
+        assert_eq!(preparing.headline, "Preparing the next step…");
+        assert_eq!(
+            preparing.detail.as_deref(),
+            Some("Writing out a file change or a command to run")
+        );
         transcript.delta(false, "All green.");
         assert_eq!(transcript.activity().headline, "Writing the reply…");
         transcript.call(&call("3", CallState::Asking));
@@ -696,6 +964,43 @@ mod tests {
     }
 
     #[test]
+    fn ending_a_turn_keeps_background_jobs_alive_until_their_own_result() {
+        let mut transcript = CodeTranscript::default();
+        transcript.start("run it");
+        transcript.call(&call("background", CallState::Background));
+        transcript.end(None, false);
+        assert!(
+            matches!(&transcript.entries[1], CodeEntry::Call(call) if call.state == CallState::Background)
+        );
+        // A delayed output notification must not erase the ownership transfer.
+        transcript.call(&call("background", CallState::Running));
+        assert!(
+            matches!(&transcript.entries[1], CodeEntry::Call(call) if call.state == CallState::Background)
+        );
+        transcript.call(&call("background", CallState::Done));
+        // An immediate command can finish before its caller publishes transfer.
+        transcript.call(&call("background", CallState::Background));
+        assert!(
+            matches!(&transcript.entries[1], CodeEntry::Call(call) if call.state == CallState::Done)
+        );
+    }
+
+    #[test]
+    fn restoring_history_reports_jobs_that_cannot_survive_restart() {
+        let mut transcript = CodeTranscript::default();
+        transcript.call(&call("background", CallState::Background));
+        transcript.call(&call("finished", CallState::Done));
+        transcript.recover();
+        assert!(
+            matches!(&transcript.entries[0], CodeEntry::Call(call) if call.state == CallState::Failed)
+        );
+        assert!(
+            matches!(&transcript.entries[1], CodeEntry::Call(call) if call.state == CallState::Done)
+        );
+        assert!(!transcript.running);
+    }
+
+    #[test]
     fn the_transcript_is_bounded() {
         let mut transcript = CodeTranscript::default();
         for n in 0..MAX_ENTRIES + 5 {
@@ -711,5 +1016,28 @@ mod tests {
         let tail = super::output_tail(&long);
         assert!(tail.ends_with("END"));
         assert!(tail.starts_with("… 13 earlier"));
+    }
+
+    #[test]
+    fn a_rolling_tail_shows_what_the_whole_output_would() {
+        let piece = "line é of output\n";
+        let mut whole = String::new();
+        let mut tail = super::OutputTail::default();
+        assert_eq!(tail.shown(), "");
+        for round in 0..20_000 {
+            whole.push_str(piece);
+            tail.push(piece);
+            if round % 997 == 0 {
+                assert_eq!(tail.shown(), super::output_tail(&whole), "{round}");
+            }
+        }
+        assert_eq!(tail.shown(), super::output_tail(&whole));
+        assert!(tail.kept.len() <= super::MAX_OUTPUT_CHARS * 8 + piece.len());
+        let exact = "y".repeat(super::MAX_OUTPUT_CHARS);
+        assert_eq!(super::output_tail(&exact), exact);
+        assert!(
+            super::output_tail(&format!("é{exact}"))
+                .starts_with("… 1 earlier characters not shown\ny")
+        );
     }
 }

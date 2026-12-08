@@ -50,6 +50,9 @@ pub(super) struct BucketForm {
     pub(super) fill: bool,
     /// The typed secret key should be wiped on the next frame.
     pub(super) clear_secret: bool,
+    /// The bucket sent to be saved and not yet seen saved. The form, and the
+    /// typed secret, stay as they are until it is: a refused save loses nothing.
+    pub(super) saving: Option<BucketSettings>,
 }
 
 impl BucketForm {
@@ -61,6 +64,7 @@ impl BucketForm {
             editing: false,
             fill: false,
             clear_secret: false,
+            saving: None,
         }
     }
 }
@@ -126,9 +130,28 @@ impl TrainingView {
 
     fn save_bucket(&mut self, cx: &mut Context<Self>) {
         let (settings, secret) = self.typed_bucket(cx);
-        self.bucket.editing = false;
-        self.bucket.clear_secret = true;
+        let sent = settings.clone();
         self.send(TrainingCommand::SaveBucket { settings, secret }, cx);
+        // `pending` says whether the command left; the form closes when the
+        // runtime reports this bucket saved (see `settle_bucket`).
+        self.bucket.saving = self.pending.then_some(sent);
+    }
+
+    /// Closes the bucket form once the save it sent is seen saved, and leaves
+    /// everything typed in place when the runtime refused it.
+    pub(super) fn settle_bucket(&mut self) {
+        let Some(sent) = &self.bucket.saving else {
+            return;
+        };
+        if self.state.error.is_some() {
+            self.bucket.saving = None;
+        } else if self.state.outlets.bucket.as_ref() == Some(sent)
+            && self.state.outlets.bucket_key_saved
+        {
+            self.bucket.saving = None;
+            self.bucket.editing = false;
+            self.bucket.clear_secret = true;
+        }
     }
 
     fn bucket_form(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
@@ -167,6 +190,7 @@ impl TrainingView {
                 design::button("training-bucket-cancel", "Cancel", cx).on_click(cx.listener(
                     |view, _, _, cx| {
                         view.bucket.editing = false;
+                        view.bucket.saving = None;
                         cx.notify();
                     },
                 )),

@@ -15,32 +15,48 @@ pub trait CredentialStore: Send + Sync {
     fn delete(&self, id: &str) -> Result<(), ModelError>;
 }
 
+mod split;
+
+const KEYCHAIN_SERVICE: &str = "com.Sovra.SovraHarness.models";
+
+/// The operating system's keychain. A value too long for one entry (Windows
+/// Credential Manager allows 1280 characters) is kept across several: see `split`.
 #[derive(Debug, Default)]
 pub struct OsCredentialStore;
 
-impl CredentialStore for OsCredentialStore {
-    fn get(&self, id: &str) -> Result<ModelSecret, ModelError> {
-        let entry = keyring::Entry::new("com.Sovra.SovraHarness.models", id)
-            .map_err(|_| credential_error())?;
+impl split::Entries for OsCredentialStore {
+    fn read(&self, id: &str) -> Result<Option<String>, ModelError> {
+        let entry = keyring::Entry::new(KEYCHAIN_SERVICE, id).map_err(|_| credential_error())?;
         match entry.get_password() {
-            Ok(secret) => Ok(ModelSecret(secret)),
-            Err(keyring::Error::NoEntry) => Ok(ModelSecret::default()),
+            Ok(secret) => Ok(Some(secret)),
+            Err(keyring::Error::NoEntry) => Ok(None),
             Err(_) => Err(credential_error()),
         }
     }
-    fn set(&self, id: &str, secret: &ModelSecret) -> Result<(), ModelError> {
-        keyring::Entry::new("com.Sovra.SovraHarness.models", id)
+    fn write(&self, id: &str, value: &str) -> Result<(), ModelError> {
+        keyring::Entry::new(KEYCHAIN_SERVICE, id)
             .map_err(|_| credential_error())?
-            .set_password(&secret.0)
+            .set_password(value)
             .map_err(|_| credential_error())
     }
-    fn delete(&self, id: &str) -> Result<(), ModelError> {
-        let entry = keyring::Entry::new("com.Sovra.SovraHarness.models", id)
-            .map_err(|_| credential_error())?;
+    fn remove(&self, id: &str) -> Result<(), ModelError> {
+        let entry = keyring::Entry::new(KEYCHAIN_SERVICE, id).map_err(|_| credential_error())?;
         match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(_) => Err(credential_error()),
         }
+    }
+}
+
+impl CredentialStore for OsCredentialStore {
+    fn get(&self, id: &str) -> Result<ModelSecret, ModelError> {
+        split::get(self, id).map(ModelSecret)
+    }
+    fn set(&self, id: &str, secret: &ModelSecret) -> Result<(), ModelError> {
+        split::set(self, id, &secret.0, split::ENTRY_UNITS)
+    }
+    fn delete(&self, id: &str) -> Result<(), ModelError> {
+        split::delete(self, id)
     }
 }
 
@@ -147,7 +163,29 @@ pub struct ModelRepository {
     directory: PathBuf,
     credentials: Arc<dyn CredentialStore>,
     environment_keys: BTreeMap<String, ModelSecret>,
+    /// One HTTP client per request time limit, shared by every clone of this
+    /// repository, so repeated requests reuse an open connection instead of
+    /// paying for a new one (and a new TLS handshake) each time.
+    clients: Arc<std::sync::Mutex<BTreeMap<u64, reqwest::Client>>>,
+    /// Catalogue files as last read, shared by every clone. Sending text checks
+    /// the catalogue before every batch; the check must not parse a file of
+    /// thousands of models each time when the file has not changed.
+    catalogs: Arc<std::sync::Mutex<BTreeMap<String, ReadCatalog>>>,
 }
+
+/// A catalogue file's contents with what identified the file when it was read.
+struct ReadCatalog {
+    modified: std::time::SystemTime,
+    length: u64,
+    snapshot: Arc<CatalogSnapshot>,
+}
+
+/// Connections are few; past this many remembered catalogues it starts again.
+const MAX_READ_CATALOGS: usize = 8;
+
+/// Time limits are a setting, so the cache is bounded: past this many distinct
+/// limits it starts again.
+const MAX_CACHED_CLIENTS: usize = 8;
 
 impl std::fmt::Debug for ModelRepository {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -167,7 +205,30 @@ impl ModelRepository {
             directory,
             credentials,
             environment_keys,
+            clients: Arc::default(),
+            catalogs: Arc::default(),
         }
+    }
+
+    /// The shared HTTP client for `connection`'s time limit.
+    pub(crate) fn http_client(
+        &self,
+        connection: &ModelConnection,
+    ) -> Result<reqwest::Client, ModelError> {
+        // A panic while holding the lock leaves a plain map, never a broken invariant.
+        let mut clients = self
+            .clients
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(client) = clients.get(&connection.timeout_seconds) {
+            return Ok(client.clone());
+        }
+        let client = crate::connection::client(connection)?;
+        if clients.len() >= MAX_CACHED_CLIENTS {
+            clients.clear();
+        }
+        clients.insert(connection.timeout_seconds, client.clone());
+        Ok(client)
     }
 
     pub fn load(&self) -> Result<SavedModels, ModelError> {
@@ -241,11 +302,73 @@ impl ModelRepository {
         }
     }
 
+    /// The saved catalogue, parsed again only when the file changed. The file
+    /// is still looked at on every call (its time and length), so a catalogue
+    /// replaced or removed since the last call is never answered from memory.
+    pub(crate) fn catalog_as_saved(
+        &self,
+        id: &str,
+    ) -> Result<Option<Arc<CatalogSnapshot>>, ModelError> {
+        let file = self.catalog_path(id)?;
+        let unreadable = || ModelError("Could not read the cached catalog.".into());
+        let stamp = match std::fs::metadata(&file) {
+            Ok(metadata) => metadata.modified().ok().map(|at| (at, metadata.len())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.forget_catalog(id);
+                return Ok(None);
+            }
+            Err(_) => return Err(unreadable()),
+        };
+        if let Some((modified, length)) = stamp
+            && let Some(read) = self.read_catalogs().get(id)
+            && read.modified == modified
+            && read.length == length
+        {
+            return Ok(Some(read.snapshot.clone()));
+        }
+        let Some(snapshot) = self.load_catalog(id)?.map(Arc::new) else {
+            self.forget_catalog(id);
+            return Ok(None);
+        };
+        // The stamp was taken before the read: a file replaced in between is
+        // remembered under its old stamp and read again next time.
+        if let Some((modified, length)) = stamp {
+            let mut catalogs = self.read_catalogs();
+            if catalogs.len() >= MAX_READ_CATALOGS && !catalogs.contains_key(id) {
+                catalogs.clear();
+            }
+            catalogs.insert(
+                id.to_owned(),
+                ReadCatalog {
+                    modified,
+                    length,
+                    snapshot: snapshot.clone(),
+                },
+            );
+        }
+        Ok(Some(snapshot))
+    }
+
+    fn read_catalogs(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, ReadCatalog>> {
+        // A panic while holding the lock leaves a plain map, never a broken invariant.
+        self.catalogs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn forget_catalog(&self, id: &str) {
+        self.read_catalogs().remove(id);
+    }
+
     pub fn save_catalog(&self, id: &str, snapshot: &CatalogSnapshot) -> Result<(), ModelError> {
-        atomic_json(&self.catalog_path(id)?, snapshot)
+        let saved = atomic_json(&self.catalog_path(id)?, snapshot);
+        // Never trust a file's time alone across this repository's own writes.
+        self.forget_catalog(id);
+        saved
     }
 
     pub fn delete_catalog(&self, id: &str) -> Result<(), ModelError> {
+        self.forget_catalog(id);
         match std::fs::remove_file(self.catalog_path(id)?) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -291,6 +414,20 @@ fn atomic_json(path: &Path, value: &impl Serialize) -> Result<(), ModelError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Windows Credential Manager refuses one value this long; it must still save.
+    /// CI only type-checks on Windows, so this runs on a Windows developer machine.
+    #[cfg(windows)]
+    #[test]
+    fn a_value_longer_than_one_windows_entry_is_saved_and_read_back() {
+        let id = format!("sovra-test-long-value-{}", std::process::id());
+        let long = "k".repeat(3000);
+        let store = OsCredentialStore;
+        store.set(&id, &ModelSecret(long.clone())).unwrap();
+        assert_eq!(store.get(&id).unwrap().0, long);
+        store.delete(&id).unwrap();
+        assert_eq!(store.get(&id).unwrap().0, "");
+    }
 
     #[test]
     fn dev_credentials_roundtrip_without_exposing_values_or_accepting_paths() {
@@ -400,6 +537,31 @@ mod tests {
         }
     }
     #[test]
+    fn requests_with_the_same_time_limit_share_one_http_client() {
+        let repository = ModelRepository::new(
+            std::env::temp_dir(),
+            Arc::new(MemoryCredentials::default()),
+            BTreeMap::new(),
+        );
+        let mut connection = ModelConnection::new("ollama", ProviderKind::Ollama);
+        let cached = |repository: &ModelRepository| repository.clients.lock().unwrap().len();
+        repository.http_client(&connection).unwrap();
+        repository.http_client(&connection).unwrap();
+        // A clone (the runtime hands clones to its tasks) shares the same clients.
+        let handed_to_a_task = repository.clone();
+        handed_to_a_task.http_client(&connection).unwrap();
+        assert_eq!(cached(&repository), 1);
+        connection.timeout_seconds += 1;
+        repository.http_client(&connection).unwrap();
+        assert_eq!(cached(&repository), 2);
+        for extra in 0..20 {
+            connection.timeout_seconds += 1 + extra;
+            repository.http_client(&connection).unwrap();
+        }
+        assert!(cached(&repository) <= MAX_CACHED_CLIENTS);
+    }
+
+    #[test]
     fn environment_credentials_are_bound_to_protocol_id_and_endpoint() {
         let repo = ModelRepository::new(
             PathBuf::new(),
@@ -461,6 +623,52 @@ mod tests {
         repo.delete_credential("openrouter").unwrap();
         assert_eq!(repo.load_catalog("openrouter").unwrap(), None);
         assert_eq!(repo.credential(&saved.connections[0]).unwrap().0, "");
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    /// A catalogue is parsed once while its file stays the same, and a file
+    /// changed by anyone (this repository, another copy of it, or by hand) is
+    /// read again: permission to send text must follow what is on disk.
+    #[test]
+    fn a_catalogue_is_parsed_again_only_when_its_file_changed() {
+        let path = std::env::temp_dir().join(format!(
+            "sovra-model-catalogue-reads-{}",
+            std::process::id()
+        ));
+        let repo = ModelRepository::new(
+            path.clone(),
+            Arc::new(MemoryCredentials::default()),
+            BTreeMap::new(),
+        );
+        assert!(repo.catalog_as_saved("router").unwrap().is_none());
+        let snapshot = |fetched_at| CatalogSnapshot {
+            models: vec![],
+            fetched_at,
+        };
+        repo.save_catalog("router", &snapshot(1)).unwrap();
+        let first = repo.catalog_as_saved("router").unwrap().unwrap();
+        let again = repo.catalog_as_saved("router").unwrap().unwrap();
+        assert!(
+            Arc::ptr_eq(&first, &again),
+            "the unchanged file is not parsed again"
+        );
+
+        // Written behind this repository's back, with another length.
+        let file = path.join("catalogs").join("router.json");
+        std::fs::write(&file, br#"{"models":[],"fetched_at":22222}"#).unwrap();
+        assert_eq!(
+            repo.catalog_as_saved("router").unwrap().unwrap().fetched_at,
+            22222
+        );
+        // Its own write is never answered from memory, whatever the file's time says.
+        repo.save_catalog("router", &snapshot(3)).unwrap();
+        assert_eq!(
+            repo.catalog_as_saved("router").unwrap().unwrap().fetched_at,
+            3
+        );
+        std::fs::remove_file(&file).unwrap();
+        assert!(repo.catalog_as_saved("router").unwrap().is_none());
+        assert!(repo.catalog_as_saved("../escape").is_err());
         std::fs::remove_dir_all(path).unwrap();
     }
 }

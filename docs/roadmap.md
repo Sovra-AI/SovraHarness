@@ -32,11 +32,9 @@ and, where the record requires it, a second person accepts it.
 
 From [Groups](groups.md).
 
-- **Viewer and Contributor on the screen.** The membership fold already refuses additions from a Viewer. No control sets either role.
-- **Correct a shared detail from the screen.** `GroupCommand::Correct` and the dispute fold exist. The screen has no correction button, and Share does not set `replaces` or `valid_at`.
-- **Join while the inviting computer is off.** Only the computer that made an invite can admit its holder, so it has to be on when they join. The joining computer keeps trying; no other group computer can answer for it.
-- **Relays Sovra runs.** Groups across the internet use n0's public relays and lookup service. There is no setting for a relay of your own, and no test across two separate networks: the relay-only tests run both computers on one machine.
-- **Say when the group key cannot be stored.** The words for a missing keychain exist on `GroupProblem::NoKeychain` and are not emitted. The screen stays on "Getting your group ready…".
+- **Relays Sovra runs.** By default groups across the internet use n0's public relays and lookup service; a person can point a computer at a relay they run (**Relay settings…**), but Sovra itself operates none. There is no test across two separate networks: the relay-only tests run both computers on one machine.
+- **Correcting a note's date.** **Correct** replaces the words; it does not set `valid_at`.
+- **Joining when no admin computer is on.** Another admin's computer can let someone in while the inviter's is off, but if every admin computer is off the joining computer still waits. Two admin computers that each could not reach the inviter could, in the seconds before they hear from each other, both accept the same link.
 
 ## Training
 
@@ -44,7 +42,7 @@ From [Training](training.md) and [Swarm internals](swarm.md).
 
 - **Bring a Large run to the group.** Chunked work transfer is not built, so Large trains on one computer. The group can still receive the finished model with **Share with my group**.
 - **Measure whether extra computers make a run faster.** No speed-up from adding group computers has been measured, and there is no test across separate machines on different networks. Tests run several runtimes in one process.
-- **Import or fine-tune a pretrained model.** The trainer teaches the four built-in starting points only. Tokenizer files and an existing language model cannot be brought in. Owner decision (2026-11-11): on the future training screen the person running Sovra picks the open base model, with a licence that allows fine-tuning, and Sovra does not choose a default. Which items may train it, such as an "OK to train on" mark per department, is still to be decided. Until that screen exists, no shared model is trained in the app.
+- **More real AI models, and using them elsewhere.** **Teach a real AI model** teaches a helper on one of three listed open models (owner decision 2026-11-11: the person picks the model, and Sovra does not choose a default). Not built: bringing any other model, teaching on a graphics card, teaching with the group, and using a taught real model as the chat AI, in Ollama or in a bucket backup. Personal training uses only text the person picks or marked **OK to train on**; which items may train a shared department model is still to be decided. Until then, no shared model is trained in the app.
 - **Review the unused privacy protocols before any use.** Noise-based privacy and secure aggregation exist as library code and are not applied to desktop training. Swarm internals say that review is required before deployment.
 
 ## Files, plugins, and connections

@@ -66,9 +66,29 @@ fn library_control(
 
 /// The first words of a shared piece of writing, on one line.
 /// Code and web pages use `source_card_lines` instead.
+///
+/// Reads only as far as it needs: the rest of a long piece is never touched.
 fn snippet(content: &str) -> String {
-    let flat: String = content.split_whitespace().collect::<Vec<_>>().join(" ");
-    flat.chars().take(160).collect()
+    const LIMIT: usize = 160;
+    let mut out = String::new();
+    let mut taken = 0;
+    'words: for word in content.split_whitespace() {
+        if !out.is_empty() {
+            if taken == LIMIT {
+                break;
+            }
+            out.push(' ');
+            taken += 1;
+        }
+        for c in word.chars() {
+            if taken == LIMIT {
+                break 'words;
+            }
+            out.push(c);
+            taken += 1;
+        }
+    }
+    out
 }
 
 /// What a card shows under its caption. Source stays text; nothing is run.
@@ -80,7 +100,13 @@ enum CardBlurb {
     },
 }
 
-fn card_blurb(kind: ArtifactKind, language: &str, content: &str, sentence: String) -> CardBlurb {
+/// `sentence` is only asked for when the card shows words, not source.
+fn card_blurb(
+    kind: ArtifactKind,
+    language: &str,
+    content: &str,
+    sentence: impl FnOnce() -> String,
+) -> CardBlurb {
     if kind.previews_as_source() {
         let lines = source_card_lines(content);
         if !lines.is_empty() {
@@ -90,7 +116,7 @@ fn card_blurb(kind: ArtifactKind, language: &str, content: &str, sentence: Strin
             };
         }
     }
-    CardBlurb::Sentence(sentence)
+    CardBlurb::Sentence(sentence())
 }
 
 fn blurb_name(blurb: &CardBlurb) -> String {
@@ -112,8 +138,15 @@ fn source_line_row(
     let line_end = line_start + line.len();
     let mut runs: Vec<(String, gpui_kit::Hsla)> = Vec::new();
     let mut cursor = line_start;
-    for (range, style) in styles {
-        if range.end <= cursor || range.start >= line_end {
+    // Spans come in reading order, so a line starts at the first span that ends
+    // after its start and stops at the first that begins past its end: each line
+    // looks at its own spans, not at the whole file's.
+    let first = styles.partition_point(|(range, _)| range.end <= line_start);
+    for (range, style) in &styles[first..] {
+        if range.start >= line_end {
+            break;
+        }
+        if range.end <= cursor {
             continue;
         }
         let start = range.start.max(cursor);
@@ -172,6 +205,8 @@ fn coloured_source(language: &str, content: &str, cx: &gpui_kit::App) -> gpui_ki
     let mono = cx.theme().mono_font_family.clone();
     let mono_size = cx.theme().mono_font_size;
     let ink = cx.theme().foreground;
+    // The parse behind this is kept by `artifact_highlight`; only colours are
+    // worked out per draw.
     let styles = crate::artifact_highlight::highlight_code(
         language,
         content,
@@ -364,6 +399,10 @@ pub(crate) struct ArtifactsView {
     project_file: Option<String>,
     /// The artifact shown in detail; `None` shows the library.
     open: Option<String>,
+    /// The open artifact as last drawn. Buttons share this one copy, and it is
+    /// kept while the library's piece is unchanged: a piece carries its text and
+    /// every earlier version, far too much to copy per button on every frame.
+    open_copy: Option<std::rc::Rc<Artifact>>,
     editing: bool,
     edit_original: Option<(String, String)>,
     pending_exit: Option<EditExit>,
@@ -385,8 +424,16 @@ pub(crate) struct ArtifactsView {
     pending_share: Option<PendingShare>,
     pending_keep: Option<ArtifactDraft>,
     pending_withdraw: Option<OpHash>,
+    /// Gives up on an answer that never comes, so "Saving…" cannot stay for good.
+    answer_wait: Option<Task<()>>,
+    /// Which wait is the current one; an older timer that fires does nothing.
+    answer_wait_round: u64,
     _search_events: Subscription,
 }
+
+/// How long a save, a copy or a share waits for its answer before the page
+/// says so and lets the person try again.
+const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl ArtifactsView {
     pub(crate) fn new(
@@ -410,6 +457,7 @@ impl ArtifactsView {
             folder: cx.new(|cx| InputState::new(window, cx).placeholder("Folder name")),
             project_file: None,
             open: None,
+            open_copy: None,
             editing: false,
             edit_original: None,
             pending_exit: None,
@@ -427,6 +475,8 @@ impl ArtifactsView {
             pending_share: None,
             pending_keep: None,
             pending_withdraw: None,
+            answer_wait: None,
+            answer_wait_round: 0,
             _search_events: search_events,
         }
     }
@@ -456,6 +506,8 @@ impl ArtifactsView {
         }
         self.open = None;
         self.open_shared = Some(id);
+        // A copy still being saved belongs to the piece that was open.
+        self.pending_keep = None;
         self.editing = false;
         self.confirm_withdraw = false;
         self.share_error = None;
@@ -516,25 +568,31 @@ impl ArtifactsView {
 
     /// The group this computer is in, if any, with its latest shared artifacts.
     fn group_glance(&self, cx: &Context<Self>) -> Option<GroupGlance> {
+        self.glance(true, cx)
+    }
+
+    /// The group's name and people only, for pages that show no shared cards.
+    fn group_summary(&self, cx: &Context<Self>) -> Option<GroupGlance> {
+        self.glance(false, cx)
+    }
+
+    fn glance(&self, with_cards: bool, cx: &Context<Self>) -> Option<GroupGlance> {
         let shell = self.shell.upgrade()?;
         let groups = shell.read(cx).groups(cx);
         let group = groups.group.as_ref()?;
         let cards = groups
             .artifacts
             .iter()
-            .filter(|artifact| artifact.is_latest())
+            .filter(|artifact| with_cards && artifact.is_latest())
             .map(|artifact| SharedCard {
                 id: artifact.id,
                 title: artifact.title.clone(),
                 kind: artifact.kind,
                 shared_by: artifact.shared_by.clone(),
                 shared_at: artifact.shared_at,
-                blurb: card_blurb(
-                    artifact.kind,
-                    &artifact.language,
-                    &artifact.content,
-                    snippet(&artifact.content),
-                ),
+                blurb: card_blurb(artifact.kind, &artifact.language, &artifact.content, || {
+                    snippet(&artifact.content)
+                }),
                 two_versions: matches!(artifact.status, DetailStatus::Disputed { .. }),
                 space_label: groups.space_label(&artifact.space),
             })
@@ -683,6 +741,7 @@ impl ArtifactsView {
                 before,
                 notice,
             });
+            self.wait_for_answer(cx);
         } else {
             self.share_error =
                 Some("Sharing couldn't start. Your saved artifact is safe. Try again.".into());
@@ -698,7 +757,7 @@ impl ArtifactsView {
             title: artifact.title.clone(),
             kind: artifact.kind,
             language: artifact.language.clone(),
-            content: artifact.content.clone(),
+            content: artifact.content.to_string(),
             source: ArtifactSource {
                 session_id: String::new(),
                 message_id: String::new(),
@@ -714,6 +773,7 @@ impl ArtifactsView {
         if sent.is_ok() {
             self.pending_keep = Some(draft);
             self.share_error = None;
+            self.wait_for_answer(cx);
         } else {
             self.share_error = Some(
                 "Couldn't start saving a copy. The shared artifact is still here. Try again."
@@ -738,7 +798,7 @@ impl ArtifactsView {
                         && item.title == pending.title
                         && item.kind == pending.kind
                         && item.language == pending.language
-                        && item.content == pending.content
+                        && *item.content == *pending.content
                         && !pending.before.contains(&item.id)
                 })
             {
@@ -853,6 +913,7 @@ impl ArtifactsView {
                 saved_title: expected.title,
                 content,
             });
+            self.wait_for_answer(cx);
         } else {
             self.save_error =
                 Some("Sovra could not start saving. Your changes are still here.".into());
@@ -860,13 +921,52 @@ impl ArtifactsView {
         cx.notify();
     }
 
+    /// Starts (or restarts) the bounded wait for the answer to what was just
+    /// sent. Answers carry no id, and one that is lost would otherwise leave
+    /// "Saving…" and its disabled buttons until the app is restarted.
+    fn wait_for_answer(&mut self, cx: &mut Context<Self>) {
+        self.answer_wait_round += 1;
+        let round = self.answer_wait_round;
+        self.answer_wait = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ANSWER_WAIT).await;
+            let _ = this.update(cx, |view, cx| view.answer_wait_ran_out(round, cx));
+        }));
+    }
+
+    fn answer_wait_ran_out(&mut self, round: u64, cx: &mut Context<Self>) {
+        if round != self.answer_wait_round {
+            return;
+        }
+        self.answer_wait = None;
+        if self.pending_save.take().is_some() {
+            self.save_error = Some(
+                "Sovra has not confirmed the save yet. Your changes are still here. Try saving again."
+                    .into(),
+            );
+        }
+        if self.pending_keep.take().is_some() {
+            self.share_notice = None;
+            self.share_error = Some(
+                "Sovra has not confirmed the copy yet. The shared artifact is still here. Try again."
+                    .into(),
+            );
+        }
+        if self.pending_share.take().is_some() | self.pending_withdraw.take().is_some() {
+            self.share_notice = None;
+            self.share_error = Some(
+                "Your group has not answered yet. Your saved artifact is safe. Try again.".into(),
+            );
+        }
+        cx.notify();
+    }
+
     pub(crate) fn artifact_event(&mut self, event: &ArtifactEvent, cx: &mut Context<Self>) {
         if let Some(pending) = &self.pending_keep {
             if let ArtifactEvent::Saved(saved) = event
-                && saved.source == pending.source
-                && saved.title == pending.title
+                // The runtime tidies and shortens the title before saving, so the
+                // copy is recognised by what it is a copy of, not by its name.
+                && saved.source.shared_from == pending.source.shared_from
                 && saved.kind == pending.kind
-                && saved.language == pending.language
                 && saved.content == pending.content
             {
                 if self
@@ -889,6 +989,17 @@ impl ArtifactsView {
             }
         }
         let Some(pending) = self.pending_save.as_ref() else {
+            // An unrelated error may have cleared the pending record before the
+            // real answer came: the saved text is still the new baseline, so the
+            // form does not ask about "unsaved changes" that were in fact saved.
+            if self.editing
+                && let ArtifactEvent::Saved(saved) = event
+                && self.open.as_deref() == Some(saved.id.as_str())
+            {
+                self.edit_original = Some((saved.title.clone(), saved.content.clone()));
+                self.save_error = None;
+                cx.notify();
+            }
             return;
         };
         match event {
@@ -951,13 +1062,22 @@ impl Render for ArtifactsView {
         let t = design::tokens(cx);
         let (open, notice) = self
             .with_library(cx, |library| {
-                (
-                    self.open.as_ref().and_then(|id| library.get(id)).cloned(),
-                    library.notice.clone(),
-                )
+                let open =
+                    self.open
+                        .as_ref()
+                        .and_then(|id| library.get(id))
+                        .map(|live| match &self.open_copy {
+                            Some(copy) if **copy == *live => copy.clone(),
+                            _ => std::rc::Rc::new(live.clone()),
+                        });
+                (open, library.notice.clone())
             })
             .unwrap_or_default();
-        let shared = self.open_shared.and_then(|id| self.shared(&id, cx));
+        self.open_copy.clone_from(&open);
+        let shared = self
+            .open_shared
+            .and_then(|id| self.shared(&id, cx))
+            .map(|(artifact, may_withdraw)| (std::rc::Rc::new(artifact), may_withdraw));
         let body = match (open, shared) {
             (Some(artifact), _) => self.detail(&artifact, cx).into_any_element(),
             (None, Some((artifact, may_withdraw))) => self
@@ -996,10 +1116,18 @@ impl Render for ArtifactsView {
     }
 }
 
+/// Cards on one page of the library.
+const PAGE_SIZE: usize = 24;
+
 /// What the library list shows, copied out of the shell in one read.
 #[derive(Default)]
 struct ListData {
+    /// The artifacts on the current page only.
     shown: Vec<Artifact>,
+    /// How many match the search and filters, across every page.
+    matching: usize,
+    /// The current page, already kept inside the pages that exist.
+    page: usize,
     collections: std::collections::BTreeMap<String, usize>,
     kind_counts: Vec<(ArtifactKind, usize)>,
     total: usize,
@@ -1014,11 +1142,23 @@ impl ArtifactsView {
             sort: self.filter.sort,
             query: self.search.read(cx).value().to_string(),
         };
-        self.with_library(cx, |library| ListData {
-            shown: library.filtered(&filter).into_iter().cloned().collect(),
-            collections: library.collections(),
-            kind_counts: library.kind_counts(),
-            total: library.artifacts.len(),
+        self.with_library(cx, |library| {
+            let matches = library.filtered(&filter);
+            let matching = matches.len();
+            let page = self.page.min(matching.div_ceil(PAGE_SIZE).max(1) - 1);
+            ListData {
+                shown: matches
+                    .into_iter()
+                    .skip(page * PAGE_SIZE)
+                    .take(PAGE_SIZE)
+                    .cloned()
+                    .collect(),
+                matching,
+                page,
+                collections: library.collections(),
+                kind_counts: library.kind_counts(),
+                total: library.artifacts.len(),
+            }
         })
         .unwrap_or_default()
     }
@@ -1027,12 +1167,13 @@ impl ArtifactsView {
         let t = design::tokens(cx);
         let ListData {
             shown,
+            matching,
+            page,
             collections,
             kind_counts,
             total,
         } = data;
-        let page_count = shown.len().div_ceil(24).max(1);
-        let page = self.page.min(page_count - 1);
+        let page_count = matching.div_ceil(PAGE_SIZE).max(1);
         let mut filters = h_flex()
             .id("artifact-folders")
             .test_support()
@@ -1114,7 +1255,7 @@ impl ArtifactsView {
                     .child(design::paragraph(format!(
                         "Page {} of {page_count} · {} results",
                         page + 1,
-                        shown.len()
+                        matching
                     ))),
             )
             .child(
@@ -1200,14 +1341,10 @@ impl ArtifactsView {
                 .w_full()
                 .flex_wrap()
                 .gap(t.space.medium)
-                .children(
-                    shown
-                        .iter()
-                        .enumerate()
-                        .skip(page * 24)
-                        .take(24)
-                        .map(|(index, artifact)| artifact_card(artifact, index, now, cx)),
-                )
+                .children(shown.iter().enumerate().map(|(index, artifact)| {
+                    // Cards keep their place in the whole list as their id.
+                    artifact_card(artifact, page * PAGE_SIZE + index, now, cx)
+                }))
                 .into_any_element()
         };
         let tools = (total > 0).then(|| {
@@ -1241,7 +1378,11 @@ impl ArtifactsView {
             .child(content)
     }
 
-    fn detail(&self, artifact: &Artifact, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn detail(
+        &self,
+        artifact: &std::rc::Rc<Artifact>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
         let info = artifact.kind.info();
         let made_by = if artifact.source.author.is_empty() {
@@ -1250,12 +1391,13 @@ impl ArtifactsView {
             artifact.source.author.clone()
         };
         let when = format_relative_time(artifact.updated_at, now());
-        let copy_text = artifact.content.clone();
+        // Pointer copies: every button below shares the one piece.
+        let copied = artifact.clone();
         let opened = artifact.clone();
         let exported = artifact.clone();
         let edited = artifact.clone();
         let id = artifact.id.clone();
-        let group = self.group_glance(cx).filter(|glance| glance.can_share);
+        let group = self.group_summary(cx).filter(|glance| glance.can_share);
         let sharing = group.as_ref().and_then(|_| self.sharing(artifact, cx));
         let mut actions = h_flex()
             .id("artifact-actions")
@@ -1267,7 +1409,7 @@ impl ArtifactsView {
                 design::button("artifact-copy", "Copy", cx)
                     .icon(Icon::new(IconName::Copy))
                     .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                        cx.write_to_clipboard(ClipboardItem::new_string(copied.content.clone()));
                     }),
             )
             .child(
@@ -1433,6 +1575,7 @@ impl ArtifactsView {
         );
         let organize = artifact.clone();
         let favorite = artifact.clone();
+        let train_id = artifact.id.clone();
         let folder_name = if artifact.collection.is_empty() {
             "Unfiled"
         } else {
@@ -1449,6 +1592,22 @@ impl ArtifactsView {
                     .whitespace_normal()
                     .child(design::paragraph(format!("Folder: {folder_name}"))),
             )
+            // Only written work can teach a model; pictures, pages and data
+            // do not get the switch at all.
+            .when(artifact.kind.trainable(), |column| {
+                column.child(
+                    crate::widgets::train_mark::checkbox("artifact-train-ok", artifact.train_ok)
+                        .on_click(cx.listener(move |_, checked, _, cx| {
+                            Self::send(
+                                ArtifactCommand::SetTrainOk {
+                                    id: train_id.clone(),
+                                    enabled: *checked,
+                                },
+                                cx,
+                            );
+                        })),
+                )
+            })
             .child(
                 h_flex()
                     .w_full()
@@ -1800,7 +1959,7 @@ impl ArtifactsView {
     /// Someone's shared artifact: read it, keep a copy, or stop sharing it.
     fn shared_detail(
         &self,
-        artifact: &SharedArtifact,
+        artifact: &std::rc::Rc<SharedArtifact>,
         may_withdraw: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -1823,7 +1982,7 @@ impl ArtifactsView {
             DetailStatus::Redacted => Some("Its words were erased on every computer."),
             DetailStatus::Current => None,
         };
-        let copy_text = artifact.content.clone();
+        let copied = artifact.clone();
         let kept = artifact.clone();
         let id = artifact.id;
         let my_copy = self.my_copy_of(id, cx);
@@ -1837,7 +1996,9 @@ impl ArtifactsView {
                 design::button("shared-artifact-copy", "Copy", cx)
                     .icon(Icon::new(IconName::Copy))
                     .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                        cx.write_to_clipboard(ClipboardItem::new_string(
+                            copied.content.to_string(),
+                        ));
                     }),
             );
         actions = match my_copy {
@@ -1880,6 +2041,7 @@ impl ArtifactsView {
                         if sent.is_ok() {
                             view.pending_withdraw = Some(id);
                             view.share_error = None;
+                            view.wait_for_answer(cx);
                         } else {
                             view.share_error = Some("Couldn't stop sharing. Try again.".into());
                         }
@@ -2201,17 +2363,19 @@ fn artifact_card(
         )
         .child(render_card_blurb(
             ("artifact-blurb", index),
-            &card_blurb(
-                artifact.kind,
-                &artifact.language,
-                &artifact.content,
-                artifact.preview(),
-            ),
+            &card_blurb(artifact.kind, &artifact.language, &artifact.content, || {
+                artifact.preview()
+            }),
             cx,
         ))
         .child(div().sovra_text(TextRole::Caption, cx).child(format!(
-            "{}{}",
+            "{}{}{}",
             if artifact.pinned { "Favorite · " } else { "" },
+            if artifact.train_ok && artifact.kind.trainable() {
+                "OK to train on · "
+            } else {
+                ""
+            },
             folder
         )))
         .child(

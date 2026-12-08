@@ -29,6 +29,7 @@ fn facts<'a>(hardware: &'a HardwareInfo, models: &'a [LibraryModel], in_group: b
         pasted_bytes: 0,
         pasted_blank: true,
         in_group,
+        knowledge: None,
     }
 }
 
@@ -221,6 +222,54 @@ fn text_and_file_sources_are_checked_before_start() {
         form.problem(&"n".repeat(61), base)
             .expect("long name")
             .contains("name")
+    );
+}
+
+#[test]
+fn marked_knowledge_is_its_own_choice_and_needs_something_marked() {
+    use sovra_core::training::{KnowledgeOrigin, KnowledgeOverview, MarkedSource};
+    let hardware = computer(4, 8);
+    let mut form = Form::new(&hardware);
+    let unread = facts(&hardware, &[], false);
+    form.choose_source(SourceChoice::Knowledge, unread);
+    // Before the first read Start stays possible; the runtime reads it again.
+    assert_eq!(form.problem("x", unread), None);
+    let nothing = KnowledgeOverview::default();
+    let empty = Facts {
+        knowledge: Some(&nothing),
+        ..unread
+    };
+    assert!(
+        form.problem("x", empty)
+            .expect("nothing marked")
+            .contains("OK to train on")
+    );
+    let marked = KnowledgeOverview {
+        sources: vec![MarkedSource {
+            origin: KnowledgeOrigin::Folder,
+            name: "Recipes".into(),
+            bytes: 200_000,
+        }],
+        more_sources: 0,
+        bytes: 200_000,
+        trimmed: false,
+    };
+    let ready = Facts {
+        knowledge: Some(&marked),
+        ..unread
+    };
+    form.refresh(ready);
+    let plan = form.plan("x", String::new, ready).expect("valid");
+    assert_eq!(plan.source, TrainingSource::Knowledge);
+    // Presets are sized for the marked text, not a guess.
+    assert_eq!(
+        plan.settings,
+        TrainingSettings::recommended(
+            TrainingPreset::Balanced,
+            form.architecture(&[]).expect("fresh"),
+            200_000,
+            &hardware
+        )
     );
 }
 

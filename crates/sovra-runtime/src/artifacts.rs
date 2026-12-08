@@ -36,9 +36,11 @@ struct Inner {
     /// Parent location for disposable project build directories.
     view_dir: PathBuf,
     terminal: Option<Arc<dyn sovra_core::terminal::TerminalAccess>>,
-    building: Mutex<std::collections::BTreeSet<String>>,
+    /// Plain locks, never held across an await: a cancelled build releases its
+    /// entries from `Drop`, where nothing can be awaited.
+    building: std::sync::Mutex<std::collections::BTreeSet<String>>,
     tasks: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
-    build_dirs: Mutex<Vec<PathBuf>>,
+    build_dirs: std::sync::Mutex<Vec<PathBuf>>,
 }
 
 impl ArtifactRuntime {
@@ -57,9 +59,9 @@ impl ArtifactRuntime {
                 events,
                 view_dir,
                 terminal,
-                building: Mutex::new(std::collections::BTreeSet::new()),
+                building: std::sync::Mutex::new(std::collections::BTreeSet::new()),
                 tasks: std::sync::Mutex::new(Vec::new()),
-                build_dirs: Mutex::new(Vec::new()),
+                build_dirs: std::sync::Mutex::new(Vec::new()),
             }),
         }
     }
@@ -84,7 +86,7 @@ impl ArtifactRuntime {
             }
         })
         .with_analysis(|text,options| async move{
-            tokio::task::spawn_blocking(move ||sovra_core::knowledge_analysis::analyze(&text,&options))
+            tokio::task::spawn_blocking(move ||sovra_core::knowledge_analysis::analyze(&text,&options,&crate::user_zone()))
             .await.map_err(|_|"Analysis was interrupted.".to_owned())?.map_err(str::to_owned)
         })
         .with_lookup(move |query,lang|{let runtime=searching.clone();async move{runtime.excerpts(query,lang).await}})
@@ -136,6 +138,19 @@ impl ArtifactRuntime {
     }
 
     async fn run(&self, command: ArtifactCommand) {
+        // Saved work that could not be read is not "no saved work": say so,
+        // instead of showing an empty library or "no longer in your library".
+        let needs_library = !matches!(command, ArtifactCommand::StopDeployment { .. });
+        if needs_library && self.library().await.is_none() {
+            let _ = self
+                .inner
+                .events
+                .send(Event::Artifacts(ArtifactEvent::Error(
+                    COULD_NOT_OPEN.into(),
+                )))
+                .await;
+            return;
+        }
         let event = match command {
             ArtifactCommand::RunProject { id, session_id } => {
                 self.run_project(&id, &session_id).await
@@ -151,6 +166,32 @@ impl ArtifactRuntime {
                         let mut edited = existing.clone();
                         edited.collection = collection.trim().chars().take(80).collect();
                         edited.pinned = pinned;
+                        match self.persist(&edited).await {
+                            Ok(()) => {
+                                library
+                                    .as_mut()
+                                    .expect("loaded library")
+                                    .put(edited.clone());
+                                ArtifactEvent::Saved(Box::new(edited))
+                            }
+                            Err(message) => ArtifactEvent::Error(message),
+                        }
+                    }
+                    None => missing(),
+                }
+            }
+            ArtifactCommand::SetTrainOk { id, enabled } => {
+                let mut library = self.library().await;
+                match library.as_ref().and_then(|library| library.get(&id)) {
+                    Some(existing) if enabled && !existing.kind.trainable() => {
+                        ArtifactEvent::Error(format!(
+                            "{} can't be marked OK to train on. Only written work can.",
+                            existing.kind.label()
+                        ))
+                    }
+                    Some(existing) => {
+                        let mut edited = existing.clone();
+                        edited.train_ok = enabled;
                         match self.persist(&edited).await {
                             Ok(()) => {
                                 library
@@ -308,7 +349,14 @@ impl ArtifactRuntime {
         for task in tasks {
             let _ = task.await;
         }
-        for path in std::mem::take(&mut *self.inner.build_dirs.lock().await) {
+        let build_dirs = std::mem::take(
+            &mut *self
+                .inner
+                .build_dirs
+                .lock()
+                .expect("build folder list is not poisoned"),
+        );
+        for path in build_dirs {
             let _ = tokio::fs::remove_dir_all(path).await;
         }
         let websites = std::mem::take(&mut *self.inner.websites.lock().await);
@@ -325,10 +373,11 @@ impl ArtifactRuntime {
         let sequence = self.inner.sequence.fetch_add(1, Ordering::Relaxed);
         let artifact = Artifact::from_draft(artifact_id(at, sequence), draft, at);
         self.persist(&artifact).await?;
-        self.library()
-            .await
-            .get_or_insert_with(search::Library::default)
-            .put(artifact.clone());
+        // An unread library is left unread: the store has this artifact now,
+        // and the next successful read brings it back with everything else.
+        if let Some(library) = self.library().await.as_mut() {
+            library.put(artifact.clone());
+        }
         let _ = self
             .inner
             .events
@@ -367,14 +416,42 @@ impl ArtifactRuntime {
             return Ok(hits);
         }
         let mut library = self.library().await;
+        if library.is_none() {
+            return Err(COULD_NOT_OPEN.to_owned());
+        }
         tokio::task::spawn_blocking(move || {
             library
                 .as_mut()
-                .expect("loaded library")
+                .expect("checked above")
                 .excerpts(&query, language)
         })
         .await
         .map_err(|_| "The artifact search was interrupted.".to_owned())
+    }
+
+    /// Saved work marked OK to train on, as title and text, oldest first so
+    /// the same library always gives the same order. Only kinds that are
+    /// written text count, even if an older copy carries the mark.
+    pub(crate) async fn marked_for_training(&self) -> Vec<(String, String)> {
+        let library = self.library().await;
+        let mut marked: Vec<&Artifact> = library
+            .as_ref()
+            .map(|library| {
+                library
+                    .values()
+                    .filter(|artifact| artifact.train_ok && artifact.kind.trainable())
+                    .collect()
+            })
+            .unwrap_or_default();
+        marked.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        marked
+            .into_iter()
+            .map(|artifact| (artifact.title.clone(), artifact.content.clone()))
+            .collect()
     }
 
     async fn get(&self, id: &str) -> Option<Artifact> {
@@ -384,14 +461,19 @@ impl ArtifactRuntime {
             .and_then(|l| l.get(id).cloned())
     }
 
+    /// The library, read from the store once. Left `None` when the read
+    /// failed, so the next call tries again rather than showing an empty one.
     async fn library(&self) -> tokio::sync::OwnedMutexGuard<Option<search::Library>> {
         let mut library = self.inner.library.clone().lock_owned().await;
         if library.is_none() {
             let loaded = match &self.inner.store {
-                Some(store) => store.list_artifacts().await.unwrap_or_else(|error| {
-                    tracing::warn!(%error, "failed to load artifacts");
-                    Vec::new()
-                }),
+                Some(store) => match store.list_artifacts().await {
+                    Ok(loaded) => loaded,
+                    Err(error) => {
+                        tracing::warn!(%error, "failed to load artifacts");
+                        return library;
+                    }
+                },
                 None => Vec::new(),
             };
             *library = Some(search::Library::loaded(loaded));
@@ -399,6 +481,8 @@ impl ArtifactRuntime {
         library
     }
 }
+
+const COULD_NOT_OPEN: &str = "Your saved work could not be opened. Try again.";
 
 fn missing() -> ArtifactEvent {
     ArtifactEvent::Error("That artifact is no longer in your library.".into())

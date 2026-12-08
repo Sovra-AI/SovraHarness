@@ -18,10 +18,10 @@ fn one_shot(book: &mut ScheduleBook) -> DueFire {
         "Send Dad a note",
         Some(text_to_dad("Hello Dad")),
         Timestamp(0),
-        0,
+        &LocalZone::fixed_offset(0),
     )
     .expect("create");
-    tick(book, Timestamp(10 * MINUTE_MS))
+    tick(book, Timestamp(10 * MINUTE_MS), &LocalZone::utc())
         .fire
         .pop()
         .expect("due")
@@ -47,7 +47,7 @@ fn every_few_minutes_is_its_own_cadence_and_never_a_daily_clock() {
         ("every 90 minutes", 90),
     ] {
         assert_eq!(
-            parse_cadence(words),
+            parse_cadence(words, Timestamp(0), &LocalZone::utc()).expect("cadence"),
             ScheduleCadence::EveryMinutes { minutes },
             "{words}"
         );
@@ -55,7 +55,7 @@ fn every_few_minutes_is_its_own_cadence_and_never_a_daily_clock() {
     assert_eq!(
         next_run_after(
             ScheduleCadence::EveryMinutes { minutes: 10 },
-            420,
+            &LocalZone::fixed_offset(420),
             Timestamp(5)
         ),
         Timestamp(5 + 10 * MINUTE_MS)
@@ -220,10 +220,10 @@ fn restart_resumes_waiting_sends_and_never_repeats_one_caught_mid_send() {
         "Send Dad a note",
         Some(text_to_dad("Second")),
         Timestamp(1),
-        0,
+        &LocalZone::fixed_offset(0),
     )
     .expect("create");
-    let waiting = tick(&mut book, Timestamp(10 * MINUTE_MS + 1))
+    let waiting = tick(&mut book, Timestamp(10 * MINUTE_MS + 1), &LocalZone::utc())
         .fire
         .pop()
         .expect("due");
@@ -266,10 +266,13 @@ fn pausing_or_deleting_a_task_cancels_its_waiting_send() {
             "Send Dad a note",
             Some(text_to_dad("Hello")),
             Timestamp(0),
-            0,
+            &LocalZone::fixed_offset(0),
         )
         .expect("create");
-        let fire = tick(&mut book, Timestamp(HOUR_MS)).fire.pop().expect("due");
+        let fire = tick(&mut book, Timestamp(HOUR_MS), &LocalZone::utc())
+            .fire
+            .pop()
+            .expect("due");
         let AttemptVerdict::Retry { at } = finish_attempt(
             &mut book,
             &fire.session_id,
@@ -302,10 +305,10 @@ fn a_repeating_send_gives_up_before_its_next_turn() {
         "Send Dad a note",
         Some(text_to_dad("Hello")),
         Timestamp(0),
-        0,
+        &LocalZone::fixed_offset(0),
     )
     .expect("create");
-    let fire = tick(&mut book, Timestamp(MINUTE_MS))
+    let fire = tick(&mut book, Timestamp(MINUTE_MS), &LocalZone::utc())
         .fire
         .pop()
         .expect("due");
@@ -317,7 +320,7 @@ fn a_repeating_send_gives_up_before_its_next_turn() {
         now = at;
         assert_eq!(due_retries(&mut book, now).len(), 1);
     }
-    let next = tick(&mut book, Timestamp(2 * MINUTE_MS));
+    let next = tick(&mut book, Timestamp(2 * MINUTE_MS), &LocalZone::utc());
     assert_eq!(next.fire.len(), 1);
     assert_eq!(next.skipped, Vec::<String>::new());
 }
@@ -339,7 +342,7 @@ fn a_series_sends_each_message_once_in_order_then_stops() {
             stop_after_last: true,
         }),
         Timestamp(0),
-        0,
+        &LocalZone::fixed_offset(0),
     )
     .expect("create");
     assert_eq!(item.send.as_ref().expect("send").remaining(), Some(10));
@@ -349,7 +352,7 @@ fn a_series_sends_each_message_once_in_order_then_stops() {
     let mut now = Timestamp(0);
     for turn in 1..=40 {
         now = Timestamp(i64::from(turn) * step);
-        let effect = tick(&mut book, now);
+        let effect = tick(&mut book, now, &LocalZone::utc());
         assert_eq!(effect.skipped, Vec::<String>::new());
         for fire in effect.fire {
             sent.push(fire.send.as_ref().expect("send").text.clone());
@@ -377,7 +380,10 @@ fn a_series_sends_each_message_once_in_order_then_stops() {
     );
     assert_eq!(stored.send.as_ref().expect("send").remaining(), Some(0));
     assert_eq!(stored.cadence_label(), "Every 10 minutes · all sent");
-    assert_eq!(tick(&mut book, Timestamp(now.0 + DAY_MS)).fire, Vec::new());
+    assert_eq!(
+        tick(&mut book, Timestamp(now.0 + DAY_MS), &LocalZone::utc()).fire,
+        Vec::new()
+    );
     let succeeded = book
         .runs
         .iter()
@@ -429,7 +435,7 @@ fn a_series_needs_a_gap_between_its_messages_and_a_finished_one_cannot_be_restar
         "Send three notes",
         Some(series(&["one", "two", "three"])),
         Timestamp(0),
-        0,
+        &LocalZone::fixed_offset(0),
     )
     .expect_err("a one-off time cannot space three messages");
     assert!(refused.to_string().contains("how far apart"), "{refused}");
@@ -442,17 +448,20 @@ fn a_series_needs_a_gap_between_its_messages_and_a_finished_one_cannot_be_restar
         "Send two notes",
         Some(series(&["one", "two"])),
         Timestamp(0),
-        0,
+        &LocalZone::fixed_offset(0),
     )
     .expect("create");
     for turn in 1..=2 {
         let now = Timestamp(turn * HOUR_MS);
-        let fire = tick(&mut book, now).fire.pop().expect("due");
+        let fire = tick(&mut book, now, &LocalZone::utc())
+            .fire
+            .pop()
+            .expect("due");
         finish_attempt(&mut book, &fire.session_id, AttemptOutcome::Sent, now);
     }
     assert_eq!(book.schedules[0].status, ScheduleStatus::Paused);
     let later = Timestamp(3 * HOUR_MS);
-    assert!(resume_in_book(&mut book, &item.id, later).is_err());
+    assert!(resume_in_book(&mut book, &item.id, later, &LocalZone::utc()).is_err());
     assert!(run_now_in_book(&mut book, &item.id, None, later).is_err());
     assert_eq!(book.schedules[0].status, ScheduleStatus::Paused);
 }

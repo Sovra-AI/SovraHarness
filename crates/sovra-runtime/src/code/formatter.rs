@@ -5,8 +5,9 @@
 //! the file as the helper wrote it.
 
 use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sovra_core::code::{Detection, Formatter, FormatterConfig, command_line, formatters_for};
@@ -31,6 +32,22 @@ enum Resolved {
 /// One session's formatter setting and what its probes found.
 #[derive(Debug)]
 pub(super) struct Formatters {
+    current: Mutex<Arc<Settings>>,
+    /// The login-shell environment the helper's own commands run with. Without
+    /// it a formatter installed through a shell profile (Homebrew, cargo, nvm)
+    /// is "not found" whenever Sovra was started from a desktop icon.
+    environment: Option<crate::terminal::LoginEnvironment>,
+}
+
+/// Where tools are looked up and what a formatter process starts with.
+#[derive(Debug, Default)]
+struct ToolEnvironment {
+    search_path: Option<OsString>,
+    variables: Vec<(OsString, OsString)>,
+}
+
+#[derive(Debug)]
+struct Settings {
     config: FormatterConfig,
     resolved: Mutex<HashMap<String, Resolved>>,
 }
@@ -38,31 +55,87 @@ pub(super) struct Formatters {
 impl Formatters {
     pub(super) fn new(config: FormatterConfig) -> Self {
         Self {
-            config,
-            resolved: Mutex::new(HashMap::new()),
+            current: Mutex::new(Arc::new(Settings {
+                config,
+                resolved: Mutex::new(HashMap::new()),
+            })),
+            environment: None,
+        }
+    }
+
+    /// Looks tools up, and runs them, with the login-shell environment.
+    pub(super) fn with_environment(
+        mut self,
+        environment: Option<crate::terminal::LoginEnvironment>,
+    ) -> Self {
+        self.environment = environment;
+        self
+    }
+
+    async fn tool_environment(&self) -> ToolEnvironment {
+        match &self.environment {
+            Some(environment) => ToolEnvironment {
+                search_path: environment.search_path().await,
+                variables: environment.variables().await,
+            },
+            // No terminal service (tests): the app's own environment is all there is.
+            None => ToolEnvironment {
+                search_path: std::env::var_os("PATH"),
+                variables: Vec::new(),
+            },
+        }
+    }
+
+    /// Swap settings at a turn boundary. An already running formatter finishes
+    /// with its own snapshot; its probe results cannot pollute the new cache.
+    pub(super) fn replace(&self, config: FormatterConfig) {
+        let mut current = lock(&self.current);
+        if current.config != config {
+            *current = Arc::new(Settings {
+                config,
+                resolved: Mutex::new(HashMap::new()),
+            });
         }
     }
 
     pub(super) fn enabled(&self) -> bool {
-        self.config.enabled
+        lock(&self.current).config.enabled
     }
 
-    /// Formats `relative` (under `root`) with the first applicable formatter. Returns
-    /// whether one ran successfully, so the caller re-reads the file.
     pub(super) async fn format(&self, root: &Path, relative: &str) -> bool {
-        let file_name = relative.rsplit('/').next().unwrap_or(relative);
-        let candidates = formatters_for(&self.config, file_name);
+        let settings = Arc::clone(&lock(&self.current));
+        let candidates = {
+            let file_name = relative.rsplit('/').next().unwrap_or(relative);
+            formatters_for(&settings.config, file_name)
+        };
         if candidates.is_empty() {
             return false;
         }
+        let tools = self.tool_environment().await;
+        settings.format(root, relative, candidates, &tools).await
+    }
+}
+
+impl Settings {
+    /// Formats `relative` (under `root`) with the first applicable formatter. Returns
+    /// whether one ran successfully, so the caller re-reads the file.
+    async fn format(
+        &self,
+        root: &Path,
+        relative: &str,
+        candidates: Vec<Formatter>,
+        tools: &ToolEnvironment,
+    ) -> bool {
         let absolute = root.join(relative);
         for formatter in candidates {
-            let resolved = self.resolve(&formatter, root, &absolute).await;
+            let resolved = self
+                .resolve(&formatter, root, &absolute, tools.search_path.as_ref())
+                .await;
             let Resolved::Available { program } = resolved else {
                 continue;
             };
             let command = command_line(&formatter, program.as_deref(), &absolute.to_string_lossy());
-            match run(root, &command, &formatter).await {
+            match run(root, &command, &formatter, &tools.variables).await {
                 Ok(true) => return true,
                 Ok(false) => {
                     tracing::warn!(formatter = %formatter.name, file = %relative, "formatter exited unsuccessfully");
@@ -75,14 +148,26 @@ impl Formatters {
         false
     }
 
-    async fn resolve(&self, formatter: &Formatter, root: &Path, file: &Path) -> Resolved {
+    async fn resolve(
+        &self,
+        formatter: &Formatter,
+        root: &Path,
+        file: &Path,
+        search_path: Option<&OsString>,
+    ) -> Resolved {
         if let Some(found) = lock(&self.resolved).get(&formatter.name) {
             return found.clone();
         }
         let resolved = match &formatter.detection {
             None => Resolved::Available { program: None },
             Some(detection) => {
-                probe(detection.clone(), root.to_path_buf(), file.to_path_buf()).await
+                probe(
+                    detection.clone(),
+                    root.to_path_buf(),
+                    file.to_path_buf(),
+                    search_path.cloned(),
+                )
+                .await
             }
         };
         lock(&self.resolved).insert(formatter.name.clone(), resolved.clone());
@@ -98,13 +183,18 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Finds out whether a built-in formatter applies, reading only small marker files
 /// between the edited file's folder and the project root.
-async fn probe(detection: Detection, root: PathBuf, file: PathBuf) -> Resolved {
+async fn probe(
+    detection: Detection,
+    root: PathBuf,
+    file: PathBuf,
+    search_path: Option<OsString>,
+) -> Resolved {
     let start = file
         .parent()
         .map_or_else(|| root.clone(), Path::to_path_buf);
     let available = |program: Option<String>| Resolved::Available { program };
     match detection {
-        Detection::OnPath(program) => match which(program) {
+        Detection::OnPath(program) => match find_tool(program, search_path).await {
             Some(found) => available(Some(found)),
             None => Resolved::Unavailable,
         },
@@ -112,7 +202,7 @@ async fn probe(detection: Detection, root: PathBuf, file: PathBuf) -> Resolved {
             let found = tokio::task::spawn_blocking(move || find_up(&start, &root, markers))
                 .await
                 .unwrap_or_default();
-            match (found.is_empty(), which(program)) {
+            match (found.is_empty(), find_tool(program, search_path).await) {
                 (false, Some(found)) => available(Some(found)),
                 _ => Resolved::Unavailable,
             }
@@ -148,7 +238,7 @@ async fn probe(detection: Detection, root: PathBuf, file: PathBuf) -> Resolved {
         .await
         .unwrap_or(Resolved::Unavailable),
         Detection::Ruff => {
-            let Some(bin) = which("ruff") else {
+            let Some(bin) = find_tool("ruff", search_path).await else {
                 return Resolved::Unavailable;
             };
             tokio::task::spawn_blocking(move || {
@@ -179,7 +269,7 @@ async fn probe(detection: Detection, root: PathBuf, file: PathBuf) -> Resolved {
             args,
             expects,
         } => {
-            let Some(bin) = which(program) else {
+            let Some(bin) = find_tool(program, search_path).await else {
                 return Resolved::Unavailable;
             };
             let output = tokio::time::timeout(
@@ -210,7 +300,12 @@ async fn probe(detection: Detection, root: PathBuf, file: PathBuf) -> Resolved {
 
 /// Runs the formatter with no terminal and no output capture, as `OpenCode` does.
 /// `Ok(true)` when it exited successfully.
-async fn run(root: &Path, command: &[String], formatter: &Formatter) -> Result<bool, String> {
+async fn run(
+    root: &Path,
+    command: &[String],
+    formatter: &Formatter,
+    variables: &[(OsString, OsString)],
+) -> Result<bool, String> {
     let (program, args) = command
         .split_first()
         .ok_or("The formatter has no command.")?;
@@ -218,6 +313,7 @@ async fn run(root: &Path, command: &[String], formatter: &Formatter) -> Result<b
     child
         .args(args)
         .current_dir(root)
+        .envs(variables.iter().map(|(name, value)| (name, value)))
         .envs(formatter.environment.iter())
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -238,10 +334,18 @@ async fn run(root: &Path, command: &[String], formatter: &Formatter) -> Result<b
     }
 }
 
-/// The first executable named `program` on `PATH`.
-fn which(program: &str) -> Option<String> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
+/// Looks `program` up on `search_path` off the async workers (it stats files).
+async fn find_tool(program: &str, search_path: Option<OsString>) -> Option<String> {
+    let program = program.to_owned();
+    tokio::task::spawn_blocking(move || which(&program, search_path.as_deref()))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// The first executable named `program` in the folders of `search_path`.
+fn which(program: &str, search_path: Option<&OsStr>) -> Option<String> {
+    std::env::split_paths(search_path?)
         .map(|dir| dir.join(program))
         .find(|candidate| is_executable(candidate))
         .map(|found| found.to_string_lossy().into_owned())
@@ -437,7 +541,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let formatters = Formatters::new(config);
+        let formatters = Formatters::new(config.clone());
         assert!(formatters.format(&root, "src/a.txt").await);
         assert_eq!(
             std::fs::read_to_string(root.join("src/a.txt"))
@@ -455,8 +559,43 @@ mod tests {
             !formatters.format(&root, "data.bin").await,
             "no formatter for .bin"
         );
+        // Tools are looked up where the caller says, not on the app's own PATH.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let bin = root.join("login-bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            let tool = bin.join("sovra-only-on-the-login-path");
+            std::fs::write(&tool, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let login_path =
+                std::env::join_paths([std::path::Path::new("/definitely/missing"), &bin]).unwrap();
+            assert_eq!(
+                super::find_tool("sovra-only-on-the-login-path", Some(login_path)).await,
+                Some(tool.to_string_lossy().into_owned())
+            );
+            assert_eq!(
+                super::find_tool("sovra-only-on-the-login-path", std::env::var_os("PATH")).await,
+                None
+            );
+            assert_eq!(
+                super::find_tool("sovra-only-on-the-login-path", None).await,
+                None
+            );
+        }
         let off = Formatters::new(FormatterConfig::default());
         assert!(!off.format(&root, "src/a.txt").await);
+        formatters.replace(FormatterConfig::default());
+        std::fs::write(root.join("src/a.txt"), "unformatted").unwrap();
+        assert!(!formatters.enabled());
+        assert!(!formatters.format(&root, "src/a.txt").await);
+        assert_eq!(
+            std::fs::read_to_string(root.join("src/a.txt")).unwrap(),
+            "unformatted"
+        );
+        formatters.replace(config);
+        assert!(formatters.enabled());
+        assert!(formatters.format(&root, "src/a.txt").await);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

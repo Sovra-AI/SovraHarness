@@ -52,6 +52,8 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 
 - [Architecture](architecture.md): crate boundaries and the Command/Event protocol.
 - [Agent loop](agent-loop.md): delegation, limits, and streamed progress.
+- [OpenCode implementation audit](opencode-implementation-audit.md): source-backed comparison with the sibling OpenCode checkout, missing capabilities, defects and verification results.
+- [OpenCode implementation progress](opencode-implementation-progress.md): finding-by-finding implementation status, benchmark coverage and validation evidence.
 - [Memory capture and recall](memory-capture-and-recall.md): evidence, extraction, retrieval, and withdrawal.
 - [File understanding](file-ontology.md): classification and bounded folder scanning.
 - [Phone control protocol](remote-control.md): desktop transport and reference client; phone apps live in separate repositories linked from the project README.

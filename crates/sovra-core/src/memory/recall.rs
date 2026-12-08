@@ -15,6 +15,57 @@ const MAX_BACKGROUND_BYTES: usize = 4 * 1024;
 const MAX_RELATED_ITEMS: usize = MAX_MEMORY_CONTEXT_ITEMS - MAX_MEMORY_PRIMARY_ITEMS;
 const MAX_RELATED_ENTITIES: usize = 2;
 const MAX_RELATED_CANDIDATES: usize = 8;
+/// Lasting details about the person that accompany every private chat, whatever
+/// the question's wording. Statements travel without their quotes (the quote is
+/// still checked), so many fit in a small fixed share of the context.
+pub const MAX_PROFILE_ITEMS: usize = 20;
+const MAX_PROFILE_BYTES: usize = 4 * 1024;
+const MAX_PROFILE_STATEMENT_BYTES: usize = 320;
+/// Notes the person typed themselves come first, but take at most half the
+/// places, so a long list of notes cannot push out everything else about them.
+const MAX_PROFILE_NOTES_FIRST: usize = MAX_PROFILE_ITEMS / 2;
+/// Newest current details a store offers for the profile, before ranking.
+pub const MAX_PROFILE_CANDIDATES: usize = 64;
+
+/// The extractor names the person `user`; people also write "you" in notes.
+pub fn is_self_label(name: &str) -> bool {
+    let name = name.trim();
+    name.eq_ignore_ascii_case("user") || name.eq_ignore_ascii_case("you")
+}
+
+/// A detail is about the person when they typed it as a note, or when it names
+/// them as a subject. Details only about other people or projects are not.
+pub fn is_about_person(fact: &Fact) -> bool {
+    fact.extraction.is_none() || fact.entities.iter().any(|name| is_self_label(name))
+}
+
+/// Orders the standing "About you" profile: notes the person typed, then other
+/// details naming them, newest first within each; at most `MAX_PROFILE_ITEMS`.
+/// Only current details that already apply at `now` qualify.
+pub fn rank_profile(candidates: Vec<Fact>, now: Timestamp) -> Vec<Fact> {
+    let mut seen = std::collections::HashSet::new();
+    let (mut notes, mut details): (Vec<_>, Vec<_>) = candidates
+        .into_iter()
+        .filter(|fact| {
+            fact.is_current()
+                && fact.stopped_at.is_none()
+                && fact.valid_at.is_none_or(|at| at <= now)
+                && fact.created_at <= now
+                && is_about_person(fact)
+                && seen.insert(fact.id.clone())
+        })
+        .partition(|fact| fact.extraction.is_none());
+    for tier in [&mut notes, &mut details] {
+        tier.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(a.id.0.cmp(&b.id.0)));
+    }
+    let later_notes = notes.split_off(notes.len().min(MAX_PROFILE_NOTES_FIRST));
+    notes
+        .into_iter()
+        .chain(details)
+        .chain(later_notes)
+        .take(MAX_PROFILE_ITEMS)
+        .collect()
+}
 
 /// Explicit temporal filters are milliseconds, never dates inferred by storage.
 #[derive(Debug, Clone, Default, PartialEq, serde::Deserialize, serde::Serialize)]
@@ -94,7 +145,7 @@ impl MemorySearch {
             // The common self label would turn one match into broad personal-history recall.
             if name.trim().is_empty()
                 || name.len() > 256
-                || name.eq_ignore_ascii_case("user")
+                || is_self_label(name)
                 || self
                     .entity
                     .as_ref()
@@ -212,6 +263,22 @@ pub struct MemoryEvidence {
     pub superseded_at: Option<Timestamp>,
 }
 
+/// One lasting detail about the person. Its source quote was checked when it was
+/// added; the quote itself is left out so more of the person fits.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ProfileDetail {
+    pub citation: String,
+    #[serde(skip)]
+    pub fact_id: String,
+    #[serde(skip)]
+    pub source_id: String,
+    pub statement: String,
+    /// The person typed it themselves, rather than it being read from a chat.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub their_words: bool,
+    pub learned_at: Timestamp,
+}
+
 /// At most this many shared group details accompany one search.
 pub const MAX_GROUP_EVIDENCE_ITEMS: usize = 6;
 
@@ -233,6 +300,10 @@ pub struct GroupEvidence {
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 pub struct MemoryContext {
+    /// Lasting details about the person, supplied with every private chat
+    /// independently of the question. A bounded selection, not everything saved.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub about_you: Vec<ProfileDetail>,
     pub memories: Vec<MemoryEvidence>,
     pub sources: Vec<super::MemorySourceEvidence>,
     /// Recent current details, independently of query wording; not relevance-ranked
@@ -241,17 +312,204 @@ pub struct MemoryContext {
     /// Details shared by people in the person's group, ranked for this search.
     pub group: Vec<GroupEvidence>,
     pub notice: Option<String>,
+    /// How large this context was when it was last measured, so adding an item
+    /// measures that item and not everything again.
+    #[serde(skip)]
+    measured: Measured,
 }
+
+/// The lists' lengths and the notice's length. A measurement is only reused while
+/// these are what they were, so a list that grew or shrank or a notice set from
+/// outside is measured afresh. An item rewritten in place is not noticed: add
+/// items through the `push` methods and leave the ones already added alone.
+type Shape = [usize; 6];
+
+/// A remembered size. It says nothing about what the context holds, so two
+/// contexts with the same contents are equal whatever was measured.
+#[derive(Debug, Clone, Default)]
+struct Measured(Option<(Shape, usize)>);
+
+impl PartialEq for Measured {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// `"about_you":[],` appears only once the list has an item.
+const ABOUT_YOU_FIELD_BYTES: usize = 15;
+
+/// How many bytes `value` takes written as JSON, without keeping them.
+fn json_len<T: serde::Serialize>(value: &T) -> usize {
+    struct Counter(usize);
+    impl std::io::Write for Counter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut counter = Counter(0);
+    // Writing to a counter cannot fail, and these types always serialise.
+    if serde_json::to_writer(&mut counter, value).is_err() {
+        return usize::MAX;
+    }
+    counter.0
+}
+/// Whether `value` written as JSON takes at most `cap` bytes. Counts the bytes
+/// without keeping them, and stops at the cap: every added item is checked
+/// against the whole context, which used to be written out in full each time.
+fn fits_json<T: serde::Serialize>(value: &T, cap: usize) -> bool {
+    struct Counter {
+        left: usize,
+    }
+    impl std::io::Write for Counter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.left = self
+                .left
+                .checked_sub(bytes.len())
+                .ok_or_else(|| std::io::Error::other("over the cap"))?;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    serde_json::to_writer(Counter { left: cap }, value).is_ok()
+}
+
 impl MemoryContext {
     pub fn unavailable() -> Self {
         Self {
-            memories: vec![],
-            sources: vec![],
-            background: vec![],
-            group: vec![],
             notice: Some(
                 "Saved details could not be checked. Do not invent remembered facts.".into(),
             ),
+            ..Self::default()
+        }
+    }
+
+    fn shape(&self) -> Shape {
+        [
+            self.about_you.len(),
+            self.memories.len(),
+            self.sources.len(),
+            self.background.len(),
+            self.group.len(),
+            // Its written length, so a notice replaced by another is seen too.
+            self.notice
+                .as_ref()
+                .map_or(0, |notice| json_len(notice) + 1),
+        ]
+    }
+
+    /// The size of the whole context as JSON: remembered when nothing was added or
+    /// replaced since it was last measured, otherwise measured once.
+    fn json_bytes(&self) -> usize {
+        match &self.measured.0 {
+            Some((shape, bytes)) if *shape == self.shape() => *bytes,
+            Some(_) | None => json_len(self),
+        }
+    }
+
+    /// Decides whether the item just pushed (the last of a list that held `held`
+    /// items before it) leaves the context within the total cap, from the size
+    /// before the push (`before`) and the size of the item alone.
+    fn stays_within_cap(&mut self, before: usize, item: usize, held: usize, first: usize) -> bool {
+        let after = before
+            .saturating_add(item)
+            .saturating_add(if held == 0 { first } else { 1 });
+        debug_assert_eq!(after, json_len(self), "the running size must be exact");
+        if after <= MAX_MEMORY_CONTEXT_BYTES {
+            self.measured = Measured(Some((self.shape(), after)));
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The evidence for one detail when its source really says it. Unsupported or
+    /// oversized records are refused; a quote is never cut into a different claim.
+    fn grounded(fact: &Fact, source: &Episode) -> Option<MemoryEvidence> {
+        if fact.stopped_at.is_some()
+            || fact.source.as_ref() != Some(&source.id)
+            || !matches!(source.kind, EpisodeKind::UserMessage | EpisodeKind::Note)
+        {
+            return None;
+        }
+        let quote = fact
+            .extraction
+            .as_ref()
+            .map_or(fact.content.as_str(), |extraction| {
+                extraction.evidence.as_str()
+            });
+        if quote.trim().is_empty()
+            || !source.content.contains(quote)
+            || fact.content.len() > 2048
+            || quote.len() > 2048
+            || fact.id.0.len() > 512
+            || source.id.0.len() > 512
+            || source.session_id.len() > 512
+        {
+            return None;
+        }
+        Some(MemoryEvidence {
+            citation: format!("memory:{}", fact.id.0),
+            fact_id: fact.id.0.clone(),
+            source_id: source.id.0.clone(),
+            conversation: source.session_id.clone(),
+            statement: fact.content.clone(),
+            quote: quote.into(),
+            interpretation: fact.extraction.is_some(),
+            source_time: source.occurred_at,
+            learned_at: fact.created_at,
+            valid_at: fact.valid_at,
+            invalid_at: fact.invalid_at,
+            superseded_at: fact.expired_at,
+        })
+    }
+
+    /// Grounded evidence that would also fit in a context holding nothing else.
+    fn grounded_alone(fact: &Fact, source: &Episode) -> Option<(MemoryEvidence, usize)> {
+        let evidence = Self::grounded(fact, source)?;
+        let bytes = json_len(&evidence);
+        (json_len(&Self::default()).saturating_add(bytes) <= MAX_MEMORY_CONTEXT_BYTES)
+            .then_some((evidence, bytes))
+    }
+
+    /// Adds one standing detail about the person. It needs the same source
+    /// grounding as direct evidence and stays within its own share of the request.
+    /// A detail already present as direct evidence is not repeated.
+    pub fn push_profile(&mut self, fact: &Fact, source: &Episode) -> bool {
+        if !fact.is_current()
+            || !is_about_person(fact)
+            || self.about_you.len() >= MAX_PROFILE_ITEMS
+            || fact.content.len() > MAX_PROFILE_STATEMENT_BYTES
+            || self.about_you.iter().any(|item| item.fact_id == fact.id.0)
+            || self.memories.iter().any(|item| item.fact_id == fact.id.0)
+            || Self::grounded_alone(fact, source).is_none()
+        {
+            return false;
+        }
+        let before = self.json_bytes();
+        let held = self.about_you.len();
+        let detail = ProfileDetail {
+            citation: format!("memory:{}", fact.id.0),
+            fact_id: fact.id.0.clone(),
+            source_id: source.id.0.clone(),
+            statement: fact.content.clone(),
+            their_words: fact.extraction.is_none(),
+            learned_at: fact.created_at,
+        };
+        let item = json_len(&detail);
+        self.about_you.push(detail);
+        if fits_json(&self.about_you, MAX_PROFILE_BYTES)
+            && self.stays_within_cap(before, item, held, ABOUT_YOU_FIELD_BYTES)
+        {
+            true
+        } else {
+            self.about_you.pop();
+            false
         }
     }
 
@@ -266,8 +524,11 @@ impl MemoryContext {
         {
             return false;
         }
+        let before = self.json_bytes();
+        let held = self.group.len();
+        let item = json_len(&evidence);
         self.group.push(evidence);
-        if serde_json::to_vec(self).is_ok_and(|data| data.len() <= MAX_MEMORY_CONTEXT_BYTES) {
+        if self.stays_within_cap(before, item, held, 0) {
             true
         } else {
             self.group.pop();
@@ -283,8 +544,11 @@ impl MemoryContext {
         {
             return false;
         }
+        let before = self.json_bytes();
+        let held = self.sources.len();
+        let item = json_len(&source);
         self.sources.push(source);
-        if serde_json::to_vec(self).is_ok_and(|data| data.len() <= MAX_MEMORY_CONTEXT_BYTES) {
+        if self.stays_within_cap(before, item, held, 0) {
             true
         } else {
             self.sources.pop();
@@ -302,16 +566,18 @@ impl MemoryContext {
                 .iter()
                 .chain(&self.background)
                 .any(|item| item.fact_id == fact.id.0)
+            || self.about_you.iter().any(|item| item.fact_id == fact.id.0)
         {
             return false;
         }
-        let mut grounded = Self::default();
-        if !grounded.push(fact, source) {
+        let Some((evidence, item)) = Self::grounded_alone(fact, source) else {
             return false;
-        }
-        self.background.extend(grounded.memories);
-        if serde_json::to_vec(&self.background).is_ok_and(|data| data.len() <= MAX_BACKGROUND_BYTES)
-            && serde_json::to_vec(self).is_ok_and(|data| data.len() <= MAX_MEMORY_CONTEXT_BYTES)
+        };
+        let before = self.json_bytes();
+        let held = self.background.len();
+        self.background.push(evidence);
+        if fits_json(&self.background, MAX_BACKGROUND_BYTES)
+            && self.stays_within_cap(before, item, held, 0)
         {
             true
         } else {
@@ -323,45 +589,19 @@ impl MemoryContext {
     /// Reject unsupported or oversized records; never truncate a quote into a
     /// different claim. The serialized evidence, including metadata, shares one cap.
     pub fn push(&mut self, fact: &Fact, source: &Episode) -> bool {
-        if fact.stopped_at.is_some()
-            || self.memories.len() >= MAX_MEMORY_CONTEXT_ITEMS
-            || fact.source.as_ref() != Some(&source.id)
-            || !matches!(source.kind, EpisodeKind::UserMessage | EpisodeKind::Note)
+        if self.memories.len() >= MAX_MEMORY_CONTEXT_ITEMS
             || self.memories.iter().any(|item| item.fact_id == fact.id.0)
         {
             return false;
         }
-        let quote = fact
-            .extraction
-            .as_ref()
-            .map_or(fact.content.as_str(), |extraction| {
-                extraction.evidence.as_str()
-            });
-        if quote.trim().is_empty()
-            || !source.content.contains(quote)
-            || fact.content.len() > 2048
-            || quote.len() > 2048
-            || fact.id.0.len() > 512
-            || source.id.0.len() > 512
-            || source.session_id.len() > 512
-        {
+        let Some(evidence) = Self::grounded(fact, source) else {
             return false;
-        }
-        self.memories.push(MemoryEvidence {
-            citation: format!("memory:{}", fact.id.0),
-            fact_id: fact.id.0.clone(),
-            source_id: source.id.0.clone(),
-            conversation: source.session_id.clone(),
-            statement: fact.content.clone(),
-            quote: quote.into(),
-            interpretation: fact.extraction.is_some(),
-            source_time: source.occurred_at,
-            learned_at: fact.created_at,
-            valid_at: fact.valid_at,
-            invalid_at: fact.invalid_at,
-            superseded_at: fact.expired_at,
-        });
-        if serde_json::to_vec(self).is_ok_and(|data| data.len() <= MAX_MEMORY_CONTEXT_BYTES) {
+        };
+        let before = self.json_bytes();
+        let held = self.memories.len();
+        let item = json_len(&evidence);
+        self.memories.push(evidence);
+        if self.stays_within_cap(before, item, held, 0) {
             true
         } else {
             self.memories.pop();
@@ -393,6 +633,7 @@ pub trait MemoryReader: Send + Sync {
         }
         let mut context = self.search(queries.remove(0)).await?;
         context.background.clear();
+        context.about_you.clear();
         Ok(vec![context])
     }
 }
@@ -476,10 +717,105 @@ mod tests {
         assert!(search.validate().is_err());
     }
     #[test]
+    fn the_size_check_agrees_with_the_written_size_at_the_exact_cap() {
+        let value = vec!["Café ☕ \"quoted\"".to_owned(); 40];
+        let written = serde_json::to_vec(&value).unwrap().len();
+        assert!(fits_json(&value, written));
+        assert!(fits_json(&value, written + 1));
+        assert!(!fits_json(&value, written - 1));
+        assert!(!fits_json(&value, 0));
+    }
+
+    #[test]
+    fn the_running_size_is_the_written_size_after_every_kind_of_addition() {
+        // Quotes, line breaks and accents are written longer than they are stored.
+        let wording = "\"é\n".repeat(150);
+        let mut context = MemoryContext::default();
+        let (mut accepted, mut refused) = (0, 0);
+        for index in 0..60_i64 {
+            // A standing detail about the person has to be short to be taken.
+            let text = if index % 5 == 2 {
+                format!("User likes \"tea\" number {index}")
+            } else {
+                format!("{wording}{index}")
+            };
+            let (fact, source) = about(&index.to_string(), &text, &["User"], index, index % 2 == 0);
+            let added = match index % 5 {
+                0 => context.push(&fact, &source),
+                1 => context.push_background(&fact, &source),
+                2 => context.push_profile(&fact, &source),
+                3 => context.push_group(GroupEvidence {
+                    citation: format!("group:{index}"),
+                    statement: text.clone(),
+                    shared_by: "Mira".into(),
+                    computer: "Laptop".into(),
+                    shared_at: Timestamp(index),
+                    valid_at: None,
+                    disputed: false,
+                    agreed_by: 1,
+                }),
+                _ => context.push_source(crate::MemorySourceEvidence {
+                    citation: format!("source:{index}"),
+                    source_id: source.id.clone(),
+                    version: 1,
+                    origin: crate::MemorySourceOrigin::LegacyUnknown,
+                    scope: crate::MemorySourceScope::Unknown,
+                    conversation: "earlier-chat".into(),
+                    source_time: Timestamp(index),
+                    start: 0,
+                    end: text.len(),
+                    quote: text.clone(),
+                    support_changed: false,
+                }),
+            };
+            if added {
+                accepted += 1;
+            } else {
+                refused += 1;
+            }
+            let written = serde_json::to_vec(&context).unwrap().len();
+            assert!(written <= MAX_MEMORY_CONTEXT_BYTES);
+            assert_eq!(context.json_bytes(), written);
+            // Set from outside between additions, as the search tool does.
+            if index == 7 {
+                context.notice = Some("Some \"saved\" details were left out.".into());
+            }
+            if index == 9 {
+                context.notice = Some("Some 'saved' details were left out!!".into());
+            }
+        }
+        assert!(accepted > 5, "{accepted}");
+        assert!(refused > 5, "{refused}");
+        assert_ne!(context.about_you, []);
+        // What is left over really did not fit: the cap, not a count, refused it.
+        let (fact, source) = about("last", &wording, &["User"], 99, false);
+        let mut whole = MemoryContext::default();
+        while whole.memories.len() < MAX_MEMORY_CONTEXT_ITEMS - 1 {
+            let id = whole.memories.len().to_string();
+            let (fact, source) = about(&id, &format!("{wording}{id}"), &["User"], 1, false);
+            if !whole.push(&fact, &source) {
+                break;
+            }
+        }
+        let before = serde_json::to_vec(&whole).unwrap().len();
+        let mut tried = whole.clone();
+        let fitted = tried.push(&fact, &source);
+        let mut written = whole.clone();
+        written
+            .memories
+            .push(MemoryContext::grounded(&fact, &source).unwrap());
+        let after = serde_json::to_vec(&written).unwrap().len();
+        assert!(after > before);
+        assert_eq!(fitted, after <= MAX_MEMORY_CONTEXT_BYTES);
+    }
+
+    #[test]
     fn related_queries_keep_scope_and_do_not_expand_self_or_missing_matches() {
         let (mut seed, _) = pair();
         seed.entities = vec![
             "user".into(),
+            // "you" is the person too: it must not widen recall either.
+            "You".into(),
             "Mira".into(),
             "Mira".into(),
             "Nora".into(),
@@ -839,5 +1175,133 @@ mod tests {
         ended.expired_at = Some(Timestamp(25));
         assert!(!later.accepts(&ended, Timestamp(30)));
         assert_eq!(fact.content, "User is vegan");
+    }
+
+    fn about(id: &str, content: &str, entities: &[&str], at: i64, note: bool) -> (Fact, Episode) {
+        let (mut fact, mut source) = pair();
+        fact.id = FactId(format!("fact:{id}"));
+        source.id = EpisodeId(format!("episode:{id}"));
+        source.content = content.into();
+        fact.source = Some(source.id.clone());
+        fact.content = content.into();
+        fact.entities = entities.iter().map(|&name| name.to_owned()).collect();
+        fact.created_at = Timestamp(at);
+        fact.valid_at = None;
+        if note {
+            fact.extraction = None;
+            source.kind = EpisodeKind::Note;
+        } else {
+            fact.extraction = Some(MemoryExtraction {
+                model: "test".into(),
+                evidence: content.into(),
+            });
+        }
+        (fact, source)
+    }
+
+    #[test]
+    fn profile_keeps_only_current_details_about_the_person_with_notes_first() {
+        assert!(is_self_label(" User ") && is_self_label("you") && !is_self_label("Mira"));
+        let (name, _) = about("name", "Call me Sam", &["user"], 5, false);
+        let (sister, _) = about("sister", "My sister Mira", &["User", "Mira"], 7, false);
+        let (note, _) = about("note", "I am vegetarian", &[], 1, true);
+        let (other, _) = about("other", "Mira likes jazz", &["Mira"], 9, false);
+        let (mut old, _) = about("old", "I live in Rome", &["user"], 8, false);
+        old.invalid_at = Some(Timestamp(9));
+        old.expired_at = Some(Timestamp(9));
+        let (mut stopped, _) = about("stopped", "I like golf", &["user"], 8, false);
+        stopped.stopped_at = Some(Timestamp(9));
+        let (mut later, _) = about("later", "I will move", &["user"], 8, false);
+        later.valid_at = Some(Timestamp(100));
+        let ranked = rank_profile(
+            vec![
+                name.clone(),
+                other,
+                old,
+                stopped,
+                later,
+                sister.clone(),
+                note.clone(),
+                name.clone(),
+            ],
+            Timestamp(50),
+        );
+        assert_eq!(ranked, vec![note, sister, name]);
+    }
+
+    #[test]
+    fn profile_notes_take_at_most_half_the_first_places() {
+        let mut candidates = Vec::new();
+        for index in 0..30 {
+            candidates.push(about(&format!("n{index}"), "note", &[], 100 + index, true).0);
+            candidates.push(about(&format!("d{index}"), "detail", &["user"], index, false).0);
+        }
+        let ranked = rank_profile(candidates, Timestamp(1_000));
+        assert_eq!(ranked.len(), MAX_PROFILE_ITEMS);
+        let notes = ranked
+            .iter()
+            .filter(|fact| fact.extraction.is_none())
+            .count();
+        assert_eq!(notes, MAX_PROFILE_ITEMS / 2);
+        assert!(
+            ranked[..MAX_PROFILE_ITEMS / 2]
+                .iter()
+                .all(|fact| fact.extraction.is_none())
+        );
+        assert_eq!(ranked[0].id.0, "fact:n29", "newest note first");
+        assert_eq!(ranked[MAX_PROFILE_ITEMS / 2].id.0, "fact:d29");
+    }
+
+    #[test]
+    fn profile_details_are_grounded_bounded_and_never_repeat_direct_evidence() {
+        let mut context = MemoryContext::default();
+        let (name, name_source) = about("name", "Call me Sam", &["user"], 5, false);
+        let (note, note_source) = about("note", "I am vegetarian", &[], 6, true);
+        assert!(context.push_profile(&name, &name_source));
+        assert!(!context.push_profile(&name, &name_source), "no duplicates");
+        assert!(context.push_profile(&note, &note_source));
+        assert!(context.about_you[1].their_words && !context.about_you[0].their_words);
+        let json = serde_json::to_value(&context).unwrap();
+        assert_eq!(json["about_you"][0]["statement"], "Call me Sam");
+        assert!(json["about_you"][0].get("fact_id").is_none());
+        assert!(json["about_you"][0].get("their_words").is_none());
+        assert!(
+            !context.push_background(&name, &name_source),
+            "already in the profile"
+        );
+
+        let (other, other_source) = about("other", "Mira likes jazz", &["Mira"], 7, false);
+        assert!(
+            !context.push_profile(&other, &other_source),
+            "not about the person"
+        );
+        let (mut unsupported, mut wrong) = about("bad", "I like tea", &["user"], 8, false);
+        wrong.content = "I like coffee".into();
+        assert!(
+            !context.push_profile(&unsupported, &wrong),
+            "quote must match"
+        );
+        unsupported.content = "x".repeat(MAX_PROFILE_STATEMENT_BYTES + 1);
+        assert!(!context.push_profile(&unsupported, &wrong));
+
+        let mut direct = MemoryContext::default();
+        let (tea, tea_source) = about("tea", "I like tea", &["user"], 9, false);
+        assert!(direct.push(&tea, &tea_source));
+        assert!(
+            !direct.push_profile(&tea, &tea_source),
+            "shown once, as evidence"
+        );
+
+        let mut full = MemoryContext::default();
+        for index in 0..i64::try_from(MAX_PROFILE_ITEMS).unwrap() + 5 {
+            let text = format!(
+                "I keep a detail number {index} with a longer statement {}",
+                "z".repeat(150)
+            );
+            let (fact, source) = about(&format!("f{index}"), &text, &["user"], index, false);
+            full.push_profile(&fact, &source);
+        }
+        assert!(full.about_you.len() <= MAX_PROFILE_ITEMS);
+        assert!(serde_json::to_vec(&full.about_you).unwrap().len() <= MAX_PROFILE_BYTES);
     }
 }

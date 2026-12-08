@@ -156,6 +156,11 @@ pub enum GroupCommand {
         /// stays in its original's space.
         with: Option<PersonId>,
     },
+    /// "Use my own relay": the address typed, checked by `group::check_relay`.
+    /// Empty goes back to the standard relays. Kept for this computer, every group.
+    SetRelay {
+        relay: String,
+    },
 }
 
 /// Something went wrong, in words a person can act on.
@@ -163,6 +168,8 @@ pub enum GroupCommand {
 pub enum GroupProblem {
     /// The OS keychain is unavailable, so this computer has no safe identity.
     NoKeychain,
+    /// The group network could not start on this computer (the log says why).
+    NoNetwork,
     /// The other computer could not be reached (offline, or the network blocks it).
     Unreachable,
     InviteExpired,
@@ -179,7 +186,10 @@ impl GroupProblem {
     pub fn message(&self) -> &str {
         match self {
             Self::NoKeychain => {
-                "This computer can't keep a safe key yet. Turn on the system keychain and try again."
+                "Sovra keeps this computer's group key in the computer's own password store (Keychain on a Mac, Credential Manager on Windows, the keyring on Linux), and it isn't available right now. Unlock it or turn it on, then press Try again."
+            }
+            Self::NoNetwork => {
+                "Groups couldn't start their connection on this computer. Check the internet is on, then press Try again."
             }
             Self::Unreachable => {
                 "Couldn't reach the other computer. Check both are online and try again."
@@ -259,8 +269,13 @@ pub enum GroupEvent {
     /// This computer was removed from, or left, its group.
     LeftGroup,
     Problem(GroupProblem),
+    /// Groups cannot start on this computer at all, and why. The page says so
+    /// instead of "Getting your group ready…"; `Load` tries again.
+    Unavailable(GroupProblem),
     /// This computer's audit history: what it shared and gave out, re-checked.
     Audit(crate::swarm::audit::AuditSummary),
+    /// The relay this computer uses: its own (`Some`), or the standard ones.
+    Relay(Option<String>),
 }
 
 /// One of this computer's groups, for the list to switch between them.
@@ -345,6 +360,9 @@ pub struct JoinWaiting {
     pub inviter_name: String,
     /// How many times this computer has tried so far.
     pub tries: u32,
+    /// How many other admin computers the link named, which can let this one in
+    /// too while the inviter's is off.
+    pub backups: usize,
 }
 
 impl JoinWaiting {
@@ -360,9 +378,15 @@ impl JoinWaiting {
         } else {
             format!("“{}”", self.group_name.trim())
         };
-        format!(
-            "Waiting for {who}'s computer to answer. Ask {who} to switch it on and open Sovra. You'll join {group} by itself as soon as it answers, so you can leave this open."
-        )
+        if self.backups == 0 {
+            format!(
+                "Waiting for {who}'s computer to answer. Ask {who} to switch it on and open Sovra. You'll join {group} by itself as soon as it answers, so you can leave this open."
+            )
+        } else {
+            format!(
+                "Waiting for {who}'s computer, or another admin's, to answer. Any of them can let you in: ask {who} or another admin of the group to open Sovra. You'll join {group} by itself as soon as one answers, so you can leave this open."
+            )
+        }
     }
 }
 
@@ -437,9 +461,50 @@ pub const fn role_label(role: Role) -> &'static str {
     match role {
         Role::Admin => "Admin — can add and remove people",
         Role::Member => "Member — can read and add",
-        Role::Viewer => "Viewer — can read",
-        Role::Contributor => "Contributor — can add, can't read",
+        Role::Viewer => "Viewer — can read, can't add",
+        Role::Contributor => "Contributor — can add, can't read the group's notes",
     }
+}
+
+/// The roles a person can be given, in the order the role picker shows them:
+/// the everyday one first, then less, then more.
+pub const ROLE_CHOICES: [Role; 4] = [Role::Member, Role::Viewer, Role::Contributor, Role::Admin];
+
+/// One word for a role, for the role picker's buttons.
+pub const fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::Admin => "Admin",
+        Role::Member => "Member",
+        Role::Viewer => "Viewer",
+        Role::Contributor => "Contributor",
+    }
+}
+
+/// One plain sentence saying what a role lets someone do, under the role picker.
+pub const fn role_explained(role: Role) -> &'static str {
+    match role {
+        Role::Admin => {
+            "Can do everything a member can, and also invite people, remove people and change what they can do."
+        }
+        Role::Member => "Can read what the group shares and add their own notes.",
+        Role::Viewer => {
+            "Can read what the group shares, but can't add, agree with or correct anything. Good for someone who just needs to know."
+        }
+        Role::Contributor => {
+            "Can add notes for the group, but can't read what the group shares, except things shared just with them. Good for a helper who only adds, like a babysitter. Things their computer already received stay on it."
+        }
+    }
+}
+
+/// The details a correction of `detail` replaces: the detail itself and, when
+/// people disagree about it, every other version still in that disagreement, so
+/// one correction settles it.
+pub fn correction_targets(detail: &SharedDetail) -> Vec<OpHash> {
+    let mut targets = vec![detail.id];
+    if let super::knowledge::DetailStatus::Disputed { with, .. } = &detail.status {
+        targets.extend(with.iter().copied().filter(|other| *other != detail.id));
+    }
+    targets
 }
 
 /// The honest message before removing a computer.
@@ -462,6 +527,10 @@ pub struct GroupsView {
     pub short_code: Option<(String, Timestamp)>,
     pub problem: Option<GroupProblem>,
     pub loaded: bool,
+    /// Why Groups cannot start on this computer, until a `Load` succeeds.
+    pub unavailable: Option<GroupProblem>,
+    /// This computer's own relay, when it uses one instead of the standard ones.
+    pub relay: Option<String>,
     /// Shared details, newest first.
     pub knowledge: Vec<SharedDetail>,
     /// Shared artifact versions, latest versions first.
@@ -508,6 +577,8 @@ impl Default for GroupsView {
             short_code: None,
             problem: None,
             loaded: false,
+            unavailable: None,
+            relay: None,
             knowledge: Vec::new(),
             artifacts: Vec::new(),
             templates: Vec::new(),
@@ -548,6 +619,7 @@ impl GroupsView {
                 self.this_computer = Some(this_computer);
                 self.group = group;
                 self.loaded = true;
+                self.unavailable = None;
                 self.problem = None;
             }
             GroupEvent::Changed(state) => {
@@ -595,6 +667,8 @@ impl GroupsView {
                     std::mem::replace(&mut self.pairing, PairingStage::Idle).advance(step);
                 if finished {
                     self.invite = None;
+                    // The picture of the link goes with the link.
+                    self.invite_qr.clear();
                     self.short_code = None;
                     self.join_waiting = None;
                 }
@@ -664,7 +738,13 @@ impl GroupsView {
             GroupEvent::JoinWaiting(waiting) => self.join_waiting = waiting,
             GroupEvent::LeftGroup => self.leave(),
             GroupEvent::Problem(problem) => self.problem = Some(problem),
+            GroupEvent::Unavailable(problem) => {
+                self.unavailable = Some(problem);
+                // The page says what is wrong instead of waiting for ever.
+                self.loaded = false;
+            }
             GroupEvent::Audit(summary) => self.audit = summary,
+            GroupEvent::Relay(relay) => self.relay = relay,
         }
     }
 
@@ -678,6 +758,7 @@ impl GroupsView {
         self.last_seen.clear();
         self.recent_work.clear();
         self.invite = None;
+        self.invite_qr.clear();
         self.short_code = None;
         self.pairing = PairingStage::Idle;
         self.pending_invites.clear();
@@ -723,16 +804,27 @@ impl GroupsView {
 
     /// Other computers in the group: how many are online now, and how many there are.
     pub fn others_online(&self, now: Timestamp) -> (usize, usize) {
-        let others: Vec<ComputerRow> = self
-            .rows()
-            .into_iter()
-            .flat_map(|row| row.computers)
-            .filter(|computer| !computer.is_this_computer)
-            .collect();
-        (
-            others.iter().filter(|c| c.is_online(now)).count(),
-            others.len(),
-        )
+        // Counted straight off the roster: this runs on every draw of the group's
+        // header, and building the whole People list for two numbers is not worth it.
+        let me = self.this_computer;
+        let (mut online, mut total) = (0, 0);
+        for device in self
+            .group
+            .iter()
+            .flat_map(|group| group.people.values())
+            .flat_map(|member| member.devices.keys())
+            .filter(|device| Some(**device) != me)
+        {
+            total += 1;
+            if self
+                .last_seen
+                .get(device)
+                .is_some_and(|seen| now.0.saturating_sub(seen.0) < ONLINE_WINDOW_MS)
+            {
+                online += 1;
+            }
+        }
+        (online, total)
     }
 
     /// One line under the group's name: who is reachable right now.
@@ -775,7 +867,7 @@ impl GroupsView {
             .filter(|member| Some(member.person) != me)
             .map(|member| (member.person, member.name.clone()))
             .collect();
-        others.sort_by_key(|a| a.1.to_lowercase());
+        others.sort_by_cached_key(|a| a.1.to_lowercase());
         others
     }
 
@@ -824,6 +916,25 @@ impl GroupsView {
         self.my_role().is_some_and(Role::manages)
     }
 
+    /// Whether this computer's person may add to the group: share, agree, correct.
+    pub fn can_add(&self) -> bool {
+        self.my_role().is_some_and(Role::writes)
+    }
+
+    /// What this computer's person can't do here, said once at the top of the
+    /// notes page; `None` for members and admins.
+    pub fn role_notice(&self) -> Option<&'static str> {
+        match self.my_role()? {
+            Role::Admin | Role::Member => None,
+            Role::Viewer => Some(
+                "You're a viewer in this group: you can read what's shared, but not add to it. An admin can change that on the People page.",
+            ),
+            Role::Contributor => Some(
+                "You're a contributor in this group: you can add notes for everyone, but the group's notes stay hidden from you, except things shared just with you. An admin can change that on the People page.",
+            ),
+        }
+    }
+
     /// Show "Add a second admin so you're never locked out."
     pub fn show_second_admin_banner(&self) -> bool {
         self.can_manage()
@@ -861,12 +972,10 @@ impl GroupsView {
                     .collect(),
             })
             .collect();
-        rows.sort_by(|a, b| {
-            let mine = |row: &PersonRow| row.computers.iter().any(|c| c.is_this_computer);
-            b.role
-                .cmp(&a.role)
-                .then_with(|| mine(b).cmp(&mine(a)))
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        // One lowercase name per person, not two per comparison. Stable, as before.
+        rows.sort_by_cached_key(|row| {
+            let mine = row.computers.iter().any(|c| c.is_this_computer);
+            (std::cmp::Reverse(row.role), !mine, row.name.to_lowercase())
         });
         rows
     }
@@ -879,28 +988,47 @@ pub const FIND_NOTES_FROM: usize = 8;
 /// How many notes the page shows before "Show more".
 pub const NOTES_PAGE: usize = 20;
 
-/// Whether `text` holds every word typed into a find box (any case, any order).
-fn holds(text: &str, wanted: &str) -> bool {
+/// The words typed into a find box, lowercased once for the whole list.
+fn wanted_words(wanted: &str) -> Vec<String> {
+    wanted.split_whitespace().map(str::to_lowercase).collect()
+}
+
+/// Whether `text` holds every one of `words` (any case, any order).
+fn holds(text: &str, words: &[String]) -> bool {
     let text = text.to_lowercase();
-    wanted
-        .to_lowercase()
-        .split_whitespace()
-        .all(|word| text.contains(word))
+    words.iter().all(|word| text.contains(word.as_str()))
+}
+
+/// Whether every one of `words` is in at least one of `fields` (any case, any
+/// order). Fields are read one at a time and only until every word is found, so
+/// nothing is joined together first.
+fn held_across<'a>(fields: impl IntoIterator<Item = &'a str>, words: &[String]) -> bool {
+    let mut missing: Vec<&str> = words.iter().map(String::as_str).collect();
+    for field in fields {
+        if missing.is_empty() {
+            break;
+        }
+        let field = field.to_lowercase();
+        missing.retain(|word| !field.contains(word));
+    }
+    missing.is_empty()
 }
 
 impl GroupsView {
     /// The people whose name, or one of whose computers, matches what was typed,
     /// each with its place in [`Self::rows`]. Everyone when nothing is typed.
     pub fn people_matching(&self, wanted: &str) -> Vec<(usize, PersonRow)> {
+        let words = wanted_words(wanted);
         self.rows()
             .into_iter()
             .enumerate()
             .filter(|(_, row)| {
-                holds(&row.name, wanted)
+                words.is_empty()
+                    || holds(&row.name, &words)
                     || row
                         .computers
                         .iter()
-                        .any(|computer| holds(&computer.name, wanted))
+                        .any(|computer| holds(&computer.name, &words))
             })
             .collect()
     }
@@ -909,19 +1037,24 @@ impl GroupsView {
     /// their words, who shared them, or what they are about. All of them when
     /// nothing is typed. Newest first, as the list is kept.
     pub fn notes_matching(&self, wanted: &str) -> Vec<usize> {
+        let words = wanted_words(wanted);
+        if words.is_empty() {
+            // This runs on every draw of the page: an empty box reads no note.
+            return (0..self.knowledge.len()).collect();
+        }
         self.knowledge
             .iter()
             .enumerate()
             .filter(|(_, detail)| {
-                holds(
-                    &format!(
-                        "{} {} {} {}",
-                        detail.text,
-                        detail.shared_by,
-                        detail.computer,
-                        detail.about.join(" ")
-                    ),
-                    wanted,
+                held_across(
+                    [
+                        detail.text.as_str(),
+                        detail.shared_by.as_str(),
+                        detail.computer.as_str(),
+                    ]
+                    .into_iter()
+                    .chain(detail.about.iter().map(String::as_str)),
+                    &words,
                 )
             })
             .map(|(index, _)| index)

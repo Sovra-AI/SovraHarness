@@ -14,7 +14,11 @@ use sovra_core::models::{ModelCommand, ModelInfo, ModelKey, RecommendedModelCard
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::models_view::{GoToChat, ModelsView, StartSystemTour, caption, pill};
 
+/// How many other models "Change model" lists before "Show more".
+pub(crate) const CHANGE_PAGE: usize = 30;
+
 /// One chat model a person can switch to, with the everyday facts beside its name.
+#[derive(Clone)]
 pub(crate) struct ListedChatModel {
     pub(crate) key: ModelKey,
     pub(crate) name: String,
@@ -143,8 +147,38 @@ impl ModelsView {
         cx.notify();
     }
 
-    /// Chat models on connections that can be used now, ordered by name.
-    pub(crate) fn switchable_chat_models(&self) -> Vec<ListedChatModel> {
+    /// Chat models on connections that can be used now, ordered by name. Built
+    /// when the services or their model lists change, and shared until then.
+    pub(crate) fn switchable_chat_models(&self) -> std::rc::Rc<Vec<ListedChatModel>> {
+        let revision = self.catalog_revision();
+        let mut cache = self.listed_chat.borrow_mut();
+        if let Some((at, models)) = cache.as_ref()
+            && *at == revision
+        {
+            return models.clone();
+        }
+        #[cfg(test)]
+        self.chat_list_builds.set(self.chat_list_builds.get() + 1);
+        let models = std::rc::Rc::new(self.build_switchable_chat_models());
+        *cache = Some((revision, models.clone()));
+        models
+    }
+
+    /// The suggestion cards, built when the services or their model lists change.
+    fn recommended_cards(&self) -> std::rc::Rc<Vec<RecommendedModelCard>> {
+        let revision = self.catalog_revision();
+        let mut cache = self.recommended.borrow_mut();
+        if let Some((at, cards)) = cache.as_ref()
+            && *at == revision
+        {
+            return cards.clone();
+        }
+        let cards = std::rc::Rc::new(self.state.recommended_model_cards());
+        *cache = Some((revision, cards.clone()));
+        cards
+    }
+
+    fn build_switchable_chat_models(&self) -> Vec<ListedChatModel> {
         let mut models = Vec::new();
         for connection in self
             .state
@@ -320,7 +354,12 @@ impl ModelsView {
             SetupStage::Ready { active } => Some(active),
             _ => None,
         };
-        let recommendations = self.state.recommended_model_cards();
+        // Only the "pick a model" step shows suggestions.
+        let recommendations = if matches!(stage, SetupStage::NeedsModelSelection { .. }) {
+            self.recommended_cards()
+        } else {
+            std::rc::Rc::new(Vec::new())
+        };
 
         let mut content = v_flex()
             .id("models-home-column")
@@ -406,17 +445,37 @@ impl ModelsView {
                 || "What it is good for is not listed.".to_owned(),
                 ModelInfo::plain_good_for,
             );
-            let query = self.change_search.read(cx).value().to_string();
-            let alternatives: Vec<_> = self
-                .switchable_chat_models()
-                .into_iter()
-                .filter(|choice| choice.key != *key)
-                .filter(|choice| change_query_matches(choice, &query))
-                .collect();
-            let other_models = self
-                .switchable_chat_models()
-                .into_iter()
-                .any(|choice| choice.key != *key);
+            let choices = self.switchable_chat_models();
+            let other_models = choices.iter().any(|choice| choice.key != *key);
+            // The list is only searched while "Change model" is open, and comes a
+            // page at a time: a big service lists hundreds of models.
+            let on_page = self.change_shown.max(CHANGE_PAGE);
+            let (alternatives, found) = if self.changing_active {
+                let query = self.change_search.read(cx).value().to_string();
+                let mut matching = choices
+                    .iter()
+                    .filter(|choice| choice.key != *key)
+                    .filter(|choice| change_query_matches(choice, &query));
+                let shown: Vec<ListedChatModel> =
+                    matching.by_ref().take(on_page).cloned().collect();
+                let found = shown.len() + matching.count();
+                (shown, found)
+            } else {
+                (Vec::new(), 0)
+            };
+            let more = (found > on_page).then(|| {
+                design::button(
+                    "models-home-change-more",
+                    format!("Show {} more", (found - on_page).min(CHANGE_PAGE)),
+                    cx,
+                )
+                .small()
+                .accessibility_label("Show more models")
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.change_shown = view.change_shown.max(CHANGE_PAGE) + CHANGE_PAGE;
+                    cx.notify();
+                }))
+            });
             next = next.child(
                 v_flex()
                     .id("models-home-active")
@@ -469,6 +528,7 @@ impl ModelsView {
                                     .toggled(self.changing_active)
                                     .on_click(cx.listener(|view, _, window, cx| {
                                         view.changing_active = !view.changing_active;
+                                        view.change_shown = CHANGE_PAGE;
                                         if view.changing_active {
                                             view.change_search.update(cx, |input, cx| {
                                                 input.set_value(String::new(), window, cx);
@@ -549,6 +609,7 @@ impl ModelsView {
                                             )
                                     },
                                 ))
+                                .children(more)
                         } else {
                             v_flex().child(caption("No other models are listed yet.", cx))
                         };

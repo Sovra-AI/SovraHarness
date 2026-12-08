@@ -571,6 +571,29 @@ fn defaults_and_operation_events_are_consistent_and_secrets_are_redacted() {
 fn masked_key_preview_and_agent_settings_compose_instructions() {
     assert_eq!(ModelSecret(String::new()).masked_preview(), "");
     assert_eq!(ModelSecret("abc".into()).masked_preview(), "••••••••");
+    // A short shared key for a local server must not be mostly on screen.
+    assert_eq!(ModelSecret("abc123".into()).masked_preview(), "••••••••");
+    assert_eq!(
+        ModelSecret("letmein12345".into()).masked_preview(),
+        "l••••45"
+    );
+    assert_eq!(
+        ModelSecret("sk-proj-0123456789abcdefghijklmnopqrstuv".into()).masked_preview(),
+        "sk-p••••stuv"
+    );
+    for len in 1..=40_usize {
+        for marker in ["", "sk-or-"] {
+            let secret: String = ('a'..='z').cycle().take(len).collect();
+            let preview = ModelSecret(format!("{marker}{secret}")).masked_preview();
+            let shown = preview
+                .strip_prefix(marker)
+                .expect("the marker is kept")
+                .chars()
+                .filter(|c| *c != '•')
+                .count();
+            assert!(shown * 4 <= len, "{len} characters show {shown}: {preview}");
+        }
+    }
     assert_eq!(
         ModelSecret("sk-or-v1-9988776655441234".into()).masked_preview(),
         "sk-or-••••1234"
@@ -589,6 +612,7 @@ fn masked_key_preview_and_agent_settings_compose_instructions() {
         tools_enabled: true,
         web_search_enabled: true,
         confirm_actions: true,
+        personal_train_ok: false,
     };
     let composed = settings.compose_system_instruction("Base instruction.", &UiLanguage::english());
     assert!(composed.contains("Base instruction."));
@@ -788,4 +812,49 @@ fn models_are_grouped_by_what_they_make_and_the_library_can_show_only_chat() {
     });
     assert_eq!(chat.len(), 3);
     assert_eq!(state.filtered(&ModelFilter::default()).len(), 9);
+}
+
+#[test]
+fn price_sorts_keep_the_order_of_comparing_each_pair_of_prices() {
+    let state = fixture();
+    for (sort, price) in [
+        (ModelSort::InputPrice, "prompt"),
+        (ModelSort::OutputPrice, "completion"),
+    ] {
+        let filter = ModelFilter {
+            sort,
+            ..ModelFilter::default()
+        };
+        let mut expected = state.filtered_models(&ModelFilter::default());
+        expected.sort_by(|(ka, a), (kb, b)| {
+            compare_price(a.token_price(price), b.token_price(price)).then_with(|| ka.cmp(kb))
+        });
+        let expected: Vec<ModelKey> = expected.into_iter().map(|(key, _)| key).collect();
+        assert_eq!(state.filtered(&filter), expected);
+    }
+}
+
+#[test]
+fn destinations_match_the_connection_name_or_the_model_id_in_any_case() {
+    let mut state = fixture();
+    state.connections[1].name = "Home Server".into();
+    let all = model_destinations(&state, "", ModelWork::Summaries);
+    assert_ne!(all, []);
+    let by_connection = model_destinations(&state, " HOME serv ", ModelWork::Summaries);
+    assert_ne!(by_connection, []);
+    assert!(
+        by_connection
+            .iter()
+            .all(|target| target.key.connection_id == "local")
+    );
+    let by_model = model_destinations(&state, "AUTHOR/", ModelWork::Summaries);
+    assert!(
+        by_model
+            .iter()
+            .all(|target| target.key.model_id.to_lowercase().contains("author/"))
+    );
+    assert_eq!(
+        model_destinations(&state, "no such model", ModelWork::Summaries),
+        []
+    );
 }

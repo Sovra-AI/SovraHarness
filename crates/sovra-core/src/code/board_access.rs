@@ -7,6 +7,13 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoardAccess {
     Checking,
+    /// This computer has never met this board. Nothing is recorded and no
+    /// password is sent until the person says it is theirs
+    /// (`CodeCommand::TrustBoard`).
+    ConfirmIdentity {
+        /// The board's identity as `ssh` prints it (`SHA256:…`).
+        fingerprint: String,
+    },
     /// The board answered, but doesn't accept this computer's key yet.
     NeedsKey {
         /// This computer's public key, to show and to install.

@@ -25,8 +25,9 @@ use gpui_kit::{
 };
 use sovra_core::Command;
 use sovra_core::mcp::{
-    DraftSetup, McpCommand, McpPhase, McpService, McpTransport, parse_server_settings,
-    program_from_command_line, program_notes,
+    DraftSetup, ImportHost, MAX_SERVICES, McpCommand, McpPhase, McpService, McpTransport,
+    check_service_address, count_new_services, parse_server_settings_on,
+    program_from_command_line_on, program_id_for, program_notes, service_id_for,
 };
 
 use crate::RuntimeClient;
@@ -64,7 +65,15 @@ pub(crate) struct ServicesScreen {
     pub(crate) expanded: HashSet<String>,
     /// A problem with what was typed, shown under the add form.
     pub(crate) form_problem: Option<String>,
+    /// The one service whose card holds the sign-in name and password boxes.
+    /// The boxes are emptied whenever this changes, so what was typed for one
+    /// service is never shown on, or sent for, another.
+    pub(crate) client_details_for: Option<String>,
 }
+
+/// Said before sending when the list is already full, so the form keeps what was typed.
+const FULL_TEXT: &str =
+    "You already have the most MCP servers Sovra can keep. Remove one you don't use first.";
 
 impl ServicesScreen {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<ModelsView>) -> Self {
@@ -89,6 +98,7 @@ impl ServicesScreen {
                     .placeholder("{ \"mcpServers\": { … } }")
                     .auto_grow(4, 14)
             }),
+            client_details_for: None,
             rename: cx.new(|cx| InputState::new(window, cx).placeholder("New name")),
             renaming: None,
             confirm_remove: None,
@@ -665,7 +675,23 @@ impl ModelsView {
                 ),
             );
         }
-        if service.enabled && service.phase == McpPhase::NeedsClientDetails {
+        if service.enabled
+            && service.phase == McpPhase::NeedsClientDetails
+            && self.services_screen.client_details_for.as_deref() != Some(id.as_str())
+        {
+            // Another service has the boxes: this one takes them, emptied, when asked.
+            let claim_id = id.clone();
+            card = card.child(
+                h_flex().child(
+                    design::button(sid("mcp-enter-details", &id), "Enter sign-in details", cx)
+                        .small()
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.claim_client_details(Some(claim_id.clone()), window, cx);
+                            cx.notify();
+                        })),
+                ),
+            );
+        } else if service.enabled && service.phase == McpPhase::NeedsClientDetails {
             let continue_id = id.clone();
             card = card
                 .child(field(
@@ -694,7 +720,8 @@ impl ModelsView {
         }
 
         if is_pi {
-            let chat_service = service.clone();
+            // Looked up when pressed: drawing does not copy the service and its tools.
+            let chat_id = id.clone();
             let details_id = id.clone();
             card = card.child(
                 h_flex()
@@ -703,12 +730,14 @@ impl ModelsView {
                     .child(
                         design::primary_button(sid("pi-chat", &id), "Connect and chat", cx)
                             .disabled(!service.enabled || service.phase != McpPhase::Connected)
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                if let Some(setup) =
-                                    sovra_core::raspberry_pi::service_setup(&chat_service)
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                if let Some(setup) = view
+                                    .services
+                                    .service(&chat_id)
+                                    .and_then(sovra_core::raspberry_pi::service_setup)
                                 {
                                     cx.emit(crate::models_view::GoToPiChat {
-                                        service_id: chat_service.id.clone(),
+                                        service_id: chat_id.clone(),
                                         setup,
                                     });
                                 }
@@ -1084,10 +1113,81 @@ impl ModelsView {
         )
     }
 
+    /// Gives the sign-in boxes to one service (or none), emptied.
+    fn claim_client_details(
+        &mut self,
+        owner: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for input in [&self.service_client_id, &self.service_client_secret] {
+            input.update(cx, |input, cx| input.set_value(String::new(), window, cx));
+        }
+        self.services_screen.client_details_for = owner;
+    }
+
+    /// Keeps the sign-in boxes on a service that still needs them: the one that
+    /// has them, else the first one waiting. Called before each draw.
+    pub(crate) fn settle_client_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let waiting: Vec<&str> = self
+            .services
+            .services
+            .iter()
+            .filter(|service| service.enabled && service.phase == McpPhase::NeedsClientDetails)
+            .map(|service| service.id.as_str())
+            .collect();
+        let current = self.services_screen.client_details_for.as_deref();
+        if current.is_some_and(|id| waiting.contains(&id)) {
+            return;
+        }
+        let owner = waiting.first().map(|id| (*id).to_owned());
+        if owner.as_deref() != current {
+            self.claim_client_details(owner, window, cx);
+        }
+    }
+
+    /// A Pi password typed and not sent does not outlive the add panel, however
+    /// the panel was closed. Called before each draw.
+    pub(crate) fn settle_closed_add_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let screen = &self.services_screen;
+        if screen.mode == AddMode::Closed && !screen.pi.password.read(cx).value().is_empty() {
+            screen
+                .pi
+                .password
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+    }
+
+    /// Whether the list is full for a service that would be saved under `id`.
+    /// The runtime refuses then; saying so here keeps what was typed.
+    fn no_room_for(&self, id: &str) -> bool {
+        self.services.services.len() >= MAX_SERVICES
+            && !self
+                .services
+                .services
+                .iter()
+                .any(|service| service.id == id)
+    }
+
     fn connect_service(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.services.notice = None;
         let address = self.service_address.read(cx).value().to_string();
         if address.trim().is_empty() {
+            return;
+        }
+        // The runtime refuses these with only a notice. Checking first keeps the
+        // address, the name and the pasted key in the form to be corrected.
+        if let Err(problem) = check_service_address(&address) {
+            self.services_screen.form_problem = Some(problem.text().to_owned());
+            cx.notify();
+            return;
+        }
+        let known = |service: &McpService| service.address.trim() == address.trim();
+        if self.no_room_for(&service_id_for(address.trim()))
+            && !self.services.services.iter().any(known)
+        {
+            self.services_screen.form_problem = Some(FULL_TEXT.to_owned());
+            cx.notify();
             return;
         }
         let name = self.service_name.read(cx).value().to_string();
@@ -1117,7 +1217,10 @@ impl ModelsView {
         self.services.notice = None;
         let screen = &self.services_screen;
         let typed = screen.program_command.read(cx).value().to_string();
-        let draft = match program_from_command_line(&typed) {
+        // `~/Documents` is sent as typed: the runtime, which is told where the
+        // home folder is, writes it out before the program is shown for approval.
+        let os = sovra_core::terminal::HostOs::current();
+        let draft = match program_from_command_line_on(&typed, os, None) {
             Ok(draft) => draft,
             Err(problem) => {
                 self.services_screen.form_problem = Some(problem.text().to_owned());
@@ -1142,6 +1245,11 @@ impl ModelsView {
                 cx.notify();
                 return;
             }
+        }
+        if self.no_room_for(&program_id_for(command.trim(), &args)) {
+            self.services_screen.form_problem = Some(FULL_TEXT.to_owned());
+            cx.notify();
+            return;
         }
         let folder = screen.program_folder.read(cx).value().trim().to_owned();
         let name = screen.program_name.read(cx).value().to_string();
@@ -1174,9 +1282,32 @@ impl ModelsView {
     fn import_services(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.services.notice = None;
         let text = self.services_screen.paste.read(cx).value().to_string();
-        // Check here too, so a typo is explained before anything is sent.
-        if let Err(problem) = parse_server_settings(&text) {
-            self.services_screen.form_problem = Some(problem.text().to_owned());
+        // Check here too, so a typo is explained before anything is sent. Only
+        // the runtime can look at the disk, so a program path with spaces is
+        // taken here as it may turn out to be: one program.
+        let might_be_a_file = |_: &str| true;
+        let host = ImportHost {
+            is_file: &might_be_a_file,
+            ..ImportHost::unknown()
+        };
+        let drafts = match parse_server_settings_on(&text, &host) {
+            Ok(drafts) => drafts,
+            Err(problem) => {
+                self.services_screen.form_problem = Some(problem.text().to_owned());
+                cx.notify();
+                return;
+            }
+        };
+        // The runtime refuses what does not fit with only a notice; saying so
+        // here keeps the pasted settings in the box.
+        let known: Vec<&str> = self
+            .services
+            .services
+            .iter()
+            .map(|service| service.id.as_str())
+            .collect();
+        if known.len() + count_new_services(&drafts, &known) > MAX_SERVICES {
+            self.services_screen.form_problem = Some(FULL_TEXT.to_owned());
             cx.notify();
             return;
         }
@@ -1201,9 +1332,9 @@ impl ModelsView {
                 client_secret,
             },
         );
-        self.service_client_secret.update(cx, |input, cx| {
-            input.set_value(String::new(), window, cx);
-        });
+        // Both boxes are emptied, so the next service starts with nothing of this one's.
+        self.claim_client_details(None, window, cx);
+        cx.notify();
     }
 }
 

@@ -137,6 +137,7 @@ async fn model_client(root: &Path, server: &http::Server) -> crate::Client {
                 home: None,
                 skill_library: None,
                 agent_files: None,
+                variables: Arc::default(),
             }),
             models: Some(crate::ModelsConfig {
                 repository,
@@ -443,4 +444,108 @@ async fn goal_missing_model_and_failed_save_preserve_user_control() {
     assert_eq!(goal_event(&client).await.unwrap(), paused);
     stop(client).await;
     assert_eq!(std::fs::read(path).unwrap(), saved);
+}
+
+/// The next turn start or end for one session, whatever else arrives meanwhile.
+async fn turn_event(client: &crate::Client, session: &CodeSessionSummary) -> CodeEvent {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if let Event::Code(event) = client.events().recv().await.unwrap()
+                && matches!(&event,
+                    CodeEvent::TurnStarted { session_id, .. }
+                    | CodeEvent::TurnEnded { session_id, .. } if *session_id == session.id)
+            {
+                return event;
+            }
+        }
+    })
+    .await
+    .expect("turn event deadline")
+}
+
+fn ended_with(event: &CodeEvent, wanted: Option<&str>) -> bool {
+    matches!(event, CodeEvent::TurnEnded { error, .. } if error.as_deref() == wanted)
+}
+
+#[tokio::test]
+async fn a_held_snapshot_does_not_stall_stop_or_other_sessions() {
+    use super::super::shadow::hold;
+    let root = tempfile::tempdir().unwrap();
+    let server = http::Server::new(|request: &http::Request| {
+        if request.path == "/v1/models" {
+            return http::Reply::json(
+                &json!({"data":[{"id":"goal-model","supported_parameters":["tools"]}]}),
+            );
+        }
+        reply(
+            &json!({"role":"assistant","content":"Done."}),
+            "stop",
+            request.body["stream"] == true,
+        )
+    });
+    let client = model_client(root.path(), &server).await;
+    for name in ["slow", "other"] {
+        std::fs::create_dir(root.path().join(name)).unwrap();
+        std::fs::write(root.path().join(name).join("notes.txt"), "notes\n").unwrap();
+    }
+    let slow = open(&client, &root.path().join("slow")).await;
+    let other = open(&client, &root.path().join("other")).await;
+    let ask = |session: &CodeSessionSummary| {
+        send(
+            &client,
+            CodeCommand::Send {
+                session_id: session.id.clone(),
+                prompt: "Read the notes".into(),
+            },
+        );
+    };
+    let halt = |session: &CodeSessionSummary| {
+        send(
+            &client,
+            CodeCommand::Stop {
+                session_id: session.id.clone(),
+            },
+        );
+    };
+    // Both folders stand in for ones so big that git takes minutes over them.
+    hold::hold(Path::new(&slow.folder));
+    hold::hold(Path::new(&other.folder));
+    ask(&slow);
+    // The turn shows as started at once; its snapshot is taken behind it.
+    assert!(matches!(
+        turn_event(&client, &slow).await,
+        CodeEvent::TurnStarted { .. }
+    ));
+    ask(&other);
+    assert!(matches!(
+        turn_event(&client, &other).await,
+        CodeEvent::TurnStarted { .. }
+    ));
+    // Stop for one session is served while the other's snapshot is still held.
+    halt(&other);
+    let stopped = turn_event(&client, &other).await;
+    assert!(ended_with(&stopped, Some("Stopped.")), "{stopped:?}");
+    // And so is a whole new turn there.
+    hold::release(Path::new(&other.folder));
+    ask(&other);
+    assert!(matches!(
+        turn_event(&client, &other).await,
+        CodeEvent::TurnStarted { .. }
+    ));
+    let done = turn_event(&client, &other).await;
+    assert!(ended_with(&done, None), "{done:?}");
+    // The held session itself stops too, and takes the next request in order
+    // even when it is sent before the stop has finished.
+    halt(&slow);
+    ask(&slow);
+    let stopped = turn_event(&client, &slow).await;
+    assert!(ended_with(&stopped, Some("Stopped.")), "{stopped:?}");
+    assert!(matches!(
+        turn_event(&client, &slow).await,
+        CodeEvent::TurnStarted { .. }
+    ));
+    hold::release(Path::new(&slow.folder));
+    let done = turn_event(&client, &slow).await;
+    assert!(ended_with(&done, None), "{done:?}");
+    stop(client).await;
 }

@@ -172,3 +172,98 @@ fn credentials_cannot_cross_application_or_account_boundaries() {
         assert_eq!(error, MicrosoftError::SignInNeeded);
     });
 }
+
+/// Stand-in for a session and Graph: a cached token, how many renewals were made,
+/// every token a request was sent with, and what Graph answers to each token.
+struct StandIn {
+    cached: Option<String>,
+    renewals: usize,
+    renewal_fails: bool,
+    sent: Vec<String>,
+    answer: fn(&str) -> Result<&'static str, MicrosoftError>,
+}
+
+impl StandIn {
+    /// The cached token looks fine to this computer but lapsed while it slept.
+    fn slept_through_expiry(answer: fn(&str) -> Result<&'static str, MicrosoftError>) -> Self {
+        Self {
+            cached: Some("lapsed-while-asleep".into()),
+            renewals: 0,
+            renewal_fails: false,
+            sent: Vec::new(),
+            answer,
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl Attempt for StandIn {
+    type Output = &'static str;
+
+    async fn access(&mut self) -> Result<String, MicrosoftError> {
+        if let Some(token) = &self.cached {
+            return Ok(token.clone());
+        }
+        if self.renewal_fails {
+            return Err(MicrosoftError::SignInNeeded);
+        }
+        self.renewals += 1;
+        let token = format!("token-{}", self.renewals);
+        self.cached = Some(token.clone());
+        Ok(token)
+    }
+
+    async fn send(&mut self, access: &str) -> Result<&'static str, MicrosoftError> {
+        self.sent.push(access.to_owned());
+        (self.answer)(access)
+    }
+
+    fn forget_access(&mut self) {
+        self.cached = None;
+    }
+}
+
+#[test]
+fn one_rejected_token_is_renewed_and_the_request_sent_again() {
+    // Graph answers 401 to the lapsed token, then 200 to the renewed one.
+    let mut graph = StandIn::slept_through_expiry(|token| {
+        if token == "lapsed-while-asleep" {
+            Err(MicrosoftError::SignInNeeded)
+        } else {
+            Ok("mail")
+        }
+    });
+    assert_eq!(block_on(renewing_once(&mut graph)), Ok("mail"));
+    assert_eq!(graph.renewals, 1);
+    assert_eq!(graph.sent, ["lapsed-while-asleep", "token-1"]);
+    assert_eq!(graph.cached.as_deref(), Some("token-1"));
+}
+
+#[test]
+fn sign_in_is_needed_only_when_renewal_fails_or_the_new_token_is_rejected_too() {
+    // The renewed token is rejected as well: one renewal, two sends, no loop.
+    let mut graph = StandIn::slept_through_expiry(|_| Err(MicrosoftError::SignInNeeded));
+    assert_eq!(
+        block_on(renewing_once(&mut graph)),
+        Err(MicrosoftError::SignInNeeded)
+    );
+    assert_eq!((graph.renewals, graph.sent.len()), (1, 2));
+    assert!(graph.cached.is_none());
+
+    // The saved sign-in itself is dead: the request is not sent a second time.
+    let mut graph = StandIn::slept_through_expiry(|_| Err(MicrosoftError::SignInNeeded));
+    graph.renewal_fails = true;
+    assert_eq!(
+        block_on(renewing_once(&mut graph)),
+        Err(MicrosoftError::SignInNeeded)
+    );
+    assert_eq!(graph.sent.len(), 1);
+
+    // Any other failure is passed on untouched, with no renewal and no resend.
+    let mut graph = StandIn::slept_through_expiry(|_| Err(MicrosoftError::Throttled(30)));
+    assert_eq!(
+        block_on(renewing_once(&mut graph)),
+        Err(MicrosoftError::Throttled(30))
+    );
+    assert_eq!((graph.renewals, graph.sent.len()), (0, 1));
+}

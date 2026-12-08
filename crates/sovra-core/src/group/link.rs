@@ -15,6 +15,8 @@ pub const JOIN_LINK_PREFIX: &str = "sovra://join/";
 /// Links longer than this are refused before decoding (QR codes stay scannable).
 pub const MAX_JOIN_LINK_CHARS: usize = 2_048;
 const LINK_VERSION: u8 = 1;
+/// How many direct addresses a link keeps when it has to be made shorter.
+pub const FITTED_LINK_ADDRS: usize = 4;
 
 /// Everything a joining computer needs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +33,18 @@ pub struct JoinLink {
     pub relay: Option<String>,
     /// Direct addresses the inviter believes it is reachable on.
     pub addrs: Vec<String>,
+    /// Other admin computers that hold this invite too and can let the person in
+    /// while the inviter's computer is off (at most
+    /// [`super::pairing::MAX_LINK_BACKUPS`]; found by key, like the inviter).
+    /// Links made before this existed have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub backups: Vec<DeviceId>,
+}
+
+/// Just the version of a link, readable whatever else a newer link holds.
+#[derive(Deserialize)]
+struct LinkVersion {
+    v: u8,
 }
 
 /// Why a pasted link could not be used.
@@ -93,12 +107,58 @@ impl JoinLink {
             expires_at,
             relay,
             addrs,
+            backups: Vec::new(),
         }
     }
 
+    /// The same link, also naming other admin computers that can let the person in.
+    #[must_use]
+    pub fn with_backups(mut self, mut backups: Vec<DeviceId>) -> Self {
+        backups.retain(|device| *device != self.inviter);
+        backups.dedup();
+        backups.truncate(super::pairing::MAX_LINK_BACKUPS);
+        self.backups = backups;
+        self
+    }
+
+    /// The link as text. When everything in it would make a link longer than
+    /// [`MAX_JOIN_LINK_CHARS`] (which every reader refuses), the parts a joiner can
+    /// do without are left out first; see [`Self::encode_fitting`], which also
+    /// says when even that is not enough.
     pub fn encode(&self) -> String {
+        self.encode_fitting()
+            .unwrap_or_else(|_| self.encode_whole())
+    }
+
+    fn encode_whole(&self) -> String {
         let json = serde_json::to_vec(self).expect("join links are plain serialisable data");
         format!("{JOIN_LINK_PREFIX}{}", base32_encode(&json))
+    }
+
+    /// The link as text, never longer than [`Self::parse`] accepts. A link that
+    /// would be too long loses, in this order: direct addresses beyond the first
+    /// [`FITTED_LINK_ADDRS`], the other admin computers, then the remaining
+    /// direct addresses down to one (or none, when there is a relay to find the
+    /// inviter by). `Err(LinkError::TooLong)` when the names alone do not fit.
+    pub fn encode_fitting(&self) -> Result<String, LinkError> {
+        let mut link = std::borrow::Cow::Borrowed(self);
+        loop {
+            let text = link.encode_whole();
+            if text.len() <= MAX_JOIN_LINK_CHARS {
+                return Ok(text);
+            }
+            let smaller = link.to_mut();
+            if smaller.addrs.len() > FITTED_LINK_ADDRS {
+                smaller.addrs.truncate(FITTED_LINK_ADDRS);
+            } else if smaller.backups.pop().is_some() {
+            } else if smaller.addrs.len() > 1
+                || (smaller.addrs.len() == 1 && smaller.relay.is_some())
+            {
+                smaller.addrs.pop();
+            } else {
+                return Err(LinkError::TooLong);
+            }
+        }
     }
 
     /// Reads a pasted or scanned link. Surrounding whitespace and letter case are
@@ -113,13 +173,19 @@ impl JoinLink {
             .strip_prefix(JOIN_LINK_PREFIX)
             .ok_or(LinkError::NotALink)?;
         let bytes = base32_decode(body).ok_or(LinkError::Damaged)?;
-        let link: Self = serde_json::from_slice(&bytes).map_err(|_| LinkError::Damaged)?;
-        if link.v > LINK_VERSION {
+        // The version is read on its own first: a newer link may hold things this
+        // version cannot read, and "update Sovra" is the helpful answer then, not
+        // "the link is damaged".
+        if serde_json::from_slice::<LinkVersion>(&bytes).is_ok_and(|link| link.v > LINK_VERSION) {
             return Err(LinkError::NewerVersion);
         }
+        let link: Self = serde_json::from_slice(&bytes).map_err(|_| LinkError::Damaged)?;
         if now >= link.expires_at {
             return Err(LinkError::Expired);
         }
+        let mut link = link;
+        // A hand-edited link cannot make the joiner knock on dozens of doors.
+        link.backups.truncate(super::pairing::MAX_LINK_BACKUPS);
         Ok(link)
     }
 }
@@ -275,6 +341,62 @@ mod tests {
         assert_eq!(
             JoinLink::parse(&future.encode(), Timestamp(0)),
             Err(LinkError::NewerVersion)
+        );
+    }
+
+    #[test]
+    fn a_link_with_too_much_in_it_is_shortened_until_every_reader_accepts_it() {
+        let mut big = link();
+        big.group_name = "家".repeat(80);
+        big.inviter_name = "母".repeat(80);
+        big.kind = InviteKind::Person {
+            name: "祖".repeat(20),
+            role: crate::group::Role::Member,
+        };
+        big.addrs = (0..40)
+            .map(|n| format!("[2001:db8:85a3::8a2e:370:{n:04x}]:44330"))
+            .collect();
+        let big = big.with_backups(vec![
+            DeviceId([5; 32]),
+            DeviceId([6; 32]),
+            DeviceId([7; 32]),
+        ]);
+        assert!(big.encode_whole().len() > MAX_JOIN_LINK_CHARS);
+        let text = big.encode();
+        assert!(text.len() <= MAX_JOIN_LINK_CHARS);
+        let read = JoinLink::parse(&text, Timestamp(0)).expect("the link made is a link read");
+        // Who invites, to what, and the secret are never what gets left out.
+        assert_eq!(
+            (&read.group, &read.inviter, &read.secret, &read.kind),
+            (&big.group, &big.inviter, &big.secret, &big.kind)
+        );
+        assert_eq!(
+            (&read.group_name, &read.relay),
+            (&big.group_name, &big.relay)
+        );
+        assert!(read.addrs.len() <= FITTED_LINK_ADDRS);
+        assert_eq!(read.addrs[..], big.addrs[..read.addrs.len()]);
+        // A link that fits is left exactly as it was.
+        let small = link().with_backups(vec![DeviceId([5; 32])]);
+        assert_eq!(small.encode_fitting(), Ok(small.encode_whole()));
+        // Names alone too long for any link: the inviter is told, not the joiner.
+        let mut hopeless = link();
+        hopeless.group_name = "🏠".repeat(400);
+        assert_eq!(hopeless.encode_fitting(), Err(LinkError::TooLong));
+    }
+
+    #[test]
+    fn a_link_from_a_newer_sovra_says_so_even_when_its_shape_is_new() {
+        let json = br#"{"v":2,"circle":"something this version has never heard of"}"#;
+        let text = format!("{JOIN_LINK_PREFIX}{}", base32_encode(json));
+        assert_eq!(
+            JoinLink::parse(&text, Timestamp(0)),
+            Err(LinkError::NewerVersion)
+        );
+        let broken = format!("{JOIN_LINK_PREFIX}{}", base32_encode(br#"{"v":1}"#));
+        assert_eq!(
+            JoinLink::parse(&broken, Timestamp(0)),
+            Err(LinkError::Damaged)
         );
     }
 

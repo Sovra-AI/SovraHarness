@@ -162,10 +162,10 @@ async fn execute(
                     "Turn on remembering before retrying messages.".into(),
                 ));
             }
-            store
-                .retry_failed_memories()
-                .await
-                .map(MemoryReviewResult::Retried)
+            let retried = store.retry_failed_memories().await?;
+            // The retried messages are due now, not at the worker's next look.
+            control.work_added();
+            Ok(MemoryReviewResult::Retried(retried))
         }
         MemoryAction::StopUsing(id) => {
             store.stop_memory(&id, super::now()).await?;

@@ -367,7 +367,12 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
             );
         }
         if !result.readings.is_empty() {
-            column = column.child(map::render(&view.map, result, cx));
+            column = column.child(map::render(
+                &view.map,
+                result,
+                &shell.state.local_zone_or_utc(),
+                cx,
+            ));
         }
         for (i, reading) in result.readings.iter().enumerate() {
             if !view.map.list && view.map.selected.map(|line| line.reading) != Some(i) {

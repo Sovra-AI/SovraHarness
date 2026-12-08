@@ -7,7 +7,7 @@ use std::path::Path;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::v_flex;
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _, Window, div,
 };
 use sovra_core::code::FolderEntry;
@@ -17,6 +17,41 @@ use sovra_core::{Command, Event};
 use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, TextRole};
 use crate::shell::Shell;
+
+/// How much of an opened file is drawn at first, and added by "Show more". A
+/// file can be megabytes; drawing all of it as one block of text stalls the page.
+const PREVIEW_BYTES: usize = 64 * 1024;
+
+/// An opened file. The part on screen is one shared string made when the file
+/// arrives (or when more is asked for), so drawing never copies the file.
+struct OpenedText {
+    all: String,
+    shown: SharedString,
+}
+
+impl OpenedText {
+    fn new(all: String) -> Self {
+        let mut text = Self {
+            all,
+            shown: SharedString::default(),
+        };
+        text.show(PREVIEW_BYTES);
+        text
+    }
+
+    /// Shows the first `bytes` of the file, cut at a whole character.
+    fn show(&mut self, bytes: usize) {
+        let mut end = bytes.min(self.all.len());
+        while !self.all.is_char_boundary(end) {
+            end -= 1;
+        }
+        self.shown = self.all[..end].to_owned().into();
+    }
+
+    fn more_left(&self) -> bool {
+        self.shown.len() < self.all.len()
+    }
+}
 
 enum Pending {
     List(u64),
@@ -29,7 +64,7 @@ pub(crate) struct FileExplorer {
     root: Option<String>,
     here: String,
     entries: Vec<FolderEntry>,
-    text: Option<String>,
+    text: Option<OpenedText>,
     notice: String,
     listed: bool,
     next_request: u64,
@@ -59,6 +94,13 @@ impl FileExplorer {
                     Ok(found) => {
                         self.entries.clone_from(&found.items);
                         self.notice.clear();
+                        if found.truncated {
+                            // The rest were left out; say so instead of looking complete.
+                            self.notice = format!(
+                                "This folder has more items than can be listed. Showing the first {}.",
+                                found.items.len()
+                            );
+                        }
                     }
                     Err(message) => {
                         self.entries.clear();
@@ -73,7 +115,7 @@ impl FileExplorer {
                 self.pending = None;
                 match result {
                     Ok(text) => {
-                        self.text = Some(text.clone());
+                        self.text = Some(OpenedText::new(text.clone()));
                         self.notice.clear();
                     }
                     Err(message) => {
@@ -274,10 +316,66 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                 .mx_auto()
                 .min_w_0()
                 .whitespace_normal()
-                .aria_label(text.clone())
+                // Both take the same shared string: a count goes up, nothing is copied.
+                .aria_label(text.shown.clone())
                 .sovra_text(TextRole::Body, cx)
-                .child(text.clone()),
+                .child(text.shown.clone()),
         );
+        if text.more_left() {
+            page = page.child(
+                design::button("file-explorer-more", "Show more of this file", cx).on_click(
+                    cx.listener(|shell, _, _, cx| {
+                        if let Some(text) = &mut shell.file_explorer.text {
+                            text.show(text.shown.len() + PREVIEW_BYTES);
+                        }
+                        cx.notify();
+                    }),
+                ),
+            );
+        }
     }
     page
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_big_file_is_shown_a_part_at_a_time_and_never_copied_to_draw() {
+        // Two-byte characters, so a cut in the middle of one would panic.
+        let all = "é".repeat(PREVIEW_BYTES);
+        let mut text = OpenedText::new(all.clone());
+        assert_eq!(text.shown.len(), PREVIEW_BYTES);
+        assert!(text.more_left());
+        // Drawing clones the handle, not the words.
+        let drawn = text.shown.clone();
+        assert_eq!(drawn.as_ptr(), text.shown.as_ptr());
+        text.show(text.shown.len() + PREVIEW_BYTES);
+        assert_eq!(text.shown.as_ref(), all);
+        assert!(!text.more_left());
+    }
+
+    #[test]
+    fn a_folder_with_more_items_than_fit_says_so() {
+        let mut explorer = FileExplorer {
+            pending: Some(Pending::List(1)),
+            ..FileExplorer::default()
+        };
+        let items: Vec<FolderEntry> = (0..3)
+            .map(|index| FolderEntry {
+                path: format!("file-{index}.txt"),
+                is_folder: false,
+            })
+            .collect();
+        explorer.apply(&ExplorerEvent::Listed {
+            request_id: 1,
+            result: Ok(sovra_core::code::Found {
+                items,
+                truncated: true,
+            }),
+        });
+        assert_eq!(explorer.entries.len(), 3);
+        assert!(explorer.notice.contains("first 3"));
+    }
 }

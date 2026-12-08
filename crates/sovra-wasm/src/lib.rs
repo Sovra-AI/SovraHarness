@@ -31,11 +31,18 @@ use sovra_core::plugins::{
 use sovra_core::skills::SkillError;
 use wasmi::{
     Caller, Config, Engine, Extern, ExternType, Linker, Memory, Module, Store, StoreLimits,
-    StoreLimitsBuilder, TrapCode, TypedFunc,
+    StoreLimitsBuilder, TrapCode, TypedFunc, TypedResumableCall,
 };
 
 /// Instructions one tool call may run: a few seconds of work in the interpreter.
 const FUEL_PER_CALL: u64 = 2_000_000_000;
+/// Instructions run between looks at the clock.
+const FUEL_SLICE: u64 = 50_000_000;
+/// Longest one call may run on the clock. The instruction budget alone takes
+/// longer on a slow or busy computer, and nothing else can stop the interpreter:
+/// the caller gives up after a minute but the thread would keep going.
+const MAX_CALL_TIME: std::time::Duration = std::time::Duration::from_secs(45);
+const TOOK_TOO_LONG: &str = "The plugin's code took too long and was stopped.";
 /// Linear memory one call may grow to.
 const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 /// Largest tool name plus arguments handed in, and largest reply taken back.
@@ -56,6 +63,7 @@ const IMPORT_MODULE: &str = "sovra";
 pub struct WasmCodeEngine {
     engine: Engine,
     fuel: u64,
+    max_time: std::time::Duration,
 }
 
 impl Default for WasmCodeEngine {
@@ -65,6 +73,7 @@ impl Default for WasmCodeEngine {
         Self {
             engine: Engine::new(&config),
             fuel: FUEL_PER_CALL,
+            max_time: MAX_CALL_TIME,
         }
     }
 }
@@ -113,6 +122,7 @@ impl PluginCodeEngine for WasmCodeEngine {
         Ok(Arc::new(WasmCode {
             engine: self.engine.clone(),
             fuel: self.fuel,
+            max_time: self.max_time,
             module,
             linker: Arc::new(linker),
         }))
@@ -136,6 +146,7 @@ struct Guest {
 struct WasmCode {
     engine: Engine,
     fuel: u64,
+    max_time: std::time::Duration,
     module: Module,
     linker: Arc<Linker<Guest>>,
 }
@@ -160,6 +171,9 @@ impl LoadedCode for WasmCode {
         let mut store = Store::new(
             &self.engine,
             Guest {
+                // Growing past the cap answers -1 to the plugin, as WebAssembly
+                // defines, so its own code can say what it could not do; it is
+                // deliberately not made a trap (`memory_cannot_grow_past_the_cap`).
                 limits: StoreLimitsBuilder::new()
                     .memory_size(MEMORY_LIMIT)
                     .memories(1)
@@ -197,9 +211,7 @@ impl LoadedCode for WasmCode {
             .map_err(|_| BROKEN.to_owned())?;
         let (name_ptr, name_len) = place(&mut store, alloc, memory, tool.as_bytes())?;
         let (args_ptr, args_len) = place(&mut store, alloc, memory, &arguments)?;
-        let packed = call
-            .call(&mut store, (name_ptr, name_len, args_ptr, args_len))
-            .map_err(|problem| explain(&problem))?;
+        let packed = self.run(&mut store, call, (name_ptr, name_len, args_ptr, args_len))?;
         let packed = u64::from_ne_bytes(packed.to_ne_bytes());
         let (pointer, length) = (packed >> 32, packed & 0xffff_ffff);
         let length = usize::try_from(length).map_err(|_| BROKEN.to_owned())?;
@@ -215,6 +227,51 @@ impl LoadedCode for WasmCode {
             )
             .map_err(|_| BROKEN.to_owned())?;
         answer(&reply)
+    }
+}
+
+impl WasmCode {
+    /// Runs the tool with its instruction budget handed out in slices, looking at
+    /// the clock between them, so a call ends by `max_time` on any computer.
+    fn run(
+        &self,
+        store: &mut Store<Guest>,
+        call: TypedFunc<(i32, i32, i32, i32), i64>,
+        params: (i32, i32, i32, i32),
+    ) -> Result<i64, String> {
+        let started = std::time::Instant::now();
+        let mut unspent = store.get_fuel().map_err(|_| BROKEN.to_owned())?;
+        let first = unspent.min(FUEL_SLICE);
+        unspent -= first;
+        store.set_fuel(first).map_err(|_| BROKEN.to_owned())?;
+        let mut state = call
+            .call_resumable(&mut *store, params)
+            .map_err(|problem| explain(&problem))?;
+        loop {
+            match state {
+                TypedResumableCall::Finished(packed) => return Ok(packed),
+                TypedResumableCall::HostTrap(stopped) => return Err(explain(stopped.host_error())),
+                TypedResumableCall::OutOfFuel(paused) => {
+                    let held = store.get_fuel().map_err(|_| BROKEN.to_owned())?;
+                    let needed = paused.required_fuel().saturating_sub(held);
+                    let grant = unspent.min(FUEL_SLICE.max(needed));
+                    if grant < needed || grant == 0 || started.elapsed() >= self.max_time {
+                        tracing::debug!(
+                            elapsed_ms = started.elapsed().as_millis(),
+                            "plugin code stopped: out of time or instructions"
+                        );
+                        return Err(TOOK_TOO_LONG.into());
+                    }
+                    unspent -= grant;
+                    store
+                        .set_fuel(held.saturating_add(grant))
+                        .map_err(|_| BROKEN.to_owned())?;
+                    state = paused
+                        .resume(&mut *store)
+                        .map_err(|problem| explain(&problem))?;
+                }
+            }
+        }
     }
 }
 
@@ -237,10 +294,7 @@ fn answer(reply: &[u8]) -> Result<String, String> {
 fn explain(problem: &wasmi::Error) -> String {
     tracing::debug!(%problem, "plugin code stopped");
     match problem.as_trap_code() {
-        Some(TrapCode::OutOfFuel) => "The plugin's code took too long and was stopped.".into(),
-        Some(TrapCode::GrowthOperationLimited) => {
-            "The plugin's code needed more memory than Sovra allows and was stopped.".into()
-        }
+        Some(TrapCode::OutOfFuel) => TOOK_TOO_LONG.into(),
         Some(_) => "The plugin's code crashed. Try again, or tell its maker.".into(),
         // Only Sovra's own functions stop a running call without a trap code, and
         // their messages are written for people (a blocked address, too many

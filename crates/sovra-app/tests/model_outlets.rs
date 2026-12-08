@@ -206,6 +206,7 @@ fn start(dir: &std::path::Path, ollama: &StandIn) -> Computer {
                 engine: Arc::new(sovra_train::BurnTrainingEngine::processor()),
                 directory: dir.join("training"),
                 outlets: Some(Arc::new(outlets)),
+                tuner: None,
             }),
             ..RuntimeServices::default()
         },

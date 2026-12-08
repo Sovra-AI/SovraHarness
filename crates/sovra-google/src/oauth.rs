@@ -1,7 +1,7 @@
 //! Google's OAuth 2.0 endpoints for installed apps: token exchange, refresh,
 //! revoke and the `OpenID` profile. Three form POSTs and one GET; no crate needed.
 
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::Deserialize;
 use sovra_core::google::{AuthorizationGrant, GoogleError};
@@ -20,11 +20,26 @@ const EXPIRY_MARGIN: Duration = Duration::from_secs(60);
 pub(crate) struct AccessToken {
     pub(crate) secret: String,
     expires_at: Instant,
+    /// The same moment on the wall clock. `Instant` stops while the computer
+    /// sleeps on Linux and macOS, so on its own it would call a token that
+    /// lapsed during sleep still good.
+    expires_at_wall: SystemTime,
 }
 
 impl AccessToken {
+    pub(crate) fn new(secret: String, lifetime: Duration) -> Self {
+        Self {
+            secret,
+            expires_at: Instant::now() + lifetime,
+            expires_at_wall: SystemTime::now() + lifetime,
+        }
+    }
+
+    /// Stale as soon as either clock says so: a clock set backwards cannot
+    /// stretch the token's life, and sleep cannot hide its expiry.
     pub(crate) fn is_fresh(&self) -> bool {
         Instant::now() + EXPIRY_MARGIN < self.expires_at
+            && SystemTime::now() + EXPIRY_MARGIN < self.expires_at_wall
     }
 }
 
@@ -82,10 +97,10 @@ pub(crate) async fn exchange(
     );
     let response = token_request(http, &form).await?;
     Ok(Tokens {
-        access: AccessToken {
-            secret: response.access_token,
-            expires_at: Instant::now() + Duration::from_secs(response.expires_in),
-        },
+        access: AccessToken::new(
+            response.access_token,
+            Duration::from_secs(response.expires_in),
+        ),
         refresh_token: response.refresh_token,
         scope: response.scope,
     })
@@ -104,10 +119,10 @@ pub(crate) async fn refresh(
         ],
     );
     let response = token_request(http, &form).await?;
-    Ok(AccessToken {
-        secret: response.access_token,
-        expires_at: Instant::now() + Duration::from_secs(response.expires_in),
-    })
+    Ok(AccessToken::new(
+        response.access_token,
+        Duration::from_secs(response.expires_in),
+    ))
 }
 
 async fn token_request(
@@ -198,6 +213,20 @@ pub(crate) async fn revoke(http: &reqwest::Client, token: &str) -> Result<(), Go
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_token_that_lapsed_while_the_computer_slept_is_not_fresh() {
+        let hour = Duration::from_secs(3600);
+        let mut token = AccessToken::new("private".into(), hour);
+        assert!(token.is_fresh());
+        // Sleep: the monotonic clock stood still, the wall clock moved past expiry.
+        token.expires_at_wall = SystemTime::now() - Duration::from_secs(1);
+        assert!(!token.is_fresh());
+        // The reverse: the wall clock was set back, the monotonic clock ran out.
+        token.expires_at_wall = SystemTime::now() + hour;
+        token.expires_at = Instant::now();
+        assert!(!token.is_fresh());
+    }
 
     #[test]
     fn dead_sign_ins_ask_the_person_to_sign_in_again() {

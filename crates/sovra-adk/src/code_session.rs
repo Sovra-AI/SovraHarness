@@ -5,6 +5,9 @@
 //! runtime behind [`ProjectAccess`] checks each one against the permission mode and
 //! rules, asks the developer when needed, does the IO and records checkpoints.
 
+mod history;
+pub use history::{CodeHistory, CodeHistoryMark};
+
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, LazyLock};
@@ -21,9 +24,9 @@ use sovra_core::code::question::{QuestionOption, QuestionPrompt};
 use sovra_core::code::subagent::SubagentRequest;
 use sovra_core::code::webfetch::{FetchFormat, MAX_FETCH_TIMEOUT_SECS, WebFetchRequest};
 use sovra_core::code::{
-    CodeToolRequest, DEFAULT_KNOWLEDGE_LIMIT, DEFAULT_READ_LINES, DEFAULT_SEARCH_LIMIT,
-    MAX_KNOWLEDGE_LIMIT, MAX_RESULTS, PermissionMode, ProjectAccess, ProjectInstruction, TodoItem,
-    TodoStatus,
+    CodeToolOutcome, CodeToolRequest, DEFAULT_KNOWLEDGE_LIMIT, DEFAULT_READ_LINES,
+    DEFAULT_SEARCH_LIMIT, MAX_KNOWLEDGE_LIMIT, MAX_RESULTS, PermissionMode, ProjectAccess,
+    ProjectInstruction, TodoItem, TodoStatus,
 };
 use sovra_core::terminal::{DEFAULT_TIMEOUT_SECS, MAX_TIMEOUT_SECS};
 
@@ -122,6 +125,38 @@ pub struct CodeTurn {
 pub enum CodeDelta {
     Thinking(String),
     Text(String),
+    /// The stream is open but has shown nothing for a second: the model is sending
+    /// something that cannot be shown yet (tool-call arguments, which OpenAI-style
+    /// services hand over only when the step ends), so the step is being prepared
+    /// rather than stalled. Sent once a second while that lasts.
+    Preparing,
+    /// The model ended its step early and was told to carry on (`attempt` of `of`),
+    /// with `open` plan items still to do.
+    Nudged {
+        attempt: usize,
+        of: usize,
+        open: usize,
+    },
+}
+
+/// How often the conversation hears that a silent stream is still preparing a step
+/// (also the tick of the stall bound).
+const PREPARING_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// How many times a turn that ends without a word is told to carry on before the
+/// conversation says it stopped. Gemini in particular returns an empty message after a
+/// few tool calls and waits; a person would type "continue", so Sovra does.
+const CONTINUE_NUDGES: usize = 3;
+
+/// What the model is told when it stops with work still open. Gemini narrates the
+/// next step ("I'm going to write styles.css now") and then ends without calling the
+/// tool; naming the tool and the open items gets it moving.
+const CONTINUE_PROMPT: &str = "You stopped before the work was done. Do the next step now by calling the tool (write_file, edit_file, run_command), without describing it first. Keep going until every item of your plan is completed or cancelled, then reply with a short summary of what changed and what you verified.";
+
+/// Whether a step that just ended earns another nudge: it said nothing, or it left
+/// items of its own plan open.
+fn should_nudge(reply: &str, plan_open: usize, nudges: usize) -> bool {
+    nudges < CONTINUE_NUDGES && (reply.trim().is_empty() || plan_open > 0)
 }
 
 /// A Code session's helper. Keeps the conversation across turns, so follow-ups like
@@ -138,10 +173,17 @@ pub struct CodeHelper {
     context_window: Option<u64>,
     /// Shared by every copy of this helper, so a compaction is seen by all.
     compaction: Arc<std::sync::Mutex<Compaction>>,
+    /// How long the model may go quiet mid-step before the step is given up.
+    stall: std::time::Duration,
 }
 
+/// How long a model stream may go without an event before the step is cut off: a
+/// request that never answers (an overloaded machine, a dropped connection) used to
+/// hold the turn open for an hour with nothing on screen.
+const MODEL_STALL: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// Where the conversation stands after any compactions.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Compaction {
     /// Bumped by each compaction; the conversation id carries it.
     generation: u32,
@@ -150,8 +192,78 @@ struct Compaction {
     /// Tokens the last model call used (prompt and reply).
     used: u64,
     /// A compaction happened that the transcript hasn't been told about.
+    #[serde(skip)]
     notice: bool,
+    /// Whether this turn called a tool; reset each turn, so never saved.
+    #[serde(skip)]
     used_tools: bool,
+    /// What this turn did with its plan; reset each turn, so never saved.
+    #[serde(skip)]
+    plan: PlanThisTurn,
+}
+
+/// What the nudge rule needs to know about the current turn.
+#[derive(Debug, Clone, Copy, Default)]
+struct PlanThisTurn {
+    /// The turn wrote its todo list. Open items left by an earlier turn are not
+    /// this turn's unfinished work.
+    touched: bool,
+    /// The latest tool step asked the developer something or was declined, so the
+    /// next move is theirs.
+    waiting_on_person: bool,
+}
+
+/// Counts what the turn is waiting on other than the model: a running tool (a
+/// command, an approval card, a question, a subagent) or the pause before a retry.
+/// The model is not expected to say anything meanwhile.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct OtherWaits(Arc<std::sync::atomic::AtomicUsize>);
+
+impl OtherWaits {
+    /// Counted until the returned guard drops, also when the wait is abandoned.
+    pub(crate) fn begin(&self) -> OtherWait {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        OtherWait(Arc::clone(&self.0))
+    }
+
+    fn any(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst) > 0
+    }
+}
+
+pub(crate) struct OtherWait(Arc<std::sync::atomic::AtomicUsize>);
+
+impl Drop for OtherWait {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Project access that reports each call as a wait on something other than the model.
+#[derive(Debug)]
+struct WaitingAccess {
+    inner: Arc<dyn ProjectAccess>,
+    waits: OtherWaits,
+}
+
+#[async_trait::async_trait]
+impl ProjectAccess for WaitingAccess {
+    fn root(&self) -> &str {
+        self.inner.root()
+    }
+
+    fn offers_subagents(&self) -> bool {
+        self.inner.offers_subagents()
+    }
+
+    fn plan_open(&self) -> usize {
+        self.inner.plan_open()
+    }
+
+    async fn call(&self, call_id: &str, request: CodeToolRequest) -> CodeToolOutcome {
+        let _wait = self.waits.begin();
+        self.inner.call(call_id, request).await
+    }
 }
 
 impl std::fmt::Debug for CodeHelper {
@@ -174,11 +286,22 @@ impl AdkHarness {
             retries: None,
             context_window: self.context_window,
             compaction: Arc::new(std::sync::Mutex::new(Compaction::default())),
+            stall: MODEL_STALL,
         }
     }
 }
 
 impl CodeHelper {
+    /// Select another model without replacing the session, tool history or
+    /// compaction state. The runtime calls this only between owned turns.
+    #[must_use]
+    pub fn with_harness(&self, harness: AdkHarness) -> Self {
+        let mut next = self.clone();
+        next.context_window = harness.context_window;
+        next.harness = harness;
+        next
+    }
+
     /// The model's context window, when the catalogue knows it.
     #[must_use]
     pub fn with_context_window(mut self, window: Option<u64>) -> Self {
@@ -201,14 +324,24 @@ impl CodeHelper {
         }
     }
 
-    /// The model, wrapped to retry when retries are on.
-    fn model(&self) -> Arc<dyn adk_core::Llm> {
+    /// The model, wrapped to retry when retries are on. A retry pause is reported
+    /// to `waits`, so the stall bound does not count it as a silent model.
+    fn model(&self, waits: Option<&OtherWaits>) -> Arc<dyn adk_core::Llm> {
+        let llm = crate::thinking::code_default(
+            Arc::clone(&self.harness.llm),
+            self.harness.provider_kind,
+            &self.harness.model_info,
+            self.harness.thinking,
+        );
         match &self.retries {
-            Some(hooks) => Arc::new(crate::code_retry::RetryingLlm::new(
-                Arc::clone(&self.harness.llm),
-                hooks.clone(),
-            )),
-            None => Arc::clone(&self.harness.llm),
+            Some(hooks) => {
+                let retrying = crate::code_retry::RetryingLlm::new(llm, hooks.clone());
+                Arc::new(match waits {
+                    Some(waits) => retrying.reporting_waits(waits.clone()),
+                    None => retrying,
+                })
+            }
+            None => llm,
         }
     }
 
@@ -261,7 +394,7 @@ impl CodeHelper {
         let agent = LlmAgentBuilder::new("Summary")
             .description("Summarises a Code session so it can continue.")
             .instruction(compaction::summary_instruction(previous.is_some()))
-            .model(self.model())
+            .model(self.model(None))
             .build()
             .map_err(|error| harness.safe_error(&error))?;
         let summaries = Arc::new(InMemorySessionService::new());
@@ -363,6 +496,13 @@ impl CodeHelper {
         self
     }
 
+    /// How long the model may go quiet mid-step (tests shorten it).
+    #[must_use]
+    pub fn with_stall(mut self, stall: std::time::Duration) -> Self {
+        self.stall = stall;
+        self
+    }
+
     /// Runs one turn to completion, streaming output to `deltas`, and returns the
     /// reply text. Errors are safe to show (no keys or raw provider bodies).
     pub async fn run_turn(
@@ -370,7 +510,52 @@ impl CodeHelper {
         turn: &CodeTurn,
         deltas: &Sender<CodeDelta>,
     ) -> Result<String, String> {
-        self.state().used_tools = false;
+        {
+            let mut state = self.state();
+            state.used_tools = false;
+            state.plan = PlanThisTurn::default();
+        }
+        let mut reply = self.run_once(turn, deltas).await?;
+        let mut nudges = 0;
+        while should_nudge(&reply, self.unfinished_plan_items(turn), nudges) {
+            nudges += 1;
+            let _ = deltas
+                .send(CodeDelta::Nudged {
+                    attempt: nudges,
+                    of: CONTINUE_NUDGES,
+                    open: self.access.plan_open(),
+                })
+                .await;
+            let follow = CodeTurn {
+                prompt: CONTINUE_PROMPT.to_owned(),
+                ..turn.clone()
+            };
+            reply = self.run_once(&follow, deltas).await?;
+        }
+        Ok(reply)
+    }
+
+    /// Open plan items this turn may be told to carry on with. None when the plan
+    /// is left over from an earlier turn (the developer may have asked something
+    /// unrelated), in Plan mode (the helper must stop and wait), or when the last
+    /// step was declined or asked the developer a question.
+    fn unfinished_plan_items(&self, turn: &CodeTurn) -> usize {
+        let (touched, waiting) = {
+            let state = self.state();
+            (state.plan.touched, state.plan.waiting_on_person)
+        };
+        if turn.mode == PermissionMode::Plan || !touched || waiting {
+            return 0;
+        }
+        self.access.plan_open()
+    }
+
+    /// One turn, with the overflow recovery; the nudges above wrap it.
+    async fn run_once(
+        &self,
+        turn: &CodeTurn,
+        deltas: &Sender<CodeDelta>,
+    ) -> Result<String, String> {
         match self.attempt(turn, deltas).await {
             Ok(reply) => Ok(reply),
             // A request too long for the model: summarise the conversation and try
@@ -394,7 +579,11 @@ impl CodeHelper {
     ) -> Result<String, (String, String)> {
         let harness = &self.harness;
         let fail = |error: &dyn std::fmt::Display| (error.to_string(), harness.safe_error(&error));
-        let runner = self.runner(turn).await.map_err(|error| fail(&error))?;
+        let waits = OtherWaits::default();
+        let runner = self
+            .runner(turn, &waits)
+            .await
+            .map_err(|error| fail(&error))?;
         let mut stream = runner
             .run_str(
                 DEFAULT_USER_ID,
@@ -405,21 +594,83 @@ impl CodeHelper {
             .map_err(|error| fail(&error))?;
         let mut accumulator = EventTextDeltas::default();
         let mut reply = String::new();
-        while let Some(item) = stream.next().await {
+        let mut last_end: Option<(Option<adk_core::FinishReason>, Option<String>, bool)> = None;
+        let mut last_preparing: Option<std::time::Instant> = None;
+        // The runtime's timer (the retry hooks' sleep) ticks while the stream is
+        // silent. While the model is the one being waited for, silence means the body
+        // is streaming something with nothing to show (tool-call arguments, which
+        // OpenAI-style adapters hand over only when the step ends): each tick says the
+        // step is being prepared. Silence for the whole bound means the request is
+        // dead, and a plain error beats a turn that waits forever. The stream is just
+        // as silent while a tool runs (a long command, an approval card, a question,
+        // a subagent) or a retry waits; that is not the model's silence and is never
+        // counted. Without hooks (unit tests of the loop) there is neither.
+        let sleep = self.retries.as_ref().map(|hooks| hooks.sleep.clone());
+        let tick = PREPARING_EVERY.min(self.stall);
+        let mut quiet = std::time::Duration::ZERO;
+        loop {
+            let next = stream.next();
+            let item = match &sleep {
+                Some(sleep) => match futures::future::select(next, (sleep)(tick)).await {
+                    futures::future::Either::Left((item, _)) => {
+                        quiet = std::time::Duration::ZERO;
+                        item
+                    }
+                    futures::future::Either::Right(((), _)) => {
+                        if waits.any() {
+                            quiet = std::time::Duration::ZERO;
+                            continue;
+                        }
+                        quiet += tick;
+                        if quiet >= self.stall {
+                            let secs = self.stall.as_secs();
+                            tracing::warn!(
+                                secs,
+                                "Code model stream went quiet; giving the step up"
+                            );
+                            return Err((
+                                format!("model stream stalled for {secs}s"),
+                                format!(
+                                    "The model stopped answering for {secs} seconds. Send the request again; if it keeps happening, pick another model under More."
+                                ),
+                            ));
+                        }
+                        last_preparing = Some(std::time::Instant::now());
+                        let _ = deltas.send(CodeDelta::Preparing).await;
+                        continue;
+                    }
+                },
+                None => next.await,
+            };
+            let Some(item) = item else {
+                break;
+            };
             let event = item.map_err(|error| fail(&error))?;
-            if event.llm_response.content.as_ref().is_some_and(|content| {
+            let has_call = event.llm_response.content.as_ref().is_some_and(|content| {
                 content
                     .parts
                     .iter()
                     .any(|part| matches!(part, Part::FunctionCall { .. }))
-            }) {
+            });
+            if has_call {
                 self.state().used_tools = true;
+            }
+            self.note_tool_step(&event);
+            if event.llm_response.turn_complete || event.llm_response.finish_reason.is_some() {
+                last_end = Some((
+                    event.llm_response.finish_reason,
+                    event.llm_response.error_message.clone(),
+                    event.llm_response.interrupted,
+                ));
             }
             if let Some(usage) = &event.llm_response.usage_metadata {
                 let used = u64::try_from(usage.total_token_count).unwrap_or(0);
                 self.state().used = used;
             }
+            let ends =
+                event.llm_response.turn_complete || event.llm_response.finish_reason.is_some();
             let (thinking, text) = extract_output(&accumulator.push(&event));
+            let silent = thinking.is_none() && text.is_none();
             if let Some(chunk) = thinking {
                 let _ = deltas.send(CodeDelta::Thinking(chunk)).await;
             }
@@ -427,35 +678,91 @@ impl CodeHelper {
                 reply.push_str(&chunk);
                 let _ = deltas.send(CodeDelta::Text(chunk)).await;
             }
+            // An adapter that does yield events with nothing to show gets the same
+            // heartbeat, at most once a second.
+            if silent
+                && !has_call
+                && !ends
+                && last_preparing
+                    .is_none_or(|at: std::time::Instant| at.elapsed() >= PREPARING_EVERY)
+            {
+                last_preparing = Some(std::time::Instant::now());
+                let _ = deltas.send(CodeDelta::Preparing).await;
+            }
+        }
+        if reply.trim().is_empty() {
+            // Why a step ended with nothing to show: the log is the only place to see
+            // whether the model was cut off, refused, or simply stopped.
+            let (finish, error, interrupted) = last_end.unwrap_or((None, None, false));
+            tracing::warn!(
+                ?finish,
+                error = error.as_deref().unwrap_or(""),
+                interrupted,
+                used_tools = self.state().used_tools,
+                "Code model ended its step with nothing visible"
+            );
         }
         Ok(reply)
     }
 
-    async fn runner(&self, turn: &CodeTurn) -> Result<Runner, crate::Error> {
+    /// Keeps what the nudge rule needs to know about the turn's tool steps.
+    fn note_tool_step(&self, event: &adk_core::Event) {
+        let Some(content) = &event.llm_response.content else {
+            return;
+        };
+        let mut state = self.state();
+        for part in &content.parts {
+            match part {
+                Part::FunctionCall { name, .. } => {
+                    if name == TODOS_TOOL {
+                        state.plan.touched = true;
+                    }
+                    // A new step: only a question leaves the next move with the developer.
+                    state.plan.waiting_on_person = name == QUESTION_TOOL;
+                }
+                Part::FunctionResponse {
+                    function_response, ..
+                } if function_response
+                    .response
+                    .get("status")
+                    .and_then(Value::as_str)
+                    == Some("declined") =>
+                {
+                    state.plan.waiting_on_person = true;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    async fn runner(&self, turn: &CodeTurn, waits: &OtherWaits) -> Result<Runner, crate::Error> {
         let harness = &self.harness;
+        let access: Arc<dyn ProjectAccess> = Arc::new(WaitingAccess {
+            inner: Arc::clone(&self.access),
+            waits: waits.clone(),
+        });
         let mut builder = crate::work_log::harden(
             LlmAgentBuilder::new("Code")
                 .description("Reads, edits and verifies code in the developer's project folder.")
                 .instruction(self.instruction_with_summary(turn))
-                .model(self.model()),
+                .model(self.model(Some(waits))),
             CODE_MAX_STEPS,
         )
         // An edit or command can wait on the developer's approval card.
         .tool_timeout(crate::terminal::TERMINAL_TOOL_TIMEOUT);
-        for tool in tools(&self.access) {
+        for tool in tools(&access) {
             builder = builder.tool(tool);
         }
-        for tool in connected_tools(&turn.remote_tools, &self.access) {
+        for tool in connected_tools(&turn.remote_tools, &access) {
             builder = builder.tool(tool);
         }
-        // Read-only lookups; queries leave this computer only while web search is on.
-        for tool in turn
-            .search
-            .as_ref()
-            .map(crate::web_search::agent_tools)
-            .unwrap_or_default()
-        {
-            builder = builder.tool(tool);
+        if turn.search.is_some() {
+            for kind in [Kind::WebSearch, Kind::ReadPage] {
+                builder = builder.tool(Arc::new(CodeTool {
+                    kind,
+                    access: Arc::clone(&access),
+                }));
+            }
         }
         let agent = builder.build().map_err(crate::Error::AgentBuild)?;
         let existing = self
@@ -601,6 +908,8 @@ enum Kind {
     Run,
     Todos,
     Fetch,
+    WebSearch,
+    ReadPage,
     Skill,
     Knowledge,
     Question,
@@ -698,6 +1007,9 @@ impl Tool for ConnectedCodeTool {
     }
 }
 
+const TODOS_TOOL: &str = "update_todos";
+const QUESTION_TOOL: &str = "question";
+
 fn tools(access: &Arc<dyn ProjectAccess>) -> Vec<Arc<dyn Tool>> {
     Kind::ALL
         .into_iter()
@@ -728,11 +1040,13 @@ impl Tool for CodeTool {
             Kind::Edit => "edit_file",
             Kind::Write => "write_file",
             Kind::Run => "run_command",
-            Kind::Todos => "update_todos",
+            Kind::Todos => TODOS_TOOL,
             Kind::Fetch => "webfetch",
+            Kind::WebSearch => "web_search",
+            Kind::ReadPage => "read_web_page",
             Kind::Skill => "skill",
             Kind::Knowledge => "search_knowledge",
-            Kind::Question => "question",
+            Kind::Question => QUESTION_TOOL,
             Kind::Subagent => "subagent",
         }
     }
@@ -761,8 +1075,11 @@ impl Tool for CodeTool {
             Kind::Todos => {
                 "Replace your todo list for this task. Send the whole list each time, with exactly one item in_progress."
             }
-            Kind::Fetch => {
+            Kind::Fetch | Kind::ReadPage => {
                 "Fetch content from an HTTP or HTTPS URL and return it as text, markdown, or HTML. Markdown is the default. Use a more targeted tool when one is available. This tool is read-only. Pages on this computer or the local network can't be fetched."
+            }
+            Kind::WebSearch => {
+                "Search public web indexes with one or more queries. Queries require permission. Open result URLs with webfetch or read_web_page; each page needs separate permission."
             }
             Kind::Skill => {
                 "Load a specialized skill's instructions and resources into the current conversation when the task at hand matches its description. The skill ID must match an available skill or a skill explicitly referenced by the user."
@@ -857,14 +1174,17 @@ impl Tool for CodeTool {
                 },
                 "required": ["todos"]
             }),
-            Kind::Fetch => json!({
+            Kind::Fetch | Kind::ReadPage => json!({
                 "type": "object",
                 "properties": {
                     "url": path("The HTTP or HTTPS URL to fetch content from."),
                     "format": { "type": "string", "enum": ["text", "markdown", "html"], "description": "The format to return the content in. Defaults to markdown." },
-                    "timeout": { "type": "integer", "minimum": 1, "maximum": MAX_FETCH_TIMEOUT_SECS, "description": format!("Optional timeout in seconds (maximum: {MAX_FETCH_TIMEOUT_SECS}).") }
+                    "timeout": { "type": "number", "exclusiveMinimum": 0, "maximum": MAX_FETCH_TIMEOUT_SECS, "description": format!("Optional timeout in seconds (maximum: {MAX_FETCH_TIMEOUT_SECS}).") }
                 },
                 "required": ["url"]
+            }),
+            Kind::WebSearch => json!({
+                "type": "object", "properties": {"queries": {"type":"array", "minItems":1, "maxItems":6, "items":{"type":"string", "maxLength":300}}}, "required":["queries"]
             }),
             Kind::Skill => json!({
                 "type": "object",
@@ -928,7 +1248,14 @@ impl Tool for CodeTool {
     fn is_read_only(&self) -> bool {
         matches!(
             self.kind,
-            Kind::Read | Kind::List | Kind::Find | Kind::Search | Kind::Fetch | Kind::Skill
+            Kind::Read
+                | Kind::List
+                | Kind::Find
+                | Kind::Search
+                | Kind::Fetch
+                | Kind::ReadPage
+                | Kind::WebSearch
+                | Kind::Skill
         )
     }
 
@@ -1027,16 +1354,22 @@ fn parse(kind: Kind, args: &Value) -> Result<CodeToolRequest, String> {
                 .collect::<Result<_, _>>()?;
             CodeToolRequest::Todo { items }
         }
-        Kind::Fetch => {
+        Kind::Fetch | Kind::ReadPage => {
             let format = match text("format") {
                 None => FetchFormat::default(),
                 Some(format) => {
                     FetchFormat::parse(format).ok_or("format must be text, markdown or html")?
                 }
             };
-            let timeout = args.get("timeout").and_then(Value::as_u64);
+            let timeout = args
+                .get("timeout")
+                .map(|value| value.as_f64().ok_or("timeout must be a number"))
+                .transpose()?;
             CodeToolRequest::WebFetch(WebFetchRequest::new(&required("url")?, format, timeout)?)
         }
+        Kind::WebSearch => CodeToolRequest::WebSearch {
+            queries: crate::web_search::queries_from_args(args)?,
+        },
         Kind::Skill => CodeToolRequest::Skill {
             id: required("id")?.trim().to_owned(),
         },

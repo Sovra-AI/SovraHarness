@@ -7,6 +7,7 @@ use super::{
 };
 use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior, params};
 use sovra_core::{
+    LocalZone,
     file_index::{
         EvidenceTier, IndexError, PassageRef,
         automatic::{
@@ -33,7 +34,7 @@ struct Job {
 const JOBS: u32 = 12;
 
 impl AutomaticIndex for LocalFileIndex {
-    fn advance(&self) -> Result<bool> {
+    fn advance(&self, zone: &LocalZone) -> Result<bool> {
         let mut db = self.connect()?;
         let backfilling = backfill(&mut db)?;
         let pending_sql =
@@ -59,7 +60,24 @@ impl AutomaticIndex for LocalFileIndex {
             .map_err(|e| db_error(&e))?;
         let worked = !jobs.is_empty();
         for job in jobs {
-            process(&mut db, &job)?;
+            match process(&mut db, &job, zone) {
+                Ok(()) => {}
+                // The database itself is in trouble (busy, full): stop and try the
+                // whole pass again later.
+                Err(error) if super::is_db_error(&error) => return Err(error),
+                // This file cannot be analysed and never will be. Left pending, it
+                // would be picked first on every pass and nothing queued behind it
+                // would ever be reached, so it is marked finished instead.
+                Err(error) => {
+                    // The file's name is the person's; its id is enough to find it.
+                    tracing::warn!(file = %job.file, %error, "skipped a file that cannot be analysed");
+                    db.execute(
+                        "UPDATE index_auto_files SET next_ordinal=NULL WHERE file_id=?1 AND next_ordinal=?2 AND byte_offset=?3",
+                        params![job.file, job.ordinal, job.offset],
+                    )
+                    .map_err(|e| db_error(&e))?;
+                }
+            }
         }
         Ok(worked || backfilling)
     }
@@ -249,7 +267,7 @@ struct Reading {
     next: Option<(u32, u32)>,
 }
 
-fn read(db: &Connection, job: &Job) -> Result<Reading> {
+fn read(db: &Connection, job: &Job, zone: &LocalZone) -> Result<Reading> {
     let mut result = Reading {
         findings: vec![],
         claims: vec![],
@@ -368,7 +386,7 @@ fn read(db: &Connection, job: &Job) -> Result<Reading> {
         }
     }
     let mut analysis =
-        knowledge_analysis::analyze_indexed(&text).map_err(|e| IndexError(e.into()))?;
+        knowledge_analysis::analyze_indexed(&text, zone).map_err(|e| IndexError(e.into()))?;
     if job.ordinal == 0 && job.offset == 0 {
         let mask: Option<(u16, u16, Vec<u8>)> = db
             .query_row(
@@ -455,9 +473,9 @@ fn read(db: &Connection, job: &Job) -> Result<Reading> {
     Ok(result)
 }
 
-fn process(db: &mut Connection, job: &Job) -> Result<()> {
+fn process(db: &mut Connection, job: &Job, zone: &LocalZone) -> Result<()> {
     let read_tx = db.transaction().map_err(|e| db_error(&e))?;
-    let reading = read(&read_tx, job)?;
+    let reading = read(&read_tx, job, zone)?;
     read_tx.commit().map_err(|e| db_error(&e))?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)

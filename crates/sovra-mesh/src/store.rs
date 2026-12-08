@@ -12,6 +12,9 @@ use std::sync::Arc;
 
 use sovra_core::group::{GroupRecord, GroupStore, GroupStoreError, GroupStores};
 
+/// Numbers each save, for its temporary file's name.
+static NEXT_SAVE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Saves the group record as `<dir>/group.json`.
 #[derive(Debug, Clone)]
 pub struct FileGroupStore {
@@ -48,9 +51,16 @@ impl FileGroupStore {
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir).map_err(write)?;
         }
-        let bytes = serde_json::to_vec_pretty(record)
+        // Compact: the record is the group's whole signed history, written
+        // again on every save, and nobody reads the file by eye.
+        let bytes = serde_json::to_vec(record)
             .map_err(|error| GroupStoreError::Write(error.to_string()))?;
-        let temporary = self.path.with_extension("json.tmp");
+        // A name of its own for every save, so two saves that overlap never
+        // write into each other's unfinished file.
+        let save = NEXT_SAVE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let temporary = self
+            .path
+            .with_extension(format!("json.{}.{save}.tmp", std::process::id()));
         let mut options = fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
         #[cfg(unix)]
@@ -58,11 +68,27 @@ impl FileGroupStore {
             use std::os::unix::fs::OpenOptionsExt as _;
             options.mode(0o600);
         }
-        let mut file = options.open(&temporary).map_err(write)?;
-        file.write_all(&bytes).map_err(write)?;
-        file.sync_all().map_err(write)?;
-        drop(file);
-        fs::rename(&temporary, &self.path).map_err(write)
+        let written = options
+            .open(&temporary)
+            .and_then(|mut file| {
+                file.write_all(&bytes)?;
+                file.sync_all()
+            })
+            .and_then(|()| fs::rename(&temporary, &self.path));
+        if let Err(error) = written {
+            // Best effort: an unfinished file is of no use to anyone.
+            let _ = fs::remove_file(&temporary);
+            return Err(write(error));
+        }
+        // The new name lives in the folder: without this a power cut straight
+        // after can bring the old record back on some file systems.
+        #[cfg(unix)]
+        if let Some(dir) = self.path.parent() {
+            fs::File::open(dir)
+                .and_then(|dir| dir.sync_all())
+                .map_err(write)?;
+        }
+        Ok(())
     }
 }
 

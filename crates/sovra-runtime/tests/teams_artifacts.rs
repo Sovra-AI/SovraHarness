@@ -91,11 +91,21 @@ fn team_roster_seeds_edits_switches_off_builtins_and_resets() {
 
 /// A roster saved before Scout, Quinn, and Mara existed. Load must add them
 /// without putting back an edited lead or a helper who was switched off.
-struct RosterStore(Mutex<Option<Vec<TeamMember>>>);
+struct RosterStore(
+    Mutex<Option<Vec<TeamMember>>>,
+    /// Reads fail, as a busy store would.
+    std::sync::atomic::AtomicBool,
+    /// Writes fail.
+    std::sync::atomic::AtomicBool,
+);
 
 impl RosterStore {
     fn seeded(members: Vec<TeamMember>) -> Self {
-        Self(Mutex::new(Some(members)))
+        Self(
+            Mutex::new(Some(members)),
+            std::sync::atomic::AtomicBool::new(false),
+            std::sync::atomic::AtomicBool::new(false),
+        )
     }
 }
 
@@ -176,10 +186,16 @@ impl MemoryStore for RosterStore {
     }
 
     async fn load_team(&self) -> Result<Option<Vec<TeamMember>>, MemoryError> {
+        if self.1.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(MemoryError::Backend("busy".into()));
+        }
         Ok(self.0.lock().expect("roster lock").clone())
     }
 
     async fn save_team(&self, members: &[TeamMember]) -> Result<(), MemoryError> {
+        if self.2.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(MemoryError::Backend("busy".into()));
+        }
         *self.0.lock().expect("roster lock") = Some(members.to_vec());
         Ok(())
     }
@@ -295,6 +311,56 @@ fn a_saved_roster_keeps_edits_and_gains_missing_helpers() {
         panic!("roster loads again");
     };
     assert_saved_roster_kept_edits(&members);
+    stop(&client, &events);
+}
+
+/// Regression: a failed read was treated as "no team yet", so the next edit
+/// saved the starting helpers over the person's own.
+#[test]
+fn a_team_that_could_not_be_read_is_never_saved_over() {
+    use std::sync::atomic::Ordering;
+    let store = Arc::new(RosterStore::seeded(older_roster()));
+    let saved = || store.0.lock().expect("roster lock").clone().expect("saved");
+    store.1.store(true, Ordering::SeqCst);
+    let (client, events) = start_saved(&store);
+
+    client
+        .send(Command::Teams(TeamCommand::Load))
+        .expect("load");
+    assert!(matches!(next_team(&events), TeamEvent::Error(_)));
+    let mut helper = sovra_core::teams::helper_templates().remove(0);
+    helper.id = "theo".into();
+    client
+        .send(Command::Teams(TeamCommand::SaveMember(helper.clone())))
+        .expect("save");
+    assert!(matches!(next_team(&events), TeamEvent::Error(_)));
+    assert_eq!(saved(), older_roster(), "the saved team is untouched");
+
+    // The read is tried again, and the edit lands on the real team.
+    store.1.store(false, Ordering::SeqCst);
+    client
+        .send(Command::Teams(TeamCommand::SaveMember(helper)))
+        .expect("save");
+    assert!(matches!(next_team(&events), TeamEvent::MemberSaved(_)));
+    let after = saved();
+    assert!(after.iter().any(|member| member.id == "theo"));
+    assert_saved_roster_kept_edits(&after);
+
+    // A change that could not be written is not shown as saved, and is undone.
+    store.2.store(true, Ordering::SeqCst);
+    client
+        .send(Command::Teams(TeamCommand::RemoveMember {
+            id: "theo".into(),
+        }))
+        .expect("remove");
+    assert!(matches!(next_team(&events), TeamEvent::Error(_)));
+    client
+        .send(Command::Teams(TeamCommand::Load))
+        .expect("load");
+    let TeamEvent::Loaded { members } = next_team(&events) else {
+        panic!("roster loads");
+    };
+    assert!(members.iter().any(|member| member.id == "theo"));
     stop(&client, &events);
 }
 

@@ -343,3 +343,46 @@ async fn changed_desktop_key_cannot_impersonate_a_saved_desktop() {
     desktop.close().await;
     phone.close().await;
 }
+
+#[tokio::test]
+async fn starting_with_no_relay_in_reach_stays_inside_its_allowance() {
+    // Nothing listens on these: like a computer with no Internet, no relay ever connects.
+    let relays: Vec<RelayUrl> = ["https://127.0.0.1:9", "https://127.0.0.1:11"]
+        .iter()
+        .map(|relay| relay.parse().unwrap())
+        .collect();
+    let allowance = Duration::from_millis(1500);
+    let started = std::time::Instant::now();
+    let mesh = RemoteMesh::on_relays_within([71; 32], relays, allowance)
+        .await
+        .unwrap();
+    // Opening the endpoints comes out of the allowance; it is not added on top.
+    assert!(
+        started.elapsed() < allowance + Duration::from_millis(500),
+        "took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(mesh.endpoints.len(), 2, "one endpoint per relay, in order");
+    let address = mesh.address();
+    assert_eq!(address.relay.as_deref(), Some("https://127.0.0.1:9/"));
+    assert!(address.addrs.len() <= PairingTicket::MAX_ADDRS);
+    mesh.close().await;
+}
+
+#[test]
+fn the_packaged_relay_sets_only_limits_the_relay_enforces() {
+    let config = include_str!("../../../../packaging/relay/relay.toml");
+    let settings: Vec<&str> = config
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    assert!(settings.contains(&"[limits.client.rx]"));
+    assert!(
+        settings
+            .iter()
+            .any(|line| line.starts_with("bytes_per_second"))
+    );
+    // iroh-relay 1.4.1 reads these two and ignores them; setting them only misleads.
+    assert!(!settings.iter().any(|line| line.starts_with("accept_conn_")));
+}

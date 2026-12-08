@@ -19,7 +19,7 @@ use super::RandomSource;
 use super::privacy::{
     BudgetExhausted, PrivacyBudget, Quantiser, calibrate_sigma_sq, discrete_gaussian, rho_per_round,
 };
-use super::secagg::{MaskingClient, Reveal, SecAggError, unmask_sum};
+use super::secagg::{MaskingClient, Reveal, SecAggError, unmask_sum_for};
 use crate::Timestamp;
 use crate::group::{ContentHash, DeviceId, PersonId};
 use crate::swarm::department::{CustodyError, DepartmentId, Directory};
@@ -96,6 +96,14 @@ impl RoundPlan {
         }
         let honest = threshold - settings.assumed_colluders;
         let per_round = budget.left() / f64::from(settings.rounds_left.max(1));
+        if !(per_round.is_finite() && per_round > 0.0) {
+            // Nothing left to spend (or a broken budget): no amount of noise makes
+            // this round fit, so it is refused before anyone prepares an upload.
+            return Err(RoundError::Budget(BudgetExhausted {
+                wanted: per_round,
+                left: budget.left(),
+            }));
+        }
         let sensitivity = settings.quantiser.sensitivity(settings.dimension);
         let sigma_sq = calibrate_sigma_sq(per_round, sensitivity, honest, settings.dimension);
         Ok(Self {
@@ -198,7 +206,7 @@ pub fn aggregate(
     }
     let rho = plan.rho(participants);
     budget.charge(rho)?;
-    let sum = unmask_sum(plan.round, uploads, reveals, plan.threshold)?;
+    let sum = unmask_sum_for(plan.round, &plan.roster, uploads, reveals, plan.threshold)?;
     let mean = plan.quantiser.dequantise(&sum, participants);
     Ok(RoundOutcome {
         mean,

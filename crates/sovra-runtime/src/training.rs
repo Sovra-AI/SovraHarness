@@ -12,6 +12,8 @@
 //! - `delivery`: giving finished models to the group, and receiving them.
 //! - `outlets`: copies of finished models in a storage bucket and in Ollama.
 //! - `storage`: file names and bounded readers.
+//! - `knowledge`: reading what is marked OK to train on, and the pool folder.
+//! - `tune`: downloading real AI models, teaching them, and talking to them.
 use std::{
     collections::{BTreeMap, VecDeque},
     path::PathBuf,
@@ -25,7 +27,7 @@ use sovra_core::{
     group::DeviceId,
     training::{
         HardwareInfo, ModelId, ModelOutlets, TrainingCommand, TrainingEngine, TrainingEvent,
-        TrainingPhase, TrainingSession, TrainingState,
+        TrainingPhase, TrainingSession, TrainingState, tune::TuneEngine,
     },
 };
 use tokio::task::{JoinError, JoinHandle, JoinSet};
@@ -33,11 +35,14 @@ use tokio::task::{JoinError, JoinHandle, JoinSet};
 mod auto;
 mod delivery;
 mod grid;
+mod knowledge;
 mod library;
 mod outlets;
 mod run;
 mod storage;
+mod tune;
 pub(crate) use grid::PeerInbox;
+pub(crate) use knowledge::MarkedKnowledge;
 
 /// How often the page is told about progress while a run trains.
 const PUBLISH_EVERY_MS: u64 = 250;
@@ -51,6 +56,9 @@ pub struct TrainingConfig {
     /// Sends finished models to a storage bucket and to Ollama when the person
     /// asks. `None` leaves both switched off and unavailable.
     pub outlets: Option<Arc<dyn ModelOutlets>>,
+    /// Teaches real AI models downloaded from the curated list. `None` hides
+    /// that part of the page.
+    pub tuner: Option<Arc<dyn TuneEngine>>,
 }
 
 impl std::fmt::Debug for TrainingConfig {
@@ -61,6 +69,8 @@ impl std::fmt::Debug for TrainingConfig {
 
 pub(crate) struct TrainingRuntime {
     commands: Sender<Option<TrainingCommand>>,
+    /// Where marked knowledge is read from; set once the memory store is open.
+    knowledge: Arc<std::sync::OnceLock<MarkedKnowledge>>,
     task: JoinHandle<()>,
 }
 
@@ -74,11 +84,24 @@ impl TrainingRuntime {
         let (commands, incoming) = async_channel::unbounded();
         let (inbox, peers) = PeerInbox::new();
         groups.attach(inbox);
+        let knowledge = Arc::new(std::sync::OnceLock::new());
+        let reader = knowledge.clone();
         let task = handle.spawn(async move {
             let mut actor = Actor::new(config, events, groups);
+            actor.knowledge = reader;
             actor.run(incoming, peers).await;
         });
-        Self { commands, task }
+        Self {
+            commands,
+            knowledge,
+            task,
+        }
+    }
+
+    /// Gives training the places marked knowledge is read from. Only the
+    /// first call counts.
+    pub(crate) fn attach_knowledge(&self, knowledge: MarkedKnowledge) {
+        let _ = self.knowledge.set(knowledge);
     }
 
     pub(crate) fn send(&self, command: TrainingCommand) {
@@ -140,6 +163,11 @@ struct Actor {
     ending: Ending,
     /// The saved run could not be reopened at start. Do not retry on every Load.
     unreadable: bool,
+    /// Whether the keychain holds the bucket's secret key, once it has been
+    /// asked. Only saving or forgetting the bucket changes the answer, so the
+    /// keychain is not asked again each time the page opens (it can be slow,
+    /// or prompt, and the key itself is not needed to show a tick).
+    bucket_key_known: Option<bool>,
 
     /// Group requests that need the run while a slice has it.
     waiting: VecDeque<grid::PeerWork>,
@@ -185,6 +213,12 @@ struct Actor {
     trial_seed: u64,
     /// Copies of finished models on their way to the bucket or to Ollama.
     outlet_tasks: JoinSet<outlets::Sent>,
+    /// Where marked knowledge is read from, once it is attached.
+    knowledge: Arc<std::sync::OnceLock<MarkedKnowledge>>,
+    /// Reading the marked knowledge, or writing it out for a pool.
+    knowledge_task: Option<JoinHandle<Result<knowledge::Done, String>>>,
+    /// Teaching real AI models.
+    tune: tune::Tuner,
 }
 
 /// Waits for an owned task if there is one, and forgets it once it is done.
@@ -206,6 +240,7 @@ impl Actor {
         events: Sender<Event>,
         groups: crate::groups::GroupTraining,
     ) -> Self {
+        let tuner = config.as_ref().and_then(|config| config.tuner.clone());
         Self {
             config,
             events,
@@ -225,6 +260,7 @@ impl Actor {
             unpublished: false,
             ending: Ending::default(),
             unreadable: false,
+            bucket_key_known: None,
             waiting: VecDeque::new(),
             leases: BTreeMap::new(),
             peer_rounds: BTreeMap::new(),
@@ -250,6 +286,9 @@ impl Actor {
             trial_task: None,
             trial_seed: 0,
             outlet_tasks: JoinSet::new(),
+            knowledge: Arc::new(std::sync::OnceLock::new()),
+            knowledge_task: None,
+            tune: tune::Tuner::new(tuner),
         }
     }
 
@@ -328,6 +367,10 @@ impl Actor {
                         self.publish().await;
                     }
                 }
+                result = joined(&mut self.knowledge_task) => {
+                    self.finish_knowledge(result);
+                    self.publish().await;
+                }
                 result = joined(&mut self.trial_task) => {
                     self.finish_trial(result);
                     self.publish().await;
@@ -338,6 +381,7 @@ impl Actor {
                         self.publish().await;
                     }
                 }
+                event = self.tune.next_event() => self.tune_event(event).await,
                 _ = tick.tick() => self.tick().await,
             }
         }
@@ -375,11 +419,13 @@ impl Actor {
         // where it was sent, and a run that finishes before the page is
         // opened follows the saved switches.
         self.load_outlets().await;
+        self.load_tune().await;
     }
 
     /// Hands every owned task back and saves the run before the app goes away.
     /// No new round is started.
     async fn close(&mut self) {
+        self.close_tune().await;
         self.halt.store(true, std::sync::atomic::Ordering::SeqCst);
         if let Some(slice) = self.slice.take()
             && let Ok(slice) = slice.await
@@ -414,6 +460,10 @@ impl Actor {
             let _ = task.await;
         }
         if let Some(task) = self.hardware_task.take() {
+            let _ = task.await;
+        }
+        // A pool folder being written is swapped in whole or not at all.
+        if let Some(task) = self.knowledge_task.take() {
             let _ = task.await;
         }
         self.waiting.clear();
@@ -468,6 +518,7 @@ impl Actor {
         if self.tick_delivery().await {
             changed = true;
         }
+        self.tick_tune();
         if changed {
             self.publish().await;
         }
@@ -510,6 +561,17 @@ impl Actor {
     }
 
     async fn handle(&mut self, command: TrainingCommand) -> Result<(), String> {
+        if let TrainingCommand::Tune(command) = command {
+            // Teaching real models shows its own messages in its own section.
+            let result = match command.validate() {
+                Ok(()) => self.tune_command(command).await,
+                Err(error) => Err(error.to_string()),
+            };
+            if let Err(error) = result {
+                self.state.tune.error = Some(error);
+            }
+            return Ok(());
+        }
         command.validate().map_err(|error| error.to_string())?;
         match command {
             TrainingCommand::Load => self.reload().await,
@@ -536,6 +598,9 @@ impl Actor {
             TrainingCommand::SetAutomaticOllama(on) => self.set_automatic_ollama(on).await,
             TrainingCommand::BackUp(model) => self.back_up(model),
             TrainingCommand::AddToOllama(model) => self.add_to_ollama(model),
+            TrainingCommand::CheckKnowledge => self.read_knowledge(knowledge::Job::Check),
+            TrainingCommand::PrepareForPool => self.read_knowledge(knowledge::Job::Prepare),
+            TrainingCommand::Tune(_) => Ok(()),
         }
     }
 
@@ -553,7 +618,13 @@ impl Actor {
         }
         self.load_library().await?;
         self.load_outlets().await;
+        self.load_tune().await;
         self.export_if_owed().await;
+        // Marks may have changed in Knowledge since the page last looked.
+        // Before knowledge is attached there is nothing to read yet.
+        if self.state.knowledge.is_some() {
+            let _ = self.read_knowledge(knowledge::Job::Check);
+        }
         // Look for models the group is offering now, on every computer of it.
         self.poll_soon();
         self.sync_deliveries().await;

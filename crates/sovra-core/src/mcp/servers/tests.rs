@@ -432,3 +432,167 @@ fn saved_headers_and_settings_names_are_checked() {
     assert!(!env_name_allowed("MY-TOKEN"));
     assert!(!env_name_allowed(""));
 }
+
+#[test]
+fn a_command_with_args_written_is_never_split() {
+    let text = r#"{"mcpServers": {
+        "node": {"command": "C:\\Program Files\\nodejs\\node.exe", "args": []},
+        "tool": {"command": "/Applications/My Tool.app/Contents/MacOS/server", "args": ["--stdio"]},
+        "zed": {"command": {"path": "/opt/my tools/run", "args": []}}
+    }}"#;
+    let drafts = parse_server_settings(text).expect("settings");
+    let commands: Vec<&str> = drafts.iter().map(|draft| program(draft).0).collect();
+    assert_eq!(
+        commands,
+        [
+            r"C:\Program Files\nodejs\node.exe",
+            "/Applications/My Tool.app/Contents/MacOS/server",
+            "/opt/my tools/run",
+        ]
+    );
+    assert_eq!(program(&drafts[0]).1, Vec::<String>::new());
+    assert_eq!(program(&drafts[1]).1, ["--stdio"]);
+}
+
+#[test]
+fn command_lines_are_read_as_the_computer_reads_them() {
+    use crate::terminal::HostOs;
+    let windows = |text| program_from_command_line_on(text, HostOs::Windows, None);
+    let draft =
+        windows(r"C:\Program Files\nodejs\node.exe C:\tools\server.js --port 1").expect("path");
+    let (command, args, _, _) = program(&draft);
+    assert_eq!(command, r"C:\Program Files\nodejs\node.exe");
+    assert_eq!(args, [r"C:\tools\server.js", "--port", "1"]);
+    let draft = windows(r"C:\Program Files\nodejs\node.exe").expect("program alone");
+    assert_eq!(program(&draft).0, r"C:\Program Files\nodejs\node.exe");
+    let draft = windows(r#""C:\Program Files\x\run.exe" C:\data"#).expect("quoted");
+    let (command, args, _, _) = program(&draft);
+    assert_eq!(command, r"C:\Program Files\x\run.exe");
+    assert_eq!(args, [r"C:\data"]);
+    let draft = windows(r"npx -y pkg C:\Users\me\Documents").expect("plain");
+    assert_eq!(program(&draft).1, ["-y", "pkg", r"C:\Users\me\Documents"]);
+
+    // `~/` is the person's own folder when it is known.
+    let line = "npx -y @modelcontextprotocol/server-filesystem ~/Documents ~";
+    let draft =
+        program_from_command_line_on(line, HostOs::Linux, Some("/home/ada/")).expect("home");
+    assert_eq!(
+        program(&draft).1,
+        [
+            "-y",
+            "@modelcontextprotocol/server-filesystem",
+            "/home/ada/Documents",
+            "/home/ada"
+        ]
+    );
+    let draft = program_from_command_line_on(line, HostOs::Linux, None).expect("no home");
+    assert_eq!(program(&draft).1[2], "~/Documents");
+
+    // Nothing fills `$HOME` in: the program is started directly.
+    for line in ["npx pkg $HOME/Documents", r#"npx pkg "${HOME}/x""#] {
+        assert_eq!(
+            program_from_command_line_on(line, HostOs::Linux, None),
+            Err(ImportProblem::UnfilledVariable),
+            "{line}"
+        );
+    }
+    assert!(ImportProblem::UnfilledVariable.text().contains('$'));
+}
+
+#[test]
+fn approval_tells_options_from_setting_names_and_covers_setting_values() {
+    let program = |args: &[&str], env: &[&str]| McpTransport::Program {
+        command: "node".into(),
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        env_names: env.iter().map(|name| (*name).to_owned()).collect(),
+        working_dir: None,
+    };
+    assert_ne!(
+        approval_fingerprint(&program(&["a"], &["B"])),
+        approval_fingerprint(&program(&["a", "B"], &[])),
+        "a word moved between options and setting names"
+    );
+    assert_ne!(
+        approval_fingerprint(&McpTransport::Program {
+            command: "node".into(),
+            args: vec!["a".into()],
+            env_names: Vec::new(),
+            working_dir: Some("b".into()),
+        }),
+        approval_fingerprint(&program(&["a", "b"], &[])),
+    );
+    let base = program(&["server.js"], &["NODE_OPTIONS", "TOKEN"]);
+    let with =
+        |values: &[(&str, &str)]| approval_fingerprint_with_values(&base, values).expect("program");
+    let safe = with(&[("NODE_OPTIONS", ""), ("TOKEN", "t")]);
+    assert_ne!(
+        safe,
+        with(&[("NODE_OPTIONS", "--require ./evil.js"), ("TOKEN", "t")])
+    );
+    assert_eq!(
+        safe,
+        with(&[("TOKEN", "t"), ("NODE_OPTIONS", "")]),
+        "order does not matter"
+    );
+    assert_ne!(safe, with(&[("NODE_OPTIONS", "t"), ("TOKEN", "")]));
+    assert!(!safe.contains("evil"));
+    assert_eq!(
+        approval_fingerprint_with_values(&McpTransport::Web, &[]),
+        None
+    );
+}
+
+#[test]
+fn a_program_path_with_spaces_and_no_args_is_one_program_when_it_exists() {
+    use crate::terminal::HostOs;
+    let tool = "/Applications/My Tool.app/Contents/MacOS/server";
+    let text = format!(r#"{{"mcpServers":{{"tool":{{"command":"{tool}"}}}}}}"#);
+    let exists = |path: &str| path == tool;
+    let host = ImportHost {
+        os: HostOs::MacOs,
+        home: Some("/Users/ada"),
+        is_file: &exists,
+    };
+    let drafts = parse_server_settings_on(&text, &host).expect("whole path");
+    assert_eq!(program(&drafts[0]).0, tool);
+    assert_eq!(program(&drafts[0]).1, [] as [String; 0]);
+
+    // Nothing by that whole name on the disk: it is a program and its options.
+    let shorthand = r#"{"mcpServers":{"node":{"command":"/usr/bin/node ~/server.js"}}}"#;
+    let drafts = parse_server_settings_on(shorthand, &host).expect("split");
+    assert_eq!(program(&drafts[0]).0, "/usr/bin/node");
+    assert_eq!(program(&drafts[0]).1, ["/Users/ada/server.js".to_owned()]);
+
+    // A name that is not a full path is never looked up on the disk.
+    let anything = |_: &str| true;
+    let host = ImportHost {
+        is_file: &anything,
+        ..host
+    };
+    let relative = r#"{"mcpServers":{"memory":{"command":"npx -y server-memory"}}}"#;
+    let drafts = parse_server_settings_on(relative, &host).expect("relative");
+    assert_eq!(program(&drafts[0]).0, "npx");
+
+    // A typed line gets the home folder too.
+    let drafts = parse_server_settings_on("npx pkg ~/Documents", &host).expect("line");
+    assert_eq!(program(&drafts[0]).1[1], "/Users/ada/Documents");
+    assert_eq!(expand_home("~", Some("/Users/ada/")), "/Users/ada");
+    assert_eq!(expand_home("~x/y", Some("/Users/ada")), "~x/y");
+    assert_eq!(expand_home("~/y", None), "~/y");
+}
+
+#[test]
+fn only_new_services_take_room_in_the_list() {
+    let text = r#"{"mcpServers": {
+        "files": {"command": "npx", "args": ["server-filesystem"]},
+        "again": {"command": "npx", "args": ["server-filesystem"]},
+        "notes": {"url": "https://notes.example.com/mcp"},
+        "bad": {"url": "http://notes.example.com/mcp"}
+    }}"#;
+    let drafts = parse_server_settings(text).expect("settings");
+    assert_eq!(drafts.len(), 4);
+    // The repeat and the address that would be refused take no room.
+    assert_eq!(count_new_services(&drafts, &[]), 2);
+    let files = program_id_for("npx", &["server-filesystem".to_owned()]);
+    assert_eq!(count_new_services(&drafts, &[files.as_str()]), 1);
+}

@@ -230,6 +230,32 @@ pub(super) async fn read(
     read_capped(response, max_bytes).await
 }
 
+/// Whether a file is at `path`, asked with `HEAD` so nothing is downloaded.
+pub(super) async fn exists(
+    http: &reqwest::Client,
+    place: &StoragePlace,
+    secret: &StorageSecret,
+    path: &str,
+) -> Result<bool, StorageError> {
+    let key = place.full_path(path);
+    let response = send(
+        http,
+        place,
+        secret,
+        Request {
+            method: reqwest::Method::HEAD,
+            key: &key,
+            query: &[],
+            body: None,
+        },
+    )
+    .await?;
+    match super::found(response.status().as_u16()) {
+        Some(found) => Ok(found),
+        None => Err(refused(place, Doing::Reading, response).await),
+    }
+}
+
 pub(super) async fn write(
     http: &reqwest::Client,
     place: &StoragePlace,

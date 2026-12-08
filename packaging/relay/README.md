@@ -15,7 +15,7 @@ the desktop. It sees endpoint IDs, which endpoints talk and how much, never cont
 | File | Purpose |
 | --- | --- |
 | `Dockerfile` | Builds `iroh-relay` 1.4.1, the version the desktop and phones use, into a small image |
-| `relay.toml` | Plain HTTP on port 8080 behind a TLS-terminating proxy; no QUIC address discovery or metrics |
+| `relay.toml` | Plain HTTP on port 8080 behind a TLS-terminating proxy; no QUIC address discovery or metrics; a per-client speed limit |
 | `cloudbuild.yaml` | Builds the image with Cloud Build |
 
 ## Deploy on Cloud Run
@@ -38,6 +38,24 @@ gcloud run deploy sovra-relay --project "$PROJECT" --region "$REGION" --image "$
 
 Cloud Run ends a request after `--timeout` (at most one hour); Iroh reconnects to the relay
 on its own. Pick the region nearest your users.
+
+## Who can use it
+
+As deployed above, **anyone**. The relay accepts any Iroh endpoint that knows its address
+(`--allow-unauthenticated`, and `relay.toml` leaves `access` at its default, `everyone`), and
+the address is in every pairing code. There is no cap on how many endpoints connect or on
+total traffic, so on a host that bills for outgoing data a stranger can run up a cost.
+
+The one limit `iroh-relay` 1.4.1 enforces is the per-client speed limit in `relay.toml`
+(`[limits.client.rx]`): each connected endpoint may send about 512 KiB a second into the
+relay. It stops one client from starving the rest; it does not stop many clients.
+`limits.accept_conn_limit` and `limits.accept_conn_burst` exist in the configuration format
+but 1.4.1 ignores them, so do not rely on them.
+
+To restrict the relay to your own devices, list their endpoint IDs under `[access]`
+`allowlist` in `relay.toml` (a commented example is in the file) and rebuild the image.
+Both the computer and each phone need to be listed, so every newly paired phone means a
+new entry. Also set a budget alert on the project.
 
 ## Use it
 

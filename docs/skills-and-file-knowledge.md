@@ -145,7 +145,7 @@ The saved card names three things:
 
 - **File** — the file the passage came from.
 - **Passage** — the lines and the wording Sovra read.
-- **Read on** — the UTC day that version was read. This is not a date written
+- **Read on** — the day that version was read, on your own clock. This is not a date written
   in the file, and it is not the time the file was last modified.
 
 The folder index keeps the quotation and its citation across restarts. Repeated saves of the same passage keep one card. Search again to

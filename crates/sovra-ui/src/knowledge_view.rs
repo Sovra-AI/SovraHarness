@@ -405,7 +405,20 @@ fn render_people(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + u
     let book = &shell.workspace().connections.people;
     let groups = &shell.workspace().connections.groups;
     let query = shell.people_search_input.read(cx).value().trim().to_owned();
-    let matches = book.search(&query);
+    // The search is worked out when the query or the list changes, not on
+    // every redraw of the window: a synced phone book holds thousands.
+    let (found, matches) = {
+        let mut list = shell.people_list.borrow_mut();
+        list.sync(shell.people_revision, book, &query);
+        let found = list.matches.len();
+        let shown: Vec<&sovra_core::Person> = list
+            .matches
+            .iter()
+            .take(shell.people_shown)
+            .filter_map(|place| book.people.get(*place))
+            .collect();
+        (found, shown)
+    };
     let total = book.people.len();
     let mut page = v_flex()
         .id("people-list")
@@ -441,7 +454,7 @@ fn render_people(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + u
                 .cleanable(true)
                 .aria_label("Find someone by name, number or app"),
         );
-        let count = match (query.is_empty(), matches.len()) {
+        let count = match (query.is_empty(), found) {
             (true, _) => format!("{total} {}", plural(total, "person", "people")),
             (false, 0) => format!(
                 "No one matches “{query}”. Try part of a name, or a few digits of a number."
@@ -459,7 +472,7 @@ fn render_people(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + u
                 .child(count),
         );
         if !matches.is_empty() {
-            let shown = matches.len().min(shell.people_shown);
+            let shown = matches.len();
             let mut rows = v_flex()
                 .id("people-rows")
                 .test_support()
@@ -468,11 +481,11 @@ fn render_people(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + u
                 .sovra_surface(Surface::Matte, cx)
                 .p(t.space.compact)
                 .gap(t.space.hair);
-            for (index, person) in matches.iter().take(shown).enumerate() {
+            for (index, person) in matches.iter().enumerate() {
                 rows = rows.child(render_person(shell, person, index, book, cx));
             }
             page = page.child(rows);
-            let more = matches.len() - shown;
+            let more = found - shown;
             if more > 0 {
                 let label = format!("Show {} more", more.min(sovra_core::PEOPLE_PAGE));
                 page = page.child(
@@ -486,12 +499,16 @@ fn render_people(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + u
             }
         }
     }
-    let lowered = query.to_lowercase();
-    let groups: Vec<(usize, &sovra_core::SyncedGroup)> = groups
+    // One prepared term for every group, and a page of rows like the people
+    // above: a phone can be in hundreds of groups.
+    let wanted = sovra_core::text_search::Needle::new(&query);
+    let mut matching = groups
         .iter()
-        .filter(|group| lowered.is_empty() || group.subject.to_lowercase().contains(&lowered))
-        .enumerate()
-        .collect();
+        .filter(|group| wanted.found_in(&group.subject))
+        .enumerate();
+    let groups: Vec<(usize, &sovra_core::SyncedGroup)> =
+        matching.by_ref().take(shell.people_groups_shown).collect();
+    let more_groups = matching.count();
     if !groups.is_empty() {
         page = page
             .child(
@@ -520,8 +537,66 @@ fn render_people(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + u
             rows = rows.child(render_group(shell, group, index, cx));
         }
         page = page.child(rows);
+        if more_groups > 0 {
+            let label = format!(
+                "Show {} more groups",
+                more_groups.min(sovra_core::PEOPLE_PAGE)
+            );
+            page = page.child(
+                design::button("whatsapp-groups-show-more", label.clone(), cx)
+                    .accessibility_label(label)
+                    .on_click(cx.listener(|shell, _, _, cx| {
+                        shell.people_groups_shown += sovra_core::PEOPLE_PAGE;
+                        cx.notify();
+                    })),
+            );
+        }
     }
     page
+}
+
+/// What the People list last worked out, kept while the address book, the
+/// search and the open person stay the same.
+#[derive(Default)]
+pub(crate) struct PeopleListCache {
+    /// The address book's revision and size, and the search, this was made for.
+    key: Option<(u64, usize, String)>,
+    /// Places in the address book of everyone the search finds.
+    matches: Vec<usize>,
+    /// The open person and the places of the cards that may be the same person.
+    duplicates: Option<(String, Vec<usize>)>,
+    /// How many times the list was searched; tests check a redraw adds none.
+    #[cfg(test)]
+    pub(crate) searches: usize,
+}
+
+impl PeopleListCache {
+    fn sync(&mut self, revision: u64, book: &sovra_core::PeopleBook, query: &str) {
+        if self.key.as_ref().is_some_and(|(at, size, asked)| {
+            *at == revision && *size == book.people.len() && asked == query
+        }) {
+            return;
+        }
+        self.matches = book.search_places(query);
+        // The same people may now sit at other places.
+        self.duplicates = None;
+        self.key = Some((revision, book.people.len(), query.to_owned()));
+        #[cfg(test)]
+        {
+            self.searches += 1;
+        }
+    }
+
+    /// Places of the cards that may be the same person as `id`. Call after
+    /// [`Self::sync`] for the same book.
+    fn duplicates(&mut self, book: &sovra_core::PeopleBook, id: &str) -> &[usize] {
+        if self.duplicates.as_ref().is_none_or(|(open, _)| open != id) {
+            self.duplicates = Some((id.to_owned(), book.possible_duplicate_places(id, 5)));
+        }
+        self.duplicates
+            .as_ref()
+            .map_or(&[], |(_, places)| places.as_slice())
+    }
 }
 
 fn plural(count: usize, one: &'static str, many: &'static str) -> &'static str {
@@ -811,7 +886,7 @@ fn render_person(
             .child(message_box(shell, cx))
             .child(actions)
             .child(render_reach_editor(shell, person, cx))
-            .children(render_join(person, book, cx))
+            .children(render_join(shell, person, book, cx))
             .child(
                 div()
                     .id("people-join-hint")
@@ -828,12 +903,20 @@ fn render_person(
 /// Inside the open row: cards whose names share a word with this person, each
 /// with one button to join them. Hidden when there is no likely duplicate.
 fn render_join(
+    shell: &Shell,
     person: &sovra_core::Person,
     book: &sovra_core::PeopleBook,
     cx: &mut Context<Shell>,
 ) -> Option<impl IntoElement + use<>> {
     let t = design::tokens(cx);
-    let candidates = book.possible_duplicates(&person.id, 5);
+    // Worked out once for the open person, not on every redraw.
+    let candidates: Vec<&sovra_core::Person> = shell
+        .people_list
+        .borrow_mut()
+        .duplicates(book, &person.id)
+        .iter()
+        .filter_map(|place| book.people.get(*place))
+        .collect();
     if candidates.is_empty() {
         return None;
     }
@@ -990,7 +1073,7 @@ fn render_memory_status(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElem
                 .aria_label(format!("Conversation memory. {} Messages may be sent to your selected AI service. Saved details are stored on this computer.", shell.workspace().memory_status.label()))
                 .w_full().min_w_0().sovra_surface(Surface::Matte, cx)
                 .p(t.space.medium).gap(t.space.small)
-                .child(design::page_header("What I know about you", "Your preferences, important people, work and plans — with sources you can check.", cx))
+                .child(design::page_header("What I know about you", "Your helpers keep these in mind in every chat: your preferences, important people, work and plans, with sources you can check.", cx))
                 .child(div().id("memory-working-status").role(gpui_kit::Role::Status)
                     .aria_label(shell.workspace().memory_status.label().to_owned())
                     .sovra_text(TextRole::Body, cx).child(shell.workspace().memory_status.label().to_owned()))
@@ -1008,6 +1091,20 @@ fn render_memory_status(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElem
                         });
                         cx.notify();
                     })))
+                .child(crate::widgets::train_mark::checkbox(
+                    "knowledge-personal-train-ok",
+                    shell.models().read(cx).state.preferences.agent_settings.personal_train_ok,
+                )
+                    .disabled(!shell.models().read(cx).state.loaded)
+                    .on_click(cx.listener(|shell, checked, _, cx| {
+                        shell.models().update(cx, |models, cx| {
+                            let mut settings = models.state.preferences.agent_settings.clone();
+                            settings.personal_train_ok = *checked;
+                            models.save_agent_settings(settings, cx);
+                        });
+                        cx.notify();
+                    })))
+                .child(div().sovra_text(TextRole::Caption, cx).child("Lets Training learn from your saved details. Nothing here is used for training until you switch this on."))
 }
 
 fn render_intro(story: &MemoryExplanation, cx: &mut Context<Shell>) -> impl IntoElement + use<> {

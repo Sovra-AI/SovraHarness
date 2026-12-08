@@ -37,23 +37,37 @@ fn record() -> DecisionRecord {
 fn only_a_second_person_accepts_after_explicit_stops_are_cleared() {
     let record = record();
     assert_eq!(
-        record.summary().unwrap().status(Timestamp(2)),
+        record.summary().unwrap().status(Timestamp(2), &utc()),
         DecisionStatus::Blocked
     );
-    assert!(record.accept(1, person("writer"), Timestamp(2)).is_err());
-    assert!(record.accept(1, person("reviewer"), Timestamp(2)).is_err());
+    assert!(
+        record
+            .accept(1, person("writer"), Timestamp(2), &utc())
+            .is_err()
+    );
+    assert!(
+        record
+            .accept(1, person("reviewer"), Timestamp(2), &utc())
+            .is_err()
+    );
     let mut cleared = draft();
     cleared.hard_stops[0].cleared = true;
     let edited = record
         .edit(1, cleared, person("editor"), Timestamp(2))
         .unwrap();
     for author in ["writer", "editor"] {
-        assert!(edited.accept(2, person(author), Timestamp(3)).is_err());
+        assert!(
+            edited
+                .accept(2, person(author), Timestamp(3), &utc())
+                .is_err()
+        );
     }
-    let accepted = edited.accept(2, person("reviewer"), Timestamp(3)).unwrap();
+    let accepted = edited
+        .accept(2, person("reviewer"), Timestamp(3), &utc())
+        .unwrap();
     assert_eq!(accepted.revision, 3);
     assert_eq!(
-        accepted.summary().unwrap().status(Timestamp(4)),
+        accepted.summary().unwrap().status(Timestamp(4), &utc()),
         DecisionStatus::Accepted
     );
     assert_eq!(
@@ -67,7 +81,11 @@ fn only_a_second_person_accepts_after_explicit_stops_are_cleared() {
             .name,
         "reviewer"
     );
-    assert!(accepted.accept(3, person("another"), Timestamp(4)).is_err());
+    assert!(
+        accepted
+            .accept(3, person("another"), Timestamp(4), &utc())
+            .is_err()
+    );
 }
 
 #[test]
@@ -77,7 +95,7 @@ fn changes_keep_evidence_and_old_acceptance_but_require_fresh_acceptance() {
     let original =
         DecisionRecord::create("one".into(), draft.clone(), person("writer"), Timestamp(1))
             .unwrap()
-            .accept(1, person("reviewer"), Timestamp(2))
+            .accept(1, person("reviewer"), Timestamp(2), &utc())
             .unwrap();
     draft.decision = "Choose Beta instead.".into();
     draft.evidence[0].passage = "New quote.".into();
@@ -92,7 +110,7 @@ fn changes_keep_evidence_and_old_acceptance_but_require_fresh_acceptance() {
     );
     assert!(edited.current().unwrap().accepted.is_none());
     assert_eq!(
-        edited.summary().unwrap().status(Timestamp(4)),
+        edited.summary().unwrap().status(Timestamp(4), &utc()),
         DecisionStatus::Draft
     );
     let restored: DecisionRecord =
@@ -108,7 +126,11 @@ fn stale_actions_and_ending_never_destroy_history() {
             .edit(0, draft(), person("writer"), Timestamp(2))
             .is_err()
     );
-    assert!(record.accept(0, person("reviewer"), Timestamp(2)).is_err());
+    assert!(
+        record
+            .accept(0, person("reviewer"), Timestamp(2), &utc())
+            .is_err()
+    );
     assert!(
         record
             .end(0, "Late delivery".into(), person("writer"), Timestamp(2))
@@ -128,7 +150,7 @@ fn stale_actions_and_ending_never_destroy_history() {
         )
         .unwrap();
     assert_eq!(
-        ended.summary().unwrap().status(Timestamp(3)),
+        ended.summary().unwrap().status(Timestamp(3), &utc()),
         DecisionStatus::Ended
     );
     assert_eq!(
@@ -140,26 +162,33 @@ fn stale_actions_and_ending_never_destroy_history() {
             .end(2, "Again".into(), person("writer"), Timestamp(3))
             .is_err()
     );
-    assert!(ended.accept(2, person("reviewer"), Timestamp(3)).is_err());
+    assert!(
+        ended
+            .accept(2, person("reviewer"), Timestamp(3), &utc())
+            .is_err()
+    );
 }
 
 #[test]
 fn review_due_is_a_status_boundary_and_blocks_new_acceptance() {
     let mut draft = draft();
     draft.hard_stops.clear();
-    let due = review_date(&draft.review_on).unwrap();
+    let due = review_date(&draft.review_on, &utc()).unwrap();
     let record =
         DecisionRecord::create("one".into(), draft, person("writer"), Timestamp(1)).unwrap();
-    assert!(record.accept(1, person("reviewer"), due).is_err());
+    assert!(record.accept(1, person("reviewer"), due, &utc()).is_err());
     let accepted = record
-        .accept(1, person("reviewer"), Timestamp(due.0 - 1))
+        .accept(1, person("reviewer"), Timestamp(due.0 - 1), &utc())
         .unwrap();
     assert_eq!(
-        accepted.summary().unwrap().status(Timestamp(due.0 - 1)),
+        accepted
+            .summary()
+            .unwrap()
+            .status(Timestamp(due.0 - 1), &utc()),
         DecisionStatus::Accepted
     );
     assert_eq!(
-        accepted.summary().unwrap().status(due),
+        accepted.summary().unwrap().status(due, &utc()),
         DecisionStatus::ReviewDue
     );
     assert_eq!(
@@ -170,15 +199,30 @@ fn review_due_is_a_status_boundary_and_blocks_new_acceptance() {
 
 #[test]
 fn dates_reject_bad_days_unicode_and_non_leap_centuries() {
-    assert_eq!(decision_time(Timestamp(0)), "1970-01-01 00:00 UTC");
-    assert_eq!(decision_time(Timestamp(-1)), "1969-12-31 23:59 UTC");
-    assert_eq!(review_date("1970-01-01").unwrap(), Timestamp(0));
+    assert_eq!(decision_time(Timestamp(0), &utc()), "1970-01-01 00:00 UTC");
+    assert_eq!(decision_time(Timestamp(-1), &utc()), "1969-12-31 23:59 UTC");
+    // 22:00 UTC on 7 December is 02:00 on the 8th in Dubai: the record says
+    // the person's own date and time, with the offset so it reads the same
+    // anywhere.
+    let late = Timestamp(1_796_680_800_000);
     assert_eq!(
-        review_date("2000-01-01").unwrap(),
+        decision_time(late, &LocalZone::fixed_offset(240)),
+        "2026-12-08 02:00 UTC+4"
+    );
+    assert_eq!(
+        decision_time(
+            late,
+            &LocalZone::new(jiff::tz::TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").expect("rules"))
+        ),
+        "2026-12-07 17:00 UTC-5"
+    );
+    assert_eq!(review_date("1970-01-01", &utc()).unwrap(), Timestamp(0));
+    assert_eq!(
+        review_date("2000-01-01", &utc()).unwrap(),
         Timestamp(946_684_800_000)
     );
     assert_eq!(
-        review_date("2000-03-01").unwrap().0 - review_date("2000-02-28").unwrap().0,
+        review_date("2000-03-01", &utc()).unwrap().0 - review_date("2000-02-28", &utc()).unwrap().0,
         2 * 86_400_000
     );
     for date in [
@@ -193,7 +237,7 @@ fn dates_reject_bad_days_unicode_and_non_leap_centuries() {
         "ééééé",
         "2026-1-01",
     ] {
-        assert!(review_date(date).is_err(), "{date}");
+        assert!(review_date(date, &utc()).is_err(), "{date}");
     }
 }
 
@@ -211,7 +255,7 @@ fn readable_copy_contains_the_evidence_authors_status_and_old_versions() {
             Timestamp(3),
         )
         .unwrap();
-    let text = ended.text(Timestamp(4));
+    let text = ended.text(Timestamp(4), &utc());
     for expected in [
         "Version 1 (historical)",
         "Version 2 (current)",
@@ -248,7 +292,11 @@ fn bounded_required_fields_and_corrupt_empty_records_fail_closed() {
         versions: vec![],
     };
     assert!(empty.summary().is_err());
-    assert!(empty.accept(1, person("reviewer"), Timestamp(2)).is_err());
+    assert!(
+        empty
+            .accept(1, person("reviewer"), Timestamp(2), &utc())
+            .is_err()
+    );
     let mut record = record();
     record.versions = vec![record.versions[0].clone(); MAX_VERSIONS];
     assert!(
@@ -266,9 +314,13 @@ fn a_guest_cannot_accept_or_end_a_company_decision() {
         DecisionRecord::create("one".into(), cleared, person("writer"), Timestamp(1)).unwrap();
     let guest = DecisionPerson::from(&AuthSession::guest(Timestamp(2)));
     assert_eq!(guest.account_id, crate::auth::GUEST_ACCOUNT_ID);
-    let accept = record.can_accept(&guest, Timestamp(3)).unwrap_err();
+    let accept = record.can_accept(&guest, Timestamp(3), &utc()).unwrap_err();
     assert!(accept.0.contains("own account"));
-    assert!(record.accept(1, guest.clone(), Timestamp(3)).is_err());
+    assert!(
+        record
+            .accept(1, guest.clone(), Timestamp(3), &utc())
+            .is_err()
+    );
     let ended = record
         .end(
             1,
@@ -278,7 +330,11 @@ fn a_guest_cannot_accept_or_end_a_company_decision() {
         )
         .unwrap_err();
     assert!(ended.0.contains("own account"));
-    assert!(record.can_accept(&person("reviewer"), Timestamp(3)).is_ok());
+    assert!(
+        record
+            .can_accept(&person("reviewer"), Timestamp(3), &utc())
+            .is_ok()
+    );
     assert!(
         record
             .end(
@@ -326,4 +382,39 @@ fn book_folds_only_runtime_results_and_keeps_open_record_on_failure() {
             name: "Writer".into()
         }
     );
+}
+
+fn utc() -> LocalZone {
+    LocalZone::utc()
+}
+
+/// A review on 8 December is due at midnight on the person's clock: in Dubai
+/// that is 20:00 UTC on the 7th, in New York 05:00 UTC on the 8th.
+#[test]
+fn a_review_falls_due_at_the_persons_own_midnight() {
+    let dubai = LocalZone::fixed_offset(240);
+    let new_york =
+        LocalZone::new(jiff::tz::TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").expect("rules"));
+    let utc_midnight = review_date("2026-12-08", &utc()).unwrap();
+    assert_eq!(
+        review_date("2026-12-08", &dubai).unwrap(),
+        Timestamp(utc_midnight.0 - 4 * 3_600_000)
+    );
+    assert_eq!(
+        review_date("2026-12-08", &new_york).unwrap(),
+        Timestamp(utc_midnight.0 + 5 * 3_600_000)
+    );
+    let mut draft = draft();
+    draft.hard_stops.clear();
+    draft.review_on = "2026-12-08".into();
+    let record =
+        DecisionRecord::create("one".into(), draft, person("writer"), Timestamp(1)).unwrap();
+    let accepted = record
+        .accept(1, person("reviewer"), Timestamp(2), &utc())
+        .unwrap();
+    // 22:00 UTC on the 7th: already the 8th in Dubai, still the 7th in New York.
+    let late = Timestamp(utc_midnight.0 - 2 * 3_600_000);
+    let summary = accepted.summary().unwrap();
+    assert_eq!(summary.status(late, &dubai), DecisionStatus::ReviewDue);
+    assert_eq!(summary.status(late, &new_york), DecisionStatus::Accepted);
 }
