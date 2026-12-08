@@ -15,7 +15,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
     button::ButtonVariants as _,
     h_flex,
-    input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    input::{Input, InputEvent, InputState, MoveDown, MoveUp, Textarea, TextareaState},
     searchable_list::SearchableVec,
     select::{Select, SelectEvent},
     v_flex,
@@ -249,6 +249,8 @@ pub(crate) struct CodeView {
     notice: Option<String>,
     /// A plain message above the box (a built-in command's answer), not an error.
     info: Option<String>,
+    /// Which sent prompt Up/Down is showing in the box, by session (0 = the latest).
+    recalled: HashMap<String, usize>,
     picker: Option<Task<()>>,
     /// When each running turn started, for the elapsed time in the status.
     turn_started: HashMap<String, std::time::Instant>,
@@ -526,6 +528,7 @@ impl CodeView {
             retry: None,
             notice: None,
             info: None,
+            recalled: HashMap::new(),
             picker: None,
             turn_started: HashMap::new(),
             last_activity: HashMap::new(),
@@ -1072,11 +1075,79 @@ impl CodeView {
             None => ask(prompt),
         };
         self.dispatch(command, cx);
+        self.recalled.remove(session_id);
         if let Some(draft) = self.drafts.get(session_id) {
             draft
                 .input
                 .update(cx, |input, cx| input.set_value("", window, cx));
         }
+    }
+
+    /// The prompts sent in this session, newest first, without repeats in a row.
+    fn sent_prompts(&self, session_id: &str, cx: &App) -> Vec<String> {
+        let Some(shell) = self.shell.upgrade() else {
+            return Vec::new();
+        };
+        let shell = shell.read(cx);
+        let mut sent: Vec<String> = Vec::new();
+        for entry in shell
+            .state
+            .code
+            .transcripts
+            .get(session_id)
+            .map(|transcript| transcript.entries.as_slice())
+            .unwrap_or_default()
+            .iter()
+            .rev()
+        {
+            if let sovra_core::code::CodeEntry::Prompt(text) = entry
+                && sent.last() != Some(text)
+            {
+                sent.push(text.clone());
+            }
+        }
+        sent
+    }
+
+    /// Shows an older (`back`) or newer sent prompt in the box. Leaves the key to
+    /// the box when it holds something else, so the caret still moves.
+    fn recall(
+        &mut self,
+        session_id: &str,
+        back: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(draft) = self.drafts.get(session_id).map(|draft| draft.input.clone()) else {
+            return;
+        };
+        let value = draft.read(cx).value().to_string();
+        let sent = self.sent_prompts(session_id, cx);
+        let showing = self
+            .recalled
+            .get(session_id)
+            .copied()
+            .filter(|&index| sent.get(index) == Some(&value));
+        if showing.is_none() && !value.is_empty() {
+            self.recalled.remove(session_id);
+            return;
+        }
+        let next = match (showing, back) {
+            (None, true) if !sent.is_empty() => Some(0),
+            (Some(index), true) if index + 1 < sent.len() => Some(index + 1),
+            (Some(index), true) => Some(index),
+            (Some(0), false) => None,
+            (Some(index), false) => Some(index - 1),
+            (None, _) => return,
+        };
+        let text = next.map_or_else(String::new, |index| sent[index].clone());
+        match next {
+            Some(index) => self.recalled.insert(session_id.to_owned(), index),
+            None => self.recalled.remove(session_id),
+        };
+        draft.update(cx, |input, cx| input.set_value(text, window, cx));
+        cx.stop_propagation();
+        cx.notify();
     }
 
     fn is_running(&self, session_id: &str, cx: &App) -> bool {
@@ -2559,11 +2630,29 @@ impl CodeView {
                         .gap(t.space.small)
                         .p(t.space.medium)
                         .child(
-                            div().id("code-draft").test_support().w_full().child(
-                                Textarea::new(&draft)
-                                    .aria_label("Describe your next code change")
-                                    .w_full(),
-                            ),
+                            div()
+                                .id("code-draft")
+                                .test_support()
+                                .w_full()
+                                // Up and Down step through what was sent, as in
+                                // OpenCode, while the box is empty or shows one.
+                                .capture_action(cx.listener({
+                                    let id = session.id.clone();
+                                    move |view, _: &MoveUp, window, cx| {
+                                        view.recall(&id, true, window, cx);
+                                    }
+                                }))
+                                .capture_action(cx.listener({
+                                    let id = session.id.clone();
+                                    move |view, _: &MoveDown, window, cx| {
+                                        view.recall(&id, false, window, cx);
+                                    }
+                                }))
+                                .child(
+                                    Textarea::new(&draft)
+                                        .aria_label("Describe your next code change")
+                                        .w_full(),
+                                ),
                         )
                         .child(actions),
                 ),

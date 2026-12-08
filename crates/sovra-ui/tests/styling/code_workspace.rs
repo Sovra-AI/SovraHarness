@@ -2,7 +2,7 @@
 
 use super::knowledge_profile::settle;
 use gpui_kit::component::{Root, Theme, ThemeMode};
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, ScrollDelta, TestAppContext, point, px, size};
 use sovra_core::{
     Command, Event, NavTab,
@@ -1560,6 +1560,76 @@ fn every_file_a_patch_changes_is_listed_in_files(cx: &mut TestAppContext) {
         })
         .unwrap();
     }
+}
+
+#[gpui_kit::test]
+fn up_and_down_step_through_what_was_sent(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(0, window, cx);
+            shell.select_tab(NavTab::Code, cx);
+            shell
+        });
+        Root::new(shell, window, cx)
+    });
+    assert_eq!(take(&commands), CodeCommand::Load);
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: Vec::new(),
+            sandboxed: false,
+        },
+        cx,
+    );
+    deliver(&events, CodeEvent::Opened(session("h")), cx);
+    for prompt in ["Make it blue", "Make it blue", "Now add tests"] {
+        deliver(
+            &events,
+            CodeEvent::TurnStarted {
+                session_id: "h".into(),
+                prompt: prompt.into(),
+            },
+            cx,
+        );
+        deliver(
+            &events,
+            CodeEvent::TurnEnded {
+                session_id: "h".into(),
+                error: None,
+                undoable: false,
+            },
+            cx,
+        );
+    }
+    let press = |key: &'static str, cx: &mut TestAppContext| -> String {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.press(key, cx);
+            window.render_frame(cx);
+            window
+                .find_by_label("Describe your next code change")
+                .value()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .unwrap()
+    };
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal(window, "code-composer", "code-draft", cx);
+        window.click("code-draft", cx);
+    })
+    .unwrap();
+    // Newest first; a prompt sent twice in a row shows once; the oldest stays put.
+    assert_eq!(press("up", cx), "Now add tests");
+    assert_eq!(press("up", cx), "Make it blue");
+    assert_eq!(press("up", cx), "Make it blue");
+    assert_eq!(press("down", cx), "Now add tests");
+    assert_eq!(press("down", cx), "");
+    // Something typed is left alone: the arrows move the caret.
+    cx.update_window(window.into(), |_, window, cx| window.input("draft", cx))
+        .unwrap();
+    assert_eq!(press("up", cx), "draft");
 }
 
 #[gpui_kit::test]
