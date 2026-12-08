@@ -62,6 +62,18 @@ pub fn starts_coding_run(
         && classify_coding_request(prompt) == CodingRequest::Build
 }
 
+/// Whether a message typed in the person's own chat moves to the Code workspace
+/// instead of getting a chat reply.
+///
+/// A request to build or change something belongs beside its files, so it moves
+/// while the coding helper is switched on. A shortcut keeps its own meaning (an
+/// explicit `/coding` still writes in chat), and explanations stay in chat.
+pub fn opens_code_workspace(prompt: &str, coding_enabled: bool) -> bool {
+    coding_enabled
+        && !prompt.trim_start().starts_with('/')
+        && classify_coding_request(prompt) == CodingRequest::Build
+}
+
 /// Build or change versus explain, from the words alone.
 pub fn classify_coding_request(text: &str) -> CodingRequest {
     let text = normalize_request(text);
@@ -614,6 +626,30 @@ mod tests {
             true,
             "Build a website for our garden club"
         ));
+    }
+
+    #[test]
+    fn build_requests_typed_in_chat_open_the_code_workspace() {
+        assert!(opens_code_workspace(
+            "Build a website for our garden club",
+            true
+        ));
+        assert!(opens_code_workspace(
+            "  Fix the garden club page so the heading says Welcome",
+            true
+        ));
+        // The helper switched off, an explanation, plain chat and any shortcut stay put.
+        assert!(!opens_code_workspace(
+            "Build a website for our garden club",
+            false
+        ));
+        assert!(!opens_code_workspace("What does this code mean?", true));
+        assert!(!opens_code_workspace("Add milk to the shopping list", true));
+        assert!(!opens_code_workspace(
+            "/coding Build a website for our garden club",
+            true
+        ));
+        assert!(!opens_code_workspace("", true));
     }
 
     #[test]

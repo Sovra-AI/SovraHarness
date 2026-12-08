@@ -135,7 +135,6 @@ pub(crate) fn render_sidebar(
                 .gap(t.space.small)
                 .child(render_brand_header(cx))
                 .child(render_new_chat_button(cx))
-                .child(file_explorer_button(cx))
                 .child(
                     div()
                         .id("sidebar-nav-scroll")
@@ -274,11 +273,6 @@ fn render_collapsed_sidebar(
                 .gap(t.space.hair)
                 .child(expand)
                 .child(new_chat)
-                .child(
-                    rail_btn("file-explorer", "File explorer", "File explorer", cx)
-                        .icon(IconName::FolderOpen)
-                        .on_click(cx.listener(|shell, _, _, cx| shell.open_file_explorer(cx))),
-                )
                 .children(NavTab::ALL.into_iter().map(|tab| {
                     let is_active = state.active_tab == tab;
                     let (id, icon) = nav_tab_meta(tab);
@@ -333,13 +327,6 @@ fn render_brand_header(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                 )
                 .on_click(cx.listener(|shell, _, _, cx| shell.toggle_history_rail(cx))),
         )
-}
-
-fn file_explorer_button(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    design::button("file-explorer", "File explorer", cx)
-        .icon(IconName::FolderOpen)
-        .w_full()
-        .on_click(cx.listener(|shell, _, _, cx| shell.open_file_explorer(cx)))
 }
 
 fn render_new_chat_button(cx: &mut Context<Shell>) -> impl IntoElement + use<> {

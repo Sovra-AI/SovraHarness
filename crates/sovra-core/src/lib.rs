@@ -22,7 +22,6 @@ mod conversation_context;
 pub mod decisions;
 pub mod development;
 pub mod document_reading;
-pub mod file_explorer;
 pub mod file_index;
 pub mod files;
 pub mod github;
@@ -84,8 +83,8 @@ pub use chat_history::{group_threads_in, recency_bucket_in};
 pub use citations::sources_footer;
 pub use coding::{
     CODING_AGENT_ID, CODING_SKILL, CodeWorkspace, CodingRequest, SavedCode, accept_code_path,
-    classify_coding_request, coding_title, is_coding_skill, language_for_path, package_code,
-    skill_requests_coding, starts_coding_run,
+    classify_coding_request, coding_title, is_coding_skill, language_for_path,
+    opens_code_workspace, package_code, skill_requests_coding, starts_coding_run,
 };
 pub use connection_catalogue::{
     CatalogueCard, CatalogueKind, CatalogueSources, ConnectionCatalogue, KindCopy, LinkPhase,
