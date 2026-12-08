@@ -14,6 +14,11 @@ package version.
 
 ## [Unreleased]
 
+- **Test fix:** two checks no longer depend on how fast the computer is. The
+  saved-link check waits for the link to start before it speaks through it, and
+  the unclaimed training packet check waits to be told the packet was made and
+  taken back instead of pausing for a fixed time. Both failed on busy machines.
+
 - **Coding requests in chat move to Code by themselves.** Typing something like
   "Build a website for our garden club" in chat opens Code's Start page with
   your words, instead of getting a chat reply. Choose or type the project's folder
