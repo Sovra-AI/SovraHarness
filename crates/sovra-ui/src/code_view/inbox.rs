@@ -24,6 +24,10 @@ impl CodeView {
             let (tag, when) = match message.delivery {
                 Delivery::Steer => ("Next step", "Goes in at the helper's next step"),
                 Delivery::Queue => ("When done", "Waits until the helper finishes"),
+                Delivery::Held => (
+                    "Held",
+                    "Kept when the helper stopped; sent only if you say so",
+                ),
             };
             let mut row = h_flex()
                 .id(("code-inbox-message", message.id))
@@ -49,7 +53,7 @@ impl CodeView {
                         .sovra_text(TextRole::Body, cx)
                         .child(message.text.clone()),
                 );
-            if message.delivery == Delivery::Queue {
+            if message.delivery != Delivery::Steer {
                 let (session_id, id) = (session.to_owned(), message.id);
                 row = row.child(
                     design::button(("code-inbox-send", message.id), "Send now", cx)

@@ -461,21 +461,26 @@ async fn configured_code_workspace_edits_after_approval_and_undo_restores_the_fi
     })
     .await
     .expect("summary request starts");
-    for command in [
-        CodeCommand::Compact {
+    client
+        .send(Command::Code(CodeCommand::Compact {
             session_id: session.id.clone(),
-        },
-        CodeCommand::Send {
+        }))
+        .unwrap();
+    assert!(matches!(
+        code_event(&client, |e| matches!(e, CodeEvent::Error(_))).await,
+        CodeEvent::Error(_)
+    ));
+    // A message sent during the summary waits for it, as `OpenCode` steers one in.
+    client
+        .send(Command::Code(CodeCommand::Send {
             session_id: session.id.clone(),
             prompt: "Must wait for summary".into(),
-        },
-    ] {
-        client.send(Command::Code(command)).unwrap();
-        assert!(matches!(
-            code_event(&client, |e| matches!(e, CodeEvent::Error(_))).await,
-            CodeEvent::Error(_)
-        ));
-    }
+        }))
+        .unwrap();
+    assert!(matches!(
+        code_event(&client, |e| matches!(e, CodeEvent::Inbox { .. })).await,
+        CodeEvent::Inbox { messages, .. } if messages.len() == 1
+    ));
     client
         .send(Command::Code(CodeCommand::Stop {
             session_id: session.id.clone(),
@@ -484,6 +489,12 @@ async fn configured_code_workspace_edits_after_approval_and_undo_restores_the_fi
     assert!(
         matches!(code_event(&client, |e| matches!(e, CodeEvent::TurnEnded { .. })).await, CodeEvent::TurnEnded { error: Some(message), .. } if message == "Stopped.")
     );
+    // Stopping holds it: it never goes out on its own.
+    assert!(matches!(
+        code_event(&client, |e| matches!(e, CodeEvent::Inbox { .. })).await,
+        CodeEvent::Inbox { messages, .. }
+            if messages[0].delivery == inbox::Delivery::Held
+    ));
     release.send(()).unwrap();
     client
         .send(Command::Code(CodeCommand::Send {

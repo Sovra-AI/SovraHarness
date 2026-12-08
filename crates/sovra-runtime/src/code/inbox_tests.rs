@@ -192,7 +192,7 @@ async fn stop_holds_a_steered_message_until_it_is_sent() {
     // The stopped turn keeps it, waiting: it never slips into another request.
     assert_eq!(
         deliveries(&inbox(&client).await),
-        [("Use tabs", Delivery::Queue)]
+        [("Use tabs", Delivery::Held)]
     );
     drop(release);
     send(

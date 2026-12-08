@@ -13,6 +13,9 @@ pub enum Delivery {
     Steer,
     /// When the turn ends, as the next request (⌘Enter while it works).
     Queue,
+    /// Kept from a turn that was stopped or failed: sent only when the developer
+    /// says so, never on its own.
+    Held,
 }
 
 /// One waiting message.
@@ -94,18 +97,23 @@ impl Inbox {
             .collect()
     }
 
-    /// Takes the oldest message to send as the next request once a turn ended.
+    /// Takes the oldest queued message to send as the next request once a turn
+    /// ended. Held messages stay.
     pub fn take_next(&mut self) -> Option<String> {
-        (!self.messages.is_empty()).then(|| self.messages.remove(0).text)
+        let index = self
+            .messages
+            .iter()
+            .position(|message| message.delivery == Delivery::Queue)?;
+        Some(self.messages.remove(index).text)
     }
 
-    /// The turn was stopped or failed: a steered message must not slip into
-    /// whatever request comes next, so it waits like a queued one.
+    /// The turn was stopped or failed: nothing typed meanwhile may slip into
+    /// whatever request comes next, so every waiting message is held.
     pub fn hold(&mut self) -> bool {
         let mut changed = false;
         for message in &mut self.messages {
-            if message.delivery == Delivery::Steer {
-                message.delivery = Delivery::Queue;
+            if message.delivery != Delivery::Held {
+                message.delivery = Delivery::Held;
                 changed = true;
             }
         }
@@ -182,13 +190,18 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_turn_holds_steered_messages() {
+    fn a_stopped_turn_holds_every_waiting_message() {
         let mut inbox = Inbox::default();
-        inbox.push("a", Delivery::Steer);
+        let a = inbox.push("a", Delivery::Steer).unwrap();
+        inbox.push("b", Delivery::Queue);
         assert!(inbox.hold());
         assert!(!inbox.hold());
         assert_eq!(inbox.take_steering(), Vec::<String>::new());
-        assert_eq!(inbox.take_next().as_deref(), Some("a"));
+        assert_eq!(inbox.take_next(), None);
+        // Only the developer sends a held message.
+        assert!(inbox.steer(a));
+        assert_eq!(inbox.take_steering(), ["a"]);
+        assert_eq!(inbox.take(a + 1).as_deref(), Some("b"));
     }
 
     #[test]
