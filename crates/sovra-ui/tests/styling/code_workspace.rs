@@ -1705,6 +1705,51 @@ fn typing_an_at_offers_files_to_mention_at_every_size(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_bang_runs_the_command_yourself(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(0, window, cx);
+            shell.select_tab(NavTab::Code, cx);
+            shell
+        });
+        Root::new(shell, window, cx)
+    });
+    assert_eq!(take(&commands), CodeCommand::Load);
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: Vec::new(),
+            sandboxed: false,
+        },
+        cx,
+    );
+    deliver(&events, CodeEvent::Opened(session("b")), cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal(window, "code-composer", "code-draft", cx);
+        window.click("code-draft", cx);
+        window.input("!cargo test", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    settle(cx);
+    let sent = std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
+        Command::Code(command @ (CodeCommand::Shell { .. } | CodeCommand::Send { .. })) => {
+            Some(command)
+        }
+        _ => None,
+    });
+    assert_eq!(
+        sent,
+        Some(CodeCommand::Shell {
+            session_id: "b".into(),
+            command: "cargo test".into()
+        })
+    );
+}
+
+#[gpui_kit::test]
 fn the_start_page_is_one_button_at_every_size(cx: &mut TestAppContext) {
     for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
         let (client, commands, events) = Client::loopback();

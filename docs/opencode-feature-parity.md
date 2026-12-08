@@ -112,7 +112,7 @@ detection; those are therefore not parity requirements.
 | Multi-line, Enter sends, drafts kept | yes | Done |
 | `@file` (fuzzy, line ranges), `@folder` | `@` menu of matching files; `@path`, `@path#L10-20` and `@folder` attach as OpenCode's `Attached file:` / `Attached directory:` blocks, within read rules | Done; the menu lists files only (type a folder name yourself) |
 | Image paste, file attachments | none (headless `--file` only) | Missing |
-| `!` shell mode | none | Missing |
+| `!` shell mode | `!command` runs in the project folder; output shown and passed to the helper's next request; deny rules hold | Done |
 | History (Up/Down) | per session, while the box is empty or showing a recalled prompt | Done |
 | Stash | none | Missing |
 | External editor | none (Sovra is itself the editor) | Upstream-only |

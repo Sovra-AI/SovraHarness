@@ -1456,6 +1456,42 @@ async fn the_files_pane_lists_folders_opens_files_and_finds_paths() {
 }
 
 #[tokio::test]
+async fn a_bang_command_runs_without_the_model_and_shows_its_output() {
+    let temp = tempfile::tempdir().unwrap();
+    let client = client(&temp.path().join("code"));
+    let project = temp.path().join("garden");
+    std::fs::create_dir_all(&project).unwrap();
+    let session = open(&client, &project).await;
+    send(
+        &client,
+        CodeCommand::Shell {
+            session_id: session.id.clone(),
+            command: "echo planted".into(),
+        },
+    );
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::TurnStarted { prompt, .. } if prompt == "!echo planted"
+    ));
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::Call { call, .. } if call.state == sovra_core::code::CallState::Running
+    ));
+    match next(&client).await {
+        CodeEvent::Call { call, .. } => {
+            assert_eq!(call.state, sovra_core::code::CallState::Done);
+            assert!(call.output.contains("planted"), "{}", call.output);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::TurnEnded { error: None, .. }
+    ));
+    stop(client).await;
+}
+
+#[tokio::test]
 async fn deploy_shows_as_one_line_in_the_conversation() {
     let temp = tempfile::tempdir().unwrap();
     let client = client(&temp.path().join("code"));

@@ -427,7 +427,7 @@ impl Shared {
         self.active_jobs.load(Ordering::Acquire)
     }
 
-    fn push_notice(&self, notice: String) {
+    pub(super) fn push_notice(&self, notice: String) {
         lock(&self.notices).push(notice);
         self.wake();
     }
