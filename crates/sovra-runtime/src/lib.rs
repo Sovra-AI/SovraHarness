@@ -354,6 +354,7 @@ pub fn start_with_auth(
             code: None,
             training: None,
             memory_extraction_slots: 0,
+            search_helper: None,
             memory,
             models,
             files,
@@ -389,6 +390,9 @@ pub struct RuntimeServices {
     /// Background extraction slots, 1–16; zero selects the default of four.
     pub memory_extraction_slots: usize,
     pub memory: Option<MemoryFactory>,
+    /// The search helper this copy of Sovra carries, for finding saved details by
+    /// meaning without sending them anywhere. `None` leaves only chosen services.
+    pub search_helper: Option<sovra_core::BuiltInSearchHelper>,
     pub models: Option<ModelsConfig>,
     pub files: Option<Arc<dyn sovra_core::files::FileStore>>,
     pub skills: Option<Arc<dyn sovra_core::skills::SkillStore>>,
@@ -516,6 +520,7 @@ async fn serve(
         training,
         memory: memory_factory,
         memory_extraction_slots,
+        search_helper,
         models,
         files,
         skills: skill_store,
@@ -682,6 +687,7 @@ async fn serve(
     let mut memory_semantic = memory_semantic::SemanticRuntime::start(
         memory.clone(),
         memory_repository,
+        search_helper,
         memory_control.clone(),
         events.clone(),
         &handle,

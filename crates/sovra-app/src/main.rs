@@ -215,6 +215,7 @@ fn main() -> anyhow::Result<ExitCode> {
             }),
             memory: Some(memory),
             memory_extraction_slots: read_memory_extraction_slots(),
+            search_helper: built_in_search_helper(),
             models: Some(models),
             files: Some(Arc::new(sovra_files::LocalFileStore::new(
                 data_dir.as_path().join("attachments"),
@@ -310,6 +311,20 @@ fn read_memory_extraction_slots() -> usize {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(sovra_core::DEFAULT_MEMORY_EXTRACTION_SLOTS)
+}
+
+/// The search helper compiled into this copy of Sovra. A build made without its model
+/// (see `cargo xtask fetch-embedder`) has none, and saved details are then found by
+/// matching words or through a service the person chooses.
+fn built_in_search_helper() -> Option<sovra_core::BuiltInSearchHelper> {
+    let Some(embedder) = sovra_embed::BundledEmbedder::load() else {
+        tracing::warn!("this build carries no built-in search helper");
+        return None;
+    };
+    Some(sovra_core::BuiltInSearchHelper {
+        model: sovra_embed::MODEL_ID.to_owned(),
+        embedder: Arc::new(embedder),
+    })
 }
 
 #[expect(

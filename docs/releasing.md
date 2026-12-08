@@ -61,6 +61,11 @@ installer on its target OS.
    and fails unless they are all on that version afterward. Do not bump the
    version on a push that does not publish executables.
 
+Before building, each platform runs `cargo xtask fetch-embedder` for the model
+behind the built-in search helper, and the build has `SOVRA_REQUIRE_EMBEDDER=1`
+set, so a release without that model fails instead of shipping. `cargo xtask dist`
+does the same locally. The model adds about 32 MB to each executable.
+
 The workflow builds with the lockfile (`cargo build --release --locked --package sovra-app`)
 on `macos-15` (`sovra`), `windows-latest` (`sovra.exe`), and `ubuntu-24.04`
 (`sovra`), packages each platform, then uploads the three channels into a draft. Once every executable, installer,

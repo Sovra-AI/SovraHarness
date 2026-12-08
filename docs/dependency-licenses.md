@@ -4,6 +4,18 @@ Dependency license and advisory policy lives in [deny.toml](../deny.toml). Run
 `cargo deny --all-features check` when changing dependencies. The project license
 is separate: see [LICENSE](../LICENSE).
 
+## Built-in search helper model
+
+The executable carries one model that is not a Cargo dependency:
+[`minishlab/potion-retrieval-32M`](https://huggingface.co/minishlab/potion-retrieval-32M),
+published under the **MIT** licence (its model card at the pinned revision says
+`license: mit`). `cargo xtask fetch-embedder` downloads revision
+`6fc8051fab2a1e0ee76689cf08c853792ac285e7` and refuses files whose SHA-256 differs
+from the values in [xtask/src/embedder.rs](../xtask/src/embedder.rs). The reader in
+`sovra-embed` follows `MinishLab/model2vec-rs` (MIT). Changing the model means
+checking its licence again and changing those pins and `sovra_embed::MODEL_ID`
+together.
+
 ## finl_unicode 1.5.0 clarification
 
 The published dependency has inconsistent license metadata in the
