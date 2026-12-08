@@ -24,9 +24,11 @@ package version.
   **Continue in Code** under chat code works the same way.
 - **`/code` starts empty.** `/code` on its own opens Code's Start page to choose
   the folder a new project lives in; `/code` followed by a request carries it there.
-- **The model in the status bar opens where it is chosen.** Click it to change the
-  model: the Models page, or the project's own model under **More** when a Code
-  project has one.
+- **The model at the bottom left opens where it is chosen.** It moved to the left
+  of the status bar. Click it to change the model: the Models page, or the
+  project's own model under **More** when a Code project has one. While Code's
+  Start page waits for a folder it names the chat model, and clicking it never
+  sends the waiting request to the project that happens to be open.
 - **Removed: the File explorer on the main window.** The button beside **New chat**
   and the **Browse folders and read files** skill are gone. Browsing and reading a
   project's files happens in Code's Files pane.

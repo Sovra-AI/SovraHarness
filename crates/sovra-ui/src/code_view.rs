@@ -664,8 +664,18 @@ impl CodeView {
         self.show_start(cx);
     }
 
+    /// Whether the Start page is showing: no open project is being worked on yet.
+    pub(crate) fn showing_start(&self) -> bool {
+        self.page == Page::Start
+    }
+
     /// Opens More on the open project, where its own model is chosen.
     pub(crate) fn show_model_choice(&mut self, cx: &mut Context<Self>) {
+        // Opening a project's settings does not choose it for a request from chat:
+        // the words wait in its box instead of going to the helper.
+        if let Some(carried) = &mut self.carried {
+            carried.send = false;
+        }
         self.page = Page::Session;
         self.start_hold = StartHold::Off;
         self.panels.strip = Strip::More;

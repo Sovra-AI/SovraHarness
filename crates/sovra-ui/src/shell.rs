@@ -1420,7 +1420,7 @@ impl Shell {
     /// The model in the status bar opens where that model is chosen: a Code
     /// project's own model under More, otherwise the Models page.
     pub(crate) fn choose_status_model(&mut self, cx: &mut Context<Self>) {
-        if self.code_project_model().is_some() {
+        if self.code_project_model(cx).is_some() {
             self.code_view
                 .update(cx, crate::code_view::CodeView::show_model_choice);
             return;
@@ -2656,13 +2656,9 @@ impl Render for Shell {
                     .border_color(border)
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(muted_foreground)
-                    .child(match &self.state.runtime_status {
-                        RuntimeStatus::Starting => "Connecting…",
-                        RuntimeStatus::Ready { .. } => "Ready",
-                        RuntimeStatus::Stopped => "Disconnected",
-                    })
+                    // The model sits bottom left, where people look to change it.
                     .child({
-                        let model = self.status_model();
+                        let model = self.status_model(cx);
                         let foreground = cx.theme().foreground;
                         div()
                             .id("status-model")
@@ -2679,16 +2675,22 @@ impl Render for Shell {
                             .hover(move |style| style.text_color(foreground))
                             .on_click(cx.listener(|shell, _, _, cx| shell.choose_status_model(cx)))
                             .child(model)
+                    })
+                    .child(match &self.state.runtime_status {
+                        RuntimeStatus::Starting => "Connecting…",
+                        RuntimeStatus::Ready { .. } => "Ready",
+                        RuntimeStatus::Stopped => "Disconnected",
                     }),
             )
     }
 }
 
 impl Shell {
-    /// The open Code project's own model while the Code tab shows it.
-    fn code_project_model(&self) -> Option<&sovra_core::models::ModelKey> {
+    /// The open Code project's own model while the Code tab shows that project. On
+    /// the Start page a request is not going to it, so its model is not the one used.
+    fn code_project_model(&self, cx: &App) -> Option<&sovra_core::models::ModelKey> {
         let code = &self.state.code;
-        (self.state.active_tab == NavTab::Code)
+        (self.state.active_tab == NavTab::Code && !self.code_view.read(cx).showing_start())
             .then_some(code.active.as_ref())
             .flatten()
             .and_then(|id| code.sessions.iter().find(|session| &session.id == id))
@@ -2697,9 +2699,9 @@ impl Shell {
 
     /// The model the status bar names: the Code project's own model while the Code tab
     /// is open and the project has one, otherwise the chat model.
-    fn status_model(&self) -> String {
+    fn status_model(&self, cx: &App) -> String {
         let project_model = self
-            .code_project_model()
+            .code_project_model(cx)
             .map(|model| model.model_id.clone());
         project_model.unwrap_or_else(|| {
             self.state

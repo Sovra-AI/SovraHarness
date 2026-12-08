@@ -2323,10 +2323,11 @@ fn clicking_the_status_bar_model_opens_where_it_is_chosen(cx: &mut TestAppContex
     // From chat the chat model is changed on the Models page.
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(
-            window.find("status-model").role(),
-            Some(gpui_kit::Role::Button)
-        );
+        let model = window.find("status-model");
+        assert_eq!(model.role(), Some(gpui_kit::Role::Button));
+        // Bottom left of the window, where people look for it.
+        assert!(model.bounds().left() < px(1280.) / 4.);
+        assert!(model.bounds().bottom() > px(800.) * 0.9);
         window.click("status-model", cx);
         window.render_frame(cx);
     })
@@ -2359,4 +2360,66 @@ fn clicking_the_status_bar_model_opens_where_it_is_chosen(cx: &mut TestAppContex
     })
     .unwrap();
     cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Code));
+}
+
+#[gpui_kit::test]
+fn the_model_click_never_sends_a_request_held_on_the_start_page(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell_entity = None;
+    let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        shell_entity = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    let shell = shell_entity.unwrap();
+    load_skills(&events, cx);
+    type_in_chat(
+        &shell,
+        window.into(),
+        "Build a website for our garden club",
+        cx,
+    );
+    assert_eq!(take(&commands), CodeCommand::Load);
+    // The last project, with a model of its own, reopens behind the Start page.
+    let mut last = session("m");
+    last.model = Some(ModelKey {
+        connection_id: "openrouter".into(),
+        model_id: "google/gemini-4-neon".into(),
+    });
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: vec![last.clone()],
+            sandboxed: false,
+        },
+        cx,
+    );
+    assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+    deliver(&events, CodeEvent::Opened(last), cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        // That project is not where the request goes, so its model is not named.
+        assert_ne!(
+            window.find("status-model").label(),
+            Some("google/gemini-4-neon")
+        );
+        window.click("status-model", cx);
+        window.render_frame(cx);
+    })
+    .expect("the window is still open");
+    settle(cx);
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Models));
+    let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
+        .filter(|command| matches!(command, Command::Code(CodeCommand::Send { .. })))
+        .collect();
+    assert_eq!(sent.len(), 0, "nothing went to the open project: {sent:?}");
+    // Back in Code the request still waits for its folder.
+    shell.update(cx, |shell, cx| shell.select_tab(NavTab::Code, cx));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        reveal(window, "code-workspace-scroll", "code-carried", cx);
+        assert!(window.try_find("code-composer").is_none());
+    })
+    .expect("the window is still open");
 }

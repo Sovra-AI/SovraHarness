@@ -211,7 +211,7 @@ for a tour of the features.
 Asking in chat to build or change a website, app or program takes you to
 **Code** by itself, carrying your words; choose the project's folder and the
 helper starts. Type `/code` on its own for an empty start. Click the model name
-in the status bar to change the model you are working with.
+at the bottom left to change the model you are working with.
 
 **Code** is a native coding workspace, Sovra's own take on OpenCode and the Claude
 Code desktop app, with no extra program to install. Press **Choose a folder**;
