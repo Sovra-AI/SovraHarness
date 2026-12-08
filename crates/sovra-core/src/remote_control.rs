@@ -103,6 +103,7 @@ impl std::fmt::Debug for RemoteAccess {
             .field("phone_count", &self.phones.len())
             .field("enabled", &self.generation.is_some())
             .field("pairing_open", &self.invitation.is_some())
+            .field("keep_on", &self.keep_on)
             .finish()
     }
 }

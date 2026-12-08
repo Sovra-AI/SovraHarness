@@ -86,7 +86,7 @@ impl RemoteReferenceClient {
         self.disconnect();
         let connection = match self.connect(&ticket.address).await {
             Ok(connection) => connection,
-            Err(response) => return response,
+            Err(response) => return *response,
         };
         let hello = exchange(&connection, RemoteOperation::Hello {}).await;
         let response = match hello {
@@ -171,7 +171,7 @@ impl RemoteReferenceClient {
                     );
                 }
                 if let Err(response) = self.hello().await {
-                    return response;
+                    return *response;
                 }
             }
             let session = self.session.as_mut().expect("Hello installed the session");
@@ -218,32 +218,34 @@ impl RemoteReferenceClient {
         )
     }
 
+    // Boxed: a Ready reply carries the desktop's addresses, so the type is too large
+    // to pass around by value as an error.
     async fn connect(
         &self,
         address: &PeerAddress,
-    ) -> Result<Arc<dyn RemoteConnection>, RemoteResponse> {
+    ) -> Result<Arc<dyn RemoteConnection>, Box<RemoteResponse>> {
         match tokio::time::timeout(TIMEOUT, self.endpoint.connect(address)).await {
             Ok(Ok(connection)) if connection.peer() == address.device => Ok(connection),
             Ok(Ok(connection)) => {
                 connection.close();
-                Err(error(
+                Err(Box::new(error(
                     ErrorCode::InvalidRequest,
                     "Desktop identity did not match the saved key.",
-                ))
+                )))
             }
-            Ok(Err(_)) | Err(_) => Err(error(
+            Ok(Err(_)) | Err(_) => Err(Box::new(error(
                 ErrorCode::OutcomeUnknown,
                 "Desktop is unreachable. Start remote control on the computer and retry.",
-            )),
+            ))),
         }
     }
 
-    async fn hello(&mut self) -> Result<(), RemoteResponse> {
+    async fn hello(&mut self) -> Result<(), Box<RemoteResponse>> {
         let address = self.desktop.as_ref().ok_or_else(|| {
-            error(
+            Box::new(error(
                 ErrorCode::NotPaired,
                 "Pair this client using the desktop invitation first.",
-            )
+            ))
         })?;
         let connection = self.connect(address).await?;
         match exchange(&connection, RemoteOperation::Hello {}).await {
@@ -265,14 +267,14 @@ impl RemoteReferenceClient {
             }
             response => {
                 connection.close();
-                Err(match response {
+                Err(Box::new(match response {
                     Ok(response @ RemoteResponse::Error { .. }) => response,
                     Ok(_) => error(
                         ErrorCode::UnsupportedVersion,
                         "Desktop returned an incompatible Hello response.",
                     ),
                     Err(()) => error(ErrorCode::OutcomeUnknown, "Desktop did not answer Hello."),
-                })
+                }))
             }
         }
     }

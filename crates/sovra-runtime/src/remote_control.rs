@@ -292,7 +292,7 @@ impl Actor {
     }
 
     async fn retry(&mut self) {
-        if self.endpoint.is_some() || !self.retry_at.is_some_and(|at| at <= Instant::now()) {
+        if self.endpoint.is_some() || self.retry_at.is_none_or(|at| at > Instant::now()) {
             return;
         }
         self.retry_at = None;
@@ -310,7 +310,7 @@ impl Actor {
     }
 
     /// Where a phone can reach this computer right now, bounded like a pairing code.
-    fn current_address(&self, endpoint: &dyn RemoteEndpoint) -> sovra_core::group::PeerAddress {
+    fn current_address(endpoint: &dyn RemoteEndpoint) -> sovra_core::group::PeerAddress {
         let mut address = endpoint.address();
         PairingTicket::fit_addresses(&mut address.addrs);
         address
@@ -706,7 +706,7 @@ impl Actor {
             session,
             max_request_bytes: MAX_REQUEST_BYTES,
             max_response_bytes: MAX_RESPONSE_BYTES,
-            address: self.current_address(endpoint.as_ref()),
+            address: Self::current_address(endpoint.as_ref()),
         }
     }
 
