@@ -130,7 +130,6 @@ pub struct Shell {
     pub(crate) knowledge_map: crate::knowledge_map::MapView,
     pub(crate) explorer: crate::knowledge_explorer::ExplorerView,
     pub(crate) file_index: crate::file_index_view::FileIndexView,
-    pub(crate) file_explorer: crate::file_explorer::FileExplorer,
     pub(crate) memory_view: Entity<crate::memory_view::MemoryView>,
     search_input: Entity<InputState>,
     history_search_input: Entity<InputState>,
@@ -572,7 +571,6 @@ impl Shell {
                                 );
                             }
                         }
-                        shell.apply_file_explorer(&event);
                         if let sovra_core::Event::FileIndex(event) = &event {
                             let discoveries_changed = match event {
                                 sovra_core::file_index::IndexEvent::Discoveries(Ok(summary)) => {
@@ -1215,7 +1213,6 @@ impl Shell {
             knowledge_map: crate::knowledge_map::MapView::new(window, cx),
             explorer,
             file_index,
-            file_explorer: crate::file_explorer::FileExplorer::default(),
             memory_view,
             search_input,
             history_search_input,
@@ -1405,6 +1402,34 @@ impl Shell {
         self.select_tab(NavTab::Code, cx);
     }
 
+    /// Takes a request to build or change something from chat to Code's Start page.
+    /// Code sends it to the helper as soon as a project folder is open.
+    pub(crate) fn route_to_code(&mut self, prompt: String, cx: &mut Context<Self>) {
+        self.code_view
+            .update(cx, |view, cx| view.carry_request(prompt, cx));
+        self.select_tab(NavTab::Code, cx);
+    }
+
+    /// `/code` on its own: Code's Start page, to choose the project's folder.
+    pub(crate) fn open_empty_code(&mut self, cx: &mut Context<Self>) {
+        self.code_view
+            .update(cx, crate::code_view::CodeView::start_empty);
+        self.select_tab(NavTab::Code, cx);
+    }
+
+    /// The model in the status bar opens where that model is chosen: a Code
+    /// project's own model under More, otherwise the Models page.
+    pub(crate) fn choose_status_model(&mut self, cx: &mut Context<Self>) {
+        if self.code_project_model().is_some() {
+            self.code_view
+                .update(cx, crate::code_view::CodeView::show_model_choice);
+            return;
+        }
+        self.select_tab(NavTab::Models, cx);
+        self.models
+            .update(cx, crate::models_view::ModelsView::open_model_catalog);
+    }
+
     /// Opens one artifact in the Artifacts page (from a chat card).
     pub fn open_artifact(&mut self, id: &str, cx: &mut Context<Self>) {
         self.decisions_open = false;
@@ -1476,7 +1501,6 @@ impl Shell {
     }
 
     pub fn select_tab(&mut self, tab: NavTab, cx: &mut Context<Self>) {
-        self.file_explorer.close();
         self.knowledge_map.close();
         self.explorer.reading_personal_source = false;
         self.state.select_tab(tab);
@@ -1780,6 +1804,17 @@ impl Shell {
             return;
         }
         self.clear_composer(window, cx);
+        // Building or changing code happens beside the files, so Code takes it.
+        let coding_enabled = self
+            .skills
+            .find(sovra_core::CODING_SKILL)
+            .is_some_and(|skill| skill.enabled);
+        if self.state.room == sovra_core::teams::TeamRoom::Ordinary
+            && sovra_core::opens_code_workspace(&text, coding_enabled)
+        {
+            self.route_to_code(text, cx);
+            return;
+        }
         self.send_prompt_text(&text, window, cx);
     }
 
@@ -1900,7 +1935,7 @@ impl Shell {
         });
     }
 
-    fn clear_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn clear_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.skill_menu = crate::skill_menu::MenuState::default();
         self.composer_input
             .update(cx, |input, cx| input.set_value("", window, cx));
@@ -1958,7 +1993,6 @@ impl Shell {
     }
 
     pub fn start_new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.file_explorer.close();
         self.state.observe_time(wall_time());
         self.history_overlay_open = false;
         let previous = self.state.session_id.clone();
@@ -1987,7 +2021,6 @@ impl Shell {
                         .unwrap_or_default(),
                 );
             }
-            self.file_explorer.close();
             self.persist_thread(&previous, cx);
             if let Some(command) = self.state.resume_ready_prompt() {
                 let _ = cx.global::<RuntimeClient>().0.send(command);
@@ -2630,11 +2663,21 @@ impl Render for Shell {
                     })
                     .child({
                         let model = self.status_model();
+                        let foreground = cx.theme().foreground;
                         div()
                             .id("status-model")
                             .test_support()
-                            .role(Role::Status)
+                            .role(Role::Button)
                             .aria_label(model.clone())
+                            .tooltip(|window, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new("Change the model")
+                                    .build(window, cx)
+                            })
+                            .cursor_pointer()
+                            .rounded(t.radius.small)
+                            .px(t.space.small)
+                            .hover(move |style| style.text_color(foreground))
+                            .on_click(cx.listener(|shell, _, _, cx| shell.choose_status_model(cx)))
                             .child(model)
                     }),
             )
@@ -2642,15 +2685,21 @@ impl Render for Shell {
 }
 
 impl Shell {
-    /// The model the status bar names: the Code project's own model while the Code tab
-    /// is open and the project has one, otherwise the chat model.
-    fn status_model(&self) -> String {
+    /// The open Code project's own model while the Code tab shows it.
+    fn code_project_model(&self) -> Option<&sovra_core::models::ModelKey> {
         let code = &self.state.code;
-        let project_model = (self.state.active_tab == NavTab::Code)
+        (self.state.active_tab == NavTab::Code)
             .then_some(code.active.as_ref())
             .flatten()
             .and_then(|id| code.sessions.iter().find(|session| &session.id == id))
             .and_then(|session| session.model.as_ref())
+    }
+
+    /// The model the status bar names: the Code project's own model while the Code tab
+    /// is open and the project has one, otherwise the chat model.
+    fn status_model(&self) -> String {
+        let project_model = self
+            .code_project_model()
             .map(|model| model.model_id.clone());
         project_model.unwrap_or_else(|| {
             self.state
@@ -2813,77 +2862,74 @@ impl Shell {
             )
             .into_any_element(),
             ScreenRoute::MainWorkspace => {
-                let center = if self.file_explorer.is_open() {
-                    crate::file_explorer::render(self, cx).into_any_element()
-                } else {
-                    match self.state.active_tab {
-                        NavTab::Models
-                        | NavTab::Settings
-                        | NavTab::Connections
-                        | NavTab::Groups => div()
+                let center = match self.state.active_tab {
+                    NavTab::Models | NavTab::Settings | NavTab::Connections | NavTab::Groups => {
+                        div()
                             .flex_1()
                             .min_w_0()
                             .h_full()
                             .child(self.models.clone())
-                            .into_any_element(),
-                        NavTab::Code => self.code_view.clone().into_any_element(),
-                        NavTab::Training => self.training_view.clone().into_any_element(),
-                        NavTab::MyAis => {
-                            render_my_ais_view(&self.models, &self.ai_tiers, cx).into_any_element()
-                        }
-                        NavTab::Schedules => render_schedules_view(
-                            &self.state,
-                            &crate::schedules_view::ScheduleForm {
-                                name: &self.schedule_name_input,
-                                cadence: &self.schedule_cadence_input,
-                                prompt: &self.schedule_prompt_input,
-                                open: self.schedule_form_open,
-                                status: if self.schedule_pending.is_some() {
-                                    crate::schedules_view::ScheduleFormStatus::Saving
-                                } else if !self.schedule_reset_on_open
-                                    && [
-                                        &self.schedule_name_input,
-                                        &self.schedule_cadence_input,
-                                        &self.schedule_prompt_input,
-                                    ]
-                                    .iter()
-                                    .any(|input| !input.read(cx).value().is_empty())
-                                {
-                                    crate::schedules_view::ScheduleFormStatus::Draft
-                                } else {
-                                    crate::schedules_view::ScheduleFormStatus::Empty
-                                },
-                                scroll: &self.schedule_scroll,
-                                error: self.schedule_error.as_deref(),
-                                compact: self.history_compact,
-                                range: self.schedule_timeline_range,
-                                can_share: self
-                                    .groups(cx)
-                                    .my_role()
-                                    .is_some_and(sovra_core::group::Role::writes),
+                            .into_any_element()
+                    }
+                    NavTab::Code => self.code_view.clone().into_any_element(),
+                    NavTab::Training => self.training_view.clone().into_any_element(),
+                    NavTab::MyAis => {
+                        render_my_ais_view(&self.models, &self.ai_tiers, cx).into_any_element()
+                    }
+                    NavTab::Schedules => render_schedules_view(
+                        &self.state,
+                        &crate::schedules_view::ScheduleForm {
+                            name: &self.schedule_name_input,
+                            cadence: &self.schedule_cadence_input,
+                            prompt: &self.schedule_prompt_input,
+                            open: self.schedule_form_open,
+                            status: if self.schedule_pending.is_some() {
+                                crate::schedules_view::ScheduleFormStatus::Saving
+                            } else if !self.schedule_reset_on_open
+                                && [
+                                    &self.schedule_name_input,
+                                    &self.schedule_cadence_input,
+                                    &self.schedule_prompt_input,
+                                ]
+                                .iter()
+                                .any(|input| !input.read(cx).value().is_empty())
+                            {
+                                crate::schedules_view::ScheduleFormStatus::Draft
+                            } else {
+                                crate::schedules_view::ScheduleFormStatus::Empty
                             },
-                            cx,
-                        )
+                            scroll: &self.schedule_scroll,
+                            error: self.schedule_error.as_deref(),
+                            compact: self.history_compact,
+                            range: self.schedule_timeline_range,
+                            can_share: self
+                                .groups(cx)
+                                .my_role()
+                                .is_some_and(sovra_core::group::Role::writes),
+                        },
+                        cx,
+                    )
+                    .into_any_element(),
+                    NavTab::Chat => h_flex()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .h_full()
+                        .overflow_hidden()
+                        .child(render_chat_column(self, cx))
                         .into_any_element(),
-                        NavTab::Chat => h_flex()
-                            .relative()
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .h_full()
-                            .overflow_hidden()
-                            .child(render_chat_column(self, cx))
-                            .into_any_element(),
-                        NavTab::Knowledge => render_knowledge_view(self, cx).into_any_element(),
-                        NavTab::Skills => crate::skill_library::render(self, cx).into_any_element(),
-                        NavTab::Plugins => crate::plugin_browser::page(self, cx).into_any_element(),
-                        NavTab::Team => div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .child(self.team_view.clone())
-                            .into_any_element(),
-                        NavTab::Artifacts => v_flex()
+                    NavTab::Knowledge => render_knowledge_view(self, cx).into_any_element(),
+                    NavTab::Skills => crate::skill_library::render(self, cx).into_any_element(),
+                    NavTab::Plugins => crate::plugin_browser::page(self, cx).into_any_element(),
+                    NavTab::Team => div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(self.team_view.clone())
+                        .into_any_element(),
+                    NavTab::Artifacts => {
+                        v_flex()
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
@@ -2916,7 +2962,7 @@ impl Shell {
                                     self.artifacts_view.clone().into_any_element()
                                 },
                             ))
-                            .into_any_element(),
+                            .into_any_element()
                     }
                 };
 

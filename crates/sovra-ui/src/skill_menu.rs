@@ -151,7 +151,6 @@ impl Shell {
         if !matches!(
             action,
             SkillAction::AddFiles
-                | SkillAction::FileExplorer
                 | SkillAction::IndexFolder
                 | SkillAction::Code
                 | SkillAction::CodeGoal
@@ -160,7 +159,6 @@ impl Shell {
         }
         match action {
             SkillAction::AddFiles => self.choose_files(window, cx),
-            SkillAction::FileExplorer => self.open_file_explorer(cx),
             SkillAction::IndexFolder => self.choose_index_folder(window, cx),
             SkillAction::Help => {
                 self.select_tab(NavTab::Skills, cx);
@@ -169,7 +167,16 @@ impl Shell {
                 self.select_tab(NavTab::Plugins, cx);
             }
             SkillAction::NewChat => self.start_new_chat(window, cx),
-            SkillAction::Code => self.select_tab(NavTab::Code, cx),
+            SkillAction::Code => {
+                // The words go to Code; the chat box is left empty behind them.
+                let request = arguments.trim().to_owned();
+                self.clear_composer(window, cx);
+                if request.is_empty() {
+                    self.open_empty_code(cx);
+                } else {
+                    self.route_to_code(request, cx);
+                }
+            }
             SkillAction::CodeGoal => self.continue_in_code(format!("/goal {arguments}"), cx),
             SkillAction::Training => self.select_tab(NavTab::Training, cx),
             SkillAction::Models => self.select_tab(NavTab::Models, cx),

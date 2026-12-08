@@ -19,7 +19,6 @@ mod connections_view;
 mod decisions_view;
 pub mod design;
 mod development_view;
-mod file_explorer;
 mod file_index_view;
 mod github_card;
 mod google_card;

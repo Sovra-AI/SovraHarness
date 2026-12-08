@@ -118,6 +118,24 @@ struct SubmittedGoal {
     accepted: bool,
 }
 
+/// Whether a Start page that was asked for (`/code`, or a request from chat) must
+/// survive the last project reopening on its own. Choosing a project ends it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StartHold {
+    Off,
+    On,
+    /// On, and the `Resume` in flight was sent by the view, not by a click.
+    Resuming,
+}
+
+/// A request carried over from chat.
+struct Carried {
+    prompt: String,
+    /// Sent as soon as a project is open, because the person already pressed Send
+    /// in chat. A prefilled draft (a `/goal` from the Skills page) waits instead.
+    send: bool,
+}
+
 struct Snapshot {
     goal: Option<sovra_core::code::goal::GoalState>,
     active: Option<CodeSessionSummary>,
@@ -259,7 +277,8 @@ pub(crate) struct CodeView {
     pub(crate) transcript_releases: usize,
     files_cache: std::cell::RefCell<Option<(String, u64, std::rc::Rc<files::FilesView>)>>,
     /// A request carried over from chat, placed in the next open session's composer.
-    carried: Option<String>,
+    carried: Option<Carried>,
+    start_hold: StartHold,
     git: Entity<git::GitPanel>,
     /// The Files pane: `None` follows the pane width (shown where a side pane fits),
     /// `Some` is the person's own choice.
@@ -517,6 +536,7 @@ impl CodeView {
             transcript_releases: 0,
             files_cache: std::cell::RefCell::new(None),
             carried: None,
+            start_hold: StartHold::Off,
             git,
             files_open: None,
             front: Front::Chat,
@@ -624,8 +644,50 @@ impl CodeView {
     /// Puts a request from chat into the composer of the session that is open, or
     /// the next one opened.
     pub(crate) fn prefill(&mut self, prompt: String, cx: &mut Context<Self>) {
-        self.carried = Some(prompt);
+        self.carried = Some(Carried {
+            prompt,
+            send: false,
+        });
         cx.notify();
+    }
+
+    /// Shows the Start page with a request from chat. It is sent to the helper as
+    /// soon as a project is open: a folder chosen there, or the project already open.
+    pub(crate) fn carry_request(&mut self, prompt: String, cx: &mut Context<Self>) {
+        self.carried = Some(Carried { prompt, send: true });
+        self.show_start(cx);
+    }
+
+    /// An empty start (`/code` on its own): choose the folder the project lives in.
+    pub(crate) fn start_empty(&mut self, cx: &mut Context<Self>) {
+        self.carried = None;
+        self.show_start(cx);
+    }
+
+    /// Opens More on the open project, where its own model is chosen.
+    pub(crate) fn show_model_choice(&mut self, cx: &mut Context<Self>) {
+        self.page = Page::Session;
+        self.start_hold = StartHold::Off;
+        self.panels.strip = Strip::More;
+        cx.notify();
+    }
+
+    fn show_start(&mut self, cx: &mut Context<Self>) {
+        self.page = Page::Start;
+        self.start_hold = StartHold::On;
+        self.panels.sessions = false;
+        self.panels.strip = Strip::None;
+        self.notice = None;
+        cx.notify();
+    }
+
+    /// Sends a `Resume` the person did not click, so it cannot cover a Start page
+    /// that was asked for.
+    fn resume_quietly(&mut self, session_id: String, cx: &mut Context<Self>) {
+        if self.start_hold == StartHold::On {
+            self.start_hold = StartHold::Resuming;
+        }
+        self.send(CodeCommand::Resume { session_id }, cx);
     }
 
     pub(crate) fn models_changed(&mut self, cx: &mut Context<Self>) {
@@ -661,6 +723,9 @@ impl CodeView {
                 }
             }
             CodeEvent::Error(_) => {
+                if self.start_hold == StartHold::Resuming {
+                    self.start_hold = StartHold::On;
+                }
                 self.submitted_goals
                     .retain(|_, submitted| submitted.accepted);
                 self.refresh.selection = true;
@@ -668,17 +733,18 @@ impl CodeView {
             CodeEvent::Loaded { .. } => {
                 self.refresh.selection = true;
                 if let Some(id) = &state.active {
-                    self.send(
-                        CodeCommand::Resume {
-                            session_id: id.clone(),
-                        },
-                        cx,
-                    );
+                    self.resume_quietly(id.clone(), cx);
                 }
             }
             CodeEvent::Opened(session) => {
                 self.panels.sessions = false;
-                self.page = Page::Session;
+                if self.start_hold == StartHold::Resuming {
+                    // The last project reopened by itself; the Start page stays.
+                    self.start_hold = StartHold::On;
+                } else {
+                    self.page = Page::Session;
+                    self.start_hold = StartHold::Off;
+                }
                 self.panels.rename = false;
                 self.refresh.selection = true;
                 self.refresh_folders(&session.id, state, cx);
@@ -763,12 +829,7 @@ impl CodeView {
             }
             CodeEvent::Archived { .. } => {
                 if let Some(id) = &state.active {
-                    self.send(
-                        CodeCommand::Resume {
-                            session_id: id.clone(),
-                        },
-                        cx,
-                    );
+                    self.resume_quietly(id.clone(), cx);
                 }
             }
             CodeEvent::Renamed { .. } => self.panels.rename = false,
@@ -2028,8 +2089,13 @@ impl CodeView {
     ) -> AnyElement {
         let t = design::tokens(cx);
         let draft = self.draft(session, window, cx);
-        if let Some(prompt) = self.carried.take() {
-            draft.update(cx, |input, cx| input.set_value(prompt, window, cx));
+        if let Some(carried) = self.carried.take() {
+            draft.update(cx, |input, cx| {
+                input.set_value(carried.prompt.clone(), window, cx);
+            });
+            if carried.send {
+                self.submit(&session.id, carried.prompt, window, cx);
+            }
         }
         if self
             .submitted_goals
@@ -2293,8 +2359,30 @@ impl CodeView {
 
     /// The whole start: one button. The chat model does the work; model, language
     /// and permissions wait under More for whoever wants them.
-    fn welcome(&mut self, _snapshot: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
+    fn welcome(&mut self, snapshot: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
+        // A request from chat can go on in the project already open, in one click.
+        let keep_working = self
+            .carried
+            .as_ref()
+            .filter(|carried| carried.send)
+            .and(snapshot.active.as_ref())
+            .map(|session| {
+                // A button label cannot wrap; the whole name and folder are in the tooltip.
+                let mut name: String = session.title.chars().take(32).collect();
+                if name.len() < session.title.len() {
+                    name.push('…');
+                }
+                design::button("code-keep-working", format!("Keep working on {name}"), cx)
+                    .icon(IconName::FolderOpen)
+                    .tooltip(format!("{} · {}", session.title, session.folder))
+                    .disabled(self.pending.is_some())
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.page = Page::Session;
+                        view.start_hold = StartHold::Off;
+                        cx.notify();
+                    }))
+            });
         let body = v_flex()
             .w_full()
             .max_w(t.layout.reading_width)
@@ -2317,7 +2405,8 @@ impl CodeView {
                     .text_color(t.text_secondary)
                     .child("Choose a folder, or type a path to a new one, then tell the helper what you want."),
             )
-            .children(self.carried.as_ref().map(|prompt| {
+            .children(self.carried.as_ref().map(|carried| {
+                let request = carried.prompt.chars().take(200).collect::<String>();
                 div()
                     .id("code-carried")
                     .test_support()
@@ -2326,16 +2415,26 @@ impl CodeView {
                     .whitespace_normal()
                     .text_center()
                     .sovra_text(TextRole::Caption, cx)
-                    .child(format!(
-                        "Open a project to continue: “{}”",
-                        prompt.chars().take(200).collect::<String>()
-                    ))
+                    .child(if carried.send {
+                        format!("Choose the folder for this and the helper starts: “{request}”")
+                    } else {
+                        format!("Open a project to continue: “{request}”")
+                    })
             }))
             .child(
-                design::primary_button("code-start-project", "Choose a folder…", cx)
-                    .icon(IconName::FolderOpen)
-                    .disabled(self.pending.is_some())
-                    .on_click(cx.listener(Self::open_clicked)),
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .justify_center()
+                    .gap(t.space.small)
+                    .child(
+                        design::primary_button("code-start-project", "Choose a folder…", cx)
+                            .icon(IconName::FolderOpen)
+                            .disabled(self.pending.is_some())
+                            .on_click(cx.listener(Self::open_clicked)),
+                    )
+                    .children(keep_working),
             )
             .child(
                 div()
@@ -2432,13 +2531,7 @@ impl CodeView {
                     .icon(IconName::Plus)
                     .accessibility_label("New project")
                     .tooltip("Start a new project in another folder")
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.page = Page::Start;
-                        view.panels.sessions = false;
-                        view.panels.strip = Strip::None;
-                        view.notice = None;
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(|view, _, _, cx| view.show_start(cx))),
             );
         }
         let shown = self.files_open.unwrap_or(self.files_dock());

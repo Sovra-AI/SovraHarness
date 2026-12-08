@@ -70,7 +70,7 @@ pub(crate) fn render(
                     if let Some(request) =
                         request_for_shown_code(&shell.state.messages).map(str::to_owned)
                     {
-                        shell.continue_in_code(request, cx);
+                        shell.route_to_code(request, cx);
                     }
                 })),
         );

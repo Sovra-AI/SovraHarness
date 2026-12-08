@@ -208,10 +208,10 @@ The interface includes a guided tour, a language picker, Arabic right-to-left
 layout, and adjustable text size. See the [getting started guide](docs/getting-started.md)
 for a tour of the features.
 
-**File explorer** sits beside **New chat** on the main window. Choose a folder,
-open its subfolders and read text files without starting a coding session or
-changing your files. You can also open it from **Skills** using **Browse folders
-and read files**.
+Asking in chat to build or change a website, app or program takes you to
+**Code** by itself, carrying your words; choose the project's folder and the
+helper starts. Type `/code` on its own for an empty start. Click the model name
+in the status bar to change the model you are working with.
 
 **Code** is a native coding workspace, Sovra's own take on OpenCode and the Claude
 Code desktop app, with no extra program to install. Press **Choose a folder**;

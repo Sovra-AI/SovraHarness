@@ -1584,7 +1584,6 @@ impl WorkspaceState {
             | Event::KnowledgeMapped { .. }
             | Event::Explored { .. }
             | Event::FileIndex(_)
-            | Event::FileExplorer(_)
             | Event::Ready { .. }
             | Event::Pong
             | Event::Stopped
