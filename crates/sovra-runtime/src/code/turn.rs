@@ -29,7 +29,7 @@ use tokio::sync::oneshot;
 
 use crate::terminal::CommandHost;
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // Each critical section is a single map or value update.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -613,7 +613,9 @@ fn kind(request: &CodeToolRequest) -> CallKind {
         | CodeToolRequest::Knowledge { .. }
         | CodeToolRequest::Question { .. }
         | CodeToolRequest::Subagent(_) => CallKind::Look,
-        CodeToolRequest::Edit { .. } | CodeToolRequest::Write { .. } => CallKind::Change,
+        CodeToolRequest::Edit { .. }
+        | CodeToolRequest::Write { .. }
+        | CodeToolRequest::Patch { .. } => CallKind::Change,
         CodeToolRequest::Command { .. } => CallKind::Command,
         CodeToolRequest::Todo { .. } => CallKind::Todos,
         CodeToolRequest::Connected { .. } => CallKind::Service,
@@ -639,7 +641,7 @@ fn deny_note(reason: DenyReason) -> &'static str {
     }
 }
 
-async fn blocking<T: Send + 'static>(
+pub(super) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, ProjectFileError> + Send + 'static,
 ) -> Result<T, String> {
     blocking_typed(work)
@@ -649,7 +651,7 @@ async fn blocking<T: Send + 'static>(
 
 /// Like [`blocking`], keeping the file error so a caller can answer a missing file
 /// or a folder differently.
-async fn blocking_typed<T: Send + 'static>(
+pub(super) async fn blocking_typed<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, ProjectFileError> + Send + 'static,
 ) -> Result<Result<T, ProjectFileError>, String> {
     tokio::task::spawn_blocking(work)
@@ -938,6 +940,7 @@ impl Access {
         request: CodeToolRequest,
         call: &mut CodeCall,
         prepared: Option<Prepared>,
+        patch: Option<Vec<super::patch::PatchFile>>,
     ) -> Result<String, String> {
         let root = self.shared.root.clone();
         let files = Arc::clone(&self.files);
@@ -1068,6 +1071,10 @@ impl Access {
                 );
                 call.change = Some(change);
                 Ok(summary)
+            }
+            CodeToolRequest::Patch { .. } => {
+                let patch = patch.ok_or("The patch could not be prepared.")?;
+                self.apply_patch(patch, call).await
             }
             CodeToolRequest::Command {
                 command,
@@ -1605,6 +1612,7 @@ impl ProjectAccess for Access {
         // Model call ids repeat across turns ("call_0"), so make them unique.
         let serial = self.serial.fetch_add(1, Ordering::Relaxed);
         let mut call = CodeCall {
+            more_changes: Vec::new(),
             call_id: format!(
                 "{}-{serial}",
                 if call_id.is_empty() { "call" } else { call_id }
@@ -1654,6 +1662,30 @@ impl ProjectAccess for Access {
                 return CodeToolOutcome::Failed(message);
             }
         };
+        let patch = match &request {
+            CodeToolRequest::Patch { hunks } => match self.prepare_patch(hunks).await {
+                Ok(files) => Some(files),
+                Err(message) => {
+                    let message = format!("patch verification failed: {message}");
+                    call.state = CallState::Failed;
+                    call.note = Some(message.clone());
+                    self.show(&call);
+                    return CodeToolOutcome::Failed(message);
+                }
+            },
+            _ => None,
+        };
+        if let Some(files) = &patch {
+            if files.is_empty() {
+                call.state = CallState::Done;
+                "No change: the files already have this content.".clone_into(&mut call.output);
+                self.show(&call);
+                return CodeToolOutcome::Done(call.output);
+            }
+            let mut changes = files.iter().map(|file| file.change.clone());
+            call.change = changes.next();
+            call.more_changes = changes.collect();
+        }
         if let Some(prepared) = &prepared {
             if prepared.before.as_deref() == Some(prepared.content.as_str()) {
                 call.state = CallState::Done;
@@ -1726,7 +1758,7 @@ impl ProjectAccess for Access {
         }
         call.state = CallState::Running;
         self.show(&call);
-        let outcome = match self.run(request, &mut call, prepared).await {
+        let outcome = match self.run(request, &mut call, prepared, patch).await {
             Ok(report) => {
                 call.state = if lock(&self.in_background).remove(&call.call_id) {
                     CallState::Background

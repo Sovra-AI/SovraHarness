@@ -1896,3 +1896,6 @@ fn a_running_commands_row_keeps_only_the_end_of_its_output() {
     );
     assert!(!next.contains("still printing"));
 }
+
+#[path = "patch_tests.rs"]
+mod patch;

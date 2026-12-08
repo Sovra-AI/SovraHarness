@@ -129,13 +129,13 @@ impl CodeView {
             .map(|transcript| transcript.entries.as_slice())
             .unwrap_or_default()
         {
-            if let CodeEntry::Call(call) = entry
-                && let Some(change) = &call.change
-            {
-                if let Some(earlier) = slot_of.insert(change.path.as_str(), latest.len()) {
-                    latest[earlier] = None;
+            if let CodeEntry::Call(call) = entry {
+                for change in call.changes() {
+                    if let Some(earlier) = slot_of.insert(change.path.as_str(), latest.len()) {
+                        latest[earlier] = None;
+                    }
+                    latest.push(Some(change));
                 }
-                latest.push(Some(change));
             }
         }
         let changes: Vec<FileChange> = latest.into_iter().flatten().cloned().collect();

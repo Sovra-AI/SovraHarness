@@ -677,6 +677,39 @@ fn oversized_project_instructions_are_cut() {
 }
 
 #[test]
+fn patch_arguments_parse_like_opencode() {
+    let request = parse(
+        Kind::Patch,
+        &json!({ "patchText": "*** Begin Patch\n*** Delete File: a.txt\n*** End Patch" }),
+    )
+    .expect("patch");
+    assert_eq!(
+        request,
+        CodeToolRequest::Patch {
+            hunks: vec![sovra_core::code::patch::Hunk::Delete {
+                path: "a.txt".into()
+            }]
+        }
+    );
+    assert_eq!(
+        parse(Kind::Patch, &json!({})),
+        Err("patchText is required".into())
+    );
+    assert_eq!(
+        parse(
+            Kind::Patch,
+            &json!({ "patchText": "*** Begin Patch\n*** End Patch" })
+        ),
+        Err("patch rejected: empty patch".into())
+    );
+    assert!(
+        parse(Kind::Patch, &json!({ "patchText": "nonsense" }))
+            .unwrap_err()
+            .starts_with("patch verification failed: The first line")
+    );
+}
+
+#[test]
 fn arguments_parse_with_defaults_and_bounds() {
     let read = parse(Kind::Read, &json!({ "path": "a.rs", "limit": 999_999 })).expect("read");
     assert_eq!(

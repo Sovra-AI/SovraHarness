@@ -237,6 +237,7 @@ mod tests {
                     thinking: "secret plan".into(),
                 },
                 CodeEntry::Call(CodeCall {
+                    more_changes: Vec::new(),
                     call_id: "c".into(),
                     kind: CallKind::Command,
                     summary: "Run the tests: cargo test".into(),

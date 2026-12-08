@@ -26,7 +26,7 @@ detection; those are therefore not parity requirements.
 | `read` | path, offset, limit; text, folders, images, PDFs, `skill://` | `read_file`: text and folders, 2,000 lines/50 KiB pages, did-you-mean | Partial: no images, PDFs or `skill://` |
 | `write` | create/overwrite, parent folders | `write_file`, expected-content check, formatter | Done |
 | `edit` | exact replace, `replaceAll`, CRLF aware | `edit_file` with fuzzy fallbacks, BOM/line-ending kept | Done |
-| `patch` | multi-file `*** Begin Patch` add/delete/update/move | none | Missing (T05) |
+| `patch` | multi-file `*** Begin Patch` add/delete/update/move | yes: OpenCode's grammar and matching, one card for every file, all or nothing, undoable | Done (T05) |
 | `glob` | pattern, path, hidden, limit | `find_files`: pattern, limit | Partial: no `path`, `hidden` |
 | `grep` | pattern, path (file or folder), include, literal, caseSensitive, limit | `search_files`: regex, folder, include, limit | Partial: no literal, case, file target (T03) |
 | `shell` | command, workdir, timeout, background; auto-background at timeout | `run_command` with the same lifecycle | Done |
@@ -204,5 +204,4 @@ detection; those are therefore not parity requirements.
 Done or native-equivalent today: the core edit/read/search/shell/web tools, permissions,
 configuration layers, instructions, skills, formatters, snapshots, git, goals and saved
 sessions, and typing while the helper works. The largest gaps for a person coding in
-Sovra are, in order of effect: `@file` mentions and image attachments, `/redo` and `/fork`, usage and cost, the `patch` tool and
-search options, custom agents and background helpers, and an interactive terminal.
+Sovra are, in order of effect: `@file` mentions and image attachments, `/redo` and `/fork`, usage and cost, search options, custom agents and background helpers, and an interactive terminal.

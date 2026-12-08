@@ -22,6 +22,7 @@ pub mod inbox;
 mod mode;
 mod models;
 mod output;
+pub mod patch;
 mod path;
 mod permissions;
 pub mod question;

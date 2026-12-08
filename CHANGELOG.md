@@ -14,6 +14,12 @@ package version.
 
 ## [Unreleased]
 
+- **Code: OpenCode's `patch` tool.** The helper can add, delete, update and move several
+  files in one `*** Begin Patch` step, parsed and matched exactly as OpenCode does
+  (forgiving spaces and typographic quotes). One approval card shows every file's diff;
+  the whole patch applies or nothing does, a file edited meanwhile is never overwritten,
+  and **Undo changes** puts every file back. The Files pane lists each changed file.
+
 - **Code: keep typing while the helper works.** Enter gives a message to the helper at
   its next step (it rides on the next tool result, or the turn carries on with it), and
   ⌘Enter waits until the turn ends and then sends it, after OpenCode's steer and queue.

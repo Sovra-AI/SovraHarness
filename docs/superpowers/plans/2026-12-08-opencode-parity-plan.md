@@ -41,7 +41,7 @@ passing `cargo xtask ci`. Plain words in the UI; developer words only on the Cod
 
 ## Phase 4 — Tools parity
 
-- [ ] `patch` tool (OpenCode's `*** Begin Patch` grammar: add, delete, update, move),
+- [x] `patch` tool (OpenCode's `*** Begin Patch` grammar: add, delete, update, move),
       all-or-nothing with checkpoints and permission per file.
 - [ ] `search_files`: `literal`, `case_sensitive`, file path target.
 - [ ] `find_files`: `path`, `hidden`.

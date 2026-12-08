@@ -66,6 +66,9 @@ pub enum CodeToolRequest {
     },
     /// Creates or overwrites a whole file.
     Write { path: String, content: String },
+    /// `OpenCode`'s `patch` tool: adds, deletes, updates and moves several files,
+    /// all or nothing ([`super::patch`]).
+    Patch { hunks: Vec<super::patch::Hunk> },
     /// Runs one command in the project folder. A foreground command that outlives
     /// `timeout_secs` moves to the background; a background one is stopped then.
     Command {
@@ -129,6 +132,9 @@ impl CodeToolRequest {
             Self::Edit { path, .. } | Self::Write { path, .. } => {
                 Some(ToolAction::Edit(resolve(root, path)))
             }
+            Self::Patch { hunks } => hunks
+                .first()
+                .map(|hunk| ToolAction::Edit(resolve(root, hunk.path()))),
             Self::Command {
                 command, workdir, ..
             } => {
@@ -204,6 +210,21 @@ impl CodeToolRequest {
                 })
                 .collect();
         }
+        if let Self::Patch { hunks } = self {
+            // Every file it touches, including where a file moves to.
+            return hunks
+                .iter()
+                .flat_map(|hunk| match hunk {
+                    super::patch::Hunk::Update {
+                        path,
+                        move_to: Some(to),
+                        ..
+                    } => vec![path.as_str(), to.as_str()],
+                    other => vec![other.path()],
+                })
+                .map(|path| ToolAction::Edit(resolve(root, path)))
+                .collect();
+        }
         let mut actions: Vec<_> = self.action(root).into_iter().collect();
         match self {
             Self::Glob { .. } => actions.push(ToolAction::Read(ProjectPath::Inside(String::new()))),
@@ -224,6 +245,24 @@ impl CodeToolRequest {
             }
             Self::Edit { path, .. } => format!("Edit {path}"),
             Self::Write { path, .. } => format!("Write {path}"),
+            Self::Patch { hunks } => {
+                let mut files: Vec<&str> = Vec::new();
+                for hunk in hunks {
+                    let to = match hunk {
+                        super::patch::Hunk::Update { move_to, .. } => move_to.as_deref(),
+                        _ => None,
+                    };
+                    for path in std::iter::once(hunk.path()).chain(to) {
+                        if !files.contains(&path) {
+                            files.push(path);
+                        }
+                    }
+                }
+                match files.as_slice() {
+                    [only] => format!("Patch {only}"),
+                    many => format!("Patch {} files", many.len()),
+                }
+            }
             Self::Command {
                 command,
                 description,

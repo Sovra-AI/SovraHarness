@@ -915,6 +915,41 @@ fn transcript_turns(events: &[adk_core::Event]) -> Vec<compaction::Turn> {
     turns
 }
 
+/// `OpenCode`'s own description of the tool (`packages/core/src/tool/patch.txt`).
+const PATCH_DESCRIPTION: &str = r#"Use the `patch` tool to edit files. Your patch language is a stripped‑down, file‑oriented diff format designed to be easy to parse and safe to apply. You can think of it as a high‑level envelope:
+
+*** Begin Patch
+[ one or more file sections ]
+*** End Patch
+
+Within that envelope, you get a sequence of file operations.
+You MUST include a header to specify the action you are taking.
+Each operation starts with one of three headers:
+
+*** Add File: <path> - create a new file. Every following line is a + line (the initial contents).
+*** Delete File: <path> - remove an existing file. Nothing follows.
+*** Update File: <path> - patch an existing file in place (optionally with a rename).
+
+Example patch:
+
+```
+*** Begin Patch
+*** Add File: hello.txt
++Hello world
+*** Update File: src/app.py
+*** Move to: src/main.py
+@@ def greet():
+-print("Hi")
++print("Hello, world!")
+*** Delete File: obsolete.txt
+*** End Patch
+```
+
+It is important to remember:
+
+- You must include a header with your intended action (Add/Delete/Update)
+- You must prefix new lines with `+` even when creating a new file"#;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Read,
@@ -923,6 +958,7 @@ enum Kind {
     Search,
     Edit,
     Write,
+    Patch,
     Run,
     Todos,
     Fetch,
@@ -935,13 +971,14 @@ enum Kind {
 }
 
 impl Kind {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 14] = [
         Self::Read,
         Self::List,
         Self::Find,
         Self::Search,
         Self::Edit,
         Self::Write,
+        Self::Patch,
         Self::Run,
         Self::Todos,
         Self::Fetch,
@@ -1057,6 +1094,7 @@ impl Tool for CodeTool {
             Kind::Search => "search_files",
             Kind::Edit => "edit_file",
             Kind::Write => "write_file",
+            Kind::Patch => "patch",
             Kind::Run => "run_command",
             Kind::Todos => TODOS_TOOL,
             Kind::Fetch => "webfetch",
@@ -1087,6 +1125,7 @@ impl Tool for CodeTool {
             Kind::Write => {
                 "Create a file, or replace a whole file, with content. Creates missing folders. Read an existing file before replacing it."
             }
+            Kind::Patch => PATCH_DESCRIPTION,
             Kind::Run => {
                 "Run one command in the project folder and get its output and exit code: builds, tests, linters, formatters, git status/diff, package managers. No keyboard input: never use interactive programs. The developer may be asked to approve it. A command still running after its timeout moves to the background; background commands return immediately and you are told the result when they finish, so never poll for it. The current Code session id is in the SOVRA_CODE_SESSION_ID environment variable."
             }
@@ -1163,6 +1202,13 @@ impl Tool for CodeTool {
                     "content": path("The whole file content.")
                 },
                 "required": ["path", "content"]
+            }),
+            Kind::Patch => json!({
+                "type": "object",
+                "properties": {
+                    "patchText": path("The full patch text describing add, update, and delete operations")
+                },
+                "required": ["patchText"]
             }),
             Kind::Run => json!({
                 "type": "object",
@@ -1353,6 +1399,18 @@ fn parse(kind: Kind, args: &Value) -> Result<CodeToolRequest, String> {
             path: required("path")?,
             content: text("content").ok_or("content is required")?.to_owned(),
         },
+        Kind::Patch => {
+            let text = text("patchText").unwrap_or_default();
+            if text.is_empty() {
+                return Err("patchText is required".into());
+            }
+            let hunks = sovra_core::code::patch::parse(text)
+                .map_err(|error| format!("patch verification failed: {error}"))?;
+            if hunks.is_empty() {
+                return Err("patch rejected: empty patch".into());
+            }
+            CodeToolRequest::Patch { hunks }
+        }
         Kind::Run => CodeToolRequest::Command {
             command: required("command")?,
             description: text("description").unwrap_or_default().trim().to_owned(),
