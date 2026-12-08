@@ -2255,8 +2255,6 @@ impl CodeView {
                 .test_support()
                 .w_full()
                 .min_w_0()
-                .max_h(t.layout.command_menu_height)
-                .overflow_y_scroll()
                 .gap(t.space.hair)
                 .p(t.space.compact)
                 .rounded(t.radius.small)
