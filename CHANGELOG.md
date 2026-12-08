@@ -15,6 +15,11 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Code: answer the helper your way, and edit files yourself.** Approval cards can save an
+  always-allow choice for this project or pass your correction back to the helper. Questions
+  accept typed answers and multi-select. Files open in Code can be edited and saved; unsaved
+  edits survive tab changes, and a save refuses to overwrite a newer change from the helper.
+
 - **Faster pull request checks:** save compiled Rust dependencies to each pull
   request's isolated cache so follow-up pushes can reuse them without changing
   the cache available to the default branch.

@@ -266,9 +266,23 @@ SOVRA_LIVE_ENGINE=grok cargo test -p sovra-runtime --lib live_engine -- --ignore
 ## Answer the helper's questions
 
 When a choice is yours to make, the helper can stop and ask. The question appears
-in the conversation with its options: pick one to answer, or choose **Skip** to let
-the helper decide. Stop also dismisses a waiting question. Typing your own answer and
-picking several options at once aren't available on the card yet.
+in the conversation with its options: pick one to answer, press **Type your own
+answer** to write something else, or choose **Skip** to let the helper decide. When
+the helper asks several questions at once, or a question allows more than one answer,
+pick your options and press **Send answers**. Stop also dismisses a waiting question.
+
+When the helper wants to do something your permission mode asks about, its card offers
+**Allow**, **Always allow** (the same kind of step won't ask again in this project),
+**Decline**, and **Tell it what to do instead**: type what you want and press Enter;
+the step is skipped and the helper carries on from your words.
+
+## Edit files yourself
+
+A file opened from **Files** can be changed in place. Once it differs from the copy
+on disk, a dot appears on its tab and **Save** (⌘S, or Ctrl+S) appears beside it.
+Unsaved text stays when you switch tabs. If the helper changed the same file after you
+opened it, Sovra refuses the save and says so, rather than overwriting its work; copy
+your text, close and reopen the file, and paste it back.
 
 In a headless run (`--code-headless`) no one is there to answer, so questions are
 skipped with a note telling the helper to use its judgement. With `--auto`, each

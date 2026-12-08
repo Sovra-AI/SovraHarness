@@ -35,6 +35,7 @@ fn take_files(commands: &async_channel::Receiver<Command>) -> Vec<CodeCommand> {
                 command @ (CodeCommand::ListFolder { .. }
                 | CodeCommand::OpenFile { .. }
                 | CodeCommand::CloseFile { .. }
+                | CodeCommand::SaveFile { .. }
                 | CodeCommand::FindFiles { .. }),
             ) => Some(command),
             _ => None,
@@ -523,6 +524,71 @@ fn a_turn_streams_asks_for_approval_and_can_be_stopped_at_every_size(cx: &mut Te
                 answer: CodeAnswer::Allow,
             }
         );
+        // The next card can be declined with a different instruction, or allowed for good.
+        let asking = |call_id: &str, state: CallState| CodeEvent::Call {
+            session_id: s.id.clone(),
+            call: CodeCall {
+                call_id: call_id.into(),
+                kind: CallKind::Command,
+                summary: "Run the tests: cargo test".into(),
+                state,
+                note: None,
+                output: String::new(),
+                change: None,
+            },
+        };
+        deliver(
+            &events,
+            CodeEvent::Call {
+                session_id: s.id.clone(),
+                call: CodeCall {
+                    call_id: "call-1".into(),
+                    kind: CallKind::Change,
+                    summary: "Edit src/lib.rs".into(),
+                    state: CallState::Done,
+                    note: None,
+                    output: String::new(),
+                    change: Some(FileChange::between("src/lib.rs", Some("hello\n"), "hi\n")),
+                },
+            },
+            cx,
+        );
+        // The finished edit opens in the editor on its own.
+        settle(cx);
+        while commands.try_recv().is_ok() {}
+        deliver(&events, asking("call-2", CallState::Asking), cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-workspace-scroll", "code-instead", cx);
+            window.click("code-instead", cx);
+            window.input("Run only the unit tests", cx);
+        })
+        .unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.press("enter", cx))
+            .unwrap();
+        assert_eq!(
+            take(&commands),
+            CodeCommand::Answer {
+                session_id: s.id.clone(),
+                call_id: "call-2".into(),
+                answer: CodeAnswer::Instead("Run only the unit tests".into()),
+            }
+        );
+        deliver(&events, asking("call-2", CallState::Declined), cx);
+        deliver(&events, asking("call-3", CallState::Asking), cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-workspace-scroll", "code-allow-always", cx);
+            window.click("code-allow-always", cx);
+        })
+        .unwrap();
+        assert_eq!(
+            take(&commands),
+            CodeCommand::Answer {
+                session_id: s.id.clone(),
+                call_id: "call-3".into(),
+                answer: CodeAnswer::AllowAlways,
+            }
+        );
+        deliver(&events, asking("call-3", CallState::Done), cx);
         cx.update_window(window.into(), |_, window, cx| {
             reveal(window, "code-composer", "code-stop", cx);
             window.click("code-stop", cx);
@@ -695,6 +761,78 @@ fn the_helpers_question_card_answers_and_skips_at_every_size(cx: &mut TestAppCon
                 session_id: s.id.clone(),
                 call_id: "q-2".into(),
                 reply: QuestionReply::Dismissed { note: None },
+            }
+        );
+        let close = |call_id: &str| CodeEvent::Question {
+            session_id: s.id.clone(),
+            call_id: call_id.into(),
+            questions: None,
+        };
+        deliver(&events, close("q-2"), cx);
+
+        // A typed answer answers a lone question.
+        deliver(&events, ask("q-3"), cx);
+        deliver(&events, card("q-3"), cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-workspace-scroll", "code-question-0-own", cx);
+            window.click("code-question-0-own", cx);
+            window.input("MySQL, it is already running", cx);
+        })
+        .unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.press("enter", cx))
+            .unwrap();
+        assert_eq!(
+            take(&commands),
+            CodeCommand::AnswerQuestion {
+                session_id: s.id.clone(),
+                call_id: "q-3".into(),
+                reply: QuestionReply::Answered(vec![vec!["MySQL, it is already running".into()]]),
+            }
+        );
+        deliver(&events, close("q-3"), cx);
+
+        // Several picks are gathered and sent together.
+        deliver(&events, ask("q-4"), cx);
+        deliver(
+            &events,
+            CodeEvent::Question {
+                session_id: s.id.clone(),
+                call_id: "q-4".into(),
+                questions: Some(vec![QuestionPrompt {
+                    question: "Which pages should the site have?".into(),
+                    header: "Pages".into(),
+                    options: ["Plots", "Sign-ups", "News"]
+                        .into_iter()
+                        .map(|label| QuestionOption {
+                            label: label.into(),
+                            description: String::new(),
+                        })
+                        .collect(),
+                    multiple: true,
+                }]),
+            },
+            cx,
+        );
+        for choice in [0, 2, 0, 1] {
+            let id = format!("code-question-0-{choice}");
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, "code-workspace-scroll", &id, cx);
+                window.click(id.clone(), cx);
+            })
+            .unwrap();
+        }
+        assert!(commands.try_recv().is_err(), "picking alone sends nothing");
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-workspace-scroll", "code-question-send", cx);
+            window.click("code-question-send", cx);
+        })
+        .unwrap();
+        assert_eq!(
+            take(&commands),
+            CodeCommand::AnswerQuestion {
+                session_id: s.id.clone(),
+                call_id: "q-4".into(),
+                reply: QuestionReply::Answered(vec![vec!["Sign-ups".into(), "News".into()]]),
             }
         );
     }
@@ -917,6 +1055,52 @@ fn the_files_pane_opens_files_in_tabs_at_every_size(cx: &mut TestAppContext) {
                 );
                 assert!(window.find("code-show-chat").visible());
             }
+            // The file is editable; Save appears once it differs from the disk.
+            assert!(window.try_find("code-file-save").is_none());
+            window.click("code-editor", cx);
+            window.input("// hi ", cx);
+        })
+        .unwrap();
+        settle(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("code-file-save").visible());
+            window.click("code-file-save", cx);
+        })
+        .unwrap();
+        let saved = take_files(&commands);
+        let [
+            CodeCommand::SaveFile {
+                session_id,
+                path,
+                expected,
+                text,
+            },
+        ] = saved.as_slice()
+        else {
+            panic!("expected one save, got {saved:?}");
+        };
+        assert_eq!((session_id.as_str(), path.as_str()), ("f", "src/main.rs"));
+        assert_eq!(
+            expected, "fn main() {}\n",
+            "a save is checked against the loaded file"
+        );
+        assert!(text.contains("// hi") && text.contains("fn main()"));
+        deliver(
+            &events,
+            CodeEvent::FileSaved {
+                session_id: "f".into(),
+                path: "src/main.rs".into(),
+                text: text.clone(),
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window.try_find("code-file-save").is_none(),
+                "saved, so clean"
+            );
             window.click("code-file-tab-close-src/main.rs", cx);
         })
         .unwrap();
