@@ -465,7 +465,9 @@ impl ModelsView {
                             .gap(t.space.compact)
                             .items_center()
                             .text_color(color)
-                            .child(Icon::new(status_icon).size(t.layout.icon_small))
+                            .child(design::status_icon(status_icon, |icon| {
+                                icon.size(t.layout.icon_small)
+                            }))
                             .child(
                                 div()
                                     .sovra_text(TextRole::Caption, cx)

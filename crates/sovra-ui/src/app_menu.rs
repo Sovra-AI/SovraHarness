@@ -1,6 +1,7 @@
 //! Application-level actions, key bindings and the native menu bar.
 
-use gpui_kit::{Action, App, KeyBinding, Menu, MenuItem, actions};
+use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+use gpui_kit::{Action, App, KeyBinding, Menu, MenuItem, OsAction, actions};
 use sovra_core::Command;
 use sovra_core::models::{InterfaceScale, ModelCommand};
 
@@ -37,6 +38,23 @@ pub(crate) fn init(product_name: &'static str, cx: &mut App) {
         Menu {
             name: product_name.into(),
             items: vec![MenuItem::action(format!("Quit {product_name}"), Quit)],
+            disabled: false,
+        },
+        // Every Mac app has an Edit menu. Without one, Edit ▸ Paste is missing from the
+        // menu bar, and dictation and clipboard tools that paste through the standard
+        // `paste:` command find nothing to press. The items act on the focused text box
+        // and grey out when nothing can take them.
+        Menu {
+            name: "Edit".into(),
+            items: vec![
+                MenuItem::os_action("Undo", Undo, OsAction::Undo),
+                MenuItem::os_action("Redo", Redo, OsAction::Redo),
+                MenuItem::separator(),
+                MenuItem::os_action("Cut", Cut, OsAction::Cut),
+                MenuItem::os_action("Copy", Copy, OsAction::Copy),
+                MenuItem::os_action("Paste", Paste, OsAction::Paste),
+                MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+            ],
             disabled: false,
         },
         Menu {

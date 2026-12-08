@@ -1036,7 +1036,9 @@ impl ModelsView {
                 .border_1()
                 .border_color(t.material_border)
                 .bg(t.subtle)
-                .child(Icon::new(icon).size(t.layout.icon_small).text_color(color))
+                .child(design::status_icon(icon, |icon| {
+                    icon.size(t.layout.icon_small).text_color(color)
+                }))
                 .child(div().sovra_text(TextRole::Caption, cx).child(text))
         };
         let mut summary = h_flex()
@@ -1213,7 +1215,9 @@ impl ModelsView {
                                 .items_center()
                                 .gap(t.space.compact)
                                 .text_color(color)
-                                .child(Icon::new(status_icon).size(t.layout.icon_small))
+                                .child(design::status_icon(status_icon, |icon| {
+                                    icon.size(t.layout.icon_small)
+                                }))
                                 .child(div().sovra_text(TextRole::Caption, cx).child(phase)),
                         ),
                 ),

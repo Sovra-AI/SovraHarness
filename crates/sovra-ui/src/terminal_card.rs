@@ -58,7 +58,9 @@ pub(crate) fn render(
         .min_w_0()
         .items_center()
         .gap(t.space.small)
-        .child(Icon::new(icon).small().text_color(tone).flex_shrink_0())
+        .child(design::status_icon(icon, |icon| {
+            icon.small().text_color(tone).flex_shrink_0()
+        }))
         .child(
             div()
                 .flex_1()

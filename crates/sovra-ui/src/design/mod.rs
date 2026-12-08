@@ -7,6 +7,7 @@ mod palette;
 mod paragraph;
 mod responsive;
 pub(crate) mod scan_code;
+mod spinner;
 mod styles;
 mod tokens;
 
@@ -22,6 +23,7 @@ pub use responsive::{
     WidthClass, initial_window_bounds, interface_scale, is_short_window, set_interface_scale,
     width_probe,
 };
+pub use spinner::{spinner, status_icon, with_status_icon};
 pub use styles::{
     FitsPane, SovraStyled, Surface, TextRole, button, markdown_style, page_header, primary_button,
     round_icon_button, title_button,

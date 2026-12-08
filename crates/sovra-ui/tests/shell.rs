@@ -3184,3 +3184,54 @@ fn the_form_checks_a_one_off_in_the_time_zone_the_runtime_reports(cx: &mut TestA
     });
     assert_eq!(sent, here, "{phrase} at offset {offset}");
 }
+
+#[gpui_kit::test]
+fn the_chat_box_pastes_from_the_keyboard_and_the_edit_menu(cx: &mut TestAppContext) {
+    use gpui_kit::{ClipboardItem, OsAction, OwnedMenuItem};
+    let (client, _commands, _events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        Root::new(cx.new(|cx| Shell::new(0, window, cx)), window, cx)
+    });
+    let paste = cx.update(|cx| {
+        let menus = cx.get_menus().expect("the app sets a menu bar");
+        let edit = menus
+            .iter()
+            .find(|menu| menu.name == "Edit")
+            .expect("an Edit menu, as every Mac app has");
+        edit.items
+            .iter()
+            .find_map(|item| match item {
+                OwnedMenuItem::Action {
+                    action,
+                    os_action: Some(OsAction::Paste),
+                    ..
+                } => Some(action.boxed_clone()),
+                _ => None,
+            })
+            .expect("Edit ▸ Paste, wired to the system paste command")
+    });
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("copied ".into())));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("chat-composer-input", cx);
+        window.press("secondary-v", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Message Sovra").value(),
+            Some("copied ")
+        );
+        // Menu items reach the focused box after the current update, as a click does.
+        window.dispatch_action(paste, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Message Sovra").value(),
+            Some("copied copied ")
+        );
+    })
+    .unwrap();
+}

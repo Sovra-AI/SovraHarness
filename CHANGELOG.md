@@ -14,6 +14,27 @@ package version.
 
 ## [Unreleased]
 
+- **Auto in Code stops asking about every step.** With **Auto** chosen, the helper
+  still asked before every read, list, search and command that touched a folder
+  outside the project, so a project that needed to look at two other folders asked
+  every single time. Auto now looks at your other folders without asking (the read,
+  list and search tools, and commands that only read). It still asks before risky
+  commands (deleting, admin rights, force pushes), before anything that holds
+  passwords, keys or settings (`.ssh`, `.env`, hidden folders in your home folder, app
+  data), before your whole home folder or anything broader, before a path it cannot
+  place, and before a command that changes something outside the project. Your own
+  ask and deny rules still win, and the other modes ask as before.
+- **A cleaner message box in Code.** The five stacked rows (goal buttons, the model,
+  four mode buttons, the box, a status line) are one box like the chat's: your words on
+  top and one row under them with how much the helper asks, the model, **Undo** and a
+  round Send or Stop button. The mode is one button that opens a short list saying what
+  each mode does (Shift+Tab still switches). A goal is one line with **Pause** and
+  **Clear**. The conversation gets the room back.
+- **A clearer More panel in Code.** Each choice now sits under its name (**Model**,
+  **How much it thinks**, **Language for new code**), the permission mode is no longer
+  listed a second time there, git has its own section, and a cross closes the panel.
+  Sending a request closes it too. In a short window at a large text size, More and the
+  message box no longer push the box under the window's edge.
 - **Saved details are found by meaning, with nothing to set up.** Sovra now
   carries its own small search helper, so asking for "a snack" can bring up a
   saved peanut allergy even though no word matches. It runs on this computer:
@@ -79,6 +100,16 @@ package version.
 - **Removed: the File explorer on the main window.** The button beside **New chat**
   and the **Browse folders and read files** skill are gone. Browsing and reading a
   project's files happens in Code's Files pane.
+- **Paste works from the menu bar too.** Sovra now has an **Edit** menu with Undo,
+  Redo, Cut, Copy, Paste and Select All. They act on the text box you are typing
+  in, and dictation and clipboard apps that paste through the standard Paste
+  command now reach Sovra's text boxes.
+
+- **Loading icons turn.** Every "working on it" circle (running steps, checks,
+  connecting, installing, the Code helper's live status) now spins instead of
+  sitting still. All of them turn together, and they stay still when the Mac is
+  set to reduce motion. Buttons such as **Connecting…** stay pressable while
+  their icon turns.
 
 - **Test fix:** the terminal's new-session test reads the shell's process group
   instead of `ps -o sid`, which macOS does not have, so it passes on a Mac too.
