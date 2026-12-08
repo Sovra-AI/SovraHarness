@@ -273,8 +273,9 @@ You don't have to wait for the helper. Type in the box while it works:
   goes out as your next request, as OpenCode's *queue* does.
 
 Waiting messages are listed above the box. **Send now** moves a waiting message up to the
-helper's next step; **×** removes it. **Stop** keeps them: nothing you typed slips into a
-later request unless you send it. Command files (`/name`) wait until the helper is idle.
+helper's next step; **×** removes it. **Stop** keeps them, marked *Held*: nothing you typed slips into a
+later request unless you press **Send now**. A message sent while the helper summarises
+the conversation (`/compact`) waits for the summary. Command files (`/name`) wait until the helper is idle.
 
 ## Answer the helper's questions
 
