@@ -45,7 +45,7 @@ passing `cargo xtask ci`. Plain words in the UI; developer words only on the Cod
       all-or-nothing with checkpoints and permission per file.
 - [x] `search_files`: `literal`, `case_sensitive`, file path target.
 - [x] `find_files`: `path`, `hidden`.
-- [ ] `read_file`: images (sent to the model as attachments) and PDFs (text).
+- [x] `read_file`: images (sent to the model as attachments) and PDFs (text).
 - Acceptance: core parser tests; adapter tests for rollback; runtime permission tests.
 
 ## Phase 5 — Prompt box

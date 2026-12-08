@@ -15,7 +15,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
-- **Code: keep typing while the helper works.** Enter sends a message at the helper's next step; ⌘Enter waits until the turn ends and sends it. Waiting messages show above the box with **Send now** and **Remove**. Stop keeps them without letting them slip into another request.
+- **Code: the helper can look at pictures and PDFs.** `read_file` on a PNG, JPEG, GIF or
+  WebP hands the picture to the model, as OpenCode attaches it; a PDF comes as its text
+  plus up to four page pictures. A model whose catalogue says it can't see pictures is
+  told what the file is instead, so the request never fails.
 
 - **Code: OpenCode's search options.** `search_files` takes `literal` (exact text) and
   `case_sensitive` (default on), and its `path` may name one file; `find_files` takes a
@@ -28,7 +31,6 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   the whole patch applies or nothing does, a file edited meanwhile is never overwritten,
   and **Undo changes** puts every file back. The Files pane lists each changed file.
 
-- **Code: OpenCode's `patch` tool.** The helper can add, delete, update and move several files in one `*** Begin Patch` step. One approval card shows every file's diff; the whole patch applies or nothing does, a file edited meanwhile is never overwritten, and **Undo changes** puts every file back. The Files pane lists each changed file.
 
 - **Code: built-in commands.** Type `/` in Code for `/init`, `/review`, `/undo`, `/compact`, `/new`, `/rename`, `/models`, `/agents`, `/copy`, `/export` and `/help`. Project commands with the same name still take priority. The scrollable menu lists up to 24 choices and scrolls with the box.
 

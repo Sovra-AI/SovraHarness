@@ -594,6 +594,38 @@ pub enum CodeToolOutcome {
     Refused(String),
     /// It was allowed but didn't work (missing file, ambiguous edit, …).
     Failed(String),
+    /// A picture read for the helper: `text` says what it is, and the pictures go
+    /// with the result, as `OpenCode` attaches them.
+    Media {
+        text: String,
+        images: Vec<MediaImage>,
+    },
+}
+
+/// A picture handed to the model with a tool result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaImage {
+    pub mime_type: String,
+    pub data: Vec<u8>,
+}
+
+/// What `read_file` gets from a picture or a document such as a PDF.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectMedia {
+    /// The document's text, or a line saying what the picture is.
+    pub text: String,
+    pub images: Vec<MediaImage>,
+}
+
+/// Pictures and PDFs, which `read_file` reads as media rather than text.
+pub fn is_media_path(path: &str) -> bool {
+    let Some((_, extension)) = path.rsplit_once('.') else {
+        return false;
+    };
+    matches!(
+        extension.to_ascii_lowercase().as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "pdf"
+    )
 }
 
 impl CodeToolOutcome {
@@ -619,6 +651,15 @@ impl CodeToolOutcome {
                 "message": format!("{reason} Don't retry it; work within the rules or ask.")
             }),
             Self::Failed(error) => json!({ "status": "error", "message": error }),
+            // The harness lifts `inline_data` into the function response's media.
+            Self::Media { text, images } => json!({
+                "status": "ok",
+                "output": text,
+                "inline_data": images
+                    .iter()
+                    .map(|image| json!({ "mime_type": image.mime_type, "data": image.data }))
+                    .collect::<Vec<_>>(),
+            }),
         }
     }
 }
@@ -750,6 +791,10 @@ pub trait ProjectFiles: Send + Sync + fmt::Debug {
             });
         }
         self.write(root, relative, text.as_bytes())
+    }
+    /// A picture's bytes or a document's text, for `read_file` on a picture or PDF.
+    fn read_media(&self, _root: &str, relative: &str) -> Result<ProjectMedia, ProjectFileError> {
+        Err(ProjectFileError::NotText(relative.to_owned()))
     }
     /// Stores the file's current state for rewind.
     fn snapshot(&self, root: &str, relative: &str) -> Result<Before, ProjectFileError>;

@@ -768,7 +768,7 @@ impl CodeHelper {
         )
         // An edit or command can wait on the developer's approval card.
         .tool_timeout(crate::terminal::TERMINAL_TOOL_TIMEOUT);
-        for tool in tools(&access) {
+        for tool in tools(&access, self.harness.model_info.accepts_images()) {
             builder = builder.tool(tool);
         }
         for tool in connected_tools(&turn.remote_tools, &access) {
@@ -779,6 +779,7 @@ impl CodeHelper {
                 builder = builder.tool(Arc::new(CodeTool {
                     kind,
                     access: Arc::clone(&access),
+                    images: false,
                 }));
             }
         }
@@ -1067,7 +1068,8 @@ impl Tool for ConnectedCodeTool {
 const TODOS_TOOL: &str = "update_todos";
 const QUESTION_TOOL: &str = "question";
 
-fn tools(access: &Arc<dyn ProjectAccess>) -> Vec<Arc<dyn Tool>> {
+/// `images`: the model takes pictures; otherwise a picture read is described.
+fn tools(access: &Arc<dyn ProjectAccess>, images: bool) -> Vec<Arc<dyn Tool>> {
     Kind::ALL
         .into_iter()
         // A subagent never gets the tool, so delegation stays one level deep.
@@ -1076,6 +1078,7 @@ fn tools(access: &Arc<dyn ProjectAccess>) -> Vec<Arc<dyn Tool>> {
             Arc::new(CodeTool {
                 kind,
                 access: Arc::clone(access),
+                images,
             }) as Arc<dyn Tool>
         })
         .collect()
@@ -1084,6 +1087,8 @@ fn tools(access: &Arc<dyn ProjectAccess>) -> Vec<Arc<dyn Tool>> {
 struct CodeTool {
     kind: Kind,
     access: Arc<dyn ProjectAccess>,
+    /// Whether the model takes pictures.
+    images: bool,
 }
 
 #[async_trait::async_trait]
@@ -1336,13 +1341,30 @@ impl Tool for CodeTool {
 
     async fn execute(&self, ctx: Arc<dyn ToolContext>, args: Value) -> adk_core::Result<Value> {
         let request = parse(self.kind, &args).map_err(adk_core::AdkError::tool)?;
-        let outcome = self.access.call(ctx.function_call_id(), request).await;
+        let outcome = without_pictures(
+            self.access.call(ctx.function_call_id(), request).await,
+            self.images,
+        );
         // What the developer typed meanwhile goes in with this result, so the helper
         // reads it before its next model call and keeps it in its history.
         Ok(sovra_core::code::inbox::with_steering(
             outcome.report_for_model(),
             &self.access.take_steering(),
         ))
+    }
+}
+
+/// A model that can't take pictures is told what it was given instead, so the
+/// request doesn't fail.
+fn without_pictures(outcome: CodeToolOutcome, images: bool) -> CodeToolOutcome {
+    match outcome {
+        CodeToolOutcome::Media {
+            text,
+            images: pictures,
+        } if !images && !pictures.is_empty() => CodeToolOutcome::Done(format!(
+            "{text}\n\nThis is a picture, and the current model can't see pictures. Ask the developer what it shows, or suggest a model that can see pictures."
+        )),
+        other => other,
     }
 }
 

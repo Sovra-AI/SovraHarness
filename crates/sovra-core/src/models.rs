@@ -461,6 +461,12 @@ impl ModelInfo {
         }
     }
 
+    /// Whether the model takes pictures. A catalogue that lists no input
+    /// modalities says nothing either way, and pictures are sent as chat sends them.
+    pub fn accepts_images(&self) -> bool {
+        self.input_modalities.is_empty() || self.lists_input("image")
+    }
+
     fn lists_input(&self, modality: &str) -> bool {
         self.input_modalities.iter().any(|value| value == modality)
     }
