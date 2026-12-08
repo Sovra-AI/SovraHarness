@@ -15,6 +15,11 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Code: built-in commands.** Type `/` in Code for `/init`, `/review`, `/undo`,
+  `/compact`, `/new`, `/rename`, `/models`, `/agents`, `/copy`, `/export` and `/help`.
+  Project commands with the same name still take priority, and the menu scrolls through
+  up to 24 choices.
+
 - **Code: answer the helper your way, and edit files yourself.** Approval cards can save an
   always-allow choice for this project or pass your correction back to the helper. Questions
   accept typed answers and multi-select. Files open in Code can be edited and saved; unsaved

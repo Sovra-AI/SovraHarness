@@ -302,6 +302,25 @@ ask (or not) as your mode says, and **Undo** covers them. Only its final report 
 back to the main helper. A helper agent can't start another one, and it doesn't use
 connected services. The main helper waits for the report before it carries on.
 
+## Built-in commands
+
+Type `/` in the Code box to see every command. A command file of your own with the
+same name (see [OpenCode commands](https://opencode.ai/docs/commands/)) takes its place.
+
+| Command | What it does |
+| --- | --- |
+| `/init` | The helper reads the project and writes or improves `AGENTS.md`; text after it says what to focus on |
+| `/review` | The helper reviews your uncommitted changes, or a commit, a branch or a PR number you add |
+| `/undo` | Puts back the files the last request changed (same as **Undo changes**) |
+| `/compact` | Summarises the conversation now to make room |
+| `/new` (`/clear`) | Starts a new project |
+| `/rename` | Renames the session; with no name it opens the name field |
+| `/models`, `/agents` | Open **More**, where the model and the permission mode are chosen |
+| `/copy` | Copies the conversation as Markdown |
+| `/export` | Saves the conversation as a Markdown file in the project and opens it; an existing file is never replaced |
+| `/help` | Lists the commands |
+| `/goal` | Keeps working toward a goal (below) |
+
 ## Keep working toward a goal
 
 Type `/goal Make the opening times easy to read on a phone, and check the tests`
