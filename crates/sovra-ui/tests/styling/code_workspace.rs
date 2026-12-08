@@ -1633,6 +1633,73 @@ fn up_and_down_step_through_what_was_sent(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn typing_an_at_offers_files_to_mention_at_every_size(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: Vec::new(),
+                sandboxed: false,
+            },
+            cx,
+        );
+        deliver(&events, CodeEvent::Opened(session("m")), cx);
+        let _ = take_files(&commands);
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-composer", "code-draft", cx);
+            window.click("code-draft", cx);
+            window.input("Explain @li", cx);
+        })
+        .unwrap();
+        settle(cx);
+        let asked =
+            std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
+                Command::Code(CodeCommand::FindFiles { query, .. }) => Some(query),
+                _ => None,
+            });
+        assert_eq!(asked.as_deref(), Some("li"));
+        deliver(
+            &events,
+            CodeEvent::FilesFound {
+                session_id: "m".into(),
+                query: "li".into(),
+                paths: vec!["src/lib.rs".into(), "src/list.rs".into()],
+                truncated: false,
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-composer", "code-mention-src/lib.rs", cx);
+            window.click("code-mention-src/lib.rs", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window
+                    .find_by_label("Describe your next code change")
+                    .value(),
+                Some("Explain @src/lib.rs ")
+            );
+            // A space ends the word, and the menu goes.
+            assert!(window.try_find("code-mention-menu").is_none());
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
 fn the_start_page_is_one_button_at_every_size(cx: &mut TestAppContext) {
     for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
         let (client, commands, events) = Client::loopback();

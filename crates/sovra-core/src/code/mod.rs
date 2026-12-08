@@ -19,6 +19,7 @@ mod glob;
 pub mod goal;
 mod headless;
 pub mod inbox;
+pub mod mention;
 mod mode;
 mod models;
 mod output;

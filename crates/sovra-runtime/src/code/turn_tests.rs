@@ -41,8 +41,16 @@ impl Memory {
 
 impl ProjectFiles for Memory {
     fn read_text(&self, _: &str, relative: &str) -> Result<String, ProjectFileError> {
-        self.get(relative)
-            .ok_or_else(|| ProjectFileError::NotFound(relative.to_owned()))
+        if let Some(text) = self.get(relative) {
+            return Ok(text);
+        }
+        // As on disk: a path that holds files is a folder.
+        let prefix = format!("{}/", relative.trim_end_matches('/'));
+        let files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
+        if files.keys().any(|path| path.starts_with(&prefix)) {
+            return Err(ProjectFileError::IsFolder(relative.to_owned()));
+        }
+        Err(ProjectFileError::NotFound(relative.to_owned()))
     }
 
     /// A seeded picture is its own bytes.
@@ -485,21 +493,31 @@ async fn pictures_are_read_as_media_and_rules_still_apply() {
     let shown = next_call(&events).await;
     assert_eq!(shown.state, CallState::Running);
     assert_eq!(next_call(&events).await.state, CallState::Done);
-    // Outside the project is refused before anything is read.
-    let outside = access
-        .call(
-            "call_1",
-            CodeToolRequest::Read {
-                path: "/etc/secret.png".into(),
-                offset: 1,
-                limit: 10,
-            },
-        )
-        .await;
+    // Outside the project asks first; declined, nothing is read.
+    let running = {
+        let access = Arc::clone(&access);
+        tokio::runtime::Handle::current().spawn(async move {
+            access
+                .call(
+                    "call_1",
+                    CodeToolRequest::Read {
+                        path: "/etc/secret.png".into(),
+                        offset: 1,
+                        limit: 10,
+                    },
+                )
+                .await
+        })
+    };
+    let asking = next_call(&events).await;
+    assert_eq!(asking.state, CallState::Asking);
     assert!(
-        !matches!(outside, CodeToolOutcome::Media { .. }),
-        "{outside:?}"
+        access
+            .shared
+            .answer(&asking.call_id, CodeAnswer::Decline)
+            .is_some()
     );
+    assert_eq!(running.await.expect("tool call"), CodeToolOutcome::Declined);
 }
 
 #[tokio::test]
@@ -1960,3 +1978,25 @@ fn a_running_commands_row_keeps_only_the_end_of_its_output() {
 
 #[path = "patch_tests.rs"]
 mod patch;
+
+#[tokio::test]
+async fn mentioned_files_and_folders_are_attached_like_opencode() {
+    let (access, memory, _) = setup(PermissionMode::Manual);
+    memory.seed("src/main.rs", "fn main() {}\n");
+    let blocks = access
+        .attach_mentions("Explain @src/lib.rs#L2 and @src, but not @coding or @missing.rs")
+        .await;
+    assert_eq!(blocks.len(), 2, "{blocks:?}");
+    assert_eq!(blocks[0], "Attached file: lib.rs\n\n    1");
+    assert!(
+        blocks[1].starts_with("Attached directory: /work/app/src\n\n"),
+        "{}",
+        blocks[1]
+    );
+    assert!(blocks[1].contains("lib.rs") && blocks[1].contains("main.rs"));
+    // Outside the project is never attached.
+    assert_eq!(
+        access.attach_mentions("@/etc/passwd").await,
+        Vec::<String>::new()
+    );
+}

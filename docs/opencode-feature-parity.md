@@ -110,7 +110,7 @@ detection; those are therefore not parity requirements.
 | Feature | Sovra | Status |
 | --- | --- | --- |
 | Multi-line, Enter sends, drafts kept | yes | Done |
-| `@file` (fuzzy, line ranges), `@folder` | `@skill` only | Missing |
+| `@file` (fuzzy, line ranges), `@folder` | `@` menu of matching files; `@path`, `@path#L10-20` and `@folder` attach as OpenCode's `Attached file:` / `Attached directory:` blocks, within read rules | Done; the menu lists files only (type a folder name yourself) |
 | Image paste, file attachments | none (headless `--file` only) | Missing |
 | `!` shell mode | none | Missing |
 | History (Up/Down) | per session, while the box is empty or showing a recalled prompt | Done |
@@ -204,4 +204,4 @@ detection; those are therefore not parity requirements.
 Done or native-equivalent today: the core edit/read/search/shell/web tools, permissions,
 configuration layers, instructions, skills, formatters, snapshots, git, goals and saved
 sessions, and typing while the helper works. The largest gaps for a person coding in
-Sovra are, in order of effect: `@file` mentions and image attachments, `/redo` and `/fork`, usage and cost, custom agents and background helpers, and an interactive terminal.
+Sovra are, in order of effect: image attachments, `/redo` and `/fork`, usage and cost, custom agents and background helpers, and an interactive terminal.
