@@ -251,6 +251,7 @@ impl RemoteReferenceClient {
                 version: PROTOCOL_VERSION,
                 generation,
                 session,
+                address,
                 ..
             }) => {
                 self.session = Some(Session {
@@ -259,6 +260,7 @@ impl RemoteReferenceClient {
                     nonce: session,
                     next: 1,
                 });
+                self.follow(address).await;
                 Ok(())
             }
             response => {
@@ -273,6 +275,37 @@ impl RemoteReferenceClient {
                 })
             }
         }
+    }
+
+    /// The desktop tells each Hello where it is now. Saving that is how this client
+    /// follows the desktop to a new network with no lookup service: the next connect
+    /// dials the fresh addresses. The key is pinned, so a desktop can only ever move
+    /// itself. A save that fails keeps the old hints; the connection is already up.
+    async fn follow(&mut self, address: PeerAddress) {
+        if self.desktop.as_ref() == Some(&address) || address.device != self.desktop_key() {
+            return;
+        }
+        // The same bounded address policy as QR enrollment.
+        let checked = PairingTicket {
+            version: PROTOCOL_VERSION,
+            address: address.clone(),
+            secret: InvitationSecret([0; 32]),
+        };
+        if checked.encode().is_err() {
+            return;
+        }
+        if crate::private_storage::write_private(&self.directory, "desktop.json", &address)
+            .await
+            .is_ok()
+        {
+            self.desktop = Some(address);
+        }
+    }
+
+    fn desktop_key(&self) -> DeviceId {
+        self.desktop
+            .as_ref()
+            .map_or(DeviceId([0; 32]), |desktop| desktop.device)
     }
 
     fn disconnect(&mut self) {

@@ -44,9 +44,17 @@ impl std::fmt::Debug for RemoteConfig {
 }
 
 pub(super) const IO_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a connected phone may stay silent before its place is given up. Long
+/// enough for a pause in use; the transport's keep-alives hold the path through
+/// carrier NATs meanwhile, so coming back needs no new relay handshake.
+pub(super) const IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 /// Phone connections served at once.
 const MAX_CONNECTIONS: usize = 16;
 const UI_TIMEOUT: Duration = Duration::from_secs(3);
+/// A computer that should be reachable tries again after a failed start (no
+/// network yet, a locked keychain): first soon, then more slowly.
+const FIRST_RETRY: Duration = Duration::from_secs(5);
+const MAX_RETRY: Duration = Duration::from_secs(60);
 
 pub(crate) struct RemoteRuntime {
     commands: Sender<RemoteCommand>,
@@ -131,6 +139,9 @@ struct Actor {
     controller: Option<Controller>,
     pending: BTreeMap<u64, Pending>,
     request_id: u64,
+    /// When to try starting again, while access should be on but is not.
+    retry_at: Option<Instant>,
+    retry_delay: Duration,
 }
 
 impl Actor {
@@ -165,12 +176,22 @@ impl Actor {
             controller: None,
             pending: BTreeMap::new(),
             request_id: 0,
+            retry_at: None,
+            retry_delay: FIRST_RETRY,
         }
     }
 
     async fn run(mut self, commands: Receiver<RemoteCommand>) {
         if self.config.is_some() {
-            self.publish().await;
+            // A paired computer that was not stopped listens from launch, so a phone
+            // away from home reaches it without anyone at the keyboard. This runs on
+            // the runtime, after the window is up, so a slow keychain delays only
+            // phone access.
+            if self.policy.starts_at_launch() {
+                self.command(RemoteCommand::Start).await;
+            } else {
+                self.publish().await;
+            }
         }
         let (messages, inbox) = async_channel::bounded(32);
         let mut tick = tokio::time::interval(Duration::from_secs(1));
@@ -191,6 +212,7 @@ impl Actor {
                     stranger_requests = 0;
                     self.make_room();
                     self.expire().await;
+                    self.retry().await;
                 }
                 finished = self.tasks.join_next(), if !self.tasks.is_empty() => {
                     if let Some(Ok(id)) = finished {
@@ -203,6 +225,7 @@ impl Actor {
                     } else if finished.is_some() {
                         self.disable().await;
                         self.state.error = Some("Phone connection worker stopped. Start remote control again.".into());
+                        self.schedule_retry();
                         self.publish().await;
                     }
                 }
@@ -248,12 +271,49 @@ impl Actor {
                     } else {
                         self.disable().await;
                         self.state.error = Some("Phone connection stopped. Start remote control again.".into());
+                        self.schedule_retry();
                         self.publish().await;
                     }
                 }
             }
         }
         self.disable().await;
+    }
+
+    /// Only while access should be on: an explicit Stop never comes back by itself.
+    fn schedule_retry(&mut self) {
+        if self.policy.starts_at_launch() {
+            self.retry_at = Some(Instant::now() + self.retry_delay);
+            self.retry_delay = (self.retry_delay * 2).min(MAX_RETRY);
+            if let Some(error) = &mut self.state.error {
+                error.push_str(" Sovra will try again shortly.");
+            }
+        }
+    }
+
+    async fn retry(&mut self) {
+        if self.endpoint.is_some() || !self.retry_at.is_some_and(|at| at <= Instant::now()) {
+            return;
+        }
+        self.retry_at = None;
+        match self.enable().await {
+            Ok(()) => {
+                self.retry_delay = FIRST_RETRY;
+                tracing::info!("phone access came back on");
+            }
+            Err(error) => {
+                self.state.error = Some(error);
+                self.schedule_retry();
+            }
+        }
+        self.publish().await;
+    }
+
+    /// Where a phone can reach this computer right now, bounded like a pairing code.
+    fn current_address(&self, endpoint: &dyn RemoteEndpoint) -> sovra_core::group::PeerAddress {
+        let mut address = endpoint.address();
+        PairingTicket::fit_addresses(&mut address.addrs);
+        address
     }
 
     /// When every connection place is taken, hangs up on the longest-connected
@@ -296,16 +356,37 @@ impl Actor {
     async fn command(&mut self, command: RemoteCommand) {
         match command {
             RemoteCommand::Start => {
-                if self.endpoint.is_none()
-                    && let Err(error) = self.enable().await
-                {
-                    self.state.error = Some(error);
+                self.retry_at = None;
+                self.retry_delay = FIRST_RETRY;
+                self.policy.set_keep_on(true);
+                if self.endpoint.is_none() {
+                    match self.enable().await {
+                        Ok(()) => {
+                            // On now either way; only the coming-back-after-restart part
+                            // is lost, and the person is told so.
+                            if let Err(error) = self.save_keep_on().await {
+                                self.state.error = Some(format!(
+                                    "Phone access is on, but won't come back on its own after a restart: {error}"
+                                ));
+                            }
+                        }
+                        Err(error) => {
+                            self.state.error = Some(error);
+                            self.schedule_retry();
+                        }
+                    }
                 }
                 self.publish().await;
             }
             RemoteCommand::Stop => {
+                self.retry_at = None;
+                self.policy.set_keep_on(false);
                 self.disable().await;
-                self.state.error = None;
+                // A stop that can't be saved would come back at the next launch: say so
+                // rather than let the person believe the computer is unreachable.
+                self.state.error = self.save_keep_on().await.err().map(|error| {
+                    format!("Phone access stopped, but may come back after a restart: {error}")
+                });
                 self.publish().await;
             }
             RemoteCommand::PairAnother => {
@@ -486,8 +567,36 @@ impl Actor {
             .config
             .as_ref()
             .ok_or("Phone control is unavailable.")?;
-        crate::private_storage::write_private(&config.directory, "phones.json", &candidate.phones())
-            .await
+        crate::private_storage::write_private(
+            &config.directory,
+            "phones.json",
+            &candidate.phones(),
+        )
+        .await?;
+        crate::private_storage::write_private(
+            &config.directory,
+            storage::KEEP_ON_FILE,
+            &candidate.keep_on(),
+        )
+        .await
+    }
+
+    /// Start and Stop change only whether access comes back at launch. The phone list
+    /// is not rewritten, so a damaged list fails pairing and forgetting, not these.
+    async fn save_keep_on(&self) -> Result<(), String> {
+        if let Some(error) = &self.storage_error {
+            return Err(error.clone());
+        }
+        let config = self
+            .config
+            .as_ref()
+            .ok_or("Phone control is unavailable.")?;
+        crate::private_storage::write_private(
+            &config.directory,
+            storage::KEEP_ON_FILE,
+            &self.policy.keep_on(),
+        )
+        .await
     }
 
     async fn expire(&mut self) {
@@ -560,7 +669,8 @@ impl Actor {
     }
 
     async fn hello(&mut self, id: u64, peer: DeviceId) -> RemoteResponse {
-        let Some(generation) = self.state.generation else {
+        let (Some(generation), Some(endpoint)) = (self.state.generation, self.endpoint.clone())
+        else {
             return access_failure(AccessError::Disabled);
         };
         if let Err(error) = self.policy.authorize(PROTOCOL_VERSION, peer, &generation.0) {
@@ -596,6 +706,7 @@ impl Actor {
             session,
             max_request_bytes: MAX_REQUEST_BYTES,
             max_response_bytes: MAX_RESPONSE_BYTES,
+            address: self.current_address(endpoint.as_ref()),
         }
     }
 

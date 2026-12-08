@@ -14,6 +14,21 @@ package version.
 
 ## [Unreleased]
 
+- **Your computer stays reachable from your phone.** Once a phone is paired, phone
+  access comes back on by itself every time Sovra starts, with a fresh activation
+  and no pairing code, until you press **Stop phone control**; Stop holds across
+  restarts too. A start that fails (no network yet, a locked keychain) and a
+  listener that stops mid-run are retried, first after 5 seconds and then at
+  growing intervals up to a minute, and the status card says so. A connected phone
+  now keeps its place for 90 seconds between requests instead of 5, with a
+  keep-alive every 10 seconds from both ends holding the path through mobile and
+  home routers, so a pause to glance at another app no longer costs a fresh relay
+  handshake. The computer publishes its direct addresses, including the port its
+  router mapped, beside its relay, and every Hello reply now tells the phone where
+  the computer is (`address`), so a phone that saves it follows the computer to a
+  new network with no lookup service; the reference client does. The remote-control
+  guide now points at the native iOS and Android apps.
+
 - **Test fix:** the terminal's new-session test reads the shell's process group
   instead of `ps -o sid`, which macOS does not have, so it passes on a Mac too.
 

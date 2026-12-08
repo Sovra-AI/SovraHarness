@@ -83,12 +83,18 @@ struct Invitation {
 
 /// Runtime clones this policy before pairing, saves the candidate phone list, then
 /// publishes the candidate only after durable success, under one serialized owner.
-/// Persist `phones()` only: activation and invitations must not survive restart.
+/// Persist `phones()` and `keep_on()` only: the activation generation and invitations
+/// must not survive restart, so a restarted computer never shows a stale pairing code.
 #[derive(Clone, Default)]
 pub struct RemoteAccess {
     phones: Vec<PairedPhone>,
     generation: Option<[u8; 32]>,
     invitation: Option<Invitation>,
+    /// Phone access comes back on its own at the next launch. Set when a phone pairs
+    /// or the person starts access; cleared only by an explicit **Stop**, never by a
+    /// failure, so a computer that lost its network or keychain for a moment is still
+    /// reachable once that is back.
+    keep_on: bool,
 }
 
 impl std::fmt::Debug for RemoteAccess {
@@ -102,8 +108,9 @@ impl std::fmt::Debug for RemoteAccess {
 }
 
 impl RemoteAccess {
-    /// Corrupt storage fails closed. Restored pairs do not activate the listener.
-    pub fn restore(phones: Vec<PairedPhone>) -> Result<Self, AccessError> {
+    /// Corrupt storage fails closed. Restored pairs do not activate the listener by
+    /// themselves: the runtime asks [`Self::starts_at_launch`] once storage is open.
+    pub fn restore(phones: Vec<PairedPhone>, keep_on: bool) -> Result<Self, AccessError> {
         if phones.len() > MAX_PHONES {
             return Err(AccessError::PhoneLimit);
         }
@@ -116,12 +123,31 @@ impl RemoteAccess {
         }
         Ok(Self {
             phones,
+            keep_on,
             ..Self::default()
         })
     }
 
     pub fn phones(&self) -> &[PairedPhone] {
         &self.phones
+    }
+
+    /// Whether access should come back on its own after a restart or a failure.
+    pub fn keep_on(&self) -> bool {
+        self.keep_on
+    }
+
+    /// `true` when the person starts access; `false` only on an explicit **Stop**.
+    pub fn set_keep_on(&mut self, keep_on: bool) {
+        self.keep_on = keep_on;
+    }
+
+    /// A paired computer that was not explicitly stopped listens from launch, so a
+    /// phone away from home can reach it without anyone at the keyboard. With no
+    /// phone paired there is nobody to let in, and listening would only show a
+    /// pairing code to an empty room.
+    pub fn starts_at_launch(&self) -> bool {
+        self.keep_on && !self.phones.is_empty()
     }
 
     pub fn generation(&self) -> Option<[u8; 32]> {
@@ -194,6 +220,9 @@ impl RemoteAccess {
             name: name.to_owned(),
         });
         self.invitation = None;
+        // Pairing is the person saying "reach this computer from my phone": it stays
+        // reachable from now on, including after restarts, until they press Stop.
+        self.keep_on = true;
         Ok(())
     }
 
