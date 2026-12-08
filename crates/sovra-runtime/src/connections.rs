@@ -1733,7 +1733,6 @@ impl Actor {
             | Event::KnowledgeMapped { .. }
             | Event::Explored { .. }
             | Event::FileIndex(_)
-            | Event::FileExplorer(_)
             | Event::Skills(_)
             | Event::Plugins(_)
             | Event::Teams(_)
