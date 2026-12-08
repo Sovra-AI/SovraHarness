@@ -14,6 +14,10 @@ package version.
 
 ## [Unreleased]
 
+- **Test:** an Internet check (run explicitly) shows a phone with no direct
+  networking staying on the same connection through a public relay after 20
+  seconds of silence, held by the computer's keep-alives alone.
+
 - **Your computer stays reachable from your phone.** Once a phone is paired, phone
   access comes back on by itself every time Sovra starts, with a fresh activation
   and no pairing code, until you press **Stop phone control**; Stop holds across
