@@ -6,8 +6,10 @@ use sha2::{Digest as _, Sha256};
 
 use crate::group::DeviceId;
 
+mod observation;
 mod session;
 mod state;
+pub use observation::observation_revision;
 pub use state::{RemoteCommand, RemoteEvent, RemoteFailure, RemoteState};
 mod transport;
 mod wire;

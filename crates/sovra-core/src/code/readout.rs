@@ -1,0 +1,291 @@
+//! What the Code page says about itself to a screen reader and to a paired phone.
+//!
+//! A phone never sees a picture of the window: it rebuilds each screen from the
+//! labelled elements Sovra reports (`docs/remote-control.md`, "Code on a phone").
+//! The names and layouts here are that contract, so they are decided in one place
+//! and pinned by tests; the phone apps read exactly these.
+
+use super::{CallState, CodeCall, DiffLineKind, FileChange, TodoItem, TodoStatus};
+
+/// The Code page as a whole; everything else here sits inside it.
+pub const WORKSPACE: &str = "Code workspace";
+/// The conversation with the helper in the open project.
+pub const CONVERSATION: &str = "Code conversation";
+/// The helper's plan for the task.
+pub const PLAN: &str = "Plan";
+/// The list of projects.
+pub const PROJECTS: &str = "Projects";
+/// The project's files.
+pub const FILES: &str = "Files";
+/// The open file, or what the helper changed in it.
+pub const VIEWER: &str = "File viewer";
+/// The choices of how much the helper may do without asking.
+pub const MODES: &str = "How much the helper may do";
+/// The settings of the open project.
+pub const MORE: &str = "More for this project";
+/// Where a board project runs.
+pub const CONNECT: &str = "Where this project runs";
+/// The goal the helper is working toward.
+pub const GOAL: &str = "Goal";
+/// Joins the parts of a step or plan item: what it is, then the state it is in.
+pub const SEPARATOR: &str = " · ";
+/// The first line of a change, before the file's path.
+pub const CHANGE_PREFIX: &str = "Changes to ";
+/// The last line of a change that has more lines than are kept.
+pub const CHANGE_CUT: &str = "More lines changed than are shown here.";
+
+/// The state of one thing the helper did, in plain words.
+pub fn step_state(state: CallState) -> &'static str {
+    match state {
+        CallState::Asking => "Waiting for you",
+        CallState::Running => "Running",
+        CallState::Background => "Running in background",
+        CallState::Done => "Done",
+        CallState::Declined => "Declined",
+        CallState::Refused => "Blocked",
+        CallState::Failed => "Didn't work",
+    }
+}
+
+/// `Edit src/lib.rs · Done`: the step, then its state after the last separator.
+pub fn step_label(call: &CodeCall) -> String {
+    format!("{}{SEPARATOR}{}", call.summary, step_state(call.state))
+}
+
+/// The state of one plan item, in plain words.
+pub fn plan_state(status: TodoStatus) -> &'static str {
+    match status {
+        TodoStatus::Pending => "To do",
+        TodoStatus::InProgress => "Doing now",
+        TodoStatus::Completed => "Done",
+        TodoStatus::Cancelled => "Dropped",
+    }
+}
+
+/// `Write the tests · Doing now`, shaped like a step.
+pub fn plan_label(item: &TodoItem) -> String {
+    format!("{}{SEPARATOR}{}", item.content, plan_state(item.status))
+}
+
+/// The mark that starts each line of a change.
+pub fn change_mark(kind: DiffLineKind) -> char {
+    match kind {
+        DiffLineKind::Added => '+',
+        DiffLineKind::Removed => '−',
+        DiffLineKind::Context => ' ',
+        DiffLineKind::Gap => '⋯',
+    }
+}
+
+/// A change as text: `Changes to <path>`, then one line per row, each starting with
+/// its mark and a space. Lines the card leaves out end it with [`CHANGE_CUT`].
+pub fn change_text(change: &FileChange) -> String {
+    let mut text = format!("{CHANGE_PREFIX}{}", change.path);
+    for line in &change.lines {
+        text.push('\n');
+        text.push(change_mark(line.kind));
+        text.push(' ');
+        text.push_str(&line.text);
+    }
+    if change.truncated {
+        text.push('\n');
+        text.push_str(CHANGE_CUT);
+    }
+    text
+}
+
+/// An open file as text: its path on the first line, then what is in it. Only as much
+/// as one reading label carries is taken, so a large file costs nothing per frame; the
+/// observation marks the label as cut when there was more.
+pub fn file_text(path: &str, text: &str) -> String {
+    let shown = match text
+        .char_indices()
+        .nth(crate::development::MAX_READING_CHARS)
+    {
+        Some((end, _)) => &text[..end],
+        None => text,
+    };
+    format!("{path}\n{shown}")
+}
+
+/// A drawing shown as a picture: there is nothing to read, so it says what it is.
+pub fn drawing_label(name: &str) -> String {
+    format!("{name}, a drawing")
+}
+
+/// `Framework: Which one do you want?` The options are named `Framework: <option>`.
+pub fn question_label(header: &str, question: &str) -> String {
+    if header.trim().is_empty() {
+        question.to_owned()
+    } else {
+        format!("{header}: {question}")
+    }
+}
+
+/// The name of one answer to a question.
+pub fn option_label(header: &str, option: &str) -> String {
+    if header.trim().is_empty() {
+        option.to_owned()
+    } else {
+        format!("{header}: {option}")
+    }
+}
+
+/// The request waiting on the Start page, said in full (the page shows a short form).
+pub fn waiting_request(request: &str, sends: bool) -> String {
+    if sends {
+        format!("Choose the folder for this and the helper starts: “{request}”")
+    } else {
+        format!("Open a project to continue: “{request}”")
+    }
+}
+
+/// The open project, and that pressing copies where it is.
+pub fn project_label(title: &str) -> String {
+    format!("Project {title}. Copy its folder path")
+}
+
+/// `Changed 2 files · +10 −3`, said after a turn that changed something.
+pub fn turn_summary(files: usize, added: usize, removed: usize) -> String {
+    format!(
+        "Changed {files} {}{SEPARATOR}+{added} −{removed}",
+        if files == 1 { "file" } else { "files" }
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::code::{CallKind, DiffLine};
+
+    fn call(summary: &str, state: CallState) -> CodeCall {
+        CodeCall {
+            call_id: "c1".into(),
+            kind: CallKind::Change,
+            summary: summary.into(),
+            state,
+            note: None,
+            output: String::new(),
+            change: None,
+        }
+    }
+
+    #[test]
+    fn a_step_ends_with_its_state_even_when_its_words_hold_the_separator() {
+        assert_eq!(
+            step_label(&call("Edit src/lib.rs", CallState::Done)),
+            "Edit src/lib.rs · Done"
+        );
+        let label = step_label(&call("Run a · b", CallState::Asking));
+        let (what, state) = label.rsplit_once(SEPARATOR).expect("separator");
+        assert_eq!((what, state), ("Run a · b", "Waiting for you"));
+        // Every state has its own words: a phone tells them apart by these.
+        let states = [
+            CallState::Asking,
+            CallState::Running,
+            CallState::Background,
+            CallState::Done,
+            CallState::Declined,
+            CallState::Refused,
+            CallState::Failed,
+        ];
+        let words: std::collections::BTreeSet<_> = states.into_iter().map(step_state).collect();
+        assert_eq!(words.len(), states.len());
+        assert!(words.iter().all(|word| !word.contains(SEPARATOR)));
+    }
+
+    #[test]
+    fn plan_items_read_like_steps() {
+        let item = TodoItem {
+            content: "Write the tests".into(),
+            status: TodoStatus::InProgress,
+        };
+        assert_eq!(plan_label(&item), "Write the tests · Doing now");
+        let words: std::collections::BTreeSet<_> = [
+            TodoStatus::Pending,
+            TodoStatus::InProgress,
+            TodoStatus::Completed,
+            TodoStatus::Cancelled,
+        ]
+        .into_iter()
+        .map(plan_state)
+        .collect();
+        assert_eq!(words.len(), 4);
+    }
+
+    #[test]
+    fn a_change_reads_as_marked_lines_under_its_path() {
+        let change = FileChange {
+            path: "src/app.rs".into(),
+            created: false,
+            added: 1,
+            removed: 1,
+            lines: vec![
+                DiffLine {
+                    kind: DiffLineKind::Context,
+                    text: "fn main() {".into(),
+                },
+                DiffLine {
+                    kind: DiffLineKind::Removed,
+                    text: "    old();".into(),
+                },
+                DiffLine {
+                    kind: DiffLineKind::Added,
+                    text: "    new();".into(),
+                },
+                DiffLine {
+                    kind: DiffLineKind::Gap,
+                    text: String::new(),
+                },
+            ],
+            truncated: true,
+        };
+        assert_eq!(
+            change_text(&change),
+            "Changes to src/app.rs\n  fn main() {\n−     old();\n+     new();\n⋯ \nMore lines changed than are shown here."
+        );
+        // Each line keeps its own text after the mark and one space, indentation included.
+        let text = change_text(&FileChange {
+            truncated: false,
+            ..change
+        });
+        assert_eq!(text.lines().count(), 5);
+        assert!(!text.contains(CHANGE_CUT));
+    }
+
+    #[test]
+    fn questions_and_answers_share_the_heading_when_there_is_one() {
+        assert_eq!(
+            question_label("Framework", "Which one?"),
+            "Framework: Which one?"
+        );
+        assert_eq!(option_label("Framework", "React"), "Framework: React");
+        assert_eq!(question_label(" ", "Which one?"), "Which one?");
+        assert_eq!(option_label("", "React"), "React");
+    }
+
+    #[test]
+    fn the_waiting_request_is_said_in_full() {
+        let request = "x".repeat(500);
+        assert!(waiting_request(&request, true).contains(&request));
+        assert!(waiting_request("a site", true).starts_with("Choose the folder"));
+        assert!(waiting_request("a site", false).starts_with("Open a project"));
+        assert!(waiting_request("a site", false).ends_with("“a site”"));
+    }
+
+    #[test]
+    fn small_sentences() {
+        assert_eq!(turn_summary(1, 3, 0), "Changed 1 file · +3 −0");
+        assert_eq!(turn_summary(2, 10, 3), "Changed 2 files · +10 −3");
+        assert_eq!(project_label("Shop"), "Project Shop. Copy its folder path");
+        assert_eq!(file_text("a/b.rs", "x\ny"), "a/b.rs\nx\ny");
+        // A large file gives one label's worth, cut on a character.
+        let large = "é".repeat(crate::development::MAX_READING_CHARS + 10);
+        let label = file_text("big.txt", &large);
+        assert_eq!(
+            label.chars().count(),
+            "big.txt\n".len() + crate::development::MAX_READING_CHARS
+        );
+        assert_eq!(drawing_label("plan.svg"), "plan.svg, a drawing");
+    }
+}

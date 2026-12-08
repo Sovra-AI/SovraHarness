@@ -61,6 +61,8 @@ impl CodeView {
         let mut panel = v_flex()
             .id("code-goal-status")
             .test_support()
+            .role(Role::Group)
+            .aria_label(readout::GOAL)
             .w_full()
             .min_w_0()
             .p(t.space.small)
@@ -80,6 +82,12 @@ impl CodeView {
                     .child(goal.objective.clone()),
             );
         if expanded {
+            let progress = format!(
+                "{} · {} of {} continuation rounds",
+                goal.reason.as_deref().unwrap_or("Working toward this goal"),
+                goal.rounds,
+                goal.max_rounds
+            );
             panel = panel
                 .child(
                     div()
@@ -91,17 +99,16 @@ impl CodeView {
                 )
                 .child(
                     div()
+                        .id("code-goal-progress")
+                        .test_support()
+                        .role(Role::Note)
+                        .aria_label(progress.clone())
                         .w_full()
                         .min_w_0()
                         .whitespace_normal()
                         .sovra_text(TextRole::Caption, cx)
                         .text_color(t.text_secondary)
-                        .child(format!(
-                            "{} · {} of {} continuation rounds",
-                            goal.reason.as_deref().unwrap_or("Working toward this goal"),
-                            goal.rounds,
-                            goal.max_rounds
-                        )),
+                        .child(progress),
                 );
         }
         panel.into_any_element()

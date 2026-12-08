@@ -1,0 +1,1178 @@
+{
+  "elements": [
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"gpui_component::title_bar::TitleBar\"), Name(\"title-bar\")]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 1280.0,
+        "height": 34.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"gpui_component::title_bar::TitleBar\"), Name(\"title-bar\"), Name(\"bar\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"remote-control-badge\")]",
+      "label": "Phone control is on. Open phone controls",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 1111.0,
+        "y": 0.0,
+        "width": 169.0,
+        "height": 33.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"gpui_component::title_bar::TitleBar\"), Name(\"title-bar\"), Name(\"bar\"), Name(\"title-bar-page\")]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 80.0,
+        "y": 7.5,
+        "width": 1031.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\")]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 0.0,
+        "y": 34.0,
+        "width": 256.0,
+        "height": 760.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\")]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 0.0,
+        "y": 34.0,
+        "width": 1280.0,
+        "height": 760.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\")]",
+      "label": "Code workspace",
+      "role": "Group",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 256.0,
+        "y": 34.0,
+        "width": 1024.0,
+        "height": 760.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"chat-history-collapse-btn\")]",
+      "label": "Collapse sidebar",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 221.0,
+        "y": 42.0,
+        "width": 22.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-toggle-sessions\")]",
+      "label": "Projects",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": false,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 264.0,
+        "y": 42.0,
+        "width": 124.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"chat-new-btn\")]",
+      "label": "Start a fresh conversation",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 78.0,
+        "width": 239.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-workspace-scroll\")]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 256.0,
+        "y": 87.0,
+        "width": 1024.0,
+        "height": 707.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-chat\")]",
+      "label": "Chat",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": false,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 122.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\")]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 122.0,
+        "width": 239.0,
+        "height": 350.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-chat\"), Name(\"label\"), NamedInteger(\"nav-label\", 0)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 38.0,
+        "y": 127.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-chat\"), Name(\"label\"), NamedInteger(\"nav-icon\", 0)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 16.0,
+        "y": 129.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-code\")]",
+      "label": "Code",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": true,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 152.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-code\"), Name(\"label\"), NamedInteger(\"nav-label\", 12)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 38.0,
+        "y": 157.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-code\"), Name(\"label\"), NamedInteger(\"nav-icon\", 12)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 16.0,
+        "y": 159.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-skills\")]",
+      "label": "Skills",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": false,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 182.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-skills\"), Name(\"label\"), NamedInteger(\"nav-label\", 6)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 38.0,
+        "y": 187.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-skills\"), Name(\"label\"), NamedInteger(\"nav-icon\", 6)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 16.0,
+        "y": 189.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-workspace-scroll\"), Name(\"code-start-title\")]",
+      "label": "What do you want to build?",
+      "role": "Heading",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 487.0,
+        "y": 203.0,
+        "width": 562.0,
+        "height": 43.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-plugins\")]",
+      "label": "Plugins",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": false,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 212.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-plugins\"), Name(\"label\"), NamedInteger(\"nav-label\", 13)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 38.0,
+        "y": 217.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-plugins\"), Name(\"label\"), NamedInteger(\"nav-icon\", 13)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 16.0,
+        "y": 219.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-team\")]",
+      "label": "Team",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": false,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 242.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-team\"), Name(\"label\"), NamedInteger(\"nav-label\", 7)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 38.0,
+        "y": 247.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-team\"), Name(\"label\"), NamedInteger(\"nav-icon\", 7)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 16.0,
+        "y": 249.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-workspace-scroll\"), Name(\"code-start-hint\")]",
+      "label": "Choose a folder, or type a path to a new one, then tell the helper what you want.",
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 427.5,
+        "y": 270.0,
+        "width": 681.0,
+        "height": 21.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-artifacts\")]",
+      "label": "Artifacts",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": false,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 272.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-artifacts\"), Name(\"label\"), NamedInteger(\"nav-label\", 8)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 38.0,
+        "y": 277.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-artifacts\"), Name(\"label\"), NamedInteger(\"nav-icon\", 8)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 16.0,
+        "y": 279.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-schedules\")]",
+      "label": "Schedules",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": false,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 302.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-schedules\"), Name(\"label\"), NamedInteger(\"nav-label\", 4)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 38.0,
+        "y": 307.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-schedules\"), Name(\"label\"), NamedInteger(\"nav-icon\", 4)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 16.0,
+        "y": 309.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-workspace-scroll\"), Name(\"code-carried\")]",
+      "label": "Choose the folder for this and the helper starts: “Build a website for our garden club”",
+      "role": "Note",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 408.0,
+        "y": 315.0,
+        "width": 720.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-groups\")]",
+      "label": "Groups",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": false,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 332.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-groups\"), Name(\"label\"), NamedInteger(\"nav-label\", 10)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 38.0,
+        "y": 337.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-groups\"), Name(\"label\"), NamedInteger(\"nav-icon\", 10)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 16.0,
+        "y": 339.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-workspace-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-start-project\")]",
+      "label": "Choose a folder…",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 526.0,
+        "y": 357.0,
+        "width": 191.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-workspace-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-keep-working\")]",
+      "label": "Keep working on Garden site",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 725.0,
+        "y": 357.0,
+        "width": 285.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"sidebar-group-ai-setup\")]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 362.0,
+        "width": 239.0,
+        "height": 26.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-models\")]",
+      "label": "Models",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": false,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 390.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-models\"), Name(\"label\"), NamedInteger(\"nav-label\", 3)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 38.0,
+        "y": 395.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-models\"), Name(\"label\"), NamedInteger(\"nav-icon\", 3)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 16.0,
+        "y": 397.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-workspace-scroll\"), Name(\"gpui_component::input::input::Input\"), Name(\"code-folder-path\")]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 552.0,
+        "y": 417.0,
+        "width": 432.0,
+        "height": 32.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-training\")]",
+      "label": "Training",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": false,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 420.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-workspace-scroll\"), Name(\"gpui_component::input::input::Input\"), Name(\"code-folder-path\"), View(EntityId(286v1)), Name(\"input-state\")]",
+      "label": "Folder path, for example ~/Projects/my-app",
+      "role": "TextInput",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 563.0,
+        "y": 423.0,
+        "width": 410.0,
+        "height": 20.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-training\"), Name(\"label\"), NamedInteger(\"nav-label\", 11)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 38.0,
+        "y": 425.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-training\"), Name(\"label\"), NamedInteger(\"nav-icon\", 11)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 16.0,
+        "y": 427.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-my-ais\")]",
+      "label": "My AIs",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": false,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 450.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-my-ais\"), Name(\"label\"), NamedInteger(\"nav-label\", 1)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 38.0,
+        "y": 455.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-my-ais\"), Name(\"label\"), NamedInteger(\"nav-icon\", 1)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 16.0,
+        "y": 457.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"chat-history-rail\")]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 489.0,
+        "width": 239.0,
+        "height": 200.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"chat-history-rail\"), Name(\"chat-history-search-box\"), Name(\"gpui_component::input::input::Input\"), Name(\"chat-history-search\")]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 33.0,
+        "y": 492.0,
+        "width": 205.0,
+        "height": 24.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"chat-history-rail\"), Name(\"chat-history-search-box\"), Name(\"gpui_component::input::input::Input\"), Name(\"chat-history-search\"), View(EntityId(47v1)), Name(\"input-state\")]",
+      "label": "Search chats",
+      "role": "TextInput",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 41.0,
+        "y": 494.0,
+        "width": 189.0,
+        "height": 20.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"chat-history-rail\"), Name(\"chat-filter-pills\")]",
+      "label": "Filter conversations",
+      "role": "RadioGroup",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 523.0,
+        "width": 239.0,
+        "height": 32.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"chat-history-rail\"), Name(\"chat-filter-pills\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"chat-filter-chats\")]",
+      "label": "Chats",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 10.0,
+        "y": 525.0,
+        "width": 116.5,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"chat-history-rail\"), Name(\"chat-filter-pills\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"chat-filter-scheduled\")]",
+      "label": "Scheduled",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 128.5,
+        "y": 525.0,
+        "width": 116.5,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"chat-history-rail\"), Name(\"chat-history-list\"), Name(\"chat-history-empty-hint\")]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 559.0,
+        "width": 239.0,
+        "height": 70.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"chat-history-rail\"), Name(\"chat-history-list\")]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 559.0,
+        "width": 239.0,
+        "height": 130.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"sidebar-tour-btn\")]",
+      "label": "Take a guided tour",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 702.0,
+        "width": 239.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"sidebar-user-profile\")]",
+      "label": "Sign out",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 742.0,
+        "width": 239.0,
+        "height": 44.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"status-model\")]",
+      "label": "Sovra",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 798.5,
+        "width": 52.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"gpui_component::title_bar::TitleBar\"), Name(\"title-bar\"), Name(\"gpui_component::title_bar::WindowControls\"), Name(\"window-controls\")]",
+      "label": null,
+      "role": null,
+      "visible": false,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 1280.0,
+        "y": 16.5,
+        "width": 0.0,
+        "height": 0.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-knowledge\")]",
+      "label": "Knowledge",
+      "role": "Button",
+      "visible": false,
+      "disabled": null,
+      "checked": false,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 480.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-knowledge\"), Name(\"label\"), NamedInteger(\"nav-label\", 2)]",
+      "label": null,
+      "role": null,
+      "visible": false,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 38.0,
+        "y": 485.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-knowledge\"), Name(\"label\"), NamedInteger(\"nav-icon\", 2)]",
+      "label": null,
+      "role": null,
+      "visible": false,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 16.0,
+        "y": 487.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-connections\")]",
+      "label": "Connections",
+      "role": "Button",
+      "visible": false,
+      "disabled": null,
+      "checked": false,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 510.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-connections\"), Name(\"label\"), NamedInteger(\"nav-label\", 9)]",
+      "label": null,
+      "role": null,
+      "visible": false,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 38.0,
+        "y": 515.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-connections\"), Name(\"label\"), NamedInteger(\"nav-icon\", 9)]",
+      "label": null,
+      "role": null,
+      "visible": false,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 16.0,
+        "y": 517.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-settings\")]",
+      "label": "Settings",
+      "role": "Button",
+      "visible": false,
+      "disabled": null,
+      "checked": false,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 8.0,
+        "y": 540.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-settings\"), Name(\"label\"), NamedInteger(\"nav-label\", 5)]",
+      "label": null,
+      "role": null,
+      "visible": false,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 38.0,
+        "y": 545.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-settings\"), Name(\"label\"), NamedInteger(\"nav-icon\", 5)]",
+      "label": null,
+      "role": null,
+      "visible": false,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 16.0,
+        "y": 547.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    }
+  ],
+  "total": 73,
+  "truncated": false,
+  "input_values": "omitted for privacy",
+  "appearance": "dark",
+  "interface_scale_percent": 100,
+  "revision": "9bc5574fe5fe47a3"
+}

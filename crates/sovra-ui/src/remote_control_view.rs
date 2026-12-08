@@ -13,7 +13,6 @@ use sovra_core::{
     development::UiRequest,
     remote_control::{ErrorCode, RemoteCommand, RemoteFailure},
 };
-use std::hash::{Hash as _, Hasher as _};
 
 #[derive(Default)]
 struct RemoteInput(bool);
@@ -200,10 +199,11 @@ pub(crate) fn execute(
             "Could not inspect this window.",
         ));
     };
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    snapshot.to_string().hash(&mut hash);
-    format!("{:?}", window.focused(cx)).hash(&mut hash);
-    let current = format!("{:016x}", hash.finish());
+    // Controls, their names and states, and the keyboard: not the text being written.
+    let current = sovra_core::remote_control::observation_revision(
+        &snapshot,
+        &format!("{:?}", window.focused(cx)),
+    );
     match &request {
         UiRequest::Inspect {} => {
             snapshot["revision"] = current.into();

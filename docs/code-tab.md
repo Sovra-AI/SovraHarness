@@ -52,6 +52,11 @@ Everything else (permission mode, model, instructions, the project's name, git) 
 behind **More** at the top right. **Projects** on the left lists your recent and archived
 projects.
 
+A paired phone shows Code as a screen of its own and can do the same things from it:
+start in a project, follow the helper as it works, allow or decline a step, answer its
+questions, stop it, undo its changes, and read the files and what it changed. What the
+phone reads of this page is in [Code on a phone](remote-control.md#code-on-a-phone).
+
 ### Starting from a board
 
 On **Plugins**, each board plugin (Raspberry Pi, BeagleBone, Small boards) asks

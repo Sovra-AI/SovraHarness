@@ -14,6 +14,29 @@ package version.
 
 ## [Unreleased]
 
+- **Code can be seen and used from your phone.** Until now a paired phone was shown
+  nothing when Sovra was on Code. Every part of the Code page now says what it is: the
+  Start page and the request waiting on it, your projects, each request and reply, each
+  step the helper takes with its change or output, a step that waits for your yes,
+  the helper's questions and their answers, its plan, what it is doing right now, the
+  files, and the file or change open in the viewer. The phone apps turn that into a Code
+  screen of their own, and screen readers on the computer read the same words.
+  - Replies, changes and command output reach a phone whole instead of being cut at
+    1,024 characters (up to 12,000 each, within one allowance per look); a text that
+    had to be cut ends with `…`. This applies to chat replies too.
+  - A helper that is still writing no longer makes the phone's **Stop**, **Allow** or
+    message box fail with "the window changed": text being written, a running clock
+    and the scrolling they cause are not a change to what can be pressed. A control
+    that appears, goes away, is renamed or changes state still is.
+  - **Choose a folder…** pressed from a phone no longer opens the computer's folder
+    window, which nobody at the phone could see or close; the page says to type the
+    folder's path instead.
+  - The current choice of how much the helper may do, the open project, the open file
+    and the open panels are now said, not only shown.
+  - What a phone reads is written down in `docs/remote-control.md` ("Code on a phone")
+    and kept as real observations in `crates/sovra-ui/tests/fixtures/phone/`, which the
+    phone apps test against.
+
 - **Your computer stays reachable from your phone.** Once a phone is paired, phone
   access comes back on by itself every time Sovra starts, with a fresh activation
   and no pairing code, until you press **Stop phone control**; Stop holds across

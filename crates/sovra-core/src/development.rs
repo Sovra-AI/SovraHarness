@@ -6,6 +6,77 @@ use serde::{Deserialize, Serialize};
 pub const MAX_TEXT_BYTES: usize = 4096;
 pub const MAX_TARGET_BYTES: usize = 2048;
 pub const MAX_ELEMENTS: usize = 1000;
+/// A control's name. Longer names are cut.
+pub const MAX_LABEL_CHARS: usize = 1024;
+/// Something that is read rather than pressed: a reply, a change, command output.
+pub const MAX_READING_CHARS: usize = 12_000;
+/// All the long reading labels of one observation together, so a long conversation
+/// cannot grow a reply without bound. Past it, reading labels are cut like names.
+pub const MAX_READING_BYTES: usize = 384 * 1024;
+/// Ends a label that was cut, so a reader can tell there was more.
+pub const CUT_MARK: char = '…';
+
+/// Roles whose label is content to read, not the name of a control. AccessKit role
+/// names, as an observation prints them.
+pub fn is_reading_role(role: Option<&str>) -> bool {
+    matches!(
+        role,
+        Some(
+            "Article"
+                | "Comment"
+                | "Code"
+                | "Figure"
+                | "Terminal"
+                | "Note"
+                | "Status"
+                | "Alert"
+                | "Legend"
+        )
+    )
+}
+
+/// Bounds the labels of one observation. Elements are offered in the order they are
+/// reported (what is on screen first), so what the person is looking at keeps its
+/// whole text when the allowance runs out.
+#[derive(Debug, Clone)]
+pub struct LabelBudget {
+    reading_bytes_left: usize,
+}
+
+impl Default for LabelBudget {
+    fn default() -> Self {
+        Self {
+            reading_bytes_left: MAX_READING_BYTES,
+        }
+    }
+}
+
+impl LabelBudget {
+    pub fn bound(&mut self, role: Option<&str>, label: &str) -> String {
+        if is_reading_role(role) && self.reading_bytes_left > 0 {
+            let read = cut(label, MAX_READING_CHARS);
+            if read.len() <= self.reading_bytes_left {
+                self.reading_bytes_left -= read.len();
+                return read;
+            }
+            // The allowance ends inside this label: it keeps a name's worth.
+            self.reading_bytes_left = 0;
+        }
+        cut(label, MAX_LABEL_CHARS)
+    }
+}
+
+/// At most `limit` characters, ending with [`CUT_MARK`] when there were more.
+fn cut(label: &str, limit: usize) -> String {
+    match label.char_indices().nth(limit) {
+        Some((end, _)) => {
+            let mut cut = label[..end].to_owned();
+            cut.push(CUT_MARK);
+            cut
+        }
+        None => label.to_owned(),
+    }
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DevelopmentState {
@@ -106,6 +177,48 @@ mod tests {
         assert!(!state.accepts("stale"));
         state.apply(&DevelopmentEvent::State(DevelopmentState::default()));
         assert!(!state.accepts("first"));
+    }
+
+    #[test]
+    fn what_is_read_keeps_far_more_text_than_a_control_name() {
+        let long = "é".repeat(MAX_READING_CHARS + 50);
+        let mut budget = LabelBudget::default();
+        // A button's name is short however long the text behind it.
+        let name = budget.bound(Some("Button"), &long);
+        assert_eq!(name.chars().count(), MAX_LABEL_CHARS + 1);
+        assert!(name.ends_with(CUT_MARK));
+        // An unlabelled-role element is a name too.
+        assert_eq!(
+            budget.bound(None, &long).chars().count(),
+            MAX_LABEL_CHARS + 1
+        );
+        // A reply is read: it keeps its text up to the reading limit, cut on a character.
+        let reply = budget.bound(Some("Article"), &long);
+        assert_eq!(reply.chars().count(), MAX_READING_CHARS + 1);
+        assert!(reply.ends_with(CUT_MARK));
+        // Text that fits is returned as it is, with no mark.
+        assert_eq!(budget.bound(Some("Article"), "Done."), "Done.");
+        assert_eq!(budget.bound(Some("Button"), "Send"), "Send");
+    }
+
+    #[test]
+    fn a_long_conversation_cannot_grow_one_observation_without_bound() {
+        let reply = "x".repeat(MAX_READING_CHARS);
+        let mut budget = LabelBudget::default();
+        let mut total = 0;
+        let mut full = 0;
+        for _ in 0..200 {
+            let bounded = budget.bound(Some("Article"), &reply);
+            total += bounded.len();
+            if bounded.len() == reply.len() {
+                full += 1;
+            } else {
+                assert_eq!(bounded.chars().count(), MAX_LABEL_CHARS + 1);
+            }
+        }
+        // What is on screen comes first and keeps its whole text; the rest is cut short.
+        assert_eq!(full, MAX_READING_BYTES / MAX_READING_CHARS);
+        assert!(total <= MAX_READING_BYTES + 200 * (MAX_LABEL_CHARS + CUT_MARK.len_utf8()));
     }
 
     #[test]

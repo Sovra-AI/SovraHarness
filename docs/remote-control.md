@@ -181,9 +181,24 @@ A `result.value` for Inspect contains `elements`, `total`, `truncated`,
 element has an opaque `target`, optional `label` and `role`, `visible`, optional
 `disabled`/`checked`/`selected`/`expanded`, and logical-coordinate `bounds`
 (`x`, `y`, `width`, `height`). Input values are intentionally omitted. Do not parse
-or construct target IDs; discard them on reconnect. A revision covers the observed
-structure and focus, not asynchronous task completion. Inspect again after each
-input and wait for a relevant visible result with a deadline.
+or construct target IDs; discard them on reconnect.
+
+A label is a control's name, cut at 1,024 characters, or something to read. What is
+read (roles `Article`, `Comment`, `Code`, `Figure`, `Terminal`, `Note`, `Status`,
+`Alert`, `Legend`) keeps up to 12,000 characters, within 384 KiB for one observation;
+elements on screen are reported first, so they keep their text when that allowance
+runs out, and the rest are cut like names. A label that was cut ends with `…`.
+
+A revision covers which elements exist, the names of the controls, whether each is
+available, its state (checked, selected, expanded), and where the keyboard is. It does
+not cover text that is read, where things are, whether something has scrolled out of
+the window, or the order of the report: a reply still being written, a running clock
+and the scrolling they cause leave it unchanged, so Stop, an answer or the message box
+stay usable while a helper works. A press is resolved from its target when it is
+delivered and lands on the control wherever that now is; a target that is hidden or
+unavailable by then is refused. A revision says nothing about asynchronous task
+completion. Inspect again after each input and wait for a relevant visible result with
+a deadline.
 
 Screenshot results contain `png`, a standard-base64 PNG thumbnail fitting within
 1600×1600 pixels. This is a snapshot, not a video stream; capture can be unavailable
@@ -199,6 +214,60 @@ types does not share Development MCP authorization. Key names follow the pinned
 GPUI keystroke parser, including `enter`, `escape`, `backspace` and modifier
 combinations. Clients must handle unsupported text/key errors without replaying
 a possibly partially delivered mutation.
+
+## Code on a phone
+
+A phone shows Code as its own screen, rebuilt from the observation like every other
+page. Everything of Code sits inside one element, and each part has a role and a name a
+phone can rely on. The names are decided in
+[`readout.rs`](../crates/sovra-core/src/code/readout.rs) and pinned by
+[`code_phone.rs`](../crates/sovra-ui/tests/styling/code_phone.rs), which also keeps real
+observations of each state in
+[`tests/fixtures/phone`](../crates/sovra-ui/tests/fixtures/phone) for the phone apps to
+test their readers against. Change a name there and the phone apps change with it.
+
+| Part | Role | Name |
+| --- | --- | --- |
+| The Code page | `Group` | `Code workspace` |
+| Start page title | `Heading` | `What do you want to build?` |
+| A request waiting for its project | `Note` | `Choose the folder for this and the helper starts: “…”`, or `Open a project to continue: “…”`, with the whole request |
+| Folder box | text input | `Folder path, for example ~/Projects/my-app`; Enter opens it |
+| The projects list | `List` | `Projects`; each project is a `Button` named `Resume <title>` (`, working` while its helper works) or `Restore <title>` |
+| The conversation | `Log` | `Code conversation` |
+| A request | `Comment` | its text |
+| A reply | `Article` | its text, as Markdown |
+| One step of the helper's work | `ListItem` | `<what it is> · <state>`; the state is after the last ` · ` and is one of `Waiting for you`, `Running`, `Running in background`, `Done`, `Declined`, `Blocked`, `Didn't work`. `expanded` is present when the step has a change or output to show; pressing the step opens or closes it |
+| What a finished step came back with | none | a few words, inside the step's bounds |
+| Why a step asks, was refused or failed | `Note` | its text, after the step |
+| A change | `Figure` | `Changes to <path>`, then one line per row starting with `+`, `−`, a space or `⋯` and one space; `More lines changed than are shown here.` ends a change with more lines than are kept |
+| Command output | `Terminal` | its text; the last lines while the command runs |
+| The answers to a step that asks | `Button` | `Allow: <what it is>`, `Allow all edits` (a file change in Manual mode), `Decline` |
+| A question | `Legend` | `<heading>: <question>`; each answer is a `Button` named `<heading>: <answer>`, then `Skip` |
+| The plan | `List` | `Plan`; inside it each item is a `ListItem` named `<item> · <state>`, the state one of `To do`, `Doing now`, `Done`, `Dropped` |
+| What the helper is doing now | `Status` | a sentence; inside its bounds the latest line of thought or output, what is done so far, and a `Timer` with how long the turn has run |
+| How a turn ended, or what it changed | `Note` (`Alert` for a failure) | its text, such as `Changed 2 files · +10 −3` |
+| The message box | multi-line text input | `Describe your next code change`; Enter sends |
+| Its buttons | `Button` | `Send`, or `Stop` while the helper works; `Undo changes` after a turn that changed files |
+| How much the helper may do | `RadioGroup` | `How much the helper may do`; the choices are `Button`s inside it, the current one `selected` |
+| The open project | `Button` | `Project <title>. Copy its folder path` |
+| The top bar | `Button` | `Projects`, `New project`, `Files`, `More: …`, `<Run> this project`, `Deploy to <board>` |
+| The files | `Group` | `Files`; `Folder <name>` and `Open <name>` buttons, indented by depth, `<n> changed by the helper`, `See the change to <name>` |
+| The open file | `Group` | `File viewer`; a `Code` element named `<path>` then the file's text, or a `Figure` with what the helper changed in it; `Back to the conversation` where the viewer takes the whole pane |
+| The project's settings | `Group` | `More for this project` |
+| Where a board project runs | `Group` | `Where this project runs` |
+| The goal | `Group` | `Goal` |
+
+The conversation is not virtualised: requests, replies and steps that have scrolled out
+of the window are still reported, with `visible` false, so a phone reads the whole
+conversation. A press needs a visible target; scroll the conversation to it first.
+
+In a window too narrow for them side by side, Code shows one of the projects list, the
+files, the file viewer or the conversation. A phone reads whichever is there and uses
+`Close`, `Back to the conversation`, `Files` and `Projects` to move between them.
+
+**Choose a folder…** opens a window of the computer's own, which a phone can neither see
+nor close. Pressed through phone control it does not open; the page says to type the
+folder's path instead. A phone offers the folder box and the projects, not that button.
 
 ## Runnable reference phone client
 

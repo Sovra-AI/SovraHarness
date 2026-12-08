@@ -29,7 +29,7 @@ use sovra_core::{
     Command, NavTab,
     code::{
         CodeCommand, CodeEvent, CodeModelChoice, CodeSessionSummary, CodeState, CodeTranscript,
-        LANGUAGES, PermissionMode,
+        LANGUAGES, PermissionMode, readout,
     },
     models::ModelKey,
 };
@@ -39,6 +39,11 @@ use crate::{
     design::{self, SovraStyled as _, Surface, TextRole},
     widgets::select::{Choice, Selector, selector},
 };
+
+/// The Start page's one question and what to do about it.
+const START_TITLE: &str = "What do you want to build?";
+const START_HINT: &str =
+    "Choose a folder, or type a path to a new one, then tell the helper what you want.";
 
 gpui_kit::actions!(
     code_workspace,
@@ -1124,6 +1129,17 @@ impl CodeView {
         if self.picking || self.pending.is_some() {
             return;
         }
+        if crate::remote_control_view::is_remote_input(cx) {
+            // The folder picker is a window of the computer's own: a phone can neither
+            // see it nor close it, and it would sit over Sovra until someone at the
+            // computer did. From a phone the folder is typed instead.
+            self.notice = Some(
+                "Type the folder's path in the box below. The folder picker only opens from the computer itself."
+                    .into(),
+            );
+            cx.notify();
+            return;
+        }
         let selection = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
             files: false,
             directories: true,
@@ -1406,6 +1422,8 @@ impl CodeView {
         div()
             .id("code-session-list")
             .test_support()
+            .role(Role::List)
+            .aria_label(readout::PROJECTS)
             .size_full()
             .min_w_0()
             .min_h_0()
@@ -1493,6 +1511,7 @@ impl CodeView {
                         design::button("code-recent", "Recent", cx)
                             .ghost()
                             .selected(!self.archived)
+                            .toggled(!self.archived)
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.archived = false;
                                 cx.notify();
@@ -1502,6 +1521,7 @@ impl CodeView {
                         design::button("code-archived", "Archived", cx)
                             .ghost()
                             .selected(self.archived)
+                            .toggled(self.archived)
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.archived = true;
                                 cx.notify();
@@ -1555,6 +1575,8 @@ impl CodeView {
                 design::button(format!("code-session-{id}"), "", cx)
                     .ghost()
                     .selected(active)
+                    // The open project, for phones and screen readers.
+                    .toggled(active)
                     .flex_1()
                     .min_w_0()
                     .h_auto()
@@ -1699,6 +1721,9 @@ impl CodeView {
                 div()
                     .id("code-workspace-scroll")
                     .test_support()
+                    // Phones and screen readers find the conversation by this.
+                    .role(Role::Log)
+                    .aria_label(readout::CONVERSATION)
                     .flex_1()
                     .min_w_0()
                     .min_h(t.layout.control_height)
@@ -1766,6 +1791,8 @@ impl CodeView {
         v_flex()
             .id("code-connect-panel")
             .test_support()
+            .role(Role::Group)
+            .aria_label(readout::CONNECT)
             .w_full()
             .min_w_0()
             .gap(t.space.small)
@@ -1834,6 +1861,8 @@ impl CodeView {
         let mut header = v_flex()
             .id("code-more-panel")
             .test_support()
+            .role(Role::Group)
+            .aria_label(readout::MORE)
             .w_full()
             .min_w_0()
             .gap(t.space.small)
@@ -2257,6 +2286,8 @@ impl CodeView {
         let mut modes = h_flex()
             .id("code-modes")
             .test_support()
+            .role(Role::RadioGroup)
+            .aria_label(readout::MODES)
             .w_full()
             .min_w_0()
             .flex_wrap()
@@ -2272,6 +2303,8 @@ impl CodeView {
                     .ghost()
                     .small()
                     .selected(session.mode == mode)
+                    // The current choice, for phones and screen readers.
+                    .toggled(session.mode == mode)
                     .tooltip(mode_description(mode))
                     .disabled(self.pending.is_some())
                     .on_click(cx.listener(move |view, _, _, cx| {
@@ -2404,32 +2437,38 @@ impl CodeView {
             .child(Icon::new(IconName::Code).size(t.layout.logo_medium))
             .child(
                 div()
+                    .id("code-start-title")
+                    .test_support()
+                    .role(Role::Heading)
+                    .aria_label(START_TITLE)
                     .sovra_text(TextRole::Display, cx)
-                    .child("What do you want to build?"),
+                    .child(START_TITLE),
             )
             .child(
                 div()
+                    .id("code-start-hint")
+                    .test_support()
+                    .aria_label(START_HINT)
                     .whitespace_normal()
                     .text_center()
                     .sovra_text(TextRole::Body, cx)
                     .text_color(t.text_secondary)
-                    .child("Choose a folder, or type a path to a new one, then tell the helper what you want."),
+                    .child(START_HINT),
             )
             .children(self.carried.as_ref().map(|carried| {
                 let request = carried.prompt.chars().take(200).collect::<String>();
                 div()
                     .id("code-carried")
                     .test_support()
+                    // The page shows a short form; the whole request is said here.
+                    .role(Role::Note)
+                    .aria_label(readout::waiting_request(&carried.prompt, carried.send))
                     .w_full()
                     .min_w_0()
                     .whitespace_normal()
                     .text_center()
                     .sovra_text(TextRole::Caption, cx)
-                    .child(if carried.send {
-                        format!("Choose the folder for this and the helper starts: “{request}”")
-                    } else {
-                        format!("Open a project to continue: “{request}”")
-                    })
+                    .child(readout::waiting_request(&request, carried.send))
             }))
             .child(
                 h_flex()
@@ -2525,6 +2564,7 @@ impl CodeView {
                 .accessibility_label("Projects")
                 .tooltip("Your projects")
                 .selected(self.panels.sessions)
+                .toggled(self.panels.sessions)
                 .on_click(cx.listener(|view, _, _, cx| {
                     view.panels.sessions = !view.panels.sessions;
                     cx.notify();
@@ -2552,6 +2592,7 @@ impl CodeView {
                 .accessibility_label("Files")
                 .tooltip("The project's files (⌘B). Click one to read it.")
                 .selected(shown)
+                .toggled(shown)
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.files_open = Some(!shown);
                     cx.notify();
@@ -2562,7 +2603,9 @@ impl CodeView {
             design::button("code-project-path", "", cx)
                 .ghost()
                 .icon(IconName::FolderOpen)
-                .accessibility_label("Copy project folder path")
+                // Names the open project at every width; the title itself is left
+                // out of a narrow bar.
+                .accessibility_label(readout::project_label(&session.title))
                 .tooltip(path.clone())
                 .children((!compact).then(|| {
                     div()
@@ -2612,6 +2655,7 @@ impl CodeView {
                 )
                 .tooltip("Permissions, model, language, instructions, name and git")
                 .selected(self.panels.strip == Strip::More)
+                .toggled(self.panels.strip == Strip::More)
                 .on_click(cx.listener(|view, _, _, cx| {
                     view.panels.strip = view.panels.strip.toggle(Strip::More);
                     cx.notify();
@@ -2692,6 +2736,9 @@ impl Render for CodeView {
         let mut root = v_flex()
             .id("code-workspace")
             .test_support()
+            // Everything a phone reads of Code sits inside this.
+            .role(Role::Group)
+            .aria_label(readout::WORKSPACE)
             .key_context("CodeWorkspace")
             .relative()
             .size_full()
@@ -2746,21 +2793,22 @@ impl Render for CodeView {
             }))
             .child(self.top_bar(&snapshot, compact, cx));
         if self.pending.is_some() || self.picking {
+            let doing = if self.picking {
+                "Choose a project folder…"
+            } else if !snapshot.loaded {
+                "Opening your sessions…"
+            } else {
+                "Saving your session…"
+            };
             root = root.child(
                 div()
                     .id("code-operation-status")
                     .test_support()
                     .role(Role::Status)
-                    .aria_label("Working on your session")
+                    .aria_label(doing)
                     .px(t.space.medium)
                     .sovra_text(TextRole::Caption, cx)
-                    .child(if self.picking {
-                        "Choose a project folder…"
-                    } else if !snapshot.loaded {
-                        "Opening your sessions…"
-                    } else {
-                        "Saving your session…"
-                    }),
+                    .child(doing),
             );
         } else if let Some(error) = self.notice.as_ref().or(snapshot.error.as_ref()) {
             root = root.child(
