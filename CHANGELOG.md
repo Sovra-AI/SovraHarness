@@ -14,6 +14,10 @@ package version.
 
 ## [Unreleased]
 
+- **Docs:** the plugin guide's table of official plugins lists all five. Raspberry
+  Pi, BeagleBone and Small boards were missing. A leftover merge marker above
+  **Add from GitHub** is gone.
+
 - **Test:** an Internet check (run explicitly) shows a phone with no direct
   networking staying on the same connection through a public relay after 20
   seconds of silence, held by the computer's keep-alives alone.
