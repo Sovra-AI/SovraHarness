@@ -1715,6 +1715,7 @@ fn a_slash_in_the_box_offers_commands_and_skills(cx: &mut TestAppContext) {
             reveal(window, "code-composer", "code-slash-review", cx);
             window.click("code-slash-review", cx);
             window.render_frame(cx);
+            reveal(window, "code-composer", "code-draft", cx);
             window.click("code-draft", cx);
             window.input("now", cx);
             window.press("enter", cx);
@@ -1730,23 +1731,26 @@ fn a_slash_in_the_box_offers_commands_and_skills(cx: &mut TestAppContext) {
         assert_eq!(sent.next(), Some(("review".to_owned(), "now".to_owned())));
         // A Skills-page skill: the helper is told about it as a mention.
         cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-composer", "code-draft", cx);
             window.click("code-draft", cx);
             window.input("/cod", cx);
             window.render_frame(cx);
             reveal(window, "code-composer", "code-slash-coding", cx);
             window.click("code-slash-coding", cx);
             window.render_frame(cx);
+            reveal(window, "code-composer", "code-draft", cx);
             window.click("code-draft", cx);
             window.input("a todo app", cx);
             window.press("enter", cx);
         })
         .unwrap();
         settle(cx);
-        let prompt = std::iter::from_fn(|| commands.try_recv().ok()).find_map(|c| match c {
-            Command::Code(CodeCommand::Send { prompt, .. }) => Some(prompt),
+        let sent: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        let prompt = sent.iter().find_map(|c| match c {
+            Command::Code(CodeCommand::Send { prompt, .. }) => Some(prompt.clone()),
             _ => None,
         });
-        assert_eq!(prompt.as_deref(), Some("@coding a todo app"));
+        assert_eq!(prompt.as_deref(), Some("@coding a todo app"), "{sent:?}");
         // Built-in commands: the menu lists them, and each does its job. Draft saves
         // come and go in between.
         let action = |commands: &async_channel::Receiver<Command>| {
