@@ -33,6 +33,29 @@ package version.
   offline; `dist` and the Release workflow refuse to build without it. New crate
   `sovra-embed`.
 
+- **Docs:** the plugin guide's table of official plugins lists all five. Raspberry
+  Pi, BeagleBone and Small boards were missing. A leftover merge marker above
+  **Add from GitHub** is gone.
+
+- **Test:** an Internet check (run explicitly) shows a phone with no direct
+  networking staying on the same connection through a public relay after 20
+  seconds of silence, held by the computer's keep-alives alone.
+
+- **Your computer stays reachable from your phone.** Once a phone is paired, phone
+  access comes back on by itself every time Sovra starts, with a fresh activation
+  and no pairing code, until you press **Stop phone control**; Stop holds across
+  restarts too. A start that fails (no network yet, a locked keychain) and a
+  listener that stops mid-run are retried, first after 5 seconds and then at
+  growing intervals up to a minute, and the status card says so. A connected phone
+  now keeps its place for 90 seconds between requests instead of 5, with a
+  keep-alive every 10 seconds from both ends holding the path through mobile and
+  home routers, so a pause to glance at another app no longer costs a fresh relay
+  handshake. The computer publishes its direct addresses, including the port its
+  router mapped, beside its relay, and every Hello reply now tells the phone where
+  the computer is (`address`), so a phone that saves it follows the computer to a
+  new network with no lookup service; the reference client does. The remote-control
+  guide now points at the native iOS and Android apps.
+
 - **Test fix:** two checks no longer depend on how fast the computer is. The
   saved-link check waits for the link to start before it speaks through it, and
   the unclaimed training packet check waits to be told the packet was made and

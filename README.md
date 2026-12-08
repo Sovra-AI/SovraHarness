@@ -349,9 +349,10 @@ the [documentation](docs/README.md) for current behavior, and the
   [Models](docs/models.md#choose-an-ai-by-how-hard-the-question-is).
 - Website hosting supports static output; server backends and server-side
   rendering are not hosted. Hosting stops when Sovra closes.
-- Phone control pairs with the [SovraiOS](https://github.com/Sovra-AI/SovraiOS) and
+- Phone control pairs with the [SovraiOSNative](https://github.com/Sovra-AI/SovraiOSNative) and
   [SovraAndroid](https://github.com/Sovra-AI/SovraAndroid) apps, built from source;
-  no store release is published. Groups support borrowing another computer's AI for chat; embedding and indexing work are not handed off.
+  no store release is published. Once a phone is paired the computer stays reachable
+  from it, including after a restart, until you press **Stop phone control**. Groups support borrowing another computer's AI for chat; embedding and indexing work are not handed off.
 - Training teaches small built-in models, or a helper on one of three listed
   open AI models, from text you choose; other pretrained models cannot be
   imported. A run started with your group sends
