@@ -234,6 +234,8 @@ struct FakeAccess {
     plan_open: usize,
     /// How long every call takes (a long command, an unanswered approval card).
     takes: Option<std::time::Duration>,
+    /// What the developer typed while the helper worked, handed over once.
+    steering: Mutex<Vec<String>>,
 }
 
 #[async_trait::async_trait]
@@ -244,6 +246,10 @@ impl ProjectAccess for FakeAccess {
 
     fn plan_open(&self) -> usize {
         self.plan_open
+    }
+
+    fn take_steering(&self) -> Vec<String> {
+        std::mem::take(&mut *self.steering.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     async fn call(&self, call_id: &str, request: CodeToolRequest) -> CodeToolOutcome {
@@ -284,6 +290,14 @@ async fn run(
     steps: Vec<Step>,
     turns: &[CodeTurn],
 ) -> (Arc<ScriptLlm>, Arc<FakeAccess>, Vec<CodeDelta>, String) {
+    run_with(steps, turns, FakeAccess::default()).await
+}
+
+async fn run_with(
+    steps: Vec<Step>,
+    turns: &[CodeTurn],
+    access: FakeAccess,
+) -> (Arc<ScriptLlm>, Arc<FakeAccess>, Vec<CodeDelta>, String) {
     let llm = Arc::new(ScriptLlm {
         steps,
         requests: Mutex::new(Vec::new()),
@@ -294,7 +308,7 @@ async fn run(
         vec![],
     )
     .expect("harness");
-    let access = Arc::new(FakeAccess::default());
+    let access = Arc::new(access);
     let helper = harness.code_helper("code-1", Arc::clone(&access) as Arc<dyn ProjectAccess>);
     let (tx, rx) = async_channel::unbounded();
     let mut reply = String::new();
@@ -354,6 +368,48 @@ async fn a_turn_reads_edits_and_reports_through_project_access() {
         "Changed `add` in src/lib.rs:1; the test run was declined."
     );
     assert!(deltas.contains(&CodeDelta::Text(reply)));
+}
+
+#[tokio::test]
+async fn a_message_typed_during_a_tool_call_reaches_the_next_model_call() {
+    let access = FakeAccess {
+        steering: Mutex::new(vec!["Use tabs, not spaces.".into()]),
+        ..FakeAccess::default()
+    };
+    let (llm, _, _, reply) = run_with(
+        vec![
+            Step::Call("read_file", json!({ "path": "src/lib.rs" })),
+            Step::Say("Switched to tabs."),
+        ],
+        &[turn("Tidy src/lib.rs", PermissionMode::Manual)],
+        access,
+    )
+    .await;
+    let requests = llm.requests.lock().unwrap_or_else(PoisonError::into_inner);
+    // It rode on the read's result: no extra model call, and it stays in history.
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert!(requests[1].contains("developer_message"));
+    assert!(requests[1].contains("Use tabs, not spaces."));
+    assert_eq!(reply, "Switched to tabs.");
+}
+
+#[tokio::test]
+async fn a_message_typed_during_the_last_step_continues_the_turn() {
+    let access = FakeAccess {
+        steering: Mutex::new(vec!["Also add a README.".into()]),
+        ..FakeAccess::default()
+    };
+    let (llm, _, _, reply) = run_with(
+        vec![Step::Say("Tidied it."), Step::Say("Added the README.")],
+        &[turn("Tidy src/lib.rs", PermissionMode::Manual)],
+        access,
+    )
+    .await;
+    let requests = llm.requests.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert!(!requests[0].contains("Also add a README."));
+    assert!(requests[1].contains("Also add a README."));
+    assert_eq!(reply, "Added the README.");
 }
 
 #[tokio::test]

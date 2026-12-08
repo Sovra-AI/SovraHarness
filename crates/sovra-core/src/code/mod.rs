@@ -18,6 +18,7 @@ mod git;
 mod glob;
 pub mod goal;
 mod headless;
+pub mod inbox;
 mod mode;
 mod models;
 mod output;
@@ -285,10 +286,29 @@ pub enum CodeCommand {
     Archive {
         session_id: String,
     },
-    /// Starts a helper turn with `prompt` in this session's folder.
+    /// Starts a helper turn with `prompt` in this session's folder. While a turn
+    /// runs, the message is steered in before the helper's next model call
+    /// ([`inbox::Delivery::Steer`]) and [`CodeEvent::Inbox`] shows it waiting.
     Send {
         session_id: String,
         prompt: String,
+    },
+    /// Like [`CodeCommand::Send`], but while a turn runs the message waits until
+    /// the turn ends and goes out as the next request ([`inbox::Delivery::Queue`]).
+    Queue {
+        session_id: String,
+        prompt: String,
+    },
+    /// Takes a waiting message back out. Answers with [`CodeEvent::Inbox`].
+    Unqueue {
+        session_id: String,
+        id: u64,
+    },
+    /// Sends a waiting message now: steered in at the next step while a turn runs,
+    /// or as a new request when none does.
+    SendQueued {
+        session_id: String,
+        id: u64,
     },
     /// Sets, pauses, resumes, clears or describes this session's coding goal.
     Goal {
@@ -521,6 +541,17 @@ pub enum CodeEvent {
     SessionIdle {
         session_id: String,
     },
+    /// The messages waiting for this session's helper, oldest first.
+    Inbox {
+        session_id: String,
+        messages: Vec<inbox::QueuedMessage>,
+    },
+    /// A waiting message reached the helper mid-turn: it shows in the conversation
+    /// where the helper read it.
+    Steered {
+        session_id: String,
+        prompt: String,
+    },
     /// Streamed reply text; `thinking` marks reasoning shown only on request.
     Delta {
         session_id: String,
@@ -677,6 +708,8 @@ pub struct CodeState {
     pub files: BTreeMap<String, SessionFiles>,
     /// Boards being set up for Deploy, by `user@address`.
     pub board_access: BTreeMap<String, board_access::BoardAccess>,
+    /// Messages typed while the helper works, by session.
+    pub inbox: BTreeMap<String, Vec<inbox::QueuedMessage>>,
 }
 
 /// At most this many file tabs stay open; the oldest closes first.
@@ -901,6 +934,19 @@ impl CodeState {
                 transcript.notice("Continuing after a background command finished…");
             }
             CodeEvent::SessionIdle { .. } => {}
+            CodeEvent::Inbox {
+                session_id,
+                messages,
+            } => {
+                if messages.is_empty() {
+                    self.inbox.remove(session_id);
+                } else {
+                    self.inbox.insert(session_id.clone(), messages.clone());
+                }
+            }
+            CodeEvent::Steered { session_id, prompt } => {
+                self.transcript(session_id).steered(prompt);
+            }
             CodeEvent::Delta {
                 session_id,
                 thinking,

@@ -74,7 +74,7 @@ detection; those are therefore not parity requirements.
 | Timeline / jump to message | none | Missing (S08) |
 | Export Markdown/JSON, copy transcript, import | Markdown export and copy; no JSON or import | Partial (S08) |
 | Delete session | archive only | Missing |
-| Steer / queue a prompt while busy, queued-prompt list | refused while busy | Missing (S07) |
+| Steer / queue a prompt while busy, queued-prompt list | Enter steers, ⌘Enter queues; list with Send now / Remove; Stop holds | Done (S07); waiting messages are not kept across a restart, and there is no setting to make Enter queue |
 | Interrupt (Esc twice) | Stop button | Done |
 | Compaction auto + manual `/compact` | auto after turn; manual command without UI | Partial (M01) |
 | Compaction settings (`auto`, `buffer`, `keep.tokens`, background) | fixed 15 %/16k | Missing (M01) |
@@ -203,7 +203,6 @@ detection; those are therefore not parity requirements.
 
 Done or native-equivalent today: the core edit/read/search/shell/web tools, permissions,
 configuration layers, instructions, skills, formatters, snapshots, git, goals and saved
-sessions. The largest gaps for a person coding in Sovra are, in order of effect:
-steering while the helper works,
-`@file` mentions and image attachments, `/redo` and `/fork`, usage and cost, the `patch` tool and
+sessions, and typing while the helper works. The largest gaps for a person coding in
+Sovra are, in order of effect: `@file` mentions and image attachments, `/redo` and `/fork`, usage and cost, the `patch` tool and
 search options, custom agents and background helpers, and an interactive terminal.

@@ -143,6 +143,19 @@ after 30 seconds unless the helper asks for longer (two minutes at most).
 To stop or limit fetching, add a `webfetch` rule to the project's `opencode.json`;
 "Always allow this" on a card saves the whole site.
 
+## Keep typing while it works
+
+You don't have to wait for the helper. Type in the box while it works:
+
+- **Enter** (or **Send**) gives the message to the helper at its next step, as OpenCode's
+  *steer* does. It shows in the conversation where the helper read it.
+- **⌘Enter** (Ctrl+Enter on Windows and Linux) waits until the helper finishes, then
+  goes out as your next request, as OpenCode's *queue* does.
+
+Waiting messages are listed above the box. **Send now** moves a waiting message up to the
+helper's next step; **×** removes it. **Stop** keeps them: nothing you typed slips into a
+later request unless you send it. Command files (`/name`) wait until the helper is idle.
+
 ## Answer the helper's questions
 
 When a choice is yours to make, the helper can stop and ask. The question appears

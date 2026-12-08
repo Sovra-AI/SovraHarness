@@ -394,6 +394,40 @@ fn a_question_card_opens_closes_and_never_outlives_its_turn() {
 }
 
 #[test]
+fn a_steered_message_joins_the_running_turn_and_the_inbox_clears() {
+    use crate::code::inbox::{Delivery, QueuedMessage};
+    let mut state = CodeState::default();
+    state.apply(&CodeEvent::TurnStarted {
+        session_id: "s1".into(),
+        prompt: "Tidy the project".into(),
+    });
+    state.apply(&CodeEvent::Inbox {
+        session_id: "s1".into(),
+        messages: vec![QueuedMessage {
+            id: 1,
+            text: "Use tabs".into(),
+            delivery: Delivery::Steer,
+        }],
+    });
+    assert_eq!(state.inbox["s1"].len(), 1);
+    state.apply(&CodeEvent::Steered {
+        session_id: "s1".into(),
+        prompt: "Use tabs".into(),
+    });
+    state.apply(&CodeEvent::Inbox {
+        session_id: "s1".into(),
+        messages: Vec::new(),
+    });
+    assert!(!state.inbox.contains_key("s1"));
+    let transcript = &state.transcripts["s1"];
+    assert!(transcript.running);
+    assert_eq!(
+        transcript.entries.last(),
+        Some(&crate::code::CodeEntry::Prompt("Use tabs".into()))
+    );
+}
+
+#[test]
 fn manual_compaction_marks_busy_without_inventing_a_user_turn() {
     let mut state = CodeState::default();
     state.apply(&CodeEvent::TurnStarted {

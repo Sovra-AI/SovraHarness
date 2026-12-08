@@ -14,6 +14,12 @@ package version.
 
 ## [Unreleased]
 
+- **Code: keep typing while the helper works.** Enter gives a message to the helper at
+  its next step (it rides on the next tool result, or the turn carries on with it), and
+  ⌘Enter waits until the turn ends and then sends it, after OpenCode's steer and queue.
+  Waiting messages show above the box with **Send now** and **Remove**; Stop keeps them
+  without letting them slip into another request.
+
 - **Code: OpenCode's built-in commands.** Type `/` in the Code box: `/init` (write or
   improve `AGENTS.md`, using OpenCode's own request), `/review` (review uncommitted
   changes, a commit, a branch or a PR), `/undo`, `/compact`, `/new`, `/rename`,

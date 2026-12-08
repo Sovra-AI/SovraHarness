@@ -564,6 +564,11 @@ pub trait ProjectAccess: Send + Sync + fmt::Debug {
     fn plan_open(&self) -> usize {
         0
     }
+    /// Messages the developer steered in while the helper worked, taken for the
+    /// next model call; each is handed over once. Subagents get none.
+    fn take_steering(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// Checks the request, asks the developer when needed, runs it and reports.
     /// Dropping the future abandons the approval wait or stops the command.
     async fn call(&self, call_id: &str, request: CodeToolRequest) -> CodeToolOutcome;

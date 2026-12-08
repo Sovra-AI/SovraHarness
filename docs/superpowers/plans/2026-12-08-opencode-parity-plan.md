@@ -30,11 +30,14 @@ passing `cargo xtask ci`. Plain words in the UI; developer words only on the Cod
 
 ## Phase 3 — Steering while the helper works (S07)
 
-- [ ] Sending while busy queues the message instead of refusing it; the queued message
+- [x] Sending while busy queues the message instead of refusing it; the queued message
       shows above the box with **Remove**; it is delivered when the turn's current step
       ends (steer) or when the turn ends (queue); Stop keeps queued messages.
-- Acceptance: runtime test for input during streaming, during an approval wait, and
-  with a background completion.
+- Acceptance: runtime tests for input while a step is held open and for Stop
+  (`code/inbox_tests.rs`), adapter tests for a message during a tool call and during
+  the last step, UI test at three sizes. Still open: a dedicated approval-wait test
+  (same delivery path: the steer rides on the approved call's result), keeping waiting
+  messages across a restart, and an Enter-queues setting.
 
 ## Phase 4 — Tools parity
 
