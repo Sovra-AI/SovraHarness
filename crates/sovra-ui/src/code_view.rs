@@ -1037,6 +1037,27 @@ impl CodeView {
             cx.notify();
             return;
         }
+        // `!command` runs it yourself, as OpenCode's shell mode does.
+        if let Some(command) = prompt.trim_start().strip_prefix('!')
+            && !command.trim().is_empty()
+        {
+            if self.is_running(session_id, cx) {
+                self.notice =
+                    Some("The helper is still working. Run the command when it finishes.".into());
+                cx.notify();
+                return;
+            }
+            self.dispatch(
+                CodeCommand::Shell {
+                    session_id: session_id.to_owned(),
+                    command: command.trim().to_owned(),
+                },
+                cx,
+            );
+            self.recalled.remove(session_id);
+            self.clear_draft(session_id, window, cx);
+            return;
+        }
         let project_command = matches!(
             self.slash_target(session_id, &prompt, cx),
             Some(SlashTarget::Command { .. })

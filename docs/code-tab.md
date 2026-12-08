@@ -158,6 +158,10 @@ Type **@** and part of a file name to mention a file: pick it from the list, and
 helper gets that file's text with your request, as OpenCode attaches it. `@src/app.rs#L10-20`
 sends only those lines, and `@src` lists a folder. Files your rules hide are never sent.
 
+Start a line with **!** to run a command yourself, such as `!cargo test`: it runs in the
+project folder without the helper, the output shows in the conversation, and the helper
+reads it with your next request. A rule that forbids the command still applies.
+
 **Up** in an empty box brings back what you sent before, newest first; **Down** goes the
 other way. With text of your own in the box, the arrows move the cursor as usual.
 

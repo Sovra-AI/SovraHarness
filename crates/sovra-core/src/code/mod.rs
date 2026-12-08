@@ -302,6 +302,13 @@ pub enum CodeCommand {
         session_id: String,
         prompt: String,
     },
+    /// `!command` in the box: runs it in the project folder without the model, as
+    /// `OpenCode`'s shell mode does. The conversation shows it and its output, and
+    /// the helper reads the output with the next request. A deny rule still holds.
+    Shell {
+        session_id: String,
+        command: String,
+    },
     /// Takes a waiting message back out. Answers with [`CodeEvent::Inbox`].
     Unqueue {
         session_id: String,

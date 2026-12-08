@@ -211,6 +211,14 @@ enum Report {
         branch: String,
         result: Result<git::CreatedWorktree, String>,
     },
+    /// A `!command` finished (or couldn't start).
+    Shell {
+        session_id: String,
+        generation: u64,
+        call: Box<sovra_core::code::CodeCall>,
+        command: String,
+        output: Result<String, String>,
+    },
     WorktreeRemoved {
         session_id: String,
         result: Result<(), String>,
@@ -223,6 +231,7 @@ enum Report {
 fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
     match command {
         CodeCommand::Send { session_id, .. }
+        | CodeCommand::Shell { session_id, .. }
         | CodeCommand::Queue { session_id, .. }
         | CodeCommand::SendQueued { session_id, .. }
         | CodeCommand::Goal { session_id, .. }
@@ -319,6 +328,7 @@ impl CodeRuntime {
                 git: HashMap::new(),
                 browse: HashMap::new(),
                 slash_runs: HashMap::new(),
+                shell_runs: std::collections::HashSet::new(),
                 reports,
                 finished,
                 background,
@@ -443,6 +453,8 @@ struct Actor {
     /// A slash command whose shell blocks are running, per session, numbered so a
     /// stopped one's late answer is ignored.
     slash_runs: HashMap<String, (u64, tokio::task::JoinHandle<()>)>,
+    /// Sessions whose `slash_runs` entry is a `!command` showing as a running turn.
+    shell_runs: std::collections::HashSet<String>,
     reports: Sender<Report>,
     finished: Sender<Finished>,
     background: Sender<String>,
@@ -532,6 +544,25 @@ impl Actor {
                 if let Err(message) = self.send(session_id, prompt).await {
                     self.emit(CodeEvent::Error(message)).await;
                 }
+            }
+            Report::Shell {
+                session_id,
+                generation,
+                call,
+                command,
+                output,
+            } => {
+                if self
+                    .slash_runs
+                    .get(&session_id)
+                    .is_none_or(|(current, _)| *current != generation)
+                {
+                    return;
+                }
+                self.slash_runs.remove(&session_id);
+                self.shell_runs.remove(&session_id);
+                self.shell_finished(&session_id, *call, &command, output)
+                    .await;
             }
             Report::WorktreeMade {
                 session_id,
@@ -905,8 +936,21 @@ impl Actor {
                 self.paused_background.insert(session_id.clone());
                 let paused = self.pause_goal(&session_id, "Stopped by the user").await;
                 self.settle_turn(&session_id, None).await;
+                // A stopped `!command` ends its turn here; its task is gone.
+                if self.shell_runs.remove(&session_id) {
+                    self.emit(CodeEvent::TurnEnded {
+                        session_id: session_id.clone(),
+                        error: Some("Stopped.".into()),
+                        undoable: false,
+                    })
+                    .await;
+                }
                 paused?;
             }
+            CodeCommand::Shell {
+                session_id,
+                command,
+            } => self.shell(session_id, command).await?,
             CodeCommand::Answer {
                 session_id,
                 call_id,
@@ -1771,6 +1815,120 @@ impl Actor {
             .formatters
             .replace(config.formatter.clone().unwrap_or_default());
         Ok(live)
+    }
+
+    /// Runs a `!command` the developer typed, in a task of its own.
+    async fn shell(&mut self, session_id: String, command: String) -> Result<(), String> {
+        let command = command.trim().to_owned();
+        if command.is_empty() {
+            return Err("Type a command after the !.".into());
+        }
+        let index = self.index(&session_id)?;
+        let session = self.book.sessions[index].clone();
+        if session.archived {
+            return Err("Resume this session before running a command.".into());
+        }
+        let folder = PathBuf::from(&session.folder);
+        let (_, loaded) = self.configured_instructions(&folder).await?;
+        self.live(&session, &loaded.config).await?;
+        if self.busy(&session_id) {
+            return Err("The helper is still working. Stop it or wait for it to finish.".into());
+        }
+        // Typing it is the approval; a deny rule still holds.
+        let request = sovra_core::code::CodeToolRequest::Command {
+            command: command.clone(),
+            description: String::new(),
+            timeout_secs: 0,
+            background: false,
+            workdir: String::new(),
+        };
+        let context = sovra_core::code::CheckContext {
+            mode: session.mode,
+            sandboxed: false,
+            os: sovra_core::terminal::HostOs::current(),
+        };
+        if let Some(live) = self.live.get(&session_id)
+            && request.actions(&session.folder).iter().any(|action| {
+                matches!(
+                    live.shared.decision(action, context),
+                    sovra_core::code::Decision::Deny(_)
+                )
+            })
+        {
+            return Err(format!("This project's rules don't allow `{command}`."));
+        }
+        self.generation += 1;
+        let generation = self.generation;
+        self.emit(CodeEvent::TurnStarted {
+            session_id: session_id.clone(),
+            prompt: format!("!{command}"),
+        })
+        .await;
+        let call = sovra_core::code::CodeCall {
+            call_id: format!("shell-{generation}"),
+            kind: sovra_core::code::CallKind::Command,
+            summary: format!("Run {command}"),
+            state: sovra_core::code::CallState::Running,
+            note: None,
+            output: String::new(),
+            change: None,
+            more_changes: Vec::new(),
+        };
+        self.emit(CodeEvent::Call {
+            session_id: session_id.clone(),
+            call: call.clone(),
+        })
+        .await;
+        let reports = self.reports.clone();
+        let id = session_id.clone();
+        let task = self.spawner.spawn(async move {
+            let output = slash::run_block(&folder, &command).await;
+            let _ = reports
+                .send(Report::Shell {
+                    session_id: id,
+                    generation,
+                    call: Box::new(call),
+                    command,
+                    output,
+                })
+                .await;
+        });
+        self.slash_runs
+            .insert(session_id.clone(), (generation, task));
+        self.shell_runs.insert(session_id);
+        Ok(())
+    }
+
+    /// Shows a `!command`'s output and keeps it for the helper's next request.
+    async fn shell_finished(
+        &mut self,
+        session_id: &str,
+        mut call: sovra_core::code::CodeCall,
+        command: &str,
+        output: Result<String, String>,
+    ) {
+        let (state, text) = match output {
+            Ok(text) => (sovra_core::code::CallState::Done, text),
+            Err(message) => (sovra_core::code::CallState::Failed, message),
+        };
+        call.state = state;
+        call.output = sovra_core::code::output_tail(&text);
+        self.emit(CodeEvent::Call {
+            session_id: session_id.to_owned(),
+            call,
+        })
+        .await;
+        if let Some(live) = self.live.get(session_id) {
+            live.shared.push_notice(format!(
+                "The developer ran `{command}` in the project folder themselves. Output:\n{text}"
+            ));
+        }
+        self.emit(CodeEvent::TurnEnded {
+            session_id: session_id.to_owned(),
+            error: None,
+            undoable: false,
+        })
+        .await;
     }
 
     /// Whether the session's helper is working (or about to), so a message waits.

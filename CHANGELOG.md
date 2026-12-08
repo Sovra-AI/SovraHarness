@@ -14,6 +14,11 @@ package version.
 
 ## [Unreleased]
 
+- **Code: run a command yourself with !.** `!cargo test` in the Code box runs it in the
+  project folder without the helper, as OpenCode's shell mode does; the output shows in
+  the conversation and the helper reads it with your next request. Stop ends it, and a
+  rule that forbids the command still applies.
+
 - **Code: mention files with @.** Typing `@` and part of a name lists matching project
   files; the request then carries each mentioned file (or only `#L10-20` of it, or a
   folder's listing) as OpenCode attaches them, within the session's read rules and a
