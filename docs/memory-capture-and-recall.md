@@ -105,9 +105,28 @@ The extractor is told to name the person `user` on every fact about them, so the
 profile can find them.
 
 Fact ranking uses reciprocal rank fusion, then applies item/byte limits and source
-validation. Meaning search is optional and needs an approved embedding service;
-raw episodes are not embedded. Related facts can supplement primary matches.
-Historical queries omit the current-fact background leg.
+validation. Meaning search uses a **search helper**; raw episodes are not embedded.
+Related facts can supplement primary matches. Historical queries omit the
+current-fact background leg.
+
+### Search helpers
+
+| Helper | Where saved details go | When it is on |
+| --- | --- | --- |
+| Built into Sovra | Nowhere. A small model compiled into the app turns each saved detail and question into numbers on this computer. | From the start, for anyone who has never chosen a helper. |
+| A service chosen in Models | To that service (Ollama `/api/embed` or a compatible `/embeddings`), including details saved later. | Only after the person chooses it. |
+
+Turning search by meaning off is a choice too: it stays off until the person
+chooses a helper again. A chosen service is never replaced by the built-in helper.
+Each choice has its own index, so two helpers' numbers are never compared.
+
+The built-in model averages word vectors, so it scores lower than a service model
+and has its own gate: a saved detail counts as a match at 0.18 similarity (0.6 for
+a service), and only while it is within 0.12 of the best match for that question.
+It knows English words. Text it has no words for, such as another script, is kept
+and found by matching words, never by meaning. A copy of Sovra built without the
+model (a development build made offline) has no built-in helper: the picker does
+not offer one, and the log says why.
 
 The injected context is labelled untrusted data. It is attached to that request,
 not permanently appended to provider history. Source quotes are retained whole;
@@ -175,4 +194,5 @@ return empty context rather than blocking or inventing remembered facts.
 | Durable jobs and storage lifecycle | [ingestion adapter](../crates/sovra-store-surreal/src/ingestion.rs), [lifecycle](../crates/sovra-store-surreal/src/lifecycle.rs) |
 | Assistant capture and lineage | [runtime capture](../crates/sovra-runtime/src/memory_capture.rs), [dependency tracker](../crates/sovra-core/src/memory/dependencies.rs) |
 | Request context and lookup tools | [ADK recall](../crates/sovra-adk/src/recall.rs) |
+| Search helpers and their match gates | [core semantic](../crates/sovra-core/src/memory/semantic.rs), [runtime worker](../crates/sovra-runtime/src/memory_semantic.rs), [built-in model](../crates/sovra-embed/src/lib.rs) |
 | Review controls | [Knowledge guide](knowledge.md) |

@@ -27,6 +27,7 @@ The engineering rules are in [AGENTS.md](../AGENTS.md).
 | `sovra-laya` | Laya, the local decision model that sorts messages by difficulty: the `laya-candle` port and its candle tensor stack behind the core `DifficultyJudge`/`LayaLoader` ports. Runs on the processor inside the executable; the runtime downloads and verifies its weights. The only crate naming `laya-candle`. |
 | `sovra-tune` | The engine for real AI models behind the core `TuneEngine` port: reads a downloaded open chat model (Llama or Qwen2 layout) from `safetensors` and `tokenizer.json`, teaches a small helper on top with the model frozen, and writes replies. On the processor, with the candle tensor stack Laya already brings, so it adds no second tensor library. The only crate naming `candle-core`, `candle-nn`, `tokenizers` and `safetensors`. |
 | `sovra-train` | Burn training engine behind the core `TrainingEngine` port: built-in byte-level models on the processor or a checked graphics card, work packets, text writing, saved-run format, and the hardware probe. The only crate naming `burn` and `sysinfo`. |
+| `sovra-embed` | The search helper built into Sovra: Model2Vec static embeddings (`minishlab/potion-retrieval-32M`, MIT) compiled into the executable behind the core `TextEmbedder` port, so saved details are found by meaning with no network and nothing sent to a service. `cargo xtask fetch-embedder` produces its model from a pinned, checksummed download; it is never committed. |
 | `xtask` | Checks, development launch, hooks, and packaging |
 
 ```mermaid

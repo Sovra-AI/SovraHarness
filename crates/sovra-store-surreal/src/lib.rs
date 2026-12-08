@@ -518,7 +518,7 @@ impl MemoryStore for SurrealStore {
     }
     async fn configure_memory_semantics(
         &self,
-        target: Option<sovra_core::models::ModelDestination>,
+        target: Option<sovra_core::MemorySearchHelper>,
     ) -> Result<sovra_core::MemorySemanticState, MemoryError> {
         self.configure_semantics(target).await
     }
@@ -1510,19 +1510,21 @@ mod tests {
         )));
     }
 
-    fn search_helper() -> sovra_core::models::ModelDestination {
+    fn search_helper() -> sovra_core::MemorySearchHelper {
         use sovra_core::models::{ModelConnection, ModelDestination, ModelInfo, ProviderKind};
         let mut connection = ModelConnection::new("search", ProviderKind::OpenAiCompatible);
         connection.base_url = "http://localhost:1234/v1".into();
-        ModelDestination::for_embeddings(
-            &connection,
-            &ModelInfo {
-                id: "embed".into(),
-                output_modalities: vec!["embeddings".into()],
-                ..Default::default()
-            },
+        sovra_core::MemorySearchHelper::Service(
+            ModelDestination::for_embeddings(
+                &connection,
+                &ModelInfo {
+                    id: "embed".into(),
+                    output_modalities: vec!["embeddings".into()],
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
         )
-        .unwrap()
     }
 
     /// A comment put on an index by hand survives only while nobody redefines the

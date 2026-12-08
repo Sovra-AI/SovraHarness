@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use sovra_core::{
     Command, FactId, MemoryAction, MemoryCorrection, MemoryListQuery, MemoryReviewEvent,
-    MemoryReviewResult, MemoryReviewState, MemorySemanticStatus,
+    MemoryReviewResult, MemoryReviewState, MemorySearchHelper, MemorySemanticStatus,
 };
 
 use crate::{
@@ -366,17 +366,37 @@ impl MemoryView {
                         cx.notify();
                     })),
             );
-        if let Some(setting) = &self.state.semantic.state.setting {
-            panel = panel.child(crate::widgets::model_destination::choice(
-                &setting.target,
-                "memory-current-destination".into(),
+        let current = self
+            .state
+            .semantic
+            .state
+            .setting
+            .as_ref()
+            .map(|setting| &setting.target);
+        if let Some(target) = current {
+            let turn_off =
                 design::button("memory-disable-semantic", "Turn off search by meaning", cx)
                     .disabled(self.state.loading)
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.send(MemoryAction::ConfigureSemantic(None), cx);
-                    })),
-                cx,
-            ));
+                    }));
+            panel = match target {
+                MemorySearchHelper::BuiltIn { .. } => {
+                    panel.child(crate::widgets::model_destination::built_in_choice(
+                        "memory-current-destination".into(),
+                        turn_off,
+                        cx,
+                    ))
+                }
+                MemorySearchHelper::Service(target) => {
+                    panel.child(crate::widgets::model_destination::choice(
+                        target,
+                        "memory-current-destination".into(),
+                        turn_off,
+                        cx,
+                    ))
+                }
+            };
         }
         if self.choosing {
             let candidates = sovra_core::file_index::semantic::embedding_targets(
@@ -384,8 +404,31 @@ impl MemoryView {
                 self.embedding_search.read(cx).value().as_ref(),
             );
             let mut chooser = v_flex().id("memory-semantic-chooser").test_support().w_full().min_w_0().gap(t.space.small)
-                .child(div().sovra_text(TextRole::Caption, cx).child("Enabling sends saved details, including retained versions, and future questions to the named service, including details saved later. The service may charge for usage. No model is downloaded automatically. Use a model designed for plain-text embeddings; models requiring task prefixes are not supported yet."))
+                .child(div().sovra_text(TextRole::Caption, cx).child("Choosing a service below sends saved details, including retained versions, and future questions to the named service, including details saved later. The service may charge for usage. No model is downloaded automatically. Use a model designed for plain-text embeddings; models requiring task prefixes are not supported yet."))
                 .child(Input::new(&self.embedding_search).aria_label("Filter memory search helpers"));
+            // The helper this copy of Sovra carries comes first: it is the one
+            // choice that sends nothing. It is not offered again while in use.
+            if let Some(model) = self.state.semantic.built_in.clone()
+                && !current.is_some_and(MemorySearchHelper::is_built_in)
+            {
+                chooser = chooser.child(crate::widgets::model_destination::built_in_choice(
+                    "memory-semantic-built-in".into(),
+                    design::button("memory-enable-built-in", "Use for saved memories", cx)
+                        .disabled(self.state.loading)
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.choosing = false;
+                            view.send(
+                                MemoryAction::ConfigureSemantic(Some(
+                                    MemorySearchHelper::BuiltIn {
+                                        model: model.clone(),
+                                    },
+                                )),
+                                cx,
+                            );
+                        })),
+                    cx,
+                ));
+            }
             if candidates.is_empty() {
                 chooser = chooser.child(div().child("No matching models. In Models, refresh OpenRouter, inspect an installed Ollama embedding model or add an embedding model ID to an OpenAI-compatible connection."));
             }
@@ -403,7 +446,12 @@ impl MemoryView {
                     .disabled(self.state.loading)
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.choosing = false;
-                        view.send(MemoryAction::ConfigureSemantic(Some(selection.clone())), cx);
+                        view.send(
+                            MemoryAction::ConfigureSemantic(Some(MemorySearchHelper::Service(
+                                selection.clone(),
+                            ))),
+                            cx,
+                        );
                     })),
                     cx,
                 ));

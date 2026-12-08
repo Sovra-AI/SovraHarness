@@ -19,6 +19,12 @@ cargo xtask setup
 cargo xtask dev
 ```
 
+The first `cargo xtask dev`, `run` or `ci` in a checkout downloads the small model
+behind the built-in search helper (129 MB, pinned and SHA-256 checked, kept as a
+32 MB file under `crates/sovra-embed/assets/model/`, never committed). With no
+network the build goes on without it and says so; run
+`cargo xtask fetch-embedder` later. A plain `cargo build` does not fetch it.
+
 Setup installs the pinned check/test tools. `just` is optional and delegates to
 xtask. The app needs no Node.js or Python runtime. Generated frontend builds and
 optional evaluation scripts have separate prerequisites in their guides.
@@ -68,6 +74,7 @@ sets that flag. Keep test data and credentials outside the checkout. See
 | `cargo xtask check-deps` | Allowed crate dependencies and ownership |
 | `cargo xtask check-styles` | Native styling boundaries |
 | `cargo xtask fix` | Apply formatting and Clippy fixes; review the diff afterward |
+| `cargo xtask fetch-embedder` | Download and verify the built-in search helper's model; needed for `sovra-embed`'s reference tests |
 | `cargo nextest run -p <crate>` | Test one crate |
 | `cargo bench -p sovra-core --bench search` | Time the search hot paths; see [Performance](performance.md) |
 

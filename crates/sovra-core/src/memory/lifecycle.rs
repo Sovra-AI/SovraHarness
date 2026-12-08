@@ -105,7 +105,7 @@ impl MemoryNote {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MemoryAction {
-    ConfigureSemantic(Option<crate::models::ModelDestination>),
+    ConfigureSemantic(Option<super::MemorySearchHelper>),
     List(MemoryListQuery),
     ListSubjects(super::MemorySubjectQuery),
     ListSources(super::MemorySourceQuery),
@@ -224,6 +224,8 @@ impl MemoryReviewState {
                         } else {
                             super::MemorySemanticPhase::Disabled
                         },
+                        // What this copy of Sovra carries does not change with a choice.
+                        built_in: self.semantic.built_in.clone(),
                     });
                 }
             }
@@ -304,6 +306,7 @@ mod tests {
             },
         )
         .unwrap();
+        let target = crate::MemorySearchHelper::Service(target);
         let selection = MemorySemanticState {
             generation: 1,
             setting: Some(MemorySemanticSetting {
@@ -317,6 +320,7 @@ mod tests {
         let mut ready = MemorySemanticStatus {
             state: selection.clone(),
             phase: MemorySemanticPhase::Ready,
+            built_in: None,
         };
         ready.state.setting.as_mut().unwrap().dimension = Some(2);
         state.semantic.apply(&ready);

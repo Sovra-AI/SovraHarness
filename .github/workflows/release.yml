@@ -214,9 +214,17 @@ jobs:
           dotnet-version: "8.0.x"
       - run: dotnet tool install -g vpk --version 1.2.161
 
+      # The search helper that finds saved details by meaning is compiled into
+      # the executable from a pinned, checksummed model that is not in the
+      # repository. Build is told to require it, so a release cannot ship without.
+      - name: Fetch the built-in search helper model
+        shell: bash
+        run: cargo xtask fetch-embedder
+
       - name: Build
         shell: bash
         env:
+          SOVRA_REQUIRE_EMBEDDER: "1"
           # crates/sovra-app/build.rs bakes these into the executable; an empty
           # value is the same as none. The ids are public. Without the GitHub id
           # Connect GitHub offers only the paste-a-key way in; without the Google

@@ -131,7 +131,7 @@ impl MemoryStore for Store {
     }
     async fn configure_memory_semantics(
         &self,
-        target: Option<ModelDestination>,
+        target: Option<sovra_core::MemorySearchHelper>,
     ) -> Result<sovra_core::MemorySemanticState, MemoryError> {
         self.configuration_calls.fetch_add(1, Ordering::SeqCst);
         let gate = self.configuration_gate.lock().unwrap().clone();
@@ -513,6 +513,16 @@ fn is_extraction(request: &Request) -> bool {
         .contains("Extract durable personal facts")
 }
 async fn start(server: &Server, store: Arc<Store>, enabled: bool) -> (Fixture, Client) {
+    start_with_helper(server, store, enabled, None).await
+}
+
+/// `start`, in a copy of Sovra that may carry its own search helper.
+async fn start_with_helper(
+    server: &Server,
+    store: Arc<Store>,
+    enabled: bool,
+    search_helper: Option<sovra_core::BuiltInSearchHelper>,
+) -> (Fixture, Client) {
     let mut connection = ModelConnection::new("custom", ProviderKind::OpenAiCompatible);
     connection.base_url = format!("{}/v1", server.url());
     connection.authentication = Authentication::None;
@@ -520,19 +530,23 @@ async fn start(server: &Server, store: Arc<Store>, enabled: bool) -> (Fixture, C
     let mut saved = fixture.repo.load().unwrap();
     saved.preferences.agent_settings.memory_enabled = enabled;
     fixture.repo.save(&saved).unwrap();
-    let client = sovra_runtime::start_with_files(
+    let client = sovra_runtime::start_with_services(
         "test",
         AgentConfig::default(),
-        Some(Box::new(move || {
-            Box::pin(async move { Ok(store as Arc<dyn MemoryStore>) })
-        })),
-        Some(ModelsConfig {
-            laya: None,
-            readiness: None,
-            repository: fixture.repo.clone(),
-            providers: vec![Arc::new(CompatibleProvider)],
-        }),
-        Some(Arc::new(AttachmentFixture)),
+        sovra_runtime::RuntimeServices {
+            memory: Some(Box::new(move || {
+                Box::pin(async move { Ok(store as Arc<dyn MemoryStore>) })
+            })),
+            search_helper,
+            models: Some(ModelsConfig {
+                laya: None,
+                readiness: None,
+                repository: fixture.repo.clone(),
+                providers: vec![Arc::new(CompatibleProvider)],
+            }),
+            files: Some(Arc::new(AttachmentFixture)),
+            ..sovra_runtime::RuntimeServices::default()
+        },
     )
     .unwrap();
     catalog(&client).await;

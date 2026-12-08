@@ -126,7 +126,8 @@ has the first run, group steps, every setting, privacy details and limits.
   page, and follow the live work log as helpers work together.
 - **Work with your knowledge:** attach files, index local folders, recall saved
   details, and follow each file as Sovra checks it for changes, extracts text, or saves
-  passages. Search files, personal details, and saved artifacts together at the top of
+  passages. Saved details are found by what they mean, not only by matching words,
+  with a search helper built into the app: it runs on this computer and sends nothing. Search files, personal details, and saved artifacts together at the top of
   **Knowledge**. Choose **Open knowledge map** to explore folders, findings, personal
   records, saved work, people and group knowledge together. Scroll over the full-workspace map to zoom. Hover over a point to highlight its neighbours. **Found in your files** shows what Sovra classified automatically.
   Expand **Relationships & categories** to see what your files are, read each
