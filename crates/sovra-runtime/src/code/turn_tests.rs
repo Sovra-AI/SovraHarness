@@ -494,6 +494,8 @@ async fn denied_searches_and_todos_never_run() {
         (
             "glob",
             CodeToolRequest::Glob {
+                hidden: false,
+                path: String::new(),
                 pattern: "**".into(),
                 limit: 20,
             },
@@ -501,6 +503,8 @@ async fn denied_searches_and_todos_never_run() {
         (
             "grep",
             CodeToolRequest::Grep {
+                case_sensitive: true,
+                literal: false,
                 pattern: "secret".into(),
                 path: String::new(),
                 include: None,
@@ -537,6 +541,8 @@ async fn search_and_todo_asks_wait_and_finish_their_call_cards() {
         (
             "glob",
             CodeToolRequest::Glob {
+                hidden: false,
+                path: String::new(),
                 pattern: "**".into(),
                 limit: 20,
             },
@@ -544,6 +550,8 @@ async fn search_and_todo_asks_wait_and_finish_their_call_cards() {
         (
             "grep",
             CodeToolRequest::Grep {
+                case_sensitive: true,
+                literal: false,
                 pattern: "secret".into(),
                 path: String::new(),
                 include: None,

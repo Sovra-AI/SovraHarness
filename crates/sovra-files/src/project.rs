@@ -516,6 +516,20 @@ fn walk(root: &str, relative: &str) -> Result<Found<String>, ProjectFileError> {
     if !start.starts_with(&root_path) {
         return Err(ProjectFileError::Escapes(relative.to_owned()));
     }
+    // One file is searched on its own, as `OpenCode`'s `grep` path allows.
+    if start.is_file() {
+        let Ok(path) = start.strip_prefix(&root_path) else {
+            return Err(ProjectFileError::Escapes(relative.to_owned()));
+        };
+        let parts: Vec<_> = path
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect();
+        return Ok(Found {
+            items: vec![parts.join("/")],
+            truncated: false,
+        });
+    }
     if !start.is_dir() {
         return Err(ProjectFileError::NotFolder(relative.to_owned()));
     }

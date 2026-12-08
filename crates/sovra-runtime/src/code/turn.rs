@@ -1044,17 +1044,38 @@ impl Access {
                 out.push_str(&self.nested_instructions(&path).await);
                 Ok(out)
             }
-            CodeToolRequest::Glob { pattern, limit } => {
+            CodeToolRequest::Glob {
+                pattern,
+                path,
+                hidden,
+                limit,
+            } => {
                 let patterns = glob_patterns(&pattern).map_err(|error| error.to_string())?;
-                let found = blocking(move || files.glob(&root, "", &patterns, &visible)).await?;
+                let folder = path.clone();
+                let mut found =
+                    blocking(move || files.glob(&root, &folder, &patterns, &visible)).await?;
+                if !hidden {
+                    // Hidden below the folder asked for; a hidden folder asked for by name
+                    // is searched.
+                    let prefix = path.trim_matches('/');
+                    found.items.retain(|found| {
+                        let below = found
+                            .strip_prefix(prefix)
+                            .map_or(found.as_str(), |rest| rest.trim_start_matches('/'));
+                        !sovra_core::code::is_hidden(below)
+                    });
+                }
                 Ok(format_glob(&found, limit))
             }
             CodeToolRequest::Grep {
                 pattern,
                 path,
                 include,
+                literal,
+                case_sensitive,
                 limit,
             } => {
+                let pattern = sovra_core::code::search_regex(&pattern, literal, case_sensitive);
                 let include = match include {
                     Some(glob) => glob_patterns(&glob).map_err(|error| error.to_string())?,
                     None => Vec::new(),
