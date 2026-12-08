@@ -350,6 +350,13 @@ fn grep_finds_lines_and_respects_include_and_visibility() {
         p.files.grep(&p.root, "", "(", &[], &all),
         Err(ProjectFileError::Pattern(_))
     ));
+    // A file can be the target, as OpenCode's grep path allows.
+    let one = p
+        .files
+        .grep(&p.root, "src/lib.rs", "fn", &[], &all)
+        .expect("grep one file");
+    assert_eq!(one.items.len(), 1);
+    assert_eq!(one.items[0].path, "src/lib.rs");
 }
 
 #[test]

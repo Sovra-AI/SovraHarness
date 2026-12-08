@@ -98,7 +98,8 @@ pub use tools::{
     CodeToolOutcome, CodeToolRequest, DEFAULT_KNOWLEDGE_LIMIT, DEFAULT_READ_LINES, EditError,
     FolderEntry, Found, GrepMatch, MAX_KNOWLEDGE_LIMIT, MAX_LINE_CHARS, MAX_PAGE_BYTES,
     MAX_RESULTS, MAX_TEXT_BYTES, MAX_TODOS, ProjectAccess, ProjectFileError, ProjectFiles,
-    TodoItem, TodoStatus, apply_edit, glob_patterns, readable, validate_todos,
+    TodoItem, TodoStatus, apply_edit, glob_patterns, is_hidden, readable, search_regex,
+    validate_todos,
 };
 
 /// One Code session as the session sidebar lists it.

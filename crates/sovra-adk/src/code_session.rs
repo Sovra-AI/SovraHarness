@@ -1114,10 +1114,10 @@ impl Tool for CodeTool {
             }
             Kind::List => "List one folder's files and subfolders (folders first).",
             Kind::Find => {
-                "Find files by glob, such as `**/*.rs`, `src/**/*.{ts,tsx}` or `Cargo.toml`. A pattern without `/` matches at any depth. Skips what git ignores."
+                "Find files by glob, such as `**/*.rs`, `src/**/*.{ts,tsx}` or `Cargo.toml`. A pattern without `/` matches at any depth. Skips what git ignores, and hidden files unless hidden is true."
             }
             Kind::Search => {
-                "Search file contents with a regular expression (Rust regex syntax). Returns path:line: text. Skips what git ignores and binary files."
+                "Search file contents with a regular expression (Rust regex syntax) or, with literal, exact text. Narrow it with path (a folder or one file) or include. Returns path:line: text. Skips what git ignores and binary files."
             }
             Kind::Edit => {
                 "Replace old_string with new_string in one file. Read the file first. old_string must match exactly once (include surrounding lines) unless replace_all is true. Indentation differences are tolerated."
@@ -1171,6 +1171,8 @@ impl Tool for CodeTool {
                 "type": "object",
                 "properties": {
                     "pattern": path("Glob pattern."),
+                    "path": path("Folder to search (default: the project folder)."),
+                    "hidden": { "type": "boolean", "description": "Include hidden files and folders (default: false)." },
                     "limit": { "type": "integer", "minimum": 1, "description": format!("Maximum number of matching files to return (default: {DEFAULT_SEARCH_LIMIT}).") }
                 },
                 "required": ["pattern"]
@@ -1178,9 +1180,11 @@ impl Tool for CodeTool {
             Kind::Search => json!({
                 "type": "object",
                 "properties": {
-                    "pattern": path("Regular expression to find."),
-                    "path": path("Folder to search (default: the project folder)."),
+                    "pattern": path("Regular expression or literal text to find."),
+                    "path": path("Folder or file to search (default: the project folder)."),
                     "include": path("Only search files matching this glob, such as `*.rs`."),
+                    "literal": { "type": "boolean", "description": "Treat pattern as exact text instead of a regular expression (default: false)." },
+                    "case_sensitive": { "type": "boolean", "description": "Use case-sensitive matching (default: true)." },
                     "limit": { "type": "integer", "minimum": 1, "description": format!("Maximum number of matching lines to return (default: {DEFAULT_SEARCH_LIMIT}).") }
                 },
                 "required": ["pattern"]
@@ -1355,6 +1359,7 @@ fn parse(kind: Kind, args: &Value) -> Result<CodeToolRequest, String> {
             .and_then(|n| usize::try_from(n).ok())
     };
     let folder = || text("path").unwrap_or_default().trim().to_owned();
+    let flag = |name: &str| args.get(name).and_then(Value::as_bool);
     Ok(match kind {
         Kind::Read => CodeToolRequest::Read {
             path: required("path")?,
@@ -1366,6 +1371,8 @@ fn parse(kind: Kind, args: &Value) -> Result<CodeToolRequest, String> {
         Kind::List => CodeToolRequest::List { path: folder() },
         Kind::Find => CodeToolRequest::Glob {
             pattern: required("pattern")?,
+            path: folder(),
+            hidden: flag("hidden").unwrap_or(false),
             limit: number("limit")
                 .unwrap_or(DEFAULT_SEARCH_LIMIT)
                 .clamp(1, MAX_RESULTS),
@@ -1377,6 +1384,11 @@ fn parse(kind: Kind, args: &Value) -> Result<CodeToolRequest, String> {
                 .map(str::trim)
                 .filter(|glob| !glob.is_empty())
                 .map(str::to_owned),
+            literal: flag("literal").unwrap_or(false),
+            // OpenCode spells it caseSensitive.
+            case_sensitive: flag("case_sensitive")
+                .or_else(|| flag("caseSensitive"))
+                .unwrap_or(true),
             limit: number("limit")
                 .unwrap_or(DEFAULT_SEARCH_LIMIT)
                 .clamp(1, MAX_RESULTS),

@@ -27,8 +27,8 @@ detection; those are therefore not parity requirements.
 | `write` | create/overwrite, parent folders | `write_file`, expected-content check, formatter | Done |
 | `edit` | exact replace, `replaceAll`, CRLF aware | `edit_file` with fuzzy fallbacks, BOM/line-ending kept | Done |
 | `patch` | multi-file `*** Begin Patch` add/delete/update/move | yes: OpenCode's grammar and matching, one card for every file, all or nothing, undoable | Done (T05) |
-| `glob` | pattern, path, hidden, limit | `find_files`: pattern, limit | Partial: no `path`, `hidden` |
-| `grep` | pattern, path (file or folder), include, literal, caseSensitive, limit | `search_files`: regex, folder, include, limit | Partial: no literal, case, file target (T03) |
+| `glob` | pattern, path, hidden, limit | `find_files`: pattern, path, hidden, limit | Done |
+| `grep` | pattern, path (file or folder), include, literal, caseSensitive, limit | `search_files`: the same (`case_sensitive`, `caseSensitive` accepted) | Done (T03) |
 | `shell` | command, workdir, timeout, background; auto-background at timeout | `run_command` with the same lifecycle | Done |
 | `webfetch` | url, format, timeout; redirects re-checked; challenge retry | same, plus DNS-time private-address refusal | Done |
 | `websearch` | query via configured search integration | `web_search` (1–6 queries) behind the app switch | Done |
@@ -204,4 +204,4 @@ detection; those are therefore not parity requirements.
 Done or native-equivalent today: the core edit/read/search/shell/web tools, permissions,
 configuration layers, instructions, skills, formatters, snapshots, git, goals and saved
 sessions, and typing while the helper works. The largest gaps for a person coding in
-Sovra are, in order of effect: `@file` mentions and image attachments, `/redo` and `/fork`, usage and cost, search options, custom agents and background helpers, and an interactive terminal.
+Sovra are, in order of effect: `@file` mentions and image attachments, `/redo` and `/fork`, usage and cost, custom agents and background helpers, and an interactive terminal.

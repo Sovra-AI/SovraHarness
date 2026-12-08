@@ -14,6 +14,11 @@ package version.
 
 ## [Unreleased]
 
+- **Code: OpenCode's search options.** `search_files` takes `literal` (exact text) and
+  `case_sensitive` (default on), and its `path` may name one file; `find_files` takes a
+  folder `path` and skips hidden files unless `hidden` is set, as OpenCode's `grep` and
+  `glob` do. Finding in another folder asks for read access to it.
+
 - **Code: OpenCode's `patch` tool.** The helper can add, delete, update and move several
   files in one `*** Begin Patch` step, parsed and matched exactly as OpenCode does
   (forgiving spaces and typographic quotes). One approval card shows every file's diff;

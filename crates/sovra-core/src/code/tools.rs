@@ -34,6 +34,32 @@ const MAX_GLOB_PATTERN_BYTES: usize = 1_024;
 /// Most patterns one glob's `{a,b}` groups may expand to.
 const MAX_GLOB_ALTERNATIVES: usize = 64;
 
+/// The regular expression a search runs: `literal` text matches exactly, and
+/// matching ignores case unless `case_sensitive`, as `OpenCode`'s `grep` options do.
+pub fn search_regex(pattern: &str, literal: bool, case_sensitive: bool) -> String {
+    let mut regex = String::with_capacity(pattern.len() + 4);
+    if !case_sensitive {
+        regex.push_str("(?i)");
+    }
+    if literal {
+        for c in pattern.chars() {
+            if r"\.+*?()|[]{}^$#&-~".contains(c) {
+                regex.push('\\');
+            }
+            regex.push(c);
+        }
+    } else {
+        regex.push_str(pattern);
+    }
+    regex
+}
+
+/// Whether a path passes through a hidden file or folder (a name starting with `.`).
+pub fn is_hidden(path: &str) -> bool {
+    path.split('/')
+        .any(|part| part.starts_with('.') && part != "." && part != "..")
+}
+
 /// One request from the Code helper.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeToolRequest {
@@ -45,14 +71,22 @@ pub enum CodeToolRequest {
     },
     /// The entries of one folder.
     List { path: String },
-    /// Files matching a glob such as `src/**/*.{ts,tsx}`, ignoring what git ignores.
-    Glob { pattern: String, limit: usize },
-    /// Lines matching a regular expression under `path`, optionally only in files
-    /// matching `include`.
+    /// Files matching a glob such as `src/**/*.{ts,tsx}` under the folder `path`,
+    /// ignoring what git ignores, and hidden files unless `hidden`.
+    Glob {
+        pattern: String,
+        path: String,
+        hidden: bool,
+        limit: usize,
+    },
+    /// Lines matching a regular expression (or `literal` text) under `path`, a
+    /// folder or one file, optionally only in files matching `include`.
     Grep {
         pattern: String,
         path: String,
         include: Option<String>,
+        literal: bool,
+        case_sensitive: bool,
         /// Most matches to return; `OpenCode` defaults to 100.
         limit: usize,
     },
@@ -227,8 +261,9 @@ impl CodeToolRequest {
         }
         let mut actions: Vec<_> = self.action(root).into_iter().collect();
         match self {
-            Self::Glob { .. } => actions.push(ToolAction::Read(ProjectPath::Inside(String::new()))),
-            Self::Grep { path, .. } => actions.push(ToolAction::Read(resolve(root, path))),
+            Self::Glob { path, .. } | Self::Grep { path, .. } => {
+                actions.push(ToolAction::Read(resolve(root, path)));
+            }
             _ => {}
         }
         actions

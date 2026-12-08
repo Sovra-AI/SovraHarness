@@ -677,6 +677,36 @@ fn oversized_project_instructions_are_cut() {
 }
 
 #[test]
+fn search_and_find_options_parse_like_opencode() {
+    assert_eq!(
+        parse(
+            Kind::Search,
+            &json!({ "pattern": "a.b", "path": "src/lib.rs", "literal": true, "caseSensitive": false })
+        ),
+        Ok(CodeToolRequest::Grep {
+            pattern: "a.b".into(),
+            path: "src/lib.rs".into(),
+            include: None,
+            literal: true,
+            case_sensitive: false,
+            limit: sovra_core::code::DEFAULT_SEARCH_LIMIT,
+        })
+    );
+    assert!(matches!(
+        parse(Kind::Search, &json!({ "pattern": "x" })),
+        Ok(CodeToolRequest::Grep {
+            literal: false,
+            case_sensitive: true,
+            ..
+        })
+    ));
+    assert!(matches!(
+        parse(Kind::Find, &json!({ "pattern": "*.yml", "path": ".github", "hidden": true })),
+        Ok(CodeToolRequest::Glob { path, hidden: true, .. }) if path == ".github"
+    ));
+}
+
+#[test]
 fn patch_arguments_parse_like_opencode() {
     let request = parse(
         Kind::Patch,
