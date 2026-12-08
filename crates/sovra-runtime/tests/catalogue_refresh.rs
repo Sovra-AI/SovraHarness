@@ -180,9 +180,21 @@ impl SavedQuietLink {
         Arc::new(IdleSession)
     }
 
-    fn emit(&self, event: ChannelEvent) {
-        let sink = self.sink.lock().expect("sink lock").clone();
-        let sink = sink.expect("the link has started");
+    /// The runtime starts a link on a task of its own, so its answer to a
+    /// later command can arrive before the link can be heard. Wait for the
+    /// start instead of assuming it has happened.
+    async fn emit(&self, event: ChannelEvent) {
+        let sink = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let started = self.sink.lock().expect("sink lock").clone();
+                if let Some(sink) = started {
+                    return sink;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the link has started");
         sink(event);
     }
 }
@@ -336,14 +348,17 @@ async fn a_saved_link_check_that_never_reached_the_service_keeps_the_live_row() 
         matches!(event, ConnectionEvent::Loaded(_))
     })
     .await;
-    whatsapp.inner.emit(ChannelEvent::Connected {
-        device: LinkedDevice {
-            phone_display: "+1 555-0142".into(),
-            device_jid: "15550142:1@s.whatsapp.net".into(),
-            companion_name: "Sovra".into(),
-            linked_at: sovra_core::Timestamp(0),
-        },
-    });
+    whatsapp
+        .inner
+        .emit(ChannelEvent::Connected {
+            device: LinkedDevice {
+                phone_display: "+1 555-0142".into(),
+                device_jid: "15550142:1@s.whatsapp.net".into(),
+                companion_name: "Sovra".into(),
+                linked_at: sovra_core::Timestamp(0),
+            },
+        })
+        .await;
     until_connection(&events, &mut state, |event| {
         matches!(
             event,
@@ -351,9 +366,12 @@ async fn a_saved_link_check_that_never_reached_the_service_keeps_the_live_row() 
         )
     })
     .await;
-    whatsapp.inner.emit(ChannelEvent::Offline {
-        reason: "the connection dropped".into(),
-    });
+    whatsapp
+        .inner
+        .emit(ChannelEvent::Offline {
+            reason: "the connection dropped".into(),
+        })
+        .await;
     until_connection(&events, &mut state, |event| {
         matches!(
             event,
@@ -374,14 +392,17 @@ async fn a_saved_link_check_that_never_reached_the_service_keeps_the_live_row() 
         matches!(event, ConnectionEvent::Loaded(_))
     })
     .await;
-    telegram.inner.emit(ChannelEvent::Connected {
-        device: LinkedDevice {
-            phone_display: "@kitchen_notes_bot".into(),
-            device_jid: "123456789".into(),
-            companion_name: "Sovra".into(),
-            linked_at: sovra_core::Timestamp(0),
-        },
-    });
+    telegram
+        .inner
+        .emit(ChannelEvent::Connected {
+            device: LinkedDevice {
+                phone_display: "@kitchen_notes_bot".into(),
+                device_jid: "123456789".into(),
+                companion_name: "Sovra".into(),
+                linked_at: sovra_core::Timestamp(0),
+            },
+        })
+        .await;
     until_connection(&events, &mut state, |event| {
         matches!(
             event,

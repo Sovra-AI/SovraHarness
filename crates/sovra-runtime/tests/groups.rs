@@ -3023,6 +3023,21 @@ async fn group_training_help_starts_off_and_only_a_matching_update_is_saved() {
 async fn a_packet_nobody_waited_for_is_taken_back() {
     let mut family = TrainedFamily::start(101).await;
     family.share().await;
+    // From here on what the page is told names the group's computers, so a
+    // packet a helper holds shows up in it.
+    family
+        .mum
+        .client
+        .send(Command::Training(TrainingCommand::Load))
+        .expect("load");
+    family.mum.training(|state| state.group.is_some()).await;
+    let holds_a_packet = |state: &TrainingState| {
+        state
+            .group
+            .iter()
+            .flat_map(|group| &group.peers)
+            .any(|peer| peer.helping)
+    };
     let slow = family.engine.slow_assign.clone();
     slow.store(400, std::sync::atomic::Ordering::SeqCst);
     // More than the three unreturned packets a helper is allowed.
@@ -3042,7 +3057,21 @@ async fn a_packet_nobody_waited_for_is_taken_back() {
         })
         .await
         .unwrap_or_else(|_| panic!("packet {attempt} was made"));
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        // The page hears of the packet once it is made and again once it is
+        // taken back. How long that takes depends on the disk and on what else
+        // the computer is doing, so wait for the news, not for a fixed time:
+        // reading too early finds the packet still held, and asking again too
+        // early finds the run still busy with the last one.
+        family.mum.training(holds_a_packet).await;
+        family
+            .mum
+            .client
+            .send(Command::Training(TrainingCommand::Load))
+            .expect("load");
+        family
+            .mum
+            .training(|state| state.group.is_some() && !holds_a_packet(state))
+            .await;
     }
     slow.store(0, std::sync::atomic::Ordering::SeqCst);
     // Only what the page is told from now on: earlier news is from the moment
