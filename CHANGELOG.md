@@ -15,6 +15,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Code: Up and Down bring back what you sent.** In an empty Code box, Up shows the
+  session's earlier requests, newest first, and Down goes back; with your own text in
+  the box the arrows move the cursor as before.
+
 - **Code: the helper can look at pictures and PDFs.** `read_file` on a PNG, JPEG, GIF or
   WebP hands the picture to the model, as OpenCode attaches it; a PDF comes as its text
   plus up to four page pictures. A model whose catalogue says it can't see pictures is

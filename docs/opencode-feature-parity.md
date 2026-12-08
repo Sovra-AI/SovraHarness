@@ -113,7 +113,7 @@ detection; those are therefore not parity requirements.
 | `@file` (fuzzy, line ranges), `@folder` | `@skill` only | Missing |
 | Image paste, file attachments | none (headless `--file` only) | Missing |
 | `!` shell mode | none | Missing |
-| History (Up/Down) | none | Missing |
+| History (Up/Down) | per session, while the box is empty or showing a recalled prompt | Done |
 | Stash | none | Missing |
 | External editor | none (Sovra is itself the editor) | Upstream-only |
 

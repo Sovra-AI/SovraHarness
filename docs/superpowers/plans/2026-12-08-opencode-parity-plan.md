@@ -53,7 +53,7 @@ passing `cargo xtask ci`. Plain words in the UI; developer words only on the Cod
 - [ ] `@` menu with fuzzy file and folder matches; `@file` and `@file#L10-20` attach
       the content as OpenCode does.
 - [ ] Attach files and pasted images (image models only).
-- [ ] Up/Down history of sent prompts per project.
+- [x] Up/Down history of sent prompts (per session).
 - [ ] `!command` runs a command directly and shows its output in the conversation.
 
 ## Phase 6 — Usage and cost (M03)

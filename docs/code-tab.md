@@ -274,6 +274,9 @@ You don't have to wait for the helper. Type in the box while it works:
 - **⌘Enter** (Ctrl+Enter on Windows and Linux) waits until the helper finishes, then
   goes out as your next request, as OpenCode's *queue* does.
 
+**Up** in an empty box brings back what you sent before, newest first; **Down** goes the
+other way. With text of your own in the box, the arrows move the cursor as usual.
+
 Waiting messages are listed above the box. **Send now** moves a waiting message up to the
 helper's next step; **×** removes it. **Stop** keeps them, marked *Held*: nothing you typed slips into a
 later request unless you press **Send now**. A message sent while the helper summarises
