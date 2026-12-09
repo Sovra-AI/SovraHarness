@@ -14,6 +14,11 @@ package version.
 
 ## [Unreleased]
 
+- **Dependency audit:** re-check the existing SurrealDB advisory exceptions after
+  its patch update. The vulnerable RSA dependency is confined to its WebAssembly
+  backend and is absent from all three desktop release dependency trees. Correct
+  the exception's explanation; the advisory rules and exceptions are unchanged.
+
 - **Dependency maintenance:** apply the grouped Rust patch updates for error handling,
   file discovery, SHA-256, property lists, bidirectional text, local storage and
   WebAssembly execution.
