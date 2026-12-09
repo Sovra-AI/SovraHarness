@@ -15,11 +15,11 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-12-09
+
 - Release preparation also recognizes removal-only batches. Removing a
   capability needs a minor version before 1.0 and an explicit compatibility
   decision afterward, even when the commit has no breaking-change marker.
-
-## [0.10.0] — 2026-12-09
 
 - Release candidates can build installers for all three platforms through a
   manual Release workflow run without publishing a tag, release or update feed.
