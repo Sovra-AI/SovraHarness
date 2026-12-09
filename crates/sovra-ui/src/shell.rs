@@ -2742,12 +2742,12 @@ impl Render for Shell {
         }
         let compact = Self::sidebar_rail(window);
         if let Some((_, workspace)) = &self.plugins.workspace {
-            let visible = self.state.route == ScreenRoute::MainWorkspace
-                && self.state.active_tab == NavTab::Plugins
-                && !self.plugins.workspace_confirmation_open()
-                && !(self.history_compact && self.history_overlay_open)
-                && !window.has_active_dialog(cx)
-                && !window.has_active_sheet(cx);
+            let visible = !(self.state.route != ScreenRoute::MainWorkspace
+                || self.state.active_tab != NavTab::Plugins
+                || self.plugins.workspace_confirmation_open()
+                || window.has_active_dialog(cx)
+                || window.has_active_sheet(cx)
+                || (self.history_compact && self.history_overlay_open));
             workspace.update(cx, |workspace, _| workspace.set_visible(visible));
         }
         self.inspector_docked = design::WidthClass::of_window(window).fits_side_pane();

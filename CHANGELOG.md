@@ -23,6 +23,8 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 - **Workspace confirmations fit at large text sizes.** Closing or reopening a
   plugin workspace keeps both choices visible in a small window at 200% text.
   The page and its unfinished work stay available through **Keep working**.
+  The shared browser visibility rule keeps confirmations and overlays in front
+  without discarding that work, and passes strict lint checks.
 
 - **Voice checks on every desktop:** the Skills journey uses each platform's
   Select All shortcut when switching examples, so Linux and Windows verify
