@@ -1,0 +1,16 @@
+---
+description: Versioning and release rule for Claude, Codex, Grok, and Cursor — check whether a release is due on every task, and cut it with `cargo xtask release` as its own commit.
+alwaysApply: true
+---
+
+# Versioning & Releases Rule (Claude, Codex, Grok, Cursor)
+
+The rules live in one place: **AGENTS.md → Versioning and releases (all agents)**, with the
+reasons in `docs/releasing.md`. Read that section; this file only makes sure you do.
+
+1. Never edit `version` in the root `Cargo.toml` by hand or in a commit that does anything else.
+2. `cargo xtask ci` ends with a `Release status` block (`cargo xtask release-status` prints it
+   alone). Quote its first line in your final report.
+3. When it says **DUE** or **OVERDUE**, cutting the release is part of finishing your task:
+   `cargo xtask release`, commit `Cargo.toml`, `Cargo.lock` and `CHANGELOG.md` as
+   `🔖 release: SovraHarness X.Y.Z`, push to `main`.

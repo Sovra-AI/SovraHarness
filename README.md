@@ -222,6 +222,7 @@ cargo xtask dev
 | `cargo xtask fix` | Apply formatting and Clippy fixes |
 | `cargo xtask check-docs` | Check documentation links and required diagrams |
 | `cargo xtask dist` | Build and verify a native installer |
+| `cargo xtask release-status` | Say whether a release is due and what the next version is |
 
 **How it fits together.** Decisions live in `sovra-core`, input and output live
 in adapters, and views live in `sovra-ui`. The interface sends commands and
@@ -245,7 +246,8 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
 - [Contributing](CONTRIBUTING.md) and the [engineering rules](AGENTS.md)
 - [Test the running app through MCP](docs/development-mcp.md)
 - [Releasing](docs/releasing.md): a push to `main` that bumps the package
-  version publishes the installers.
+  version publishes the installers. `cargo xtask release-status` says when a
+  release is due, and `cargo xtask release` prepares it.
 - This repository is also a plugin with skills for working on Sovra. In Sovra,
   paste `Sovra-AI/SovraHarness` into **Plugins → Add from GitHub**. See
   [This repository as a plugin](docs/plugins.md#this-repository-as-a-plugin).
