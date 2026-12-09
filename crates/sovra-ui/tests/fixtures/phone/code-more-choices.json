@@ -754,6 +754,19 @@
       }
     },
     {
+      "target": "0000000000000001",
+      "label": "Who does the coding: Sovra",
+      "role": "ComboBox",
+      "visible": true,
+      "expanded": false,
+      "bounds": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 0.0,
+        "height": 0.0
+      }
+    },
+    {
       "target": "c34c98fd3373391d",
       "label": "Language for new code: Let the helper decide",
       "role": "ComboBox",
