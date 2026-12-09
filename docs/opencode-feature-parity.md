@@ -80,7 +80,7 @@ detection; those are therefore not parity requirements.
 | Compaction settings (`auto`, `buffer`, `keep.tokens`, background) | fixed 15 %/16k | Missing (M01) |
 | `/goal` loop | yes, same limits | Done |
 | Background command completion continues the session | yes | Done (S03) |
-| Usage and cost per session (`/usage`, context %) | none | Missing (M03) |
+| Usage and cost per session (`/usage`, context %) | tokens in/out/cache/reasoning per turn, cost from catalogue prices, context %; status bar and `/usage` | Done (M03) |
 
 ## 4. Slash commands
 
@@ -168,7 +168,7 @@ detection; those are therefore not parity requirements.
 | Many providers via catalogue | OpenRouter, Anthropic, OpenAI-compatible, Ollama, Gemini | Partial (M02) |
 | Reasoning variants | thinking level per project | Done (native) |
 | Retry schedule and countdown | yes | Done |
-| Usage/cost accounting | none | Missing (M03) |
+| Usage/cost accounting | tokens in/out/cache/reasoning per turn, cost from catalogue prices, context %; status bar and `/usage` | Done (M03) |
 | OAuth provider sign-in | API keys | Upstream-only |
 
 ## 10. Instructions and context
@@ -204,4 +204,4 @@ detection; those are therefore not parity requirements.
 Done or native-equivalent today: the core edit/read/search/shell/web tools, permissions,
 configuration layers, instructions, skills, formatters, snapshots, git, goals and saved
 sessions, and typing while the helper works. The largest gaps for a person coding in
-Sovra are, in order of effect: image attachments, `/redo` and `/fork`, usage and cost, custom agents and background helpers, and an interactive terminal.
+Sovra are, in order of effect: image attachments, `/redo` and `/fork`, custom agents and background helpers, and an interactive terminal.

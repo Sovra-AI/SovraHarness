@@ -1745,6 +1745,66 @@ fn a_bang_runs_the_command_yourself(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_status_bar_shows_what_the_project_used(cx: &mut TestAppContext) {
+    use sovra_core::code::usage::{TurnUsage, Usage};
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(0, window, cx);
+            shell.select_tab(NavTab::Code, cx);
+            shell
+        });
+        Root::new(shell, window, cx)
+    });
+    assert_eq!(take(&commands), CodeCommand::Load);
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: Vec::new(),
+            sandboxed: false,
+        },
+        cx,
+    );
+    deliver(&events, CodeEvent::Opened(session("u")), cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("status-usage").is_none(),
+            "nothing used yet"
+        );
+    })
+    .unwrap();
+    deliver(
+        &events,
+        CodeEvent::Usage {
+            session_id: "u".into(),
+            turn: TurnUsage {
+                usage: Usage {
+                    input: 12_000,
+                    output: 300,
+                    ..Usage::default()
+                },
+                cost: Some(40_000_000),
+                context_used: 36_000,
+                context_window: Some(200_000),
+            },
+        },
+        cx,
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let usage = window.find("status-usage");
+        assert!(usage.visible());
+        assert_eq!(
+            usage.label(),
+            Some("Used so far: 12.3k tokens · $0.04 · 18% of context")
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn the_start_page_is_one_button_at_every_size(cx: &mut TestAppContext) {
     for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
         let (client, commands, events) = Client::loopback();

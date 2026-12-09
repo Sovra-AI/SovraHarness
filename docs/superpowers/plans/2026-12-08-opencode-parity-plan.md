@@ -58,7 +58,7 @@ passing `cargo xtask ci`. Plain words in the UI; developer words only on the Cod
 
 ## Phase 6 — Usage and cost (M03)
 
-- [ ] Per-turn input/output/cache tokens and cost from provider usage and catalogue
+- [x] Per-turn input/output/cache tokens and cost from provider usage and catalogue
       prices; session totals and context-use % in the status line; `/usage`.
 
 ## Phase 7 — Agents (C08, C09, C10)

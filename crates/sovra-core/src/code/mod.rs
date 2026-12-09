@@ -35,6 +35,7 @@ pub mod title;
 mod tools;
 pub mod truncate;
 mod turns;
+pub mod usage;
 pub mod webfetch;
 
 pub use agents::{CodeAgent, default_rules, session_rules};
@@ -551,6 +552,11 @@ pub enum CodeEvent {
     SessionIdle {
         session_id: String,
     },
+    /// A turn's tokens and cost, added to the session's totals.
+    Usage {
+        session_id: String,
+        turn: usage::TurnUsage,
+    },
     /// The messages waiting for this session's helper, oldest first.
     Inbox {
         session_id: String,
@@ -953,6 +959,9 @@ impl CodeState {
                 } else {
                     self.inbox.insert(session_id.clone(), messages.clone());
                 }
+            }
+            CodeEvent::Usage { session_id, turn } => {
+                self.transcript(session_id).usage.add_turn(turn);
             }
             CodeEvent::Steered { session_id, prompt } => {
                 self.transcript(session_id).steered(prompt);

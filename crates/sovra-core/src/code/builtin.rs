@@ -28,6 +28,8 @@ pub enum Builtin {
     Copy,
     Export,
     Help,
+    /// `/usage`: the session's tokens, cost and context use.
+    Usage,
 }
 
 /// Every built-in command and its line in the `/` menu, in menu order.
@@ -54,6 +56,10 @@ pub const BUILTINS: &[(&str, &str)] = &[
         "export",
         "Save the conversation as a Markdown file in the project",
     ),
+    (
+        "usage",
+        "Show the tokens, cost and context this session used",
+    ),
     ("help", "Show every command"),
 ];
 
@@ -75,6 +81,7 @@ pub fn parse(prompt: &str) -> Option<Builtin> {
         "agents" => Builtin::Agents,
         "copy" => Builtin::Copy,
         "export" => Builtin::Export,
+        "usage" => Builtin::Usage,
         "help" => Builtin::Help,
         _ => return None,
     })

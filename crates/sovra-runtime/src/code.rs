@@ -2357,6 +2357,15 @@ impl Actor {
                 result
             };
             let (result, ()) = tokio::join!(run, forward);
+            let used = helper.turn_usage();
+            if used.usage != sovra_core::code::usage::Usage::default() {
+                let _ = events
+                    .send(Event::Code(CodeEvent::Usage {
+                        session_id: task_session.clone(),
+                        turn: used,
+                    }))
+                    .await;
+            }
             // Near the context limit: summarise now so the next request has room, as
             // OpenCode compacts at its buffer.
             if result.is_ok()
