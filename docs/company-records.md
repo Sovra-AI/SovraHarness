@@ -1,6 +1,6 @@
 # Company records
 
-Open **Artifacts → Company records**. It opens on [Decisions](decisions.md); the
+Open **Artifacts → Records**. It opens on [Decisions](decisions.md); the
 row at the top of the page leads to four more kinds of record and one settings
 page. Each works for any company: you bring the wording, and Sovra ships
 no rules for a market, licence or industry.

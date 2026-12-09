@@ -2988,18 +2988,13 @@ impl Shell {
                                             })),
                                     )
                                     .child(
-                                        // Decisions comes first among the company records.
-                                        design::button(
-                                            "saved-work-decisions",
-                                            "Company records",
-                                            cx,
-                                        )
-                                        .selected(self.saved_page != SavedPage::Work)
-                                        .on_click(
-                                            cx.listener(|shell, _, _, cx| {
+                                        // Decisions comes first among the company records. The
+                                        // label stays short so the row never wraps in a small window.
+                                        design::button("saved-work-decisions", "Records", cx)
+                                            .selected(self.saved_page != SavedPage::Work)
+                                            .on_click(cx.listener(|shell, _, _, cx| {
                                                 shell.open_decisions(cx);
-                                            }),
-                                        ),
+                                            })),
                                     ),
                             )
                             .child(div().flex_1().min_w_0().min_h_0().child(

@@ -81,7 +81,7 @@ tools or group networking; see [network destinations](network.md#network-destina
 
 ## Keep a company decision
 
-Open **Artifacts → Company records → Decisions → New decision**, or choose **Record a decision**
+Open **Artifacts → Records → Decisions → New decision**, or choose **Record a decision**
 under a completed chat reply. Add the question, your company's criteria, quoted
 evidence, a review date and what would end the decision, then save the draft.
 
@@ -92,7 +92,7 @@ Edits retain earlier versions and need fresh acceptance. See
 [Decision records](decisions.md) for hard stops, review dates and the limits of
 local-account approval.
 
-**Artifacts → Company records** keeps the rest of the company's record: one page
+**Artifacts → Records** keeps the rest of the company's record: one page
 per outside party, pieces of work that only the people on them can open, a check
 for a clash before new work starts, packs that show the working, and plans tied
 to live decisions. See [Company records](company-records.md).

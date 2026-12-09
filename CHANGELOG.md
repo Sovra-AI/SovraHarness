@@ -16,7 +16,7 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 ## [Unreleased]
 
 - **The rest of a company's record: outside parties, separate work, packs and
-  plans.** The **Decisions** button on Artifacts is now **Company records**. It
+  plans.** The **Decisions** button on Artifacts is now **Records**. It
   opens Decisions, and a row at the top of the page leads to four new kinds of
   record, each with a card on Skills. They work for any company; Sovra ships no
   rules for a market, licence or industry.
