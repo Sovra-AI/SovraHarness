@@ -33,6 +33,7 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   Chat options open from one compact menu; Voice controls open above the microphone.
   Setup distinguishes downloading, checking, and installation. A compact waveform
   responds to microphone input, and quiet recordings are amplified before recognition.
+  Starting and finishing a recording act directly from the icon, including in small windows.
   macOS permission is checked before recording, with a system prompt on first use
   and a settings shortcut after a denial. macOS development launches use their
   own app bundle and permission identity. Windows checks microphone consent
