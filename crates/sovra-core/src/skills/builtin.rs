@@ -25,6 +25,7 @@ impl Skill {
         let friendly_title = match self.name.as_str() {
             "code" => "Work on a software project",
             "goal" => "Keep working toward a coding goal",
+            "coding-helper" => "Choose who does the coding",
             "training" => "Teach your own AI model with your group",
             "train-on-marked" => "Teach an AI only from what you marked",
             "teach-real-model" => "Teach a real AI model your own words",
@@ -126,6 +127,7 @@ impl Skill {
 
         let (example_display, sample_draft) = match self.name.as_str() {
             "goal" => ("Make the opening times on my garden club website easy to read on a phone, and check that the tests pass.".into(), "/goal Make the opening times easy to read on a phone, and check that the tests pass.".into()),
+            "coding-helper" => ("Let Claude do the coding in the project I have open.".into(), "/coding-helper Claude".into()),
             "code" => ("Open the folder for my garden club website and make the opening times easier to read.".into(), "/code Make the opening times on my garden club website easier to read.".into()),
             "training" => ("Open Training and press Start training to try the garden sample, or paste your family's recipes or choose a text file first. Watch the chart as it learns, then press Try it to see what it writes. Leave Train with my group on and everyone in your group gets the finished model. Turn on Add finished models to Ollama to run it with ollama run.".to_owned(), "/training".to_owned()),
             "train-on-marked" => ("In Knowledge, switch on OK to train on for your Recipes folder. Then open Training, choose Use what I marked and press Start training. Or press Make ready for a computer pool and ask Sovra to train on your pool.".to_owned(), "/train-on-marked".to_owned()),
@@ -472,7 +474,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "code",
             "Work on a software project",
-            "Ask in chat to build or change a website, app or program and Sovra takes you to Code by itself, carrying your words with it. Type /code on its own for an empty start and choose the folder the project lives in. Open a folder, or connect a Raspberry Pi or another computer by its address, and say what you want. The helper reads the code, makes the changes, runs the tests and shows every change; your files sit beside the conversation. Ask for a wiring drawing and it draws one you can open. To build for a board, choose it on Plugins first. Press Deploy to send the project to the board and start it. It can look up a web page and follow the coding skills you keep in your project or home folder.",
+            "Ask in chat to build or change a website, app or program and Sovra takes you to Code by itself, carrying your words with it. Type /code on its own for an empty start and choose the folder the project lives in. Open a folder, or connect a Raspberry Pi or another computer by its address, and say what you want. The helper reads the code, makes the changes, runs the tests and shows every change; your files sit beside the conversation. Ask for a wiring drawing and it draws one you can open. To build for a board, choose it on Plugins first. Press Deploy to send the project to the board and start it. It can look up a web page, search what Sovra remembers about you and your work, and follow the coding skills you keep in your project or home folder. Under More you choose who does the coding: Sovra's own helper, or Claude, Codex, Grok or OpenCode. Type /coding-helper and a name to switch; one that is not on your computer yet is set up for you.",
             SkillAction::Code,
             &[],
         ),
@@ -482,6 +484,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Set a goal in Code. The helper checks its progress and keeps working until it is done or needs you. Pause, resume or clear the goal at any time.",
             SkillAction::CodeGoal,
             &[],
+        ),
+        action(
+            "coding-helper",
+            "Choose who does the coding",
+            "Say who should do the coding in the project you have open: Sovra's own helper, or Claude, Codex, Grok or OpenCode. Type the name after the shortcut, or leave it empty to see the choice. If that helper is not on your computer yet, Sovra adds its plugin and sets it up in chat, asking before each step. Everything else on the Code page stays the same: every change is shown, asks first the way you chose, and can be undone.",
+            SkillAction::CodeHelper,
+            &["helper"],
         ),
         action(
             "index-folder",

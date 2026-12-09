@@ -133,6 +133,9 @@ pub struct Shell {
     pub(crate) started_chat_drafts: std::collections::HashSet<String>,
     pub(crate) skills: sovra_core::skills::SkillCatalog,
     pub(crate) skill_menu: crate::skill_menu::MenuState,
+    /// A coding helper being set up, and when that was asked: its set-up skill
+    /// starts in chat as soon as its plugin is here.
+    pub(crate) pending_helper_setup: Option<(&'static str, std::time::Instant)>,
     pub(crate) skill_library: crate::skill_library::SkillLibrary,
     pub(crate) plugins: crate::plugin_browser::PluginBrowser,
     pub(crate) voice: crate::voice_view::VoiceUi,
@@ -1246,6 +1249,7 @@ impl Shell {
             started_chat_drafts: std::collections::HashSet::new(),
             skills: sovra_core::skills::SkillCatalog::default(),
             skill_menu: crate::skill_menu::MenuState::default(),
+            pending_helper_setup: None,
             skill_library,
             plugins,
             voice: crate::voice_view::VoiceUi::default(),
@@ -2731,6 +2735,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.continue_helper_setup(window, cx);
         if let Some(text) = self.pending_composer_text.take() {
             let end = text.len();
             self.skill_menu = crate::skill_menu::MenuState::default();

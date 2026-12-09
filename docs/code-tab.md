@@ -162,8 +162,11 @@ and noted in the log.
 ## Let the helper look things up
 
 The helper can also search what Sovra remembers about you and your work (the same
-memory the chat uses) with its `search_knowledge` tool. It only reads; nothing is
-written to memory from the Code tab.
+memory the chat uses) with its `search_knowledge` tool. It searches the way chat
+does, by meaning as well as by words, and finds nothing while remembering is
+switched off. It only reads; nothing is written to memory from the Code tab.
+Whoever does the coding has this search (see
+[Choose who does the coding](#choose-who-does-the-coding)).
 
 
 The helper can fetch a web page you name, such as a library's documentation or an
@@ -174,6 +177,91 @@ after 30 seconds unless the helper asks for longer (two minutes at most).
 
 To stop or limit fetching, add a `webfetch` rule to the project's `opencode.json`;
 "Always allow this" on a card saves the whole site.
+
+## Choose who does the coding
+
+Sovra's own helper does the coding unless you choose another. Under **More**, **Who
+does the coding** lists it beside **Claude** (Anthropic), **Codex** (OpenAI),
+**Grok** (xAI) and **OpenCode**.
+
+The quickest way is to type it: `/coding-helper Claude` in chat or in Code's own
+message box chooses Claude for the open project (`/coding-helper` on its own shows
+the choice, and `/coding-helper Sovra` goes back). If that helper is not on this
+computer yet, Sovra adds its plugin and starts its set-up in chat by itself; each
+install step still shows its approval card. By hand, the same steps are:
+
+1. Open **Plugins → Made by Sovra** and install the one you want.
+2. Press **Set up**. Sovra installs the helper's own program, asking first.
+3. Press **Sign in** and sign in with its maker. You use your own plan or key; Sovra
+   never sees or stores it.
+4. In a Code project, open **More** and choose it under **Who does the coding**.
+
+A helper that is not on this computer yet is marked *not set up yet* in the list, and
+choosing it shows one **Set up** button that does all of the above for you in chat.
+Sovra also looks in the folders these helpers install themselves into, so one set up
+a moment ago is found without restarting Sovra.
+
+What stays the same whoever codes:
+
+- Every step, change and plan shows in the conversation, and your files sit beside it.
+- **Ask first**, **Edits allowed**, **Plan only** and **Auto** decide what may happen
+  without asking. The other helper is told to ask before each change and Sovra's rules
+  answer for you, so the same approval cards appear and the same saved "Always allow
+  this" rules apply.
+- **Stop** stops it. **Undo** puts the files back as the request found them, from the
+  snapshot Sovra takes around every request.
+- It can search what Sovra remembers, shown as a **Search memory** step.
+- The language you chose for new code and your board are told to it.
+
+What differs:
+
+- The helper brings its own model. Its choices (model, how hard it thinks) appear
+  under **More** after your first request, in its own words, in place of Sovra's
+  **Model** and **How much it thinks**.
+- It reads its own instruction files (`CLAUDE.md`, `AGENTS.md`) and uses its own tools
+  and the connections set up in its own program.
+- **Goals** (`/goal`) and summarising the conversation need Sovra's own helper, which
+  keeps the conversation itself. **Revert to here** on an older request also needs it;
+  **Undo** of the latest request works for every helper.
+- Changing to another helper part-way keeps the conversation on screen and tells that
+  helper what was said so far. Sovra's own helper keeps its own conversation and
+  carries on from it when you choose it again, without what the other helper did in
+  between; say what changed if it matters.
+
+### How it works
+
+Sovra starts the helper's own program on this computer and talks to it over the
+[Agent Client Protocol](https://agentclientprotocol.com): JSON messages over the
+program's standard input and output. One client in Sovra serves every helper; a helper
+is a name, the plugin that sets it up, and the command that starts it
+(`crates/sovra-core/src/code/engine.rs`). Those commands are part of Sovra, not of the
+plugin, so a changed plugin can never make Sovra start a different program.
+
+| Helper | Program Sovra starts |
+| --- | --- |
+| Claude | `claude-agent-acp`, or `npx -y @agentclientprotocol/claude-agent-acp@0.115.1` |
+| Codex | `codex-acp`, or `npx -y @agentclientprotocol/codex-acp@2.13.0` |
+| Grok | `grok agent stdio` |
+| OpenCode | `opencode acp` |
+
+The protocol messages and the mapping from a helper's updates to Code's steps, changes,
+plans and approval cards are pure and tested in `crates/sovra-core/src/code/acp.rs`.
+The runtime owns the program and its pipes (`crates/sovra-runtime/src/code/engine.rs`)
+and the memory search it hands to the helper: a tool server on this computer's
+loopback address only, behind a secret made fresh each time Sovra starts
+(`crates/sovra-runtime/src/code/knowledge.rs`).
+
+On a paired phone the same choices appear. Each setting under **More** is named with
+its current choice (`Who does the coding: Grok`, `Model: Grok 4.7`), which is how the
+phone apps list a project's settings, so the helper picker and the helper's own choices
+show there without a change to the apps. Steps, plans, approval cards, **Stop** and
+**Undo** are the same events as for Sovra's own helper.
+
+To try a real helper from a checkout, with it installed and signed in:
+
+```sh
+SOVRA_LIVE_ENGINE=grok cargo test -p sovra-runtime --lib live_engine -- --ignored
+```
 
 ## Answer the helper's questions
 

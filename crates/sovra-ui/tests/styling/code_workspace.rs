@@ -64,6 +64,7 @@ pub(super) fn deliver(
 fn session(id: &str) -> CodeSessionSummary {
     CodeSessionSummary {
         thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
+        engine: None,
         id: id.into(),
         title: format!(
             "Improve the website for our community garden · {}",
@@ -2803,6 +2804,193 @@ fn the_composer_is_one_box_and_the_conversation_keeps_its_room(cx: &mut TestAppC
             window.click("code-more-close", cx);
             window.render_frame(cx);
             assert!(window.try_find("code-more-panel").is_none());
+        })
+        .unwrap();
+    }
+}
+
+/// Who does the coding is one choice under More. Another helper says where it
+/// stands in one sentence, offers one button when it is not set up, and brings its
+/// own choices in place of Sovra's model and thinking pickers.
+#[gpui_kit::test]
+fn another_helper_is_chosen_under_more_and_says_where_it_stands_at_every_size(
+    cx: &mut TestAppContext,
+) {
+    use sovra_core::code::engine::{EngineChoice, EngineOption};
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (1280., 800., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        let s = session("helper");
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: vec![s.clone()],
+                sandboxed: false,
+            },
+            cx,
+        );
+        assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+        deliver(&events, CodeEvent::Opened(s.clone()), cx);
+        let _ = take_files(&commands);
+        // Sovra's own helper: the picker comes first, with Sovra's own choices.
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-composer", "code-setup-chip", cx);
+            window.click("code-setup-chip", cx);
+            window.render_frame(cx);
+            reveal(window, "code-strip-scroll", "code-helper", cx);
+            assert!(window.find("code-helper").visible());
+            assert_eq!(
+                window.find("code-helper").label(),
+                Some("Who does the coding: Sovra")
+            );
+            reveal(window, "code-strip-scroll", "code-model", cx);
+            reveal(window, "code-strip-scroll", "code-thinking-level", cx);
+            assert!(window.try_find("code-helper-hint").is_none());
+        })
+        .unwrap();
+        // Grok is chosen on a computer that does not have it yet.
+        deliver(&events, CodeEvent::EnginesFound { engines: vec![] }, cx);
+        deliver(
+            &events,
+            CodeEvent::EngineChanged {
+                session_id: "helper".into(),
+                engine: Some("grok".into()),
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-strip-scroll", "code-helper-hint", cx);
+            assert_eq!(
+                window.find("code-helper-hint").label(),
+                Some("Grok isn't set up on this computer yet.")
+            );
+            reveal(window, "code-strip-scroll", "code-helper-setup", cx);
+            assert_eq!(
+                window.find("code-helper-setup").label(),
+                Some("Set up Grok")
+            );
+            // Sovra's model and thinking pickers are gone, not shown switched off.
+            assert!(window.try_find("code-model").is_none());
+            assert!(window.try_find("code-thinking-level").is_none());
+            assert!(window.try_find("code-manage-models").is_none());
+            reveal(window, "code-strip-scroll", "code-language", cx);
+        })
+        .unwrap();
+        // Once it is on this computer, the button goes and the sentence changes.
+        deliver(
+            &events,
+            CodeEvent::EnginesFound {
+                engines: vec!["grok".into()],
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-helper-setup").is_none());
+            reveal(window, "code-strip-scroll", "code-helper-hint", cx);
+            assert!(
+                window
+                    .find("code-helper-hint")
+                    .label()
+                    .is_some_and(|label| label.contains("after your first request"))
+            );
+            assert!(window.try_find("code-helper-choice-1").is_none());
+        })
+        .unwrap();
+        // Its first request brings its own choices, shown in its own words.
+        let option = |id: &str, name: &str, current: &str, shown: &str| EngineOption {
+            id: id.into(),
+            name: name.into(),
+            current: current.into(),
+            choices: vec![EngineChoice {
+                value: current.into(),
+                name: shown.into(),
+                description: String::new(),
+            }],
+        };
+        deliver(
+            &events,
+            CodeEvent::EngineOptions {
+                session_id: "helper".into(),
+                options: vec![
+                    option("model", "Model", "grok-4.7", "Grok 4.7"),
+                    option("reasoning_effort", "Reasoning Effort", "high", "High"),
+                    option("third", "Not shown", "x", "X"),
+                ],
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-strip-scroll", "code-helper-choice-1", cx);
+            reveal(window, "code-strip-scroll", "code-helper-choice-2", cx);
+            // Each setting is named with its current choice, which is how a paired
+            // phone lists the project's settings.
+            assert_eq!(
+                window.find("code-helper").label(),
+                Some("Who does the coding: Grok")
+            );
+            assert_eq!(
+                window.find("code-helper-choice-1").label(),
+                Some("Model: Grok 4.7")
+            );
+            assert_eq!(
+                window.find("code-helper-choice-2").label(),
+                Some("Reasoning Effort: High")
+            );
+            reveal(window, "code-strip-scroll", "code-helper-hint", cx);
+            assert!(
+                window
+                    .find("code-helper-hint")
+                    .label()
+                    .is_some_and(|label| label.contains("Sovra's permission setting"))
+            );
+            // The chip beside the message box names who is coding and its model.
+            reveal(window, "code-strip-scroll", "code-more-close", cx);
+            window.click("code-more-close", cx);
+            window.render_frame(cx);
+            reveal(window, "code-composer", "code-setup-chip", cx);
+            assert_eq!(
+                window.find("code-setup-chip").label(),
+                Some("Grok · Grok 4.7")
+            );
+        })
+        .unwrap();
+        // Back to Sovra's own helper: its pickers return and the hint goes.
+        deliver(
+            &events,
+            CodeEvent::EngineChanged {
+                session_id: "helper".into(),
+                engine: None,
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-composer", "code-setup-chip", cx);
+            assert_eq!(
+                window.find("code-setup-chip").label(),
+                Some("the chat model · Think a little")
+            );
+            window.click("code-setup-chip", cx);
+            window.render_frame(cx);
+            reveal(window, "code-strip-scroll", "code-model", cx);
+            assert!(window.try_find("code-helper-hint").is_none());
+            assert!(window.try_find("code-helper-choice-1").is_none());
         })
         .unwrap();
     }

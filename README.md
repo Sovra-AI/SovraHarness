@@ -110,6 +110,9 @@ sample price chart or project board from **Plugins**, or type `/workspaces`.
 Review access before opening, keep your own saved data, and save a copy to your
 saved work. [Workspace guide and supported desktops →](docs/plugin-workspaces.md)
 
+Four of them bring another coding helper: **Claude**, **Codex**, **Grok** and
+**OpenCode**. Type `/coding-helper Claude` and Sovra sets it up and switches to it.
+
 A plugin's code runs in a sealed box, and Sovra asks before it does anything on
 your computer.
 
