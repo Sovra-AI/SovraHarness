@@ -78,6 +78,15 @@ package version.
   offline; `dist` and the Release workflow refuse to build without it. New crate
   `sovra-embed`.
 
+- **Fixed: a phone on mobile data connected but showed no chats or pages.** Away
+  from home the phone reaches your computer through a shared public relay, which
+  slows down a connection that sends too much. Every couple of seconds the computer
+  was sending the phone a description of its whole window, about 180 KB each time,
+  so the relay throttled it and the answers arrived too late. That description is now
+  about a fifth of the size, and when nothing on screen has changed the computer
+  says so in a few bytes instead of sending it again. Phones that have not been
+  updated get the smaller description too.
+
 - **Docs:** the plugin guide's table of official plugins lists all five. Raspberry
   Pi, BeagleBone and Small boards were missing. A leftover merge marker above
   **Add from GitHub** is gone.

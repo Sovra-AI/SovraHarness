@@ -13,6 +13,7 @@ use sovra_core::{
     development::UiRequest,
     remote_control::{ErrorCode, RemoteCommand, RemoteFailure},
 };
+use std::hash::{Hash as _, Hasher as _};
 
 #[derive(Default)]
 struct RemoteInput(bool);
@@ -182,6 +183,49 @@ pub(crate) fn failure(code: ErrorCode, message: &str) -> RemoteFailure {
 
 /// Snapshot and focus are compared on the UI thread immediately before mutation.
 /// Endpoint/session-specific target prefixes prevent reusing targets after reconnect.
+/// A phone away from home reaches this computer through a shared public relay that
+/// throttles each connection, and it asks what is on screen every couple of seconds.
+/// The native target ID is the control's whole path through the window (hundreds of
+/// bytes, two thirds of a snapshot), so the phone gets a short stand-in instead: 16 hex
+/// digits derived from that path. It is as opaque to the phone as the path was, and it
+/// names the same control for as long as the path does.
+fn short_target(target: &str) -> String {
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    target.hash(&mut hash);
+    format!("{:016x}", hash.finish())
+}
+
+/// The native target a phone's short one stands for in this snapshot. Two controls
+/// sharing a stand-in is refused rather than guessed.
+fn native_target(snapshot: &serde_json::Value, short: &str) -> Option<String> {
+    let mut matches = snapshot["elements"]
+        .as_array()?
+        .iter()
+        .filter_map(|element| element["target"].as_str())
+        .filter(|target| short_target(target) == short);
+    let found = matches.next()?;
+    matches.next().is_none().then(|| found.to_owned())
+}
+
+/// What the phone is sent: short targets, and no keys whose value is `null` (a control
+/// that does not expose a state simply lacks the key, which phones read the same way).
+fn slim(snapshot: &mut serde_json::Value) {
+    let Some(elements) = snapshot["elements"].as_array_mut() else {
+        return;
+    };
+    for element in elements {
+        let Some(fields) = element.as_object_mut() else {
+            continue;
+        };
+        fields.retain(|_, value| !value.is_null());
+        if let Some(target) = fields.get_mut("target")
+            && let Some(native) = target.as_str()
+        {
+            *target = short_target(native).into();
+        }
+    }
+}
+
 pub(crate) fn execute(
     request: UiRequest,
     prefix: &str,
@@ -204,24 +248,49 @@ pub(crate) fn execute(
         &snapshot,
         &format!("{:?}", window.focused(cx)),
     );
-    match &request {
+    let observed = revision == Some(current.as_str());
+    let stale = || {
+        failure(
+            ErrorCode::StaleObservation,
+            "The window changed. Inspect again before acting.",
+        )
+    };
+    let request = match request {
         UiRequest::Inspect {} => {
+            slim(&mut snapshot);
             snapshot["revision"] = current.into();
+            // `view` names everything the phone is sent, words and positions included,
+            // where `revision` only has to guard a press. A phone that sends back the
+            // view it holds, in the place a press carries its revision, is told in a
+            // few bytes that nothing moved instead of being sent the same window again.
+            let mut seen = std::collections::hash_map::DefaultHasher::new();
+            snapshot.to_string().hash(&mut seen);
+            let view = format!("{:016x}", seen.finish());
+            if revision == Some(view.as_str()) {
+                return Ok(Output::Data(
+                    serde_json::json!({"unchanged": true, "view": view}),
+                ));
+            }
+            snapshot["view"] = view.into();
             return Ok(Output::Data(snapshot));
         }
-        UiRequest::Screenshot {} => {}
         UiRequest::Click { .. }
         | UiRequest::Type { .. }
         | UiRequest::Key { .. }
-        | UiRequest::Scroll { .. } => {
-            if revision != Some(current.as_str()) {
-                return Err(failure(
-                    ErrorCode::StaleObservation,
-                    "The window changed. Inspect again before acting.",
-                ));
-            }
+        | UiRequest::Scroll { .. }
+            if !observed =>
+        {
+            return Err(stale());
         }
-    }
+        UiRequest::Screenshot {} | UiRequest::Type { .. } | UiRequest::Key { .. } => request,
+        UiRequest::Click { target } => UiRequest::Click {
+            target: native_target(&snapshot, &target).ok_or_else(stale)?,
+        },
+        UiRequest::Scroll { target, lines } => UiRequest::Scroll {
+            target: native_target(&snapshot, &target).ok_or_else(stale)?,
+            lines,
+        },
+    };
     cx.set_global(RemoteInput(true));
     let output = native(request, prefix, viewport, window, cx);
     cx.set_global(RemoteInput(false));

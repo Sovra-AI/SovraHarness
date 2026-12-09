@@ -80,20 +80,60 @@ fn phone_composes_a_chat_and_local_stop_rejects_queued_state_and_input(cx: &mut 
     assert!(request(cx, &events, &commands, None, UiRequest::Inspect {}).is_err());
     deliver(cx, &events, RemoteEvent::State(active()));
     let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
-    let composer = snapshot["elements"]
-        .as_array()
-        .unwrap()
+    let elements = snapshot["elements"].as_array().unwrap();
+    // A phone away from home gets this through a throttled public relay every couple
+    // of seconds: targets are short stand-ins, not the control's whole path, and a
+    // state the control does not expose is left out instead of sent as `null`.
+    assert!(elements.len() > 20, "{} elements", elements.len());
+    for element in elements {
+        let target = element["target"].as_str().unwrap();
+        assert_eq!(target.len(), 16, "{target}");
+        assert!(element.as_object().unwrap().values().all(|v| !v.is_null()));
+    }
+    let bytes = snapshot.to_string().len();
+    assert!(
+        bytes < elements.len() * 260,
+        "{bytes} bytes for {} elements",
+        elements.len()
+    );
+    // The phone already holds this view: the answer is a few bytes, not the window again.
+    let again = request(
+        cx,
+        &events,
+        &commands,
+        snapshot["view"].as_str(),
+        UiRequest::Inspect {},
+    )
+    .unwrap();
+    assert_eq!(
+        again,
+        serde_json::json!({"unchanged": true, "view": snapshot["view"]})
+    );
+    // A phone holding an older view, or none, gets the whole window.
+    let full = request(cx, &events, &commands, Some("old"), UiRequest::Inspect {}).unwrap();
+    assert_eq!(full, snapshot);
+    let composer = elements
         .iter()
-        .find(|element| {
-            element["target"]
-                .as_str()
-                .unwrap()
-                .ends_with("Name(\"chat-composer-input\")]")
-        })
+        .find(|element| element["label"] == "Message Sovra")
         .unwrap()["target"]
         .as_str()
         .unwrap()
         .to_owned();
+    // A target that is not in the view the phone names is refused, never guessed.
+    assert_eq!(
+        request(
+            cx,
+            &events,
+            &commands,
+            snapshot["revision"].as_str(),
+            UiRequest::Click {
+                target: "0000000000000000".into()
+            }
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::StaleObservation
+    );
     assert_eq!(
         request(
             cx,
