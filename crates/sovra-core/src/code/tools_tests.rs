@@ -682,6 +682,8 @@ mod command_reads {
                 path: "/Users/me/Developer/site".to_owned(),
                 include: None,
                 limit: 10,
+                literal: false,
+                case_sensitive: false,
             },
         ];
         for request in tools {
