@@ -1321,7 +1321,7 @@ mod tests {
         let password = chrome(&arabic, ChromeKey::LoginPasswordPlaceholder);
         assert!(
             has_arabic_script(password),
-            "Arabic login password placeholder: {password}"
+            "login password placeholder must use Arabic script"
         );
         assert_eq!(
             chrome(&UiLanguage::english(), ChromeKey::LoginContinueGuest),

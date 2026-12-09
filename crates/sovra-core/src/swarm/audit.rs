@@ -599,7 +599,7 @@ mod tests {
         );
     }
 
-    fn history(author: DeviceId, events: usize, salt: u8) -> AuditLedger {
+    fn history(author: DeviceId, events: usize, revision: u8) -> AuditLedger {
         let mut ledger = AuditLedger::new(origin_for(&author));
         for n in 0..events {
             let (seq, prev) = ledger.next_for(&author);
@@ -610,7 +610,7 @@ mod tests {
                 prev,
                 at: Timestamp(1),
                 event: AuditEvent::Stored {
-                    item: ContentHash::of(&[salt, u8::try_from(n).expect("small")]),
+                    item: ContentHash::of(&[revision, u8::try_from(n).expect("small")]),
                     kind: ItemKind::Memory,
                     department: DepartmentId::new("legal").expect("valid"),
                     device: author,

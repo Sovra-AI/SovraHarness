@@ -15,6 +15,11 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- Security regression checks keep account data, password hashes and chat prompts
+  out of failure messages. The development queue test uses the bounded,
+  authenticated client, and audit-history fixtures name their content revision
+  explicitly. Deterministic test credentials remain available for validation.
+
 - Group-runtime checks retain a group list received before a roster update,
   so release validation does not depend on which event arrives first. The
   fixture still waits for fresh state after another command and keeps its
