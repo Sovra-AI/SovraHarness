@@ -2639,6 +2639,7 @@ impl Actor {
         );
         let mut session = CodeSessionSummary {
             thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
+            engine: None,
             id: crate::private_storage::random_secret()?,
             title,
             folder: project.folder,

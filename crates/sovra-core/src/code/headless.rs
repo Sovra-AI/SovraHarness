@@ -329,6 +329,8 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::LanguageChanged { session_id, .. }
         | CodeEvent::ThinkingChanged { session_id, .. }
         | CodeEvent::ModelChanged { session_id, .. }
+        | CodeEvent::EngineChanged { session_id, .. }
+        | CodeEvent::EngineOptions { session_id, .. }
         | CodeEvent::DraftSaved { session_id, .. }
         | CodeEvent::DraftFailed { session_id, .. }
         | CodeEvent::Archived { session_id }
@@ -357,7 +359,10 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::FilesFound { session_id, .. }
         | CodeEvent::FileFailed { session_id, .. }
         | CodeEvent::Notice { session_id, .. } => Some(session_id),
-        CodeEvent::Loaded { .. } | CodeEvent::BoardAccess { .. } | CodeEvent::Error(_) => None,
+        CodeEvent::Loaded { .. }
+        | CodeEvent::BoardAccess { .. }
+        | CodeEvent::EnginesFound { .. }
+        | CodeEvent::Error(_) => None,
     }
 }
 
@@ -455,6 +460,7 @@ mod tests {
     fn continue_picks_the_folders_latest_session() {
         let session = |id: &str, folder: &str, archived: bool| CodeSessionSummary {
             thinking: crate::ai_tiers::ThinkingLevel::default(),
+            engine: None,
             id: id.into(),
             title: id.into(),
             folder: folder.into(),

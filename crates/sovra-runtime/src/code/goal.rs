@@ -549,6 +549,7 @@ mod tests {
         actor.initialize().await.unwrap();
         let session = CodeSessionSummary {
             thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
+            engine: None,
             id: "a".repeat(64),
             title: "Test".into(),
             folder: directory.to_str().unwrap().into(),

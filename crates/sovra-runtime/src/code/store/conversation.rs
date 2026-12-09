@@ -148,6 +148,7 @@ mod tests {
             language: None,
             worktree_root: None,
             thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
+            engine: None,
         }
     }
 
