@@ -69,6 +69,7 @@ mod tests {
         let before = view(&[
             element("reply", Some("Article"), "Writing the fi", 10.0),
             element("status", Some("Status"), "Thinking… · 3s", 40.0),
+            element("clock", Some("Timer"), "3s", 40.0),
             element("hint", None, "12 lines", 40.0),
             element("stop", Some("Button"), "Stop", 60.0),
         ]);
@@ -76,6 +77,7 @@ mod tests {
         let after = view(&[
             element("reply", Some("Article"), "Writing the file now.", 10.0),
             element("status", Some("Status"), "Thinking… · 4s", 80.0),
+            element("clock", Some("Timer"), "4s", 80.0),
             element("hint", None, "13 lines", 80.0),
             element("stop", Some("Button"), "Stop", 100.0),
         ]);

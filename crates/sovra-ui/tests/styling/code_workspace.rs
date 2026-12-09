@@ -42,7 +42,7 @@ fn take_files(commands: &async_channel::Receiver<Command>) -> Vec<CodeCommand> {
         .collect()
 }
 
-/// Opens the More strip (permissions, model, name, git) when it isn't open yet.
+/// Opens the More strip (name, model, thinking, git) when it isn't open yet.
 pub(super) fn open_more(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
     if window.try_find("code-more-panel").is_none() {
         window.click("code-more", cx);
@@ -280,7 +280,11 @@ fn code_folder_picker_rename_and_sessions_work_at_every_size(cx: &mut TestAppCon
                 assert!(window.try_find("code-session-list").is_none());
                 open_more(window, cx);
                 reveal(window, "code-strip-scroll", "code-model", cx);
-                reveal(window, "code-strip-scroll", "code-mode", cx);
+                assert!(
+                    window.try_find("code-mode").is_none(),
+                    "the mode is chosen beside the message box, not twice"
+                );
+                reveal(window, "code-composer", "code-mode-chip", cx);
                 reveal(window, "code-strip-scroll", "code-copy-draft", cx);
             })
             .unwrap();
@@ -1394,8 +1398,12 @@ fn modes_switch_from_the_composer_and_projects_leave_the_list(cx: &mut TestAppCo
         assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
         deliver(&events, CodeEvent::Opened(s.clone()), cx);
         let _ = take_files(&commands);
-        // Auto is one click in the composer.
+        // The mode is one word beside the message box; its list opens on a click.
         cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-modes").is_none());
+            reveal(window, "code-composer", "code-mode-chip", cx);
+            window.click("code-mode-chip", cx);
             window.render_frame(cx);
             reveal(window, "code-composer", "code-mode-auto", cx);
             assert!(
@@ -2423,4 +2431,142 @@ fn the_model_click_never_sends_a_request_held_on_the_start_page(cx: &mut TestApp
         assert!(window.try_find("code-composer").is_none());
     })
     .expect("the window is still open");
+}
+
+/// The typing area was five stacked rows (goal buttons, the model, four mode buttons,
+/// the box, a status line) and More listed four unnamed choices, so the conversation
+/// was a sliver between them.
+#[gpui_kit::test]
+fn the_composer_is_one_box_and_the_conversation_keeps_its_room(cx: &mut TestAppContext) {
+    use sovra_core::code::goal::GoalState;
+    for (width, height, scale) in [(1280., 820., 100), (760., 820., 100), (1280., 820., 150)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        let s = session("room");
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: vec![s.clone()],
+                sandboxed: false,
+            },
+            cx,
+        );
+        assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+        deliver(&events, CodeEvent::Opened(s.clone()), cx);
+        deliver(
+            &events,
+            CodeEvent::GoalChanged {
+                session_id: s.id.clone(),
+                goal: Some(GoalState::new(1, "Build the investor deck ".repeat(30)).unwrap()),
+            },
+            cx,
+        );
+        deliver(
+            &events,
+            CodeEvent::TurnStarted {
+                session_id: s.id.clone(),
+                prompt: "Build it".into(),
+            },
+            cx,
+        );
+        let at = format!("{width}x{height}, {scale}%");
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let composer = window.find("code-composer").bounds();
+            let conversation = window.find("code-workspace-scroll").bounds();
+            assert!(
+                conversation.size.height > composer.size.height * 1.5,
+                "the conversation keeps most of the pane at {at}: {conversation:?} vs {composer:?}"
+            );
+            // The goal is one line, and the mode, the model and Stop share the box's row.
+            let goal = window.find("code-goal-status").bounds();
+            let pause = window.find("code-goal-pause").bounds();
+            assert!(
+                goal.size.height < pause.size.height * 1.5,
+                "the goal is one line at {at}: {goal:?}"
+            );
+            let field = window.find("code-composer-box").bounds();
+            let chip = window.find("code-mode-chip").bounds();
+            let stop = window.find("code-stop").bounds();
+            assert!(
+                (chip.center().y - stop.center().y).abs() < chip.size.height / 2.,
+                "one row inside the box at {at}: {chip:?} vs {stop:?}"
+            );
+            for id in [
+                "code-mode-chip",
+                "code-setup-chip",
+                "code-stop",
+                "code-draft",
+            ] {
+                let part = window.find(id).bounds();
+                assert!(
+                    part.left() >= field.left()
+                        && part.right() <= field.right()
+                        && part.top() >= field.top()
+                        && part.bottom() <= field.bottom(),
+                    "{id} sits inside the box at {at}: {part:?} in {field:?}"
+                );
+            }
+            // No list of modes until it is asked for; each mode then says what it does.
+            assert!(window.try_find("code-modes").is_none());
+            window.click("code-mode-chip", cx);
+            window.render_frame(cx);
+            assert!(window.find("code-modes").visible());
+            assert!(
+                window
+                    .find("code-mode-auto")
+                    .label()
+                    .is_some_and(|label| label.starts_with("Auto: ")),
+                "the list says what Auto does"
+            );
+            window.click("code-mode-auto", cx);
+            window.render_frame(cx);
+            assert!(
+                window.try_find("code-modes").is_none(),
+                "choosing closes the list"
+            );
+        })
+        .unwrap();
+        settle(cx);
+        assert_eq!(
+            take(&commands),
+            CodeCommand::SetMode {
+                session_id: s.id.clone(),
+                mode: PermissionMode::Auto,
+            }
+        );
+        // More names each choice and closes with its own button.
+        cx.update_window(window.into(), |_, window, cx| {
+            open_more(window, cx);
+            for (field, choice) in [
+                ("code-model-field", "code-model"),
+                ("code-thinking-field", "code-thinking-level"),
+                ("code-language-field", "code-language"),
+            ] {
+                reveal(window, "code-strip-scroll", choice, cx);
+                let (field, choice) = (window.find(field).bounds(), window.find(choice).bounds());
+                assert!(
+                    field.top() + px(8.) < choice.top(),
+                    "each choice in More sits under its name at {at}: {field:?} vs {choice:?}"
+                );
+            }
+            reveal(window, "code-strip-scroll", "code-more-close", cx);
+            window.click("code-more-close", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("code-more-panel").is_none());
+        })
+        .unwrap();
+    }
 }

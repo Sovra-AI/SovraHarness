@@ -11,7 +11,7 @@
       "expanded": null,
       "bounds": {
         "x": 889.0,
-        "y": -2546.5,
+        "y": -2437.5,
         "width": 367.0,
         "height": 3556.0
       }
@@ -27,7 +27,7 @@
       "expanded": null,
       "bounds": {
         "x": 889.0,
-        "y": -564.5,
+        "y": -455.5,
         "width": 367.0,
         "height": 1107.0
       }
@@ -210,7 +210,7 @@
     },
     {
       "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-more\")]",
-      "label": "More: permissions, model, language, instructions, name and git",
+      "label": "More: name, model, thinking, language, instructions and git",
       "role": "Button",
       "visible": true,
       "disabled": null,
@@ -317,23 +317,7 @@
         "x": 889.0,
         "y": 111.0,
         "width": 367.0,
-        "height": 502.0
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-rename\")]",
-      "label": "Rename",
-      "role": "Button",
-      "visible": true,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 1164.0,
-        "y": 120.0,
-        "width": 83.0,
-        "height": 36.0
+        "height": 468.5
       }
     },
     {
@@ -401,22 +385,6 @@
       }
     },
     {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"code-session-title\")]",
-      "label": null,
-      "role": null,
-      "visible": true,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 898.0,
-        "y": 126.5,
-        "width": 258.0,
-        "height": 22.5
-      }
-    },
-    {
       "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-chat\"), Name(\"label\"), NamedInteger(\"nav-label\", 0)]",
       "label": null,
       "role": null,
@@ -430,6 +398,22 @@
         "y": 127.0,
         "width": 201.0,
         "height": 17.5
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"code-session-title\")]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 906.0,
+        "y": 128.0,
+        "width": 242.0,
+        "height": 22.5
       }
     },
     {
@@ -449,7 +433,23 @@
       }
     },
     {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-files\"), Name(\"code-files-scroll\"), Name(\"gpui_component::input::input::Input\"), Name(\"code-find-file\"), View(EntityId(284v1)), Name(\"input-state\")]",
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-rename\")]",
+      "label": "Rename",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 1156.0,
+        "y": 130.0,
+        "width": 83.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-files\"), Name(\"code-files-scroll\"), Name(\"gpui_component::input::input::Input\"), Name(\"code-find-file\"), View(EntityId(280v1)), Name(\"input-state\")]",
       "label": "Find a file by name",
       "role": "TextInput",
       "visible": true,
@@ -538,9 +538,25 @@
       "selected": null,
       "expanded": null,
       "bounds": {
-        "x": 898.0,
-        "y": 164.0,
+        "x": 906.0,
+        "y": 176.5,
         "width": 91.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-more-close\")]",
+      "label": "Close More",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 1005.0,
+        "y": 176.5,
+        "width": 32.0,
         "height": 36.0
       }
     },
@@ -657,7 +673,7 @@
       }
     },
     {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), View(EntityId(279v1)), Name(\"code-git\")]",
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"code-model-field\")]",
       "label": null,
       "role": null,
       "visible": true,
@@ -666,10 +682,10 @@
       "selected": null,
       "expanded": null,
       "bounds": {
-        "x": 898.0,
-        "y": 234.0,
-        "width": 349.0,
-        "height": 18.0
+        "x": 906.0,
+        "y": 228.5,
+        "width": 333.0,
+        "height": 56.0
       }
     },
     {
@@ -705,6 +721,38 @@
       }
     },
     {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"code-model-field\"), Name(\"gpui_component::select::Select<gpui_component::searchable_list::vec::SearchableVec<sovra_ui::widgets::select::Choice>>\"), Name(\"gpui_base::select::Select\"), Name(\"code-model\"), View(EntityId(265v1)), Name(\"input\")]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 906.0,
+        "y": 248.5,
+        "width": 333.0,
+        "height": 39.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"code-model-field\"), Name(\"gpui_component::select::Select<gpui_component::searchable_list::vec::SearchableVec<sovra_ui::widgets::select::Choice>>\"), Name(\"gpui_base::select::Select\"), Name(\"code-model\")]",
+      "label": "Code session model: Use the chat model",
+      "role": "ComboBox",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": false,
+      "bounds": {
+        "x": 906.0,
+        "y": 248.5,
+        "width": 333.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-team\"), Name(\"label\"), NamedInteger(\"nav-icon\", 7)]",
       "label": null,
       "role": null,
@@ -733,38 +781,6 @@
         "x": 260.0,
         "y": 251.5,
         "width": 247.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"gpui_component::select::Select<gpui_component::searchable_list::vec::SearchableVec<sovra_ui::widgets::select::Choice>>\"), Name(\"gpui_base::select::Select\"), Name(\"code-mode\"), View(EntityId(265v1)), Name(\"input\")]",
-      "label": null,
-      "role": null,
-      "visible": true,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 898.0,
-        "y": 260.0,
-        "width": 349.0,
-        "height": 39.0
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"gpui_component::select::Select<gpui_component::searchable_list::vec::SearchableVec<sovra_ui::widgets::select::Choice>>\"), Name(\"gpui_base::select::Select\"), Name(\"code-mode\")]",
-      "label": "Code permission mode: Ask first",
-      "role": "ComboBox",
-      "visible": true,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": false,
-      "bounds": {
-        "x": 898.0,
-        "y": 260.0,
-        "width": 349.0,
         "height": 36.0
       }
     },
@@ -833,6 +849,22 @@
       }
     },
     {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"code-thinking-field\")]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 906.0,
+        "y": 292.5,
+        "width": 333.0,
+        "height": 56.0
+      }
+    },
+    {
       "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-schedules\")]",
       "label": "Schedules",
       "role": "Button",
@@ -846,38 +878,6 @@
         "y": 302.0,
         "width": 239.0,
         "height": 28.0
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"gpui_component::select::Select<gpui_component::searchable_list::vec::SearchableVec<sovra_ui::widgets::select::Choice>>\"), Name(\"gpui_base::select::Select\"), Name(\"code-model\"), View(EntityId(269v1)), Name(\"input\")]",
-      "label": null,
-      "role": null,
-      "visible": true,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 898.0,
-        "y": 304.0,
-        "width": 349.0,
-        "height": 39.0
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"gpui_component::select::Select<gpui_component::searchable_list::vec::SearchableVec<sovra_ui::widgets::select::Choice>>\"), Name(\"gpui_base::select::Select\"), Name(\"code-model\")]",
-      "label": "Code session model: Use the chat model",
-      "role": "ComboBox",
-      "visible": true,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": false,
-      "bounds": {
-        "x": 898.0,
-        "y": 304.0,
-        "width": 349.0,
-        "height": 36.0
       }
     },
     {
@@ -910,6 +910,38 @@
         "y": 309.0,
         "width": 14.0,
         "height": 14.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"code-thinking-field\"), Name(\"gpui_component::select::Select<gpui_component::searchable_list::vec::SearchableVec<sovra_ui::widgets::select::Choice>>\"), Name(\"gpui_base::select::Select\"), Name(\"code-thinking-level\"), View(EntityId(288v1)), Name(\"input\")]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 906.0,
+        "y": 312.5,
+        "width": 333.0,
+        "height": 39.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"code-thinking-field\"), Name(\"gpui_component::select::Select<gpui_component::searchable_list::vec::SearchableVec<sovra_ui::widgets::select::Choice>>\"), Name(\"gpui_base::select::Select\"), Name(\"code-thinking-level\")]",
+      "label": "How much the helper thinks: Think a little",
+      "role": "ComboBox",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": true,
+      "bounds": {
+        "x": 906.0,
+        "y": 312.5,
+        "width": 333.0,
+        "height": 36.0
       }
     },
     {
@@ -961,7 +993,7 @@
       }
     },
     {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"gpui_component::select::Select<gpui_component::searchable_list::vec::SearchableVec<sovra_ui::widgets::select::Choice>>\"), Name(\"gpui_base::select::Select\"), Name(\"code-language\"), View(EntityId(288v1)), Name(\"input\")]",
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"code-thinking-field\"), Name(\"gpui_component::select::Select<gpui_component::searchable_list::vec::SearchableVec<sovra_ui::widgets::select::Choice>>\"), Name(\"gpui_base::select::Select\"), Name(\"code-thinking-level\"), View(EntityId(288v1)), NamedInteger(\"select-popup\", 4294967584), Name(\"gpui_component::list::list::List<gpui_component::searchable_list::adapter::SearchableListAdapter<gpui_component::searchable_list::vec::SearchableVec<sovra_ui::widgets::select::Choice>>>\"), Name(\"list\"), View(EntityId(289v1)), Name(\"list-state\"), Name(\"gpui_component::input::input::Input\"), NamedInteger(\"input\", 4294967586)]",
       "label": null,
       "role": null,
       "visible": true,
@@ -970,26 +1002,42 @@
       "selected": null,
       "expanded": null,
       "bounds": {
-        "x": 898.0,
-        "y": 348.0,
-        "width": 349.0,
-        "height": 39.0
+        "x": 914.0,
+        "y": 352.0,
+        "width": 317.0,
+        "height": 32.0
       }
     },
     {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"gpui_component::select::Select<gpui_component::searchable_list::vec::SearchableVec<sovra_ui::widgets::select::Choice>>\"), Name(\"gpui_base::select::Select\"), Name(\"code-language\")]",
-      "label": "Language for new code: Let the helper decide",
-      "role": "ComboBox",
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"code-thinking-field\"), Name(\"gpui_component::select::Select<gpui_component::searchable_list::vec::SearchableVec<sovra_ui::widgets::select::Choice>>\"), Name(\"gpui_base::select::Select\"), Name(\"code-thinking-level\"), View(EntityId(288v1)), NamedInteger(\"select-popup\", 4294967584), Name(\"gpui_component::list::list::List<gpui_component::searchable_list::adapter::SearchableListAdapter<gpui_component::searchable_list::vec::SearchableVec<sovra_ui::widgets::select::Choice>>>\"), Name(\"list\"), View(EntityId(289v1)), Name(\"list-state\"), Name(\"gpui_component::input::input::Input\"), NamedInteger(\"input\", 4294967586), View(EntityId(290v1)), Name(\"input-state\")]",
+      "label": "Search...",
+      "role": "TextInput",
       "visible": true,
       "disabled": null,
       "checked": null,
       "selected": null,
-      "expanded": false,
+      "expanded": null,
       "bounds": {
-        "x": 898.0,
-        "y": 348.0,
-        "width": 349.0,
-        "height": 36.0
+        "x": 934.0,
+        "y": 352.0,
+        "width": 297.0,
+        "height": 32.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"code-language-field\")]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 906.0,
+        "y": 356.5,
+        "width": 333.0,
+        "height": 56.0
       }
     },
     {
@@ -1009,6 +1057,38 @@
       }
     },
     {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"code-language-field\"), Name(\"gpui_component::select::Select<gpui_component::searchable_list::vec::SearchableVec<sovra_ui::widgets::select::Choice>>\"), Name(\"gpui_base::select::Select\"), Name(\"code-language\"), View(EntityId(284v1)), Name(\"input\")]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 906.0,
+        "y": 376.5,
+        "width": 333.0,
+        "height": 39.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"code-language-field\"), Name(\"gpui_component::select::Select<gpui_component::searchable_list::vec::SearchableVec<sovra_ui::widgets::select::Choice>>\"), Name(\"gpui_base::select::Select\"), Name(\"code-language\")]",
+      "label": "Language for new code: Let the helper decide",
+      "role": "ComboBox",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": false,
+      "bounds": {
+        "x": 906.0,
+        "y": 376.5,
+        "width": 333.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-models\")]",
       "label": "Models",
       "role": "Button",
@@ -1022,38 +1102,6 @@
         "y": 390.0,
         "width": 239.0,
         "height": 28.0
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"gpui_component::select::Select<gpui_component::searchable_list::vec::SearchableVec<sovra_ui::widgets::select::Choice>>\"), Name(\"gpui_base::select::Select\"), Name(\"code-thinking-level\"), View(EntityId(292v1)), Name(\"input\")]",
-      "label": null,
-      "role": null,
-      "visible": true,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 898.0,
-        "y": 392.0,
-        "width": 349.0,
-        "height": 39.0
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"gpui_component::select::Select<gpui_component::searchable_list::vec::SearchableVec<sovra_ui::widgets::select::Choice>>\"), Name(\"gpui_base::select::Select\"), Name(\"code-thinking-level\")]",
-      "label": "How much the helper thinks: Think a little",
-      "role": "ComboBox",
-      "visible": true,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": true,
-      "bounds": {
-        "x": 898.0,
-        "y": 392.0,
-        "width": 349.0,
-        "height": 36.0
       }
     },
     {
@@ -1153,40 +1201,8 @@
       }
     },
     {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"gpui_component::select::Select<gpui_component::searchable_list::vec::SearchableVec<sovra_ui::widgets::select::Choice>>\"), Name(\"gpui_base::select::Select\"), Name(\"code-thinking-level\"), View(EntityId(292v1)), NamedInteger(\"select-popup\", 4294967588), Name(\"gpui_component::list::list::List<gpui_component::searchable_list::adapter::SearchableListAdapter<gpui_component::searchable_list::vec::SearchableVec<sovra_ui::widgets::select::Choice>>>\"), Name(\"list\"), View(EntityId(293v1)), Name(\"list-state\"), Name(\"gpui_component::input::input::Input\"), NamedInteger(\"input\", 4294967590)]",
-      "label": null,
-      "role": null,
-      "visible": true,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 906.0,
-        "y": 432.5,
-        "width": 333.0,
-        "height": 32.0
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"gpui_component::select::Select<gpui_component::searchable_list::vec::SearchableVec<sovra_ui::widgets::select::Choice>>\"), Name(\"gpui_base::select::Select\"), Name(\"code-thinking-level\"), View(EntityId(292v1)), NamedInteger(\"select-popup\", 4294967588), Name(\"gpui_component::list::list::List<gpui_component::searchable_list::adapter::SearchableListAdapter<gpui_component::searchable_list::vec::SearchableVec<sovra_ui::widgets::select::Choice>>>\"), Name(\"list\"), View(EntityId(293v1)), Name(\"list-state\"), Name(\"gpui_component::input::input::Input\"), NamedInteger(\"input\", 4294967590), View(EntityId(294v1)), Name(\"input-state\")]",
-      "label": "Search...",
-      "role": "TextInput",
-      "visible": true,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 926.0,
-        "y": 432.5,
-        "width": 313.0,
-        "height": 32.0
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-copy-draft\")]",
-      "label": "Copy draft",
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-manage-models\")]",
+      "label": "Set up a model",
       "role": "Button",
       "visible": true,
       "disabled": null,
@@ -1194,9 +1210,25 @@
       "selected": null,
       "expanded": null,
       "bounds": {
-        "x": 898.0,
-        "y": 436.0,
-        "width": 349.0,
+        "x": 906.0,
+        "y": 428.5,
+        "width": 150.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-instructions\")]",
+      "label": "Instructions · 0",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 1064.0,
+        "y": 428.5,
+        "width": 167.0,
         "height": 36.0
       }
     },
@@ -1213,7 +1245,7 @@
         "x": 865.0,
         "y": 440.5,
         "width": 415.0,
-        "height": 106.5
+        "height": 215.5
       }
     },
     {
@@ -1361,38 +1393,6 @@
       }
     },
     {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\")]",
-      "label": null,
-      "role": null,
-      "visible": true,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 865.0,
-        "y": 547.0,
-        "width": 415.0,
-        "height": 247.0
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-setup-chip\")]",
-      "label": "the chat model · Think a little",
-      "role": "Button",
-      "visible": true,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 865.0,
-        "y": 548.0,
-        "width": 311.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"chat-history-rail\"), Name(\"chat-history-list\"), Name(\"chat-history-empty-hint\")]",
       "label": null,
       "role": null,
@@ -1425,25 +1425,9 @@
       }
     },
     {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\"), Name(\"code-modes\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-mode-manual\")]",
-      "label": "Ask first",
-      "role": "Button",
-      "visible": true,
-      "disabled": null,
-      "checked": true,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 865.0,
-        "y": 584.0,
-        "width": 108.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\"), Name(\"code-modes\")]",
-      "label": "How much the helper may do",
-      "role": "RadioGroup",
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\")]",
+      "label": null,
+      "role": null,
       "visible": true,
       "disabled": null,
       "checked": null,
@@ -1451,61 +1435,13 @@
       "expanded": null,
       "bounds": {
         "x": 865.0,
-        "y": 584.0,
+        "y": 656.0,
         "width": 415.0,
-        "height": 76.0
+        "height": 138.0
       }
     },
     {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\"), Name(\"code-modes\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-mode-edits\")]",
-      "label": "Edits allowed",
-      "role": "Button",
-      "visible": true,
-      "disabled": null,
-      "checked": false,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 977.0,
-        "y": 584.0,
-        "width": 142.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\"), Name(\"code-modes\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-mode-plan\")]",
-      "label": "Plan only",
-      "role": "Button",
-      "visible": true,
-      "disabled": null,
-      "checked": false,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 1123.0,
-        "y": 584.0,
-        "width": 108.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\"), Name(\"code-modes\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-mode-auto\")]",
-      "label": "Auto",
-      "role": "Button",
-      "visible": true,
-      "disabled": null,
-      "checked": false,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 865.0,
-        "y": 624.0,
-        "width": 66.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\"), Name(\"code-draft\"), Name(\"gpui_component::input::textarea::Textarea\"), Name(\"gpui_component::input::input::Input\"), NamedInteger(\"input\", 21474836878)]",
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\"), Name(\"code-composer-box\")]",
       "label": null,
       "role": null,
       "visible": true,
@@ -1515,29 +1451,13 @@
       "expanded": null,
       "bounds": {
         "x": 881.0,
-        "y": 676.0,
+        "y": 664.0,
         "width": 383.0,
-        "height": 58.0
+        "height": 114.0
       }
     },
     {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\"), Name(\"code-draft\")]",
-      "label": null,
-      "role": null,
-      "visible": true,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 881.0,
-        "y": 676.0,
-        "width": 383.0,
-        "height": 58.0
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\"), Name(\"code-draft\"), Name(\"gpui_component::input::textarea::Textarea\"), Name(\"gpui_component::input::input::Input\"), NamedInteger(\"input\", 21474836878), View(EntityId(398v5)), Name(\"input-state\")]",
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\"), Name(\"code-composer-box\"), Name(\"code-draft\"), Name(\"gpui_component::input::textarea::Textarea\"), Name(\"gpui_component::input::input::Input\"), NamedInteger(\"input\", 21474836874), View(EntityId(394v5)), Name(\"input-state\")]",
       "label": "Describe your next code change",
       "role": "MultilineTextInput",
       "visible": true,
@@ -1546,9 +1466,41 @@
       "selected": null,
       "expanded": null,
       "bounds": {
-        "x": 882.0,
-        "y": 677.0,
-        "width": 381.0,
+        "x": 898.0,
+        "y": 673.0,
+        "width": 357.0,
+        "height": 56.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\"), Name(\"code-composer-box\"), Name(\"code-draft\"), Name(\"gpui_component::input::textarea::Textarea\"), Name(\"gpui_component::input::input::Input\"), NamedInteger(\"input\", 21474836874)]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 898.0,
+        "y": 673.0,
+        "width": 357.0,
+        "height": 56.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\"), Name(\"code-composer-box\"), Name(\"code-draft\")]",
+      "label": null,
+      "role": null,
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 898.0,
+        "y": 673.0,
+        "width": 357.0,
         "height": 56.0
       }
     },
@@ -1569,6 +1521,70 @@
       }
     },
     {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\"), Name(\"code-composer-box\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-mode-chip\")]",
+      "label": "Edits allowed. Choose how much the helper asks before it acts",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 898.0,
+        "y": 733.0,
+        "width": 160.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\"), Name(\"code-composer-box\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-setup-chip\")]",
+      "label": "the chat model · Think a little",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 1062.0,
+        "y": 733.0,
+        "width": 61.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\"), Name(\"code-composer-box\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-undo\")]",
+      "label": "Undo changes",
+      "role": "Button",
+      "visible": true,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 1131.0,
+        "y": 733.0,
+        "width": 84.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\"), Name(\"code-composer-box\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-send\")]",
+      "label": "Send",
+      "role": "Button",
+      "visible": true,
+      "disabled": true,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 1219.0,
+        "y": 733.0,
+        "width": 36.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"sidebar-user-profile\")]",
       "label": "Sign out",
       "role": "Button",
@@ -1582,54 +1598,6 @@
         "y": 742.0,
         "width": 239.0,
         "height": 44.0
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-undo\")]",
-      "label": "Undo changes",
-      "role": "Button",
-      "visible": true,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 1031.0,
-        "y": 742.0,
-        "width": 135.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-send\")]",
-      "label": "Send",
-      "role": "Button",
-      "visible": true,
-      "disabled": true,
-      "checked": null,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 1174.0,
-        "y": 742.0,
-        "width": 90.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\"), Name(\"code-draft-status\")]",
-      "label": "Draft saved",
-      "role": "Status",
-      "visible": true,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 881.0,
-        "y": 751.0,
-        "width": 142.0,
-        "height": 18.0
       }
     },
     {
@@ -1659,7 +1627,7 @@
       "expanded": null,
       "bounds": {
         "x": 928.0,
-        "y": -2546.5,
+        "y": -2437.5,
         "width": 328.0,
         "height": 39.0
       }
@@ -1675,7 +1643,7 @@
       "expanded": null,
       "bounds": {
         "x": 889.0,
-        "y": -2491.5,
+        "y": -2382.5,
         "width": 367.0,
         "height": 1763.0
       }
@@ -1691,7 +1659,7 @@
       "expanded": null,
       "bounds": {
         "x": 889.0,
-        "y": -720.5,
+        "y": -611.5,
         "width": 367.0,
         "height": 36.0
       }
@@ -1707,7 +1675,7 @@
       "expanded": false,
       "bounds": {
         "x": 906.0,
-        "y": -659.5,
+        "y": -550.5,
         "width": 333.0,
         "height": 18.0
       }
@@ -1723,7 +1691,7 @@
       "expanded": null,
       "bounds": {
         "x": 1166.0,
-        "y": -659.5,
+        "y": -550.5,
         "width": 51.0,
         "height": 18.0
       }
@@ -1739,7 +1707,7 @@
       "expanded": false,
       "bounds": {
         "x": 906.0,
-        "y": -607.5,
+        "y": -498.5,
         "width": 333.0,
         "height": 18.0
       }
@@ -1755,7 +1723,7 @@
       "expanded": null,
       "bounds": {
         "x": 1173.0,
-        "y": -607.5,
+        "y": -498.5,
         "width": 44.0,
         "height": 18.0
       }
@@ -1774,6 +1742,38 @@
         "y": 16.5,
         "width": 0.0,
         "height": 0.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-thinking\")]",
+      "label": "Show thinking",
+      "role": "Button",
+      "visible": false,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 906.0,
+        "y": 472.5,
+        "width": 142.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-copy-draft\")]",
+      "label": "Copy draft",
+      "role": "Button",
+      "visible": false,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 1056.0,
+        "y": 472.5,
+        "width": 141.0,
+        "height": 36.0
       }
     },
     {
@@ -1873,38 +1873,6 @@
       }
     },
     {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-manage-models\")]",
-      "label": "Set up a model",
-      "role": "Button",
-      "visible": false,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 898.0,
-        "y": 524.0,
-        "width": 150.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-instructions\")]",
-      "label": "Instructions · 0",
-      "role": "Button",
-      "visible": false,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 1056.0,
-        "y": 524.0,
-        "width": 167.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(220v1)), Name(\"sovra-sidebar\"), Name(\"sidebar-nav-scroll\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"nav-settings\")]",
       "label": "Settings",
       "role": "Button",
@@ -1918,6 +1886,22 @@
         "y": 540.0,
         "width": 239.0,
         "height": 28.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), View(EntityId(275v1)), Name(\"code-git\")]",
+      "label": null,
+      "role": null,
+      "visible": false,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 906.0,
+        "y": 544.5,
+        "width": 333.0,
+        "height": 18.0
       }
     },
     {
@@ -1963,24 +1947,8 @@
       "expanded": null,
       "bounds": {
         "x": 889.0,
-        "y": 550.5,
+        "y": 659.5,
         "width": 367.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-strip-scroll\"), Name(\"code-more-panel\"), Name(\"gpui_component::button::button::Button\"), Name(\"gpui_base::button::Button\"), Name(\"code-thinking\")]",
-      "label": "Show thinking",
-      "role": "Button",
-      "visible": false,
-      "disabled": null,
-      "checked": null,
-      "selected": null,
-      "expanded": null,
-      "bounds": {
-        "x": 898.0,
-        "y": 568.0,
-        "width": 142.0,
         "height": 36.0
       }
     },
@@ -1995,7 +1963,7 @@
       "expanded": true,
       "bounds": {
         "x": 906.0,
-        "y": 611.5,
+        "y": 720.5,
         "width": 333.0,
         "height": 18.0
       }
@@ -2011,9 +1979,25 @@
       "expanded": null,
       "bounds": {
         "x": 906.0,
-        "y": 637.5,
+        "y": 746.5,
         "width": 333.0,
         "height": 125.0
+      }
+    },
+    {
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-composer\"), Name(\"code-composer-box\"), Name(\"code-draft-status\")]",
+      "label": "Draft saved",
+      "role": "Status",
+      "visible": false,
+      "disabled": null,
+      "checked": null,
+      "selected": null,
+      "expanded": null,
+      "bounds": {
+        "x": 1127.0,
+        "y": 751.0,
+        "width": 0.0,
+        "height": 0.0
       }
     },
     {
@@ -2027,7 +2011,7 @@
       "expanded": null,
       "bounds": {
         "x": 906.0,
-        "y": 796.5,
+        "y": 905.5,
         "width": 333.0,
         "height": 18.0
       }
@@ -2043,7 +2027,7 @@
       "expanded": null,
       "bounds": {
         "x": 889.0,
-        "y": 839.5,
+        "y": 948.5,
         "width": 367.0,
         "height": 18.0
       }
@@ -2059,7 +2043,7 @@
       "expanded": null,
       "bounds": {
         "x": 889.0,
-        "y": 873.5,
+        "y": 982.5,
         "width": 367.0,
         "height": 102.0
       }
@@ -2075,7 +2059,7 @@
       "expanded": null,
       "bounds": {
         "x": 906.0,
-        "y": 904.5,
+        "y": 1013.5,
         "width": 333.0,
         "height": 18.0
       }
@@ -2091,7 +2075,7 @@
       "expanded": null,
       "bounds": {
         "x": 906.0,
-        "y": 926.5,
+        "y": 1035.5,
         "width": 333.0,
         "height": 18.0
       }
@@ -2107,7 +2091,7 @@
       "expanded": null,
       "bounds": {
         "x": 906.0,
-        "y": 948.5,
+        "y": 1057.5,
         "width": 333.0,
         "height": 18.0
       }
@@ -2123,16 +2107,16 @@
       "expanded": null,
       "bounds": {
         "x": 889.0,
-        "y": 991.5,
+        "y": 1100.5,
         "width": 367.0,
         "height": 18.0
       }
     }
   ],
-  "total": 133,
+  "total": 132,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
-  "revision": "1d36468829da5f0e"
+  "revision": "e3ba36a3cdb2af14"
 }

@@ -27,8 +27,10 @@ pub const MORE: &str = "More for this project";
 pub const CONNECT: &str = "Where this project runs";
 /// The goal the helper is working toward.
 pub const GOAL: &str = "Goal";
+/// What ends the name of the button that says how much the helper asks; the current
+/// choice comes before it.
+pub const MODE_CHIP_SUFFIX: &str = ". Choose how much the helper asks before it acts";
 /// The project's settings, each named with its current choice after a colon.
-pub const SETTING_MODE: &str = "Code permission mode";
 pub const SETTING_MODEL: &str = "Code session model";
 pub const SETTING_LANGUAGE: &str = "Language for new code";
 pub const SETTING_THINKING: &str = "How much the helper thinks";
@@ -144,6 +146,18 @@ pub fn option_label(header: &str, option: &str) -> String {
 /// picker shows its choice only as text inside it, which is never reported.
 pub fn setting_label(name: &str, value: &str) -> String {
     format!("{name}: {value}")
+}
+
+/// `Ask first. Choose how much the helper asks before it acts`: the button under the
+/// message box that names the current choice and opens the list of them.
+pub fn mode_chip_label(mode: &str) -> String {
+    format!("{mode}{MODE_CHIP_SUFFIX}")
+}
+
+/// `Ask first: Every edit and every changing command asks you first.` One choice in
+/// that list: its name, then what it means.
+pub fn mode_choice_label(mode: &str, meaning: &str) -> String {
+    format!("{mode}: {meaning}")
 }
 
 /// The request waiting on the Start page, said in full (the page shows a short form).
@@ -302,6 +316,14 @@ mod tests {
             "big.txt\n".len() + crate::development::MAX_READING_CHARS
         );
         assert_eq!(drawing_label("plan.svg"), "plan.svg, a drawing");
+        assert_eq!(
+            mode_chip_label("Ask first"),
+            "Ask first. Choose how much the helper asks before it acts"
+        );
+        assert_eq!(
+            mode_choice_label("Auto", "Asks for nothing."),
+            "Auto: Asks for nothing."
+        );
         assert_eq!(
             setting_label(SETTING_THINKING, "Think hard"),
             "How much the helper thinks: Think hard"

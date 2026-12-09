@@ -913,7 +913,7 @@
       }
     },
     {
-      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-workspace-scroll\"), Name(\"gpui_component::input::input::Input\"), Name(\"code-folder-path\"), View(EntityId(286v1)), Name(\"input-state\")]",
+      "target": "0707070707070707070707070707070707070707070707070707070707070707:0707070707070707070707070707070707070707070707070707070707070707:[View(EntityId(1v1)), Name(\"gpui_component::window_border::WindowBorder\"), Name(\"root\"), View(EntityId(2v1)), Name(\"sovra-shell\"), Name(\"sovra-main-workspace\"), View(EntityId(260v1)), Name(\"code-workspace\"), Name(\"code-workspace-scroll\"), Name(\"gpui_component::input::input::Input\"), Name(\"code-folder-path\"), View(EntityId(282v1)), Name(\"input-state\")]",
       "label": "Folder path, for example ~/Projects/my-app",
       "role": "TextInput",
       "visible": true,
@@ -1350,5 +1350,5 @@
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
-  "revision": "56ba48f9d63b384d"
+  "revision": "42972b5e325f2367"
 }

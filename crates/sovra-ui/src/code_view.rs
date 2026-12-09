@@ -195,8 +195,27 @@ struct OpenPanels {
     sessions: bool,
     instructions: bool,
     rename: bool,
+    /// The list of permission modes above the message box.
+    modes: ModeList,
     /// The strip above the conversation, if one is open.
     strip: Strip,
+}
+
+/// The list of permission modes above the message box: shown only when asked for.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum ModeList {
+    #[default]
+    Closed,
+    Open,
+}
+
+impl ModeList {
+    fn toggled(self) -> Self {
+        match self {
+            Self::Closed => Self::Open,
+            Self::Open => Self::Closed,
+        }
+    }
 }
 
 /// What the top bar's buttons can open above the conversation.
@@ -204,7 +223,7 @@ struct OpenPanels {
 enum Strip {
     #[default]
     None,
-    /// Permissions, model, instructions, name and git: behind one button.
+    /// Name, model, thinking, language, instructions and git: behind one button.
     More,
     /// Where the project runs: a board or computer over SSH, or this computer.
     Connect,
@@ -250,7 +269,6 @@ pub(crate) struct CodeView {
     picking: bool,
     search: Entity<InputState>,
     title: Entity<InputState>,
-    mode: Entity<Selector>,
     model: Entity<Selector>,
     /// The board this session deploys to, and its address.
     device: Entity<Selector>,
@@ -324,7 +342,6 @@ impl CodeView {
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a session…"));
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("Session name"));
-        let mode = selector(Vec::new(), window, cx);
         let model = selector(Vec::new(), window, cx);
         let device = selector(Vec::new(), window, cx);
         let address = cx.new(|cx| InputState::new(window, cx).placeholder("Board address"));
@@ -381,22 +398,6 @@ impl CodeView {
             cx.subscribe_in(&title, window, |view, _, event, _, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
                     view.rename(cx);
-                }
-            }),
-            cx.subscribe(&mode, |view, _, event, cx| {
-                let SelectEvent::Confirm(value) = event;
-                if let Some(mode) = PermissionMode::ALL
-                    .into_iter()
-                    .find(|mode| Some(mode.label()) == value.as_deref())
-                    && let Some(session) = view.active(cx)
-                {
-                    view.send(
-                        CodeCommand::SetMode {
-                            session_id: session.id,
-                            mode,
-                        },
-                        cx,
-                    );
                 }
             }),
             cx.subscribe(&model, |view, _, event, cx| {
@@ -505,7 +506,6 @@ impl CodeView {
             picking: false,
             search,
             title,
-            mode,
             model,
             device,
             address,
@@ -1004,6 +1004,9 @@ impl CodeView {
             },
         };
         self.dispatch(command, cx);
+        // Sending is a wish to watch the work: the conversation gets its room back.
+        self.panels.strip = Strip::None;
+        self.panels.modes = ModeList::Closed;
         if let Some(draft) = self.drafts.get(session_id) {
             draft
                 .input
@@ -1227,22 +1230,12 @@ impl CodeView {
             self.panels.rename = false;
             // A fresh session starts with the conversation, not a strip.
             self.panels.strip = Strip::None;
+            self.panels.modes = ModeList::Closed;
         }
         if !self.refresh.selection {
             return;
         }
         self.refresh.selection = false;
-        let modes: Vec<_> = PermissionMode::ALL
-            .into_iter()
-            .filter(|mode| mode.available(snapshot.sandboxed))
-            .map(|mode| Choice::new(mode.label(), mode.label()))
-            .collect();
-        self.mode.update(cx, |select, cx| {
-            select.set_items(SearchableVec::new(modes), window, cx);
-            if let Some(session) = &snapshot.active {
-                select.set_selected_value(&session.mode.label().to_owned(), window, cx);
-            }
-        });
         let mut choices = vec![Choice::new("default", readout::CHAT_MODEL)];
         choices.extend(self.choices.iter().map(|choice| {
             Choice::new(
@@ -1575,7 +1568,6 @@ impl CodeView {
                 design::button(format!("code-session-{id}"), "", cx)
                     .ghost()
                     .selected(active)
-                    // The open project, for phones and screen readers.
                     .toggled(active)
                     .flex_1()
                     .min_w_0()
@@ -1601,8 +1593,10 @@ impl CodeView {
                                     .min_w_0()
                                     .gap(t.space.compact)
                                     .children(row.running.then(|| {
-                                        Icon::new(IconName::LoaderCircle)
-                                            .text_color(t.text_secondary)
+                                        design::spinner(
+                                            Icon::new(IconName::LoaderCircle)
+                                                .text_color(t.text_secondary),
+                                        )
                                     }))
                                     .child(
                                         div()
@@ -1712,21 +1706,30 @@ impl CodeView {
             .gap(t.space.large)
             .p(t.space.large)
             .child(self.transcript(&session.id, session.mode, transcript, cx));
+        // While More or the board panel is open the conversation is what gives way:
+        // each may take half the pane, and a floor under the conversation as well
+        // pushed the message box under the window's edge in a short window at a
+        // large text size.
+        let conversation = div()
+            .id("code-workspace-scroll")
+            .test_support()
+            // Phones and screen readers find the conversation by this.
+            .role(Role::Log)
+            .aria_label(readout::CONVERSATION)
+            .flex_1()
+            .min_w_0();
+        let conversation = if strip.is_some() {
+            conversation.min_h_0()
+        } else {
+            conversation.min_h(t.layout.control_height)
+        };
         v_flex()
             .size_full()
             .min_w_0()
             .min_h_0()
             .children(strip)
             .child(
-                div()
-                    .id("code-workspace-scroll")
-                    .test_support()
-                    // Phones and screen readers find the conversation by this.
-                    .role(Role::Log)
-                    .aria_label(readout::CONVERSATION)
-                    .flex_1()
-                    .min_w_0()
-                    .min_h(t.layout.control_height)
+                conversation
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     .child(h_flex().w_full().min_w_0().justify_center().child(column)),
@@ -1849,6 +1852,10 @@ impl CodeView {
 
     /// Everything a beginner never needs to see: permissions, model, instructions,
     /// the session's name and git. One button opens it.
+    /// What rarely changes about a project, behind the More button: its name, which
+    /// model works on it and how hard it thinks, the helper's instructions, and git.
+    /// Every choice carries the words that say what it chooses. How much the helper
+    /// asks is chosen beside the message box, where the request is written.
     fn more_strip(
         &mut self,
         session: &CodeSessionSummary,
@@ -1857,16 +1864,15 @@ impl CodeView {
     ) -> AnyElement {
         let t = design::tokens(cx);
         let id = session.id.clone();
-        let path = session.folder.clone();
-        let mut header = v_flex()
+        let mut panel = v_flex()
             .id("code-more-panel")
             .test_support()
             .role(Role::Group)
             .aria_label(readout::MORE)
             .w_full()
             .min_w_0()
-            .gap(t.space.small)
-            .p(t.space.small)
+            .gap(t.space.medium)
+            .p(t.space.medium)
             .sovra_surface(Surface::Subtle, cx)
             .child(
                 h_flex()
@@ -1875,17 +1881,31 @@ impl CodeView {
                     .items_center()
                     .gap(t.space.small)
                     .child(
-                        div()
-                            .id("code-session-title")
-                            .test_support()
+                        v_flex()
                             // A zero basis lets the buttons squeeze a long title to a
                             // sliver; a real basis wraps them onto their own line instead.
                             .flex_1()
                             .flex_basis(t.layout.card_min_width)
                             .min_w_0()
-                            .whitespace_normal()
-                            .sovra_text(TextRole::SectionTitle, cx)
-                            .child(session.title.clone()),
+                            .child(
+                                div()
+                                    .id("code-session-title")
+                                    .test_support()
+                                    .w_full()
+                                    .min_w_0()
+                                    .whitespace_normal()
+                                    .sovra_text(TextRole::SectionTitle, cx)
+                                    .child(session.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .truncate()
+                                    .sovra_text(TextRole::Caption, cx)
+                                    .text_color(t.text_secondary)
+                                    .child(session.folder.clone()),
+                            ),
                     )
                     .child(
                         design::button("code-rename", "Rename", cx)
@@ -1913,21 +1933,21 @@ impl CodeView {
                                     cx,
                                 );
                             })),
+                    )
+                    .child(
+                        design::button("code-more-close", "", cx)
+                            .ghost()
+                            .icon(IconName::Close)
+                            .accessibility_label("Close More")
+                            .tooltip("Back to the conversation (Esc)")
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.panels.strip = Strip::None;
+                                cx.notify();
+                            })),
                     ),
             );
-        header = header.child(
-            div()
-                .w_full()
-                .min_w_0()
-                .truncate()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child(path),
-        );
-        self.git.update(cx, |panel, _| panel.show(&session.id));
-        header = header.child(self.git.clone());
         if self.panels.rename {
-            header = header.child(
+            panel = panel.child(
                 v_flex()
                     .min_w_0()
                     .gap(t.space.small)
@@ -1957,92 +1977,107 @@ impl CodeView {
                     ),
             );
         }
-        // Mode and model sit side by side and wrap under each other when narrow.
-        header = header.child(
+        // Side by side when there is room; under each other when narrow.
+        panel = panel.child(
             h_flex()
                 .w_full()
                 .min_w_0()
                 .flex_wrap()
+                .items_start()
                 .gap(t.space.small)
-                .child(
-                    div()
-                        .flex_1()
-                        .flex_basis(t.diff.picker_width)
-                        .min_w_0()
-                        .h(t.layout.control_height)
-                        .child(
-                            Select::new(&self.mode)
-                                .cursor_pointer()
-                                .id("code-mode")
-                                .accessibility_label(readout::setting_label(
-                                    readout::SETTING_MODE,
-                                    session.mode.label(),
-                                ))
-                                .disabled(self.pending.is_some())
-                                .size_full(),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .flex_basis(t.diff.picker_width)
-                        .min_w_0()
-                        .h(t.layout.control_height)
-                        .child(
-                            Select::new(&self.model)
-                                .cursor_pointer()
-                                .id("code-model")
-                                .accessibility_label(readout::setting_label(
-                                    readout::SETTING_MODEL,
-                                    session
-                                        .model
-                                        .as_ref()
-                                        .map_or(readout::CHAT_MODEL, |key| key.model_id.as_str()),
-                                ))
-                                .disabled(self.pending.is_some())
-                                .size_full(),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .flex_basis(t.diff.picker_width)
-                        .min_w_0()
-                        .h(t.layout.control_height)
-                        .child(
-                            Select::new(&self.language)
-                                .cursor_pointer()
-                                .id("code-language")
-                                .accessibility_label(readout::setting_label(
-                                    readout::SETTING_LANGUAGE,
-                                    session.language.as_deref().unwrap_or(readout::ANY_LANGUAGE),
-                                ))
-                                .disabled(self.pending.is_some())
-                                .size_full(),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .flex_basis(t.diff.picker_width)
-                        .min_w_0()
-                        .h(t.layout.control_height)
-                        .child(
-                            Select::new(&self.thinking)
-                                .cursor_pointer()
-                                .id("code-thinking-level")
-                                .accessibility_label(readout::setting_label(
-                                    readout::SETTING_THINKING,
-                                    sovra_core::code::code_thinking_label(session.thinking),
-                                ))
-                                .disabled(self.pending.is_some())
-                                .size_full(),
-                        ),
-                ),
+                .child(labelled(
+                    "code-model-field",
+                    "Model",
+                    Select::new(&self.model)
+                        .cursor_pointer()
+                        .id("code-model")
+                        // A picker shows its choice only as text inside it, which is
+                        // never reported: its name says what it is set to.
+                        .accessibility_label(readout::setting_label(
+                            readout::SETTING_MODEL,
+                            session
+                                .model
+                                .as_ref()
+                                .map_or(readout::CHAT_MODEL, |key| key.model_id.as_str()),
+                        ))
+                        .disabled(self.pending.is_some())
+                        .size_full(),
+                    cx,
+                ))
+                .child(labelled(
+                    "code-thinking-field",
+                    "How much it thinks",
+                    Select::new(&self.thinking)
+                        .cursor_pointer()
+                        .id("code-thinking-level")
+                        .accessibility_label(readout::setting_label(
+                            readout::SETTING_THINKING,
+                            sovra_core::code::code_thinking_label(session.thinking),
+                        ))
+                        .disabled(self.pending.is_some())
+                        .size_full(),
+                    cx,
+                ))
+                .child(labelled(
+                    "code-language-field",
+                    "Language for new code",
+                    Select::new(&self.language)
+                        .cursor_pointer()
+                        .id("code-language")
+                        .accessibility_label(readout::setting_label(
+                            readout::SETTING_LANGUAGE,
+                            session.language.as_deref().unwrap_or(readout::ANY_LANGUAGE),
+                        ))
+                        .disabled(self.pending.is_some())
+                        .size_full(),
+                    cx,
+                )),
         );
+        let mut extras = h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .items_center()
+            .gap(t.space.small);
+        if self.choices.is_empty() {
+            extras = extras.child(
+                design::button("code-manage-models", "Set up a model", cx)
+                    .ghost()
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        let _ = view
+                            .shell
+                            .update(cx, |shell, cx| shell.select_tab(NavTab::Models, cx));
+                    })),
+            );
+        }
+        extras = extras
+            .child(
+                design::button(
+                    "code-instructions",
+                    format!("Instructions · {}", snapshot.files.len()),
+                    cx,
+                )
+                .ghost()
+                .selected(self.panels.instructions)
+                .tooltip("The AGENTS.md and CLAUDE.md files the helper follows here")
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.panels.instructions = !view.panels.instructions;
+                    cx.notify();
+                })),
+            )
+            .child(
+                design::button("code-thinking", "Show thinking", cx)
+                    .ghost()
+                    .selected(self.show_thinking)
+                    .tooltip("Show the helper's reasoning in the conversation")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.show_thinking = !view.show_thinking;
+                        cx.notify();
+                    })),
+            );
         if let Some(draft) = self.drafts.get(&session.id) {
             let copy = draft.input.clone();
-            header = header.child(
+            extras = extras.child(
                 design::button("code-copy-draft", "Copy draft", cx)
                     .ghost()
                     .icon(IconName::Copy)
@@ -2054,66 +2089,16 @@ impl CodeView {
                     }),
             );
         }
-        let mut notes = h_flex()
-            .w_full()
-            .min_w_0()
-            .flex_wrap()
-            .items_center()
-            .gap(t.space.small)
-            .child(
-                div()
-                    .flex_1()
-                    .flex_basis(t.layout.card_min_width)
-                    .min_w_0()
-                    .whitespace_normal()
-                    .sovra_text(TextRole::Caption, cx)
-                    .text_color(t.text_secondary)
-                    .child(mode_description(session.mode)),
-            );
-        if self.choices.is_empty() {
-            notes = notes.child(
-                design::button("code-manage-models", "Set up a model", cx)
-                    .ghost()
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        let _ = view
-                            .shell
-                            .update(cx, |shell, cx| shell.select_tab(NavTab::Models, cx));
-                    })),
-            );
-        }
-        notes = notes
-            .child(
-                design::button(
-                    "code-instructions",
-                    format!("Instructions · {}", snapshot.files.len()),
-                    cx,
-                )
-                .ghost()
-                .selected(self.panels.instructions)
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.panels.instructions = !view.panels.instructions;
-                    cx.notify();
-                })),
-            )
-            .child(
-                design::button("code-thinking", "Show thinking", cx)
-                    .ghost()
-                    .selected(self.show_thinking)
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.show_thinking = !view.show_thinking;
-                        cx.notify();
-                    })),
-            );
-        header = header.child(notes);
+        panel = panel.child(extras);
         if self.panels.instructions {
-            header = header.child(
+            panel = panel.child(
                 div()
                     .whitespace_normal()
                     .sovra_text(TextRole::Caption, cx)
                     .child("Instructions apply from the project root to this folder. Permission controls still apply."),
             );
             for file in &snapshot.files {
-                header = header.child(
+                panel = panel.child(
                     div()
                         .min_w_0()
                         .whitespace_normal()
@@ -2122,7 +2107,7 @@ impl CodeView {
                 );
             }
             if snapshot.files.is_empty() {
-                header = header.child(
+                panel = panel.child(
                     div()
                         .whitespace_normal()
                         .sovra_text(TextRole::Caption, cx)
@@ -2130,7 +2115,22 @@ impl CodeView {
                 );
             }
         }
-        header.into_any_element()
+        self.git.update(cx, |git, _| git.show(&session.id));
+        panel
+            .child(
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(t.space.hair)
+                    .child(
+                        div()
+                            .sovra_text(TextRole::Caption, cx)
+                            .text_color(t.text_secondary)
+                            .child("Git"),
+                    )
+                    .child(self.git.clone()),
+            )
+            .into_any_element()
     }
 
     fn composer(
@@ -2164,52 +2164,6 @@ impl CodeView {
         let saved = text == session.draft;
         let running = transcript.is_some_and(|t| t.running);
         let undoable = transcript.is_some_and(|t| t.undoable) && !running;
-        let mut actions = h_flex()
-            .w_full()
-            .min_w_0()
-            .flex_wrap()
-            .items_center()
-            .gap(t.space.small)
-            .child(
-                div()
-                    .id("code-draft-status")
-                    .test_support()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .role(Role::Status)
-                    .aria_label(if snapshot.draft_error.is_some() {
-                        "Draft could not be saved"
-                    } else if saved {
-                        "Draft saved"
-                    } else {
-                        "Saving draft"
-                    })
-                    .sovra_text(TextRole::Caption, cx)
-                    .text_color(t.text_secondary)
-                    .child(snapshot.draft_error.clone().unwrap_or_else(|| {
-                        if running {
-                            "The helper is working. You can keep typing.".into()
-                        } else {
-                            "Enter sends · Shift+Enter for a new line".into()
-                        }
-                    })),
-            );
-        if undoable {
-            let id = session.id.clone();
-            actions = actions.child(
-                design::button("code-undo", "Undo changes", cx)
-                    .tooltip("Put every file the last request changed back the way it was.")
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.dispatch(
-                            CodeCommand::Undo {
-                                session_id: id.clone(),
-                            },
-                            cx,
-                        );
-                    })),
-            );
-        }
         // Typing `/` lists the project's commands and the Skills page's skills; one
         // click puts the name in the box.
         let slash_menu = (text.trim_start().starts_with('/')
@@ -2275,104 +2229,253 @@ impl CodeView {
             }
             menu
         });
-        // What is doing the work and how hard it thinks, where the request is written;
-        // one click opens More to change either.
+        // The same box as the chat's: the words on top, and one quiet row under them
+        // for how much the helper asks, what does the work, and Send or Stop.
+        let c = &t.chat;
+        let focused = draft.read(cx).focus_handle(cx).is_focused(window);
+        // How much the helper asks, in one word; the list opens above the box.
+        let mode_chip = design::button("code-mode-chip", session.mode.label(), cx)
+            .ghost()
+            .small()
+            .flex_shrink_0()
+            .icon(IconName::ChevronsUpDown)
+            .selected(self.panels.modes == ModeList::Open)
+            .accessibility_label(readout::mode_chip_label(session.mode.label()))
+            .tooltip("How much the helper asks before it acts. Shift+Tab switches.")
+            .disabled(self.pending.is_some())
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.panels.modes = view.panels.modes.toggled();
+                cx.notify();
+            }));
+        let modes = (self.panels.modes == ModeList::Open).then(|| {
+            let mut menu = v_flex()
+                .id("code-modes")
+                .test_support()
+                .role(Role::RadioGroup)
+                .aria_label(readout::MODES)
+                .w_full()
+                .min_w_0()
+                .gap(t.space.hair)
+                .p(t.space.compact)
+                .rounded(t.radius.small)
+                .sovra_surface(Surface::Subtle, cx);
+            for mode in PermissionMode::ALL
+                .into_iter()
+                .filter(|mode| mode.available(snapshot.sandboxed))
+            {
+                let session_id = session.id.clone();
+                let current = session.mode == mode;
+                menu = menu.child(
+                    design::button(format!("code-mode-{}", mode_slug(mode)), "", cx)
+                        .ghost()
+                        .w_full()
+                        .selected(current)
+                        // The current choice, for phones and screen readers.
+                        .toggled(current)
+                        .accessibility_label(readout::mode_choice_label(
+                            mode.label(),
+                            mode_description(mode),
+                        ))
+                        .tooltip(mode_description(mode))
+                        .disabled(self.pending.is_some())
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .items_center()
+                                .gap(t.space.small)
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .sovra_text(TextRole::Body, cx)
+                                        .child(mode.label()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .sovra_text(TextRole::Caption, cx)
+                                        .text_color(t.text_secondary)
+                                        .child(mode_hint(mode)),
+                                )
+                                .children(current.then(|| {
+                                    Icon::new(IconName::Check)
+                                        .small()
+                                        .text_color(t.text_secondary)
+                                })),
+                        )
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.panels.modes = ModeList::Closed;
+                            if view.active(cx).is_some_and(|s| s.mode != mode) {
+                                view.send(
+                                    CodeCommand::SetMode {
+                                        session_id: session_id.clone(),
+                                        mode,
+                                    },
+                                    cx,
+                                );
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+            menu
+        });
+        // What is doing the work and how hard it thinks; one click opens More to
+        // change either. It gives way first when the pane is narrow.
         let model_name = session
             .model
             .as_ref()
             .map_or_else(|| "the chat model".to_owned(), |key| key.model_id.clone());
-        let setup = design::button(
-            "code-setup-chip",
-            format!(
-                "{model_name} · {}",
-                sovra_core::code::code_thinking_label(session.thinking)
-            ),
-            cx,
-        )
-        .ghost()
-        .small()
-        .icon(IconName::Settings)
-        .tooltip("The model and how much it thinks. Click to change them under More.")
-        .on_click(cx.listener(|view, _, _, cx| {
-            view.panels.strip = Strip::More;
-            cx.notify();
-        }));
-        // The modes, in plain words, where the request is written; Shift+Tab cycles.
-        let mut modes = h_flex()
-            .id("code-modes")
+        let setup_text = format!(
+            "{model_name} · {}",
+            sovra_core::code::code_thinking_label(session.thinking)
+        );
+        let setup = design::button("code-setup-chip", "", cx)
+            .ghost()
+            .small()
+            .flex_1()
+            .min_w(t.layout.control_height)
+            .justify_start()
+            .icon(IconName::Settings)
+            .accessibility_label(setup_text.clone())
+            .tooltip("The model and how much it thinks. Click to change them under More.")
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child(setup_text),
+            )
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.panels.strip = Strip::More;
+                cx.notify();
+            }));
+        // Nothing to read here unless saving failed: the box, the conversation and
+        // the Stop button already say what is happening.
+        let status = div()
+            .id("code-draft-status")
             .test_support()
-            .role(Role::RadioGroup)
-            .aria_label(readout::MODES)
+            .flex_shrink_0()
+            .role(Role::Status)
+            .aria_label(if snapshot.draft_error.is_some() {
+                "Draft could not be saved"
+            } else if saved {
+                "Draft saved"
+            } else {
+                "Saving draft"
+            });
+        let draft_error = snapshot.draft_error.clone().map(|error| {
+            div()
+                .w_full()
+                .min_w_0()
+                .whitespace_normal()
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(cx.theme().danger)
+                .child(error)
+        });
+        let undo = undoable.then(|| {
+            let id = session.id.clone();
+            design::button("code-undo", "Undo", cx)
+                .ghost()
+                .small()
+                .flex_shrink_0()
+                .icon(IconName::Undo2)
+                .accessibility_label("Undo changes")
+                .tooltip("Put every file the last request changed back the way it was.")
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.dispatch(
+                        CodeCommand::Undo {
+                            session_id: id.clone(),
+                        },
+                        cx,
+                    );
+                }))
+        });
+        let id = session.id.clone();
+        let act = if running && sovra_core::code::goal::slash_input(&text).is_none() {
+            design::round_icon_button("code-stop", c.send_size)
+                .icon(IconName::Square)
+                .accessibility_label("Stop")
+                .tooltip("Stop the helper")
+                .bg(cx.theme().danger)
+                .text_color(cx.theme().danger_foreground)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.dispatch(
+                        CodeCommand::Stop {
+                            session_id: id.clone(),
+                        },
+                        cx,
+                    );
+                }))
+        } else {
+            let ready = !text.trim().is_empty();
+            let send = design::round_icon_button("code-send", c.send_size)
+                .icon(IconName::ArrowUp)
+                .accessibility_label("Send")
+                .tooltip("Send (Enter). Shift+Enter starts a new line.")
+                .disabled(!ready)
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    let prompt = view
+                        .drafts
+                        .get(&id)
+                        .map(|draft| draft.input.read(cx).value().to_string())
+                        .unwrap_or_default();
+                    view.submit(&id, prompt, window, cx);
+                }));
+            if ready {
+                send.bg(c.send_ready_background)
+                    .text_color(c.send_ready_foreground)
+            } else {
+                send.ghost().text_color(c.send_idle_foreground)
+            }
+        };
+        let mut field = v_flex()
+            .id("code-composer-box")
+            .test_support()
             .w_full()
             .min_w_0()
-            .flex_wrap()
-            .items_center()
-            .gap(t.space.compact);
-        for mode in PermissionMode::ALL
-            .into_iter()
-            .filter(|mode| mode.available(snapshot.sandboxed))
-        {
-            let session_id = session.id.clone();
-            modes = modes.child(
-                design::button(format!("code-mode-{}", mode_slug(mode)), mode.label(), cx)
-                    .ghost()
-                    .small()
-                    .selected(session.mode == mode)
-                    // The current choice, for phones and screen readers.
-                    .toggled(session.mode == mode)
-                    .tooltip(mode_description(mode))
-                    .disabled(self.pending.is_some())
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        if view.active(cx).is_some_and(|s| s.mode != mode) {
-                            view.send(
-                                CodeCommand::SetMode {
-                                    session_id: session_id.clone(),
-                                    mode,
-                                },
-                                cx,
-                            );
-                        }
-                    })),
-            );
+            .gap(t.space.compact)
+            .pl(t.space.medium)
+            .pr(t.space.small)
+            .py(t.space.small)
+            .bg(c.composer_background)
+            .rounded(c.composer_radius)
+            .border_1()
+            .border_color(if focused {
+                c.composer_focus_border
+            } else {
+                c.composer_border
+            });
+        if focused {
+            field = field.shadow(vec![c.composer_focus_glow.clone()]);
         }
-        modes = modes.child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child("Shift+Tab switches"),
-        );
-        let id = session.id.clone();
-        actions = if running && sovra_core::code::goal::slash_input(&text).is_none() {
-            actions.child(
-                design::button("code-stop", "Stop", cx)
-                    .icon(IconName::Square)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.dispatch(
-                            CodeCommand::Stop {
-                                session_id: id.clone(),
-                            },
-                            cx,
-                        );
-                    })),
+        let field = field
+            .child(
+                div().id("code-draft").test_support().w_full().child(
+                    Textarea::new(&draft)
+                        .aria_label("Describe your next code change")
+                        .appearance(false)
+                        .bordered(false)
+                        .w_full(),
+                ),
             )
-        } else {
-            actions.child(
-                design::primary_button("code-send", "Send", cx)
-                    .icon(IconName::Send)
-                    .disabled(text.trim().is_empty())
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        let prompt = view
-                            .drafts
-                            .get(&id)
-                            .map(|draft| draft.input.read(cx).value().to_string())
-                            .unwrap_or_default();
-                        view.submit(&id, prompt, window, cx);
-                    })),
-            )
-        };
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(t.space.compact)
+                    .child(mode_chip)
+                    .child(setup)
+                    .child(status)
+                    .children(undo)
+                    .child(act.flex_shrink_0()),
+            );
         div()
             .id("code-composer")
             .test_support()
@@ -2382,18 +2485,6 @@ impl CodeView {
             // In a short window the conversation keeps at least half the height.
             .max_h(gpui_kit::relative(0.5))
             .overflow_y_scroll()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .sovra_surface(Surface::Chrome, cx)
-            .children(
-                snapshot
-                    .goal
-                    .as_ref()
-                    .map(|goal| self.goal_panel(&session.id, goal, cx)),
-            )
-            .children(slash_menu)
-            .child(h_flex().w_full().min_w_0().child(setup))
-            .child(modes)
             .child(
                 h_flex().w_full().min_w_0().justify_center().child(
                     v_flex()
@@ -2401,15 +2492,19 @@ impl CodeView {
                         .max_w(t.chat.column_width)
                         .min_w_0()
                         .gap(t.space.small)
-                        .p(t.space.medium)
-                        .child(
-                            div().id("code-draft").test_support().w_full().child(
-                                Textarea::new(&draft)
-                                    .aria_label("Describe your next code change")
-                                    .w_full(),
-                            ),
+                        .px(t.space.medium)
+                        .pt(t.space.small)
+                        .pb(t.space.medium)
+                        .children(
+                            snapshot
+                                .goal
+                                .as_ref()
+                                .map(|goal| self.goal_panel(&session.id, goal, cx)),
                         )
-                        .child(actions),
+                        .children(slash_menu)
+                        .children(modes)
+                        .children(draft_error)
+                        .child(field),
                 ),
             )
             .into_any_element()
@@ -2519,7 +2614,7 @@ impl CodeView {
                     .text_center()
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(t.text_secondary)
-                    .child("Your projects are under Projects. The model, the language and the permissions are under More."),
+                    .child("Your projects are under Projects. The model and the language are under More."),
             );
         div()
             .id("code-workspace-scroll")
@@ -2665,10 +2760,8 @@ impl CodeView {
             design::button("code-more", if compact { "" } else { "More" }, cx)
                 .ghost()
                 .icon(IconName::Settings)
-                .accessibility_label(
-                    "More: permissions, model, language, instructions, name and git",
-                )
-                .tooltip("Permissions, model, language, instructions, name and git")
+                .accessibility_label("More: name, model, thinking, language, instructions and git")
+                .tooltip("Name, model, thinking, language, instructions and git")
                 .selected(self.panels.strip == Strip::More)
                 .toggled(self.panels.strip == Strip::More)
                 .on_click(cx.listener(|view, _, _, cx| {
@@ -2770,6 +2863,7 @@ impl Render for CodeView {
             .on_action(cx.listener(|view, _: &ClosePanel, _, cx| {
                 view.panels.sessions = false;
                 view.panels.rename = false;
+                view.panels.modes = ModeList::Closed;
                 view.panels.strip = Strip::None;
                 if !view.files_dock() {
                     // Overlays close; the conversation comes back.
@@ -2996,12 +3090,53 @@ fn mode_description(mode: PermissionMode) -> &'static str {
         }
         PermissionMode::Plan => "Reads and plans only; nothing is changed until you say so.",
         PermissionMode::Auto => {
-            "Edits and commands run without asking. Only risky commands (deleting, admin rights, force pushes) and your ask rules stop it."
+            "Edits and commands run without asking, and it can look at your other folders. It still stops for risky commands (deleting, admin rights, force pushes), passwords and keys, changes outside this project, and your ask rules."
         }
         PermissionMode::Bypass => {
             "Nothing asks, inside the OS sandbox only. Your ask and deny rules still apply."
         }
     }
+}
+
+/// A mode in a few words, beside its name in the list.
+fn mode_hint(mode: PermissionMode) -> &'static str {
+    match mode {
+        PermissionMode::Manual => "asks before every change",
+        PermissionMode::AcceptEdits => "edits freely, asks before commands",
+        PermissionMode::Plan => "reads and plans, changes nothing",
+        PermissionMode::Auto => "works without asking, stops for risky steps",
+        PermissionMode::Bypass => "nothing asks, inside the sandbox",
+    }
+}
+
+/// A choice in More under the words that say what it chooses.
+fn labelled(
+    id: &'static str,
+    label: &'static str,
+    control: impl IntoElement,
+    cx: &App,
+) -> impl IntoElement {
+    let t = design::tokens(cx);
+    v_flex()
+        .id(id)
+        .test_support()
+        .flex_1()
+        .flex_basis(t.diff.picker_width)
+        .min_w_0()
+        .gap(t.space.hair)
+        .child(
+            div()
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(t.text_secondary)
+                .child(label),
+        )
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .h(t.layout.control_height)
+                .child(control),
+        )
 }
 
 /// A short, stable id for a mode's button.

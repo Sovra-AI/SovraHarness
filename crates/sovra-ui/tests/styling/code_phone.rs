@@ -34,7 +34,18 @@ use std::time::{Duration, Instant};
 
 const PHONE: DeviceId = DeviceId([7; 32]);
 const REQUEST: &str = "Build a website for our garden club";
-const MORE_BUTTON: &str = "More: permissions, model, language, instructions, name and git";
+
+/// The button that opens the project's settings. Its name lists what is under it and
+/// starts with `More: `, which is what a phone goes by.
+fn more_button(view: &Value) -> String {
+    elements(view)
+        .iter()
+        .filter(|element| element["visible"] == true && element["role"] == "Button")
+        .filter_map(|element| element["label"].as_str())
+        .find(|label| label.starts_with("More: "))
+        .unwrap_or_else(|| panic!("no More button: {}", names(view)))
+        .to_owned()
+}
 
 /// A window on Code with a phone connected to it.
 struct Desk {
@@ -563,7 +574,12 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
         names(&working)
     );
     assert!(has(&working, "Button", "Stop"));
-    assert!(has(&working, "RadioGroup", readout::MODES));
+    assert!(has(
+        &working,
+        "Button",
+        &readout::mode_chip_label("Ask first")
+    ));
+    assert!(!has(&working, "RadioGroup", readout::MODES));
     keep("code-working", &working);
 
     // Text still being written does not make Stop unusable: a look taken while the
@@ -778,14 +794,56 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
     assert!(has(&opened, "Figure", &change), "{}", names(&opened));
     keep("code-done", &opened);
 
+    // How much the helper asks: the button opens the choices, the chosen one is said,
+    // and pressing another sets it.
+    let modes = desk.press(cx, "Button", &readout::mode_chip_label("Ask first"));
+    assert!(
+        has(&modes, "RadioGroup", readout::MODES),
+        "{}",
+        names(&modes)
+    );
+    let chosen: Vec<_> = elements(&modes)
+        .iter()
+        .filter(|element| element["role"] == "Button" && element["checked"] == true)
+        .filter_map(|element| element["label"].as_str())
+        .filter(|label| label.starts_with("Ask first: "))
+        .collect();
+    assert_eq!(chosen.len(), 1, "{}", names(&modes));
+    let edits = elements(&modes)
+        .iter()
+        .filter_map(|element| element["label"].as_str())
+        .find(|label| label.starts_with("Edits allowed: "))
+        .expect("the Edits allowed choice")
+        .to_owned();
+    keep("code-modes", &modes);
+    let after = desk.press(cx, "Button", &edits);
+    assert!(!has(&after, "RadioGroup", readout::MODES));
+    assert!(desk.sent().contains(&CodeCommand::SetMode {
+        session_id: "garden".into(),
+        mode: PermissionMode::AcceptEdits,
+    }));
+    desk.code(
+        cx,
+        CodeEvent::ModeChanged {
+            session_id: "garden".into(),
+            mode: PermissionMode::AcceptEdits,
+        },
+    );
+    let after = desk.look(cx);
+    assert!(has(
+        &after,
+        "Button",
+        &readout::mode_chip_label("Edits allowed")
+    ));
+
     // The project's settings open above the conversation and close again.
-    let more = desk.press(cx, "Button", MORE_BUTTON);
+    let more_name = more_button(&after);
+    let more = desk.press(cx, "Button", &more_name);
     assert!(has(&more, "Group", readout::MORE), "{}", names(&more));
     assert!(has(&more, "Button", "Rename"));
     assert!(has(&more, "Button", "Archive"));
     // Each setting says what it is set to: a picker's own text is never reported.
     for setting in [
-        "Code permission mode: Ask first",
         "Code session model: Use the chat model",
         "Language for new code: Let the helper decide",
         "How much the helper thinks: Think a little",
@@ -852,7 +910,20 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
         }),
         "{sent:?}"
     );
-    let closed = desk.press(cx, "Button", MORE_BUTTON);
+    desk.code(
+        cx,
+        CodeEvent::ThinkingChanged {
+            session_id: "garden".into(),
+            level: sovra_core::ai_tiers::ThinkingLevel::High,
+        },
+    );
+    let set = desk.look(cx);
+    assert!(
+        has(&set, "ComboBox", "How much the helper thinks: Think hard"),
+        "{}",
+        names(&set)
+    );
+    let closed = desk.press(cx, "Button", &more_name);
     assert!(!has(&closed, "Group", readout::MORE));
 
     // Files, beside the conversation at this width: the tree and what the helper changed.

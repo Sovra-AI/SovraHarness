@@ -52,7 +52,9 @@ pub(crate) fn render(
         .min_w_0()
         .gap(t.space.small)
         .items_center()
-        .child(Icon::new(icon).small().text_color(accent))
+        .child(design::status_icon(icon, |icon| {
+            icon.small().text_color(accent)
+        }))
         .child(
             div()
                 .id(("work-log-status", index))

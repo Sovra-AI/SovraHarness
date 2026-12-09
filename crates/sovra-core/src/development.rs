@@ -33,6 +33,8 @@ pub fn is_reading_role(role: Option<&str>) -> bool {
                 | "Status"
                 | "Alert"
                 | "Legend"
+                // How long a turn has run: it changes every second while a helper works.
+                | "Timer"
         )
     )
 }

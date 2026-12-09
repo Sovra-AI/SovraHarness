@@ -185,7 +185,7 @@ or construct target IDs; discard them on reconnect.
 
 A label is a control's name, cut at 1,024 characters, or something to read. What is
 read (roles `Article`, `Comment`, `Code`, `Figure`, `Terminal`, `Note`, `Status`,
-`Alert`, `Legend`) keeps up to 12,000 characters, within 128 KiB for one observation;
+`Alert`, `Legend`, `Timer`) keeps up to 12,000 characters, within 128 KiB for one observation;
 elements on screen are reported first, so they keep their text when that allowance
 runs out, and the rest are cut like names. A label that was cut ends with `…`.
 
@@ -248,12 +248,13 @@ test their readers against. Change a name there and the phone apps change with i
 | How a turn ended, or what it changed | `Note` (`Alert` for a failure) | its text, such as `Changed 2 files · +10 −3` |
 | The message box | multi-line text input | `Describe your next code change`; Enter sends |
 | Its buttons | `Button` | `Send`, or `Stop` while the helper works; `Undo changes` after a turn that changed files |
-| How much the helper may do | `RadioGroup` | `How much the helper may do`; the choices are `Button`s inside it, the current one `selected` |
+| How much the helper asks | `Button` | `<choice>. Choose how much the helper asks before it acts`: it names the current choice, and pressing it opens or closes the list of choices |
+| The list of those choices, while open | `RadioGroup` | `How much the helper may do`; inside it each choice is a `Button` named `<choice>: <what it means>`, the current one `checked`. Pressing one sets it and closes the list |
 | The open project | `Button` | `Project <title>. Copy its folder path` |
-| The top bar | `Button` | `Projects`, `New project`, `Files`, `More: …`, `<Run> this project`, `Deploy to <board>` |
+| The top bar | `Button` | `Projects`, `New project`, `Files`, `More: <what is under it>`, `<Run> this project`, `Deploy to <board>`; `Projects`, `Files` and `More: …` are `checked` while what they open is showing |
 | The files | `Group` | `Files`; `Folder <name>` and `Open <name>` buttons, indented by depth, `<n> changed by the helper`, `See the change to <name>` |
 | The open file | `Group` | `File viewer`; a `Code` element named `<path>` then the file's text, or a `Figure` with what the helper changed in it; `Back to the conversation` where the viewer takes the whole pane |
-| The project's settings | `Group` | `More for this project`; each picker is a `ComboBox` named `<setting>: <what it is set to>`, the settings being `Code permission mode`, `Code session model`, `Language for new code` and `How much the helper thinks` |
+| The project's settings | `Group` | `More for this project`; each picker is a `ComboBox` named `<setting>: <what it is set to>`, the settings being `Code session model`, `How much the helper thinks` and `Language for new code` |
 | Where a board project runs | `Group` | `Where this project runs` |
 | The goal | `Group` | `Goal` |
 
