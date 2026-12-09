@@ -113,7 +113,13 @@ the existing Release workflow gates publication on CI again.
 To activate it, merge this workflow into `main` and enable **Settings → Actions
 → General → Workflow permissions → Allow GitHub Actions to create and approve
 pull requests**. No workflow approves a PR, and no personal access token is
-required. Bot-created PR checks can require approval, so CI is dispatched
+required. Keep default workflow permissions read-only; the preparation job
+requests its own limited write permissions. If the organization disables PR
+creation, a repository setting cannot override it: an organization owner must
+allow it under **Organization settings → Actions → General → Workflow
+permissions** ([GitHub's organization policy](https://docs.github.com/en/organizations/managing-organization-settings/disabling-or-limiting-github-actions-for-your-organization)).
+Readiness checks still work while that permission is blocked, but automated PR
+preparation is not active until it is allowed. Bot-created PR checks can require approval, so CI is dispatched
 explicitly as described in
 [GitHub's trigger rules](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
 Check the first manual run and its summary before relying on the schedule.
