@@ -3303,8 +3303,6 @@ impl CodeView {
                 (!snapshot.inbox.is_empty())
                     .then(|| Self::inbox_panel(&session.id, &snapshot.inbox, cx)),
             )
-            .children(slash_menu)
-            .children(mention_menu)
             .child(
                 h_flex().w_full().min_w_0().justify_center().child(
                     v_flex()
@@ -3316,6 +3314,8 @@ impl CodeView {
                         .pt(t.space.small)
                         .pb(t.space.medium)
                         .children(slash_menu)
+                        .children(mention_menu)
+                        .children(modes)
                         .children(draft_error)
                         .child(field),
                 ),
