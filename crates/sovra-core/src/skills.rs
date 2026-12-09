@@ -41,6 +41,8 @@ pub enum SkillAction {
     TeamChat,
     Artifacts,
     Decisions,
+    /// Opens the other company records on one of their pages.
+    Records(crate::records::RecordPage),
     Connections,
     /// Opens Connections on the card that asks for a web address.
     ConnectService,

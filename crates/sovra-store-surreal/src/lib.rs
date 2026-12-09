@@ -16,6 +16,7 @@ mod facts;
 mod ingestion;
 mod lifecycle;
 mod profile;
+mod records;
 mod removal;
 mod reply_dependencies;
 mod schema;
@@ -190,13 +191,11 @@ impl SurrealStore {
                     None
                 }
             }
-            Some(2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | schema::SCHEMA_VERSION) => {
-                Some(
-                    self.embedding_index().await?.ok_or_else(|| {
-                        MemoryError::Backend("missing memory index metadata".into())
-                    })?,
-                )
-            }
+            Some(2..=14 | schema::SCHEMA_VERSION) => Some(
+                self.embedding_index()
+                    .await?
+                    .ok_or_else(|| MemoryError::Backend("missing memory index metadata".into()))?,
+            ),
             Some(other) => {
                 return Err(MemoryError::Backend(format!(
                     "unsupported memory schema {other}; open it with a compatible Sovra version"
@@ -294,6 +293,7 @@ impl SurrealStore {
         } else {
             ""
         };
+        // Version 15 adds the company record table; existing records need no data rewrite.
         // Version 13 adds the decision table; existing records need no data rewrite.
         // Version 12 separates whole-source revocation from raw wording withdrawn by a fact edit.
         // Existing revocations remain conservative; missing raw_withdrawn_at means none.
@@ -1141,6 +1141,27 @@ impl MemoryStore for SurrealStore {
         expected_revision: u64,
     ) -> Result<(), MemoryError> {
         self.decision_save(record, expected_revision).await
+    }
+
+    async fn list_records(
+        &self,
+        kind: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<String>, MemoryError> {
+        self.record_list(kind, offset, limit).await
+    }
+
+    async fn record(&self, kind: &str, id: &str) -> Result<Option<String>, MemoryError> {
+        self.record_get(kind, id).await
+    }
+
+    async fn save_record(
+        &self,
+        row: &sovra_core::records::RecordRow,
+        expected_revision: u64,
+    ) -> Result<(), MemoryError> {
+        self.record_save(row, expected_revision).await
     }
 
     async fn save_artifact(&self, artifact: &Artifact) -> Result<(), MemoryError> {

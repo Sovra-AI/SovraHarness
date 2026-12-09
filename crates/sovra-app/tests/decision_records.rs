@@ -9,6 +9,9 @@ use sovra_store_surreal::{StoreConfig, SurrealStore};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[path = "decision_records/company_records.rs"]
+mod company_records;
+
 struct Driver {
     client: Option<Client>,
     events: mpsc::Receiver<Event>,

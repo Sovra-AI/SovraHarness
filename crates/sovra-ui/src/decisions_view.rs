@@ -10,20 +10,21 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    TestSupportExt as _, WeakEntity, Window, div,
+    App, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _,
+    WeakEntity, Window, div,
 };
+use sovra_core::Command;
 use sovra_core::decisions::{
     DECISION_PAGE_SIZE, DecisionBook, DecisionCommand, DecisionDraft, DecisionEvent,
     DecisionEvidence, DecisionPerson, DecisionRecord, DecisionStop,
 };
-use sovra_core::{Command, Timestamp};
 
 use crate::{
     RuntimeClient,
     design::{self, SovraStyled as _, Surface, TextRole},
     shell::Shell,
+    widgets::record_fields::{input, now, reading, record_pages, textarea},
 };
 
 struct EvidenceInput {
@@ -53,6 +54,7 @@ struct Editor {
     evidence: Vec<EvidenceInput>,
     stops: Vec<StopInput>,
     chat: Option<DecisionEvidence>,
+    chat_model: Option<String>,
 }
 
 enum Page {
@@ -82,35 +84,6 @@ pub(crate) struct DecisionsView {
     history: bool,
     scroll: gpui_kit::ScrollHandle,
     _review_tick: Task<()>,
-}
-
-fn now() -> Timestamp {
-    Timestamp(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |duration| {
-                i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
-            }),
-    )
-}
-
-fn input(value: &str, window: &mut Window, cx: &mut Context<DecisionsView>) -> Entity<InputState> {
-    cx.new(|cx| {
-        let mut state = InputState::new(window, cx);
-        state.set_value(value.to_owned(), window, cx);
-        state
-    })
-}
-fn textarea(
-    value: &str,
-    window: &mut Window,
-    cx: &mut Context<DecisionsView>,
-) -> Entity<TextareaState> {
-    cx.new(|cx| {
-        let mut state = TextareaState::new(window, cx).auto_grow(3, 10);
-        state.set_value(value.to_owned(), window, cx);
-        state
-    })
 }
 
 fn stop_input(
@@ -169,6 +142,7 @@ impl Editor {
                 .map(|stop| stop_input(&stop.condition, stop.cleared, window, cx))
                 .collect(),
             chat: draft.chat,
+            chat_model: draft.chat_model,
         }
     }
 
@@ -196,6 +170,7 @@ impl Editor {
                 })
                 .collect(),
             chat: self.chat.clone(),
+            chat_model: self.chat_model.clone(),
         }
     }
 }
@@ -727,25 +702,6 @@ impl DecisionsView {
     }
 }
 
-fn reading(label: &str, value: &str, cx: &App) -> gpui_kit::Div {
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .gap(design::tokens(cx).space.small)
-        .child(
-            div()
-                .sovra_text(TextRole::SectionTitle, cx)
-                .child(label.to_owned()),
-        )
-        .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .whitespace_normal()
-                .child(value.to_owned()),
-        )
-}
-
 fn version_view(
     version: &sovra_core::decisions::DecisionVersion,
     zone: &sovra_core::LocalZone,
@@ -865,6 +821,7 @@ impl Render for DecisionsView {
             ),
         };
         let mut content = v_flex().w_full().min_w_0().max_w(t.layout.reading_width).mx_auto().gap(t.space.medium)
+            .child(record_pages(&self.shell, None, cx))
             .child(design::page_header("Decisions", "Keep the reasons, evidence and people behind a company decision.", cx))
             .child("Records stay on this computer and are shared by its local accounts. Acceptance records the signed-in account; name-only accounts are not proof of identity.");
         if !matches!(self.page, Page::List) {
