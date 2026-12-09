@@ -29,7 +29,7 @@ use tokio::sync::oneshot;
 
 use crate::terminal::CommandHost;
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // Each critical section is a single map or value update.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -97,6 +97,9 @@ pub(super) struct Shared {
     /// The engine's pay-as-you-go key had no credit, so this project starts the
     /// engine without it and the person's plan sign-in is used.
     pub(super) engine_without_key: AtomicBool,
+    /// Messages typed while the helper works. The actor adds and removes them;
+    /// the running turn takes the steered ones between steps.
+    pub(super) inbox: Mutex<sovra_core::code::inbox::Inbox>,
 }
 
 impl Shared {
@@ -161,6 +164,7 @@ impl Shared {
             wake: Mutex::new(None),
             engine_session: Mutex::new(None),
             engine_without_key: AtomicBool::new(false),
+            inbox: Mutex::new(sovra_core::code::inbox::Inbox::default()),
         }
     }
 
@@ -210,6 +214,14 @@ impl Shared {
             todos: transcript.todos.clone(),
             shown_instructions: lock(&self.shown_instructions).clone(),
         });
+    }
+
+    /// The request whose saved point starts at transcript position `cursor`.
+    pub(super) fn turn_at(&self, cursor: usize) -> Option<u32> {
+        lock(&self.rewind_points)
+            .iter()
+            .find(|point| point.cursor == cursor)
+            .map(|point| point.turn)
     }
 
     pub(super) fn rewind_point(&self, turn: u32) -> Option<super::store::RewindPoint> {
@@ -423,7 +435,7 @@ impl Shared {
         self.active_jobs.load(Ordering::Acquire)
     }
 
-    fn push_notice(&self, notice: String) {
+    pub(super) fn push_notice(&self, notice: String) {
         lock(&self.notices).push(notice);
         self.wake();
     }
@@ -436,6 +448,21 @@ impl Shared {
 
     pub(super) fn set_wake(&self, wake: async_channel::Sender<String>) {
         *lock(&self.wake) = Some(wake);
+    }
+
+    pub(super) fn with_inbox<R>(
+        &self,
+        change: impl FnOnce(&mut sovra_core::code::inbox::Inbox) -> R,
+    ) -> R {
+        change(&mut lock(&self.inbox))
+    }
+
+    /// The waiting messages, for [`CodeEvent::Inbox`].
+    pub(super) fn inbox_event(&self) -> CodeEvent {
+        CodeEvent::Inbox {
+            session_id: self.session_id.clone(),
+            messages: lock(&self.inbox).messages().to_vec(),
+        }
     }
 
     pub(super) fn has_notices(&self) -> bool {
@@ -638,7 +665,9 @@ fn kind(request: &CodeToolRequest) -> CallKind {
         | CodeToolRequest::Knowledge { .. }
         | CodeToolRequest::Question { .. }
         | CodeToolRequest::Subagent(_) => CallKind::Look,
-        CodeToolRequest::Edit { .. } | CodeToolRequest::Write { .. } => CallKind::Change,
+        CodeToolRequest::Edit { .. }
+        | CodeToolRequest::Write { .. }
+        | CodeToolRequest::Patch { .. } => CallKind::Change,
         CodeToolRequest::Command { .. } => CallKind::Command,
         CodeToolRequest::Todo { .. } => CallKind::Todos,
         CodeToolRequest::Connected { .. } => CallKind::Service,
@@ -664,7 +693,7 @@ pub(super) fn deny_note(reason: DenyReason) -> &'static str {
     }
 }
 
-async fn blocking<T: Send + 'static>(
+pub(super) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, ProjectFileError> + Send + 'static,
 ) -> Result<T, String> {
     blocking_typed(work)
@@ -674,7 +703,7 @@ async fn blocking<T: Send + 'static>(
 
 /// Like [`blocking`], keeping the file error so a caller can answer a missing file
 /// or a folder differently.
-async fn blocking_typed<T: Send + 'static>(
+pub(super) async fn blocking_typed<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, ProjectFileError> + Send + 'static,
 ) -> Result<Result<T, ProjectFileError>, String> {
     tokio::task::spawn_blocking(work)
@@ -762,7 +791,7 @@ async fn read_missing(
 
 impl Access {
     /// The rules this helper's calls are checked against.
-    fn rules(&self) -> PermissionSet {
+    pub(super) fn rules(&self) -> PermissionSet {
         match self.agent {
             Some(agent) => self.shared.rules_for(agent),
             None => lock(&self.shared.rules).clone(),
@@ -870,7 +899,7 @@ impl Access {
         });
     }
 
-    fn context(&self) -> CheckContext {
+    pub(super) fn context(&self) -> CheckContext {
         CheckContext {
             mode: *lock(&self.shared.mode),
             sandboxed: false,
@@ -963,6 +992,7 @@ impl Access {
         request: CodeToolRequest,
         call: &mut CodeCall,
         prepared: Option<Prepared>,
+        patch: Option<Vec<super::patch::PatchFile>>,
     ) -> Result<String, String> {
         let root = self.shared.root.clone();
         let files = Arc::clone(&self.files);
@@ -1022,17 +1052,38 @@ impl Access {
                 out.push_str(&self.nested_instructions(&path).await);
                 Ok(out)
             }
-            CodeToolRequest::Glob { pattern, limit } => {
+            CodeToolRequest::Glob {
+                pattern,
+                path,
+                hidden,
+                limit,
+            } => {
                 let patterns = glob_patterns(&pattern).map_err(|error| error.to_string())?;
-                let found = blocking(move || files.glob(&root, "", &patterns, &visible)).await?;
+                let folder = path.clone();
+                let mut found =
+                    blocking(move || files.glob(&root, &folder, &patterns, &visible)).await?;
+                if !hidden {
+                    // Hidden below the folder asked for; a hidden folder asked for by name
+                    // is searched.
+                    let prefix = path.trim_matches('/');
+                    found.items.retain(|found| {
+                        let below = found
+                            .strip_prefix(prefix)
+                            .map_or(found.as_str(), |rest| rest.trim_start_matches('/'));
+                        !sovra_core::code::is_hidden(below)
+                    });
+                }
                 Ok(format_glob(&found, limit))
             }
             CodeToolRequest::Grep {
                 pattern,
                 path,
                 include,
+                literal,
+                case_sensitive,
                 limit,
             } => {
+                let pattern = sovra_core::code::search_regex(&pattern, literal, case_sensitive);
                 let include = match include {
                     Some(glob) => glob_patterns(&glob).map_err(|error| error.to_string())?,
                     None => Vec::new(),
@@ -1093,6 +1144,10 @@ impl Access {
                 );
                 call.change = Some(change);
                 Ok(summary)
+            }
+            CodeToolRequest::Patch { .. } => {
+                let patch = patch.ok_or("The patch could not be prepared.")?;
+                self.apply_patch(patch, call).await
             }
             CodeToolRequest::Command {
                 command,
@@ -1589,10 +1644,29 @@ impl ProjectAccess for Access {
         self.shared.plan_open.load(Ordering::Relaxed)
     }
 
+    fn take_steering(&self) -> Vec<String> {
+        if self.agent.is_some() {
+            return Vec::new();
+        }
+        let steered = lock(&self.shared.inbox).take_steering();
+        if !steered.is_empty() {
+            // Shown where the helper read them, then the inbox without them.
+            for prompt in &steered {
+                let _ = self.events.try_send(Event::Code(CodeEvent::Steered {
+                    session_id: self.shared.session_id.clone(),
+                    prompt: prompt.clone(),
+                }));
+            }
+            let _ = self.events.try_send(Event::Code(self.shared.inbox_event()));
+        }
+        steered
+    }
+
     async fn call(&self, call_id: &str, request: CodeToolRequest) -> CodeToolOutcome {
         // Model call ids repeat across turns ("call_0"), so make them unique.
         let serial = self.serial.fetch_add(1, Ordering::Relaxed);
         let mut call = CodeCall {
+            more_changes: Vec::new(),
             call_id: format!(
                 "{}-{serial}",
                 if call_id.is_empty() { "call" } else { call_id }
@@ -1642,6 +1716,30 @@ impl ProjectAccess for Access {
                 return CodeToolOutcome::Failed(message);
             }
         };
+        let patch = match &request {
+            CodeToolRequest::Patch { hunks } => match self.prepare_patch(hunks).await {
+                Ok(files) => Some(files),
+                Err(message) => {
+                    let message = format!("patch verification failed: {message}");
+                    call.state = CallState::Failed;
+                    call.note = Some(message.clone());
+                    self.show(&call);
+                    return CodeToolOutcome::Failed(message);
+                }
+            },
+            _ => None,
+        };
+        if let Some(files) = &patch {
+            if files.is_empty() {
+                call.state = CallState::Done;
+                "No change: the files already have this content.".clone_into(&mut call.output);
+                self.show(&call);
+                return CodeToolOutcome::Done(call.output);
+            }
+            let mut changes = files.iter().map(|file| file.change.clone());
+            call.change = changes.next();
+            call.more_changes = changes.collect();
+        }
         if let Some(prepared) = &prepared {
             if prepared.before.as_deref() == Some(prepared.content.as_str()) {
                 call.state = CallState::Done;
@@ -1714,7 +1812,38 @@ impl ProjectAccess for Access {
         }
         call.state = CallState::Running;
         self.show(&call);
-        let outcome = match self.run(request, &mut call, prepared).await {
+        // A picture or a PDF goes to the helper as media, as `OpenCode` reads them.
+        if let CodeToolRequest::Read { path, .. } = &request
+            && sovra_core::code::is_media_path(path)
+        {
+            let (files, root, relative) = (
+                Arc::clone(&self.files),
+                self.shared.root.clone(),
+                path.clone(),
+            );
+            let outcome = match blocking(move || files.read_media(&root, &relative)).await {
+                Ok(media) => {
+                    call.state = CallState::Done;
+                    call.output = output_tail(&media.text);
+                    let text = match &self.output {
+                        Some(output) => output.bound(media.text).await,
+                        None => media.text,
+                    };
+                    CodeToolOutcome::Media {
+                        text,
+                        images: media.images,
+                    }
+                }
+                Err(message) => {
+                    call.state = CallState::Failed;
+                    call.note = Some(message.clone());
+                    CodeToolOutcome::Failed(message)
+                }
+            };
+            self.show(&call);
+            return outcome;
+        }
+        let outcome = match self.run(request, &mut call, prepared, patch).await {
             Ok(report) => {
                 call.state = if lock(&self.in_background).remove(&call.call_id) {
                     CallState::Background

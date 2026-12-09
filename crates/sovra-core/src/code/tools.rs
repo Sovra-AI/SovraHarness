@@ -34,6 +34,32 @@ const MAX_GLOB_PATTERN_BYTES: usize = 1_024;
 /// Most patterns one glob's `{a,b}` groups may expand to.
 const MAX_GLOB_ALTERNATIVES: usize = 64;
 
+/// The regular expression a search runs: `literal` text matches exactly, and
+/// matching ignores case unless `case_sensitive`, as `OpenCode`'s `grep` options do.
+pub fn search_regex(pattern: &str, literal: bool, case_sensitive: bool) -> String {
+    let mut regex = String::with_capacity(pattern.len() + 4);
+    if !case_sensitive {
+        regex.push_str("(?i)");
+    }
+    if literal {
+        for c in pattern.chars() {
+            if r"\.+*?()|[]{}^$#&-~".contains(c) {
+                regex.push('\\');
+            }
+            regex.push(c);
+        }
+    } else {
+        regex.push_str(pattern);
+    }
+    regex
+}
+
+/// Whether a path passes through a hidden file or folder (a name starting with `.`).
+pub fn is_hidden(path: &str) -> bool {
+    path.split('/')
+        .any(|part| part.starts_with('.') && part != "." && part != "..")
+}
+
 /// One request from the Code helper.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeToolRequest {
@@ -45,14 +71,22 @@ pub enum CodeToolRequest {
     },
     /// The entries of one folder.
     List { path: String },
-    /// Files matching a glob such as `src/**/*.{ts,tsx}`, ignoring what git ignores.
-    Glob { pattern: String, limit: usize },
-    /// Lines matching a regular expression under `path`, optionally only in files
-    /// matching `include`.
+    /// Files matching a glob such as `src/**/*.{ts,tsx}` under the folder `path`,
+    /// ignoring what git ignores, and hidden files unless `hidden`.
+    Glob {
+        pattern: String,
+        path: String,
+        hidden: bool,
+        limit: usize,
+    },
+    /// Lines matching a regular expression (or `literal` text) under `path`, a
+    /// folder or one file, optionally only in files matching `include`.
     Grep {
         pattern: String,
         path: String,
         include: Option<String>,
+        literal: bool,
+        case_sensitive: bool,
         /// Most matches to return; `OpenCode` defaults to 100.
         limit: usize,
     },
@@ -66,6 +100,9 @@ pub enum CodeToolRequest {
     },
     /// Creates or overwrites a whole file.
     Write { path: String, content: String },
+    /// `OpenCode`'s `patch` tool: adds, deletes, updates and moves several files,
+    /// all or nothing ([`super::patch`]).
+    Patch { hunks: Vec<super::patch::Hunk> },
     /// Runs one command in the project folder. A foreground command that outlives
     /// `timeout_secs` moves to the background; a background one is stopped then.
     Command {
@@ -129,6 +166,9 @@ impl CodeToolRequest {
             Self::Edit { path, .. } | Self::Write { path, .. } => {
                 Some(ToolAction::Edit(resolve(root, path)))
             }
+            Self::Patch { hunks } => hunks
+                .first()
+                .map(|hunk| ToolAction::Edit(resolve(root, hunk.path()))),
             Self::Command {
                 command, workdir, ..
             } => {
@@ -204,10 +244,26 @@ impl CodeToolRequest {
                 })
                 .collect();
         }
+        if let Self::Patch { hunks } = self {
+            // Every file it touches, including where a file moves to.
+            return hunks
+                .iter()
+                .flat_map(|hunk| match hunk {
+                    super::patch::Hunk::Update {
+                        path,
+                        move_to: Some(to),
+                        ..
+                    } => vec![path.as_str(), to.as_str()],
+                    other => vec![other.path()],
+                })
+                .map(|path| ToolAction::Edit(resolve(root, path)))
+                .collect();
+        }
         let mut actions: Vec<_> = self.action(root).into_iter().collect();
         match self {
-            Self::Glob { .. } => actions.push(ToolAction::Read(ProjectPath::Inside(String::new()))),
-            Self::Grep { path, .. } => actions.push(ToolAction::Read(resolve(root, path))),
+            Self::Glob { path, .. } | Self::Grep { path, .. } => {
+                actions.push(ToolAction::Read(resolve(root, path)));
+            }
             _ => {}
         }
         actions
@@ -224,6 +280,24 @@ impl CodeToolRequest {
             }
             Self::Edit { path, .. } => format!("Edit {path}"),
             Self::Write { path, .. } => format!("Write {path}"),
+            Self::Patch { hunks } => {
+                let mut files: Vec<&str> = Vec::new();
+                for hunk in hunks {
+                    let to = match hunk {
+                        super::patch::Hunk::Update { move_to, .. } => move_to.as_deref(),
+                        _ => None,
+                    };
+                    for path in std::iter::once(hunk.path()).chain(to) {
+                        if !files.contains(&path) {
+                            files.push(path);
+                        }
+                    }
+                }
+                match files.as_slice() {
+                    [only] => format!("Patch {only}"),
+                    many => format!("Patch {} files", many.len()),
+                }
+            }
             Self::Command {
                 command,
                 description,
@@ -520,6 +594,38 @@ pub enum CodeToolOutcome {
     Refused(String),
     /// It was allowed but didn't work (missing file, ambiguous edit, …).
     Failed(String),
+    /// A picture read for the helper: `text` says what it is, and the pictures go
+    /// with the result, as `OpenCode` attaches them.
+    Media {
+        text: String,
+        images: Vec<MediaImage>,
+    },
+}
+
+/// A picture handed to the model with a tool result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaImage {
+    pub mime_type: String,
+    pub data: Vec<u8>,
+}
+
+/// What `read_file` gets from a picture or a document such as a PDF.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectMedia {
+    /// The document's text, or a line saying what the picture is.
+    pub text: String,
+    pub images: Vec<MediaImage>,
+}
+
+/// Pictures and PDFs, which `read_file` reads as media rather than text.
+pub fn is_media_path(path: &str) -> bool {
+    let Some((_, extension)) = path.rsplit_once('.') else {
+        return false;
+    };
+    matches!(
+        extension.to_ascii_lowercase().as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "pdf"
+    )
 }
 
 impl CodeToolOutcome {
@@ -545,6 +651,15 @@ impl CodeToolOutcome {
                 "message": format!("{reason} Don't retry it; work within the rules or ask.")
             }),
             Self::Failed(error) => json!({ "status": "error", "message": error }),
+            // The harness lifts `inline_data` into the function response's media.
+            Self::Media { text, images } => json!({
+                "status": "ok",
+                "output": text,
+                "inline_data": images
+                    .iter()
+                    .map(|image| json!({ "mime_type": image.mime_type, "data": image.data }))
+                    .collect::<Vec<_>>(),
+            }),
         }
     }
 }
@@ -563,6 +678,11 @@ pub trait ProjectAccess: Send + Sync + fmt::Debug {
     /// a step that ends with work open can be told to carry on.
     fn plan_open(&self) -> usize {
         0
+    }
+    /// Messages the developer steered in while the helper worked, taken for the
+    /// next model call; each is handed over once. Subagents get none.
+    fn take_steering(&self) -> Vec<String> {
+        Vec::new()
     }
     /// Checks the request, asks the developer when needed, runs it and reports.
     /// Dropping the future abandons the approval wait or stops the command.
@@ -671,6 +791,10 @@ pub trait ProjectFiles: Send + Sync + fmt::Debug {
             });
         }
         self.write(root, relative, text.as_bytes())
+    }
+    /// A picture's bytes or a document's text, for `read_file` on a picture or PDF.
+    fn read_media(&self, _root: &str, relative: &str) -> Result<ProjectMedia, ProjectFileError> {
+        Err(ProjectFileError::NotText(relative.to_owned()))
     }
     /// Stores the file's current state for rewind.
     fn snapshot(&self, root: &str, relative: &str) -> Result<Before, ProjectFileError>;

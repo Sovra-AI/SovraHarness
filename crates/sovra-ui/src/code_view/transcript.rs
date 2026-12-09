@@ -1,14 +1,17 @@
 //! The Code conversation: prompts, streamed replies, one row per tool call with its
 //! change or output, approval cards and the todo list.
 
+use std::collections::BTreeSet;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, button::ButtonVariants as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
+    button::ButtonVariants as _, h_flex, input::Input, v_flex,
 };
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
-    prelude::FluentBuilder as _,
+    AnyElement, Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    div, prelude::FluentBuilder as _,
 };
 use sovra_core::code::question::{QuestionPrompt, QuestionReply};
 use sovra_core::code::{
@@ -54,6 +57,9 @@ impl CodeView {
             .min_w_0()
             .gap(t.space.medium);
         let entries = transcript.map(|t| t.entries.as_slice()).unwrap_or_default();
+        let removed = transcript.map_or(0, |t| t.removed_entries);
+        let running = transcript.is_some_and(|t| t.running);
+        let starts: &[usize] = transcript.map_or(&[], |t| t.request_starts.as_slice());
         let question = self
             .shell
             .upgrade()
@@ -72,6 +78,27 @@ impl CodeView {
                     .w_full()
                     .min_w_0()
                     .justify_end()
+                    .items_center()
+                    .gap(t.space.compact)
+                    // Every request can be gone back to, as OpenCode reverts a message.
+                    .children((!running && starts.contains(&(removed + index))).then(|| {
+                        let (session_id, entry) = (session_id.to_owned(), removed + index);
+                        design::button(("code-go-back", entry), "", cx)
+                            .ghost()
+                            .small()
+                            .icon(IconName::Undo2)
+                            .accessibility_label("Go back to before this request")
+                            .tooltip("Puts the files and the conversation back as they were before this request.")
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.dispatch(
+                                    CodeCommand::RevertToEntry {
+                                        session_id: session_id.clone(),
+                                        entry,
+                                    },
+                                    cx,
+                                );
+                            }))
+                    }))
                     .child(
                         div()
                             .id(("code-prompt", index))
@@ -334,21 +361,24 @@ impl CodeView {
                     .sovra_text(TextRole::Caption, cx)
                     .child(call.summary.clone()),
             );
-        if let Some(change) = &call.change {
+        if call.change.is_some() {
+            let (added, removed) = call.changes().fold((0, 0), |(added, removed), change| {
+                (added + change.added, removed + change.removed)
+            });
             header = header
                 .child(
                     div()
                         .flex_shrink_0()
                         .sovra_text(TextRole::Caption, cx)
                         .text_color(t.diff.added_text)
-                        .child(format!("+{}", change.added)),
+                        .child(format!("+{added}")),
                 )
                 .child(
                     div()
                         .flex_shrink_0()
                         .sovra_text(TextRole::Caption, cx)
                         .text_color(t.diff.removed_text)
-                        .child(format!("−{}", change.removed)),
+                        .child(format!("−{removed}")),
                 );
         }
         if !asking && call.state != CallState::Done {
@@ -461,41 +491,51 @@ impl CodeView {
             );
         }
         if open {
-            if let Some(change) = &call.change {
+            if call.more_changes.is_empty()
+                && let Some(change) = &call.change
+            {
                 row = row.child(diff_view(change, &call.call_id, cx));
+            } else if call.change.is_some() {
+                // A patch: each file under its own name.
+                for (index, change) in call.changes().enumerate() {
+                    row = row
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .sovra_text(TextRole::Caption, cx)
+                                .text_color(t.text_secondary)
+                                .child(change.path.clone()),
+                        )
+                        .child(diff_view(change, &format!("{}#{index}", call.call_id), cx));
+                }
             } else if !call.output.is_empty() {
                 row = row.child(output_view(&call.output, &call.call_id, cx));
             }
         }
         if asking {
             row = row.child(match question {
-                Some(questions) => Self::question_card(session_id, &call.call_id, questions, cx),
-                None => Self::approval(session_id, mode, call, cx),
+                Some(questions) => self.question_card(session_id, &call.call_id, questions, cx),
+                None => self.approval(session_id, mode, call, cx),
             });
         }
         row.into_any_element()
     }
 
-    /// The helper's questions. Each option answers its question at once; Skip
-    /// dismisses the card. Typed and multi-select answers come with the full card.
+    /// The helper's questions. A lone single-choice question is answered by one
+    /// click; otherwise options are picked (several where the question allows it)
+    /// and sent together. Every question can also take a typed answer. Skip
+    /// dismisses the card.
     fn question_card(
+        &self,
         session_id: &str,
         call_id: &str,
         questions: &[QuestionPrompt],
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        let reply =
-            |view: &mut Self, session_id: &str, call_id: &str, reply, cx: &mut Context<Self>| {
-                view.dispatch(
-                    CodeCommand::AnswerQuestion {
-                        session_id: session_id.to_owned(),
-                        call_id: call_id.to_owned(),
-                        reply,
-                    },
-                    cx,
-                );
-            };
+        let together = answers_together(questions);
         let mut card = v_flex()
             .id("code-question")
             .test_support()
@@ -503,6 +543,8 @@ impl CodeView {
             .min_w_0()
             .gap(t.space.small);
         for (index, question) in questions.iter().enumerate() {
+            let key = (call_id.to_owned(), index);
+            let picked = self.picks.get(&key);
             let mut options = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
             for (choice, option) in question.options.iter().enumerate() {
                 let (sid, cid, label) = (
@@ -510,22 +552,68 @@ impl CodeView {
                     call_id.to_owned(),
                     option.label.clone(),
                 );
-                let count = questions.len();
+                let multiple = question.multiple;
+                let selected = picked.is_some_and(|picks| picks.contains(&choice));
                 options = options.child(
                     design::button(
                         format!("code-question-{index}-{choice}"),
                         option.label.clone(),
                         cx,
                     )
+                    .selected(selected)
                     .tooltip(option.description.clone())
                     .accessibility_label(readout::option_label(&question.header, &option.label))
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        let mut answers = vec![Vec::new(); count];
-                        answers[index] = vec![label.clone()];
-                        reply(view, &sid, &cid, QuestionReply::Answered(answers), cx);
+                        if together {
+                            let picks = view.picks.entry((cid.clone(), index)).or_default();
+                            if multiple {
+                                if !picks.remove(&choice) {
+                                    picks.insert(choice);
+                                }
+                            } else {
+                                *picks = BTreeSet::from([choice]);
+                                view.typed.remove(&(cid.clone(), index));
+                            }
+                            cx.notify();
+                        } else {
+                            view.answer_question(&sid, &cid, vec![vec![label.clone()]], cx);
+                        }
                     })),
                 );
             }
+            let (sid, cid, all) = (
+                session_id.to_owned(),
+                call_id.to_owned(),
+                questions.to_vec(),
+            );
+            options = options.child(
+                design::button(
+                    format!("code-question-{index}-own"),
+                    "Type your own answer",
+                    cx,
+                )
+                .ghost()
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    let typed = view
+                        .typed
+                        .get(&(cid.clone(), index))
+                        .cloned()
+                        .unwrap_or_default();
+                    view.open_reply(
+                        ReplyBox {
+                            session_id: sid.clone(),
+                            call_id: cid.clone(),
+                            target: ReplyTarget::Question {
+                                index,
+                                questions: all.clone(),
+                            },
+                        },
+                        &typed,
+                        window,
+                        cx,
+                    );
+                })),
+            );
             card = card
                 .child(
                     div()
@@ -550,19 +638,56 @@ impl CodeView {
                         .child(question.question.clone()),
                 )
                 .child(options);
+            if let Some(typed) = self.typed.get(&key) {
+                card = card.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(format!("Your answer: {typed}")),
+                );
+            }
+            if self.reply_box.as_ref().is_some_and(|open| {
+                open.call_id == call_id
+                    && matches!(open.target, ReplyTarget::Question { index: i, .. } if i == index)
+            }) {
+                card = card.child(self.reply_row(&question.header, cx));
+            }
+        }
+        // Scoped by the call: two waiting cards must not share one button's state.
+        let mut footer = h_flex()
+            .id(("code-question", hash(call_id)))
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .gap(t.space.small);
+        if together {
+            let answers = self.collected_answers(call_id, questions);
+            let ready = answers.iter().all(|answer| !answer.is_empty());
+            let (sid, cid) = (session_id.to_owned(), call_id.to_owned());
+            footer = footer.child(
+                design::primary_button("code-question-send", "Send answers", cx)
+                    .disabled(!ready)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.answer_question(&sid, &cid, answers.clone(), cx);
+                    })),
+            );
         }
         let (sid, cid) = (session_id.to_owned(), call_id.to_owned());
-        // Scoped by the call: two waiting cards must not share one button's state.
         card.child(
-            h_flex().id(("code-question", hash(call_id))).child(
+            footer.child(
                 design::button("code-question-skip", "Skip", cx)
                     .ghost()
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        reply(
-                            view,
-                            &sid,
-                            &cid,
-                            QuestionReply::Dismissed { note: None },
+                        view.forget_card(&cid);
+                        view.dispatch(
+                            CodeCommand::AnswerQuestion {
+                                session_id: sid.clone(),
+                                call_id: cid.clone(),
+                                reply: QuestionReply::Dismissed { note: None },
+                            },
                             cx,
                         );
                     })),
@@ -571,7 +696,144 @@ impl CodeView {
         .into_any_element()
     }
 
+    /// One answer list per question: the picked options' labels in their order,
+    /// then the typed answer.
+    fn collected_answers(&self, call_id: &str, questions: &[QuestionPrompt]) -> Vec<Vec<String>> {
+        questions
+            .iter()
+            .enumerate()
+            .map(|(index, question)| {
+                let key = (call_id.to_owned(), index);
+                let mut answer: Vec<String> = self
+                    .picks
+                    .get(&key)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|choice| question.options.get(*choice))
+                    .map(|option| option.label.clone())
+                    .collect();
+                answer.extend(self.typed.get(&key).cloned());
+                answer
+            })
+            .collect()
+    }
+
+    fn answer_question(
+        &mut self,
+        session_id: &str,
+        call_id: &str,
+        answers: Vec<Vec<String>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.forget_card(call_id);
+        self.dispatch(
+            CodeCommand::AnswerQuestion {
+                session_id: session_id.to_owned(),
+                call_id: call_id.to_owned(),
+                reply: QuestionReply::Answered(answers),
+            },
+            cx,
+        );
+    }
+
+    /// Drops what the person picked or typed on a card once it is answered.
+    fn forget_card(&mut self, call_id: &str) {
+        self.picks.retain(|(call, _), _| call != call_id);
+        self.typed.retain(|(call, _), _| call != call_id);
+        if self
+            .reply_box
+            .as_ref()
+            .is_some_and(|open| open.call_id == call_id)
+        {
+            self.reply_box = None;
+        }
+    }
+
+    fn open_reply(
+        &mut self,
+        reply_box: ReplyBox,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reply_box = Some(reply_box);
+        self.reply
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        self.reply.read(cx).focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
+    /// The open text box under a card: Enter or Send uses it, Cancel closes it.
+    fn reply_row(&self, label: &str, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .gap(t.space.small)
+            .child(
+                div().flex_1().min_w(t.layout.filter_width).child(
+                    Input::new(&self.reply)
+                        .id("code-reply")
+                        .aria_label(label.to_owned())
+                        .w_full(),
+                ),
+            )
+            .child(
+                design::primary_button("code-reply-send", "Send", cx).on_click(cx.listener(
+                    |view, _, window, cx| {
+                        view.submit_reply(window, cx);
+                    },
+                )),
+            )
+            .child(
+                design::button("code-reply-cancel", "Cancel", cx)
+                    .ghost()
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.reply_box = None;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// Uses what was typed in the open box: tells the helper what to do instead, or
+    /// answers (or keeps the answer for) its question.
+    pub(super) fn submit_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.reply.read(cx).value().trim().to_owned();
+        let Some(open) = self.reply_box.take() else {
+            return;
+        };
+        if text.is_empty() {
+            self.reply_box = Some(open);
+            return;
+        }
+        self.reply
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        match open.target {
+            ReplyTarget::Instead => {
+                self.dispatch(
+                    CodeCommand::Answer {
+                        session_id: open.session_id,
+                        call_id: open.call_id,
+                        answer: CodeAnswer::Instead(text),
+                    },
+                    cx,
+                );
+            }
+            ReplyTarget::Question { index, questions } => {
+                self.typed.insert((open.call_id.clone(), index), text);
+                if !answers_together(&questions) {
+                    let answers = self.collected_answers(&open.call_id, &questions);
+                    self.answer_question(&open.session_id, &open.call_id, answers, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
     fn approval(
+        &self,
         session_id: &str,
         mode: PermissionMode,
         call: &CodeCall,
@@ -580,6 +842,7 @@ impl CodeView {
         let t = design::tokens(cx);
         let answer =
             |view: &mut Self, answer, session_id: &str, call_id: &str, cx: &mut Context<Self>| {
+                view.forget_card(call_id);
                 view.dispatch(
                     CodeCommand::Answer {
                         session_id: session_id.to_owned(),
@@ -604,6 +867,15 @@ impl CodeView {
                     answer(view, CodeAnswer::Allow, &sid, &cid, cx);
                 })),
         );
+        let (sid, cid) = (session_id.to_owned(), call.call_id.clone());
+        buttons = buttons.child(
+            design::button("code-allow-always", "Always allow", cx)
+                .tooltip("Allow it, and don't ask again for this kind of step in this project.")
+                .accessibility_label(format!("Always allow: {}", call.summary))
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    answer(view, CodeAnswer::AllowAlways, &sid, &cid, cx);
+                })),
+        );
         if call.kind == CallKind::Change && mode == PermissionMode::Manual {
             let (sid, cid) = (session_id.to_owned(), call.call_id.clone());
             buttons = buttons.child(
@@ -615,16 +887,67 @@ impl CodeView {
             );
         }
         let (sid, cid) = (session_id.to_owned(), call.call_id.clone());
-        buttons
-            .child(
-                design::button("code-decline", "Decline", cx)
-                    .ghost()
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        answer(view, CodeAnswer::Decline, &sid, &cid, cx);
-                    })),
-            )
-            .into_any_element()
+        buttons = buttons.child(
+            design::button("code-decline", "Decline", cx)
+                .ghost()
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    answer(view, CodeAnswer::Decline, &sid, &cid, cx);
+                })),
+        );
+        let (sid, cid) = (session_id.to_owned(), call.call_id.clone());
+        buttons = buttons.child(
+            design::button("code-instead", "Tell it what to do instead", cx)
+                .ghost()
+                .tooltip("Decline, and say what the helper should do; it carries on from there.")
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.open_reply(
+                        ReplyBox {
+                            session_id: sid.clone(),
+                            call_id: cid.clone(),
+                            target: ReplyTarget::Instead,
+                        },
+                        "",
+                        window,
+                        cx,
+                    );
+                })),
+        );
+        let open = self.reply_box.as_ref().is_some_and(|open| {
+            open.call_id == call.call_id && matches!(open.target, ReplyTarget::Instead)
+        });
+        let mut card = v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .child(buttons);
+        if open {
+            card = card.child(self.reply_row("What should the helper do instead?", cx));
+        }
+        card.into_any_element()
     }
+}
+
+/// The text box under a waiting card: which card, and what the text answers.
+pub(super) struct ReplyBox {
+    session_id: String,
+    call_id: String,
+    target: ReplyTarget,
+}
+
+enum ReplyTarget {
+    /// Decline the step and tell the helper what to do instead.
+    Instead,
+    /// A typed answer to one question of a card.
+    Question {
+        index: usize,
+        questions: Vec<QuestionPrompt>,
+    },
+}
+
+/// Whether a card's answers are picked first and sent together, rather than one
+/// click answering it.
+fn answers_together(questions: &[QuestionPrompt]) -> bool {
+    questions.len() > 1 || questions.iter().any(|question| question.multiple)
 }
 
 /// A stable small number for an element id from a call id.

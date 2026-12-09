@@ -200,6 +200,12 @@ struct Compaction {
     /// What this turn did with its plan; reset each turn, so never saved.
     #[serde(skip)]
     plan: PlanThisTurn,
+    /// What this turn's model calls used; reset each turn, so never saved.
+    #[serde(skip)]
+    turn_usage: sovra_core::code::usage::Usage,
+    /// The prompt size of the latest call: how full the context is.
+    #[serde(skip)]
+    last_prompt: u64,
 }
 
 /// What the nudge rule needs to know about the current turn.
@@ -258,6 +264,10 @@ impl ProjectAccess for WaitingAccess {
 
     fn plan_open(&self) -> usize {
         self.inner.plan_open()
+    }
+
+    fn take_steering(&self) -> Vec<String> {
+        self.inner.take_steering()
     }
 
     async fn call(&self, call_id: &str, request: CodeToolRequest) -> CodeToolOutcome {
@@ -514,10 +524,25 @@ impl CodeHelper {
             let mut state = self.state();
             state.used_tools = false;
             state.plan = PlanThisTurn::default();
+            state.turn_usage = sovra_core::code::usage::Usage::default();
         }
         let mut reply = self.run_once(turn, deltas).await?;
         let mut nudges = 0;
-        while should_nudge(&reply, self.unfinished_plan_items(turn), nudges) {
+        loop {
+            // A message steered in while the last step wrote its reply: the turn
+            // carries on with it, as `OpenCode` delivers before the next model call.
+            let steered = self.access.take_steering();
+            if !steered.is_empty() {
+                let follow = CodeTurn {
+                    prompt: sovra_core::code::inbox::steering_prompt(&steered),
+                    ..turn.clone()
+                };
+                reply = self.run_once(&follow, deltas).await?;
+                continue;
+            }
+            if !should_nudge(&reply, self.unfinished_plan_items(turn), nudges) {
+                break;
+            }
             nudges += 1;
             let _ = deltas
                 .send(CodeDelta::Nudged {
@@ -608,6 +633,9 @@ impl CodeHelper {
         let sleep = self.retries.as_ref().map(|hooks| hooks.sleep.clone());
         let tick = PREPARING_EVERY.min(self.stall);
         let mut quiet = std::time::Duration::ZERO;
+        // The latest usage a call reported, added once when the call ends: some
+        // services repeat it on every chunk.
+        let mut pending_usage: Option<adk_core::UsageMetadata> = None;
         loop {
             let next = stream.next();
             let item = match &sleep {
@@ -666,9 +694,13 @@ impl CodeHelper {
             if let Some(usage) = &event.llm_response.usage_metadata {
                 let used = u64::try_from(usage.total_token_count).unwrap_or(0);
                 self.state().used = used;
+                pending_usage = Some(usage.clone());
             }
             let ends =
                 event.llm_response.turn_complete || event.llm_response.finish_reason.is_some();
+            if ends && let Some(usage) = pending_usage.take() {
+                self.note_usage(&usage);
+            }
             let (thinking, text) = extract_output(&accumulator.push(&event));
             let silent = thinking.is_none() && text.is_none();
             if let Some(chunk) = thinking {
@@ -690,6 +722,9 @@ impl CodeHelper {
                 let _ = deltas.send(CodeDelta::Preparing).await;
             }
         }
+        if let Some(usage) = pending_usage.take() {
+            self.note_usage(&usage);
+        }
         if reply.trim().is_empty() {
             // Why a step ended with nothing to show: the log is the only place to see
             // whether the model was cut off, refused, or simply stopped.
@@ -703,6 +738,31 @@ impl CodeHelper {
             );
         }
         Ok(reply)
+    }
+
+    fn note_usage(&self, usage: &adk_core::UsageMetadata) {
+        let count = |value: i32| u64::try_from(value).unwrap_or(0);
+        let mut state = self.state();
+        state.turn_usage.add(sovra_core::code::usage::Usage {
+            input: count(usage.prompt_token_count),
+            output: count(usage.candidates_token_count),
+            cache_read: usage.cache_read_input_token_count.map_or(0, count),
+            cache_write: usage.cache_creation_input_token_count.map_or(0, count),
+            reasoning: usage.thinking_token_count.map_or(0, count),
+        });
+        state.last_prompt = count(usage.prompt_token_count);
+    }
+
+    /// What this turn's model calls used and cost, priced from the model catalogue.
+    pub fn turn_usage(&self) -> sovra_core::code::usage::TurnUsage {
+        let state = self.state();
+        let model = &self.harness.model_info;
+        sovra_core::code::usage::TurnUsage {
+            usage: state.turn_usage,
+            cost: state.turn_usage.cost_nanos(model),
+            context_used: state.last_prompt,
+            context_window: self.context_window.or(model.context_length),
+        }
     }
 
     /// Keeps what the nudge rule needs to know about the turn's tool steps.
@@ -750,7 +810,7 @@ impl CodeHelper {
         )
         // An edit or command can wait on the developer's approval card.
         .tool_timeout(crate::terminal::TERMINAL_TOOL_TIMEOUT);
-        for tool in tools(&access) {
+        for tool in tools(&access, self.harness.model_info.accepts_images()) {
             builder = builder.tool(tool);
         }
         for tool in connected_tools(&turn.remote_tools, &access) {
@@ -761,6 +821,7 @@ impl CodeHelper {
                 builder = builder.tool(Arc::new(CodeTool {
                     kind,
                     access: Arc::clone(&access),
+                    images: false,
                 }));
             }
         }
@@ -899,6 +960,41 @@ fn transcript_turns(events: &[adk_core::Event]) -> Vec<compaction::Turn> {
     turns
 }
 
+/// `OpenCode`'s own description of the tool (`packages/core/src/tool/patch.txt`).
+const PATCH_DESCRIPTION: &str = r#"Use the `patch` tool to edit files. Your patch language is a stripped‑down, file‑oriented diff format designed to be easy to parse and safe to apply. You can think of it as a high‑level envelope:
+
+*** Begin Patch
+[ one or more file sections ]
+*** End Patch
+
+Within that envelope, you get a sequence of file operations.
+You MUST include a header to specify the action you are taking.
+Each operation starts with one of three headers:
+
+*** Add File: <path> - create a new file. Every following line is a + line (the initial contents).
+*** Delete File: <path> - remove an existing file. Nothing follows.
+*** Update File: <path> - patch an existing file in place (optionally with a rename).
+
+Example patch:
+
+```
+*** Begin Patch
+*** Add File: hello.txt
++Hello world
+*** Update File: src/app.py
+*** Move to: src/main.py
+@@ def greet():
+-print("Hi")
++print("Hello, world!")
+*** Delete File: obsolete.txt
+*** End Patch
+```
+
+It is important to remember:
+
+- You must include a header with your intended action (Add/Delete/Update)
+- You must prefix new lines with `+` even when creating a new file"#;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Read,
@@ -907,6 +1003,7 @@ enum Kind {
     Search,
     Edit,
     Write,
+    Patch,
     Run,
     Todos,
     Fetch,
@@ -919,13 +1016,14 @@ enum Kind {
 }
 
 impl Kind {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 14] = [
         Self::Read,
         Self::List,
         Self::Find,
         Self::Search,
         Self::Edit,
         Self::Write,
+        Self::Patch,
         Self::Run,
         Self::Todos,
         Self::Fetch,
@@ -1012,7 +1110,8 @@ impl Tool for ConnectedCodeTool {
 const TODOS_TOOL: &str = "update_todos";
 const QUESTION_TOOL: &str = "question";
 
-fn tools(access: &Arc<dyn ProjectAccess>) -> Vec<Arc<dyn Tool>> {
+/// `images`: the model takes pictures; otherwise a picture read is described.
+fn tools(access: &Arc<dyn ProjectAccess>, images: bool) -> Vec<Arc<dyn Tool>> {
     Kind::ALL
         .into_iter()
         // A subagent never gets the tool, so delegation stays one level deep.
@@ -1021,6 +1120,7 @@ fn tools(access: &Arc<dyn ProjectAccess>) -> Vec<Arc<dyn Tool>> {
             Arc::new(CodeTool {
                 kind,
                 access: Arc::clone(access),
+                images,
             }) as Arc<dyn Tool>
         })
         .collect()
@@ -1029,6 +1129,8 @@ fn tools(access: &Arc<dyn ProjectAccess>) -> Vec<Arc<dyn Tool>> {
 struct CodeTool {
     kind: Kind,
     access: Arc<dyn ProjectAccess>,
+    /// Whether the model takes pictures.
+    images: bool,
 }
 
 #[async_trait::async_trait]
@@ -1041,6 +1143,7 @@ impl Tool for CodeTool {
             Kind::Search => "search_files",
             Kind::Edit => "edit_file",
             Kind::Write => "write_file",
+            Kind::Patch => "patch",
             Kind::Run => "run_command",
             Kind::Todos => TODOS_TOOL,
             Kind::Fetch => "webfetch",
@@ -1060,10 +1163,10 @@ impl Tool for CodeTool {
             }
             Kind::List => "List one folder's files and subfolders (folders first).",
             Kind::Find => {
-                "Find files by glob, such as `**/*.rs`, `src/**/*.{ts,tsx}` or `Cargo.toml`. A pattern without `/` matches at any depth. Skips what git ignores."
+                "Find files by glob, such as `**/*.rs`, `src/**/*.{ts,tsx}` or `Cargo.toml`. A pattern without `/` matches at any depth. Skips what git ignores, and hidden files unless hidden is true."
             }
             Kind::Search => {
-                "Search file contents with a regular expression (Rust regex syntax). Returns path:line: text. Skips what git ignores and binary files."
+                "Search file contents with a regular expression (Rust regex syntax) or, with literal, exact text. Narrow it with path (a folder or one file) or include. Returns path:line: text. Skips what git ignores and binary files."
             }
             Kind::Edit => {
                 "Replace old_string with new_string in one file. Read the file first. old_string must match exactly once (include surrounding lines) unless replace_all is true. Indentation differences are tolerated."
@@ -1071,6 +1174,7 @@ impl Tool for CodeTool {
             Kind::Write => {
                 "Create a file, or replace a whole file, with content. Creates missing folders. Read an existing file before replacing it."
             }
+            Kind::Patch => PATCH_DESCRIPTION,
             Kind::Run => {
                 "Run one command in the project folder and get its output and exit code: builds, tests, linters, formatters, git status/diff, package managers. No keyboard input: never use interactive programs. The developer may be asked to approve it. A command still running after its timeout moves to the background; background commands return immediately and you are told the result when they finish, so never poll for it. The current Code session id is in the SOVRA_CODE_SESSION_ID environment variable."
             }
@@ -1116,6 +1220,8 @@ impl Tool for CodeTool {
                 "type": "object",
                 "properties": {
                     "pattern": path("Glob pattern."),
+                    "path": path("Folder to search (default: the project folder)."),
+                    "hidden": { "type": "boolean", "description": "Include hidden files and folders (default: false)." },
                     "limit": { "type": "integer", "minimum": 1, "description": format!("Maximum number of matching files to return (default: {DEFAULT_SEARCH_LIMIT}).") }
                 },
                 "required": ["pattern"]
@@ -1123,9 +1229,11 @@ impl Tool for CodeTool {
             Kind::Search => json!({
                 "type": "object",
                 "properties": {
-                    "pattern": path("Regular expression to find."),
-                    "path": path("Folder to search (default: the project folder)."),
+                    "pattern": path("Regular expression or literal text to find."),
+                    "path": path("Folder or file to search (default: the project folder)."),
                     "include": path("Only search files matching this glob, such as `*.rs`."),
+                    "literal": { "type": "boolean", "description": "Treat pattern as exact text instead of a regular expression (default: false)." },
+                    "case_sensitive": { "type": "boolean", "description": "Use case-sensitive matching (default: true)." },
                     "limit": { "type": "integer", "minimum": 1, "description": format!("Maximum number of matching lines to return (default: {DEFAULT_SEARCH_LIMIT}).") }
                 },
                 "required": ["pattern"]
@@ -1147,6 +1255,13 @@ impl Tool for CodeTool {
                     "content": path("The whole file content.")
                 },
                 "required": ["path", "content"]
+            }),
+            Kind::Patch => json!({
+                "type": "object",
+                "properties": {
+                    "patchText": path("The full patch text describing add, update, and delete operations")
+                },
+                "required": ["patchText"]
             }),
             Kind::Run => json!({
                 "type": "object",
@@ -1268,8 +1383,30 @@ impl Tool for CodeTool {
 
     async fn execute(&self, ctx: Arc<dyn ToolContext>, args: Value) -> adk_core::Result<Value> {
         let request = parse(self.kind, &args).map_err(adk_core::AdkError::tool)?;
-        let outcome = self.access.call(ctx.function_call_id(), request).await;
-        Ok(outcome.report_for_model())
+        let outcome = without_pictures(
+            self.access.call(ctx.function_call_id(), request).await,
+            self.images,
+        );
+        // What the developer typed meanwhile goes in with this result, so the helper
+        // reads it before its next model call and keeps it in its history.
+        Ok(sovra_core::code::inbox::with_steering(
+            outcome.report_for_model(),
+            &self.access.take_steering(),
+        ))
+    }
+}
+
+/// A model that can't take pictures is told what it was given instead, so the
+/// request doesn't fail.
+fn without_pictures(outcome: CodeToolOutcome, images: bool) -> CodeToolOutcome {
+    match outcome {
+        CodeToolOutcome::Media {
+            text,
+            images: pictures,
+        } if !images && !pictures.is_empty() => CodeToolOutcome::Done(format!(
+            "{text}\n\nThis is a picture, and the current model can't see pictures. Ask the developer what it shows, or suggest a model that can see pictures."
+        )),
+        other => other,
     }
 }
 
@@ -1288,6 +1425,7 @@ fn parse(kind: Kind, args: &Value) -> Result<CodeToolRequest, String> {
             .and_then(|n| usize::try_from(n).ok())
     };
     let folder = || text("path").unwrap_or_default().trim().to_owned();
+    let flag = |name: &str| args.get(name).and_then(Value::as_bool);
     Ok(match kind {
         Kind::Read => CodeToolRequest::Read {
             path: required("path")?,
@@ -1299,6 +1437,8 @@ fn parse(kind: Kind, args: &Value) -> Result<CodeToolRequest, String> {
         Kind::List => CodeToolRequest::List { path: folder() },
         Kind::Find => CodeToolRequest::Glob {
             pattern: required("pattern")?,
+            path: folder(),
+            hidden: flag("hidden").unwrap_or(false),
             limit: number("limit")
                 .unwrap_or(DEFAULT_SEARCH_LIMIT)
                 .clamp(1, MAX_RESULTS),
@@ -1310,6 +1450,11 @@ fn parse(kind: Kind, args: &Value) -> Result<CodeToolRequest, String> {
                 .map(str::trim)
                 .filter(|glob| !glob.is_empty())
                 .map(str::to_owned),
+            literal: flag("literal").unwrap_or(false),
+            // OpenCode spells it caseSensitive.
+            case_sensitive: flag("case_sensitive")
+                .or_else(|| flag("caseSensitive"))
+                .unwrap_or(true),
             limit: number("limit")
                 .unwrap_or(DEFAULT_SEARCH_LIMIT)
                 .clamp(1, MAX_RESULTS),
@@ -1332,6 +1477,18 @@ fn parse(kind: Kind, args: &Value) -> Result<CodeToolRequest, String> {
             path: required("path")?,
             content: text("content").ok_or("content is required")?.to_owned(),
         },
+        Kind::Patch => {
+            let text = text("patchText").unwrap_or_default();
+            if text.is_empty() {
+                return Err("patchText is required".into());
+            }
+            let hunks = sovra_core::code::patch::parse(text)
+                .map_err(|error| format!("patch verification failed: {error}"))?;
+            if hunks.is_empty() {
+                return Err("patch rejected: empty patch".into());
+            }
+            CodeToolRequest::Patch { hunks }
+        }
         Kind::Run => CodeToolRequest::Command {
             command: required("command")?,
             description: text("description").unwrap_or_default().trim().to_owned(),

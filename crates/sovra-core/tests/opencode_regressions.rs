@@ -79,6 +79,8 @@ fn search_and_todo_requests_use_their_action_rules() {
         (
             "glob",
             CodeToolRequest::Glob {
+                hidden: false,
+                path: String::new(),
                 pattern: "**/*.rs".into(),
                 limit: 20,
             },
@@ -86,6 +88,8 @@ fn search_and_todo_requests_use_their_action_rules() {
         (
             "grep",
             CodeToolRequest::Grep {
+                case_sensitive: true,
+                literal: false,
                 pattern: "secret".into(),
                 path: "src".into(),
                 include: None,
@@ -133,6 +137,8 @@ fn placeholder_values_cannot_break_or_inject_json() {
 #[test]
 fn search_actions_also_keep_the_folder_permission() {
     let request = CodeToolRequest::Grep {
+        case_sensitive: true,
+        literal: false,
         pattern: "needle".into(),
         path: "/outside".into(),
         include: None,

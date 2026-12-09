@@ -456,6 +456,7 @@ fn keep(name: &str, view: &Value) {
 
 fn step(id: &str, kind: CallKind, summary: &str, state: CallState) -> CodeCall {
     CodeCall {
+        more_changes: Vec::new(),
         call_id: id.into(),
         kind,
         summary: summary.into(),

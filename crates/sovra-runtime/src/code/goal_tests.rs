@@ -16,6 +16,9 @@ use std::sync::{
 #[path = "../../../../tests/support/model_http.rs"]
 mod http;
 
+#[path = "inbox_tests.rs"]
+mod inbox;
+
 #[derive(Default)]
 struct Credentials;
 impl CredentialStore for Credentials {

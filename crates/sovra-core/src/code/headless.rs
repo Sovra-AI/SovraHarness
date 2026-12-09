@@ -244,13 +244,20 @@ pub fn headless_line(event: &CodeEvent, timestamp: u64) -> Option<String> {
             if let Some(note) = &call.note {
                 state["metadata"]["note"] = json!(note);
             }
-            if let Some(change) = &call.change {
-                state["metadata"]["change"] = json!({
+            let summary = |change: &crate::code::FileChange| {
+                json!({
                     "path": change.path,
                     "created": change.created,
                     "added": change.added,
                     "removed": change.removed,
-                });
+                })
+            };
+            if let Some(change) = &call.change {
+                state["metadata"]["change"] = summary(change);
+            }
+            if !call.more_changes.is_empty() {
+                state["metadata"]["moreChanges"] =
+                    call.more_changes.iter().map(summary).collect::<Value>();
             }
             (
                 "tool_use",
@@ -338,6 +345,9 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::CompactionStarted { session_id }
         | CodeEvent::ContinuationStarted { session_id }
         | CodeEvent::SessionIdle { session_id }
+        | CodeEvent::Inbox { session_id, .. }
+        | CodeEvent::Usage { session_id, .. }
+        | CodeEvent::Steered { session_id, .. }
         | CodeEvent::Delta { session_id, .. }
         | CodeEvent::Preparing { session_id }
         | CodeEvent::Call { session_id, .. }
@@ -489,6 +499,7 @@ mod tests {
         CodeEvent::Call {
             session_id: "s".into(),
             call: CodeCall {
+                more_changes: Vec::new(),
                 call_id: "c1".into(),
                 kind: CallKind::Change,
                 summary: "Edit src/lib.rs".into(),

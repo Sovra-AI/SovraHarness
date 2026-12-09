@@ -536,6 +536,7 @@ mod tests {
             git: HashMap::new(),
             browse: HashMap::new(),
             slash_runs: HashMap::new(),
+            shell_runs: std::collections::HashSet::new(),
             reports: async_channel::unbounded().0,
             finished: async_channel::unbounded().0,
             background: async_channel::unbounded().0,

@@ -51,6 +51,15 @@ fn a_project_thinking_level_is_kept_and_said_plainly() {
         "Think a little"
     );
     assert_eq!(code_thinking_label(ThinkingLevel::Max), "Think deeply");
+    // The chip: a model that cannot reason never claims to think.
+    assert_eq!(
+        super::code_setup_label("google/gemini-4-argon", ThinkingLevel::ModelDefault, true),
+        "google/gemini-4-argon · Think a little"
+    );
+    assert_eq!(
+        super::code_setup_label("llama3.2:3b", ThinkingLevel::High, false),
+        "llama3.2:3b · No thinking"
+    );
     assert_eq!(CODE_THINKING_LEVELS.len(), 5);
 }
 
@@ -383,6 +392,66 @@ fn a_question_card_opens_closes_and_never_outlives_its_turn() {
         undoable: false,
     });
     assert!(!state.questions.contains_key("s1"));
+}
+
+#[test]
+fn a_steered_message_joins_the_running_turn_and_the_inbox_clears() {
+    use crate::code::inbox::{Delivery, QueuedMessage};
+    let mut state = CodeState::default();
+    state.apply(&CodeEvent::TurnStarted {
+        session_id: "s1".into(),
+        prompt: "Tidy the project".into(),
+    });
+    state.apply(&CodeEvent::Inbox {
+        session_id: "s1".into(),
+        messages: vec![QueuedMessage {
+            id: 1,
+            text: "Use tabs".into(),
+            delivery: Delivery::Steer,
+        }],
+    });
+    assert_eq!(state.inbox["s1"].len(), 1);
+    state.apply(&CodeEvent::Steered {
+        session_id: "s1".into(),
+        prompt: "Use tabs".into(),
+    });
+    state.apply(&CodeEvent::Inbox {
+        session_id: "s1".into(),
+        messages: Vec::new(),
+    });
+    assert!(!state.inbox.contains_key("s1"));
+    let transcript = &state.transcripts["s1"];
+    assert!(transcript.running);
+    assert_eq!(
+        transcript.entries.last(),
+        Some(&crate::code::CodeEntry::Prompt("Use tabs".into()))
+    );
+}
+
+#[test]
+fn only_requests_to_the_helper_can_be_gone_back_to() {
+    let mut state = CodeState::default();
+    for prompt in ["Make it blue", "!ls", "Now add tests"] {
+        state.apply(&CodeEvent::TurnStarted {
+            session_id: "s1".into(),
+            prompt: prompt.into(),
+        });
+        state.apply(&CodeEvent::Steered {
+            session_id: "s1".into(),
+            prompt: "and quickly".into(),
+        });
+        state.apply(&CodeEvent::TurnEnded {
+            session_id: "s1".into(),
+            error: None,
+            undoable: false,
+        });
+    }
+    let transcript = &state.transcripts["s1"];
+    // Each round is a prompt, a steer and the turn's end; of the three prompts
+    // (0, 3 for `!ls`, 6) only the two requests count.
+    assert_eq!(transcript.request_starts, [0, 6]);
+    let rewound = transcript.rewound(6, Vec::new()).unwrap();
+    assert_eq!(rewound.request_starts, [0]);
 }
 
 #[test]

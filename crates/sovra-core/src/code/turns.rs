@@ -75,6 +75,16 @@ pub struct CodeCall {
     /// Command output (bounded tail) or a short result.
     pub output: String,
     pub change: Option<FileChange>,
+    /// The other files a multi-file change (`patch`) touches, after `change`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more_changes: Vec<FileChange>,
+}
+
+impl CodeCall {
+    /// Every file this call changes (or would change), in order.
+    pub fn changes(&self) -> impl Iterator<Item = &FileChange> {
+        self.change.iter().chain(&self.more_changes)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,6 +115,13 @@ pub struct CodeTranscript {
     pub todos: Vec<TodoItem>,
     /// Whether the latest turn changed files that Undo can restore.
     pub undoable: bool,
+    /// Tokens and cost so far, as `OpenCode` shows a session's usage.
+    #[serde(default)]
+    pub usage: super::usage::SessionUsage,
+    /// Absolute positions of the prompts that started a request: the points the
+    /// conversation can go back to.
+    #[serde(default)]
+    pub request_starts: Vec<usize>,
     /// What the model's stream was last doing, for the status while it works.
     /// Never saved: a restored session is waiting, not mid-stream.
     #[serde(skip)]
@@ -411,6 +428,14 @@ impl CodeTranscript {
             todos,
             running: false,
             undoable: false,
+            // Tokens already spent stay spent.
+            usage: self.usage.clone(),
+            request_starts: self
+                .request_starts
+                .iter()
+                .copied()
+                .filter(|start| *start < cursor)
+                .collect(),
             live: Live::Deciding,
         })
     }
@@ -457,9 +482,20 @@ impl CodeTranscript {
     }
 
     pub(super) fn start(&mut self, prompt: &str) {
+        // A `!command` is not a request to the helper and has no way back.
+        if !prompt.starts_with('!') {
+            self.request_starts.push(self.cursor());
+        }
         self.push(CodeEntry::Prompt(prompt.to_owned()));
         self.running = true;
         self.undoable = false;
+        self.live = Live::Deciding;
+    }
+
+    /// A message the developer sent while the helper worked, read mid-turn: the
+    /// turn carries on, with the same undo point.
+    pub(super) fn steered(&mut self, prompt: &str) {
+        self.push(CodeEntry::Prompt(prompt.to_owned()));
         self.live = Live::Deciding;
     }
 
@@ -730,6 +766,7 @@ mod tests {
 
     fn call(id: &str, state: CallState) -> CodeCall {
         CodeCall {
+            more_changes: Vec::new(),
             call_id: id.into(),
             kind: CallKind::Change,
             summary: "Edit a.rs".into(),

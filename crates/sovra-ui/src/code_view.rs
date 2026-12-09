@@ -5,6 +5,7 @@
 mod files;
 mod git;
 mod goal;
+mod inbox;
 mod transcript;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -14,7 +15,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
     button::ButtonVariants as _,
     h_flex,
-    input::{EditorState, Input, InputEvent, InputState, Textarea, TextareaState},
+    input::{Input, InputEvent, InputState, MoveDown, MoveUp, Textarea, TextareaState},
     searchable_list::SearchableVec,
     select::{Select, SelectEvent},
     v_flex,
@@ -61,7 +62,8 @@ gpui_kit::actions!(
         ClosePanel,
         ToggleFiles,
         FindFile,
-        CycleMode
+        CycleMode,
+        SaveOpenFile
     ]
 );
 
@@ -101,6 +103,15 @@ pub(crate) fn init(cx: &mut App) {
                 "ctrl-p"
             },
             FindFile,
+            Some("CodeWorkspace"),
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-s"
+            } else {
+                "ctrl-s"
+            },
+            SaveOpenFile,
             Some("CodeWorkspace"),
         ),
         KeyBinding::new("shift-tab", CycleMode, Some("CodeWorkspace")),
@@ -151,6 +162,8 @@ struct Carried {
 
 struct Snapshot {
     goal: Option<sovra_core::code::goal::GoalState>,
+    /// Messages typed while the helper works, oldest first.
+    inbox: Vec<sovra_core::code::inbox::QueuedMessage>,
     active: Option<CodeSessionSummary>,
     rows: Vec<SessionRow>,
     files: Vec<String>,
@@ -270,6 +283,12 @@ pub(crate) struct CodeView {
     pending: Option<CodeCommand>,
     retry: Option<CodeCommand>,
     notice: Option<String>,
+    /// A plain message above the box (a built-in command's answer), not an error.
+    info: Option<String>,
+    /// Which sent prompt Up/Down is showing in the box, by session (0 = the latest).
+    recalled: HashMap<String, usize>,
+    /// The `@word` the mention menu last looked up, by session.
+    mention_query: HashMap<String, String>,
     picker: Option<Task<()>>,
     /// When each running turn started, for the elapsed time in the status.
     turn_started: HashMap<String, std::time::Instant>,
@@ -295,6 +314,13 @@ pub(crate) struct CodeView {
     shown_sessions: Vec<String>,
     /// Tool calls the developer opened to see their change or output.
     expanded: BTreeSet<String>,
+    /// The text box open under a waiting card, and what it answers.
+    reply_box: Option<transcript::ReplyBox>,
+    reply: Entity<InputState>,
+    /// Options picked on question cards that are answered together, by call and question.
+    picks: BTreeMap<(String, usize), BTreeSet<usize>>,
+    /// Typed answers kept on such cards until they are sent, by call and question.
+    typed: BTreeMap<(String, usize), String>,
     show_thinking: bool,
     scroll: gpui_kit::ScrollHandle,
     /// Transcript length and last entry size last rendered, to follow new output.
@@ -347,8 +373,11 @@ pub(crate) struct CodeView {
     /// them; `engine_options` holds the ones shown, in the same order.
     engine_choices: [Entity<Selector>; 2],
     engine_options: Vec<EngineOption>,
-    /// The editor for the file in front, keyed by session and path.
-    editor: Option<((String, String), Entity<EditorState>)>,
+    /// The editor for the file in front.
+    editor: Option<files::OpenEditor>,
+    /// Edits not saved yet, by session and path, so switching tabs or a refreshed
+    /// file never loses them.
+    unsaved: BTreeMap<(String, String), files::Unsaved>,
     /// The last finished edit the middle pane followed, so it follows each one once.
     followed_call: Option<String>,
     /// The tab the middle opened on its own to follow an edit; the next edit replaces it
@@ -381,12 +410,19 @@ impl CodeView {
         });
         let language = selector(Vec::new(), window, cx);
         let thinking = selector(Vec::new(), window, cx);
+        let reply =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Type here and press Enter"));
         let helper = selector(Vec::new(), window, cx);
         let engine_choices = [
             selector(Vec::new(), window, cx),
             selector(Vec::new(), window, cx),
         ];
         let subscriptions = vec![
+            cx.subscribe_in(&reply, window, |view, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    view.submit_reply(window, cx);
+                }
+            }),
             cx.subscribe(&helper, |view, _, event, cx| {
                 let SelectEvent::Confirm(Some(value)) = event else {
                     return;
@@ -560,6 +596,9 @@ impl CodeView {
             pending: None,
             retry: None,
             notice: None,
+            info: None,
+            recalled: HashMap::new(),
+            mention_query: HashMap::new(),
             picker: None,
             turn_started: HashMap::new(),
             last_activity: HashMap::new(),
@@ -592,6 +631,10 @@ impl CodeView {
             ),
             shown_sessions: Vec::new(),
             expanded: BTreeSet::new(),
+            reply_box: None,
+            reply,
+            picks: BTreeMap::new(),
+            typed: BTreeMap::new(),
             show_thinking: false,
             scroll: gpui_kit::ScrollHandle::new(),
             follow: (0, 0),
@@ -619,6 +662,7 @@ impl CodeView {
             engine_choices,
             engine_options: Vec::new(),
             editor: None,
+            unsaved: BTreeMap::new(),
             followed_call: None,
             followed_path: None,
             changes_list: ChangesList::Folded,
@@ -657,6 +701,11 @@ impl CodeView {
                 .as_ref()
                 .and_then(|session| state.goals.get(&session.id))
                 .cloned(),
+            inbox: active
+                .as_ref()
+                .and_then(|session| state.inbox.get(&session.id))
+                .cloned()
+                .unwrap_or_default(),
             files: active
                 .as_ref()
                 .and_then(|s| state.instructions.get(&s.id))
@@ -912,9 +961,15 @@ impl CodeView {
                     .update(cx, |panel, cx| panel.committed(session_id, cx));
             }
             CodeEvent::FileOpened { .. } => {
-                // The editor is rebuilt with the fresh text on the next frame.
+                // The editor is rebuilt with the fresh text on the next frame; unsaved
+                // edits come back from `unsaved`.
                 self.editor = None;
             }
+            CodeEvent::FileSaved {
+                session_id,
+                path,
+                text,
+            } => self.file_saved(session_id, path, text),
             // A finished edit shows in the middle as its diff while the helper works,
             // and the folders on the way to it unfold.
             CodeEvent::Call { session_id, call } => {
@@ -1008,7 +1063,6 @@ impl CodeView {
             CodeEvent::GoalChanged { .. }
             | CodeEvent::InstructionsLoaded { .. }
             | CodeEvent::Folder { .. }
-            | CodeEvent::FileSaved { .. }
             | CodeEvent::FilesFound { .. }
             | CodeEvent::FileFailed { .. }
             | CodeEvent::Git { .. }
@@ -1022,6 +1076,8 @@ impl CodeView {
             | CodeEvent::DraftSaved { .. }
             | CodeEvent::DraftFailed { .. }
             | CodeEvent::SessionIdle { .. }
+            | CodeEvent::Inbox { .. }
+            | CodeEvent::Usage { .. }
             | CodeEvent::ConversationRestored { .. }
             | CodeEvent::Undone { .. } => {}
             // Summarising and carrying on after a background command are work too.
@@ -1037,6 +1093,7 @@ impl CodeView {
                 self.ensure_turn_ticker(cx);
             }
             CodeEvent::Delta { session_id, .. }
+            | CodeEvent::Steered { session_id, .. }
             | CodeEvent::Preparing { session_id }
             | CodeEvent::Todos { session_id, .. } => {
                 self.last_activity
@@ -1108,11 +1165,25 @@ impl CodeView {
         cx.notify();
     }
 
-    /// Sends `prompt` to the helper and clears the composer.
+    /// Sends `prompt` to the helper and clears the composer. While the helper works
+    /// it is steered in at its next step.
     fn submit(
         &mut self,
         session_id: &str,
         prompt: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.submit_as(session_id, prompt, false, window, cx);
+    }
+
+    /// `queue`: while the helper works, the message waits until it finishes
+    /// (⌘Enter) instead of going in at the next step.
+    fn submit_as(
+        &mut self,
+        session_id: &str,
+        prompt: String,
+        queue: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1173,7 +1244,223 @@ impl CodeView {
             cx.notify();
             return;
         }
-        let running = self.shell.upgrade().is_some_and(|shell| {
+        // `!command` runs it yourself, as OpenCode's shell mode does.
+        if let Some(command) = prompt.trim_start().strip_prefix('!')
+            && !command.trim().is_empty()
+        {
+            if self.is_running(session_id, cx) {
+                self.notice =
+                    Some("The helper is still working. Run the command when it finishes.".into());
+                cx.notify();
+                return;
+            }
+            self.dispatch(
+                CodeCommand::Shell {
+                    session_id: session_id.to_owned(),
+                    command: command.trim().to_owned(),
+                },
+                cx,
+            );
+            self.recalled.remove(session_id);
+            self.clear_draft(session_id, window, cx);
+            return;
+        }
+        let project_command = matches!(
+            self.slash_target(session_id, &prompt, cx),
+            Some(SlashTarget::Command { .. })
+        );
+        if !project_command && let Some(builtin) = sovra_core::code::builtin::parse(&prompt) {
+            self.run_builtin(session_id, builtin, window, cx);
+            return;
+        }
+        // A command file runs its shell blocks first, so it waits for the helper.
+        if project_command && self.is_running(session_id, cx) {
+            self.notice =
+                Some("The helper is still working. Run the command when it finishes.".into());
+            cx.notify();
+            return;
+        }
+        let ask = |prompt: String| {
+            if queue {
+                CodeCommand::Queue {
+                    session_id: session_id.to_owned(),
+                    prompt,
+                }
+            } else {
+                CodeCommand::Send {
+                    session_id: session_id.to_owned(),
+                    prompt,
+                }
+            }
+        };
+        let command = match self.slash_target(session_id, &prompt, cx) {
+            Some(SlashTarget::Command { name, arguments }) => CodeCommand::RunSlash {
+                session_id: session_id.to_owned(),
+                name,
+                arguments,
+            },
+            // The helper loads a skill it sees mentioned as @name.
+            Some(SlashTarget::Skill { name, rest }) => {
+                ask(format!("@{name} {rest}").trim_end().to_owned())
+            }
+            None => ask(prompt),
+        };
+        self.dispatch(command, cx);
+        // Sending is a wish to watch the work: the conversation gets its room back.
+        self.panels.strip = Strip::None;
+        self.panels.modes = ModeList::Closed;
+        self.recalled.remove(session_id);
+        if let Some(draft) = self.drafts.get(session_id) {
+            draft
+                .input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+    }
+
+    /// Files matching the `@word` being typed; one click puts `@path ` in the box.
+    fn mention_menu(
+        &self,
+        session_id: &str,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let query = sovra_core::code::mention::typing_mention(text)?;
+        let paths: Vec<String> = self.shell.upgrade().and_then(|shell| {
+            let found = shell
+                .read(cx)
+                .state
+                .code
+                .files
+                .get(session_id)?
+                .found
+                .as_ref()?;
+            (found.query == query).then(|| {
+                found
+                    .paths
+                    .iter()
+                    .take(MAX_MENTION_CHOICES)
+                    .cloned()
+                    .collect()
+            })
+        })?;
+        let t = design::tokens(cx);
+        let mut menu = v_flex()
+            .id("code-mention-menu")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.hair)
+            .p(t.space.compact)
+            .rounded(t.radius.small)
+            .sovra_surface(Surface::Subtle, cx);
+        if paths.is_empty() {
+            menu = menu.child(
+                div()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child("No file in the project matches that."),
+            );
+        }
+        for path in paths {
+            let (id, chosen) = (session_id.to_owned(), path.clone());
+            menu = menu.child(
+                design::button(format!("code-mention-{path}"), "", cx)
+                    .ghost()
+                    .small()
+                    .w_full()
+                    .accessibility_label(format!("Mention {path}"))
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .sovra_text(TextRole::Body, cx)
+                            .child(format!("@{path}")),
+                    )
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if let Some(draft) = view.drafts.get(&id) {
+                            let draft = draft.input.clone();
+                            let text = draft.read(cx).value().to_string();
+                            let done = sovra_core::code::mention::complete_mention(&text, &chosen);
+                            draft.update(cx, |input, cx| input.set_value(done, window, cx));
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        Some(menu.into_any_element())
+    }
+
+    /// The prompts sent in this session, newest first, without repeats in a row.
+    fn sent_prompts(&self, session_id: &str, cx: &App) -> Vec<String> {
+        let Some(shell) = self.shell.upgrade() else {
+            return Vec::new();
+        };
+        let shell = shell.read(cx);
+        let mut sent: Vec<String> = Vec::new();
+        for entry in shell
+            .state
+            .code
+            .transcripts
+            .get(session_id)
+            .map(|transcript| transcript.entries.as_slice())
+            .unwrap_or_default()
+            .iter()
+            .rev()
+        {
+            if let sovra_core::code::CodeEntry::Prompt(text) = entry
+                && sent.last() != Some(text)
+            {
+                sent.push(text.clone());
+            }
+        }
+        sent
+    }
+
+    /// Shows an older (`back`) or newer sent prompt in the box. Leaves the key to
+    /// the box when it holds something else, so the caret still moves.
+    fn recall(
+        &mut self,
+        session_id: &str,
+        back: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(draft) = self.drafts.get(session_id).map(|draft| draft.input.clone()) else {
+            return;
+        };
+        let value = draft.read(cx).value().to_string();
+        let sent = self.sent_prompts(session_id, cx);
+        let showing = self
+            .recalled
+            .get(session_id)
+            .copied()
+            .filter(|&index| sent.get(index) == Some(&value));
+        if showing.is_none() && !value.is_empty() {
+            self.recalled.remove(session_id);
+            return;
+        }
+        let next = match (showing, back) {
+            (None, true) if !sent.is_empty() => Some(0),
+            (Some(index), true) if index + 1 < sent.len() => Some(index + 1),
+            (Some(index), true) => Some(index),
+            (Some(0), false) => None,
+            (Some(index), false) => Some(index - 1),
+            (None, _) => return,
+        };
+        let text = next.map_or_else(String::new, |index| sent[index].clone());
+        match next {
+            Some(index) => self.recalled.insert(session_id.to_owned(), index),
+            None => self.recalled.remove(session_id),
+        };
+        draft.update(cx, |input, cx| input.set_value(text, window, cx));
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn is_running(&self, session_id: &str, cx: &App) -> bool {
+        self.shell.upgrade().is_some_and(|shell| {
             shell
                 .read(cx)
                 .state
@@ -1181,38 +1468,118 @@ impl CodeView {
                 .transcripts
                 .get(session_id)
                 .is_some_and(|transcript| transcript.running)
-        });
-        if running {
-            self.notice =
-                Some("The helper is still working. Stop it or wait for it to finish.".into());
-            cx.notify();
-            return;
-        }
-        let command = match self.slash_target(session_id, &prompt, cx) {
-            Some(SlashTarget::Command { name, arguments }) => CodeCommand::RunSlash {
-                session_id: session_id.to_owned(),
-                name,
-                arguments,
-            },
-            Some(SlashTarget::Skill { name, rest }) => CodeCommand::Send {
-                session_id: session_id.to_owned(),
-                // The helper loads a skill it sees mentioned as @name.
-                prompt: format!("@{name} {rest}").trim_end().to_owned(),
-            },
-            None => CodeCommand::Send {
-                session_id: session_id.to_owned(),
-                prompt,
-            },
-        };
-        self.dispatch(command, cx);
-        // Sending is a wish to watch the work: the conversation gets its room back.
-        self.panels.strip = Strip::None;
-        self.panels.modes = ModeList::Closed;
+        })
+    }
+
+    fn clear_draft(&self, session_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(draft) = self.drafts.get(session_id) {
             draft
                 .input
                 .update(cx, |input, cx| input.set_value("", window, cx));
         }
+    }
+
+    /// Does what a built-in slash command asks: sends the upstream `/init` or
+    /// `/review` request, or acts on the workspace.
+    fn run_builtin(
+        &mut self,
+        session_id: &str,
+        builtin: sovra_core::code::builtin::Builtin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use sovra_core::code::builtin::{self, Builtin};
+        let Some(session) = self.active(cx).filter(|session| session.id == session_id) else {
+            return;
+        };
+        let id = session_id.to_owned();
+        let needs_idle = matches!(
+            builtin,
+            Builtin::Init(_) | Builtin::Review(_) | Builtin::Undo | Builtin::Compact
+        );
+        if needs_idle && self.is_running(session_id, cx) {
+            self.notice =
+                Some("The helper is still working. Stop it or wait for it to finish.".into());
+            cx.notify();
+            return;
+        }
+        self.notice = None;
+        self.info = None;
+        match builtin {
+            Builtin::Init(focus) => self.dispatch(
+                CodeCommand::Send {
+                    session_id: id,
+                    prompt: builtin::init_prompt(&session.folder, &focus),
+                },
+                cx,
+            ),
+            Builtin::Review(target) => self.dispatch(
+                CodeCommand::Send {
+                    session_id: id,
+                    prompt: builtin::review_prompt(&target),
+                },
+                cx,
+            ),
+            Builtin::Undo => self.dispatch(CodeCommand::Undo { session_id: id }, cx),
+            Builtin::Compact => self.dispatch(CodeCommand::Compact { session_id: id }, cx),
+            Builtin::New => {
+                self.page = Page::Start;
+                self.panels.sessions = false;
+                self.panels.strip = Strip::None;
+            }
+            Builtin::Rename(Some(title)) => self.dispatch(
+                CodeCommand::Rename {
+                    session_id: id,
+                    title,
+                },
+                cx,
+            ),
+            Builtin::Rename(None) => {
+                self.title
+                    .update(cx, |input, cx| input.set_value(session.title, window, cx));
+                self.panels.strip = Strip::More;
+                self.panels.rename = true;
+            }
+            Builtin::Models | Builtin::Agents => self.panels.strip = Strip::More,
+            Builtin::Copy => {
+                let text =
+                    self.shell
+                        .upgrade()
+                        .and_then(|shell| {
+                            shell.read(cx).state.code.transcripts.get(session_id).map(
+                                |transcript| {
+                                    builtin::transcript_markdown(&session.title, transcript)
+                                },
+                            )
+                        })
+                        .unwrap_or_else(|| format!("# {}\n", session.title));
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                self.info = Some("Copied the conversation.".into());
+            }
+            Builtin::Export => {
+                self.dispatch(CodeCommand::ExportConversation { session_id: id }, cx);
+                self.info =
+                    Some("Saving the conversation as a Markdown file in the project…".into());
+            }
+            Builtin::Help => self.info = Some(builtin::help_text()),
+            Builtin::Usage => {
+                let usage = self.shell.upgrade().and_then(|shell| {
+                    shell
+                        .read(cx)
+                        .state
+                        .code
+                        .transcripts
+                        .get(session_id)
+                        .map(|transcript| transcript.usage.clone())
+                });
+                self.info = Some(match usage {
+                    Some(usage) if usage.summary().is_some() => usage.details(),
+                    _ => "Nothing used yet: send a request first.".to_owned(),
+                });
+            }
+        }
+        self.clear_draft(session_id, window, cx);
+        cx.notify();
     }
 
     /// Keeps the elapsed time moving while any turn runs; stops itself after.
@@ -1307,6 +1674,13 @@ impl CodeView {
                     .collect()
             })
             .unwrap_or_default();
+        // Project command files come before the built-ins: one with a built-in's
+        // name replaces it, here and when it runs.
+        choices.extend(
+            sovra_core::code::builtin::BUILTINS
+                .iter()
+                .map(|(name, about)| ((*name).to_owned(), (*about).to_owned())),
+        );
         choices.extend(
             shell
                 .skills
@@ -1628,35 +2002,54 @@ impl CodeView {
         let session_id = session.id.clone();
         let mut sent = session.draft.clone();
         let send_id = session.id.clone();
-        let events =
-            cx.subscribe_in(
-                &input,
-                window,
-                move |view, input, event: &InputEvent, window, cx| {
-                    if let InputEvent::PressEnter { shift: false, .. } = event {
-                        let prompt = input.read(cx).value().to_string();
-                        view.submit(&send_id, prompt, window, cx);
+        let events = cx.subscribe_in(
+            &input,
+            window,
+            move |view, input, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter {
+                    shift: false,
+                    secondary,
+                } = event
+                {
+                    let prompt = input.read(cx).value().to_string();
+                    view.submit_as(&send_id, prompt, *secondary, window, cx);
+                    return;
+                }
+                if matches!(event, InputEvent::Change) {
+                    let draft = input.read(cx).value().to_string();
+                    // One edit can raise several change events; save each text once.
+                    if draft == sent {
                         return;
                     }
-                    if matches!(event, InputEvent::Change) {
-                        let draft = input.read(cx).value().to_string();
-                        // One edit can raise several change events; save each text once.
-                        if draft == sent {
-                            return;
-                        }
-                        sent.clone_from(&draft);
-                        if let Err(error) = cx.global::<RuntimeClient>().0.send(Command::Code(
-                            CodeCommand::SaveDraft {
+                    sent.clone_from(&draft);
+                    // Typing `@word` looks for matching files, as OpenCode's `@` menu does.
+                    if let Some(query) = sovra_core::code::mention::typing_mention(&draft)
+                        && view.mention_query.get(&session_id).map(String::as_str) != Some(query)
+                    {
+                        view.mention_query
+                            .insert(session_id.clone(), query.to_owned());
+                        view.dispatch(
+                            CodeCommand::FindFiles {
+                                session_id: session_id.clone(),
+                                query: query.to_owned(),
+                            },
+                            cx,
+                        );
+                    }
+                    if let Err(error) =
+                        cx.global::<RuntimeClient>()
+                            .0
+                            .send(Command::Code(CodeCommand::SaveDraft {
                                 session_id: session_id.clone(),
                                 draft,
-                            },
-                        )) {
-                            view.notice = Some(error.to_string());
-                        }
-                        cx.notify();
+                            }))
+                    {
+                        view.notice = Some(error.to_string());
                     }
-                },
-            );
+                    cx.notify();
+                }
+            },
+        );
         self.drafts.insert(
             session.id.clone(),
             Draft {
@@ -2613,6 +3006,7 @@ impl CodeView {
             }
             menu
         });
+        let mention_menu = self.mention_menu(&session.id, &text, cx);
         // The same box as the chat's: the words on top, and one quiet row under them
         // for how much the helper asks, what does the work, and Send or Stop.
         let c = &t.chat;
@@ -2723,10 +3117,13 @@ impl CodeView {
                 .model
                 .as_ref()
                 .map_or_else(|| "the chat model".to_owned(), |key| key.model_id.clone());
-            format!(
-                "{model_name} · {}",
-                sovra_core::code::code_thinking_label(session.thinking)
-            )
+            let thinks = session.model.as_ref().is_none_or(|key| {
+                self.choices
+                    .iter()
+                    .find(|choice| &choice.key == key)
+                    .is_none_or(|choice| choice.thinks)
+            });
+            sovra_core::code::code_setup_label(&model_name, session.thinking, thinks)
         };
         let setup = design::button("code-setup-chip", "", cx)
             .ghost()
@@ -2791,9 +3188,35 @@ impl CodeView {
                     );
                 }))
         });
-        let id = session.id.clone();
-        let act = if running && sovra_core::code::goal::slash_input(&text).is_none() {
-            design::round_icon_button("code-stop", c.send_size)
+        let running = running && sovra_core::code::goal::slash_input(&text).is_none();
+        let ready = !text.trim().is_empty();
+        let send_id = session.id.clone();
+        let send = design::round_icon_button("code-send", c.send_size)
+            .icon(IconName::ArrowUp)
+            .accessibility_label("Send")
+            .tooltip(if running {
+                "Send this message to the helper's next step. Enter does the same; ⌘Enter waits until it finishes."
+            } else {
+                "Send (Enter). Shift+Enter starts a new line."
+            })
+            .disabled(!ready)
+            .on_click(cx.listener(move |view, _, window, cx| {
+                let prompt = view
+                    .drafts
+                    .get(&send_id)
+                    .map(|draft| draft.input.read(cx).value().to_string())
+                    .unwrap_or_default();
+                view.submit(&send_id, prompt, window, cx);
+            }));
+        let send = if ready {
+            send.bg(c.send_ready_background)
+                .text_color(c.send_ready_foreground)
+        } else {
+            send.ghost().text_color(c.send_idle_foreground)
+        };
+        let act: AnyElement = if running {
+            let stop_id = session.id.clone();
+            let stop = design::round_icon_button("code-stop", c.send_size)
                 .icon(IconName::Square)
                 .accessibility_label("Stop")
                 .tooltip("Stop the helper")
@@ -2802,32 +3225,19 @@ impl CodeView {
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.dispatch(
                         CodeCommand::Stop {
-                            session_id: id.clone(),
+                            session_id: stop_id.clone(),
                         },
                         cx,
                     );
-                }))
-        } else {
-            let ready = !text.trim().is_empty();
-            let send = design::round_icon_button("code-send", c.send_size)
-                .icon(IconName::ArrowUp)
-                .accessibility_label("Send")
-                .tooltip("Send (Enter). Shift+Enter starts a new line.")
-                .disabled(!ready)
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    let prompt = view
-                        .drafts
-                        .get(&id)
-                        .map(|draft| draft.input.read(cx).value().to_string())
-                        .unwrap_or_default();
-                    view.submit(&id, prompt, window, cx);
                 }));
-            if ready {
-                send.bg(c.send_ready_background)
-                    .text_color(c.send_ready_foreground)
-            } else {
-                send.ghost().text_color(c.send_idle_foreground)
-            }
+            let row = h_flex()
+                .items_center()
+                .gap(t.space.compact)
+                .children(ready.then_some(send))
+                .child(stop);
+            row.into_any_element()
+        } else {
+            send.into_any_element()
         };
         let mut field = v_flex()
             .id("code-composer-box")
@@ -2851,13 +3261,25 @@ impl CodeView {
         }
         let field = field
             .child(
-                div().id("code-draft").test_support().w_full().child(
-                    Textarea::new(&draft)
-                        .aria_label("Describe your next code change")
-                        .appearance(false)
-                        .bordered(false)
-                        .w_full(),
-                ),
+                div()
+                    .id("code-draft")
+                    .test_support()
+                    .w_full()
+                    .capture_action(cx.listener({
+                        let id = session.id.clone();
+                        move |view, _: &MoveUp, window, cx| view.recall(&id, true, window, cx)
+                    }))
+                    .capture_action(cx.listener({
+                        let id = session.id.clone();
+                        move |view, _: &MoveDown, window, cx| view.recall(&id, false, window, cx)
+                    }))
+                    .child(
+                        Textarea::new(&draft)
+                            .aria_label("Describe your next code change")
+                            .appearance(false)
+                            .bordered(false)
+                            .w_full(),
+                    ),
             )
             .child(
                 h_flex()
@@ -2870,7 +3292,7 @@ impl CodeView {
                     .child(setup)
                     .child(status)
                     .children(undo)
-                    .child(act.flex_shrink_0()),
+                    .child(div().flex_shrink_0().child(act)),
             );
         div()
             .id("code-composer")
@@ -2881,6 +3303,19 @@ impl CodeView {
             // In a short window the conversation keeps at least half the height.
             .max_h(gpui_kit::relative(0.5))
             .overflow_y_scroll()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .sovra_surface(Surface::Chrome, cx)
+            .children(
+                snapshot
+                    .goal
+                    .as_ref()
+                    .map(|goal| self.goal_panel(&session.id, goal, cx)),
+            )
+            .children(
+                (!snapshot.inbox.is_empty())
+                    .then(|| Self::inbox_panel(&session.id, &snapshot.inbox, cx)),
+            )
             .child(
                 h_flex().w_full().min_w_0().justify_center().child(
                     v_flex()
@@ -2891,13 +3326,8 @@ impl CodeView {
                         .px(t.space.medium)
                         .pt(t.space.small)
                         .pb(t.space.medium)
-                        .children(
-                            snapshot
-                                .goal
-                                .as_ref()
-                                .map(|goal| self.goal_panel(&session.id, goal, cx)),
-                        )
                         .children(slash_menu)
+                        .children(mention_menu)
                         .children(modes)
                         .children(draft_error)
                         .child(field),
@@ -3289,6 +3719,7 @@ impl Render for CodeView {
             .on_action(
                 cx.listener(|view, _: &OpenProject, window, cx| view.choose_folder(window, cx)),
             )
+            .on_action(cx.listener(|view, _: &SaveOpenFile, _, cx| view.save_open_file(cx)))
             .on_action(cx.listener(|view, _: &ToggleSessions, _, cx| {
                 view.panels.sessions = !view.panels.sessions;
                 cx.notify();
@@ -3351,6 +3782,40 @@ impl Render for CodeView {
                     .px(t.space.medium)
                     .sovra_text(TextRole::Caption, cx)
                     .child(doing),
+            );
+        } else if let Some(info) = self
+            .info
+            .clone()
+            .filter(|_| self.notice.is_none() && snapshot.error.is_none())
+        {
+            root = root.child(
+                h_flex()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_start()
+                    .gap(t.space.small)
+                    .p(t.space.small)
+                    .child(
+                        div()
+                            .id("code-info")
+                            .test_support()
+                            .role(Role::Status)
+                            .aria_label(info.clone())
+                            .min_w_0()
+                            .flex_1()
+                            .whitespace_normal()
+                            .sovra_text(TextRole::Caption, cx)
+                            .text_color(t.text_secondary)
+                            .child(info),
+                    )
+                    .child(
+                        design::button("code-info-close", "Close", cx)
+                            .ghost()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.info = None;
+                                cx.notify();
+                            })),
+                    ),
             );
         } else if let Some(error) = self.notice.as_ref().or(snapshot.error.as_ref()) {
             root = root.child(
@@ -3483,7 +3948,9 @@ fn model_value(key: &ModelKey) -> String {
 }
 
 /// How many commands and skills the `/` menu lists at once.
-const MAX_SLASH_CHOICES: usize = 8;
+const MAX_SLASH_CHOICES: usize = 24;
+/// Most files the `@` menu lists.
+const MAX_MENTION_CHOICES: usize = 8;
 
 /// A wait the status starts counting out loud, so a slow model never looks hung.
 const LONG_WAIT_SECS: u64 = 5;

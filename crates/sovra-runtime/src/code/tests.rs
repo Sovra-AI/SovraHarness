@@ -1409,6 +1409,41 @@ async fn the_files_pane_lists_folders_opens_files_and_finds_paths() {
         next(&client).await,
         CodeEvent::FileClosed { path, .. } if path == "src/main.rs"
     ));
+    // /export writes a new Markdown file and opens it; a second export never
+    // replaces the first.
+    let mut exported = Vec::new();
+    for _ in 0..2 {
+        send(
+            &client,
+            CodeCommand::ExportConversation {
+                session_id: id.clone(),
+            },
+        );
+        match next(&client).await {
+            CodeEvent::FileOpened { path, text, .. } => {
+                assert!(text.starts_with(&format!("# {}\n", session.title)));
+                assert_ne!(text, "");
+                exported.push(path);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(
+        exported,
+        ["garden-conversation.md", "garden-conversation-2.md"]
+    );
+    // The export is a real project file: it opens like any other.
+    send(
+        &client,
+        CodeCommand::OpenFile {
+            session_id: id.clone(),
+            path: exported[0].clone(),
+        },
+    );
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::FileOpened { text, .. } if text.starts_with("# garden\n")
+    ));
     send(
         &client,
         CodeCommand::ListFolder {
@@ -1417,6 +1452,42 @@ async fn the_files_pane_lists_folders_opens_files_and_finds_paths() {
         },
     );
     assert!(matches!(next(&client).await, CodeEvent::Error(_)));
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn a_bang_command_runs_without_the_model_and_shows_its_output() {
+    let temp = tempfile::tempdir().unwrap();
+    let client = client(&temp.path().join("code"));
+    let project = temp.path().join("garden");
+    std::fs::create_dir_all(&project).unwrap();
+    let session = open(&client, &project).await;
+    send(
+        &client,
+        CodeCommand::Shell {
+            session_id: session.id.clone(),
+            command: "echo planted".into(),
+        },
+    );
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::TurnStarted { prompt, .. } if prompt == "!echo planted"
+    ));
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::Call { call, .. } if call.state == sovra_core::code::CallState::Running
+    ));
+    match next(&client).await {
+        CodeEvent::Call { call, .. } => {
+            assert_eq!(call.state, sovra_core::code::CallState::Done);
+            assert!(call.output.contains("planted"), "{}", call.output);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        next(&client).await,
+        CodeEvent::TurnEnded { error: None, .. }
+    ));
     stop(client).await;
 }
 

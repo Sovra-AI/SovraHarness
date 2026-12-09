@@ -7,6 +7,7 @@ pub mod acp;
 pub mod agent_files;
 mod agents;
 pub mod board_access;
+pub mod builtin;
 mod checkpoints;
 mod commands;
 pub mod compaction;
@@ -19,9 +20,12 @@ mod git;
 mod glob;
 pub mod goal;
 mod headless;
+pub mod inbox;
+pub mod mention;
 mod mode;
 mod models;
 mod output;
+pub mod patch;
 mod path;
 mod permissions;
 pub mod question;
@@ -34,6 +38,7 @@ pub mod title;
 mod tools;
 pub mod truncate;
 mod turns;
+pub mod usage;
 pub mod webfetch;
 
 pub use agents::{CodeAgent, default_rules, session_rules};
@@ -97,8 +102,9 @@ pub struct ProjectInstruction {
 pub use tools::{
     CodeToolOutcome, CodeToolRequest, DEFAULT_KNOWLEDGE_LIMIT, DEFAULT_READ_LINES, EditError,
     FolderEntry, Found, GrepMatch, MAX_KNOWLEDGE_LIMIT, MAX_LINE_CHARS, MAX_PAGE_BYTES,
-    MAX_RESULTS, MAX_TEXT_BYTES, MAX_TODOS, ProjectAccess, ProjectFileError, ProjectFiles,
-    TodoItem, TodoStatus, apply_edit, glob_patterns, readable, validate_todos,
+    MAX_RESULTS, MAX_TEXT_BYTES, MAX_TODOS, MediaImage, ProjectAccess, ProjectFileError,
+    ProjectFiles, ProjectMedia, TodoItem, TodoStatus, apply_edit, glob_patterns, is_hidden,
+    is_media_path, readable, search_regex, validate_todos,
 };
 
 /// One Code session as the session sidebar lists it.
@@ -167,6 +173,23 @@ pub fn code_thinking_label(level: crate::ai_tiers::ThinkingLevel) -> &'static st
         crate::ai_tiers::ThinkingLevel::High => "Think hard",
         crate::ai_tiers::ThinkingLevel::Max => "Think deeply",
     }
+}
+
+/// The chip above the box: the model and how much it thinks. A model the catalog
+/// says cannot reason reads "No thinking" whatever level the project chose, since
+/// nothing is sent for it (`thinks` is true when the model is unknown).
+#[must_use]
+pub fn code_setup_label(
+    model_name: &str,
+    level: crate::ai_tiers::ThinkingLevel,
+    thinks: bool,
+) -> String {
+    let how = if thinks {
+        code_thinking_label(level)
+    } else {
+        "No thinking"
+    };
+    format!("{model_name} · {how}")
 }
 
 /// One line on what a level costs and gives, for the picker.
@@ -295,10 +318,36 @@ pub enum CodeCommand {
     Archive {
         session_id: String,
     },
-    /// Starts a helper turn with `prompt` in this session's folder.
+    /// Starts a helper turn with `prompt` in this session's folder. While a turn
+    /// runs, the message is steered in before the helper's next model call
+    /// ([`inbox::Delivery::Steer`]) and [`CodeEvent::Inbox`] shows it waiting.
     Send {
         session_id: String,
         prompt: String,
+    },
+    /// Like [`CodeCommand::Send`], but while a turn runs the message waits until
+    /// the turn ends and goes out as the next request ([`inbox::Delivery::Queue`]).
+    Queue {
+        session_id: String,
+        prompt: String,
+    },
+    /// `!command` in the box: runs it in the project folder without the model, as
+    /// `OpenCode`'s shell mode does. The conversation shows it and its output, and
+    /// the helper reads the output with the next request. A deny rule still holds.
+    Shell {
+        session_id: String,
+        command: String,
+    },
+    /// Takes a waiting message back out. Answers with [`CodeEvent::Inbox`].
+    Unqueue {
+        session_id: String,
+        id: u64,
+    },
+    /// Sends a waiting message now: steered in at the next step while a turn runs,
+    /// or as a new request when none does.
+    SendQueued {
+        session_id: String,
+        id: u64,
     },
     /// Sets, pauses, resumes, clears or describes this session's coding goal.
     Goal {
@@ -377,6 +426,12 @@ pub enum CodeCommand {
         session_id: String,
         turn: u32,
     },
+    /// Like [`CodeCommand::RevertTo`], for the request whose prompt is at `entry`
+    /// (absolute) in the conversation: "Go back to here" on a message.
+    RevertToEntry {
+        session_id: String,
+        entry: usize,
+    },
     /// Forgets every "Always allow this" saved for the session's project.
     ForgetApprovals {
         session_id: String,
@@ -445,6 +500,12 @@ pub enum CodeCommand {
     FindFiles {
         session_id: String,
         query: String,
+    },
+    /// Saves the conversation as a new Markdown file in the project
+    /// ([`builtin::export_file_name`]) and opens it. Answers with
+    /// [`CodeEvent::FileOpened`] or [`CodeEvent::FileFailed`].
+    ExportConversation {
+        session_id: String,
     },
 }
 
@@ -544,6 +605,22 @@ pub enum CodeEvent {
     /// background results. Headless callers may exit after this acknowledgement.
     SessionIdle {
         session_id: String,
+    },
+    /// A turn's tokens and cost, added to the session's totals.
+    Usage {
+        session_id: String,
+        turn: usage::TurnUsage,
+    },
+    /// The messages waiting for this session's helper, oldest first.
+    Inbox {
+        session_id: String,
+        messages: Vec<inbox::QueuedMessage>,
+    },
+    /// A waiting message reached the helper mid-turn: it shows in the conversation
+    /// where the helper read it.
+    Steered {
+        session_id: String,
+        prompt: String,
     },
     /// Streamed reply text; `thinking` marks reasoning shown only on request.
     Delta {
@@ -705,6 +782,8 @@ pub struct CodeState {
     pub engines_found: Option<Vec<String>>,
     /// The choices each session's engine offers for itself.
     pub engine_options: BTreeMap<String, Vec<engine::EngineOption>>,
+    /// Messages typed while the helper works, by session.
+    pub inbox: BTreeMap<String, Vec<inbox::QueuedMessage>>,
 }
 
 /// At most this many file tabs stay open; the oldest closes first.
@@ -952,6 +1031,22 @@ impl CodeState {
             // A suggested folder fills the Start page's folder box; no project
             // changes until the person accepts a folder.
             CodeEvent::SessionIdle { .. } | CodeEvent::FolderSuggested { .. } => {}
+            CodeEvent::Inbox {
+                session_id,
+                messages,
+            } => {
+                if messages.is_empty() {
+                    self.inbox.remove(session_id);
+                } else {
+                    self.inbox.insert(session_id.clone(), messages.clone());
+                }
+            }
+            CodeEvent::Usage { session_id, turn } => {
+                self.transcript(session_id).usage.add_turn(turn);
+            }
+            CodeEvent::Steered { session_id, prompt } => {
+                self.transcript(session_id).steered(prompt);
+            }
             CodeEvent::Delta {
                 session_id,
                 thinking,

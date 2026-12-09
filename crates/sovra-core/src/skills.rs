@@ -38,6 +38,10 @@ pub enum SkillAction {
     CodeGoal,
     /// Chooses who does the coding in the open Code project.
     CodeHelper,
+    /// Opens Code with `/init` ready: the helper writes or improves `AGENTS.md`.
+    CodeInit,
+    /// Opens Code with `/review` ready: the helper reviews the project's changes.
+    CodeReview,
     Knowledge,
     ExploreKnowledge,
     Schedules,

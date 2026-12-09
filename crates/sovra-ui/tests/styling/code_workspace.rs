@@ -2,7 +2,7 @@
 
 use super::knowledge_profile::settle;
 use gpui_kit::component::{Root, Theme, ThemeMode};
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, ScrollDelta, TestAppContext, point, px, size};
 use sovra_core::{
     Command, Event, NavTab,
@@ -35,6 +35,7 @@ fn take_files(commands: &async_channel::Receiver<Command>) -> Vec<CodeCommand> {
                 command @ (CodeCommand::ListFolder { .. }
                 | CodeCommand::OpenFile { .. }
                 | CodeCommand::CloseFile { .. }
+                | CodeCommand::SaveFile { .. }
                 | CodeCommand::FindFiles { .. }),
             ) => Some(command),
             _ => None,
@@ -87,18 +88,19 @@ fn session(id: &str) -> CodeSessionSummary {
 pub(super) fn reveal(
     window: &mut gpui_kit::Window,
     pane: &'static str,
-    id: &str,
+    id: impl Into<gpui_kit::ElementId>,
     cx: &mut gpui_kit::App,
 ) {
+    let id: gpui_kit::ElementId = id.into();
     for _ in 0..200 {
         window.render_frame(cx);
         let bounds = window.find(pane).bounds();
-        if let Some(element) = window.try_find(id.to_owned()) {
+        if let Some(element) = window.try_find(id.clone()) {
             let target = element.bounds();
             assert!(
                 target.left() >= bounds.left() - px(1.)
                     && target.right() <= bounds.right() + px(1.),
-                "{id} exceeds its pane: {target:?} vs {bounds:?}"
+                "{id:?} exceeds its pane: {target:?} vs {bounds:?}"
             );
             if element.visible()
                 && target.top() >= bounds.top()
@@ -120,10 +122,10 @@ pub(super) fn reveal(
         window.scroll(pane, ScrollDelta::Pixels(point(px(0.), px(-32.))), cx);
     }
     let seen = window
-        .try_find(id.to_owned())
+        .try_find(id.clone())
         .map(|element| (element.bounds(), element.visible()));
     panic!(
-        "{id} could not be reached in {pane}: target={seen:?} pane={:?} window={:?}",
+        "{id:?} could not be reached in {pane}: target={seen:?} pane={:?} window={:?}",
         window.find(pane).bounds(),
         window.viewport_size()
     );
@@ -499,6 +501,7 @@ fn a_turn_streams_asks_for_approval_and_can_be_stopped_at_every_size(cx: &mut Te
             CodeEvent::Call {
                 session_id: s.id.clone(),
                 call: CodeCall {
+                    more_changes: Vec::new(),
                     call_id: "call-1".into(),
                     kind: CallKind::Change,
                     summary: "Edit src/lib.rs".into(),
@@ -523,6 +526,73 @@ fn a_turn_streams_asks_for_approval_and_can_be_stopped_at_every_size(cx: &mut Te
                 answer: CodeAnswer::Allow,
             }
         );
+        // The next card can be declined with a different instruction, or allowed for good.
+        let asking = |call_id: &str, state: CallState| CodeEvent::Call {
+            session_id: s.id.clone(),
+            call: CodeCall {
+                more_changes: Vec::new(),
+                call_id: call_id.into(),
+                kind: CallKind::Command,
+                summary: "Run the tests: cargo test".into(),
+                state,
+                note: None,
+                output: String::new(),
+                change: None,
+            },
+        };
+        deliver(
+            &events,
+            CodeEvent::Call {
+                session_id: s.id.clone(),
+                call: CodeCall {
+                    more_changes: Vec::new(),
+                    call_id: "call-1".into(),
+                    kind: CallKind::Change,
+                    summary: "Edit src/lib.rs".into(),
+                    state: CallState::Done,
+                    note: None,
+                    output: String::new(),
+                    change: Some(FileChange::between("src/lib.rs", Some("hello\n"), "hi\n")),
+                },
+            },
+            cx,
+        );
+        // The finished edit opens in the editor on its own.
+        settle(cx);
+        while commands.try_recv().is_ok() {}
+        deliver(&events, asking("call-2", CallState::Asking), cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-workspace-scroll", "code-instead", cx);
+            window.click("code-instead", cx);
+            window.input("Run only the unit tests", cx);
+        })
+        .unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.press("enter", cx))
+            .unwrap();
+        assert_eq!(
+            take(&commands),
+            CodeCommand::Answer {
+                session_id: s.id.clone(),
+                call_id: "call-2".into(),
+                answer: CodeAnswer::Instead("Run only the unit tests".into()),
+            }
+        );
+        deliver(&events, asking("call-2", CallState::Declined), cx);
+        deliver(&events, asking("call-3", CallState::Asking), cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-workspace-scroll", "code-allow-always", cx);
+            window.click("code-allow-always", cx);
+        })
+        .unwrap();
+        assert_eq!(
+            take(&commands),
+            CodeCommand::Answer {
+                session_id: s.id.clone(),
+                call_id: "call-3".into(),
+                answer: CodeAnswer::AllowAlways,
+            }
+        );
+        deliver(&events, asking("call-3", CallState::Done), cx);
         cx.update_window(window.into(), |_, window, cx| {
             reveal(window, "code-composer", "code-stop", cx);
             window.click("code-stop", cx);
@@ -620,6 +690,7 @@ fn the_helpers_question_card_answers_and_skips_at_every_size(cx: &mut TestAppCon
         let ask = |call_id: &str| CodeEvent::Call {
             session_id: s.id.clone(),
             call: CodeCall {
+                more_changes: Vec::new(),
                 call_id: call_id.into(),
                 kind: CallKind::Look,
                 summary: "Ask: Database".into(),
@@ -695,6 +766,78 @@ fn the_helpers_question_card_answers_and_skips_at_every_size(cx: &mut TestAppCon
                 session_id: s.id.clone(),
                 call_id: "q-2".into(),
                 reply: QuestionReply::Dismissed { note: None },
+            }
+        );
+        let close = |call_id: &str| CodeEvent::Question {
+            session_id: s.id.clone(),
+            call_id: call_id.into(),
+            questions: None,
+        };
+        deliver(&events, close("q-2"), cx);
+
+        // A typed answer answers a lone question.
+        deliver(&events, ask("q-3"), cx);
+        deliver(&events, card("q-3"), cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-workspace-scroll", "code-question-0-own", cx);
+            window.click("code-question-0-own", cx);
+            window.input("MySQL, it is already running", cx);
+        })
+        .unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.press("enter", cx))
+            .unwrap();
+        assert_eq!(
+            take(&commands),
+            CodeCommand::AnswerQuestion {
+                session_id: s.id.clone(),
+                call_id: "q-3".into(),
+                reply: QuestionReply::Answered(vec![vec!["MySQL, it is already running".into()]]),
+            }
+        );
+        deliver(&events, close("q-3"), cx);
+
+        // Several picks are gathered and sent together.
+        deliver(&events, ask("q-4"), cx);
+        deliver(
+            &events,
+            CodeEvent::Question {
+                session_id: s.id.clone(),
+                call_id: "q-4".into(),
+                questions: Some(vec![QuestionPrompt {
+                    question: "Which pages should the site have?".into(),
+                    header: "Pages".into(),
+                    options: ["Plots", "Sign-ups", "News"]
+                        .into_iter()
+                        .map(|label| QuestionOption {
+                            label: label.into(),
+                            description: String::new(),
+                        })
+                        .collect(),
+                    multiple: true,
+                }]),
+            },
+            cx,
+        );
+        for choice in [0, 2, 0, 1] {
+            let id = format!("code-question-0-{choice}");
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, "code-workspace-scroll", id.clone(), cx);
+                window.click(id.clone(), cx);
+            })
+            .unwrap();
+        }
+        assert!(commands.try_recv().is_err(), "picking alone sends nothing");
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-workspace-scroll", "code-question-send", cx);
+            window.click("code-question-send", cx);
+        })
+        .unwrap();
+        assert_eq!(
+            take(&commands),
+            CodeCommand::AnswerQuestion {
+                session_id: s.id.clone(),
+                call_id: "q-4".into(),
+                reply: QuestionReply::Answered(vec![vec!["Sign-ups".into(), "News".into()]]),
             }
         );
     }
@@ -917,6 +1060,52 @@ fn the_files_pane_opens_files_in_tabs_at_every_size(cx: &mut TestAppContext) {
                 );
                 assert!(window.find("code-show-chat").visible());
             }
+            // The file is editable; Save appears once it differs from the disk.
+            assert!(window.try_find("code-file-save").is_none());
+            window.click("code-editor", cx);
+            window.input("// hi ", cx);
+        })
+        .unwrap();
+        settle(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("code-file-save").visible());
+            window.click("code-file-save", cx);
+        })
+        .unwrap();
+        let saved = take_files(&commands);
+        let [
+            CodeCommand::SaveFile {
+                session_id,
+                path,
+                expected,
+                text,
+            },
+        ] = saved.as_slice()
+        else {
+            panic!("expected one save, got {saved:?}");
+        };
+        assert_eq!((session_id.as_str(), path.as_str()), ("f", "src/main.rs"));
+        assert_eq!(
+            expected, "fn main() {}\n",
+            "a save is checked against the loaded file"
+        );
+        assert!(text.contains("// hi") && text.contains("fn main()"));
+        deliver(
+            &events,
+            CodeEvent::FileSaved {
+                session_id: "f".into(),
+                path: "src/main.rs".into(),
+                text: text.clone(),
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window.try_find("code-file-save").is_none(),
+                "saved, so clean"
+            );
             window.click("code-file-tab-close-src/main.rs", cx);
         })
         .unwrap();
@@ -1185,6 +1374,7 @@ fn the_helpers_changes_are_listed_in_files_and_shown_in_the_tab(cx: &mut TestApp
             CodeEvent::Call {
                 session_id: "c".into(),
                 call: CodeCall {
+                    more_changes: Vec::new(),
                     call_id: "e-1".into(),
                     kind: CallKind::Change,
                     summary: "Edit src/lib.rs".into(),
@@ -1221,6 +1411,7 @@ fn the_helpers_changes_are_listed_in_files_and_shown_in_the_tab(cx: &mut TestApp
                 CodeEvent::Call {
                     session_id: "c".into(),
                     call: CodeCall {
+                        more_changes: Vec::new(),
                         call_id: "e-2".into(),
                         kind: CallKind::Change,
                         summary: "Edit src/main.rs".into(),
@@ -1308,6 +1499,384 @@ fn the_helpers_changes_are_listed_in_files_and_shown_in_the_tab(cx: &mut TestApp
         })
         .unwrap();
     }
+}
+
+#[gpui_kit::test]
+fn every_file_a_patch_changes_is_listed_in_files(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: Vec::new(),
+                sandboxed: false,
+            },
+            cx,
+        );
+        deliver(&events, CodeEvent::Opened(session("p")), cx);
+        deliver(
+            &events,
+            CodeEvent::TurnStarted {
+                session_id: "p".into(),
+                prompt: "Rename the helpers".into(),
+            },
+            cx,
+        );
+        deliver(
+            &events,
+            CodeEvent::Call {
+                session_id: "p".into(),
+                call: CodeCall {
+                    call_id: "patch-1".into(),
+                    kind: CallKind::Change,
+                    summary: "Patch 2 files".into(),
+                    state: CallState::Done,
+                    note: None,
+                    output: String::new(),
+                    change: Some(FileChange::between("src/a.rs", Some("a\n"), "b\n")),
+                    more_changes: vec![FileChange::between("src/new.rs", None, "fn new() {}\n")],
+                },
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            if window.try_find("code-files").is_none() {
+                window.click("code-toggle-files", cx);
+                window.render_frame(cx);
+            }
+            reveal(window, "code-files-scroll", "code-changes-toggle", cx);
+            window.click("code-changes-toggle", cx);
+            reveal(window, "code-files-scroll", "code-change-src/a.rs", cx);
+            reveal(window, "code-files-scroll", "code-change-src/new.rs", cx);
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn up_and_down_step_through_what_was_sent(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(0, window, cx);
+            shell.select_tab(NavTab::Code, cx);
+            shell
+        });
+        Root::new(shell, window, cx)
+    });
+    assert_eq!(take(&commands), CodeCommand::Load);
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: Vec::new(),
+            sandboxed: false,
+        },
+        cx,
+    );
+    deliver(&events, CodeEvent::Opened(session("h")), cx);
+    for prompt in ["Make it blue", "Make it blue", "Now add tests"] {
+        deliver(
+            &events,
+            CodeEvent::TurnStarted {
+                session_id: "h".into(),
+                prompt: prompt.into(),
+            },
+            cx,
+        );
+        deliver(
+            &events,
+            CodeEvent::TurnEnded {
+                session_id: "h".into(),
+                error: None,
+                undoable: false,
+            },
+            cx,
+        );
+    }
+    let press = |key: &'static str, cx: &mut TestAppContext| -> String {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.press(key, cx);
+            window.render_frame(cx);
+            window
+                .find_by_label("Describe your next code change")
+                .value()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .unwrap()
+    };
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal(window, "code-composer", "code-draft", cx);
+        window.click("code-draft", cx);
+    })
+    .unwrap();
+    // Newest first; a prompt sent twice in a row shows once; the oldest stays put.
+    assert_eq!(press("up", cx), "Now add tests");
+    assert_eq!(press("up", cx), "Make it blue");
+    assert_eq!(press("up", cx), "Make it blue");
+    assert_eq!(press("down", cx), "Now add tests");
+    assert_eq!(press("down", cx), "");
+    // Something typed is left alone: the arrows move the caret.
+    cx.update_window(window.into(), |_, window, cx| window.input("draft", cx))
+        .unwrap();
+    assert_eq!(press("up", cx), "draft");
+}
+
+#[gpui_kit::test]
+fn typing_an_at_offers_files_to_mention_at_every_size(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: Vec::new(),
+                sandboxed: false,
+            },
+            cx,
+        );
+        deliver(&events, CodeEvent::Opened(session("m")), cx);
+        let _ = take_files(&commands);
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-composer", "code-draft", cx);
+            window.click("code-draft", cx);
+            window.input("Explain @li", cx);
+        })
+        .unwrap();
+        settle(cx);
+        let asked =
+            std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
+                Command::Code(CodeCommand::FindFiles { query, .. }) => Some(query),
+                _ => None,
+            });
+        assert_eq!(asked.as_deref(), Some("li"));
+        deliver(
+            &events,
+            CodeEvent::FilesFound {
+                session_id: "m".into(),
+                query: "li".into(),
+                paths: vec!["src/lib.rs".into(), "src/list.rs".into()],
+                truncated: false,
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-composer", "code-mention-src/lib.rs", cx);
+            window.click("code-mention-src/lib.rs", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window
+                    .find_by_label("Describe your next code change")
+                    .value(),
+                Some("Explain @src/lib.rs ")
+            );
+            // A space ends the word, and the menu goes.
+            assert!(window.try_find("code-mention-menu").is_none());
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn a_bang_runs_the_command_yourself(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(0, window, cx);
+            shell.select_tab(NavTab::Code, cx);
+            shell
+        });
+        Root::new(shell, window, cx)
+    });
+    assert_eq!(take(&commands), CodeCommand::Load);
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: Vec::new(),
+            sandboxed: false,
+        },
+        cx,
+    );
+    deliver(&events, CodeEvent::Opened(session("b")), cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal(window, "code-composer", "code-draft", cx);
+        window.click("code-draft", cx);
+        window.input("!cargo test", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    settle(cx);
+    let sent = std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
+        Command::Code(command @ (CodeCommand::Shell { .. } | CodeCommand::Send { .. })) => {
+            Some(command)
+        }
+        _ => None,
+    });
+    assert_eq!(
+        sent,
+        Some(CodeCommand::Shell {
+            session_id: "b".into(),
+            command: "cargo test".into()
+        })
+    );
+}
+
+#[gpui_kit::test]
+fn the_status_bar_shows_what_the_project_used(cx: &mut TestAppContext) {
+    use sovra_core::code::usage::{TurnUsage, Usage};
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(0, window, cx);
+            shell.select_tab(NavTab::Code, cx);
+            shell
+        });
+        Root::new(shell, window, cx)
+    });
+    assert_eq!(take(&commands), CodeCommand::Load);
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: Vec::new(),
+            sandboxed: false,
+        },
+        cx,
+    );
+    deliver(&events, CodeEvent::Opened(session("u")), cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("status-usage").is_none(),
+            "nothing used yet"
+        );
+    })
+    .unwrap();
+    deliver(
+        &events,
+        CodeEvent::Usage {
+            session_id: "u".into(),
+            turn: TurnUsage {
+                usage: Usage {
+                    input: 12_000,
+                    output: 300,
+                    ..Usage::default()
+                },
+                cost: Some(40_000_000),
+                context_used: 36_000,
+                context_window: Some(200_000),
+            },
+        },
+        cx,
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let usage = window.find("status-usage");
+        assert!(usage.visible());
+        assert_eq!(
+            usage.label(),
+            Some("Used so far: 12.3k tokens · $0.04 · 18% of context")
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn a_request_can_be_gone_back_to_from_the_conversation(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(0, window, cx);
+            shell.select_tab(NavTab::Code, cx);
+            shell
+        });
+        Root::new(shell, window, cx)
+    });
+    assert_eq!(take(&commands), CodeCommand::Load);
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: Vec::new(),
+            sandboxed: false,
+        },
+        cx,
+    );
+    deliver(&events, CodeEvent::Opened(session("r")), cx);
+    deliver(
+        &events,
+        CodeEvent::TurnStarted {
+            session_id: "r".into(),
+            prompt: "Make it blue".into(),
+        },
+        cx,
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find(("code-go-back", 0usize)).is_none(),
+            "not while it works"
+        );
+    })
+    .unwrap();
+    deliver(
+        &events,
+        CodeEvent::TurnEnded {
+            session_id: "r".into(),
+            error: None,
+            undoable: true,
+        },
+        cx,
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal(
+            window,
+            "code-workspace-scroll",
+            ("code-go-back", 0usize),
+            cx,
+        );
+        window.click(("code-go-back", 0usize), cx);
+    })
+    .unwrap();
+    let sent = std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
+        Command::Code(command @ CodeCommand::RevertToEntry { .. }) => Some(command),
+        _ => None,
+    });
+    assert_eq!(
+        sent,
+        Some(CodeCommand::RevertToEntry {
+            session_id: "r".into(),
+            entry: 0
+        })
+    );
 }
 
 #[gpui_kit::test]
@@ -1531,6 +2100,7 @@ fn a_slash_in_the_box_offers_commands_and_skills(cx: &mut TestAppContext) {
             reveal(window, "code-composer", "code-slash-review", cx);
             window.click("code-slash-review", cx);
             window.render_frame(cx);
+            reveal(window, "code-composer", "code-draft", cx);
             window.click("code-draft", cx);
             window.input("now", cx);
             window.press("enter", cx);
@@ -1546,23 +2116,245 @@ fn a_slash_in_the_box_offers_commands_and_skills(cx: &mut TestAppContext) {
         assert_eq!(sent.next(), Some(("review".to_owned(), "now".to_owned())));
         // A Skills-page skill: the helper is told about it as a mention.
         cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-composer", "code-draft", cx);
             window.click("code-draft", cx);
             window.input("/cod", cx);
             window.render_frame(cx);
             reveal(window, "code-composer", "code-slash-coding", cx);
             window.click("code-slash-coding", cx);
             window.render_frame(cx);
+            reveal(window, "code-composer", "code-draft", cx);
             window.click("code-draft", cx);
             window.input("a todo app", cx);
             window.press("enter", cx);
         })
         .unwrap();
         settle(cx);
-        let prompt = std::iter::from_fn(|| commands.try_recv().ok()).find_map(|c| match c {
-            Command::Code(CodeCommand::Send { prompt, .. }) => Some(prompt),
+        let sent: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        let prompt = sent.iter().find_map(|c| match c {
+            Command::Code(CodeCommand::Send { prompt, .. }) => Some(prompt.clone()),
             _ => None,
         });
-        assert_eq!(prompt.as_deref(), Some("@coding a todo app"));
+        assert_eq!(prompt.as_deref(), Some("@coding a todo app"), "{sent:?}");
+        // Built-in commands: the menu lists them, and each does its job. Draft saves
+        // come and go in between.
+        let action = |commands: &async_channel::Receiver<Command>| {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .find_map(|command| match command {
+                    Command::Code(CodeCommand::SaveDraft { .. }) => None,
+                    Command::Code(command) => Some(command),
+                    _ => None,
+                })
+                .expect("a command was sent")
+        };
+        let typed = |text: &'static str, cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, "code-composer", "code-draft", cx);
+                window.click("code-draft", cx);
+                window.input(text, cx);
+                window.press("enter", cx);
+            })
+            .unwrap();
+            settle(cx);
+        };
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-composer", "code-draft", cx);
+            window.click("code-draft", cx);
+            window.input("/ex", cx);
+            window.render_frame(cx);
+            reveal(window, "code-composer", "code-slash-export", cx);
+        })
+        .unwrap();
+        typed("port", cx);
+        assert_eq!(
+            action(&commands),
+            CodeCommand::ExportConversation {
+                session_id: "s".into()
+            }
+        );
+        typed("/compact", cx);
+        assert_eq!(
+            action(&commands),
+            CodeCommand::Compact {
+                session_id: "s".into()
+            }
+        );
+        typed("/init keep it short", cx);
+        let CodeCommand::Send { prompt, .. } = action(&commands) else {
+            panic!("/init sends a request");
+        };
+        assert!(prompt.contains("AGENTS.md") && prompt.contains("keep it short"));
+        typed("/help", cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("code-info").visible());
+            window.click("code-info-close", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("code-info").is_none());
+        })
+        .unwrap();
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .all(|command| matches!(command, Command::Code(CodeCommand::SaveDraft { .. }))),
+            "/help sends nothing"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn typing_while_the_helper_works_steers_or_waits_at_every_size(cx: &mut TestAppContext) {
+    use sovra_core::code::inbox::{Delivery, QueuedMessage};
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        let s = session("w");
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: vec![s.clone()],
+                sandboxed: false,
+            },
+            cx,
+        );
+        assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+        deliver(&events, CodeEvent::Opened(s.clone()), cx);
+        deliver(
+            &events,
+            CodeEvent::TurnStarted {
+                session_id: "w".into(),
+                prompt: "Tidy the project".into(),
+            },
+            cx,
+        );
+        let action = |commands: &async_channel::Receiver<Command>| {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .find_map(|command| match command {
+                    Command::Code(
+                        CodeCommand::SaveDraft { .. } | CodeCommand::ListFolder { .. },
+                    ) => None,
+                    Command::Code(command) => Some(command),
+                    _ => None,
+                })
+                .expect("a command was sent")
+        };
+        // Enter while it works gives the message to the helper at its next step;
+        // Send shows beside Stop once there is something to send.
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-composer", "code-draft", cx);
+            assert!(window.try_find("code-send").is_none());
+            window.click("code-draft", cx);
+            window.input("Use tabs", cx);
+            window.render_frame(cx);
+            reveal(window, "code-composer", "code-send", cx);
+            reveal(window, "code-composer", "code-stop", cx);
+            reveal(window, "code-composer", "code-draft", cx);
+            window.click("code-draft", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        settle(cx);
+        assert_eq!(
+            action(&commands),
+            CodeCommand::Send {
+                session_id: "w".into(),
+                prompt: "Use tabs".into()
+            }
+        );
+        // ⌘Enter waits until it finishes.
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-composer", "code-draft", cx);
+            window.click("code-draft", cx);
+            window.input("Then write the docs", cx);
+            window.press("cmd-enter", cx);
+        })
+        .unwrap();
+        settle(cx);
+        assert_eq!(
+            action(&commands),
+            CodeCommand::Queue {
+                session_id: "w".into(),
+                prompt: "Then write the docs".into()
+            }
+        );
+        // Waiting messages show above the box, each with what happens to it.
+        deliver(
+            &events,
+            CodeEvent::Inbox {
+                session_id: "w".into(),
+                messages: vec![
+                    QueuedMessage {
+                        id: 1,
+                        text: "Use tabs".into(),
+                        delivery: Delivery::Steer,
+                    },
+                    QueuedMessage {
+                        id: 2,
+                        text: "Then write the docs".into(),
+                        delivery: Delivery::Queue,
+                    },
+                ],
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            assert!(window.try_find(("code-inbox-send", 1u64)).is_none());
+            reveal(window, "code-composer", ("code-inbox-send", 2u64), cx);
+            window.click(("code-inbox-send", 2u64), cx);
+        })
+        .unwrap();
+        assert_eq!(
+            action(&commands),
+            CodeCommand::SendQueued {
+                session_id: "w".into(),
+                id: 2
+            }
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "code-composer", ("code-inbox-remove", 1u64), cx);
+            window.click(("code-inbox-remove", 1u64), cx);
+        })
+        .unwrap();
+        assert_eq!(
+            action(&commands),
+            CodeCommand::Unqueue {
+                session_id: "w".into(),
+                id: 1
+            }
+        );
+        // Read mid-turn, it joins the conversation and leaves the list.
+        deliver(
+            &events,
+            CodeEvent::Steered {
+                session_id: "w".into(),
+                prompt: "Use tabs".into(),
+            },
+            cx,
+        );
+        deliver(
+            &events,
+            CodeEvent::Inbox {
+                session_id: "w".into(),
+                messages: Vec::new(),
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-inbox").is_none());
+        })
+        .unwrap();
     }
 }
 
@@ -1693,6 +2485,7 @@ fn the_status_says_what_the_helper_is_doing_while_it_works(cx: &mut TestAppConte
             CodeEvent::Call {
                 session_id: "w".into(),
                 call: CodeCall {
+                    more_changes: Vec::new(),
                     call_id: "c-1".into(),
                     kind: CallKind::Command,
                     summary: "Run the tests: cargo test".into(),
@@ -1722,6 +2515,7 @@ fn the_status_says_what_the_helper_is_doing_while_it_works(cx: &mut TestAppConte
             CodeEvent::Call {
                 session_id: "w".into(),
                 call: CodeCall {
+                    more_changes: Vec::new(),
                     call_id: "c-1".into(),
                     kind: CallKind::Command,
                     summary: "Run the tests: cargo test".into(),
@@ -2038,6 +2832,7 @@ fn more_opens_in_view_however_long_the_conversation_is(cx: &mut TestAppContext) 
                 CodeEvent::Call {
                     session_id: "long".into(),
                     call: CodeCall {
+                        more_changes: Vec::new(),
                         call_id: format!("r-{n}"),
                         kind: CallKind::Look,
                         summary: format!("Read src/file{n}.ts"),

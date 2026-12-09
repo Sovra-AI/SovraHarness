@@ -9,7 +9,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Selectable as _,
     button::ButtonVariants as _,
     h_flex,
-    input::{Editor, EditorState, Input},
+    input::{Editor, EditorState, Input, InputEvent},
     v_flex,
 };
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use std::sync::Arc;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Image, ImageFormat, InteractiveElement as _,
     IntoElement, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window, div, img, relative,
+    Styled as _, Subscription, TestSupportExt as _, Window, div, img, relative,
 };
 use sovra_core::code::{
     CodeCommand, CodeEntry, CodeSessionSummary, FileChange, FileState, FolderEntry, Found,
@@ -132,13 +132,13 @@ impl CodeView {
             .map(|transcript| transcript.entries.as_slice())
             .unwrap_or_default()
         {
-            if let CodeEntry::Call(call) = entry
-                && let Some(change) = &call.change
-            {
-                if let Some(earlier) = slot_of.insert(change.path.as_str(), latest.len()) {
-                    latest[earlier] = None;
+            if let CodeEntry::Call(call) = entry {
+                for change in call.changes() {
+                    if let Some(earlier) = slot_of.insert(change.path.as_str(), latest.len()) {
+                        latest[earlier] = None;
+                    }
+                    latest.push(Some(change));
                 }
-                latest.push(Some(change));
             }
         }
         let changes: Vec<FileChange> = latest.into_iter().flatten().cloned().collect();
@@ -625,7 +625,7 @@ impl CodeView {
             return Some(Self::empty_editor(beside_chat, cx));
         };
         let key = (session.id.clone(), active.clone());
-        if self.editor.as_ref().is_none_or(|(shown, _)| *shown != key) {
+        if self.editor.as_ref().is_none_or(|open| open.key != key) {
             // Built once per shown file: a new state takes the file's language, and the
             // text is set outside the undo history so it reads as the file, not an edit.
             let text = shell
@@ -644,10 +644,32 @@ impl CodeView {
                     .line_number(true)
                     .soft_wrap(false)
             });
-            state.update(cx, |state, cx| state.set_value(text, window, cx));
-            self.editor = Some((key, state));
+            // Unsaved edits survive a tab switch or the file being read again.
+            let (loaded, shown) = match self.unsaved.get(&key) {
+                Some(unsaved) => (unsaved.loaded.clone(), unsaved.text.clone()),
+                None => (text.clone(), text),
+            };
+            state.update(cx, |state, cx| state.set_value(shown, window, cx));
+            let changes = cx.subscribe(&state, |view, state, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    view.editor_changed(&state, cx);
+                }
+            });
+            self.editor = Some(OpenEditor {
+                key: key.clone(),
+                state,
+                loaded,
+                _changes: changes,
+            });
         }
-        let editor = self.editor.as_ref().map(|(_, state)| state.clone())?;
+        let editor = self.editor.as_ref().map(|open| open.state.clone())?;
+        let dirty = self.unsaved.contains_key(&key);
+        let save_error = self
+            .files_view(&session.id, cx)
+            .error
+            .clone()
+            .filter(|(path, _)| *path == active)
+            .map(|(_, message)| message);
         let is_drawing = language_for(&active) == "xml" && active.to_lowercase().ends_with(".svg");
         // Markdown reads as a page, as a drawing shows as a picture; Source is one click.
         let is_markdown = language_for(&active) == "markdown";
@@ -687,15 +709,27 @@ impl CodeView {
         for path in &tabs {
             let name = file_name(path).to_owned();
             let selected = *path == active;
+            let unsaved = self
+                .unsaved
+                .contains_key(&(session.id.clone(), path.clone()));
+            let label = if unsaved {
+                format!("● {name}")
+            } else {
+                name.clone()
+            };
             let tab_id: SharedString = format!("code-file-tab-{path}").into();
             let sid = session.id.clone();
             let target = path.clone();
             row = row.child(
-                design::button(tab_id, name.clone(), cx)
+                design::button(tab_id, label, cx)
                     .ghost()
                     .selected(selected)
                     .toggled(selected)
-                    .tooltip(path.clone())
+                    .tooltip(if unsaved {
+                        format!("{path} (not saved)")
+                    } else {
+                        path.clone()
+                    })
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.open_file(&sid, &target, cx);
                         cx.notify();
@@ -721,6 +755,18 @@ impl CodeView {
                         })),
                 );
             }
+        }
+        if dirty {
+            row = row.child(
+                design::primary_button("code-file-save", "Save", cx)
+                    .icon(IconName::Check)
+                    .tooltip(if cfg!(target_os = "macos") {
+                        "Save this file (⌘S)"
+                    } else {
+                        "Save this file (Ctrl+S)"
+                    })
+                    .on_click(cx.listener(|view, _, _, cx| view.save_open_file(cx))),
+            );
         }
         if change.is_some() {
             row = row.child(
@@ -800,6 +846,19 @@ impl CodeView {
                 .min_w_0()
                 .min_h_0()
                 .child(row)
+                .children(save_error.map(|message| {
+                    div()
+                        .id("code-file-error")
+                        .test_support()
+                        .w_full()
+                        .min_w_0()
+                        .px(t.space.small)
+                        .py(t.space.compact)
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(cx.theme().danger)
+                        .child(message)
+                }))
                 .child(if let Some(change) = change.filter(|_| shows_changes) {
                     div()
                         .id("code-changes")
@@ -885,10 +944,9 @@ impl CodeView {
                         .overflow_hidden()
                         .child(
                             Editor::new(&editor)
-                                .readonly(true)
                                 .appearance(false)
                                 .bordered(false)
-                                .aria_label(format!("{}, read-only", file_name(&active)))
+                                .aria_label(file_name(&active).to_owned())
                                 .h(relative(1.)),
                         )
                 })
@@ -1050,6 +1108,80 @@ fn caption(text: &'static str, cx: &App) -> Div {
         .sovra_text(TextRole::Caption, cx)
         .text_color(t.text_secondary)
         .child(text)
+}
+
+/// The editor for the file in front, and the text it was loaded from: a save
+/// replaces the file only while the file on disk still holds that text.
+pub(super) struct OpenEditor {
+    pub(super) key: (String, String),
+    pub(super) state: gpui_kit::Entity<EditorState>,
+    loaded: String,
+    _changes: Subscription,
+}
+
+/// An edit not saved yet: the file as it was when editing began, and the new text.
+pub(super) struct Unsaved {
+    loaded: String,
+    text: String,
+}
+
+impl CodeView {
+    fn editor_changed(&mut self, state: &gpui_kit::Entity<EditorState>, cx: &mut Context<Self>) {
+        let Some(open) = self.editor.as_ref().filter(|open| open.state == *state) else {
+            return;
+        };
+        let text = state.read(cx).value().to_string();
+        let was_dirty = self.unsaved.contains_key(&open.key);
+        if text == open.loaded {
+            self.unsaved.remove(&open.key);
+        } else {
+            self.unsaved.insert(
+                open.key.clone(),
+                Unsaved {
+                    loaded: open.loaded.clone(),
+                    text,
+                },
+            );
+        }
+        if was_dirty != self.unsaved.contains_key(&open.key) {
+            cx.notify();
+        }
+    }
+
+    /// Saves the file in front if it has edits; the runtime refuses when the file
+    /// changed on disk since it was loaded, so nobody's work is overwritten.
+    pub(super) fn save_open_file(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = &self.editor else {
+            return;
+        };
+        let Some(unsaved) = self.unsaved.get(&open.key) else {
+            return;
+        };
+        let (session_id, path) = open.key.clone();
+        let command = CodeCommand::SaveFile {
+            session_id,
+            path,
+            expected: unsaved.loaded.clone(),
+            text: unsaved.text.clone(),
+        };
+        self.dispatch(command, cx);
+    }
+
+    /// The file on disk now holds `text`: later saves start from it, and the tab is
+    /// clean unless more was typed since.
+    pub(super) fn file_saved(&mut self, session_id: &str, path: &str, text: &str) {
+        let key = (session_id.to_owned(), path.to_owned());
+        if let Some(open) = self.editor.as_mut().filter(|open| open.key == key) {
+            text.clone_into(&mut open.loaded);
+        }
+        if let Some(unsaved) = self.unsaved.get_mut(&key) {
+            if unsaved.text == text {
+                self.unsaved.remove(&key);
+            } else {
+                text.clone_into(&mut unsaved.loaded);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

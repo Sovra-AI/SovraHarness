@@ -234,6 +234,7 @@ mod tests {
             note: None,
             output: String::new(),
             change: None,
+            more_changes: Vec::new(),
         }
     }
 

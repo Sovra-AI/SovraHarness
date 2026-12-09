@@ -11,6 +11,8 @@ mod goal;
 mod headless;
 mod instructions;
 mod knowledge;
+mod mention;
+mod patch;
 mod project_config;
 mod shadow;
 mod skill_files;
@@ -29,7 +31,7 @@ use sovra_core::{
     Event,
     code::{
         CodeAnswer, CodeCommand, CodeEvent, CodeSessionSummary, MAX_PROMPT_BYTES, PermissionMode,
-        ProjectFiles, RuleTarget, default_session_title, normalize_session_title,
+        ProjectFiles, RuleTarget, default_session_title, inbox::Delivery, normalize_session_title,
     },
     models::ModelKey,
 };
@@ -214,6 +216,14 @@ enum Report {
         branch: String,
         result: Result<git::CreatedWorktree, String>,
     },
+    /// A `!command` finished (or couldn't start).
+    Shell {
+        session_id: String,
+        generation: u64,
+        call: Box<sovra_core::code::CodeCall>,
+        command: String,
+        output: Result<String, String>,
+    },
     WorktreeRemoved {
         session_id: String,
         result: Result<(), String>,
@@ -226,6 +236,9 @@ enum Report {
 fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
     match command {
         CodeCommand::Send { session_id, .. }
+        | CodeCommand::Shell { session_id, .. }
+        | CodeCommand::Queue { session_id, .. }
+        | CodeCommand::SendQueued { session_id, .. }
         | CodeCommand::Goal { session_id, .. }
         | CodeCommand::Deploy { session_id }
         | CodeCommand::Run { session_id }
@@ -233,6 +246,7 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::Compact { session_id }
         | CodeCommand::Undo { session_id }
         | CodeCommand::RevertTo { session_id, .. }
+        | CodeCommand::RevertToEntry { session_id, .. }
         | CodeCommand::Archive { session_id }
         | CodeCommand::Resume { session_id }
         | CodeCommand::NewWorktree { session_id, .. }
@@ -265,6 +279,8 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::OpenFile { .. }
         | CodeCommand::CloseFile { .. }
         | CodeCommand::SaveFile { .. }
+        | CodeCommand::ExportConversation { .. }
+        | CodeCommand::Unqueue { .. }
         | CodeCommand::FindFiles { .. } => None,
     }
 }
@@ -332,6 +348,7 @@ impl CodeRuntime {
                 git: HashMap::new(),
                 browse: HashMap::new(),
                 slash_runs: HashMap::new(),
+                shell_runs: std::collections::HashSet::new(),
                 reports,
                 finished,
                 background,
@@ -471,6 +488,8 @@ struct Actor {
     /// A slash command whose shell blocks are running, per session, numbered so a
     /// stopped one's late answer is ignored.
     slash_runs: HashMap<String, (u64, tokio::task::JoinHandle<()>)>,
+    /// Sessions whose `slash_runs` entry is a `!command` showing as a running turn.
+    shell_runs: std::collections::HashSet<String>,
     reports: Sender<Report>,
     finished: Sender<Finished>,
     background: Sender<String>,
@@ -560,6 +579,25 @@ impl Actor {
                 if let Err(message) = self.send(session_id, prompt).await {
                     self.emit(CodeEvent::Error(message)).await;
                 }
+            }
+            Report::Shell {
+                session_id,
+                generation,
+                call,
+                command,
+                output,
+            } => {
+                if self
+                    .slash_runs
+                    .get(&session_id)
+                    .is_none_or(|(current, _)| *current != generation)
+                {
+                    return;
+                }
+                self.slash_runs.remove(&session_id);
+                self.shell_runs.remove(&session_id);
+                self.shell_finished(&session_id, *call, &command, output)
+                    .await;
             }
             Report::WorktreeMade {
                 session_id,
@@ -902,7 +940,40 @@ impl Actor {
             CodeCommand::Send { session_id, prompt } => {
                 if let Some(input) = sovra_core::code::goal::slash_input(&prompt) {
                     self.goal_command(session_id, input.to_owned()).await?;
+                } else if self.busy(&session_id) {
+                    self.enqueue(&session_id, &prompt, Delivery::Steer).await?;
                 } else {
+                    self.send(session_id, prompt).await?;
+                }
+            }
+            CodeCommand::Queue { session_id, prompt } => {
+                if self.busy(&session_id) {
+                    self.enqueue(&session_id, &prompt, Delivery::Queue).await?;
+                } else {
+                    self.send(session_id, prompt).await?;
+                }
+            }
+            CodeCommand::Unqueue { session_id, id } => {
+                if let Some(live) = self.live.get(&session_id) {
+                    live.shared.with_inbox(|inbox| inbox.remove(id));
+                    let event = live.shared.inbox_event();
+                    self.emit(event).await;
+                }
+            }
+            CodeCommand::SendQueued { session_id, id } => {
+                let busy = self.busy(&session_id);
+                let Some(live) = self.live.get(&session_id) else {
+                    return Err("Open this session first.".into());
+                };
+                let now = if busy {
+                    live.shared.with_inbox(|inbox| inbox.steer(id));
+                    None
+                } else {
+                    live.shared.with_inbox(|inbox| inbox.take(id))
+                };
+                let event = live.shared.inbox_event();
+                self.emit(event).await;
+                if let Some(prompt) = now {
                     self.send(session_id, prompt).await?;
                 }
             }
@@ -914,8 +985,21 @@ impl Actor {
                 self.paused_background.insert(session_id.clone());
                 let paused = self.pause_goal(&session_id, "Stopped by the user").await;
                 self.settle_turn(&session_id, None).await;
+                // A stopped `!command` ends its turn here; its task is gone.
+                if self.shell_runs.remove(&session_id) {
+                    self.emit(CodeEvent::TurnEnded {
+                        session_id: session_id.clone(),
+                        error: Some("Stopped.".into()),
+                        undoable: false,
+                    })
+                    .await;
+                }
                 paused?;
             }
+            CodeCommand::Shell {
+                session_id,
+                command,
+            } => self.shell(session_id, command).await?,
             CodeCommand::Answer {
                 session_id,
                 call_id,
@@ -1002,6 +1086,19 @@ impl Actor {
                 arguments,
             } => self.run_slash(session_id, &name, &arguments).await?,
             CodeCommand::RevertTo { session_id, turn } => {
+                self.pause_goal(
+                    &session_id,
+                    "Paused because you requested an earlier version.",
+                )
+                .await?;
+                self.revert_to(&session_id, turn).await?;
+            }
+            CodeCommand::RevertToEntry { session_id, entry } => {
+                let turn = self
+                    .live
+                    .get(&session_id)
+                    .and_then(|live| live.shared.turn_at(entry))
+                    .ok_or("That message has no saved point to go back to.")?;
                 self.pause_goal(
                     &session_id,
                     "Paused because you requested an earlier version.",
@@ -1161,6 +1258,9 @@ impl Actor {
             } => {
                 self.save_file(session_id, path, expected, text).await?;
             }
+            CodeCommand::ExportConversation { session_id } => {
+                self.export_conversation(session_id).await?;
+            }
             CodeCommand::CloseFile { session_id, path } => {
                 self.index(&session_id)?;
                 self.emit(CodeEvent::FileClosed { session_id, path }).await;
@@ -1225,6 +1325,56 @@ impl Actor {
             Err(message) => CodeEvent::FileFailed {
                 session_id,
                 path,
+                message,
+            },
+        })
+        .await;
+        Ok(())
+    }
+
+    /// Writes the conversation to a new Markdown file in the project and opens it.
+    /// An existing file is never replaced: the name gets `-2`, `-3`… instead.
+    async fn export_conversation(&self, session_id: String) -> Result<(), String> {
+        let session = &self.book.sessions[self.index(&session_id)?];
+        let root = session.folder.clone();
+        let markdown = sovra_core::code::builtin::transcript_markdown(
+            &session.title,
+            &self.events.transcript(&session_id, None),
+        );
+        let base = sovra_core::code::builtin::export_file_name(&session.title);
+        let files = self
+            .config
+            .as_ref()
+            .and_then(|config| config.files.clone())
+            .ok_or("Project files are unavailable.")?;
+        let result = tokio::task::spawn_blocking(move || {
+            let stem = base.trim_end_matches(".md").to_owned();
+            let mut last = String::from("No free file name for the conversation.");
+            for attempt in 1..=9 {
+                let name = if attempt == 1 {
+                    base.clone()
+                } else {
+                    format!("{stem}-{attempt}.md")
+                };
+                match files.write_text_checked(&root, &name, None, &markdown, false) {
+                    Ok(_) => return Ok((name, markdown)),
+                    Err(error) => last = error.to_string(),
+                }
+            }
+            Err(last)
+        })
+        .await
+        .map_err(|_| "The export stopped unexpectedly.".to_owned())
+        .and_then(|result| result);
+        self.emit(match result {
+            Ok((path, text)) => CodeEvent::FileOpened {
+                session_id,
+                path,
+                text,
+            },
+            Err(message) => CodeEvent::FileFailed {
+                session_id,
+                path: String::new(),
                 message,
             },
         })
@@ -1731,6 +1881,194 @@ impl Actor {
         Ok(live)
     }
 
+    /// Runs a `!command` the developer typed, in a task of its own.
+    async fn shell(&mut self, session_id: String, command: String) -> Result<(), String> {
+        let command = command.trim().to_owned();
+        if command.is_empty() {
+            return Err("Type a command after the !.".into());
+        }
+        let index = self.index(&session_id)?;
+        let session = self.book.sessions[index].clone();
+        if session.archived {
+            return Err("Resume this session before running a command.".into());
+        }
+        let folder = PathBuf::from(&session.folder);
+        let (_, loaded) = self.configured_instructions(&folder).await?;
+        self.live(&session, &loaded.config).await?;
+        if self.busy(&session_id) {
+            return Err("The helper is still working. Stop it or wait for it to finish.".into());
+        }
+        // Typing it is the approval; a deny rule still holds.
+        let request = sovra_core::code::CodeToolRequest::Command {
+            command: command.clone(),
+            description: String::new(),
+            timeout_secs: 0,
+            background: false,
+            workdir: String::new(),
+        };
+        let context = sovra_core::code::CheckContext {
+            mode: session.mode,
+            sandboxed: false,
+            os: sovra_core::terminal::HostOs::current(),
+        };
+        if let Some(live) = self.live.get(&session_id)
+            && request.actions(&session.folder).iter().any(|action| {
+                matches!(
+                    live.shared.decision(action, context),
+                    sovra_core::code::Decision::Deny(_)
+                )
+            })
+        {
+            return Err(format!("This project's rules don't allow `{command}`."));
+        }
+        self.generation += 1;
+        let generation = self.generation;
+        self.emit(CodeEvent::TurnStarted {
+            session_id: session_id.clone(),
+            prompt: format!("!{command}"),
+        })
+        .await;
+        let call = sovra_core::code::CodeCall {
+            call_id: format!("shell-{generation}"),
+            kind: sovra_core::code::CallKind::Command,
+            summary: format!("Run {command}"),
+            state: sovra_core::code::CallState::Running,
+            note: None,
+            output: String::new(),
+            change: None,
+            more_changes: Vec::new(),
+        };
+        self.emit(CodeEvent::Call {
+            session_id: session_id.clone(),
+            call: call.clone(),
+        })
+        .await;
+        let reports = self.reports.clone();
+        let id = session_id.clone();
+        let task = self.spawner.spawn(async move {
+            let output = slash::run_block(&folder, &command).await;
+            let _ = reports
+                .send(Report::Shell {
+                    session_id: id,
+                    generation,
+                    call: Box::new(call),
+                    command,
+                    output,
+                })
+                .await;
+        });
+        self.slash_runs
+            .insert(session_id.clone(), (generation, task));
+        self.shell_runs.insert(session_id);
+        Ok(())
+    }
+
+    /// Shows a `!command`'s output and keeps it for the helper's next request.
+    async fn shell_finished(
+        &mut self,
+        session_id: &str,
+        mut call: sovra_core::code::CodeCall,
+        command: &str,
+        output: Result<String, String>,
+    ) {
+        let (state, text) = match output {
+            Ok(text) => (sovra_core::code::CallState::Done, text),
+            Err(message) => (sovra_core::code::CallState::Failed, message),
+        };
+        call.state = state;
+        call.output = sovra_core::code::output_tail(&text);
+        self.emit(CodeEvent::Call {
+            session_id: session_id.to_owned(),
+            call,
+        })
+        .await;
+        if let Some(live) = self.live.get(session_id) {
+            live.shared.push_notice(format!(
+                "The developer ran `{command}` in the project folder themselves. Output:\n{text}"
+            ));
+        }
+        self.emit(CodeEvent::TurnEnded {
+            session_id: session_id.to_owned(),
+            error: None,
+            undoable: false,
+        })
+        .await;
+    }
+
+    /// Whether the session's helper is working (or about to), so a message waits.
+    fn busy(&self, session_id: &str) -> bool {
+        self.slash_runs.contains_key(session_id)
+            || self
+                .live
+                .get(session_id)
+                .is_some_and(|live| live.run.is_some())
+    }
+
+    async fn enqueue(
+        &mut self,
+        session_id: &str,
+        prompt: &str,
+        delivery: Delivery,
+    ) -> Result<(), String> {
+        if prompt.trim().is_empty() {
+            return Err("Describe what you'd like the helper to do.".into());
+        }
+        if prompt.len() > MAX_PROMPT_BYTES {
+            return Err("This message is over 64 KiB. Shorten it and send again.".into());
+        }
+        let live = self
+            .live
+            .get(session_id)
+            .ok_or("Open this session first.")?;
+        if live
+            .shared
+            .with_inbox(|inbox| inbox.push(prompt, delivery))
+            .is_none()
+        {
+            return Err(format!(
+                "{} messages are already waiting. Remove one or wait for the helper.",
+                sovra_core::code::inbox::MAX_WAITING
+            ));
+        }
+        let event = live.shared.inbox_event();
+        self.emit(event).await;
+        Ok(())
+    }
+
+    /// A turn that was stopped or failed keeps what was typed meanwhile, but a
+    /// steered message must not slip into whatever request comes next.
+    async fn hold_inbox(&mut self, session_id: &str) {
+        if let Some(live) = self.live.get(session_id)
+            && live.shared.with_inbox(sovra_core::code::inbox::Inbox::hold)
+        {
+            let event = live.shared.inbox_event();
+            self.emit(event).await;
+        }
+    }
+
+    /// Sends the oldest waiting message once a turn ended on its own. Returns
+    /// whether a new turn started.
+    async fn send_waiting(&mut self, session_id: &str) -> bool {
+        let Some(live) = self.live.get(session_id) else {
+            return false;
+        };
+        let Some(prompt) = live
+            .shared
+            .with_inbox(sovra_core::code::inbox::Inbox::take_next)
+        else {
+            return false;
+        };
+        let event = live.shared.inbox_event();
+        self.emit(event).await;
+        match self.send(session_id.to_owned(), prompt).await {
+            Ok(()) => true,
+            Err(message) => {
+                self.emit(CodeEvent::Error(message)).await;
+                false
+            }
+        }
+    }
+
     async fn send(&mut self, session_id: String, prompt: String) -> Result<(), String> {
         if self.slash_runs.contains_key(&session_id)
             || self
@@ -1991,13 +2329,17 @@ impl Actor {
             });
         }
         let skill_guidance = live.access.set_skills(found.skills);
+        let attached = live.access.attach_mentions(&prompt).await;
         // Results of background commands that finished since the last turn come first,
         // as OpenCode's `<background-result>` notices do.
         let turn = sovra_adk::CodeTurn {
             goal: active_goal,
             prompt: turn::with_notices(
                 &live.shared.take_notices(),
-                skill_files::with_mentioned(&prompt, &found.mentioned),
+                skill_files::with_mentioned(
+                    &skill_files::with_mentioned(&prompt, &found.mentioned),
+                    &attached,
+                ),
             ),
             mode: session.mode,
             instructions,
@@ -2089,6 +2431,15 @@ impl Actor {
                 result
             };
             let (result, ()) = tokio::join!(run, forward);
+            let used = helper.turn_usage();
+            if used.usage != sovra_core::code::usage::Usage::default() {
+                let _ = events
+                    .send(Event::Code(CodeEvent::Usage {
+                        session_id: task_session.clone(),
+                        turn: used,
+                    }))
+                    .await;
+            }
             // Near the context limit: summarise now so the next request has room, as
             // OpenCode compacts at its buffer.
             if result.is_ok()
@@ -2268,6 +2619,9 @@ impl Actor {
             let run = live.run.take();
             let error = done.error.clone();
             self.end_turn(&done.session_id, done.error, false).await;
+            if error.is_some() {
+                self.hold_inbox(&done.session_id).await;
+            }
             if let Some(run) = run.filter(|run| run.stopping) {
                 // What was asked of this session while it stopped, in order.
                 for command in run.deferred {
@@ -2276,6 +2630,11 @@ impl Actor {
                 return;
             }
             self.start_git(&done.session_id, GitAction::Refresh);
+            // What was queued meanwhile goes first; the goal and background results
+            // carry on after it.
+            if error.is_none() && self.send_waiting(&done.session_id).await {
+                return;
+            }
             if let Err(message) = self
                 .goal_after_turn(&done.session_id, error.as_deref())
                 .await

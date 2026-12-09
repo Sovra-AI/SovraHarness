@@ -234,6 +234,8 @@ struct FakeAccess {
     plan_open: usize,
     /// How long every call takes (a long command, an unanswered approval card).
     takes: Option<std::time::Duration>,
+    /// What the developer typed while the helper worked, handed over once.
+    steering: Mutex<Vec<String>>,
 }
 
 #[async_trait::async_trait]
@@ -244,6 +246,10 @@ impl ProjectAccess for FakeAccess {
 
     fn plan_open(&self) -> usize {
         self.plan_open
+    }
+
+    fn take_steering(&self) -> Vec<String> {
+        std::mem::take(&mut *self.steering.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     async fn call(&self, call_id: &str, request: CodeToolRequest) -> CodeToolOutcome {
@@ -284,6 +290,14 @@ async fn run(
     steps: Vec<Step>,
     turns: &[CodeTurn],
 ) -> (Arc<ScriptLlm>, Arc<FakeAccess>, Vec<CodeDelta>, String) {
+    run_with(steps, turns, FakeAccess::default()).await
+}
+
+async fn run_with(
+    steps: Vec<Step>,
+    turns: &[CodeTurn],
+    access: FakeAccess,
+) -> (Arc<ScriptLlm>, Arc<FakeAccess>, Vec<CodeDelta>, String) {
     let llm = Arc::new(ScriptLlm {
         steps,
         requests: Mutex::new(Vec::new()),
@@ -294,7 +308,7 @@ async fn run(
         vec![],
     )
     .expect("harness");
-    let access = Arc::new(FakeAccess::default());
+    let access = Arc::new(access);
     let helper = harness.code_helper("code-1", Arc::clone(&access) as Arc<dyn ProjectAccess>);
     let (tx, rx) = async_channel::unbounded();
     let mut reply = String::new();
@@ -354,6 +368,48 @@ async fn a_turn_reads_edits_and_reports_through_project_access() {
         "Changed `add` in src/lib.rs:1; the test run was declined."
     );
     assert!(deltas.contains(&CodeDelta::Text(reply)));
+}
+
+#[tokio::test]
+async fn a_message_typed_during_a_tool_call_reaches_the_next_model_call() {
+    let access = FakeAccess {
+        steering: Mutex::new(vec!["Use tabs, not spaces.".into()]),
+        ..FakeAccess::default()
+    };
+    let (llm, _, _, reply) = run_with(
+        vec![
+            Step::Call("read_file", json!({ "path": "src/lib.rs" })),
+            Step::Say("Switched to tabs."),
+        ],
+        &[turn("Tidy src/lib.rs", PermissionMode::Manual)],
+        access,
+    )
+    .await;
+    let requests = llm.requests.lock().unwrap_or_else(PoisonError::into_inner);
+    // It rode on the read's result: no extra model call, and it stays in history.
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert!(requests[1].contains("developer_message"));
+    assert!(requests[1].contains("Use tabs, not spaces."));
+    assert_eq!(reply, "Switched to tabs.");
+}
+
+#[tokio::test]
+async fn a_message_typed_during_the_last_step_continues_the_turn() {
+    let access = FakeAccess {
+        steering: Mutex::new(vec!["Also add a README.".into()]),
+        ..FakeAccess::default()
+    };
+    let (llm, _, _, reply) = run_with(
+        vec![Step::Say("Tidied it."), Step::Say("Added the README.")],
+        &[turn("Tidy src/lib.rs", PermissionMode::Manual)],
+        access,
+    )
+    .await;
+    let requests = llm.requests.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert!(!requests[0].contains("Also add a README."));
+    assert!(requests[1].contains("Also add a README."));
+    assert_eq!(reply, "Added the README.");
 }
 
 #[tokio::test]
@@ -621,6 +677,91 @@ fn oversized_project_instructions_are_cut() {
 }
 
 #[test]
+fn search_and_find_options_parse_like_opencode() {
+    assert_eq!(
+        parse(
+            Kind::Search,
+            &json!({ "pattern": "a.b", "path": "src/lib.rs", "literal": true, "caseSensitive": false })
+        ),
+        Ok(CodeToolRequest::Grep {
+            pattern: "a.b".into(),
+            path: "src/lib.rs".into(),
+            include: None,
+            literal: true,
+            case_sensitive: false,
+            limit: sovra_core::code::DEFAULT_SEARCH_LIMIT,
+        })
+    );
+    assert!(matches!(
+        parse(Kind::Search, &json!({ "pattern": "x" })),
+        Ok(CodeToolRequest::Grep {
+            literal: false,
+            case_sensitive: true,
+            ..
+        })
+    ));
+    assert!(matches!(
+        parse(Kind::Find, &json!({ "pattern": "*.yml", "path": ".github", "hidden": true })),
+        Ok(CodeToolRequest::Glob { path, hidden: true, .. }) if path == ".github"
+    ));
+}
+
+#[test]
+fn a_picture_is_described_to_a_model_that_cannot_see_pictures() {
+    use sovra_core::code::MediaImage;
+    let picture = CodeToolOutcome::Media {
+        text: "Image read successfully".into(),
+        images: vec![MediaImage {
+            mime_type: "image/png".into(),
+            data: vec![0x89, b'P', b'N', b'G'],
+        }],
+    };
+    assert_eq!(super::without_pictures(picture.clone(), true), picture);
+    let CodeToolOutcome::Done(told) = super::without_pictures(picture.clone(), false) else {
+        panic!("described instead");
+    };
+    assert!(told.contains("can't see pictures"));
+    // What the model receives: the picture rides as inline data the harness lifts out.
+    let report = picture.report_for_model();
+    assert_eq!(report["inline_data"][0]["mime_type"], "image/png");
+    let lifted = adk_core::FunctionResponseData::from_tool_result("read_file", report);
+    assert_eq!(lifted.inline_data[0].data, vec![0x89, b'P', b'N', b'G']);
+}
+
+#[test]
+fn patch_arguments_parse_like_opencode() {
+    let request = parse(
+        Kind::Patch,
+        &json!({ "patchText": "*** Begin Patch\n*** Delete File: a.txt\n*** End Patch" }),
+    )
+    .expect("patch");
+    assert_eq!(
+        request,
+        CodeToolRequest::Patch {
+            hunks: vec![sovra_core::code::patch::Hunk::Delete {
+                path: "a.txt".into()
+            }]
+        }
+    );
+    assert_eq!(
+        parse(Kind::Patch, &json!({})),
+        Err("patchText is required".into())
+    );
+    assert_eq!(
+        parse(
+            Kind::Patch,
+            &json!({ "patchText": "*** Begin Patch\n*** End Patch" })
+        ),
+        Err("patch rejected: empty patch".into())
+    );
+    assert!(
+        parse(Kind::Patch, &json!({ "patchText": "nonsense" }))
+            .unwrap_err()
+            .starts_with("patch verification failed: The first line")
+    );
+}
+
+#[test]
 fn arguments_parse_with_defaults_and_bounds() {
     let read = parse(Kind::Read, &json!({ "path": "a.rs", "limit": 999_999 })).expect("read");
     assert_eq!(
@@ -831,7 +972,7 @@ fn subagent_arguments_parse_and_only_the_top_helper_gets_the_tool() {
     // FakeAccess keeps the default: no subagents, so the tool isn't offered.
     let access: Arc<dyn ProjectAccess> = Arc::new(FakeAccess::default());
     assert!(
-        !super::tools(&access)
+        !super::tools(&access, true)
             .iter()
             .any(|tool| tool.name() == "subagent")
     );

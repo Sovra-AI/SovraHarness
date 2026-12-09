@@ -350,6 +350,13 @@ fn grep_finds_lines_and_respects_include_and_visibility() {
         p.files.grep(&p.root, "", "(", &[], &all),
         Err(ProjectFileError::Pattern(_))
     ));
+    // A file can be the target, as OpenCode's grep path allows.
+    let one = p
+        .files
+        .grep(&p.root, "src/lib.rs", "fn", &[], &all)
+        .expect("grep one file");
+    assert_eq!(one.items.len(), 1);
+    assert_eq!(one.items[0].path, "src/lib.rs");
 }
 
 #[test]
@@ -536,4 +543,41 @@ fn a_named_pipe_is_refused_instead_of_waiting_for_a_writer() {
         .expect("reading a pipe must not block");
     assert!(matches!(read, Err(ProjectFileError::Io { .. })), "{read:?}");
     assert!(snapshot.is_err());
+}
+
+#[test]
+fn pictures_come_back_as_media_and_pdfs_as_their_text() {
+    use crate::format_tests::{pdf, stream};
+    let p = project();
+    let root = std::path::Path::new(&p.root);
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(8, 6)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .expect("png");
+    fs::write(root.join("logo.png"), png.get_ref()).expect("write png");
+    let picture = p.files.read_media(&p.root, "logo.png").expect("picture");
+    assert_eq!(picture.images.len(), 1);
+    assert_eq!(picture.images[0].mime_type, "image/png");
+    assert!(picture.images[0].data.starts_with(b"\x89PNG"));
+
+    let invoice = pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>".to_vec(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+        stream(b"BT /F1 12 Tf 20 100 Td (Garden invoice total: 93 dirhams.) Tj ET", ""),
+    ]);
+    fs::write(root.join("invoice.pdf"), invoice).expect("write pdf");
+    let document = p.files.read_media(&p.root, "invoice.pdf").expect("pdf");
+    assert!(document.text.contains("93"), "{}", document.text);
+    // Its pages may come along as pictures, as chat attachments do, a few at most.
+    assert!(document.images.len() <= 4);
+    assert!(
+        document
+            .images
+            .iter()
+            .all(|image| image.mime_type.starts_with("image/"))
+    );
+
+    assert!(p.files.read_media(&p.root, "../outside.png").is_err());
 }

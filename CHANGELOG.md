@@ -15,6 +15,58 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Code: go back to any earlier request.** Each request in the conversation has a
+  **Go back** arrow (once the helper is idle) that puts the files, the conversation and
+  the helper's memory back as they were before it, as OpenCode reverts a message.
+
+- **Code: usage and cost.** Each turn's tokens (sent, written, cached, thinking) are
+  added up per project, priced from the model catalogue when it lists prices, and shown
+  in the status bar with how full the context is; `/usage` gives the breakdown, as
+  OpenCode's session usage does. A turn without a price makes the total unknown rather
+  than wrong.
+
+- **Code: run a command yourself with !.** `!cargo test` in the Code box runs it in the
+  project folder without the helper, as OpenCode's shell mode does; the output shows in
+  the conversation and the helper reads it with your next request. Stop ends it, and a
+  rule that forbids the command still applies.
+
+- **Code: mention files with @.** Typing `@` and part of a name lists matching project
+  files; the request then carries each mentioned file (or only `#L10-20` of it, or a
+  folder's listing) as OpenCode attaches them, within the session's read rules and a
+  256 KiB budget.
+
+- **Code: Up and Down bring back what you sent.** In an empty Code box, Up shows the
+  session's earlier requests, newest first, and Down goes back; with your own text in
+  the box the arrows move the cursor as before.
+
+- **Code: the helper can look at pictures and PDFs.** `read_file` on a PNG, JPEG, GIF or
+  WebP hands the picture to the model, as OpenCode attaches it; a PDF comes as its text
+  plus up to four page pictures. A model whose catalogue says it can't see pictures is
+  told what the file is instead, so the request never fails.
+
+- **Code: OpenCode's search options.** `search_files` takes `literal` (exact text) and
+  `case_sensitive` (default on), and its `path` may name one file; `find_files` takes a
+  folder `path` and skips hidden files unless `hidden` is set, as OpenCode's `grep` and
+  `glob` do. Finding in another folder asks for read access to it.
+
+- **Code: OpenCode's `patch` tool.** The helper can add, delete, update and move several
+  files in one `*** Begin Patch` step, parsed and matched exactly as OpenCode does
+  (forgiving spaces and typographic quotes). One approval card shows every file's diff;
+  the whole patch applies or nothing does, a file edited meanwhile is never overwritten,
+  and **Undo changes** puts every file back. The Files pane lists each changed file.
+
+
+- **Code: built-in commands.** Type `/` in Code for `/init`, `/review`, `/undo`, `/compact`, `/new`, `/rename`, `/models`, `/agents`, `/copy`, `/export` and `/help`. Project commands with the same name still take priority. The scrollable menu lists up to 24 choices and scrolls with the box.
+
+- **Code: answer the helper your way, and edit files yourself.** Approval cards can save an
+  always-allow choice for this project or pass your correction back to the helper. Questions
+  accept typed answers and multi-select. Files open in Code can be edited and saved; unsaved
+  edits survive tab changes, and a save refuses to overwrite a newer change from the helper.
+
+- **Code: send a follow-up while the helper is working.** The Send button stays available
+  beside Stop when you have typed a message, including in a compact window. Send steers the
+  helper's next step; ⌘Enter keeps the request queued until it finishes.
+
 - **Faster pull request checks:** save compiled Rust dependencies to each pull
   request's isolated cache so follow-up pushes can reuse them without changing
   the cache available to the default branch.
@@ -1206,6 +1258,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   often the whole reply, cut off before the tool call, so the helper looked like it had
   stopped for no reason. The limit is now the model's own, or an eighth of its window
   when the model doesn't say, on every service.
+- **Code: the chip never claims a model thinks when it cannot.** For a model whose
+  catalog entry has no reasoning ability (most small local models), the chip above the
+  box reads "model · No thinking" whatever level the project chose, since nothing is
+  sent for it.
 - **Code: a long file no longer looks like a stall.** While the model spells out a
   file change or command (tool-call arguments, which OpenAI-style services only hand
   over when the step ends, so nothing arrives for a while), the status card says

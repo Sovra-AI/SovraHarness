@@ -751,6 +751,7 @@ impl Fold {
                 CallKind::Change | CallKind::Todos => String::new(),
             },
             change: partial.change.clone(),
+            more_changes: Vec::new(),
         }
     }
 

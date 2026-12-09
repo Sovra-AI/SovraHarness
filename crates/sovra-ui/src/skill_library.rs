@@ -1335,13 +1335,8 @@ fn card(
                     let arguments =
                         crate::widgets::skill_pill::leading_skill(&shell.skills, &draft)
                             .map_or(draft.as_ref(), |(_, range)| draft[range.end..].trim_start());
-                    if run_name == "goal" {
-                        shell.run_skill_action(
-                            sovra_core::skills::SkillAction::CodeGoal,
-                            arguments,
-                            window,
-                            cx,
-                        );
+                    if let Some(action) = code_action(&run_name) {
+                        shell.run_skill_action(action, arguments, window, cx);
                     } else {
                         shell.stage_skill(&run_name, arguments, window, cx);
                     }
@@ -1360,13 +1355,8 @@ fn card(
                             window,
                             cx,
                         );
-                    } else if example_name == "goal" {
-                        shell.run_skill_action(
-                            sovra_core::skills::SkillAction::CodeGoal,
-                            &example_arguments,
-                            window,
-                            cx,
-                        );
+                    } else if let Some(action) = code_action(&example_name) {
+                        shell.run_skill_action(action, &example_arguments, window, cx);
                     } else {
                         shell.stage_skill(&example_name, &example_arguments, window, cx);
                     }
@@ -1505,4 +1495,16 @@ fn card(
             );
     }
     card
+}
+
+/// The Skills-page entries that open Code with one of its commands ready instead of
+/// staging a chat skill.
+fn code_action(name: &str) -> Option<sovra_core::skills::SkillAction> {
+    use sovra_core::skills::SkillAction;
+    match name {
+        "goal" => Some(SkillAction::CodeGoal),
+        "code-init" => Some(SkillAction::CodeInit),
+        "code-review" => Some(SkillAction::CodeReview),
+        _ => None,
+    }
 }

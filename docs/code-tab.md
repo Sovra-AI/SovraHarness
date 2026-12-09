@@ -31,6 +31,8 @@ Developer words (diff, commit, subagent) are used on the Code tab only.
    **Deploy** appears. Sovra uses your SSH keys and never asks the board for a password.
 2. **Work.** Say what you want in the box at the bottom. The helper reads your files, makes
    the changes, runs the checks and shows every change; **Undo changes** puts them back.
+   A change to several files at once (OpenCode's `patch` tool) comes as one card listing
+   each file's diff: approve it and every file changes, or none does.
    **Files** (⌘B) shows the project's folders; click a file to read it in a tab, or type
    in **Find a file…** (⌘P) to jump to one by name. Files the helper changed are listed
    at the top under **Changed by the helper**; open one to see the change, and **File** for
@@ -263,12 +265,51 @@ To try a real helper from a checkout, with it installed and signed in:
 SOVRA_LIVE_ENGINE=grok cargo test -p sovra-runtime --lib live_engine -- --ignored
 ```
 
+## Keep typing while it works
+
+You don't have to wait for the helper. Type in the box while it works:
+
+- **Enter** (or **Send**) gives the message to the helper at its next step, as OpenCode's
+  *steer* does. It shows in the conversation where the helper read it.
+- **⌘Enter** (Ctrl+Enter on Windows and Linux) waits until the helper finishes, then
+  goes out as your next request, as OpenCode's *queue* does.
+
+Type **@** and part of a file name to mention a file: pick it from the list, and the
+helper gets that file's text with your request, as OpenCode attaches it. `@src/app.rs#L10-20`
+sends only those lines, and `@src` lists a folder. Files your rules hide are never sent.
+
+Start a line with **!** to run a command yourself, such as `!cargo test`: it runs in the
+project folder without the helper, the output shows in the conversation, and the helper
+reads it with your next request. A rule that forbids the command still applies.
+
+**Up** in an empty box brings back what you sent before, newest first; **Down** goes the
+other way. With text of your own in the box, the arrows move the cursor as usual.
+
+Waiting messages are listed above the box. **Send now** moves a waiting message up to the
+helper's next step; **×** removes it. **Stop** keeps them, marked *Held*: nothing you typed slips into a
+later request unless you press **Send now**. A message sent while the helper summarises
+the conversation (`/compact`) waits for the summary. Command files (`/name`) wait until the helper is idle.
+
 ## Answer the helper's questions
 
 When a choice is yours to make, the helper can stop and ask. The question appears
-in the conversation with its options: pick one to answer, or choose **Skip** to let
-the helper decide. Stop also dismisses a waiting question. Typing your own answer and
-picking several options at once aren't available on the card yet.
+in the conversation with its options: pick one to answer, press **Type your own
+answer** to write something else, or choose **Skip** to let the helper decide. When
+the helper asks several questions at once, or a question allows more than one answer,
+pick your options and press **Send answers**. Stop also dismisses a waiting question.
+
+When the helper wants to do something your permission mode asks about, its card offers
+**Allow**, **Always allow** (the same kind of step won't ask again in this project),
+**Decline**, and **Tell it what to do instead**: type what you want and press Enter;
+the step is skipped and the helper carries on from your words.
+
+## Edit files yourself
+
+A file opened from **Files** can be changed in place. Once it differs from the copy
+on disk, a dot appears on its tab and **Save** (⌘S, or Ctrl+S) appears beside it.
+Unsaved text stays when you switch tabs. If the helper changed the same file after you
+opened it, Sovra refuses the save and says so, rather than overwriting its work; copy
+your text, close and reopen the file, and paste it back.
 
 In a headless run (`--code-headless`) no one is there to answer, so questions are
 skipped with a note telling the helper to use its judgement. With `--auto`, each
@@ -287,6 +328,40 @@ Its steps appear in the conversation labelled **Explore** or **General**, its ed
 ask (or not) as your mode says, and **Undo** covers them. Only its final report goes
 back to the main helper. A helper agent can't start another one, and it doesn't use
 connected services. The main helper waits for the report before it carries on.
+
+## Go back to an earlier request
+
+Each request you sent has a **Go back** arrow beside it once the helper is idle. It puts
+the files, the conversation and what the helper remembers back as they were before that
+request, as OpenCode's revert does. Messages typed while the helper worked and `!` commands
+are part of the request around them and have no arrow of their own.
+
+## What a project uses
+
+While a Code project is open, the status bar shows what it has used so far: tokens, the
+cost when the model's price is listed in Models, and how full the model's context is
+(`12.3k tokens · $0.04 · 18% of context`). `/usage` gives the full breakdown: tokens sent
+and written, cache reads and writes, thinking, cost and context.
+
+## Built-in commands
+
+Type `/` in the Code box to see every command. A command file of your own with the
+same name (see [OpenCode commands](https://opencode.ai/docs/commands/)) takes its place.
+
+| Command | What it does |
+| --- | --- |
+| `/init` | The helper reads the project and writes or improves `AGENTS.md`; text after it says what to focus on |
+| `/review` | The helper reviews your uncommitted changes, or a commit, a branch or a PR number you add |
+| `/undo` | Puts back the files the last request changed (same as **Undo changes**) |
+| `/compact` | Summarises the conversation now to make room |
+| `/new` (`/clear`) | Starts a new project |
+| `/rename` | Renames the session; with no name it opens the name field |
+| `/models`, `/agents` | Open **More**, where the model and the permission mode are chosen |
+| `/copy` | Copies the conversation as Markdown |
+| `/export` | Saves the conversation as a Markdown file in the project and opens it; an existing file is never replaced |
+| `/usage` | Shows the tokens, cost and context the session used |
+| `/help` | Lists the commands |
+| `/goal` | Keeps working toward a goal (below) |
 
 ## Keep working toward a goal
 

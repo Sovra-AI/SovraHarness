@@ -58,6 +58,8 @@ fn requests_map_onto_the_permission_check() {
         })
     );
     let glob = CodeToolRequest::Glob {
+        hidden: false,
+        path: String::new(),
         pattern: "**/*.rs".to_owned(),
         limit: DEFAULT_SEARCH_LIMIT,
     };
@@ -680,6 +682,8 @@ mod command_reads {
                 path: "/Users/me/Developer/site".to_owned(),
                 include: None,
                 limit: 10,
+                literal: false,
+                case_sensitive: false,
             },
         ];
         for request in tools {
@@ -816,4 +820,36 @@ mod command_reads {
             Decision::Ask(AskReason::OutsideProject)
         );
     }
+}
+
+#[test]
+fn search_options_build_the_regex_like_opencode() {
+    use crate::code::search_regex;
+    assert_eq!(search_regex("a.b", false, true), "a.b");
+    assert_eq!(search_regex("a.b(c)", true, true), r"a\.b\(c\)");
+    assert_eq!(search_regex("TODO", false, false), "(?i)TODO");
+    assert_eq!(search_regex("x+y", true, false), r"(?i)x\+y");
+}
+
+#[test]
+fn hidden_paths_are_any_dot_named_part() {
+    use crate::code::is_hidden;
+    assert!(is_hidden(".env"));
+    assert!(is_hidden("src/.cache/a.rs"));
+    assert!(!is_hidden("src/lib.rs"));
+    assert!(!is_hidden("./src/lib.rs"));
+}
+
+#[test]
+fn find_checks_the_folder_it_searches() {
+    let glob = CodeToolRequest::Glob {
+        pattern: "*.rs".into(),
+        path: "/elsewhere".into(),
+        hidden: false,
+        limit: 10,
+    };
+    assert!(glob.actions(ROOT).iter().any(|action| matches!(
+        action,
+        ToolAction::Read(ProjectPath::Outside(path)) if path == "/elsewhere"
+    )));
 }
