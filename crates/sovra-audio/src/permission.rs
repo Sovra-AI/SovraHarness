@@ -1,4 +1,4 @@
-//! macOS authorization runs before CoreAudio can deliver zero-filled buffers.
+//! macOS authorization runs before `CoreAudio` can deliver zero-filled buffers.
 
 use macos_privacy::{AuthorizationStatus, Permission, Requestable};
 use sovra_core::voice::{AudioControl, AudioError, AudioInputStatus, MicrophoneIssue};
