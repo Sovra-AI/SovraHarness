@@ -2988,23 +2988,18 @@ impl Shell {
                                             })),
                                     )
                                     .child(
-                                        design::button("saved-work-decisions", "Decisions", cx)
-                                            .selected(self.saved_page == SavedPage::Decisions)
-                                            .on_click(cx.listener(|shell, _, _, cx| {
+                                        // Decisions comes first among the company records.
+                                        design::button(
+                                            "saved-work-decisions",
+                                            "Company records",
+                                            cx,
+                                        )
+                                        .selected(self.saved_page != SavedPage::Work)
+                                        .on_click(
+                                            cx.listener(|shell, _, _, cx| {
                                                 shell.open_decisions(cx);
-                                            })),
-                                    )
-                                    .child(
-                                        design::button("saved-work-records", "Company records", cx)
-                                            .selected(self.saved_page == SavedPage::Records)
-                                            .on_click(cx.listener(|shell, _, _, cx| {
-                                                shell.open_records(
-                                                    sovra_core::records::RecordPage::Kind(
-                                                        sovra_core::records::RecordKind::Party,
-                                                    ),
-                                                    cx,
-                                                );
-                                            })),
+                                            }),
+                                        ),
                                     ),
                             )
                             .child(div().flex_1().min_w_0().min_h_0().child(

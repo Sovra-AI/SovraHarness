@@ -1,7 +1,8 @@
 # Company records
 
-Open **Artifacts → Company records**. The page has four kinds of record and one
-settings page. Each works for any company: you bring the wording, and Sovra ships
+Open **Artifacts → Company records**. It opens on [Decisions](decisions.md); the
+row at the top of the page leads to four more kinds of record and one settings
+page. Each works for any company: you bring the wording, and Sovra ships
 no rules for a market, licence or industry.
 
 | Page | What it keeps | Also opens with |
@@ -12,8 +13,7 @@ no rules for a market, licence or industry.
 | **Plans** | A recovery plan, or a plan for stopping a product, tied to live decisions and outside parties | `/plans` |
 | **Record settings** | The language of record, this computer's name and the pack headings | `/record-language` |
 
-Each has a card on **Skills**. [Decision records](decisions.md) sit beside this
-page under **Artifacts → Decisions**. Dated answers are saved on Your folders with
+Each has a card on **Skills**. Dated answers are saved on Your folders with
 **Save this answer**; see [Skills and file knowledge](skills-and-file-knowledge.md).
 
 Nothing on this page is sent, filed or shared. A record exists once a person

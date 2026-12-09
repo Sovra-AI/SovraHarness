@@ -1,6 +1,7 @@
 # Decision records
 
-Keep a decision that should outlive the chat in **Artifacts → Decisions**.
+Keep a decision that should outlive the chat in **Artifacts → Company records →
+Decisions**.
 The **Keep a company decision and its reasons** card on Skills opens the same
 page, as does `/decisions`.
 

@@ -1,15 +1,63 @@
-//! The small pieces the Decisions and Company records pages share: an input that
-//! starts with saved wording, a heading with its text, and the time a status is read at.
+//! The small pieces the Decisions and Company records pages share: the row that moves
+//! between them, an input that starts with saved wording, a heading with its text, and
+//! the time a status is read at.
 use gpui_kit::component::{
+    Selectable as _, h_flex,
     input::{InputState, TextareaState},
     v_flex,
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, ParentElement as _, Styled as _, Window, div,
+    App, AppContext as _, Context, Entity, ParentElement as _, Styled as _, WeakEntity, Window, div,
 };
 use sovra_core::Timestamp;
+use sovra_core::records::{KINDS, RecordPage};
 
 use crate::design::{self, SovraStyled as _, TextRole};
+use crate::shell::Shell;
+
+/// Decisions, each kind of company record and the record settings. Both pages draw this
+/// at the top of their own scrolling page, so it never takes height from a small window.
+/// `None` is the Decisions page. A page with unsaved work keeps it and says so.
+pub(crate) fn record_pages(
+    shell: &WeakEntity<Shell>,
+    current: Option<RecordPage>,
+    cx: &App,
+) -> gpui_kit::Div {
+    let go = |page: Option<RecordPage>| {
+        let shell = shell.clone();
+        move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
+            if let Some(shell) = shell.upgrade() {
+                shell.update(cx, |shell, cx| match page {
+                    None => shell.open_decisions(cx),
+                    Some(page) => shell.open_records(page, cx),
+                });
+            }
+        }
+    };
+    let mut row = h_flex()
+        .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .gap(design::tokens(cx).space.small)
+        .child(
+            design::button("record-page-decisions", "Decisions", cx)
+                .selected(current.is_none())
+                .on_click(go(None)),
+        );
+    for (index, spec) in KINDS.iter().enumerate() {
+        let page = RecordPage::Kind(spec.kind);
+        row = row.child(
+            design::button(("record-kind", index), spec.page, cx)
+                .selected(current == Some(page))
+                .on_click(go(Some(page))),
+        );
+    }
+    row.child(
+        design::button("record-kind-settings", "Record settings", cx)
+            .selected(current == Some(RecordPage::Settings))
+            .on_click(go(Some(RecordPage::Settings))),
+    )
+}
 
 /// The moment a page is drawn. Statuses with a date are read against it.
 pub(crate) fn now() -> Timestamp {

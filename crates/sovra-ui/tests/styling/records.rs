@@ -167,6 +167,21 @@ fn record_commands(commands: &async_channel::Receiver<Command>) -> Vec<RecordCom
         .collect()
 }
 
+/// Artifacts → Company records opens Decisions; the row at the top of that page
+/// leads to every other kind.
+fn open_page(window: &mut gpui_kit::Window, kind: RecordKind, cx: &mut gpui_kit::App) {
+    window.render_frame(cx);
+    window.click("saved-work-decisions", cx);
+    window.render_frame(cx);
+    reveal_in(
+        "sovra-decisions-view",
+        window,
+        |window| window.find(kind_tab(kind)),
+        cx,
+    );
+    window.click(kind_tab(kind), cx);
+}
+
 fn kind_tab(kind: RecordKind) -> (&'static str, usize) {
     (
         "record-kind",
@@ -204,8 +219,7 @@ fn record_pages_fit_at_every_size_and_keep_failed_drafts(cx: &mut TestAppContext
             };
             cx.update_window(window.into(), |_, window, cx| {
                 shell.update(cx, |shell, cx| shell.select_tab(NavTab::Artifacts, cx));
-                window.render_frame(cx);
-                window.click("saved-work-records", cx);
+                open_page(window, RecordKind::Party, cx);
             })
             .expect("record test operation succeeds");
             assert_eq!(
@@ -218,6 +232,7 @@ fn record_pages_fit_at_every_size_and_keep_failed_drafts(cx: &mut TestAppContext
             send(listed(RecordKind::Party));
             settle(cx);
             cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, "record-page-decisions", cx);
                 for (index, _) in KINDS.iter().enumerate() {
                     reveal(window, ("record-kind", index), cx);
                 }
@@ -408,14 +423,7 @@ fn new_work_is_held_until_its_clashes_are_read_and_walled_work_stays_closed(
             .expect("record test operation succeeds");
     };
     cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click("saved-work-records", cx);
-    })
-    .expect("record test operation succeeds");
-    send(listed(RecordKind::Party));
-    settle(cx);
-    cx.update_window(window.into(), |_, window, cx| {
-        window.click(kind_tab(RecordKind::Work), cx);
+        open_page(window, RecordKind::Work, cx);
     })
     .expect("record test operation succeeds");
     // Someone else's work is listed without its name and cannot be opened.
@@ -454,6 +462,7 @@ fn new_work_is_held_until_its_clashes_are_read_and_walled_work_stays_closed(
     .expect("record test operation succeeds");
     send(prepared(RecordKind::Work, &["me", "colleague"]));
     settle(cx);
+    let _ = record_commands(&commands);
     cx.update_window(window.into(), |_, window, cx| {
         fill(window, "record-title", "Acme supply", cx);
         write(
@@ -556,14 +565,7 @@ fn a_plan_asks_for_another_look_when_its_decision_changes(cx: &mut TestAppContex
     }));
     settle(cx);
     cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click("saved-work-records", cx);
-    })
-    .expect("record test operation succeeds");
-    send(listed(RecordKind::Party));
-    settle(cx);
-    cx.update_window(window.into(), |_, window, cx| {
-        window.click(kind_tab(RecordKind::Plan), cx);
+        open_page(window, RecordKind::Plan, cx);
     })
     .expect("record test operation succeeds");
     send(listed(RecordKind::Plan));
@@ -625,4 +627,67 @@ fn a_plan_asks_for_another_look_when_its_decision_changes(cx: &mut TestAppContex
         assert_eq!(window.find("record-accept").disabled(), Some(true));
     })
     .expect("record test operation succeeds");
+}
+
+#[gpui_kit::test]
+fn each_records_shortcut_opens_its_page(cx: &mut TestAppContext) {
+    for (shortcut, expected) in [
+        (
+            "/outside-parties",
+            RecordCommand::Load {
+                kind: RecordKind::Party,
+                offset: 0,
+            },
+        ),
+        (
+            "/pieces-of-work",
+            RecordCommand::Load {
+                kind: RecordKind::Work,
+                offset: 0,
+            },
+        ),
+        (
+            "/packs",
+            RecordCommand::Load {
+                kind: RecordKind::Pack,
+                offset: 0,
+            },
+        ),
+        (
+            "/plans",
+            RecordCommand::Load {
+                kind: RecordKind::Plan,
+                offset: 0,
+            },
+        ),
+        ("/record-language", RecordCommand::LoadSettings),
+    ] {
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| sovra_ui::init(client, cx));
+        let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+            Root::new(cx.new(|cx| Shell::new(0, window, cx)), window, cx)
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("chat-composer-input", cx);
+            window.input(shortcut, cx);
+            window.press("enter", cx);
+            window.render_frame(cx);
+        })
+        .expect("record test operation succeeds");
+        cx.simulate_keystrokes(window.into(), "enter");
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window.find(PANE).visible(),
+                "{shortcut} shows the company records page"
+            );
+        })
+        .expect("record test operation succeeds");
+        let sent = record_commands(&commands);
+        assert!(sent.contains(&expected), "{shortcut} sent {sent:?}");
+        cx.update_window(window.into(), |_, window, _| window.remove_window())
+            .expect("record test operation succeeds");
+    }
 }

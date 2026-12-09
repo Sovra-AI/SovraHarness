@@ -24,7 +24,7 @@ use crate::{
     RuntimeClient,
     design::{self, SovraStyled as _, Surface, TextRole},
     shell::Shell,
-    widgets::record_fields::{input, now, reading, textarea},
+    widgets::record_fields::{input, now, reading, record_pages, textarea},
 };
 
 struct EvidenceInput {
@@ -821,6 +821,7 @@ impl Render for DecisionsView {
             ),
         };
         let mut content = v_flex().w_full().min_w_0().max_w(t.layout.reading_width).mx_auto().gap(t.space.medium)
+            .child(record_pages(&self.shell, None, cx))
             .child(design::page_header("Decisions", "Keep the reasons, evidence and people behind a company decision.", cx))
             .child("Records stay on this computer and are shared by its local accounts. Acceptance records the signed-in account; name-only accounts are not proof of identity.");
         if !matches!(self.page, Page::List) {

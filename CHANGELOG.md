@@ -16,8 +16,9 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 ## [Unreleased]
 
 - **The rest of a company's record: outside parties, separate work, packs and
-  plans.** **Artifacts → Company records** adds four kinds of record beside
-  Decisions, each with a card on Skills. They work for any company; Sovra ships no
+  plans.** The **Decisions** button on Artifacts is now **Company records**. It
+  opens Decisions, and a row at the top of the page leads to four new kinds of
+  record, each with a card on Skills. They work for any company; Sovra ships no
   rules for a market, licence or industry.
   - **Outside parties** (`/outside-parties`): one page per vendor, partner, tool or
     service with the same headings every time (what it is, why we use it, who owns

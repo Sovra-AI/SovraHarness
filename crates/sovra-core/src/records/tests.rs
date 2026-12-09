@@ -711,3 +711,32 @@ fn the_book_folds_lists_open_records_and_errors() {
         Some("Front office Mac")
     );
 }
+
+#[test]
+fn every_record_page_has_a_working_shortcut_and_skills_card() {
+    use crate::skills::{SkillAction, SkillCatalog, SkillKind, builtin_skills};
+    let catalog = SkillCatalog::new(builtin_skills()).unwrap();
+    for (shortcut, page) in [
+        ("/outside-parties", RecordPage::Kind(RecordKind::Party)),
+        ("/pieces-of-work", RecordPage::Kind(RecordKind::Work)),
+        ("/check-new-work", RecordPage::Kind(RecordKind::Work)),
+        ("/packs", RecordPage::Kind(RecordKind::Pack)),
+        ("/plans", RecordPage::Kind(RecordKind::Plan)),
+        ("/record-language", RecordPage::Settings),
+    ] {
+        let invocation = catalog.resolve(shortcut).unwrap().unwrap();
+        assert_eq!(
+            invocation.skill.kind,
+            SkillKind::Action(SkillAction::Records(page)),
+            "{shortcut} opens its page"
+        );
+        let card = invocation.skill.friendly_card_copy();
+        assert!(!card.friendly_title.contains('/'), "{shortcut}: {card:?}");
+        assert!(card.sample_draft.starts_with('/'), "{shortcut}: {card:?}");
+    }
+    // Every kind and the settings page can be reached from Skills.
+    for spec in KINDS {
+        assert!(catalog.skills().iter().any(|skill| skill.kind
+            == SkillKind::Action(SkillAction::Records(RecordPage::Kind(spec.kind)))));
+    }
+}

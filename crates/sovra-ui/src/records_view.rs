@@ -18,16 +18,16 @@ use gpui_kit::{
 use sovra_core::Command;
 use sovra_core::decisions::{DecisionEvidence, DecisionPerson, decision_time};
 use sovra_core::records::{
-    CompanyRecord, Finding, KINDS, KindSpec, LinkChoice, LinkLive, Prepared, RECORD_PAGE_SIZE,
-    RecordBook, RecordCommand, RecordDraft, RecordEvent, RecordKind, RecordLink, RecordPage,
-    RecordSettings, RecordVersion, Section, links,
+    CompanyRecord, Finding, KindSpec, LinkChoice, LinkLive, Prepared, RECORD_PAGE_SIZE, RecordBook,
+    RecordCommand, RecordDraft, RecordEvent, RecordKind, RecordLink, RecordPage, RecordSettings,
+    RecordVersion, Section, links,
 };
 
 use crate::{
     RuntimeClient,
     design::{self, SovraStyled as _, Surface, TextRole},
     shell::Shell,
-    widgets::record_fields::{input, now, reading, textarea},
+    widgets::record_fields::{input, now, reading, record_pages, textarea},
 };
 
 struct SectionInput {
@@ -652,28 +652,6 @@ impl RecordsView {
             (Some(Confirmation::Accept | Confirmation::Close), None) | (None, _) => {}
         }
         cx.notify();
-    }
-
-    fn pages(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
-        let t = design::tokens(cx);
-        let mut row = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
-        for (index, spec) in KINDS.iter().enumerate() {
-            let kind = spec.kind;
-            row = row.child(
-                design::button(("record-kind", index), spec.page, cx)
-                    .selected(self.page != Page::Settings && self.kind == kind)
-                    .disabled(self.pending)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.show(RecordPage::Kind(kind), cx);
-                    })),
-            );
-        }
-        row.child(
-            design::button("record-kind-settings", "Record settings", cx)
-                .selected(self.page == Page::Settings)
-                .disabled(self.pending)
-                .on_click(cx.listener(|view, _, _, cx| view.show(RecordPage::Settings, cx))),
-        )
     }
 
     fn list(&self, book: &RecordBook, cx: &mut Context<Self>) -> gpui_kit::Div {
@@ -1411,7 +1389,15 @@ impl Render for RecordsView {
             .max_w(t.layout.reading_width)
             .mx_auto()
             .gap(t.space.medium)
-            .child(self.pages(cx))
+            .child(record_pages(
+                &self.shell,
+                Some(if self.page == Page::Settings {
+                    RecordPage::Settings
+                } else {
+                    RecordPage::Kind(self.kind)
+                }),
+                cx,
+            ))
             .child(design::page_header(title, about, cx))
             .child("Records stay on this computer and are not sent through Groups. They are saved under the signed-in account; name-only accounts are not proof of identity.");
         if matches!(self.page, Page::Detail | Page::Edit) {

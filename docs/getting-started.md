@@ -81,7 +81,7 @@ tools or group networking; see [network destinations](network.md#network-destina
 
 ## Keep a company decision
 
-Open **Artifacts → Decisions → New decision**, or choose **Record a decision**
+Open **Artifacts → Company records → Decisions → New decision**, or choose **Record a decision**
 under a completed chat reply. Add the question, your company's criteria, quoted
 evidence, a review date and what would end the decision, then save the draft.
 
