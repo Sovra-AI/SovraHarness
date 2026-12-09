@@ -34,6 +34,14 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   with nothing more to press; each install step still asks first. The **Set up**
   button under More does the same. A helper installed a moment ago is found without
   restarting Sovra.
+- **"Ask first" means ask first, whichever helper codes.** Found by trying the real
+  helpers in the app: Grok, Codex and OpenCode can each be set to act without asking,
+  and then never gave Sovra the chance to ask you. Sovra now puts each one in its own
+  ask-before-acting mode for the conversation it opens (your own settings in those
+  programs are left alone), so Sovra's permission setting decides for all of them.
+- **A shell key with no credit no longer stops Claude, Codex or Grok.** If your shell
+  settings hold a pay-as-you-go key and its maker says it has no credit, Sovra says so
+  in one line and sends the same request again with your plan sign-in instead.
 - **Every coding helper can look things up in what Sovra remembers.** Sovra's own
   helper searched memory by exact words only; it now searches the way chat does, by
   meaning as well as by words, and honours the remembering switch and corrections.

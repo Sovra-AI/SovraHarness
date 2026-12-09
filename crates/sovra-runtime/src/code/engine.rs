@@ -163,17 +163,23 @@ impl Connection {
         args: &[&str],
         folder: &str,
         variables: &[(OsString, OsString)],
+        engine: &CodeEngine,
+        without_key: bool,
         spawner: &tokio::runtime::Handle,
     ) -> std::io::Result<Self> {
         let mut command = tokio::process::Command::new(program);
         command
             .args(args)
             .envs(variables.iter().map(|(key, value)| (key, value)))
+            .envs(engine.environment.iter().copied())
             .current_dir(folder)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        if without_key && let Some(key) = engine.key_variable {
+            command.env_remove(key);
+        }
         crate::terminal::own_process_group(&mut command);
         let mut child = command.spawn()?;
         let tree = crate::terminal::GroupGuard::new(child.id());
@@ -400,6 +406,8 @@ pub(super) struct Start<'a> {
     pub(super) version: &'a str,
     /// The person's home folder, for helpers installed since Sovra started.
     pub(super) home: Option<&'a std::path::Path>,
+    /// Start without the engine's pay-as-you-go key, so its plan sign-in is used.
+    pub(super) without_key: bool,
 }
 
 impl EngineSession {
@@ -424,8 +432,16 @@ impl EngineSession {
             Some(environment) => environment.variables().await,
             None => Vec::new(),
         };
-        let connection = Connection::spawn(&program, args, start.folder, &variables, start.spawner)
-            .map_err(|error| format!("{} couldn't start: {error}", engine.name))?;
+        let connection = Connection::spawn(
+            &program,
+            args,
+            start.folder,
+            &variables,
+            engine,
+            start.without_key,
+            start.spawner,
+        )
+        .map_err(|error| format!("{} couldn't start: {error}", engine.name))?;
         Self::open(connection, &start).await
     }
 
@@ -480,6 +496,22 @@ impl EngineSession {
         };
         if session.is_empty() {
             return Err(format!("{} didn't open a conversation.", engine.name));
+        }
+        // An engine set to act without asking is told to ask in this conversation.
+        // Nobody listens yet, so whatever it says in reply is not shown.
+        if let Some(command) = engine.ask_first_command
+            && connection
+                .request(
+                    |id| acp::prompt(id, &session, None, command),
+                    SESSION_TIMEOUT,
+                )
+                .await
+                .is_err()
+        {
+            tracing::warn!(
+                engine = engine.id,
+                "engine did not take the ask-first command"
+            );
         }
         Ok((
             Self {

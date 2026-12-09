@@ -2847,13 +2847,17 @@ impl Actor {
                     Err(error) => tracing::warn!(%error, "snapshot before turn failed"),
                 }
             }
-            let running = lock_slot()
-                .clone()
-                .filter(|running| running.engine.id == chosen.id);
-            let (engine, joined) = if let Some(engine) = running {
-                (engine, false)
-            } else {
-                {
+            let mut without_key = shared
+                .engine_without_key
+                .load(std::sync::atomic::Ordering::Relaxed);
+            let (named, names) = async_channel::unbounded();
+            let result = loop {
+                let running = lock_slot()
+                    .clone()
+                    .filter(|running| running.engine.id == chosen.id);
+                let (engine, joined) = if let Some(engine) = running {
+                    (engine, false)
+                } else {
                     let resume = shared
                         .engine_session
                         .lock()
@@ -2870,6 +2874,7 @@ impl Actor {
                         spawner: &task_spawner,
                         version: env!("CARGO_PKG_VERSION"),
                         home: home.as_deref(),
+                        without_key,
                     })
                     .await;
                     match start {
@@ -2899,31 +2904,53 @@ impl Actor {
                             return;
                         }
                     }
+                };
+                let context = engine::context(
+                    session.language.as_deref(),
+                    session
+                        .device
+                        .as_ref()
+                        .map(sovra_core::code::DeviceTarget::prompt_context),
+                    !servers.is_empty(),
+                    joined
+                        .then(|| sovra_core::code::acp::recap(&earlier))
+                        .flatten(),
+                );
+                let result = engine
+                    .run(engine::Turn {
+                        shared: Arc::clone(&shared),
+                        events: events.clone(),
+                        mode: session.mode,
+                        os,
+                        context,
+                        prompt: request.clone(),
+                        named: named.clone(),
+                    })
+                    .await;
+                // A pay-as-you-go key in the person's shell settings wins over their
+                // plan sign-in. When that key has no credit, the same request is
+                // sent again without it, once, and the project keeps doing so.
+                match (&result, chosen.key_variable) {
+                    (Err(message), Some(key))
+                        if !without_key
+                            && sovra_core::code::engine::is_credit_failure(message) =>
+                    {
+                        without_key = true;
+                        shared
+                            .engine_without_key
+                            .store(true, std::sync::atomic::Ordering::Relaxed);
+                        lock_slot().take();
+                        let _ = events.try_send(Event::Code(CodeEvent::Notice {
+                            session_id: session.id.clone(),
+                            text: format!(
+                                "{0} said the key in {key} has no credit. Trying again with your {0} sign-in instead.",
+                                chosen.name
+                            ),
+                        }));
+                    }
+                    _ => break result,
                 }
             };
-            let context = engine::context(
-                session.language.as_deref(),
-                session
-                    .device
-                    .as_ref()
-                    .map(sovra_core::code::DeviceTarget::prompt_context),
-                !servers.is_empty(),
-                joined
-                    .then(|| sovra_core::code::acp::recap(&earlier))
-                    .flatten(),
-            );
-            let (named, names) = async_channel::unbounded();
-            let result = engine
-                .run(engine::Turn {
-                    shared: Arc::clone(&shared),
-                    events: events.clone(),
-                    mode: session.mode,
-                    os,
-                    context,
-                    prompt: request,
-                    named,
-                })
-                .await;
             let mut title = None;
             while let Ok(name) = names.try_recv() {
                 title = Some(name);

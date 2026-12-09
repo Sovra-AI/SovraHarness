@@ -720,3 +720,44 @@ fn opencodes_one_line_knowledge_search_is_recognised_and_nothing_wider_is() {
         );
     }
 }
+
+#[test]
+fn a_step_that_only_mentions_the_search_is_not_the_search() {
+    let mut fold = Fold::new(ROOT);
+    // Recorded from Grok: it looks the tool up before it calls it.
+    let lookup = calls(fold.apply(&json!({
+        "sessionUpdate": "tool_call", "toolCallId": "g1", "kind": "search",
+        "title": "Search tools: sovra search_knowledge",
+        "rawInput": { "query": "sovra search_knowledge" },
+    })));
+    assert_eq!(lookup.summary, "Search tools: sovra search_knowledge");
+    let search = calls(fold.apply(&json!({
+        "sessionUpdate": "tool_call", "toolCallId": "g2", "title": "sovra__search_knowledge",
+        "rawInput": { "arguments": { "query": "favourite editor" } },
+    })));
+    assert_eq!(search.summary, "Search memory for favourite editor");
+}
+
+#[test]
+fn a_file_named_only_in_the_request_is_still_judged_by_its_place() {
+    let mut fold = Fold::new(ROOT);
+    // Recorded from OpenCode: no locations, the path is in what it was asked to write.
+    let inside = ask(
+        &mut fold,
+        json!({ "toolCallId": "o1", "kind": "edit", "title": "oc.txt", "rawInput": { "path": "oc.txt", "content": "hi" } }),
+    );
+    assert_eq!(
+        inside.actions,
+        [ToolAction::Edit(ProjectPath::Inside("oc.txt".into()))]
+    );
+    assert_eq!(verdict(&inside, PermissionMode::Auto), Decision::Allow);
+    assert!(matches!(
+        verdict(&inside, PermissionMode::Manual),
+        Decision::Ask(_)
+    ));
+    let outside = ask(
+        &mut fold,
+        json!({ "toolCallId": "o2", "kind": "edit", "title": "x", "rawInput": { "file_path": "/etc/hosts" } }),
+    );
+    assert_ne!(verdict(&outside, PermissionMode::Auto), Decision::Allow);
+}

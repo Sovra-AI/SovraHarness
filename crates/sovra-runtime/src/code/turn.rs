@@ -94,6 +94,9 @@ pub(super) struct Shared {
     /// Another engine's own conversation for this project (engine id, its session
     /// id), saved so the conversation can be reopened after a restart.
     pub(super) engine_session: Mutex<Option<(String, String)>>,
+    /// The engine's pay-as-you-go key had no credit, so this project starts the
+    /// engine without it and the person's plan sign-in is used.
+    pub(super) engine_without_key: AtomicBool,
 }
 
 impl Shared {
@@ -157,6 +160,7 @@ impl Shared {
             notices: Mutex::new(Vec::new()),
             wake: Mutex::new(None),
             engine_session: Mutex::new(None),
+            engine_without_key: AtomicBool::new(false),
         }
     }
 

@@ -615,18 +615,34 @@ impl Fold {
         {
             partial.command = Some(command.to_owned());
         }
+        // The step is the search itself only when its name is the tool's name; a
+        // step that merely mentions the tool (looking it up, say) is not.
         if [text(update, "title"), text(update, "name")]
             .into_iter()
             .flatten()
-            .any(|name| name.contains(KNOWLEDGE_TOOL))
+            .any(names_knowledge_tool)
         {
             partial.knowledge = true;
         }
         if let Some(query) = raw
-            .and_then(|raw| text(raw, "query"))
+            .and_then(|raw| {
+                text(raw, "query")
+                    .or_else(|| raw.get("arguments").and_then(|inner| text(inner, "query")))
+                    .or_else(|| raw.get("input").and_then(|inner| text(inner, "query")))
+            })
             .filter(|query| !query.trim().is_empty())
         {
             partial.query = Some(query.to_owned());
+        }
+        // An engine that names the file only in what it was asked to write.
+        if partial.paths.is_empty()
+            && let Some(path) = raw.and_then(|raw| {
+                text(raw, "path")
+                    .or_else(|| text(raw, "file_path"))
+                    .or_else(|| text(raw, "filePath"))
+            })
+        {
+            partial.paths = vec![path.to_owned()];
         }
         // An engine that reaches tool servers through a code step (`OpenCode`) names
         // the search inside that code.
@@ -843,6 +859,13 @@ fn knowledge_code(code: &str) -> Option<String> {
         });
     let query = &rest[..end];
     (limit_only && !query.contains(['\\', '$'])).then(|| query.to_owned())
+}
+
+/// Whether a step's name is Sovra's knowledge search as an engine names a tool
+/// from a server: one word ending in the tool's name (`mcp__sovra__search_knowledge`).
+fn names_knowledge_tool(name: &str) -> bool {
+    let name = name.trim().trim_matches('`');
+    !name.contains(char::is_whitespace) && name.ends_with(KNOWLEDGE_TOOL)
 }
 
 fn changing(action: &str, resource: &str) -> ToolAction {

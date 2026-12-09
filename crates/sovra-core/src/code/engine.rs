@@ -40,6 +40,17 @@ pub struct CodeEngine {
     pub setup_prompt: &'static str,
     /// Said when the helper answers that nobody is signed in.
     pub sign_in_hint: &'static str,
+    /// A command sent once when a conversation opens, for an engine that would
+    /// otherwise act without asking: it makes the engine ask, so Sovra's permission
+    /// setting decides.
+    pub ask_first_command: Option<&'static str>,
+    /// Settings given to the engine's program when it starts, for an engine that
+    /// takes its "ask before acting" rule that way.
+    pub environment: &'static [(&'static str, &'static str)],
+    /// The shell setting that holds a pay-as-you-go key for this engine. When that
+    /// key has no credit, Sovra starts the engine without it so the person's plan
+    /// sign-in is used instead.
+    pub key_variable: Option<&'static str>,
 }
 
 /// The name of the helper built into Sovra, wherever a helper is named.
@@ -70,6 +81,9 @@ pub const ENGINES: &[CodeEngine] = &[
         setup_skill: "set-up-claude",
         setup_prompt: "Set up Claude as my coding helper on this computer.",
         sign_in_hint: "Claude isn't signed in on this computer yet. Open Plugins, choose Claude, and press Sign in.",
+        ask_first_command: None,
+        environment: &[],
+        key_variable: Some("ANTHROPIC_API_KEY"),
     },
     CodeEngine {
         id: "codex",
@@ -90,6 +104,9 @@ pub const ENGINES: &[CodeEngine] = &[
         setup_skill: "set-up-codex",
         setup_prompt: "Set up Codex as my coding helper on this computer.",
         sign_in_hint: "Codex isn't signed in on this computer yet. Open Plugins, choose Codex, and press Sign in.",
+        ask_first_command: None,
+        environment: &[],
+        key_variable: Some("OPENAI_API_KEY"),
     },
     CodeEngine {
         id: "grok",
@@ -104,6 +121,11 @@ pub const ENGINES: &[CodeEngine] = &[
         setup_skill: "set-up-grok",
         setup_prompt: "Set up Grok as my coding helper on this computer.",
         sign_in_hint: "Grok isn't signed in on this computer yet. Open Plugins, choose Grok, and press Sign in.",
+        // Grok can be set to approve everything by itself; this turns that off for
+        // the conversation Sovra opens, and leaves the person's own setting alone.
+        ask_first_command: Some("/always-approve off"),
+        environment: &[],
+        key_variable: Some("XAI_API_KEY"),
     },
     CodeEngine {
         id: "opencode",
@@ -118,8 +140,29 @@ pub const ENGINES: &[CodeEngine] = &[
         setup_skill: "set-up-opencode",
         setup_prompt: "Set up OpenCode as my coding helper on this computer.",
         sign_in_hint: "OpenCode has no AI service connected yet. Open Plugins, choose OpenCode, and press Sign in.",
+        ask_first_command: None,
+        // OpenCode edits and runs commands unasked unless its settings say to ask.
+        environment: &[(
+            "OPENCODE_CONFIG_CONTENT",
+            r#"{"permission":{"edit":"ask","bash":"ask"}}"#,
+        )],
+        key_variable: None,
     },
 ];
+
+/// Whether an engine's failure is about money: a key with no credit, a plan out
+/// of quota. Engines word it differently; these are the words they share.
+pub fn is_credit_failure(message: &str) -> bool {
+    let message = message.to_lowercase();
+    [
+        "credit balance",
+        "insufficient credit",
+        "insufficient_quota",
+        "billing",
+    ]
+    .iter()
+    .any(|words| message.contains(words))
+}
 
 /// Folders under the person's home folder where these helpers install themselves.
 /// Sovra looks here as well as on the `PATH` it read when it started, so a helper
@@ -274,11 +317,11 @@ pub const MAX_ENGINE_CHOICES: usize = 40;
 /// `None` leaves the engine as it is.
 pub fn engine_mode(offered: &[String], mode: PermissionMode) -> Option<&str> {
     let wanted: &[&str] = match mode {
-        PermissionMode::Plan => &["plan"],
+        PermissionMode::Plan => &["plan", "read-only"],
         PermissionMode::Manual
         | PermissionMode::AcceptEdits
         | PermissionMode::Auto
-        | PermissionMode::Bypass => &["default", "ask", "manual"],
+        | PermissionMode::Bypass => &["default", "ask", "manual", "read-only"],
     };
     wanted.iter().find_map(|id| {
         offered
@@ -359,6 +402,18 @@ mod tests {
     }
 
     #[test]
+    fn a_money_failure_is_told_apart_from_other_failures() {
+        assert!(is_credit_failure(
+            "Internal error: Credit balance is too low"
+        ));
+        assert!(is_credit_failure(
+            "You exceeded your current quota (insufficient_quota)"
+        ));
+        assert!(!is_credit_failure("Authentication required"));
+        assert!(!is_credit_failure("The model is overloaded"));
+    }
+
+    #[test]
     fn engine_ids_are_unique_and_plain() {
         let mut ids: Vec<_> = ENGINES.iter().map(|engine| engine.id).collect();
         ids.sort_unstable();
@@ -393,6 +448,12 @@ mod tests {
         );
         assert_eq!(engine_mode(&offered, PermissionMode::Plan), Some("plan"));
         assert_eq!(engine_mode(&[], PermissionMode::Plan), None);
+        // Codex's adapter: its ask-before-editing mode is called read-only.
+        let codex: Vec<String> = ["read-only", "workspace-write", "agent", "agent-full-access"]
+            .map(str::to_owned)
+            .into();
+        assert_eq!(engine_mode(&codex, PermissionMode::Auto), Some("read-only"));
+        assert_eq!(engine_mode(&codex, PermissionMode::Plan), Some("read-only"));
         assert_eq!(
             engine_mode(&["build".to_owned()], PermissionMode::Auto),
             None
