@@ -140,18 +140,23 @@ the only download for fifteen days while 173 commits waited. Every agent owns pr
 - **Check on every task.** `cargo xtask ci` ends with a `Release status` block (or run
   `cargo xtask release-status`; it needs no network). Quote its first line in your final
   report. **DUE** means changes have waited 7 days, **OVERDUE** 14 days. When it says either,
-  cutting the release is part of finishing your task, unless the user has said to hold
-  releases. Say which version you released, or why you could not.
+  preparing the release is part of finishing your task, unless the user has said to hold
+  releases: make the release commit below and put it first in your report. Push it to
+  `main` yourself when the user asked for the release or told you to land your work on
+  `main`; otherwise hand it over ready to push ([Worktree first](#worktree-first-every-coding-environment):
+  never merge into `main` silently). Say which version, or why you could not.
 - **Release sooner when it matters.** A fix for something broken in the published download
   goes out the same day. A finished feature may go as soon as `main` is green. At most one
   release a day; never bump when nothing is under **Unreleased**.
-- **One command, its own commit.** From a checkout at the tip of `origin/main` whose CI run
-  is green (`gh run list --workflow ci.yml --branch main --limit 1`):
+- **One command, its own commit.** In a worktree on its own branch (`release/X.Y.Z`) at the
+  tip of `origin/main`, whose CI run is green
+  (`gh run list --workflow ci.yml --branch main --limit 1`):
   1. `cargo xtask release` (it picks the number; `--dry-run` to look first)
   2. `git add Cargo.toml Cargo.lock CHANGELOG.md`
-  3. `git commit -m "🔖 release: SovraHarness X.Y.Z"` and push to `main`
+  3. `git commit -m "🔖 release: SovraHarness X.Y.Z"`
+  4. `git push origin HEAD:main` (a fast-forward; never force)
 
-  That push builds and publishes installers for three platforms. Never edit the version by
+  Step 4 builds and publishes installers for three platforms. Never edit the version by
   hand, and never mix a release with other changes.
 - **Which number:** any new feature, removal or changed behaviour → minor (`0.9.0 → 0.10.0`);
   only fixes → patch (`0.9.0 → 0.9.1`). `1.0.0` and every major version is the owner's

@@ -101,7 +101,8 @@ Three things say when a release is due, so it cannot go unnoticed again:
 
 ## Cut a release
 
-1. Be on an up-to-date `main` whose CI run is green
+1. Work in a [worktree](development.md#agent-worktrees) on its own branch
+   (`release/X.Y.Z`) at the tip of `origin/main`, whose CI run is green
    (`gh run list --workflow ci.yml --branch main --limit 1`). The release reruns
    CI on its own commit and publishes nothing if that fails, hours later.
 2. Run `cargo xtask release`. It picks the version from the commits since the
@@ -113,7 +114,9 @@ Three things say when a release is due, so it cannot go unnoticed again:
    working tree has other changes: a release is its own commit.
 3. Read the new changelog section once. It becomes the release page on GitHub,
    so it should make sense to someone deciding whether to download.
-4. Commit exactly those three files and push to `main`:
+4. Commit exactly those three files and push to `main` as a fast-forward. The
+   push is the decision to publish: an agent makes it when asked to release or
+   to land its work on `main`, and otherwise hands the commit over ready to push.
 
    ```sh
    git add Cargo.toml Cargo.lock CHANGELOG.md
