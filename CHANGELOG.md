@@ -46,6 +46,11 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 - **Build maintenance:** update the pinned tool installer action to 2.90.12 and
   Azure sign-in action to 3.1.0, keeping the existing release signing settings.
 
+- Group-runtime checks retain a group list received before a roster update,
+  so release validation does not depend on which event arrives first. The
+  fixture still waits for fresh state after another command and keeps its
+  existing time limits and assertions.
+
 - Release preparation also recognizes removal-only batches. Removing a
   capability needs a minor version before 1.0 and an explicit compatibility
   decision afterward, even when the commit has no breaking-change marker.
