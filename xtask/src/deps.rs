@@ -128,6 +128,18 @@ const EXTERNAL_OWNERS: &[(&str, &str, &str)] = &[
         "incoming MCP sessions own async IO and cancellation in the runtime",
     ),
     ("gpui-kit", "sovra-ui", "GPUI is confined to sovra-ui"),
+    // Browser views are a rendering concern; installed bytes and checked bridge
+    // messages still cross core's protocol, with persistence and tool IO in runtime.
+    (
+        "wry",
+        "sovra-ui",
+        "native plugin workspace views are confined to sovra-ui",
+    ),
+    (
+        "gtk",
+        "sovra-ui",
+        "only the Linux webview event source needs GTK integration",
+    ),
     (
         "whatsapp-rust",
         "sovra-whatsapp",

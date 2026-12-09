@@ -1,0 +1,181 @@
+# Interactive plugin workspaces
+
+A plugin workspace is a packaged interactive page inside Sovra: a chart, planning
+board, calculator or other focused tool. Ordinary skills and saved artifacts keep
+their existing behavior. Saved HTML is still previewed as source or opened in an
+external browser; saving an artifact never makes it an executable plugin.
+
+Open **Skills → Add extra tools, charts and planning boards → Try the example**,
+or type `/plugins` or `/workspaces`. **Try in chat** prepares the same shortcut;
+press **Send** to open it. In Plugins, try **Sample price chart** or **Project board**.
+These examples are included in Sovra and need no account, model or download.
+Review the permission card, choose **Allow and turn on**, and the sample opens.
+The price chart uses invented companies and prices; it has no trading or brokerage
+connection. The project board demonstrates the same host with an unrelated task.
+
+For another plugin, add its public GitHub repository, review what it brings, turn
+it on, and choose **Open workspace**. The person installing it needs no compiler,
+Node, package manager or local web server. Publishers bundle their page in advance.
+
+Sovra owns the surrounding controls, permission review, saved data and recovery.
+**Back to Plugins** returns to the library. **Reopen** creates a fresh view of the
+currently approved package. Save unfinished changes inside the page first.
+**Save a copy** puts the workspace's last saved data in saved work as JSON. It
+waits for the ordinary artifact-save result and does not execute that copy.
+
+## Publisher contract: API 3
+
+Put `sovra-workspace.json` at the repository root. The workspace can stand alone;
+it needs no dummy skill or WebAssembly module. To offer tools as well, include
+the existing [API 2 code manifest and module](plugins.md#publisher-contract-code-api-version-2).
+The assembled package uses `api_version: 3` whenever it carries a workspace.
+
+```text
+sovra-workspace.json
+workspace/
+  index.html
+  app.js
+  styles.css
+```
+
+The manifest fields are:
+
+| Field | Meaning |
+| --- | --- |
+| `api_version` | Exactly `3` |
+| `title` | A short, plain-English name |
+| `description` | What the page helps the person do |
+| `entry` | An included HTML path, such as `workspace/index.html` |
+| `state_version` | A positive integer naming this version's data format |
+| `assets` | An object mapping each included path to its lowercase SHA-256 digest |
+
+Use the [workspace manifest schema](../schemas/plugin-workspace-v3.schema.json)
+while authoring. The core validator additionally checks byte limits, safe paths,
+case collisions, an included entry point and exact checksums. Unknown fields are
+rejected. The old catalog format remains API 1; it cannot download executable UI.
+
+Only listed files are fetched, all at the same Git commit. There can be at most
+64 files, 512 KB per file and 2 MB together. Supported files are UTF-8 HTML,
+JavaScript, CSS, JSON, SVG and text. Paths start with `workspace/`; absolute paths,
+dot segments, hidden components, encoded separators, queries, fragments, Windows
+reserved names and symlinks are refused. A missing, oversized or changed file
+fails the whole install. No scripts run while a package is being checked.
+
+Use external scripts and local stylesheets, as the examples do. Inline scripts,
+`eval`, workers, frames, form submissions and remote assets are blocked by the
+host policy. Bundle libraries and their notices; do not load a CDN or remote font.
+The two [example bundles](../examples/plugin-workspaces/) use no third-party chart
+library. `python3 examples/plugin-workspaces/build.py` refreshes their shared CSS
+and manifest hashes after editing. This is a publisher step, never an installer step.
+
+## Small, versioned bridge
+
+Sovra injects a frozen `window.sovra` object before the page's scripts:
+
+```js
+const saved = await sovra.readState();
+let revision = saved.revision;
+const updated = await sovra.saveState({ note: "Keep this" }, revision);
+revision = updated.revision;
+const answer = await sovra.callTool("declared_tool_name", { question: "Example" });
+```
+
+`readState` and `saveState` return `{ revision, value }`. `value` must be a JSON
+object no larger than 64 KB. Save includes the revision read by that view. A
+conflict leaves both the newer saved value and the current onscreen draft intact;
+the page must explain it and preserve the draft. Writes are private and atomic.
+Unreadable data is kept and reported, never replaced with an empty object.
+
+`callTool` calls only tools declared by the same approved package's WebAssembly
+module. It does not route through a model or expose arbitrary Sovra commands,
+other plugins, an account credential store or filesystem paths. Arguments are a
+bounded JSON object; the tool is responsible for its domain-specific validation.
+Results are bounded to 64 KB. Any network access uses the existing checked HTTPS
+host broker, with cancellation tied to the workspace. This bridge does not add
+authenticated stock feeds, broker orders or other account connectors.
+
+The wire envelope is version `1`, a positive `request_id`, and one `action`:
+`read_state`, `save_state` or `call_tool`. Identity and permission come from the
+view that sent the request. A page cannot name another plugin or session in its
+message. Unknown fields and actions are refused. At most four sessions are open,
+one action runs per session, and at most two workspace tools execute concurrently.
+The injected helper serializes calls. After an unanswered request times out, it
+requires reopening before another change; it does not silently retry side effects.
+The native callback independently limits each browser to one unanswered message
+before it reaches Sovra's command queue. Sending another early, or exceeding the
+message size limit, closes the session. Calling the raw browser IPC cannot bypass
+that limit.
+
+## Theme, layout and accessibility
+
+The host supplies the current native colors as `--sovra-background`,
+`--sovra-foreground`, `--sovra-muted`, `--sovra-muted-foreground`, `--sovra-border`,
+`--sovra-primary`, `--sovra-primary-foreground`, `--sovra-chart-one` and
+`--sovra-chart-two`. It also sets root text size, color scheme and
+`data-reduce-motion`, and dispatches `sovra-theme` on changes. Theme values come
+from the native design system, not an independent browser theme.
+
+Use semantic HTML controls with visible labels, keyboard focus, status messages
+and alternatives to graphics. Adapt to the containing pane and use rem-based
+spacing. Keep advanced controls behind **More tools**. Check the minimum window,
+a wide window, both themes and 200% text. A permission granted to execute an
+interface does not establish that the publisher's HTML is accessible.
+
+## Lifecycle and platform boundary
+
+Turning a plugin off, removing it or accepting an update revokes existing
+workspace sessions before waiting for the plugin worker. New requests stop and
+in-flight network requests are cancelled. Code already executing without IO can
+finish within its existing sandbox budget. Closing a view does not cancel an
+external operation that a service already accepted.
+
+Saved data is scoped to the plugin ID and `state_version`, outside the immutable
+package cache. Removing a package keeps that data and saved artifacts. Changing
+`state_version` starts a separate data namespace and requires renewed approval;
+the old namespace stays intact. There is no automatic data migration. A publisher
+must keep a data version backward compatible. Update review identifies interface
+and data-version changes. A runtime crash offers **Reopen** and keeps saved data.
+
+The native adapter uses [Wry 0.58.2](https://docs.rs/wry/0.58.2/wry/) directly
+through GPUI's window handle, preserving the pinned GPUI version. Child views are
+supported on macOS, Windows with WebView2, and Linux with WebKitGTK under X11.
+Windows installers declare the WebView2 prerequisite and can install it when
+missing; standalone executables rely on an existing runtime.
+Wry's child-view API does not support a non-GTK Wayland parent; Sovra reports the
+unsupported setup rather than pretending a browser opened. Linux build setup
+installs `libwebkit2gtk-4.1-dev`; installed Linux systems need the corresponding
+WebKitGTK 4.1 runtime, including when using the current AppImage. Missing shared
+libraries can prevent Sovra from starting at all. Browser state is ephemeral;
+durable workspace data belongs
+to the checked host bridge.
+
+The native view disables downloads, new windows, browser permission grants and
+navigation after its initial entry page. Use the native **Reopen** control for a
+fresh document and session; an in-page reload cannot reuse the old bridge.
+Every served asset receives a restrictive
+Content Security Policy, no-referrer and no-sniff headers. The host also removes
+worker and WebRTC constructors at document start. Browser security depends on the
+installed system engine; header checks alone do not establish sandbox isolation.
+Native overlays, focus, input methods, accessibility, network denial and process
+recovery need real-platform verification in addition to headless tests. Outstanding
+platform work is tracked only in the [roadmap](roadmap.md).
+
+## Browser regression checks
+
+With Python Playwright 1.59.0 and Google Chrome already installed, run:
+
+```sh
+python3 examples/plugin-workspaces/test_browser.py
+```
+
+This uses isolated headless browser contexts, the shipped assets and injected
+bridge, and the production Content Security Policy. All requests are intercepted;
+the test creates no server and uses no accounts or live prices. It exercises
+add/move/save/reopen, save failure and retry, delayed loading, accessible controls,
+keyboard focus after moving a task or changing the watchlist,
+compact, intermediate and wide panes, both themes, enlarged text, inert saved text and blocked
+network access. Its in-memory host replaces only the persistence boundary.
+
+These checks complement `cargo xtask ci` and Development MCP verification. They
+do not verify Rust persistence, permission enforcement, native browser embedding,
+WebKit/WebView2 behavior, platform keyboard routing or native overlay ordering.

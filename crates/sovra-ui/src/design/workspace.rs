@@ -1,0 +1,34 @@
+//! The native theme handed to packaged plugin interfaces. Views never keep a
+//! second theme; each render compares this projection with what the browser saw.
+
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::{App, Hsla, Window};
+
+pub(crate) fn browser_theme(window: &Window, cx: &App) -> serde_json::Value {
+    let theme = cx.theme();
+    let css = |color: Hsla| {
+        format!(
+            "hsla({}deg, {}%, {}%, {})",
+            color.h * 360.,
+            color.s * 100.,
+            color.l * 100.,
+            color.a
+        )
+    };
+    serde_json::json!({
+        "font_size": f32::from(window.rem_size()),
+        "dark": theme.is_dark(),
+        "reduce_motion": cx.reduce_motion(),
+        "colors": {
+            "--sovra-background": css(theme.background),
+            "--sovra-foreground": css(theme.foreground),
+            "--sovra-muted": css(theme.muted),
+            "--sovra-muted-foreground": css(theme.muted_foreground),
+            "--sovra-border": css(theme.border),
+            "--sovra-primary": css(theme.primary),
+            "--sovra-primary-foreground": css(theme.primary_foreground),
+            "--sovra-chart-one": css(theme.chart_1),
+            "--sovra-chart-two": css(theme.chart_2)
+        }
+    })
+}

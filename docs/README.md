@@ -33,6 +33,7 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 | Work with repositories and issues | [GitHub](github.md) |
 | Link S3 buckets, Azure containers or WebDAV file servers | [Online storage](online-storage.md) |
 | Download plugins or publish a catalog | [Plugin contract and GitHub Pages](plugins.md) |
+| Use or build an interactive plugin page | [Plugin workspaces](plugin-workspaces.md) |
 | Add external tools | [MCP servers](connected-services.md) |
 | Set up or check a Raspberry Pi | [Raspberry Pi plugins](raspberry-pi.md) |
 | Allow local commands | [Terminal](terminal.md) |

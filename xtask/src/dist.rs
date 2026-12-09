@@ -76,7 +76,25 @@ pub(crate) fn run(root: &Path) -> anyhow::Result<()> {
         .arg(&stage)
         .arg("--outputDir")
         .arg(&output);
-    if cfg!(target_os = "macos") {
+    configure_platform_package(&mut package, root, &output, std::env::consts::OS)?;
+    crate::run(&mut package)?;
+    let installer = find_installer(&output, extension)?;
+    println!("\nInstaller: {}", installer.display());
+    println!("Local build: verify signing/notarization before distributing to other computers.");
+    Ok(())
+}
+
+fn configure_platform_package(
+    package: &mut Command,
+    root: &Path,
+    output: &Path,
+    os: &str,
+) -> anyhow::Result<()> {
+    if os == "windows" {
+        // Setup provisions the system browser even on a clean Windows install.
+        package.args(["--framework", "webview2"]);
+    }
+    if os == "macos" {
         let plist = output.join("Sovra-Info.plist");
         let template = std::fs::read_to_string(root.join("packaging/macos/Info.plist.in"))?;
         std::fs::write(
@@ -98,10 +116,6 @@ pub(crate) fn run(root: &Path) -> anyhow::Result<()> {
             .arg("--signEntitlements")
             .arg(root.join("packaging/macos/sovra.entitlements"));
     }
-    crate::run(&mut package)?;
-    let installer = find_installer(&output, extension)?;
-    println!("\nInstaller: {}", installer.display());
-    println!("Local build: verify signing/notarization before distributing to other computers.");
     Ok(())
 }
 
@@ -141,6 +155,54 @@ fn find_installer(output: &Path, extension: &str) -> anyhow::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn platform_packages_keep_voice_permission_and_provision_the_workspace_browser() {
+        let root = crate::root().expect("package tests run from the workspace");
+        let output = std::env::temp_dir().join(format!(
+            "sovra-platform-package-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&output).expect("package test output");
+        for os in ["windows", "macos", "linux"] {
+            let mut command = Command::new("vpk");
+            configure_platform_package(&mut command, &root, &output, os)
+                .expect("platform package arguments");
+            let args: Vec<_> = command.get_args().collect();
+            let has_browser = args
+                .windows(2)
+                .any(|pair| pair == ["--framework", "webview2"]);
+            assert_eq!(has_browser, os == "windows");
+            if os == "macos" {
+                let plist = output.join("Sovra-Info.plist");
+                assert!(
+                    args.windows(2)
+                        .any(|pair| { pair[0] == "--plist" && pair[1] == plist.as_os_str() })
+                );
+                let entitlements = root.join("packaging/macos/sovra.entitlements");
+                assert!(args.windows(2).any(|pair| {
+                    pair[0] == "--signEntitlements" && pair[1] == entitlements.as_os_str()
+                }));
+                let contents = std::fs::read_to_string(plist).expect("generated app identity");
+                assert!(contents.contains("NSMicrophoneUsageDescription"));
+                assert!(contents.contains("com.sovra.harness"));
+                assert!(contents.contains(env!("CARGO_PKG_VERSION")));
+                assert!(!contents.contains("@VERSION@"));
+                assert!(!contents.contains("@SHORT_VERSION@"));
+                assert!(!contents.contains("@ICON@"));
+            }
+        }
+        std::fs::remove_dir_all(output).expect("remove package test output");
+        let (_, workflow) = shipped_release_sources();
+        let windows = workflow
+            .split_once("if [[ \"$RUNNER_OS\" == \"Windows\" ]]; then")
+            .expect("Windows prerequisites do not depend on signing secrets")
+            .1;
+        let (before_signing, _) = windows
+            .split_once("if [[ \"$HAS_WIN_SIGNING\" == \"true\" ]]; then")
+            .expect("signing remains optional");
+        assert!(before_signing.contains("ARGS+=(--framework webview2)"));
+    }
 
     #[test]
     fn maps_supported_platforms_and_rejects_unknown_targets() {

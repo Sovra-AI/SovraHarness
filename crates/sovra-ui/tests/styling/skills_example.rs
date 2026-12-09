@@ -234,3 +234,74 @@ fn the_raspberry_pi_skill_opens_its_board_choice_on_plugins(cx: &mut TestAppCont
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn workspace_skill_and_shortcut_open_the_same_examples_without_granting_access(
+    cx: &mut TestAppContext,
+) {
+    let (client, commands, _events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let skill = builtin_skills()
+        .into_iter()
+        .find(|skill| skill.name == "plugins")
+        .unwrap();
+    let mut shell = None;
+    let window = cx.open_window(size(px(2560.), px(1440.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        for shortcut in ["/workspaces", "/plugins"] {
+            shell.update(cx, |shell, cx| {
+                shell.select_tab(NavTab::Chat, cx);
+                shell.fill_composer_draft(shortcut, window, cx);
+                // Enter first accepts the native slash suggestion; the next
+                // submit runs the selected action through the normal path.
+                shell.submit_composer(window, cx);
+                assert_eq!(shell.workspace().active_tab, NavTab::Chat);
+                shell.submit_composer(window, cx);
+            });
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Plugins);
+            assert!(
+                window
+                    .try_find(("plugin-workspace-example", 0usize))
+                    .is_some()
+            );
+        }
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
+        window.render_frame(cx);
+        window.click("skill-search", cx);
+        window.input("planning boards", cx);
+        window.render_frame(cx);
+        for action in ["skill-use", "skill-try-example"] {
+            shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
+            window.render_frame(cx);
+            let index = card_index(window, &skill);
+            window.click((action, index), cx);
+            if action == "skill-use" {
+                assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
+                shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+            }
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Plugins);
+            assert!(
+                window
+                    .try_find(("plugin-workspace-example", 1usize))
+                    .is_some()
+            );
+        }
+        assert!(
+            !std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                command,
+                sovra_core::Command::Plugins(
+                    sovra_core::plugins::PluginCommand::AllowCode { .. }
+                        | sovra_core::plugins::PluginCommand::Workspace(_)
+                )
+            ))
+        );
+    })
+    .unwrap();
+}

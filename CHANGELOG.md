@@ -15,6 +15,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Voice and plugin packaging:** preserve the microphone permission description
+  in macOS installers alongside Windows workspace browser provisioning. Both
+  Voice shortcuts and interactive workspaces remain discoverable in Skills.
+
 - **Voice validation fixes:** start speech jobs through the runtime handle
   supplied to Voice, keeping their existing ownership and cancellation. Package
   verification formats checksums directly and borrows filesystem errors; the
@@ -109,6 +113,18 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   remains available in `cargo xtask ci`, and the release download page uses this
   changelog for its notes. Watcher setup and hold controls are in the
   [release guide](docs/releasing.md).
+- **Interactive plugin workspaces.** Plugins can include a reviewed, local
+  HTML/CSS/JavaScript interface with checked assets, versioned messages, private
+  saved state, direct calls to their own approved tools, and immediate workspace
+  revocation. Plugins includes offline sample price-chart and project-board
+  workspaces; Skills and `/workspaces` lead to the same controls. Saved data stays
+  after removal, and **Save a copy** keeps it in saved work. Keyboard focus follows
+  moved tasks and watchlist changes, while background saves respect focus elsewhere.
+  The native backend
+  supports macOS, Windows and Linux X11; Windows installers provision WebView2.
+  Linux requires the WebKitGTK system runtime; bundled Linux dependencies and
+  Wayland remain open work.
+
 - **A coding project started from chat asks where to save it first.** Ask chat
   to build something, or type `/goal` with something to do, and Code opens on
   **Where should this be saved?** with a new folder of its own already suggested

@@ -7,6 +7,12 @@ address, or load a catalog that a publisher hosts as static JSON files (for
 example on GitHub Pages). Either way, Sovra stores the plugin on this computer
 and checks it before use. Neither needs a running registry server.
 
+A plugin can also bring a packaged interactive page, such as a chart or project
+board. See [Plugin workspaces](plugin-workspaces.md) for the API 3 contract, the
+offline examples, saved-data rules and supported desktop backends. These pages
+need explicit execution approval; saved HTML artifacts keep their ordinary
+source preview and external-browser behavior.
+
 ## The Plugins page
 
 Open **Plugins** in the menu on the left. **Your plugins** lists each plugin

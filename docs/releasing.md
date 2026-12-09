@@ -24,6 +24,12 @@ the exact CLI version before building. It builds the host platform with
 `--release --locked`, stages only the app binary, and requires exactly one
 nonempty native installer. Local packaging uses `--skip-updates`.
 
+Windows packaging, both locally and in the release workflow, declares
+`--framework webview2`. Velopack checks for Microsoft Edge WebView2 Runtime and
+offers to download and install it when missing, independently of signing.
+That first installation needs Internet access. A downloaded standalone
+`sovra.exe` bypasses this installer check.
+
 Outputs are in `target/dist/<runtime>-<process-id>/`; staging is in
 `target/pack/<runtime>-<process-id>/`. Unlike ordinary builds, this command
 explicitly uses the checkout's `target/`, even if `CARGO_TARGET_DIR` is set.
@@ -216,6 +222,13 @@ staging folder or documentation. The exact secret names and signing arguments
 live in the workflow header and packaging step.
 
 ## Release limitations
+
+Linux packages currently stage the executable without bundling WebKitGTK 4.1
+or its helper processes. The corresponding system runtime must be installed
+before launching either the executable or AppImage; a missing shared library
+can prevent startup before Sovra can explain the problem. Plugin workspaces
+also require X11. Distribution packaging and Wayland support are tracked in
+the [roadmap](roadmap.md).
 
 Google OAuth scopes and verification have their own [release requirements](google.md#scopes-and-google-verification-release-blocker).
 Group Internet reach currently uses development relay infrastructure; see

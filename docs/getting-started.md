@@ -17,6 +17,12 @@ fetch the newest installer from
 | Windows, 64-bit | `SovraHarness-win-Setup.exe` |
 | Linux, 64-bit | `SovraHarness.AppImage` |
 
+On Windows, setup checks for Microsoft Edge WebView2, which displays plugin
+workspaces, and can install it if needed. Keep Internet access available during
+setup. Linux currently needs the WebKitGTK 4.1 runtime installed separately,
+even for the AppImage, and plugin workspaces require an X11 desktop session.
+See the [packaging limitations](releasing.md#release-limitations).
+
 Whether an installer is signed depends on the credentials available for that
 build, so your computer may ask you to confirm before opening it; check the
 release's notes. Sovra does not check for updates by itself: come back to the
