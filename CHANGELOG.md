@@ -14,6 +14,9 @@ package version.
 
 ## [Unreleased]
 
+- **Dependency fix:** replace the withdrawn Serde 1.0.229 packages with 1.0.230
+  so fresh dependency audits pass without allowing yanked releases.
+
 - **Dependency audit:** re-check the existing SurrealDB advisory exceptions after
   its patch update. The vulnerable RSA dependency is confined to its WebAssembly
   backend and is absent from all three desktop release dependency trees. Correct
