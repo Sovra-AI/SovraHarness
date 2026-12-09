@@ -60,6 +60,65 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   official plugin that names the program its service runs inside, and Sovra does
   not start that program for a service you have not added.
 
+- **Code can be seen and used from your phone.** Until now a paired phone was shown
+  nothing when Sovra was on Code. Every part of the Code page now says what it is: the
+  Start page and the request waiting on it, your projects, each request and reply, each
+  step the helper takes with its change or output, a step that waits for your yes,
+  the helper's questions and their answers, its plan, what it is doing right now, the
+  files, and the file or change open in the viewer. The phone apps turn that into a Code
+  screen of their own, and screen readers on the computer read the same words.
+  - When Code asks where a new project should be saved, the folder it suggests is said
+    out loud beside the box, so a phone can show it and start there in one press.
+  - Replies, changes and command output reach a phone whole instead of being cut at
+    1,024 characters (up to 12,000 each, within one allowance per look); a text that
+    had to be cut ends with `…`. This applies to chat replies too.
+  - A helper that is still writing no longer makes the phone's **Stop**, **Allow** or
+    message box fail with "the window changed": text being written, a running clock
+    and the scrolling they cause are not a change to what can be pressed. A control
+    that appears, goes away, is renamed or changes state still is.
+  - **Choose a folder…** pressed from a phone no longer opens the computer's folder
+    window, which nobody at the phone could see or close; the page says to type the
+    folder's path instead.
+  - The current choice of how much the helper may do, the open project, the open file
+    and the open panels are now said, not only shown. Each of the project's pickers
+    (model, how much the helper thinks, language) says what it is set to.
+  - What a phone reads is written down in `docs/remote-control.md` ("Code on a phone")
+    and kept as real observations in `crates/sovra-ui/tests/fixtures/phone/`, which the
+    phone apps test against.
+
+- **Choose who does the coding: Sovra, Claude, Codex, Grok or OpenCode.** Under **More**
+  in a Code project, **Who does the coding** lists Sovra's own helper beside Claude
+  (Anthropic), Codex (OpenAI), Grok (xAI) and OpenCode. Add the one you want from **Plugins → Made by Sovra**,
+  where **Set up** installs it and **Sign in** signs you in with its maker; Sovra never
+  sees your password or key. Everything on the Code page works the same whoever codes:
+  each step and change is shown, **Ask first**, **Edits allowed**, **Plan only** and
+  **Auto** decide what may happen without asking, the same approval cards appear,
+  **Stop** stops it and **Undo** puts the files back. The helper's own model choices
+  take the place of Sovra's model picker. A helper that is not set up yet says so with
+  one button. Goals and summarising the conversation stay with Sovra's own helper.
+  Changing to another helper part-way tells it what was said so far. Sovra talks to these
+  helpers over the open Agent Client Protocol, so one piece of Sovra serves them all.
+- **Type `/coding-helper Claude` and it just works.** The new skill chooses who does
+  the coding in the open project from chat, from the Skills page or from Code's own
+  message box (`/coding-helper` on its own shows the choice). If the helper you name
+  is not on this computer yet, Sovra adds its plugin and starts its set-up in chat
+  with nothing more to press; each install step still asks first. The **Set up**
+  button under More does the same. A helper installed a moment ago is found without
+  restarting Sovra.
+- **"Ask first" means ask first, whichever helper codes.** Found by trying the real
+  helpers in the app: Grok, Codex and OpenCode can each be set to act without asking,
+  and then never gave Sovra the chance to ask you. Sovra now puts each one in its own
+  ask-before-acting mode for the conversation it opens (your own settings in those
+  programs are left alone), so Sovra's permission setting decides for all of them.
+- **A shell key with no credit no longer stops Claude, Codex or Grok.** If your shell
+  settings hold a pay-as-you-go key and its maker says it has no credit, Sovra says so
+  in one line and sends the same request again with your plan sign-in instead.
+- **Every coding helper can look things up in what Sovra remembers.** Sovra's own
+  helper searched memory by exact words only; it now searches the way chat does, by
+  meaning as well as by words, and honours the remembering switch and corrections.
+  Claude, Codex, Grok and OpenCode get the same search, shown as the same **Search memory** step
+  and never needing approval, through a tool server on this computer only that is
+  protected by a secret made fresh each time Sovra starts.
 ## [0.10.0] — 2026-12-09
 
 - **Linux setup before first launch:** the download guide lists Ubuntu 24.04's

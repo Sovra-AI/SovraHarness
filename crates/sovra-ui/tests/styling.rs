@@ -13,6 +13,8 @@ mod artifact_source;
 mod code_git;
 #[path = "styling/code_panel.rs"]
 mod code_panel;
+#[path = "styling/code_phone.rs"]
+mod code_phone;
 #[path = "styling/code_workspace.rs"]
 mod code_workspace;
 #[path = "styling/composer_hint.rs"]

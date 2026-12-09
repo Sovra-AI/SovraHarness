@@ -3,12 +3,14 @@
 mod agent_defs;
 mod approvals;
 mod board_key;
+mod engine;
 mod events;
 mod formatter;
 mod git;
 mod goal;
 mod headless;
 mod instructions;
+mod knowledge;
 mod project_config;
 mod shadow;
 mod skill_files;
@@ -34,6 +36,7 @@ use sovra_core::{
 
 use events::Events;
 pub use headless::run_code_headless;
+pub(crate) use knowledge::Knowledge;
 use store::{Book, Store};
 
 /// The composition root chooses where Code sessions are kept and how project files
@@ -74,8 +77,10 @@ pub(crate) struct CodeServices {
     pub(crate) web_search_enabled: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Connected services (MCP) the helper may use, each call gated by the rules.
     pub(crate) remote: Option<crate::mcp::RemoteTools>,
-    /// What Sovra remembers, for the helper's `search_knowledge`.
-    pub(crate) memory: Option<Arc<dyn sovra_core::MemoryStore>>,
+    /// What Sovra remembers, searched the way chat searches it. Sovra's own
+    /// helper calls it as `search_knowledge`; another engine reaches the same
+    /// search through a tool server the actor opens for it.
+    pub(crate) knowledge: Option<Knowledge>,
 }
 
 pub(crate) struct CodeRuntime {
@@ -240,6 +245,9 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::SetLanguage { .. }
         | CodeCommand::SetThinking { .. }
         | CodeCommand::SetModel { .. }
+        | CodeCommand::SetEngine { .. }
+        | CodeCommand::SetEngineOption { .. }
+        | CodeCommand::FindEngines
         | CodeCommand::SaveDraft { .. }
         | CodeCommand::Stop { .. }
         | CodeCommand::Answer { .. }
@@ -301,10 +309,20 @@ impl CodeRuntime {
         let (reports, reported) = async_channel::unbounded();
         let spawner = handle.clone();
         let task = handle.spawn(async move {
+            // Another coding engine searches what Sovra remembers through this
+            // server; without it the engine still codes.
+            let knowledge_server = match &services.knowledge {
+                Some(knowledge) => knowledge::Server::start(knowledge.clone(), &spawner)
+                    .await
+                    .map_err(|error| tracing::warn!(%error, "knowledge tool server unavailable"))
+                    .ok(),
+                None => None,
+            };
             let mut actor = Actor {
                 spawner,
                 config,
                 services,
+                knowledge_server,
                 store: None,
                 approvals: None,
                 book: Book::default(),
@@ -400,8 +418,21 @@ struct Live {
         sovra_adk::CodeHelper,
     )>,
     pending_history: Option<sovra_adk::CodeHistory>,
+    /// Another coding engine's running program for this project, once a request
+    /// has started it. The request's own task fills this in; choosing another
+    /// helper empties it, which stops the program.
+    engine: Arc<std::sync::Mutex<Option<Arc<engine::EngineSession>>>>,
     run: Option<Running>,
     idle_reported: bool,
+}
+
+impl Live {
+    fn engine_session(&self) -> Option<Arc<engine::EngineSession>> {
+        self.engine
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
 }
 
 struct Running {
@@ -421,6 +452,8 @@ struct Actor {
     spawner: tokio::runtime::Handle,
     config: Option<CodeConfig>,
     services: CodeServices,
+    /// Open for as long as the actor lives, so engines keep their knowledge.
+    knowledge_server: Option<knowledge::Server>,
     store: Option<Store>,
     approvals: Option<approvals::Approvals>,
     book: Book,
@@ -762,6 +795,7 @@ impl Actor {
                 for session in self.book.goals.keys() {
                     self.emit_goal(session).await;
                 }
+                self.find_engines();
             }
             CodeCommand::Open { folder } => {
                 let folder = self.expand_home(folder);
@@ -846,6 +880,15 @@ impl Actor {
                 self.emit(CodeEvent::ModelChanged { session_id, model })
                     .await;
             }
+            CodeCommand::SetEngine { session_id, engine } => {
+                self.set_engine(session_id, engine).await?;
+            }
+            CodeCommand::SetEngineOption {
+                session_id,
+                option,
+                value,
+            } => self.set_engine_option(&session_id, option, value)?,
+            CodeCommand::FindEngines => self.find_engines(),
             CodeCommand::SaveDraft { session_id, draft } => {
                 if draft.len() > sovra_core::code::MAX_DRAFT_BYTES {
                     return Err("This draft is over 64 KiB. Shorten it to save; your text is still in the editor.".into());
@@ -863,7 +906,10 @@ impl Actor {
                     self.send(session_id, prompt).await?;
                 }
             }
-            CodeCommand::Goal { session_id, input } => self.goal_command(session_id, input).await?,
+            CodeCommand::Goal { session_id, input } => {
+                self.own_helper_only(&session_id, "Goals work")?;
+                self.goal_command(session_id, input).await?;
+            }
             CodeCommand::Stop { session_id } => {
                 self.paused_background.insert(session_id.clone());
                 let paused = self.pause_goal(&session_id, "Stopped by the user").await;
@@ -988,6 +1034,7 @@ impl Actor {
                     .await;
             }
             CodeCommand::Compact { session_id } => {
+                self.own_helper_only(&session_id, "Summarising the conversation works")?;
                 if self
                     .live
                     .get(&session_id)
@@ -1635,7 +1682,7 @@ impl Actor {
                     .remote
                     .as_ref()
                     .map(crate::mcp::RemoteTools::caller),
-                memory: self.services.memory.clone(),
+                knowledge: self.services.knowledge.clone(),
                 spawner: self.spawner.clone(),
                 in_background: std::sync::Mutex::new(std::collections::HashSet::new()),
                 agent: None,
@@ -1662,6 +1709,7 @@ impl Actor {
                     access,
                     helper: None,
                     pending_history,
+                    engine: Arc::default(),
                     run: None,
                     idle_reported: true,
                 },
@@ -1795,6 +1843,16 @@ impl Actor {
             ),
         );
         let (extra, loaded) = extra?;
+        if let Some(chosen) = session
+            .engine
+            .as_deref()
+            .and_then(sovra_core::code::engine::engine)
+        {
+            // Another engine reads the project's own instruction files itself.
+            return self
+                .send_engine(session, &loaded.config, chosen, prompt, shown, automatic)
+                .await;
+        }
         let model = self.request_model(&session, &loaded.config).await?;
         if let Some(text) = loaded.warning() {
             self.emit(CodeEvent::Notice {
@@ -2180,10 +2238,10 @@ impl Actor {
         {
             capture_after(&live.shared, &config.directory).await;
         }
-        let undoable = self
-            .live
-            .get(session_id)
-            .is_some_and(|live| live.shared.undoable());
+        let undoable = self.live.get(session_id).is_some_and(|live| {
+            live.shared.undoable()
+                || (live.engine_session().is_some() && live.shared.snapshot_changed())
+        });
         let mut ending = CodeEvent::TurnEnded {
             session_id: session_id.to_owned(),
             error,
@@ -2516,6 +2574,11 @@ impl Actor {
             return Err("Stop the helper before undoing.".into());
         }
         if !live.shared.undoable() {
+            // Another engine edits files itself, so its request is undone from the
+            // folder snapshots taken around it.
+            if live.engine_session().is_some() && live.shared.snapshot_changed() {
+                return self.undo_from_snapshot(session_id).await;
+            }
             return Err("The last turn didn't change any files.".into());
         }
         live.shared.cancel_jobs().await;
@@ -2551,6 +2614,380 @@ impl Actor {
         })
         .await;
         self.persist(session_id, None).await
+    }
+
+    /// Refuses what only Sovra's own helper can do, which keeps the conversation
+    /// itself; another engine keeps its own.
+    fn own_helper_only(&self, session_id: &str, what: &str) -> Result<(), String> {
+        let session = &self.book.sessions[self.index(session_id)?];
+        match session
+            .engine
+            .as_deref()
+            .and_then(sovra_core::code::engine::engine)
+        {
+            Some(engine) => Err(format!(
+                "{what} only with Sovra's own helper. This project uses {}. Choose Sovra as its helper first.",
+                engine.name
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// Looks for each engine's program off the actor; the answer arrives as
+    /// [`CodeEvent::EnginesFound`].
+    fn find_engines(&self) {
+        let environment = self
+            .services
+            .commands
+            .as_ref()
+            .map(crate::terminal::CommandHost::environment);
+        let events = self.events.clone();
+        let home = self.config.as_ref().and_then(|config| config.home.clone());
+        self.spawner.spawn(async move {
+            let engines = engine::found(environment.as_ref(), home.as_deref()).await;
+            let _ = events.try_send(Event::Code(CodeEvent::EnginesFound { engines }));
+        });
+    }
+
+    async fn set_engine(
+        &mut self,
+        session_id: String,
+        engine: Option<String>,
+    ) -> Result<(), String> {
+        let engine = match engine {
+            Some(id) => Some(
+                sovra_core::code::engine::engine(&id)
+                    .ok_or("Choose a helper from the list.")?
+                    .id
+                    .to_owned(),
+            ),
+            None => None,
+        };
+        let index = self.index(&session_id)?;
+        if self.book.sessions[index].archived {
+            return Err("Resume this session before changing its helper.".into());
+        }
+        if self
+            .live
+            .get(&session_id)
+            .is_some_and(|live| live.run.is_some())
+        {
+            return Err("Stop the helper before choosing another.".into());
+        }
+        if engine.is_some() && self.book.goals.contains_key(&session_id) {
+            return Err(
+                "Clear this project's goal first: goals work only with Sovra's own helper.".into(),
+            );
+        }
+        let mut next = self.book.clone();
+        next.sessions[index].engine.clone_from(&engine);
+        self.save(next).await?;
+        if let Some(live) = self.live.get(&session_id) {
+            // Stops the previous engine's program. Its conversation stays saved
+            // with the project, to reopen if that helper is chosen again.
+            live.engine
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+        }
+        self.emit(CodeEvent::EngineChanged { session_id, engine })
+            .await;
+        Ok(())
+    }
+
+    /// Changes one of the engine's own choices off the actor.
+    fn set_engine_option(
+        &mut self,
+        session_id: &str,
+        option: String,
+        value: String,
+    ) -> Result<(), String> {
+        let live = self
+            .live
+            .get(session_id)
+            .ok_or("Send a first request, then this helper's choices appear.")?;
+        if live.run.is_some() {
+            return Err("Wait for the helper to finish, then change this.".into());
+        }
+        let engine = live
+            .engine_session()
+            .ok_or("Send a first request, then this helper's choices appear.")?;
+        let events = self.events.clone();
+        let session_id = session_id.to_owned();
+        self.spawner.spawn(async move {
+            let event = match engine.set_option(&option, &value).await {
+                // An engine that confirms without repeating its choices keeps the
+                // list already shown.
+                Ok(options) if options.is_empty() => return,
+                Ok(options) => CodeEvent::EngineOptions {
+                    session_id,
+                    options,
+                },
+                Err(message) => CodeEvent::Error(message),
+            };
+            let _ = events.try_send(Event::Code(event));
+        });
+        Ok(())
+    }
+
+    /// Puts the folder back as the latest request found it, from its snapshots.
+    async fn undo_from_snapshot(&mut self, session_id: &str) -> Result<(), String> {
+        let session = self.book.sessions[self.index(session_id)?].clone();
+        let live = self
+            .live
+            .get(session_id)
+            .ok_or("There's nothing to undo in this session yet.")?;
+        let turn = *live
+            .shared
+            .turn
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let spans = live.shared.restore_spans(turn)?;
+        let data = self
+            .config
+            .as_ref()
+            .map(|config| config.directory.clone())
+            .ok_or("Snapshots are unavailable.")?;
+        let restored = shadow::Shadow::new(&data, Path::new(&session.folder))
+            .restore_spans(&spans)
+            .await?;
+        live.shared.forget_current_snapshot();
+        self.emit(CodeEvent::Undone {
+            session_id: session_id.to_owned(),
+            files: restored.len(),
+        })
+        .await;
+        self.persist(session_id, None).await
+    }
+
+    /// Starts a request on another coding engine. Everything the Code page shows
+    /// comes from the same events as Sovra's own helper; the request's task starts
+    /// the engine's program on first use and keeps it for the next request.
+    async fn send_engine(
+        &mut self,
+        session: CodeSessionSummary,
+        config: &sovra_core::code::ProjectConfig,
+        chosen: &'static sovra_core::code::engine::CodeEngine,
+        prompt: String,
+        shown: Option<String>,
+        automatic: bool,
+    ) -> Result<(), String> {
+        let session_id = session.id.clone();
+        if self
+            .git
+            .get(&session_id)
+            .is_some_and(|git| git.removing && !git.task.is_finished())
+        {
+            return Err("This worktree is being removed.".into());
+        }
+        let snapshots = self.config.as_ref().map(|config| config.directory.clone());
+        let snapshot_before = !automatic && config.snapshots != Some(false);
+        let commands = self.services.commands.as_ref();
+        let environment = commands.map(crate::terminal::CommandHost::environment);
+        let os = commands.map_or_else(
+            sovra_core::terminal::HostOs::current,
+            crate::terminal::CommandHost::os,
+        );
+        let servers: Vec<_> = self
+            .knowledge_server
+            .iter()
+            .map(knowledge::Server::tool)
+            .collect();
+        let home = self.config.as_ref().and_then(|config| config.home.clone());
+        let earlier = self.events.transcript(&session_id, None);
+        if !automatic {
+            self.paused_background.remove(&session_id);
+        }
+        self.generation += 1;
+        let generation = self.generation;
+        let untitled = !automatic
+            && shown.is_none()
+            && sovra_core::code::title::is_untitled(&session.title, &session.folder)
+            && self.named.insert(session_id.clone());
+        let (events, finished, titled, spawner) = (
+            self.events.clone(),
+            self.finished.clone(),
+            self.titled.clone(),
+            self.spawner.clone(),
+        );
+        let live = self.live(&session, config).await?;
+        live.shared.set_mode(session.mode);
+        let before_turn = if automatic {
+            None
+        } else {
+            let turn = live.shared.begin_turn();
+            snapshot_before.then_some(turn)
+        };
+        let shared = Arc::clone(&live.shared);
+        let slot = Arc::clone(&live.engine);
+        let request = turn::with_notices(&live.shared.take_notices(), prompt.clone());
+        let started = if automatic {
+            CodeEvent::ContinuationStarted {
+                session_id: session_id.clone(),
+            }
+        } else {
+            CodeEvent::TurnStarted {
+                session_id: session_id.clone(),
+                prompt: shown.unwrap_or(prompt),
+            }
+        };
+        let _ = events.try_send(Event::Code(started));
+        let task_spawner = spawner.clone();
+        let task = spawner.spawn(async move {
+            let lock_slot = || {
+                slot.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            };
+            if let (Some(turn), Some(data)) = (before_turn, &snapshots) {
+                match shadow::Shadow::new(data, Path::new(&session.folder))
+                    .snapshot()
+                    .await
+                {
+                    Ok(tree) => shared.record_tree_at(turn, tree),
+                    Err(error) => tracing::warn!(%error, "snapshot before turn failed"),
+                }
+            }
+            let mut without_key = shared
+                .engine_without_key
+                .load(std::sync::atomic::Ordering::Relaxed);
+            let (named, names) = async_channel::unbounded();
+            let result = loop {
+                let running = lock_slot()
+                    .clone()
+                    .filter(|running| running.engine.id == chosen.id);
+                let (engine, joined) = if let Some(engine) = running {
+                    (engine, false)
+                } else {
+                    let resume = shared
+                        .engine_session
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone()
+                        .filter(|(id, _)| id == chosen.id)
+                        .map(|(_, session)| session);
+                    let start = engine::EngineSession::start(engine::Start {
+                        engine: chosen,
+                        folder: &session.folder,
+                        environment: environment.as_ref(),
+                        resume: resume.as_deref(),
+                        servers: &servers,
+                        spawner: &task_spawner,
+                        version: env!("CARGO_PKG_VERSION"),
+                        home: home.as_deref(),
+                        without_key,
+                    })
+                    .await;
+                    match start {
+                        Ok((started, options)) => {
+                            let started = Arc::new(started);
+                            *lock_slot() = Some(Arc::clone(&started));
+                            *shared
+                                .engine_session
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                Some((chosen.id.to_owned(), started.session.clone()));
+                            let _ = events.try_send(Event::Code(CodeEvent::EngineOptions {
+                                session_id: session.id.clone(),
+                                options,
+                            }));
+                            let joined = !started.resumed;
+                            (started, joined)
+                        }
+                        Err(message) => {
+                            let _ = finished
+                                .send(Finished {
+                                    session_id: session.id.clone(),
+                                    generation,
+                                    error: Some(message),
+                                })
+                                .await;
+                            return;
+                        }
+                    }
+                };
+                let context = engine::context(
+                    session.language.as_deref(),
+                    session
+                        .device
+                        .as_ref()
+                        .map(sovra_core::code::DeviceTarget::prompt_context),
+                    !servers.is_empty(),
+                    joined
+                        .then(|| sovra_core::code::acp::recap(&earlier))
+                        .flatten(),
+                );
+                let result = engine
+                    .run(engine::Turn {
+                        shared: Arc::clone(&shared),
+                        events: events.clone(),
+                        mode: session.mode,
+                        os,
+                        context,
+                        prompt: request.clone(),
+                        named: named.clone(),
+                    })
+                    .await;
+                // A pay-as-you-go key in the person's shell settings wins over their
+                // plan sign-in. When that key has no credit, the same request is
+                // sent again without it, once, and the project keeps doing so.
+                match (&result, chosen.key_variable) {
+                    (Err(message), Some(key))
+                        if !without_key
+                            && sovra_core::code::engine::is_credit_failure(message) =>
+                    {
+                        without_key = true;
+                        shared
+                            .engine_without_key
+                            .store(true, std::sync::atomic::Ordering::Relaxed);
+                        lock_slot().take();
+                        let _ = events.try_send(Event::Code(CodeEvent::Notice {
+                            session_id: session.id.clone(),
+                            text: format!(
+                                "{0} said the key in {key} has no credit. Trying again with your {0} sign-in instead.",
+                                chosen.name
+                            ),
+                        }));
+                    }
+                    _ => break result,
+                }
+            };
+            let mut title = None;
+            while let Ok(name) = names.try_recv() {
+                title = Some(name);
+            }
+            if untitled && let Some(title) = title {
+                let _ = titled
+                    .send(Titled {
+                        session_id: session.id.clone(),
+                        from: session.title.clone(),
+                        title,
+                    })
+                    .await;
+            }
+            if let Some(data) = &snapshots {
+                capture_after(&shared, data).await;
+            }
+            let _ = finished
+                .send(Finished {
+                    session_id: session.id.clone(),
+                    generation,
+                    error: result.err(),
+                })
+                .await;
+        });
+        let live = self
+            .live
+            .get_mut(&session_id)
+            .ok_or("This Code session is unavailable.")?;
+        live.run = Some(Running {
+            generation,
+            task,
+            capture_files: true,
+            stopping: false,
+            deferred: Vec::new(),
+        });
+        live.idle_reported = false;
+        Ok(())
     }
 
     async fn new_board_project(
@@ -2683,6 +3120,7 @@ impl Actor {
         );
         let mut session = CodeSessionSummary {
             thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
+            engine: None,
             id: crate::private_storage::random_secret()?,
             title,
             folder: project.folder,

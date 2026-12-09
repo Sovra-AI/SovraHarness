@@ -732,6 +732,8 @@ fn official_icon(plugin: &OfficialPlugin) -> IconName {
     match plugin.repository {
         "Sovra-AI/sovra-compute-pool" => IconName::Cpu,
         "Sovra-AI/sovra-supabase" => IconName::Database,
+        // A coding helper chosen in Code.
+        _ if plugin.engine.is_some() => IconName::Code,
         _ => IconName::Puzzle,
     }
 }

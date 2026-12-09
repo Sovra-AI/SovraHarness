@@ -13,7 +13,7 @@ use gpui_kit::{
 use sovra_core::code::question::{QuestionPrompt, QuestionReply};
 use sovra_core::code::{
     CallKind, CallState, CodeAnswer, CodeCall, CodeCommand, CodeEntry, CodeTranscript,
-    DiffLineKind, FileChange, PermissionMode, TodoStatus,
+    DiffLineKind, FileChange, PermissionMode, TodoStatus, readout,
 };
 
 use super::CodeView;
@@ -35,18 +35,6 @@ fn call_icon(call: &CodeCall) -> IconName {
             CallKind::Todos => IconName::ListChecks,
             CallKind::Service => IconName::Plug,
         },
-    }
-}
-
-fn state_label(state: CallState) -> &'static str {
-    match state {
-        CallState::Asking => "Waiting for you",
-        CallState::Running => "Running",
-        CallState::Background => "Running in background",
-        CallState::Done => "Done",
-        CallState::Declined => "Declined",
-        CallState::Refused => "Blocked",
-        CallState::Failed => "Didn't work",
     }
 }
 
@@ -86,6 +74,12 @@ impl CodeView {
                     .justify_end()
                     .child(
                         div()
+                            .id(("code-prompt", index))
+                            .test_support()
+                            // Phones and screen readers read the conversation through
+                            // these, as they do in Chat.
+                            .role(Role::Comment)
+                            .aria_label(text.clone())
                             .max_w(t.layout.reading_width)
                             .min_w_0()
                             .px(t.space.medium)
@@ -115,6 +109,10 @@ impl CodeView {
                     if !text.trim().is_empty() {
                         reply = reply.child(
                             div()
+                                .id(("code-reply-text", index))
+                                .test_support()
+                                .role(Role::Article)
+                                .aria_label(text.clone())
                                 .w_full()
                                 .min_w_0()
                                 .sovra_text(TextRole::Reading, cx)
@@ -164,10 +162,13 @@ impl CodeView {
                 }
                 CodeEntry::Notice { text, error } => div()
                     .id(("code-notice", index))
+                    .test_support()
                     .w_full()
                     .min_w_0()
                     .whitespace_normal()
-                    .role(if *error { Role::Alert } else { Role::Status })
+                    // A note says how a turn ended; Status is kept for work under way.
+                    .role(if *error { Role::Alert } else { Role::Note })
+                    .aria_label(text.clone())
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(if *error {
                         cx.theme().danger
@@ -190,17 +191,16 @@ impl CodeView {
                     let (added, removed) = changes
                         .iter()
                         .fold((0, 0), |(a, r), c| (a + c.added, r + c.removed));
+                    let summary = readout::turn_summary(changes.len(), added, removed);
                     column = column.child(
                         div()
                             .id("code-turn-summary")
                             .test_support()
+                            .role(Role::Note)
+                            .aria_label(summary.clone())
                             .sovra_text(TextRole::Caption, cx)
                             .text_color(t.text_secondary)
-                            .child(format!(
-                                "Changed {} {} · +{added} −{removed}",
-                                changes.len(),
-                                if changes.len() == 1 { "file" } else { "files" }
-                            )),
+                            .child(summary),
                     );
                 }
             }
@@ -243,6 +243,8 @@ impl CodeView {
                 div()
                     .id("code-working-elapsed")
                     .test_support()
+                    .role(Role::Timer)
+                    .aria_label(elapsed.clone())
                     .flex_shrink_0()
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(t.text_secondary)
@@ -266,6 +268,7 @@ impl CodeView {
                 div()
                     .id("code-working-detail")
                     .test_support()
+                    .aria_label(detail.clone())
                     .w_full()
                     .min_w_0()
                     .whitespace_normal()
@@ -275,15 +278,17 @@ impl CodeView {
                     .child(detail.clone()),
             );
         }
+        let progress = activity.progress();
         card.child(
             div()
                 .id("code-working-progress")
                 .test_support()
+                .aria_label(progress.clone())
                 .w_full()
                 .min_w_0()
                 .sovra_text(TextRole::Caption, cx)
                 .text_color(t.text_secondary)
-                .child(activity.progress()),
+                .child(progress),
         )
         .into_any_element()
     }
@@ -308,7 +313,11 @@ impl CodeView {
             .min_w_0()
             .gap(t.space.small)
             .items_center()
-            .aria_label(format!("{} · {}", call.summary, state_label(call.state)))
+            // One step of the helper's work: what it is, then its state. A step that
+            // has a change or output to show says whether that is open.
+            .role(Role::ListItem)
+            .aria_label(readout::step_label(call))
+            .when(has_detail && !asking, |header| header.aria_expanded(open))
             .child(design::status_icon(call_icon(call), |icon| {
                 icon.small().text_color(match call.state {
                     CallState::Failed | CallState::Refused => cx.theme().danger,
@@ -348,7 +357,7 @@ impl CodeView {
                     .flex_shrink_0()
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(t.text_secondary)
-                    .child(state_label(call.state)),
+                    .child(readout::step_state(call.state)),
             );
         } else if let Some(hint) = call.result_hint() {
             // What a finished look or command came back with, without opening it.
@@ -359,6 +368,7 @@ impl CodeView {
                         call.call_id
                     )))
                     .test_support()
+                    .aria_label(hint.clone())
                     .flex_shrink_0()
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(t.text_secondary)
@@ -368,7 +378,6 @@ impl CodeView {
         if has_detail && !asking {
             header = header
                 .cursor_pointer()
-                .role(Role::Button)
                 .child(
                     Icon::new(if open {
                         IconName::ChevronDown
@@ -413,6 +422,7 @@ impl CodeView {
                 .into_iter()
                 .rev()
                 .collect();
+            let tail = tail.join("\n");
             row = row.child(
                 div()
                     .id(SharedString::from(format!(
@@ -420,6 +430,8 @@ impl CodeView {
                         call.call_id
                     )))
                     .test_support()
+                    .role(Role::Terminal)
+                    .aria_label(tail.clone())
                     .w_full()
                     .min_w_0()
                     .pl(t.space.large)
@@ -427,12 +439,19 @@ impl CodeView {
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(t.text_secondary)
                     .whitespace_normal()
-                    .child(tail.join("\n")),
+                    .child(tail),
             );
         }
         if let Some(note) = &call.note {
             row = row.child(
                 div()
+                    .id(SharedString::from(format!(
+                        "code-call-note-{}",
+                        call.call_id
+                    )))
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(note.clone())
                     .w_full()
                     .min_w_0()
                     .whitespace_normal()
@@ -499,7 +518,7 @@ impl CodeView {
                         cx,
                     )
                     .tooltip(option.description.clone())
-                    .accessibility_label(format!("{}: {}", question.header, option.label))
+                    .accessibility_label(readout::option_label(&question.header, &option.label))
                     .on_click(cx.listener(move |view, _, _, cx| {
                         let mut answers = vec![Vec::new(); count];
                         answers[index] = vec![label.clone()];
@@ -516,6 +535,14 @@ impl CodeView {
                 )
                 .child(
                     div()
+                        .id(("code-question-text", index))
+                        .test_support()
+                        // What is asked, read before the answers that follow it.
+                        .role(Role::Legend)
+                        .aria_label(readout::question_label(
+                            &question.header,
+                            &question.question,
+                        ))
                         .w_full()
                         .min_w_0()
                         .whitespace_normal()
@@ -616,6 +643,9 @@ pub(super) fn diff_view(
     let t = design::tokens(cx);
     div()
         .id(("code-diff", hash(call_id)))
+        .test_support()
+        .role(Role::Figure)
+        .aria_label(readout::change_text(change))
         .w_full()
         .min_w_0()
         .max_h(t.diff.max_height)
@@ -635,11 +665,12 @@ pub(super) fn diff_rows(change: &FileChange, cx: &mut Context<CodeView>) -> AnyE
     let t = design::tokens(cx);
     let mut lines = v_flex().w_full().min_w_0();
     for line in &change.lines {
-        let (marker, background, color) = match line.kind {
-            DiffLineKind::Added => ("+", Some(t.diff.added_background), t.diff.added_text),
-            DiffLineKind::Removed => ("−", Some(t.diff.removed_background), t.diff.removed_text),
-            DiffLineKind::Context => (" ", None, cx.theme().foreground),
-            DiffLineKind::Gap => ("⋯", None, t.text_secondary),
+        let marker = readout::change_mark(line.kind).to_string();
+        let (background, color) = match line.kind {
+            DiffLineKind::Added => (Some(t.diff.added_background), t.diff.added_text),
+            DiffLineKind::Removed => (Some(t.diff.removed_background), t.diff.removed_text),
+            DiffLineKind::Context => (None, cx.theme().foreground),
+            DiffLineKind::Gap => (None, t.text_secondary),
         };
         let mut row = h_flex()
             .w_full()
@@ -665,7 +696,7 @@ pub(super) fn diff_rows(change: &FileChange, cx: &mut Context<CodeView>) -> AnyE
             div()
                 .px(t.space.small)
                 .text_color(t.text_secondary)
-                .child("More lines changed than are shown here."),
+                .child(readout::CHANGE_CUT),
         );
     }
     lines.into_any_element()
@@ -677,6 +708,9 @@ fn output_view(output: &str, call_id: &str, cx: &mut Context<CodeView>) -> AnyEl
     let t = design::tokens(cx);
     div()
         .id(("code-output", hash(call_id)))
+        .test_support()
+        .role(Role::Terminal)
+        .aria_label(output.to_owned())
         .w_full()
         .min_w_0()
         .max_h(t.diff.max_height)
@@ -696,14 +730,16 @@ fn todos(transcript: &CodeTranscript, cx: &mut Context<CodeView>) -> AnyElement 
     let mut list = v_flex()
         .id("code-todos")
         .test_support()
+        .role(Role::List)
+        .aria_label(readout::PLAN)
         .w_full()
         .min_w_0()
         .gap(t.space.compact)
         .px(t.space.medium)
         .py(t.space.small)
         .sovra_surface(Surface::Subtle, cx)
-        .child(div().sovra_text(TextRole::Caption, cx).child("Plan"));
-    for item in &transcript.todos {
+        .child(div().sovra_text(TextRole::Caption, cx).child(readout::PLAN));
+    for (index, item) in transcript.todos.iter().enumerate() {
         let (icon, color) = match item.status {
             TodoStatus::Completed => (IconName::CircleCheck, t.accent.green),
             TodoStatus::InProgress => (IconName::LoaderCircle, t.accent.violet),
@@ -712,6 +748,10 @@ fn todos(transcript: &CodeTranscript, cx: &mut Context<CodeView>) -> AnyElement 
         };
         list = list.child(
             h_flex()
+                .id(("code-todo", index))
+                .test_support()
+                .role(Role::ListItem)
+                .aria_label(readout::plan_label(item))
                 .w_full()
                 .min_w_0()
                 .gap(t.space.small)

@@ -14,6 +14,7 @@ mod pi_deployment;
 mod pi_discovery;
 mod pi_pairing;
 mod programs;
+pub(crate) use programs::resolve_program;
 mod raspberry_pi;
 mod sample;
 pub use raspberry_pi::{PiPrograms, run_raspberry_pi_mcp_server};

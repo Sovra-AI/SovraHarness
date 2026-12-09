@@ -3,6 +3,7 @@
 //! and the UI renders. Unlike the rest of Sovra, the Code tab is for developers, so its
 //! copy may use developer terms (diff, commit, worktree, sandbox).
 
+pub mod acp;
 pub mod agent_files;
 mod agents;
 pub mod board_access;
@@ -12,6 +13,7 @@ pub mod compaction;
 mod config;
 mod devices;
 mod diff;
+pub mod engine;
 mod formatter;
 mod git;
 mod glob;
@@ -23,6 +25,7 @@ mod output;
 mod path;
 mod permissions;
 pub mod question;
+pub mod readout;
 pub mod retry;
 pub mod run;
 pub mod skills;
@@ -127,6 +130,10 @@ pub struct CodeSessionSummary {
     /// default for coding (see `code_thinking_label`).
     #[serde(default)]
     pub thinking: crate::ai_tiers::ThinkingLevel,
+    /// Who does the coding: `None` is Sovra's own helper, otherwise the id of an
+    /// [`engine::CodeEngine`] installed on this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
 }
 
 /// The thinking levels a Code project offers, deepest last. The model's own default
@@ -266,6 +273,21 @@ pub enum CodeCommand {
         session_id: String,
         model: Option<crate::models::ModelKey>,
     },
+    /// Chooses who does the coding in this project (`None` for Sovra's own helper).
+    /// The conversation shown stays; the newly chosen helper starts without it.
+    SetEngine {
+        session_id: String,
+        engine: Option<String>,
+    },
+    /// Changes one of the engine's own choices, such as its model.
+    SetEngineOption {
+        session_id: String,
+        option: String,
+        value: String,
+    },
+    /// Looks for each engine's program on this computer. Answers with
+    /// [`CodeEvent::EnginesFound`].
+    FindEngines,
     SaveDraft {
         session_id: String,
         draft: String,
@@ -480,6 +502,20 @@ pub enum CodeEvent {
         session_id: String,
         model: Option<crate::models::ModelKey>,
     },
+    EngineChanged {
+        session_id: String,
+        engine: Option<String>,
+    },
+    /// The choices the session's engine offers for itself; empty once it has none
+    /// (Sovra's own helper, or an engine that was just chosen and has not started).
+    EngineOptions {
+        session_id: String,
+        options: Vec<engine::EngineOption>,
+    },
+    /// The engines whose program is on this computer, by id.
+    EnginesFound {
+        engines: Vec<String>,
+    },
     DraftSaved {
         session_id: String,
         draft: String,
@@ -665,6 +701,10 @@ pub struct CodeState {
     pub files: BTreeMap<String, SessionFiles>,
     /// Boards being set up for Deploy, by `user@address`.
     pub board_access: BTreeMap<String, board_access::BoardAccess>,
+    /// Engines whose program is on this computer; `None` until Sovra has looked.
+    pub engines_found: Option<Vec<String>>,
+    /// The choices each session's engine offers for itself.
+    pub engine_options: BTreeMap<String, Vec<engine::EngineOption>>,
 }
 
 /// At most this many file tabs stay open; the oldest closes first.
@@ -834,6 +874,27 @@ impl CodeState {
                     session.model.clone_from(model);
                     self.error = None;
                 }
+            }
+            CodeEvent::EngineChanged { session_id, engine } => {
+                if let Some(session) = self.sessions.iter_mut().find(|s| s.id == *session_id) {
+                    session.engine.clone_from(engine);
+                    self.engine_options.remove(session_id);
+                    self.error = None;
+                }
+            }
+            CodeEvent::EngineOptions {
+                session_id,
+                options,
+            } => {
+                if options.is_empty() {
+                    self.engine_options.remove(session_id);
+                } else {
+                    self.engine_options
+                        .insert(session_id.clone(), options.clone());
+                }
+            }
+            CodeEvent::EnginesFound { engines } => {
+                self.engines_found = Some(engines.clone());
             }
             CodeEvent::DraftSaved { session_id, draft } => {
                 if let Some(session) = self.sessions.iter_mut().find(|s| s.id == *session_id) {

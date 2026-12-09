@@ -434,6 +434,7 @@ mod tests {
         let shell = shell.unwrap();
         let session = CodeSessionSummary {
             thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
+            engine: None,
             id: "s1".into(),
             title: "Garden website".into(),
             folder: "/projects/garden".into(),
