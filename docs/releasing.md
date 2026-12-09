@@ -25,7 +25,9 @@ the exact CLI version before building. It builds the host platform with
 nonempty native installer. Local packaging uses `--skip-updates`.
 
 Windows packaging, both locally and in the release workflow, declares
-`--framework webview2`. Velopack checks for Microsoft Edge WebView2 Runtime and
+`--framework webview2,vcredist145-x64` (with `vcredist145-arm64` for local ARM64
+packages). Keep both prerequisites in one comma-separated argument. Velopack
+checks for Microsoft Edge WebView2 Runtime and
 offers to download and install it when missing, independently of signing.
 That first installation needs Internet access. A downloaded standalone
 `sovra.exe` bypasses this installer check.
@@ -46,6 +48,30 @@ A version bump on `main`, or a matching `vX.Y.Z` tag, packages macOS `sovra` on
 `ubuntu-24.04`, with `cargo build --release --locked --package sovra-app`.
 That workflow does not provide the full local architecture matrix. Build each
 installer on its target OS.
+
+### Windows runtime prerequisite
+
+The Windows executable imports `VCRUNTIME140.dll`, which is supplied by the
+Microsoft Visual C++ Redistributable rather than Windows itself. Both packaging
+paths declare Velopack's `vcredist145` prerequisite for the target architecture:
+`vcredist145-x64` in CI, and x64 or ARM64 in `cargo xtask dist`. This is the
+Visual Studio 2026 runtime family used by `windows-latest`; the pinned Velopack
+CLI supports it. Setup downloads it from Microsoft and installs it before
+running the app's installation hooks. Missing-runtime setup needs internet
+access and may require administrator approval or a restart. Keep Velopack's
+confirmation and failure handling intact.
+
+The portable ZIP and standalone `sovra.exe` do not run setup. Install the
+[Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)
+for the app's architecture before using those downloads. Prefer the main
+Windows setup download for first use.
+
+The Release workflow reads the generated package manifest and fails if its
+Visual C++ or WebView2 prerequisite is missing. A successful launch on a developer runner
+alone cannot establish that setup works without the runtime already installed.
+Before distribution, exercise both the runtime-present and runtime-missing
+installation paths on disposable Windows machines. See
+[Velopack bootstrapping](https://docs.velopack.io/packaging/bootstrapping).
 
 ## Versioning
 

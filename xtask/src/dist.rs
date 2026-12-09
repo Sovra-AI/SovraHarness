@@ -76,7 +76,7 @@ pub(crate) fn run(root: &Path) -> anyhow::Result<()> {
         .arg(&stage)
         .arg("--outputDir")
         .arg(&output);
-    configure_platform_package(&mut package, root, &output, std::env::consts::OS)?;
+    configure_platform_package(&mut package, root, &output, std::env::consts::OS, runtime)?;
     crate::run(&mut package)?;
     let installer = find_installer(&output, extension)?;
     println!("\nInstaller: {}", installer.display());
@@ -89,10 +89,17 @@ fn configure_platform_package(
     root: &Path,
     output: &Path,
     os: &str,
+    runtime: &str,
 ) -> anyhow::Result<()> {
-    if os == "windows" {
-        // Setup provisions the system browser even on a clean Windows install.
-        package.args(["--framework", "webview2"]);
+    // One prerequisite argument preserves both the browser and the native runtime.
+    match runtime {
+        "win-x64" => {
+            package.args(["--framework", "webview2,vcredist145-x64"]);
+        }
+        "win-arm64" => {
+            package.args(["--framework", "webview2,vcredist145-arm64"]);
+        }
+        _ => {}
     }
     if os == "macos" {
         let plist = output.join("Sovra-Info.plist");
@@ -164,15 +171,23 @@ mod tests {
             std::process::id()
         ));
         std::fs::create_dir_all(&output).expect("package test output");
-        for os in ["windows", "macos", "linux"] {
+        for (os, runtime, expected) in [
+            ("windows", "win-x64", Some("webview2,vcredist145-x64")),
+            ("windows", "win-arm64", Some("webview2,vcredist145-arm64")),
+            ("macos", "osx-arm64", None),
+            ("linux", "linux-x64", None),
+        ] {
             let mut command = Command::new("vpk");
-            configure_platform_package(&mut command, &root, &output, os)
+            configure_platform_package(&mut command, &root, &output, os, runtime)
                 .expect("platform package arguments");
             let args: Vec<_> = command.get_args().collect();
-            let has_browser = args
+            let frameworks: Vec<_> = args
                 .windows(2)
-                .any(|pair| pair == ["--framework", "webview2"]);
-            assert_eq!(has_browser, os == "windows");
+                .filter(|pair| pair[0] == "--framework")
+                .map(|pair| pair[1])
+                .collect();
+            let expected: Vec<_> = expected.into_iter().map(std::ffi::OsStr::new).collect();
+            assert_eq!(frameworks, expected);
             if os == "macos" {
                 let plist = output.join("Sovra-Info.plist");
                 assert!(
@@ -201,7 +216,13 @@ mod tests {
         let (before_signing, _) = windows
             .split_once("if [[ \"$HAS_WIN_SIGNING\" == \"true\" ]]; then")
             .expect("signing remains optional");
-        assert!(before_signing.contains("ARGS+=(--framework webview2)"));
+        assert!(before_signing.contains("ARGS+=(--framework webview2,vcredist145-x64)"));
+        assert_eq!(before_signing.matches("--framework").count(), 1);
+        for prerequisite in ["webview2", "vcredist145-x64"] {
+            assert!(workflow.contains(&format!(
+                "python3 .github/scripts/check_windows_runtime.py target/dist {prerequisite}"
+            )));
+        }
     }
 
     #[test]

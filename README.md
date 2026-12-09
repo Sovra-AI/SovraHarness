@@ -176,6 +176,8 @@ group's computers can join in to help, and everyone gets the finished model.
 
 1. **Download Sovra** with one of the buttons at the top, and open it.
    Your computer may ask you to confirm that you want to open it.
+   On Windows, setup installs Microsoft's Visual C++ runtime if it is missing;
+   that step needs an internet connection and may ask for administrator approval.
 2. **Type your name.** No email or password needed.
 3. **Choose an AI.** Press **Use a free AI on this computer** (this uses
    [Ollama](https://ollama.com), a free program you install once), or connect a

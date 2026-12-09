@@ -16,7 +16,8 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 ## [Unreleased]
 
 - **Voice and plugin packaging:** preserve the microphone permission description
-  in macOS installers alongside Windows workspace browser provisioning. Both
+  in macOS installers. Windows installers request both the workspace browser
+  and Visual C++ runtime, with both checked in the generated package. Both
   Voice shortcuts and interactive workspaces remain discoverable in Skills.
 
 - **Dependency fix:** replace the withdrawn Serde 1.0.229 workspace packages
@@ -47,6 +48,15 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   stop and reading speed. Discover both tasks in Skills (`/dictate`,
   `/read-aloud`), and turn Voice off or remove its downloads in Plugins.
   Speech runs locally; model downloads are resumable and checksum-verified.
+
+- **Windows setup installs the runtime Sovra needs.** It now asks to install
+  Microsoft's Visual C++ runtime when it is missing, before starting Sovra.
+  Previously, a computer without that runtime could fail to open the app even
+  though installation passed on a developer's computer. Both local and release
+  packaging declare the prerequisite; release validation checks the generated
+  package. Portable and standalone downloads still need the runtime installed
+  separately. Installing a missing runtime needs internet access and may ask
+  for administrator approval or a restart.
 
 - **The rest of a company's record: outside parties, separate work, packs and
   plans.** The **Decisions** button on Artifacts is now **Records**. It
