@@ -197,6 +197,7 @@ impl Shell {
             ),
             SkillAction::Artifacts => self.select_tab(NavTab::Artifacts, cx),
             SkillAction::Decisions => self.open_decisions(cx),
+            SkillAction::Records(page) => self.open_records(page, cx),
             SkillAction::Connections => self.select_tab(NavTab::Connections, cx),
             SkillAction::ConnectService => {
                 self.present_connections(

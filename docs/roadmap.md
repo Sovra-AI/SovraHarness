@@ -11,23 +11,6 @@ not emitted.
 
 The [latest desktop release](https://github.com/Sovra-AI/SovraHarness/releases/latest) has the installers for macOS, Windows and Linux.
 
-## Company records
-
-[Issue #11](https://github.com/Sovra-AI/SovraHarness/issues/11) tracks these records. Two parts have shipped.
-
-| Part | Where it stands |
-| --- | --- |
-| Dated answers from the company's files | Shipped in v0.7.0. On Your folders, **Save this answer** keeps the file, the lines, the wording, and the day that version was read. |
-| A decision record | Shipped in [v0.8.0](https://github.com/Sovra-AI/SovraHarness/releases/tag/v0.8.0). Open **Artifacts → Decisions** or choose **Record a decision** under a chat reply. A second local account accepts the saved version. |
-| A register of outside parties | Open. One page per vendor, partner, tool, or service, with the same headings every time. |
-| Separate pieces of work, and a check before new work starts | Open. Knowledge stays inside the customer, deal, project, or team. Before new work starts, say whether the company already holds the other side. |
-| A pack that shows the working | Open. One saved pack: which computer, which model, which documents, who accepted the answer, and that the history is still kept. The company chooses the headings. |
-| A language of record, with a second language beside it | Open. |
-| A recovery plan, or a plan for stopping a product, tied to the live decisions and outside parties | Open. |
-
-Nothing in that issue is filed or treated as final until a person saves it
-and, where the record requires it, a second person accepts it.
-
 ## Groups
 
 From [Groups](groups.md).

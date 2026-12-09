@@ -143,6 +143,17 @@ has the first run, group steps, every setting, privacy details and limits.
   Edits keep earlier versions and
   require fresh acceptance. See
   [Decision records](docs/decisions.md) for the local-account approval boundary.
+- **Keep the rest of the company's record:** in **Artifacts → Company records**,
+  keep one page per vendor, partner, tool or service with the same headings every
+  time. Keep what you know about a customer, deal, project or team inside a piece
+  of work that only the people on it can open; before new work is saved, Sovra
+  says whether the company already holds the other side, made a promise that
+  names them, or has the same person in two places. Hand over one saved pack
+  that shows which computer, which model, which documents and who accepted the
+  answer. Tie a recovery plan, or a plan for stopping a product, to live
+  decisions and outside parties so it is flagged when one of them changes.
+  Choose the language that counts as the record and put a second beside it. See
+  [Company records](docs/company-records.md).
 - **Build a page or a small program:** say what you want in everyday words.
   Sovra shows the source as it is written and saves it. A simple website is
   one page with its styles and script inside the file. A framework site is one

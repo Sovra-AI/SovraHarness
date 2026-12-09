@@ -53,6 +53,7 @@ struct Editor {
     evidence: Vec<EvidenceInput>,
     stops: Vec<StopInput>,
     chat: Option<DecisionEvidence>,
+    chat_model: Option<String>,
 }
 
 enum Page {
@@ -84,7 +85,7 @@ pub(crate) struct DecisionsView {
     _review_tick: Task<()>,
 }
 
-fn now() -> Timestamp {
+pub(crate) fn now() -> Timestamp {
     Timestamp(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -94,17 +95,21 @@ fn now() -> Timestamp {
     )
 }
 
-fn input(value: &str, window: &mut Window, cx: &mut Context<DecisionsView>) -> Entity<InputState> {
+pub(crate) fn input<V: 'static>(
+    value: &str,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> Entity<InputState> {
     cx.new(|cx| {
         let mut state = InputState::new(window, cx);
         state.set_value(value.to_owned(), window, cx);
         state
     })
 }
-fn textarea(
+pub(crate) fn textarea<V: 'static>(
     value: &str,
     window: &mut Window,
-    cx: &mut Context<DecisionsView>,
+    cx: &mut Context<V>,
 ) -> Entity<TextareaState> {
     cx.new(|cx| {
         let mut state = TextareaState::new(window, cx).auto_grow(3, 10);
@@ -169,6 +174,7 @@ impl Editor {
                 .map(|stop| stop_input(&stop.condition, stop.cleared, window, cx))
                 .collect(),
             chat: draft.chat,
+            chat_model: draft.chat_model,
         }
     }
 
@@ -196,6 +202,7 @@ impl Editor {
                 })
                 .collect(),
             chat: self.chat.clone(),
+            chat_model: self.chat_model.clone(),
         }
     }
 }
@@ -727,7 +734,7 @@ impl DecisionsView {
     }
 }
 
-fn reading(label: &str, value: &str, cx: &App) -> gpui_kit::Div {
+pub(crate) fn reading(label: &str, value: &str, cx: &App) -> gpui_kit::Div {
     v_flex()
         .w_full()
         .min_w_0()

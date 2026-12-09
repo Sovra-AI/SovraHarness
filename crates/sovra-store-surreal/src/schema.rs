@@ -10,7 +10,7 @@
 //! migration arm in [`super::SurrealStore::open`].
 
 /// Bump when stored data (not just indexes) needs migrating.
-pub(crate) const SCHEMA_VERSION: i64 = 14;
+pub(crate) const SCHEMA_VERSION: i64 = 15;
 
 /// Statements that don't depend on configuration.
 pub(crate) const STATIC_SCHEMA: &str = "
@@ -33,6 +33,9 @@ DEFINE TABLE OVERWRITE team SCHEMALESS;
 DEFINE TABLE OVERWRITE artifact SCHEMALESS;
 DEFINE TABLE OVERWRITE decision SCHEMALESS;
 DEFINE INDEX OVERWRITE decision_id ON decision FIELDS decision_id UNIQUE;
+DEFINE TABLE OVERWRITE company_record SCHEMALESS;
+DEFINE INDEX OVERWRITE company_record_key ON company_record FIELDS record_key UNIQUE;
+DEFINE INDEX OVERWRITE company_record_kind ON company_record FIELDS kind, sort;
 DEFINE INDEX OVERWRITE artifact_updated ON artifact FIELDS updated_at;
 
 DEFINE TABLE OVERWRITE fact SCHEMALESS;

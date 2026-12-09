@@ -14,6 +14,41 @@ package version.
 
 ## [Unreleased]
 
+- **The rest of a company's record: outside parties, separate work, packs and
+  plans.** **Artifacts → Company records** adds four kinds of record beside
+  Decisions, each with a card on Skills. They work for any company; Sovra ships no
+  rules for a market, licence or industry.
+  - **Outside parties** (`/outside-parties`): one page per vendor, partner, tool or
+    service with the same headings every time (what it is, why we use it, who owns
+    it, what was checked, what is watched, what has gone wrong) and the day it
+    expires.
+  - **Pieces of work** (`/pieces-of-work`): what the company knows about one
+    customer, deal, project or team stays inside it. Only the accounts ticked on it
+    can open it; everyone else sees that it exists and whom to ask. Before a piece
+    of work is saved, Sovra reads every other open one and says whether the company
+    already holds the other side, a promise names one of the parties, or the same
+    person is in two places. A save with a clash waits until the person has read it,
+    and the record keeps what the check said. Nothing in a piece of work is fed to
+    chat, remembered or sent through Groups.
+  - **Packs** (`/packs`): one saved pack for a customer, a board, an insurer or an
+    auditor. It records the computer it was made on, the model that wrote the chat
+    reply behind each decision, the documents cited, who accepted the answer, and
+    quoted saved answers. Each time it is opened it says whether the history it
+    relied on is still kept. The company chooses the headings.
+  - **Plans** (`/plans`): a recovery plan, or a plan for stopping a product, tied to
+    decisions and outside parties. A second person accepts it. When something it is
+    tied to changes, the plan reads **Needs another look** and cannot be accepted
+    until a new version is saved.
+  - **Record settings** (`/record-language`): the language that counts as the
+    record, a second language that sits beside it under every heading, this
+    computer's name, and the pack headings.
+
+  Every record keeps its earlier versions, is ended with a reason instead of being
+  deleted, and refuses a save from a stale page. **Record a decision** under a chat
+  reply now also keeps the model that wrote the reply. The local database moves to
+  schema version 15, which adds one table and changes no saved work. This completes
+  [issue #11](https://github.com/Sovra-AI/SovraHarness/issues/11). See
+  [Company records](docs/company-records.md).
 - **Auto in Code stops asking about every step.** With **Auto** chosen, the helper
   still asked before every read, list, search and command that touched a folder
   outside the project, so a project that needed to look at two other folders asked

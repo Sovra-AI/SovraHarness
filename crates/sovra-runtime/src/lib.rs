@@ -15,6 +15,7 @@ mod decisions;
 mod development;
 mod dns;
 mod private_storage;
+mod records;
 mod remote_control;
 mod remote_reference;
 pub use development::{DevelopmentConfig, run_development_mcp};
@@ -870,6 +871,7 @@ async fn serve(
             Command::Training(command) => training.send(command),
             Command::Auth(command) => auth.handle(command),
             Command::Decisions(command) => auth.decisions(command),
+            Command::Records(command) => auth.company_records(command),
             Command::Memory(command) => memory_review.send(command),
             Command::Skills(command) => skills.send(command),
             Command::Plugins(command) => skills.send_plugin(command),

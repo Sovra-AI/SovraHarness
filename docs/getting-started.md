@@ -74,6 +74,11 @@ Edits retain earlier versions and need fresh acceptance. See
 [Decision records](decisions.md) for hard stops, review dates and the limits of
 local-account approval.
 
+**Artifacts → Company records** keeps the rest of the company's record: one page
+per outside party, pieces of work that only the people on them can open, a check
+for a clash before new work starts, packs that show the working, and plans tied
+to live decisions. See [Company records](company-records.md).
+
 ## Train your own small AI
 
 Open **Training** and press **Start training**. The sample text, a model size
@@ -98,6 +103,7 @@ in the style you taught them; they do not change the AI answering your chats.
 | See what Sovra remembers and where it came from | [Reviewing knowledge](knowledge.md) |
 | Ask several helpers together or keep a reply | [Teams and artifacts](teams-and-artifacts.md) |
 | Keep a decision, its evidence and acceptance | [Decision records](decisions.md) |
+| Keep a page per supplier, keep each customer's work apart, make a pack or a plan | [Company records](company-records.md) |
 | Run something later | [Schedules](schedules.md) |
 | Share a detail with family or colleagues | [Groups](groups.md) |
 | Train your own small AI, alone or with my group | [Training](training.md) |

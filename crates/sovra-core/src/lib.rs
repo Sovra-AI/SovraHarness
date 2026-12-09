@@ -41,6 +41,7 @@ pub mod pool;
 mod protocol;
 pub mod providers;
 pub mod raspberry_pi;
+pub mod records;
 pub mod remote_control;
 pub mod research;
 mod routing;

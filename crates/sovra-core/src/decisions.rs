@@ -55,6 +55,9 @@ pub struct DecisionDraft {
     pub hard_stops: Vec<DecisionStop>,
     /// Optional original chat reference and wording, retained when the decision is edited.
     pub chat: Option<DecisionEvidence>,
+    /// The model that wrote that chat reply, when it was recorded. A pack names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_model: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,6 +173,9 @@ impl DecisionDraft {
         for stop in &self.hard_stops {
             required(&stop.condition, "The hard stop", 1_024)?;
         }
+        if let Some(model) = &self.chat_model {
+            required(model, "The model that wrote the reply", 512)?;
+        }
         Ok(())
     }
 }
@@ -231,6 +237,9 @@ impl DecisionRecord {
                     "\nOriginal chat: {}\n{}\n",
                     chat.reference, chat.passage
                 );
+            }
+            if let Some(model) = &draft.chat_model {
+                let _ = writeln!(text, "Model that wrote that reply: {model}");
             }
             if let Some(accepted) = &version.accepted {
                 let _ = writeln!(
@@ -320,6 +329,9 @@ impl DecisionRecord {
         }
         // A later editor cannot replace the original chat attribution.
         draft.chat.clone_from(&self.current()?.draft.chat);
+        draft
+            .chat_model
+            .clone_from(&self.current()?.draft.chat_model);
         let mut next = Self::create(self.id.clone(), draft, by, now)?;
         let version = next.versions.remove(0);
         next.versions.clone_from(&self.versions);
