@@ -47,6 +47,7 @@ cargo xtask <command>
   plugin-wasm  Rebuild plugin.wasm (this repository's code plugin) from examples/code-plugin
   check-plugin Check that the committed plugin.wasm is what examples/code-plugin builds to
   release-status  Say whether a release is due, and what the next version is
+  release-watch   Verify online readiness for an automatic release pull request
   release      Prepare the release commit: bump the version in Cargo.toml and Cargo.lock and
                move Unreleased under it in CHANGELOG.md ([patch|minor|major] [--dry-run])
   check-release   Check that Cargo.toml, Cargo.lock and CHANGELOG.md name the same version
@@ -97,6 +98,7 @@ fn dispatch(args: &[String]) -> anyhow::Result<ExitCode> {
         Some("plugin-wasm") => plugin::write(&root()?)?,
         Some("check-plugin") => plugin::check(&root()?)?,
         Some("release-status") => release::status(&root()?, &args[1..])?,
+        Some("release-watch") => release::watch(&root()?, &args[1..])?,
         Some("release") => release::prepare(&root()?, &args[1..])?,
         Some("check-release") => release::check(&root()?)?,
         Some("help" | "-h" | "--help") | None => print!("{HELP}"),
