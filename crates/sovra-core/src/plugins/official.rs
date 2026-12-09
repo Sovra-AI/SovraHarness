@@ -251,7 +251,7 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
             "Keeps Undo working, so anything it changes can be put back",
         ],
         needs: "A Claude plan or a key from Anthropic. You sign in with Anthropic yourself; Sovra never sees or stores your password or key.",
-        good_to_know: "This runs Claude Code, Anthropic's own program, on this computer. Sovra's built-in helper stays, and you can switch between them in each project.",
+        good_to_know: "This runs Claude Code, Anthropic's own program, on this computer. Sovra's built-in helper stays. Choose between them under More in each Code project.",
         actions: &[
             OfficialAction {
                 label: "Set up Claude",
@@ -284,7 +284,7 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
             "Keeps Undo working, so anything it changes can be put back",
         ],
         needs: "A ChatGPT plan or a key from OpenAI. You sign in with OpenAI yourself; Sovra never sees or stores your password or key.",
-        good_to_know: "This runs Codex, OpenAI's own program, on this computer. Sovra's built-in helper stays, and you can switch between them in each project.",
+        good_to_know: "This runs Codex, OpenAI's own program, on this computer. Sovra's built-in helper stays. Choose between them under More in each Code project.",
         actions: &[
             OfficialAction {
                 label: "Set up Codex",
@@ -317,7 +317,7 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
             "Keeps Undo working, so anything it changes can be put back",
         ],
         needs: "A Grok plan or a key from xAI. You sign in with xAI yourself; Sovra never sees or stores your password or key.",
-        good_to_know: "This runs Grok Build, xAI's own program, on this computer. Sovra's built-in helper stays, and you can switch between them in each project.",
+        good_to_know: "This runs Grok Build, xAI's own program, on this computer. Sovra's built-in helper stays. Choose between them under More in each Code project.",
         actions: &[
             OfficialAction {
                 label: "Set up Grok",

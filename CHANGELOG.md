@@ -14,6 +14,24 @@ package version.
 
 ## [Unreleased]
 
+- **Choose who does the coding: Sovra, Claude, Codex or Grok.** Under **More** in a Code
+  project, **Who does the coding** lists Sovra's own helper beside Claude (Anthropic),
+  Codex (OpenAI) and Grok (xAI). Add the one you want from **Plugins → Made by Sovra**,
+  where **Set up** installs it and **Sign in** signs you in with its maker; Sovra never
+  sees your password or key. Everything on the Code page works the same whoever codes:
+  each step and change is shown, **Ask first**, **Edits allowed**, **Plan only** and
+  **Auto** decide what may happen without asking, the same approval cards appear,
+  **Stop** stops it and **Undo** puts the files back. The helper's own model choices
+  take the place of Sovra's model picker. A helper that is not set up yet says so with
+  one button. Goals and summarising the conversation stay with Sovra's own helper.
+  Changing to Claude, Codex or Grok part-way tells it what was said so far. Sovra talks to these
+  helpers over the open Agent Client Protocol, so one piece of Sovra serves all three.
+- **Every coding helper can look things up in what Sovra remembers.** Sovra's own
+  helper searched memory by exact words only; it now searches the way chat does, by
+  meaning as well as by words, and honours the remembering switch and corrections.
+  Claude, Codex and Grok get the same search, shown as the same **Search memory** step
+  and never needing approval, through a tool server on this computer only that is
+  protected by a secret made fresh each time Sovra starts.
 - **Auto in Code stops asking about every step.** With **Auto** chosen, the helper
   still asked before every read, list, search and command that touched a folder
   outside the project, so a project that needed to look at two other folders asked

@@ -43,6 +43,9 @@ of jargon.
 | BeagleBone | [Sovra-AI/sovra-beaglebone](https://github.com/Sovra-AI/sovra-beaglebone) | Builds projects for a BeagleBone Black or other BeagleBoard, puts them on the board with one click, and checks the board's health |
 | Small boards | [Sovra-AI/sovra-microcontrollers](https://github.com/Sovra-AI/sovra-microcontrollers) | Programs an ESP32, ESP8266, Arduino or similar board plugged into this computer, and uploads with one click |
 | Computer pool | [Sovra-AI/sovra-compute-pool](https://github.com/Sovra-AI/sovra-compute-pool) | Joins your Linux computers into one pool and runs big jobs, such as AI training, across their processors, memory and graphics cards |
+| Claude | [Sovra-AI/sovra-claude](https://github.com/Sovra-AI/sovra-claude) | Lets Claude, Anthropic's coding helper (the one inside Claude Code), do the coding in Code projects: installs it, signs you in with Anthropic, checks it works |
+| Codex | [Sovra-AI/sovra-codex](https://github.com/Sovra-AI/sovra-codex) | Lets Codex, OpenAI's coding helper, do the coding in Code projects: installs it, signs you in with OpenAI, checks it works |
+| Grok | [Sovra-AI/sovra-grok](https://github.com/Sovra-AI/sovra-grok) | Lets Grok, xAI's coding helper, do the coding in Code projects: installs it, signs you in with xAI, checks it works |
 | Supabase | [Sovra-AI/sovra-supabase](https://github.com/Sovra-AI/sovra-supabase) | Runs Supabase on this computer in Docker (installs Docker and the Supabase tool, starts it, connects), then sets up tables with privacy rules, adds sign-in to apps, stores files, runs code in the background, checks on it, and moves it to a server the person owns |
 
 **Install** sends `PluginCommand::InstallOfficial`. The runtime refuses any ID

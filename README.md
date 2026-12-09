@@ -167,6 +167,9 @@ has the first run, group steps, every setting, privacy details and limits.
   press **Set it up here** (Sovra installs Docker and the Supabase tool and starts it,
   asking first), press **Connect Supabase**, and ask for tables, sign-in with email or
   Google, or "how many people signed up this week?".
+  **Claude**, **Codex** and **Grok** each add another coding helper: install one, press
+  **Set up** and **Sign in**, then choose it under **More → Who does the coding** in any
+  Code project. See [Code → Choose who does the coding](docs/code-tab.md#choose-who-does-the-coding).
 - **Download plugins:** open **Plugins** (in the menu on the left) and paste a GitHub repository
   address to add its `SKILL.md` skills and tools, or browse a GitHub Pages catalog. A plugin's
   tools run their own code in a sealed box that sees nothing on your computer and reaches only
