@@ -14,6 +14,10 @@ package version.
 
 ## [Unreleased]
 
+- **Workspace confirmations fit at large text sizes.** Closing or reopening a
+  plugin workspace keeps both choices visible in a small window at 200% text.
+  The page and its unfinished work stay available through **Keep working**.
+
 - **Dependency maintenance.** Use Serde 1.0.230 in place of the yanked 1.0.229
   packages, retaining the existing dependency checks.
 

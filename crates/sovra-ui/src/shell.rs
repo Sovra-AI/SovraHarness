@@ -2637,6 +2637,7 @@ impl Render for Shell {
         if let Some((_, workspace)) = &self.plugins.workspace {
             let visible = self.state.route == ScreenRoute::MainWorkspace
                 && self.state.active_tab == NavTab::Plugins
+                && !self.plugins.workspace_confirmation_open()
                 && !(self.history_compact && self.history_overlay_open)
                 && !window.has_active_dialog(cx)
                 && !window.has_active_sheet(cx);
