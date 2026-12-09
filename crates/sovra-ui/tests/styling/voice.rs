@@ -356,7 +356,14 @@ fn voice_skills_examples_and_shortcuts_reach_real_actions(cx: &mut TestAppContex
             shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
             window.render_frame(cx);
             window.click("skill-search", cx);
-            window.press("cmd-a", cx);
+            window.press(
+                if cfg!(target_os = "macos") {
+                    "cmd-a"
+                } else {
+                    "ctrl-a"
+                },
+                cx,
+            );
             window.input(name, cx);
             window.render_frame(cx);
             let index = (0..160usize)

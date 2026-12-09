@@ -15,6 +15,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Voice checks on every desktop:** the Skills journey uses each platform's
+  Select All shortcut when switching examples, so Linux and Windows verify
+  both speaking and listening actions instead of appending the second search.
+
 - **Reliable WhatsApp checks:** simulated links wait until the adapter installs
   its event callback before sending messages. A gated startup regression covers
   the race exposed by the full macOS suite; production messaging is unchanged.
