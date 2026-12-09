@@ -257,7 +257,8 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
 - [Test the running app through MCP](docs/development-mcp.md)
 - [Releasing](docs/releasing.md): a push to `main` that bumps the package
   version publishes the installers. `cargo xtask release-status` says when a
-  release is due, and `cargo xtask release` prepares it.
+  release is due, and `cargo xtask release` prepares it. The daily release watcher
+  verifies publication and CI before preparing a release PR; setup is in the guide.
 - This repository is also a plugin with skills for working on Sovra. In Sovra,
   paste `Sovra-AI/SovraHarness` into **Plugins → Add from GitHub**. See
   [This repository as a plugin](docs/plugins.md#this-repository-as-a-plugin).
