@@ -222,12 +222,16 @@ at the bottom left to change the model you are working with.
 Code desktop app, with no extra program to install. Press **Choose a folder**;
 if the system picker does not appear, enter the folder's path in the fallback
 form. The workspace opens with file previews, the OpenCode assistant and command
-output. Choose the coding model and permissions under **More**. Type what you want
+output. Choose the coding model under **More**, and how much the helper asks with the
+first button in the message box (**Ask first**, **Edits allowed**, **Plan only** or
+**Auto**). Type what you want
 in the OpenCode panel and press Enter. The helper reads the project, edits files, runs your
 build and tests, and streams every step: each change appears as a `+N −M` diff. In
 **Manual** mode every edit and command waits for **Allow** or **Decline** on its card.
 **Allow all edits** switches the session to **Accept edits**; **Plan** only explores and
-proposes. **Undo changes** puts back every file the last request changed, and **Stop**
+proposes. **Auto** runs edits and commands without asking and may look at your other
+folders; it still asks before risky commands, passwords and keys, and changes outside
+the project. **Undo** puts back every file the last request changed, and **Stop**
 ends a request at once. Each session keeps its own model, mode and unsent draft, and
 follows `AGENTS.md` / `CLAUDE.md` from the project. With web search on, the helper
 looks up current documentation, and it can fetch a page you name (a library's docs, an

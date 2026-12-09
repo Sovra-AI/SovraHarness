@@ -166,11 +166,21 @@ pub enum Decision {
 pub fn decide(set: &PermissionSet, action: &ToolAction, context: CheckContext) -> Decision {
     let mut outside_ask = false;
     let mut read_ask = None;
+    // Auto looks at other folders without asking, but a command that changes
+    // something and names a place outside the project may be changing it there, so
+    // its paths are judged as the careful modes judge them.
+    let looking = match action {
+        ToolAction::Command { command, .. } if !only_reads(command, context.os) => CheckContext {
+            mode: PermissionMode::Manual,
+            ..context
+        },
+        _ => context,
+    };
     if let ToolAction::Command { reads, .. } = action {
         // What a command reads passes the same rules as the read tool. A deny wins
         // outright; an ask stays an ask however the command itself is judged.
         for path in reads {
-            match decide(set, &ToolAction::Read(path.clone()), context) {
+            match decide(set, &ToolAction::Read(path.clone()), looking) {
                 Decision::Deny(reason) => return Decision::Deny(reason),
                 Decision::Ask(reason) => {
                     read_ask.get_or_insert(reason);
@@ -188,7 +198,7 @@ pub fn decide(set: &PermissionSet, action: &ToolAction, context: CheckContext) -
         for path in directories {
             if let ProjectPath::Outside(_) = path {
                 let outside = ToolAction::Read(path.clone());
-                match decide(set, &outside, context) {
+                match decide(set, &outside, looking) {
                     Decision::Allow => {}
                     Decision::Deny(_) => return Decision::Deny(DenyReason::Rule),
                     Decision::Ask(_) => outside_ask = true,
@@ -620,6 +630,13 @@ fn baseline(action: &ToolAction, context: CheckContext) -> Decision {
         | ToolAction::Tool {
             read_only: true, ..
         } => Decision::Allow,
+        // Auto is the "don't ask me about every step" mode, and work often means
+        // reading a neighbouring project. Looking is free there; changing is not.
+        ToolAction::Read(ProjectPath::Outside(path))
+            if (context.mode == PermissionMode::Auto || bypass) && open_to_look(path) =>
+        {
+            Decision::Allow
+        }
         ToolAction::Read(ProjectPath::Outside(_)) | ToolAction::Edit(ProjectPath::Outside(_)) => {
             Decision::Ask(AskReason::OutsideProject)
         }
@@ -647,12 +664,76 @@ fn baseline(action: &ToolAction, context: CheckContext) -> Decision {
     }
 }
 
-fn command_baseline(command: &str, context: CheckContext) -> Decision {
-    let policy = TerminalPolicy {
+/// Whether Auto may look at `path`, a place outside the project, without asking: a
+/// named folder that is someone's work (another project, a download). Never the
+/// home folder itself or anything broader, never the settings and app data kept in
+/// it, never a place that exists to hold passwords and keys, and never a path whose
+/// place can't be told from its text (`$DIR/x`, a path after an unknown `cd`).
+fn open_to_look(path: &str) -> bool {
+    let path = path.replace('\\', "/");
+    let (mut home, rest) = if let Some(rest) = ["~/", "$HOME/", "${HOME}/"]
+        .iter()
+        .find_map(|prefix| path.strip_prefix(prefix))
+    {
+        (true, rest)
+    } else if let Some(rest) = path.strip_prefix('/') {
+        (false, rest)
+    } else if path.get(1..3) == Some(":/") {
+        (false, &path[3..])
+    } else {
+        return false;
+    };
+    let parts: Vec<String> = rest
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let placed = parts
+        .iter()
+        .all(|part| part != ".." && !part.contains(['$', '`']));
+    let secret = parts.iter().any(|part| {
+        crate::file_index::holds_secrets(part)
+            || matches!(
+                part.as_str(),
+                "credentials" | "secrets" | "dev-credentials" | "keychains"
+            )
+    });
+    if !placed || secret {
+        return false;
+    }
+    let mut own = parts.as_slice();
+    if !home && matches!(own.first().map(String::as_str), Some("users" | "home")) {
+        home = true;
+        own = own.get(2..).unwrap_or_default();
+    }
+    match own {
+        // Dot folders and the app-data folders hold settings, histories and sign-ins.
+        [first, ..] if home => {
+            !first.starts_with('.') && !matches!(first.as_str(), "library" | "appdata")
+        }
+        [first, second, ..] => {
+            !matches!(first.as_str(), "etc" | "root" | "proc" | "sys" | "dev")
+                && (first.as_str(), second.as_str()) != ("private", "etc")
+        }
+        _ => false,
+    }
+}
+
+/// How the command is judged with no rules of the person's: whether it only reads.
+fn unruled(command: &str, os: HostOs) -> Verdict {
+    TerminalPolicy {
         enabled: true,
         rules: Vec::new(),
-    };
-    let prompt = match policy.evaluate(command, context.os) {
+    }
+    .evaluate(command, os)
+}
+
+fn only_reads(command: &str, os: HostOs) -> bool {
+    matches!(unruled(command, os), Verdict::Run(_))
+}
+
+fn command_baseline(command: &str, context: CheckContext) -> Decision {
+    let prompt = match unruled(command, context.os) {
         Verdict::Run(_) => return Decision::Allow,
         Verdict::Ask(prompt) => prompt,
     };
@@ -765,7 +846,60 @@ mod tests {
     }
 
     #[test]
-    fn anything_outside_the_project_asks_in_every_mode() {
+    fn auto_looks_only_at_named_work_folders_outside_the_project() {
+        for open in [
+            "/Users/me/Developer/site/index.html",
+            "/Users/me/Developer/site/.github/workflows/ci.yml",
+            "/home/me/work",
+            "~/Downloads/brief.pdf",
+            "$HOME/Developer/site",
+            "c:/Users/me/Documents/site/a.txt",
+            "C:\\Users\\me\\Documents\\site\\a.txt",
+            "/opt/homebrew/include",
+            "/tmp/build/out.log",
+            "/Volumes/Work/site",
+        ] {
+            assert!(super::open_to_look(open), "{open}");
+        }
+        for closed in [
+            "",
+            "/",
+            "/Users",
+            "/Users/me",
+            "/home/me/",
+            "~",
+            "~/",
+            "$HOME",
+            "c:/Users/me",
+            "/tmp",
+            "/Users/me/.ssh/id_rsa",
+            "/Users/me/.config/gh/hosts.yml",
+            "~/.zsh_history",
+            "/Users/me/Library/Application Support/Google/Chrome",
+            "c:/Users/me/AppData/Roaming",
+            "/Users/me/Developer/site/.env",
+            "/Users/me/Developer/site/.env.production",
+            "/Users/me/Developer/site/certs/server.KEY",
+            "/Users/me/Developer/site/id_ed25519",
+            "/Users/me/Developer/site/secrets/a",
+            "/Users/me/Developer/Credentials/a",
+            "/etc/ssh/sshd_config",
+            "/private/etc/hosts",
+            "/root/notes/a",
+            "$DIR/x",
+            "~/Developer/$NAME/x",
+            "~/Developer/`pwd`/x",
+            "~/../other/x",
+            "~other/x",
+            "x",
+            "src/lib.rs",
+        ] {
+            assert!(!super::open_to_look(closed), "{closed}");
+        }
+    }
+
+    #[test]
+    fn a_sensitive_place_outside_the_project_asks_in_every_mode() {
         let outside = || ProjectPath::Outside("/etc/hosts".to_owned());
         for mode in PermissionMode::ALL {
             assert_eq!(
@@ -1102,15 +1236,33 @@ mod tests {
             "cd /Users/me/other && ls",
             &[ProjectPath::Outside("/Users/me/other".into())],
         );
-        assert_eq!(
-            decide(
-                &PermissionSet::default(),
-                &leaving,
-                context(PermissionMode::Bypass)
-            ),
-            Decision::Ask(AskReason::OutsideProject),
-            "even a read-only command asks when it leaves the project"
-        );
+        for careful in [
+            PermissionMode::Manual,
+            PermissionMode::AcceptEdits,
+            PermissionMode::Plan,
+        ] {
+            assert_eq!(
+                decide(&PermissionSet::default(), &leaving, context(careful)),
+                Decision::Ask(AskReason::OutsideProject),
+                "{careful:?}: even a read-only command asks when it leaves the project"
+            );
+        }
+        for free in [PermissionMode::Auto, PermissionMode::Bypass] {
+            assert_eq!(
+                decide(&PermissionSet::default(), &leaving, context(free)),
+                Decision::Allow,
+                "{free:?} looks at another folder without asking"
+            );
+            let changing = command_into(
+                "cd /Users/me/other && touch x",
+                &[ProjectPath::Outside("/Users/me/other".into())],
+            );
+            assert_eq!(
+                decide(&PermissionSet::default(), &changing, context(free)),
+                Decision::Ask(AskReason::OutsideProject),
+                "{free:?} asks before changing another folder"
+            );
+        }
         assert_eq!(
             proposal(&leaving),
             Some(RuleTarget::Outside {

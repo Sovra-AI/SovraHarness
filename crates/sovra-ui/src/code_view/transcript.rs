@@ -229,7 +229,7 @@ impl CodeView {
             .min_w_0()
             .gap(t.space.small)
             .items_center()
-            .child(Icon::new(IconName::LoaderCircle).small())
+            .child(design::spinner(Icon::new(IconName::LoaderCircle).small()))
             .child(
                 div()
                     .flex_1()
@@ -309,15 +309,13 @@ impl CodeView {
             .gap(t.space.small)
             .items_center()
             .aria_label(format!("{} · {}", call.summary, state_label(call.state)))
-            .child(
-                Icon::new(call_icon(call))
-                    .small()
-                    .text_color(match call.state {
-                        CallState::Failed | CallState::Refused => cx.theme().danger,
-                        CallState::Asking => t.accent.amber,
-                        _ => t.text_secondary,
-                    }),
-            )
+            .child(design::status_icon(call_icon(call), |icon| {
+                icon.small().text_color(match call.state {
+                    CallState::Failed | CallState::Refused => cx.theme().danger,
+                    CallState::Asking => t.accent.amber,
+                    _ => t.text_secondary,
+                })
+            }))
             .child(
                 div()
                     .flex_1()
@@ -717,7 +715,9 @@ fn todos(transcript: &CodeTranscript, cx: &mut Context<CodeView>) -> AnyElement 
                 .w_full()
                 .min_w_0()
                 .gap(t.space.small)
-                .child(Icon::new(icon).small().text_color(color))
+                .child(design::status_icon(icon, |icon| {
+                    icon.small().text_color(color)
+                }))
                 .child(
                     div()
                         .flex_1()

@@ -592,9 +592,10 @@ mod command_reads {
                 Decision::Ask(AskReason::Rule),
                 "{mode:?}"
             );
+            // Places that hold passwords, keys or settings, and places too broad or
+            // too vague to name, ask in every mode.
             for command in [
                 "cat /etc/passwd",
-                "cat ../x",
                 "head ~/.ssh/id_rsa",
                 "sort < ~/.netrc",
                 "grep -r token ~/.config",
@@ -625,6 +626,131 @@ mod command_reads {
                 assert_eq!(decision(command), Decision::Allow, "{mode:?} {command}");
             }
         }
+    }
+
+    /// Auto exists so the person is not asked about every step. A session whose
+    /// project was one folder and whose work was reading two others asked for every
+    /// read, list, search and command.
+    #[test]
+    fn auto_looks_at_other_folders_without_asking() {
+        let rules = set(&[]);
+        let auto = CheckContext {
+            sandboxed: false,
+            ..context(PermissionMode::Auto)
+        };
+        let looking = [
+            "ls -la /Users/me/Developer/site",
+            "cat /Users/me/Developer/site/index.html | head -50",
+            "cd /Users/me/Developer/site && ls",
+            "cd /Users/me/Developer/site && git log --oneline | head",
+            "grep -rn hero ~/Developer/site/src",
+            "find /Users/me/Developer/site -maxdepth 2 -name '*.html'",
+            "cat /Users/me/Developer/site/.github/workflows/ci.yml",
+            "cat ../x",
+        ];
+        for command in looking {
+            assert_eq!(
+                decide(&rules, &run(command), auto),
+                Decision::Allow,
+                "{command}"
+            );
+            for careful in [
+                PermissionMode::Manual,
+                PermissionMode::AcceptEdits,
+                PermissionMode::Plan,
+            ] {
+                assert_eq!(
+                    decide(&rules, &run(command), context(careful)),
+                    Decision::Ask(AskReason::OutsideProject),
+                    "{careful:?} {command}"
+                );
+            }
+        }
+        let tools = [
+            CodeToolRequest::Read {
+                path: "/Users/me/Developer/site/index.html".to_owned(),
+                offset: 1,
+                limit: 10,
+            },
+            CodeToolRequest::List {
+                path: "../site".to_owned(),
+            },
+            CodeToolRequest::Grep {
+                pattern: "hero".to_owned(),
+                path: "/Users/me/Developer/site".to_owned(),
+                include: None,
+                limit: 10,
+            },
+        ];
+        for request in tools {
+            for action in request.actions(ROOT) {
+                assert_eq!(decide(&rules, &action, auto), Decision::Allow, "{action:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn auto_still_asks_before_secrets_and_before_changing_another_folder() {
+        let rules = set(&[]);
+        let auto = context(PermissionMode::Auto);
+        for command in [
+            // Passwords, keys and sign-in files, wherever they are.
+            "cat /Users/me/.ssh/id_rsa",
+            "cat /Users/me/Developer/site/.env",
+            "cat /Users/me/Developer/site/deploy.pem",
+            "cat /Users/me/Developer/site/secrets/token.txt",
+            // Settings and app data in the home folder.
+            "cat ~/.zshrc",
+            "grep -r token /Users/me/Library/Cookies",
+            "cat /etc/ssh/sshd_config",
+            // Too broad: everything the person has.
+            "ls ~",
+            "ls /Users/me",
+            "grep -r password /Users",
+            "ls /",
+            // Sovra can't tell where these are.
+            "cat $FILE",
+            "ls $(pwd)",
+            // Changing something in a folder that isn't the project.
+            "cd /Users/me/Developer/site && npm install",
+            "cd /Users/me/Developer/site && git commit -am wip",
+            "cp notes.md /Users/me/Developer/site/notes.md",
+        ] {
+            assert_eq!(
+                decide(&rules, &run(command), auto),
+                Decision::Ask(AskReason::OutsideProject),
+                "{command}"
+            );
+        }
+        for request in [
+            CodeToolRequest::Write {
+                path: "/Users/me/Developer/site/index.html".to_owned(),
+                content: String::new(),
+            },
+            CodeToolRequest::Read {
+                path: "/Users/me/.aws/credentials".to_owned(),
+                offset: 1,
+                limit: 10,
+            },
+        ] {
+            let action = request.action(ROOT).expect("checked");
+            assert_eq!(
+                decide(&rules, &action, auto),
+                Decision::Ask(AskReason::OutsideProject),
+                "{action:?}"
+            );
+        }
+        // A rule the person wrote still wins over the mode.
+        let denied = set(&[PermissionRule {
+            effect: RuleEffect::Deny,
+            target: RuleTarget::Outside {
+                folder: "/Users/me/Developer/site".to_owned(),
+            },
+        }]);
+        assert_eq!(
+            decide(&denied, &run("ls /Users/me/Developer/site"), auto),
+            Decision::Deny(DenyReason::Rule)
+        );
     }
 
     #[test]

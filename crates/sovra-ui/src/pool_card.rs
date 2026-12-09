@@ -94,7 +94,9 @@ fn fact_row(index: usize, nth: usize, fact: &str, cx: &Context<Shell>) -> impl I
         .p(t.space.compact)
         .rounded(t.radius.small)
         .sovra_surface(Surface::Subtle, cx)
-        .child(icon.small().text_color(tone).flex_shrink_0())
+        .child(design::status_icon(icon, |icon| {
+            icon.small().text_color(tone).flex_shrink_0()
+        }))
         .child(
             div()
                 .min_w_0()
@@ -105,7 +107,7 @@ fn fact_row(index: usize, nth: usize, fact: &str, cx: &Context<Shell>) -> impl I
         )
 }
 
-fn marker(fact: &str, cx: &Context<Shell>) -> (Icon, gpui_kit::Hsla) {
+fn marker(fact: &str, cx: &Context<Shell>) -> (IconName, gpui_kit::Hsla) {
     let theme = cx.theme();
     let lost = fact.contains("Lost") || fact.contains("Failed");
     let done = fact.contains("Done")
@@ -114,12 +116,12 @@ fn marker(fact: &str, cx: &Context<Shell>) -> (Icon, gpui_kit::Hsla) {
         || fact.contains("Brought back");
     let working = fact.contains("Working") || fact.contains("Running");
     if lost {
-        (Icon::new(IconName::CircleX), theme.danger)
+        (IconName::CircleX, theme.danger)
     } else if done {
-        (Icon::new(IconName::CircleCheck), theme.success)
+        (IconName::CircleCheck, theme.success)
     } else if working {
-        (Icon::new(IconName::LoaderCircle), theme.primary)
+        (IconName::LoaderCircle, theme.primary)
     } else {
-        (Icon::new(IconName::Circle), theme.muted_foreground)
+        (IconName::Circle, theme.muted_foreground)
     }
 }

@@ -240,12 +240,11 @@ fn notice(state: &PluginState, cx: &Context<Shell>) -> Option<impl IntoElement +
             .border_l_2()
             .border_color(tone.foreground)
             .bg(tone.background)
-            .child(
-                Icon::new(icon)
-                    .flex_shrink_0()
+            .child(design::status_icon(icon, |icon| {
+                icon.flex_shrink_0()
                     .size(t.layout.icon_small)
-                    .text_color(tone.foreground),
-            )
+                    .text_color(tone.foreground)
+            }))
             .child(
                 design::paragraph(state.notice.clone())
                     .id("plugin-notice-text")
@@ -472,25 +471,27 @@ fn official_card(
         };
         let plugin_id = id.clone();
         choices = choices.child(
-            button
-                .icon(if open && installing {
+            design::with_status_icon(
+                button,
+                if open && installing {
                     IconName::LoaderCircle
                 } else {
                     IconName::Cpu
-                })
-                .accessibility_label(format!("{name}: connect it, then start developing for it"))
-                .disabled(busy)
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    if !enabled {
-                        shell.plugin_command(
-                            PluginCommand::InstallOfficial {
-                                id: plugin_id.clone(),
-                            },
-                            cx,
-                        );
-                    }
-                    shell.toggle_board_setup(model, window, cx);
-                })),
+                },
+            )
+            .accessibility_label(format!("{name}: connect it, then start developing for it"))
+            .disabled(busy)
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                if !enabled {
+                    shell.plugin_command(
+                        PluginCommand::InstallOfficial {
+                            id: plugin_id.clone(),
+                        },
+                        cx,
+                    );
+                }
+                shell.toggle_board_setup(model, window, cx);
+            })),
         );
     }
     // A plugin that works through an online service connects it first. The button does
@@ -523,13 +524,17 @@ fn official_card(
             "First, connect it. Press the button, then Add server on the page that opens. A service on this computer connects at once; an online one asks you to sign in in your browser."
         };
         let button = if connected {
-            design::button(("plugin-official-connect", index), label.clone(), cx)
-                .ghost()
-                .icon(icon)
+            design::with_status_icon(
+                design::button(("plugin-official-connect", index), label.clone(), cx)
+                .ghost(),
+                icon,
+                )
                 .disabled(true)
         } else {
-            design::primary_button(("plugin-official-connect", index), label.clone(), cx)
-                .icon(icon)
+            design::with_status_icon(
+                design::primary_button(("plugin-official-connect", index), label.clone(), cx),
+                icon,
+                )
                 .disabled(busy)
         };
         let name = connection.name.to_owned();
@@ -601,18 +606,20 @@ fn official_card(
         };
         let install_id = id.clone();
         actions = actions.child(
-            design::primary_button(("plugin-official-install", index), label, cx)
-                .icon(icon)
-                .accessibility_label(format!("{label} {title}"))
-                .disabled(busy)
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.plugin_command(
-                        PluginCommand::InstallOfficial {
-                            id: install_id.clone(),
-                        },
-                        cx,
-                    );
-                })),
+            design::with_status_icon(
+                design::primary_button(("plugin-official-install", index), label, cx),
+                icon,
+            )
+            .accessibility_label(format!("{label} {title}"))
+            .disabled(busy)
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.plugin_command(
+                    PluginCommand::InstallOfficial {
+                        id: install_id.clone(),
+                    },
+                    cx,
+                );
+            })),
         );
     }
     let mut steps = v_flex()

@@ -13,8 +13,9 @@ Developer words (diff, commit, subagent) are used on the Code tab only.
 ## Four steps
 
 1. **Start.** On the Code page press **Choose a folder…** (an empty folder is fine). You are
-   in the workspace; the chat model does the work, and **More** holds the model, the
-   language for new code and the permissions if you want to change them. When you
+   in the workspace; the chat model does the work. **More** holds the model and the
+   language for new code, and the button in the message box says how much the helper
+   asks, if you want to change them. When you
    ask for something in chat instead (a request to build or change something, or
    `/goal` with something to do), Code opens on **Where should this be saved?**
    with a new folder already suggested under `Sovra Projects`, named after your
@@ -51,13 +52,30 @@ If the model ends a step without a word (some models do after a few tool calls),
 tells it to carry on, up to three times, and says so in the conversation; only then does
 the conversation say the helper stopped and how to continue.
 
-A chip above the box says which model is working and how hard it thinks; click it to
-change either under **More**, where **How much the helper thinks** offers No thinking,
-Think a little (the default: fast, and good for most coding), Think, Think hard and
-Think deeply. The choice is saved with the project.
+The message box is one box, like the chat's: your words on top and one quiet row under
+them. On that row, the first button says how much the helper asks before it acts
+(**Ask first**, **Edits allowed**, **Plan only** or **Auto**); click it for the list,
+which says in a few words what each one does, or press Shift+Tab to switch. Next to it
+a chip says which model is working and how hard it thinks; click it to change either
+under **More**, where **How much it thinks** offers No thinking, Think a little (the
+default: fast, and good for most coding), Think, Think hard and Think deeply. The choice
+is saved with the project. **Undo** appears on the same row after a request changed
+files, and the round button at the end sends, or stops the helper while it works. A
+goal is one line above the box.
 
-Everything else (permission mode, model, instructions, the project's name, git) sits
-behind **More** at the top right. **Projects** on the left lists your recent and archived
+**Auto** is the mode for not being asked about every step. Edits and commands run
+without asking, and the helper may look at your other folders (another project, a
+download) with the read, list and search tools and with commands that only read. It
+still asks before a risky command (deleting, admin rights, force pushes), before
+anything that holds passwords, keys or settings (`.ssh`, `.env`, the hidden folders in
+your home folder, app data), before the whole home folder or anything broader, before a
+path it cannot place (`$DIR/x`), and before a command that changes something and names a
+place outside the project. Your own ask and deny rules always win. The other modes ask
+before anything outside the project, as before.
+
+Everything else (model, thinking, language, instructions, the project's name, git) sits
+behind **More** at the top right, each choice under its name; the cross closes it, and
+so does sending a request. **Projects** on the left lists your recent and archived
 projects.
 
 ### Starting from a board
