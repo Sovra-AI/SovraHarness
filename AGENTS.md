@@ -135,7 +135,7 @@ Policy, reasons and sources: [`docs/releasing.md`](docs/releasing.md). Changes o
 reach nobody until a release is cut, and nothing breaks when nobody cuts one: 0.9.0 stayed
 the only download for fifteen days while 173 commits waited. Every agent owns preventing that.
 
-- **The version names the last release.** `version` in the root `Cargo.toml` changes only in
+- **The version names a prepared or released version.** `version` in the root `Cargo.toml` changes only in
   a release commit. Ordinary commits never touch it; they add to `## [Unreleased]`.
 - **Check on every task.** `cargo xtask ci` ends with a `Release status` block (or run
   `cargo xtask release-status`; it needs no network). Quote its first line in your final
@@ -164,11 +164,14 @@ the only download for fifteen days while 173 commits waited. Every agent owns pr
 - **`main` is red?** Fix that first. The Release workflow reruns CI on the release commit and
   publishes nothing from a failing one, after hours of building.
 - **A version is published once.** Never republish or reuse a version, move or delete a `v*`
-  tag, or change a published release's files (GitHub refuses all three). A bad release is
+  tag, or change a published release's files. Do not assume GitHub immutability is configured. A bad release is
   fixed by the next patch release.
 - `cargo xtask check-release` (in `cargo xtask ci`) fails when `Cargo.toml`, `Cargo.lock` and
-  the newest version in `CHANGELOG.md` disagree. `.github/workflows/release-due.yml` keeps a
-  `release-due` issue open on GitHub while a release is due.
+  the newest version in `CHANGELOG.md` disagree. Offline status is advisory, not proof
+  of publication. `cargo xtask release-watch` verifies GitHub releases, all three feeds,
+  current-main CI and competing releases. `.github/workflows/release-due.yml` checks daily
+  and prepares one release PR when due; it never merges or publishes. `RELEASE_HOLD=true`
+  pauses automatic preparation. Never create a competing bump while a release PR is open.
 
 ## Manual development launch (all agents)
 
