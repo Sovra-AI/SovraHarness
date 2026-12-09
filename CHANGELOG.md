@@ -14,6 +14,10 @@ package version.
 
 ## [Unreleased]
 
+- **Reliable contact-sync checks:** test connections signal when their callbacks
+  are installed before simulated messages arrive. A deliberately delayed start
+  now covers the race exposed by the full macOS test run.
+
 - **Plugin build fix:** keep the shipped code plugin reproducible across macOS
   and Linux after dependency updates by normalizing Cargo’s host-dependent crate
   metadata. The byte-for-byte source check remains required.
