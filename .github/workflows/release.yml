@@ -1,7 +1,8 @@
 # Push to main, or a matching vX.Y.Z tag → build per OS → sign/notarize when
 # secrets exist → Velopack installers + update feeds → GitHub Release.
-# The CI workflow runs on the same revision first; nothing is published unless
-# it passes.
+# Nothing is published unless CI passes on the exact source revision. A main
+# push already starts CI.yml, so Release waits for that run instead of repeating
+# the full suite. Manually selected candidates and tags run the reusable CI here.
 # The package version comes from Cargo.toml. It is never the branch name.
 # Update feeds are produced; in-app update checks are not implemented yet.
 # A version already published is not published again. A push that leaves the
@@ -143,16 +144,72 @@ jobs:
           echo "build=$build" >> "$GITHUB_OUTPUT"
 
   verify:
-    name: Verify
-    # The same jobs as a push to main, on the revision being released. The
-    # packages build meanwhile; publishing waits for both.
+    name: Verify candidate
+    # workflow_dispatch and tag builds have no push-to-main CI run to reuse.
     needs: prepare
-    if: needs.prepare.outputs.build == 'true'
+    if: >-
+      needs.prepare.outputs.build == 'true' &&
+      (github.event_name != 'push' || github.ref_type != 'branch' || github.ref_name != 'main')
     # A `./` reusable workflow is already read from the commit that is running.
     # actionlint 1.7.12 does not accept the newer `$/` spelling yet.
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
     permissions:
       contents: read
+
+  verify_main:
+    name: Verify main CI run
+    # A main push starts CI.yml independently. Reuse its result for this exact
+    # SHA instead of compiling and running the same full suite a second time.
+    needs: prepare
+    if: >-
+      needs.prepare.outputs.build == 'true' && github.event_name == 'push' &&
+      github.ref_type == 'branch' && github.ref_name == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for CI on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + 10800))
+          while (( SECONDS < deadline )); do
+            if ! runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SOURCE_SHA&per_page=100"); then
+              echo "GitHub Actions run list is temporarily unavailable; retrying."
+              sleep 20
+              continue
+            fi
+            run=$(jq -c --arg sha "$SOURCE_SHA" '
+              [.workflow_runs[]
+                | select(.event == "push" and .head_branch == "main" and .head_sha == $sha)]
+              | sort_by(.run_number, .run_attempt)
+              | last // empty
+            ' <<< "$runs")
+            if [[ -z "$run" ]]; then
+              echo "CI has not registered its run for $SOURCE_SHA yet; waiting."
+              sleep 20
+              continue
+            fi
+            run_id=$(jq -r '.id' <<< "$run")
+            run_url=$(jq -r '.html_url' <<< "$run")
+            status=$(jq -r '.status' <<< "$run")
+            conclusion=$(jq -r '.conclusion // empty' <<< "$run")
+            if [[ "$status" == completed ]]; then
+              if [[ "$conclusion" == success ]]; then
+                echo "CI run $run_id passed for $SOURCE_SHA: $run_url"
+                exit 0
+              fi
+              echo "::error::CI run $run_id for $SOURCE_SHA ended with $conclusion: $run_url"
+              exit 1
+            fi
+            echo "CI run $run_id is $status for $SOURCE_SHA: $run_url"
+            sleep 20
+          done
+          echo "::error::Timed out waiting for CI to finish on $SOURCE_SHA."
+          exit 1
 
   package:
     needs: prepare
@@ -347,8 +404,12 @@ jobs:
 
   publish:
     name: Publish GitHub Release + update feeds
-    if: github.event_name == 'push'
-    needs: [prepare, verify, package]
+    if: >-
+      always() && github.event_name == 'push' && needs.prepare.outputs.build == 'true' &&
+      needs.package.result == 'success' &&
+      (needs.verify.result == 'success' || needs.verify.result == 'skipped') &&
+      (needs.verify_main.result == 'success' || needs.verify_main.result == 'skipped')
+    needs: [prepare, verify, verify_main, package]
     concurrency:
       group: publish-${{ needs.prepare.outputs.version }}
       cancel-in-progress: false
