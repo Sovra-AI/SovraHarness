@@ -15,6 +15,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Reliable WhatsApp checks:** simulated links wait until the adapter installs
+  its event callback before sending messages. A gated startup regression covers
+  the race exposed by the full macOS suite; production messaging is unchanged.
+
 - **Reliable connection-limit checks:** use separate network fixtures to verify
   that excess connections are refused and closing an accepted connection frees
   its slot. Delayed packets from a refused dial no longer interfere with the
