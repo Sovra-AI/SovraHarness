@@ -340,8 +340,7 @@ fn signup_stores_the_typed_name_and_keeps_email_password_optional() {
             .accounts()
             .iter()
             .all(|account| account.full_name != "sam"),
-        "email local-part was stored: {:?}",
-        store.accounts()
+        "email local-part was stored as a name"
     );
 
     create(&session, "sam@example.com", "short", "Sam Rivera");
@@ -396,7 +395,7 @@ fn signup_stores_the_typed_name_and_keeps_email_password_optional() {
     let phc = password_account.password_phc.expect("password hash");
     assert!(
         phc.starts_with("$argon2"),
-        "stored password is not a hash: {phc}"
+        "stored password is not an Argon2 hash"
     );
 
     session.send(Command::Auth(AuthCommand::SignOut));
@@ -561,6 +560,6 @@ fn accounts_that_could_not_be_read_are_never_saved_over() {
         .wait_for(|event| matches!(event, Event::Auth(AuthEvent::SignedIn { .. })).then_some(()));
     session.shutdown();
     let accounts = store.accounts();
-    assert_eq!(accounts.len(), 2, "{accounts:?}");
+    assert_eq!(accounts.len(), 2, "both accounts must be retained");
     assert_eq!(accounts[0], saved.accounts[0]);
 }

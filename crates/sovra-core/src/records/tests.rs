@@ -591,7 +591,7 @@ fn a_pack_shows_the_computer_the_model_the_documents_and_who_accepted() {
         "Wording relied on: Delivery the next working day.",
         "Versions kept: 1. None has been deleted.",
     ] {
-        assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
+        assert!(text.contains(expected), "missing pack text: {expected:?}");
     }
     let row = pack.row().unwrap();
     assert_eq!((row.kind.as_str(), row.revision), ("pack", 1));
