@@ -4,14 +4,15 @@ mod worker;
 
 use async_channel::{Receiver, Sender};
 use sovra_core::{
-    Event,
+    Event, LocalZone, MemoryStore, ScheduleBook,
     group::DeviceId,
     remote_control::{
-        AccessError, ErrorCode, InvitationSecret, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
-        PAIRING_LIFETIME_MS, PROTOCOL_VERSION, PairingTicket, RemoteAccess, RemoteCommand,
-        RemoteConnection, RemoteEndpoint, RemoteEvent, RemoteOperation, RemoteRequest,
-        RemoteResponse, RemoteState, SessionGuard,
+        AccessError, DataQuery, ErrorCode, InvitationSecret, MAX_PAGE, MAX_REQUEST_BYTES,
+        MAX_RESPONSE_BYTES, PAIRING_LIFETIME_MS, PROTOCOL_VERSION, PairingTicket, RemoteAccess,
+        RemoteCommand, RemoteConnection, RemoteEndpoint, RemoteEvent, RemoteOperation,
+        RemoteRequest, RemoteResponse, RemoteState, SessionGuard, data,
     },
+    skills::SkillCatalog,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -44,6 +45,18 @@ impl std::fmt::Debug for RemoteConfig {
 }
 
 pub(super) const IO_TIMEOUT: Duration = Duration::from_secs(5);
+/// Extra time a reply gets for each mebibyte it carries. A snapshot of a busy window is
+/// around a hundred kilobytes, and a phone on a slow relay (tens of kilobytes a second)
+/// must still receive it; a phone that has stopped reading is not held for long.
+const REPLY_PER_MIB_MS: u64 = 20_000;
+
+/// How long sending `bytes` of reply may take: the base deadline plus a pro-rata share
+/// of the per-mebibyte allowance.
+pub(super) fn reply_deadline(bytes: usize) -> Duration {
+    let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+    let extra_ms = bytes.saturating_mul(REPLY_PER_MIB_MS) / (1024 * 1024);
+    IO_TIMEOUT + Duration::from_millis(extra_ms)
+}
 /// How long a connected phone may stay silent before its place is given up. Long
 /// enough for a pause in use; the transport's keep-alives hold the path through
 /// carrier NATs meanwhile, so coming back needs no new relay handshake.
@@ -51,6 +64,82 @@ pub(super) const IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 /// Phone connections served at once.
 const MAX_CONNECTIONS: usize = 16;
 const UI_TIMEOUT: Duration = Duration::from_secs(3);
+/// Record reads a phone may have open at once, and how long one may take: a store
+/// read on a busy disk, not the UI thread, so it gets a little longer.
+const MAX_QUERIES: usize = 8;
+const DATA_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Reads the current schedule book and the person's zone from the schedules runtime.
+pub(crate) type ScheduleReader = Arc<
+    dyn Fn() -> Pin<Box<dyn Future<Output = Result<(ScheduleBook, LocalZone), String>> + Send>>
+        + Send
+        + Sync,
+>;
+
+/// This computer's records a paired phone may read without the window: wired once in
+/// the composition root. Missing pieces answer with empty lists, not errors.
+#[derive(Clone)]
+pub(crate) struct RemoteData {
+    pub(crate) memory: Option<Arc<dyn MemoryStore>>,
+    pub(crate) skills: Arc<tokio::sync::RwLock<Arc<SkillCatalog>>>,
+    pub(crate) schedules: Option<ScheduleReader>,
+}
+
+impl RemoteData {
+    /// No store, no schedules, the built-in skills: what a session without records has.
+    #[cfg(test)]
+    pub(crate) fn none() -> Self {
+        Self {
+            memory: None,
+            skills: Arc::new(tokio::sync::RwLock::new(Arc::new(SkillCatalog::default()))),
+            schedules: None,
+        }
+    }
+
+    async fn answer(self, query: DataQuery) -> RemoteResponse {
+        let threads = |limit: usize| async move {
+            match &self.memory {
+                Some(memory) => memory
+                    .list_chat_threads(limit)
+                    .await
+                    .map_err(|error| error.to_string()),
+                None => Ok(Vec::new()),
+            }
+        };
+        let value = match query {
+            DataQuery::Chats { limit } => threads(MAX_PAGE)
+                .await
+                .map(|threads| data::chats(&threads, limit)),
+            DataQuery::Messages {
+                chat,
+                before,
+                limit,
+            } => match threads(MAX_PAGE).await {
+                Ok(threads) => match threads.iter().find(|thread| thread.id == chat) {
+                    Some(thread) => Ok(data::messages(thread, before, limit)),
+                    None => {
+                        return failure(
+                            ErrorCode::InvalidRequest,
+                            "No chat with that id on this computer. Ask for the chats again.",
+                        );
+                    }
+                },
+                Err(error) => Err(error),
+            },
+            DataQuery::Schedules {} => match &self.schedules {
+                Some(reader) => reader()
+                    .await
+                    .map(|(book, zone)| data::schedules(&book, crate::schedules::now(), &zone)),
+                None => Err("Schedules are not running in this session.".to_owned()),
+            },
+            DataQuery::Skills {} => Ok(data::skills(self.skills.read().await.skills())),
+        };
+        match value {
+            Ok(value) => RemoteResponse::Result { value },
+            Err(error) => failure(ErrorCode::StorageUnavailable, &error),
+        }
+    }
+}
 /// A computer that should be reachable tries again after a failed start (no
 /// network yet, a locked keychain): first soon, then more slowly.
 const FIRST_RETRY: Duration = Duration::from_secs(5);
@@ -67,11 +156,13 @@ impl RemoteRuntime {
         config: Option<RemoteConfig>,
         events: Sender<Event>,
         handle: &tokio::runtime::Handle,
+        data: RemoteData,
     ) -> Self {
         let (commands, incoming) = async_channel::bounded(32);
         let output = events.clone();
-        let task =
-            handle.spawn(async move { Actor::new(config, output).await.run(incoming).await });
+        let task = handle.spawn(async move {
+            Actor::new(config, output, data).await.run(incoming).await;
+        });
         Self {
             commands,
             events,
@@ -142,10 +233,13 @@ struct Actor {
     /// When to try starting again, while access should be on but is not.
     retry_at: Option<Instant>,
     retry_delay: Duration,
+    data: RemoteData,
+    /// Record reads in progress, each owned here so stopping access cancels them.
+    queries: JoinSet<()>,
 }
 
 impl Actor {
-    async fn new(config: Option<RemoteConfig>, events: Sender<Event>) -> Self {
+    async fn new(config: Option<RemoteConfig>, events: Sender<Event>, data: RemoteData) -> Self {
         let loaded = match &config {
             Some(config) => storage::open(&config.directory)
                 .await
@@ -178,6 +272,8 @@ impl Actor {
             request_id: 0,
             retry_at: None,
             retry_delay: FIRST_RETRY,
+            data,
+            queries: JoinSet::new(),
         }
     }
 
@@ -229,6 +325,8 @@ impl Actor {
                         self.publish().await;
                     }
                 }
+                // A finished record read has already sent its reply; this only frees its place.
+                _ = self.queries.join_next(), if !self.queries.is_empty() => {}
                 message = inbox.recv() => {
                     if let Ok(message) = message {
                         match message {
@@ -526,6 +624,7 @@ impl Actor {
         self.connections.clear();
         self.live_connections.clear();
         self.tasks.abort_all();
+        self.queries.abort_all();
         while self.tasks.join_next().await.is_some() {}
         if let Some(endpoint) = self.endpoint.take() {
             let _ = tokio::time::timeout(IO_TIMEOUT, endpoint.close()).await;
@@ -664,8 +763,67 @@ impl Actor {
                 self.control(id, peer, &request, reply).await;
                 return;
             }
+            RemoteOperation::Data { .. } => {
+                self.data(id, peer, &request, reply);
+                return;
+            }
         };
         let _ = reply.send(response);
+    }
+
+    /// A record read: the same phone, session and sequence checks as a control, then
+    /// answered from this computer's records on an owned task, never through the window.
+    /// Reads carry on while a new phone is being paired; nothing on screen is involved.
+    fn data(
+        &mut self,
+        id: u64,
+        peer: DeviceId,
+        envelope: &RemoteRequest,
+        reply: oneshot::Sender<RemoteResponse>,
+    ) {
+        let RemoteOperation::Data { generation, .. } = &envelope.operation else {
+            return;
+        };
+        if let Err(error) = self.policy.authorize(envelope.version, peer, &generation.0) {
+            let _ = reply.send(access_failure(error));
+            return;
+        }
+        let Some(owner) = self
+            .controller
+            .as_mut()
+            .filter(|owner| owner.connection == id && owner.phone == peer)
+        else {
+            let _ = reply.send(failure(
+                ErrorCode::StaleSession,
+                "Connect with Hello before reading from Sovra.",
+            ));
+            return;
+        };
+        let query = match owner.guard.admit_data(envelope) {
+            Ok(query) => query.clone(),
+            Err(code) => {
+                let _ = reply.send(failure(code, "Refresh the connection before asking again."));
+                return;
+            }
+        };
+        if self.queries.len() >= MAX_QUERIES {
+            let _ = reply.send(failure(
+                ErrorCode::Busy,
+                "Sovra is busy reading. Ask again shortly.",
+            ));
+            return;
+        }
+        let sources = self.data.clone();
+        self.queries.spawn(async move {
+            let response = match tokio::time::timeout(DATA_TIMEOUT, sources.answer(query)).await {
+                Ok(response) => response,
+                Err(_) => failure(
+                    ErrorCode::OutcomeUnknown,
+                    "Reading took too long. Ask again.",
+                ),
+            };
+            let _ = reply.send(response);
+        });
     }
 
     async fn hello(&mut self, id: u64, peer: DeviceId) -> RemoteResponse {

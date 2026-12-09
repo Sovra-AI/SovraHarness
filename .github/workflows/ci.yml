@@ -3,7 +3,7 @@
 # revision that fails these jobs.
 #
 # Layout (macOS arm64 runners are the scarce ones, so only the tests use them):
-#   lint      Ubuntu — fmt, layering, styles, docs, plugin.wasm, deny, shear, clippy
+#   lint      Ubuntu — fmt, layering, styles, docs, plugin.wasm, release files, deny, shear, clippy
 #   test      macOS  — nextest, including headless GPUI UI tests
 #   nearby    Ubuntu — same-room code tests (macOS 15 runners block local multicast)
 #   compile   Windows — cargo check so the shipped OS still builds
@@ -47,7 +47,7 @@ env:
 jobs:
   lint:
     name: Lint
-    # fmt, layering, styles, docs, plugin.wasm, deny, shear, clippy
+    # fmt, layering, styles, docs, plugin.wasm, release files, deny, shear, clippy
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -68,6 +68,7 @@ jobs:
       - run: cargo xtask check-styles
       - run: cargo xtask check-docs
       - run: cargo xtask check-plugin
+      - run: cargo xtask check-release
       - run: cargo deny --all-features check
       - run: cargo shear
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings

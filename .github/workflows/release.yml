@@ -374,8 +374,29 @@ jobs:
               fi
             done
           else
+            # The release page shows this version's section of CHANGELOG.md: what
+            # the download changes, in the words written for the people using it.
+            # (Generated notes list pull requests, and most work lands without one.)
+            awk -v heading="## [$version]" '
+              index($0, heading) == 1 { found = 1; next }
+              found && index($0, "## [") == 1 { exit }
+              found { print }
+            ' CHANGELOG.md > notes.md
+            # GitHub refuses a release body over 125,000 characters.
+            if (( $(wc -c < notes.md) > 100000 )); then
+              head -c 100000 notes.md | sed '$d' > notes.cut
+              printf '\n…\n\nThe full list is in [CHANGELOG.md](https://github.com/%s/blob/%s/CHANGELOG.md).\n' \
+                "$GITHUB_REPOSITORY" "$tag" >> notes.cut
+              mv notes.cut notes.md
+            fi
+            notes=(--generate-notes)
+            if grep -q '[^[:space:]]' notes.md; then
+              notes=(--notes-file notes.md)
+            else
+              echo "::warning title=Release notes::CHANGELOG.md has no section for $version, so the notes were generated from the commits."
+            fi
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-              --title "SovraHarness $tag" --generate-notes
+              --title "SovraHarness $tag" "${notes[@]}"
           fi
           if [[ "$have_all" == "1" ]]; then
             publish_draft
