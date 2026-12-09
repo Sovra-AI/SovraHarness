@@ -1410,7 +1410,8 @@ impl Actor {
         )
         .await;
         self.queue_local_check(id, connection.address, resume_saved, async move {
-            crate::local_host::prepare(http, host, connection.address, intent, home).await
+            crate::local_host::prepare(&http, host, connection.address, intent, home.as_deref())
+                .await
         });
         false
     }

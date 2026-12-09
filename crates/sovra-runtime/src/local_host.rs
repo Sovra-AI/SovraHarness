@@ -71,6 +71,10 @@ pub(crate) async fn probe_host(name: &str, home: Option<&Path>) -> HostProbe {
         found.push(present);
         info.push(present && command_ok(program, &["info"]).await);
     }
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    let can_launch = docker_app_present(home).await;
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let can_launch = false;
     probe_from_programs(
         &programs,
         |path| {
@@ -85,7 +89,7 @@ pub(crate) async fn probe_host(name: &str, home: Option<&Path>) -> HostProbe {
                 .zip(&info)
                 .any(|(candidate, answers)| candidate == path && *answers)
         },
-        docker_app_present(home).await,
+        can_launch,
     )
 }
 
@@ -116,14 +120,13 @@ pub(crate) async fn start_host(name: &str, home: Option<&Path>) -> bool {
 /// Runs inside an owned connection task; dropping the task cancels probes and
 /// stops their child processes. The home folder comes from app configuration.
 pub(crate) async fn prepare(
-    http: reqwest::Client,
+    http: &reqwest::Client,
     host: LocalHost,
     address: &str,
     intent: sovra_core::plugins::StartIntent,
-    home: Option<PathBuf>,
+    home: Option<&Path>,
 ) -> (HostProbe, ServiceProbe) {
     use sovra_core::plugins::{HostBringUp, bring_up};
-    let home = home.as_deref();
     let mut probe = probe_host(host.name, home).await;
     match bring_up(&host, true, probe, intent) {
         HostBringUp::Leave | HostBringUp::Wait { .. } => return (probe, ServiceProbe::Silent),
@@ -139,7 +142,7 @@ pub(crate) async fn prepare(
         }
         HostBringUp::CheckService => {}
     }
-    (probe, wait_for_service(&http, address).await)
+    (probe, wait_for_service(http, address).await)
 }
 
 async fn wait_for_service(http: &reqwest::Client, address: &str) -> ServiceProbe {
@@ -194,21 +197,16 @@ async fn command_ok_with_timeout(program: &Path, args: &[&str], limit: Duration)
     )
 }
 
+#[cfg(target_os = "macos")]
+async fn docker_app_present(home: Option<&Path>) -> bool {
+    app_bundle("OrbStack", home).await || app_bundle("Docker", home).await
+}
+
+#[cfg(target_os = "windows")]
 async fn docker_app_present(_home: Option<&Path>) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        app_bundle("OrbStack", _home).await || app_bundle("Docker", _home).await
-    }
-    #[cfg(target_os = "windows")]
-    {
-        tokio::fs::metadata(r"C:\Program Files\Docker\Docker\Docker Desktop.exe")
-            .await
-            .is_ok_and(|metadata| metadata.is_file())
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        false
-    }
+    tokio::fs::metadata(r"C:\Program Files\Docker\Docker\Docker Desktop.exe")
+        .await
+        .is_ok_and(|metadata| metadata.is_file())
 }
 
 #[cfg(target_os = "macos")]
@@ -228,37 +226,36 @@ async fn app_bundle(name: &str, home: Option<&Path>) -> bool {
     false
 }
 
+#[cfg(target_os = "macos")]
+async fn launch_docker(home: Option<&Path>) -> bool {
+    let app = if app_bundle("OrbStack", home).await {
+        "OrbStack"
+    } else if app_bundle("Docker", home).await {
+        "Docker"
+    } else {
+        return false;
+    };
+    command_ok(Path::new("open"), &["-a", app]).await
+}
+
+#[cfg(target_os = "windows")]
 async fn launch_docker(_home: Option<&Path>) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        let app = if app_bundle("OrbStack", _home).await {
-            "OrbStack"
-        } else if app_bundle("Docker", _home).await {
-            "Docker"
-        } else {
-            return false;
-        };
-        return command_ok(Path::new("open"), &["-a", app]).await;
-    }
-    #[cfg(target_os = "windows")]
-    {
-        return command_ok(
-            Path::new("cmd"),
-            &[
-                "/C",
-                "start",
-                "",
-                r"C:\Program Files\Docker\Docker\Docker Desktop.exe",
-            ],
-        )
-        .await;
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        // No password prompt: if this needs the person, it fails and the card
-        // keeps the one Start button.
-        command_ok(Path::new("systemctl"), &["--user", "start", "docker"]).await
-    }
+    command_ok(
+        Path::new("cmd"),
+        &[
+            "/C",
+            "start",
+            "",
+            r"C:\Program Files\Docker\Docker\Docker Desktop.exe",
+        ],
+    )
+    .await
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+async fn launch_docker(_home: Option<&Path>) -> bool {
+    // No password prompt: if this needs the person, the card keeps its Start button.
+    command_ok(Path::new("systemctl"), &["--user", "start", "docker"]).await
 }
 
 #[cfg(test)]
