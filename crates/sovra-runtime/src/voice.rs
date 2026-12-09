@@ -47,7 +47,7 @@ impl VoiceRuntime {
     ) -> Self {
         // A Stop must never be dropped behind progress or repeated button presses.
         let (commands, receiver) = async_channel::unbounded();
-        let task = handle.spawn(serve(config, receiver, events, handle.clone()));
+        let task = handle.spawn(serve(config, receiver, events));
         Self { commands, task }
     }
     pub(crate) fn send(&self, command: VoiceCommand) {
@@ -119,7 +119,6 @@ struct JobContext {
 }
 
 struct Worker {
-    handle: Handle,
     config: Option<VoiceConfig>,
     state: VoiceState,
     events: Sender<Event>,
@@ -135,11 +134,9 @@ async fn serve(
     config: Option<VoiceConfig>,
     commands: Receiver<VoiceCommand>,
     events: Sender<Event>,
-    handle: Handle,
 ) {
     let (updates, received) = async_channel::unbounded();
     let mut worker = Worker {
-        handle,
         config,
         state: VoiceState::default(),
         events,
@@ -365,7 +362,7 @@ impl Worker {
                     generation,
                 } = self.job_context();
                 let cancel = signal.clone();
-                let task = self.handle.spawn(async move {
+                let task = Handle::current().spawn(async move {
                     let _controls = receiver;
                     let stage_updates = updates.clone();
                     package::install(
@@ -424,7 +421,7 @@ impl Worker {
                     generation,
                 } = self.job_context();
                 let cancel = signal.clone();
-                let task = self.handle.spawn(async move {
+                let task = Handle::current().spawn(async move {
                     let scratch = scratch(root.clone()).await?;
                     let path = scratch.path().to_owned();
                     let capture_updates = updates.clone();
@@ -492,7 +489,7 @@ impl Worker {
                     ..
                 } = self.job_context();
                 let cancel = signal.clone();
-                let task = self.handle.spawn(async move {
+                let task = Handle::current().spawn(async move {
                     let _controls = receiver;
                     transcribe_recording(&root, recording, &cancel).await
                 });
@@ -565,7 +562,7 @@ impl Worker {
                 let cancel = signal.clone();
                 let paused = Arc::new(AtomicBool::new(false));
                 let job_paused = paused.clone();
-                let task = self.handle.spawn(async move {
+                let task = Handle::current().spawn(async move {
                     let scratch = scratch(root.clone()).await?;
                     let wav = scratch.path().join("speech.wav");
                     // A receiver is moved into each bounded playback job and returned

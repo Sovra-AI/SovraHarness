@@ -2066,11 +2066,10 @@ impl Shell {
             self.voice.pending = None;
             self.voice.open = false;
             if self.state.session_id == *session_id {
-                let latest = self
-                    .pending_composer_text
-                    .as_deref()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| self.composer_input.read(cx).value().to_string());
+                let latest = self.pending_composer_text.as_deref().map_or_else(
+                    || self.composer_input.read(cx).value().to_string(),
+                    str::to_owned,
+                );
                 self.pending_composer_text =
                     Some(sovra_core::voice::append_transcript(&latest, text));
             } else {

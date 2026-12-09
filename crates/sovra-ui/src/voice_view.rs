@@ -337,7 +337,7 @@ pub(crate) fn recording_strip(shell: &Shell, cx: &Context<Shell>) -> Option<AnyE
                 .tooltip("Finish recording")
                 .accessibility_label("Finish recording and add words to draft")
                 .on_click(cx.listener(|shell, _, _, cx| {
-                    shell.voice_command(VoiceCommand::FinishRecording, cx)
+                    shell.voice_command(VoiceCommand::FinishRecording, cx);
                 })),
         );
     }
@@ -550,7 +550,7 @@ pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> impl In
             actions = actions.child(
                 design::button("voice-read-selected", "Read selected message", cx).on_click(
                     cx.listener(move |shell, _, _, cx| {
-                        shell.read_aloud(id.clone(), text.clone(), cx)
+                        shell.read_aloud(id.clone(), text.clone(), cx);
                     }),
                 ),
             );

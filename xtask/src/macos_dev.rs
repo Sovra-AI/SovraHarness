@@ -1,4 +1,4 @@
-//! Launch through LaunchServices so macOS attributes privacy prompts to Sovra.
+//! Launch through `LaunchServices` so macOS attributes privacy prompts to Sovra.
 use anyhow::{Context as _, bail};
 use std::{
     path::Path,
