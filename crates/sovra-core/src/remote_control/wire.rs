@@ -39,6 +39,14 @@ pub enum RemoteOperation {
         revision: Option<String>,
         request: UiRequest,
     },
+    /// A read of this computer's records (chats, messages, schedules, skills) that
+    /// does not go through the window. Same session and sequence rules as Control.
+    Data {
+        generation: DeviceId,
+        session: DeviceId,
+        sequence: u32,
+        query: super::DataQuery,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -207,6 +215,7 @@ mod tests {
             include_str!("fixtures/hello-request.json"),
             include_str!("fixtures/pair-request.json"),
             include_str!("fixtures/inspect-request.json"),
+            include_str!("fixtures/data-request.json"),
         ] {
             let request: RemoteRequest = serde_json::from_str(text).unwrap();
             assert_eq!(request.version, PROTOCOL_VERSION);

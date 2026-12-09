@@ -50,6 +50,20 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   a better approach exists, and Skills-page discovery plus working `/<skill>`
   shortcuts for meaningful user-facing capabilities.
 
+- **Phone control shows the window from slow mobile links too.** A reply is given 20
+  more seconds per MiB to reach the phone instead of a flat 5 seconds, on top of the
+  smaller window description below. A phone that could say hello but never received
+  the snapshot of a busy window over a slow relay, and so showed no chats, no messages
+  and no schedules, now receives it.
+
+- **Phones can read your chats, messages, schedules and skills directly.** A new
+  `data` request on the phone protocol answers from this computer's records instead
+  of the window, so a phone shows every chat, a whole conversation (page by page) and
+  all schedules whatever the window is doing: before, the phone could only read what
+  was drawn, so older messages were missing, the chat list disappeared when the
+  window was narrow, and a page had to be open on the computer to be read. The phone
+  apps need an update to use it; the snapshot stays for driving controls.
+
 - **A new front page for the project.** The README is now a short page anyone can
   follow: what Sovra is in one sentence, real pictures of the app, a download button
   for each system, and four plain sections (it's yours, share what you know, add
