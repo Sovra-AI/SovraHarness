@@ -39,6 +39,23 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 - **Build maintenance:** update the pinned tool installer action to 2.90.12 and
   Azure sign-in action to 3.1.0, keeping the existing release signing settings.
 
+- **Local service checks stay responsive:** checking or starting Docker no longer
+  holds up other connections. Pausing or removing a service cancels its check;
+  timed-out probes stop their child process, and host startup has a bounded wait.
+  Platform checks use the configured home folder and the installed Docker path.
+
+- **A database on this computer is not called ready while Docker is stopped.**
+  The Supabase card no longer says Connected from a saved connection. Sovra
+  checks that Docker is running and that the database on this computer answers.
+  If Docker is already installed and you have added that database, Sovra starts
+  Docker and then connects, with no extra step. It looks for Docker in the usual
+  install places, not only on the command path, and keeps checking the database
+  for a short while after Docker starts. If Docker is not installed, or
+  this computer needs you to open it, there is one button: **Install Docker** or
+  **Start Docker**. Installing still asks first. The same check is used for any
+  official plugin that names the program its service runs inside, and Sovra does
+  not start that program for a service you have not added.
+
 - **Linux setup before first launch:** the download guide lists Ubuntu 24.04's
   required system libraries, X11 session and AppImage launch steps, with recovery
   guidance for missing-library or FUSE errors.

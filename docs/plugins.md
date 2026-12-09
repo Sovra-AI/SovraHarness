@@ -74,18 +74,33 @@ An official plugin that works through a service names it
 online server with a browser sign-in. Once the plugin is on, its card says **First,
 connect it** and offers **Connect <service>** as the one primary step: it opens
 **Connections** with the name and address filled in, exactly as **Set up connection**
-under *What's included* does, and the person presses **Add server**. The card then
-says **Connected <service>** (from the Connections state, matched by address) and the
-first next step becomes primary. For Supabase the service is the local tool server
-that `supabase start` serves at `http://127.0.0.1:54321/mcp` (plain HTTP is accepted
-only for this computer's own addresses), so the plugin's **Set it up here** skill comes
-first: it installs Docker and the Supabase tool, starts Supabase in Docker, and then
-the person presses **Connect Supabase**. Nothing to sign in to, and no account. The
-plugin's skills then use those tools (tables, migrations, keys, types, logs, advisors,
+under *What's included* does, and the person presses **Add server**. For a service
+with no host program, the card then says **Connected <service>** (from the Connections
+state, matched by address) and the first next step becomes primary.
+
+A local service can also name the program it runs inside (`OfficialConnection::host`).
+Supabase names Docker, and its service is the local tool server that `supabase start`
+serves at `http://127.0.0.1:54321/mcp` (plain HTTP is accepted only for this
+computer's own addresses). The card does not say **Connected** from a saved
+connection alone. It asks again: is Docker running, and does that address answer?
+
+- Docker is not installed: one button, **Install Docker**. That opens the setup
+  skill, which still asks before it installs anything.
+- Docker is installed but stopped, and Sovra can start it: Sovra starts Docker,
+  then connects. There is no extra choice. This happens only for a service the
+  person has already added.
+- Docker is installed, but this computer needs the person to open it: one button,
+  **Start Docker**. Pressing it starts Docker without a second question.
+- Docker is running and the address answers: the card says **Connected Supabase**.
+
+Nothing to sign in to, and no account. The plugin's **Set it up here** skill still
+installs Docker and the Supabase tool and starts Supabase when that is the job.
+Its skills then use those tools (tables, migrations, keys, types, logs, advisors,
 documentation) and the Supabase tool's commands, keeping every change as a file in
-the project. A plugin like it for another database follows the same layout: a *set up
-on this computer* skill, a *connect* skill, one skill per everyday job, an *own
-server* skill and `uninstall-plugin`.
+the project. A plugin like it for another database follows the same layout: name
+the host on the connection, a *set up on this computer* skill, a *connect* skill,
+one skill per everyday job, an *own server* skill and `uninstall-plugin`. The
+readiness decision is shared; it is not a Supabase-only branch.
 
 Turning on at install is the only difference from other GitHub plugins, and it
 never applies to code: an official plugin that brings

@@ -350,6 +350,7 @@ fn list_summary_search_and_tool_switches() {
             service("d", "Billing", McpPhase::Failed, true),
         ],
         notice: None,
+        local_services: Vec::new(),
     };
     assert_eq!(
         state.summary(),

@@ -718,6 +718,10 @@ pub struct McpState {
     pub services: Vec<McpService>,
     #[serde(default)]
     pub notice: Option<String>,
+    /// Fresh checks for official local services. Empty until a probe arrives.
+    /// A saved [`McpPhase::Connected`] is not one of these checks.
+    #[serde(default)]
+    pub local_services: Vec<crate::plugins::LocalServiceReport>,
 }
 
 impl McpState {
@@ -735,10 +739,26 @@ impl McpState {
                 // the screen clears it when the person starts something new.
             }
             McpEvent::Removed { id } => {
+                if let Some(service) = self.services.iter().find(|service| service.id == *id) {
+                    let address = service.address.clone();
+                    self.local_services
+                        .retain(|report| report.address != address);
+                }
                 self.services.retain(|service| service.id != *id);
                 self.notice = Some("Removed.".to_owned());
             }
             McpEvent::Notice(notice) => self.notice = Some(notice.clone()),
+            McpEvent::LocalService(report) => {
+                if let Some(existing) = self
+                    .local_services
+                    .iter_mut()
+                    .find(|item| item.address == report.address)
+                {
+                    *existing = report.clone();
+                } else {
+                    self.local_services.push(report.clone());
+                }
+            }
             McpEvent::ToolResult { .. }
             | McpEvent::OpenSignIn { .. }
             | McpEvent::RaspberryPiPairing(_)
@@ -777,6 +797,12 @@ pub enum McpCommand {
         name: String,
         address: String,
         secret: Option<String>,
+    },
+    /// Start the installed program a local service runs inside. Only for a
+    /// service the person already added. Installing a missing program is not
+    /// this: that still asks before it runs.
+    StartLocalHost {
+        address: String,
     },
     /// Add a program on this computer. It waits for [`McpCommand::Approve`] before
     /// it first runs.
@@ -877,6 +903,10 @@ impl std::fmt::Debug for McpCommand {
                 .field("address", address)
                 .field("secret", &secret.as_ref().map(|_| "…"))
                 .finish(),
+            Self::StartLocalHost { address } => formatter
+                .debug_struct("StartLocalHost")
+                .field("address", address)
+                .finish(),
             Self::SubmitClientDetails {
                 id,
                 client_id,
@@ -958,6 +988,9 @@ pub enum McpEvent {
     RaspberryPiDiscovery(crate::raspberry_pi::DiscoveryEvent),
     Loaded(McpState),
     Upsert(McpService),
+    /// A fresh host and service check. The screen must not treat a saved
+    /// Connected phase as this.
+    LocalService(crate::plugins::LocalServiceReport),
     Removed {
         id: String,
     },
