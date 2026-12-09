@@ -24,6 +24,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   plugin workspace keeps both choices visible in a small window at 200% text.
   The page and its unfinished work stay available through **Keep working**.
 
+- **Reliable WhatsApp checks:** simulated links wait until the adapter installs
+  its event callback before sending messages. A gated startup regression covers
+  the race exposed by the full macOS suite; production messaging is unchanged.
+
 - **Dependency fix:** replace the withdrawn Serde 1.0.229 workspace packages
   with 1.0.230 so the dependency audit passes without allowing yanked releases.
 
