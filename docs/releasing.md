@@ -253,7 +253,11 @@ Linux packages currently stage the executable without bundling WebKitGTK 4.1
 or its helper processes. The corresponding system runtime must be installed
 before launching either the executable or AppImage; a missing shared library
 can prevent startup before Sovra can explain the problem. Plugin workspaces
-also require X11. Distribution packaging and Wayland support are tracked in
+also require X11. The [Ubuntu 24.04 setup steps](getting-started.md#linux-ubuntu-2404-setup)
+list the runtime packages and AppImage launch commands. Release QA must check
+these prerequisites on a runtime-only system as well as normal FUSE launch;
+installing the development dependencies is not proof of the user installation path.
+Distribution packaging and Wayland support are tracked in
 the [roadmap](roadmap.md).
 
 Google OAuth scopes and verification have their own [release requirements](google.md#scopes-and-google-verification-release-blocker).

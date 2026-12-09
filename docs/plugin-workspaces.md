@@ -145,7 +145,9 @@ Wry's child-view API does not support a non-GTK Wayland parent; Sovra reports th
 unsupported setup rather than pretending a browser opened. Linux build setup
 installs `libwebkit2gtk-4.1-dev`; installed Linux systems need the corresponding
 WebKitGTK 4.1 runtime, including when using the current AppImage. Missing shared
-libraries can prevent Sovra from starting at all. Browser state is ephemeral;
+libraries can prevent Sovra from starting at all. Follow the
+[Ubuntu 24.04 setup steps](getting-started.md#linux-ubuntu-2404-setup) before
+launching the AppImage. Browser state is ephemeral;
 durable workspace data belongs
 to the checked host bridge.
 

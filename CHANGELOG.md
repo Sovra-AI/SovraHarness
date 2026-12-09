@@ -15,6 +15,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Linux setup before first launch:** the download guide lists Ubuntu 24.04's
+  required system libraries, X11 session and AppImage launch steps, with recovery
+  guidance for missing-library or FUSE errors.
+
 - **Voice and plugin packaging:** preserve the microphone permission description
   in macOS installers. Windows installers request both the workspace browser
   and Visual C++ runtime together, with both checked in the generated package. Both
