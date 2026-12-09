@@ -854,7 +854,7 @@ mod tests {
         let debug = format!("{account:?}");
         assert!(
             !debug.contains("argon2id"),
-            "hash leaked into Debug: {debug}"
+            "password hash leaked into Debug"
         );
     }
 }

@@ -754,7 +754,7 @@ fn each_helpers_click_opens_another_chat(cx: &mut TestAppContext) {
         room_is(&shell, cx, &id, &TeamRoom::group(["morgan", "priya"]));
         assert!(
             !group_ids.contains(&id),
-            "group start focused an older chat: {id} already in {group_ids:?}"
+            "group start focused an older chat"
         );
         group_ids.push(id);
     }

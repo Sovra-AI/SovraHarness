@@ -94,11 +94,8 @@ async fn a_second_chat_answers_while_the_first_is_still_replying() {
                 Event::AgentCompleted { session_id } if session_id == "first" => {
                     panic!("the slow chat finished before it was released");
                 }
-                Event::AgentError {
-                    session_id,
-                    message,
-                } => {
-                    panic!("{session_id} failed: {message}");
+                Event::AgentError { .. } => {
+                    panic!("a parallel chat failed");
                 }
                 Event::AgentCompleted { session_id } if session_id == "second" => break,
                 _ => {}

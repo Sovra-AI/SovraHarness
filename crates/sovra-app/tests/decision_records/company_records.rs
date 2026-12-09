@@ -377,7 +377,7 @@ fn company_records_keep_walls_check_new_work_and_stay_tied_across_a_restart() {
         "Wording relied on: Delivery the next working day.",
         "Unchanged since this was saved. Its history is still kept.",
     ] {
-        assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
+        assert!(text.contains(expected), "missing pack text: {expected:?}");
     }
     // The company changes its pack headings: a form opened before that is refused.
     assert!(matches!(

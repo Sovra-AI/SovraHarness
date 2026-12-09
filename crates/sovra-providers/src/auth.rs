@@ -287,12 +287,15 @@ mod tests {
     #[test]
     fn password_hash_roundtrip_rejects_wrong_and_corrupt_input() {
         let phc = hash_password("correct horse battery staple").expect("hashing works");
-        assert!(phc.starts_with("$argon2id$"), "unexpected PHC: {phc}");
+        assert!(
+            phc.starts_with("$argon2id$"),
+            "password hash must use Argon2id"
+        );
         assert!(verify_password(&phc, "correct horse battery staple"));
         assert!(!verify_password(&phc, "wrong password"));
         assert!(!verify_password("not-a-phc-string", "anything"));
         let second = hash_password("correct horse battery staple").expect("hashing works");
-        assert_ne!(phc, second, "salts must be random per hash");
+        assert!(phc != second, "salts must be random per hash");
     }
 
     #[test]
