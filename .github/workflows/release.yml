@@ -194,18 +194,20 @@ jobs:
               continue
             fi
             run_id=$(jq -r '.id' <<< "$run")
+            run_number=$(jq -r '.run_number' <<< "$run")
+            run_attempt=$(jq -r '.run_attempt' <<< "$run")
             run_url=$(jq -r '.html_url' <<< "$run")
             status=$(jq -r '.status' <<< "$run")
             conclusion=$(jq -r '.conclusion // empty' <<< "$run")
             if [[ "$status" == completed ]]; then
               if [[ "$conclusion" == success ]]; then
-                echo "CI run $run_id passed for $SOURCE_SHA: $run_url"
+                echo "CI run $run_number attempt $run_attempt passed for $SOURCE_SHA: $run_url"
                 exit 0
               fi
               echo "::error::CI run $run_id for $SOURCE_SHA ended with $conclusion: $run_url"
               exit 1
             fi
-            echo "CI run $run_id is $status for $SOURCE_SHA: $run_url"
+            echo "CI run $run_number attempt $run_attempt is $status for $SOURCE_SHA: $run_url"
             sleep 20
           done
           echo "::error::Timed out waiting for CI to finish on $SOURCE_SHA."
