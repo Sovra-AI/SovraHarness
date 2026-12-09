@@ -421,6 +421,9 @@ struct Computer {
     store: Arc<MemoryStore>,
     /// The records of its further groups.
     more: Arc<MemoryStores>,
+    /// The roster and group list arrive from separate tasks. Awaiting a roster
+    /// must not discard a list that the screen would already have remembered.
+    memberships: Mutex<Option<Vec<sovra_core::group::GroupSummary>>>,
 }
 
 impl Computer {
@@ -516,10 +519,12 @@ impl Computer {
             events,
             store,
             more,
+            memberships: Mutex::default(),
         }
     }
 
     fn send(&self, command: GroupCommand) {
+        *self.memberships.lock().expect("not poisoned") = None;
         self.client
             .send(Command::Group(command))
             .expect("runtime accepts commands");
@@ -528,6 +533,7 @@ impl Computer {
     /// Forgets every event already waiting, so the next wait only sees what
     /// happens from now on.
     fn forget_events_so_far(&self) {
+        *self.memberships.lock().expect("not poisoned") = None;
         while self.events.try_recv().is_ok() {}
     }
 
@@ -546,8 +552,16 @@ impl Computer {
             loop {
                 if let Event::Group(event) = self.events.recv().await.expect("runtime running") {
                     let event = *event;
+                    let memberships = if let GroupEvent::Memberships(groups) = &event {
+                        Some(groups.clone())
+                    } else {
+                        None
+                    };
                     if let Some(found) = pred(event) {
                         return found;
+                    }
+                    if let Some(groups) = memberships {
+                        *self.memberships.lock().expect("not poisoned") = Some(groups);
                     }
                 }
             }
@@ -3611,11 +3625,106 @@ impl Computer {
         &self,
         pred: impl Fn(&[sovra_core::group::GroupSummary]) -> bool,
     ) -> Vec<sovra_core::group::GroupSummary> {
-        self.wait(|event| match event {
-            GroupEvent::Memberships(groups) if pred(&groups) => Some(groups),
-            _ => None,
-        })
-        .await
+        let remembered = self.memberships.lock().expect("not poisoned").take();
+        if let Some(groups) = remembered
+            && pred(&groups)
+        {
+            return groups;
+        }
+        let groups = self
+            .wait(|event| match event {
+                GroupEvent::Memberships(groups) if pred(&groups) => Some(groups),
+                _ => None,
+            })
+            .await;
+        *self.memberships.lock().expect("not poisoned") = None;
+        groups
+    }
+}
+
+fn scripted_computer() -> (
+    Computer,
+    async_channel::Receiver<Command>,
+    async_channel::Sender<Event>,
+) {
+    let (client, commands, events) = Client::loopback();
+    let computer = Computer {
+        device: DeviceId([201; 32]),
+        events: client.events(),
+        client,
+        store: Arc::default(),
+        more: Arc::default(),
+        memberships: Mutex::default(),
+    };
+    (computer, commands, events)
+}
+
+fn scripted_memberships(name: &str) -> GroupEvent {
+    GroupEvent::Memberships(vec![sovra_core::group::GroupSummary {
+        group: sovra_core::group::GroupId([202; 32]),
+        name: name.into(),
+        people: 1,
+        you: "Mum".into(),
+        shown: true,
+        new: 0,
+    }])
+}
+
+#[tokio::test(start_paused = true)]
+async fn group_fixture_keeps_memberships_received_before_or_after_the_roster() {
+    for memberships_first in [true, false] {
+        let (computer, _commands, events) = scripted_computer();
+        let mut incoming = vec![
+            scripted_memberships("Family"),
+            GroupEvent::Loaded {
+                this_computer: computer.device,
+                group: None,
+            },
+        ];
+        if !memberships_first {
+            incoming.reverse();
+        }
+        for event in incoming {
+            events.try_send(Event::Group(Box::new(event))).unwrap();
+        }
+        computer
+            .wait(|event| matches!(event, GroupEvent::Loaded { .. }).then_some(()))
+            .await;
+        assert_eq!(
+            names(&computer.groups(|groups| groups.len() == 1).await),
+            [("Family", true)]
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn group_fixture_does_not_reuse_memberships_after_a_command_or_forgetting() {
+    for send_command in [true, false] {
+        let (computer, _commands, events) = scripted_computer();
+        for event in [
+            scripted_memberships("Before"),
+            GroupEvent::Loaded {
+                this_computer: computer.device,
+                group: None,
+            },
+        ] {
+            events.try_send(Event::Group(Box::new(event))).unwrap();
+        }
+        computer
+            .wait(|event| matches!(event, GroupEvent::Loaded { .. }).then_some(()))
+            .await;
+        if send_command {
+            computer.send(GroupCommand::Load);
+        } else {
+            computer.forget_events_so_far();
+        }
+        events
+            .try_send(Event::Group(Box::new(scripted_memberships("After"))))
+            .unwrap();
+        assert_eq!(
+            names(&computer.groups(|groups| groups.len() == 1).await),
+            [("After", true)]
+        );
     }
 }
 
