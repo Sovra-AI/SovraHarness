@@ -15,6 +15,7 @@ mod decisions;
 mod development;
 mod dns;
 mod private_storage;
+mod records;
 mod remote_control;
 mod remote_reference;
 pub use development::{DevelopmentConfig, run_development_mcp};
@@ -759,8 +760,6 @@ async fn serve(
     if memory.is_some() {
         chat_history.load();
     }
-    let remote_control =
-        remote_control::RemoteRuntime::start(remote_control, events.clone(), &handle);
     let development = development
         .map(|config| development::DevelopmentRuntime::start(config, events.clone(), &handle));
     google.send(sovra_core::google::GoogleCommand::Load);
@@ -778,6 +777,17 @@ async fn serve(
             people: known_people,
             search: schedule_search_override.unwrap_or_else(|| search.clone()),
             skills: Arc::clone(&skills.catalog),
+        },
+    );
+    // After the schedules runtime: a paired phone reads the schedule book through it.
+    let remote_control = remote_control::RemoteRuntime::start(
+        remote_control,
+        events.clone(),
+        &handle,
+        remote_control::RemoteData {
+            memory: memory.clone(),
+            skills: Arc::clone(&skills.catalog),
+            schedules: Some(schedules.reader()),
         },
     );
     while let Ok(command) = commands.recv().await {
@@ -876,6 +886,7 @@ async fn serve(
             Command::Training(command) => training.send(command),
             Command::Auth(command) => auth.handle(command),
             Command::Decisions(command) => auth.decisions(command),
+            Command::Records(command) => auth.company_records(command),
             Command::Memory(command) => memory_review.send(command),
             Command::Skills(command) => skills.send(command),
             Command::Plugins(command) => skills.send_plugin(command),

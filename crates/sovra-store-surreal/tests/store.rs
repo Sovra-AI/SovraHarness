@@ -37,6 +37,9 @@ mod removal;
 #[path = "store/decisions.rs"]
 mod decisions;
 
+#[path = "store/records.rs"]
+mod records;
+
 #[cfg(test)]
 #[path = "store/reply_dependencies.rs"]
 mod reply_dependencies;

@@ -381,6 +381,27 @@ impl SchedulesRuntime {
         }
     }
 
+    /// The current book and the person's zone, for a paired phone's Schedules list.
+    /// A plain read: `Load` changes nothing, and the page refreshes along the way.
+    pub(crate) fn reader(&self) -> crate::remote_control::ScheduleReader {
+        let messages = self.messages.clone();
+        Arc::new(move || {
+            let messages = messages.clone();
+            Box::pin(async move {
+                let (reply, wait) = oneshot::channel();
+                messages
+                    .send(Message::Command {
+                        command: ScheduleCommand::Load,
+                        reply: Some(reply),
+                    })
+                    .await
+                    .map_err(|_| "Schedules are not running in this session.".to_owned())?;
+                wait.await
+                    .map_err(|_| "The schedule helper stopped unexpectedly.".to_owned())?
+            })
+        })
+    }
+
     pub(crate) fn tools(&self) -> ScheduleTools {
         let messages = self.messages.clone();
         ScheduleTools::from_fn(move |command| {
@@ -1220,7 +1241,7 @@ fn next_wake(book: &ScheduleBook, at: Timestamp) -> Duration {
     }
 }
 
-fn now() -> Timestamp {
+pub(crate) fn now() -> Timestamp {
     let millis = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |time| {

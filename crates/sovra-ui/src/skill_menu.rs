@@ -306,6 +306,7 @@ impl Shell {
             ),
             SkillAction::Artifacts => self.select_tab(NavTab::Artifacts, cx),
             SkillAction::Decisions => self.open_decisions(cx),
+            SkillAction::Records(page) => self.open_records(page, cx),
             SkillAction::Connections => self.select_tab(NavTab::Connections, cx),
             SkillAction::ConnectService => {
                 self.present_connections(
@@ -1751,7 +1752,7 @@ for two";
     }
 
     fn card_with_title_opt(window: &Window, title: &str) -> Option<usize> {
-        (0..80).find(|&index| {
+        (0..sovra_core::skills::MAX_SKILLS).find(|&index| {
             window
                 .try_find(("skill-card", index))
                 .is_some_and(|card| card.label().is_some_and(|label| label.contains(title)))

@@ -4,6 +4,7 @@
 
 use super::{Skill, SkillAction, SkillKind};
 use crate::group::GroupPage;
+use crate::records::{RecordKind, RecordPage};
 
 /// Plain-English presentation metadata for a [`Skill`] on the Skills page.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +43,11 @@ impl Skill {
             "team" => "Chat with one helper or a chosen group",
             "artifacts" => "Open your saved work library",
             "decisions" => "Keep a company decision and its reasons",
+            "outside-parties" => "Keep one page for each supplier, partner or tool",
+            "pieces-of-work" => "Keep each customer's or project's knowledge apart",
+            "packs" => "Make a pack that shows your working",
+            "plans" => "Keep a recovery plan tied to your decisions",
+            "record-language" => "Choose the language of your records",
             "plugins" => "Add ready-made plugins and tools",
             "connections" => "Link the things Sovra can use",
             "groups" => "Share with your family or team",
@@ -179,6 +185,26 @@ impl Skill {
             "decisions" => (
                 "Record why we chose a supplier, the quoted evidence, who accepted it and when to review it.".to_owned(),
                 "/decisions".to_owned(),
+            ),
+            "outside-parties" => (
+                "Write down our courier: why we use them, who looks after them, what we checked and when the contract runs out.".to_owned(),
+                "/outside-parties".to_owned(),
+            ),
+            "pieces-of-work" => (
+                "Before we take on a new customer, check whether we already work for the other side.".to_owned(),
+                "/pieces-of-work".to_owned(),
+            ),
+            "packs" => (
+                "Make a pack for our insurer with the supplier decision, the contract lines we relied on and who accepted it.".to_owned(),
+                "/packs".to_owned(),
+            ),
+            "plans" => (
+                "Write what we do if our courier stops trading, tied to the courier's page and our supplier decision.".to_owned(),
+                "/plans".to_owned(),
+            ),
+            "record-language" => (
+                "Make English our language of record, with Arabic beside it.".to_owned(),
+                "/record-language".to_owned(),
             ),
             "artifacts" => (
                 "Opens your saved documents, checklists, tables, code and website projects. Use folders, favorites, search and sorting to find your work.".to_owned(),
@@ -580,6 +606,41 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Save a decision with your criteria and quoted evidence, ask a second person to accept it, and keep its review date and history.",
             SkillAction::Decisions,
             &["decision-records"],
+        ),
+        action(
+            "outside-parties",
+            "Keep one page for each supplier, partner or tool",
+            "Keep one page for each vendor, partner, tool or service your company depends on, with the same headings every time: what it is, why you use it, who owns it, what was checked, what is watched, what has gone wrong and when it expires.",
+            SkillAction::Records(RecordPage::Kind(RecordKind::Party)),
+            &["vendors", "suppliers"],
+        ),
+        action(
+            "pieces-of-work",
+            "Keep each customer's or project's knowledge apart",
+            "Keep what you know about one customer, deal, project or team inside it, open only to the people on it. Before new work starts, Sovra says whether your company already holds the other side, made a promise that names them, or has the same person in two places.",
+            SkillAction::Records(RecordPage::Kind(RecordKind::Work)),
+            &["check-new-work", "work"],
+        ),
+        action(
+            "packs",
+            "Make a pack that shows your working",
+            "Put an answer, the documents you relied on and who accepted it into one saved pack for a customer, a board, an insurer or an auditor. It says which computer and which model were used and that the history is still kept.",
+            SkillAction::Records(RecordPage::Kind(RecordKind::Pack)),
+            &["evidence-pack"],
+        ),
+        action(
+            "plans",
+            "Keep a recovery plan tied to your decisions",
+            "Write a recovery plan, or a plan for stopping a product, and tie it to your live decisions and outside parties. Sovra tells you when one of them changes, so the plan cannot drift.",
+            SkillAction::Records(RecordPage::Kind(RecordKind::Plan)),
+            &["recovery-plan", "exit-plan"],
+        ),
+        action(
+            "record-language",
+            "Choose the language of your records",
+            "Choose which language counts as your company's record and add a second language beside it. Name this computer and choose the headings every pack uses.",
+            SkillAction::Records(RecordPage::Settings),
+            &["record-settings"],
         ),
         action(
             "plugins",
