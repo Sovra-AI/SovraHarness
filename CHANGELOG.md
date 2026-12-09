@@ -15,6 +15,8 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-12-09
+
 - **Linux setup before first launch:** the download guide lists Ubuntu 24.04's
   required system libraries, X11 session and AppImage launch steps, with recovery
   guidance for missing-library or FUSE errors.
@@ -4182,7 +4184,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.6.0...v0.7.0
