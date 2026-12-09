@@ -1479,22 +1479,20 @@ async fn connections_beyond_the_limit_are_turned_away_until_one_closes() {
     );
     assert_eq!(handler.calls.load(Ordering::SeqCst), 1);
 
+    // Drain the refused dial while the first connection still holds the slot.
+    // Its delayed Initial packets must not become a new pending handshake in
+    // the separate check that closing an accepted connection frees capacity.
+    c.close().await;
+    let c = Mesh::bind([56; 32], Reach::LocalOnly).await.expect("binds");
     a.close().await;
-    // Delayed Initial packets from a refused dial can arrive after the count
-    // reaches zero. Wait for an answered request, not a momentarily free slot.
     let response = tokio::time::timeout(std::time::Duration::from_secs(20), async {
-        loop {
-            let incoming = b.intake.incoming.load(Ordering::SeqCst);
-            assert!(incoming <= 1, "the connection limit remains enforced");
-            if incoming == 0 {
-                match c.request(&b.address(), sync_request(&c)).await {
-                    Ok(response) => break response,
-                    Err(TransportError::Unreachable(_)) => {}
-                    Err(error) => panic!("unexpected reconnection error: {error:?}"),
-                }
-            }
+        while b.intake.incoming.load(Ordering::SeqCst) != 0 {
+            assert!(b.intake.incoming.load(Ordering::SeqCst) <= 1);
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
+        c.request(&b.address(), sync_request(&c))
+            .await
+            .expect("there is room again")
     })
     .await
     .expect("a request succeeds within the existing connection-release deadline");

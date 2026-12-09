@@ -15,10 +15,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
-- **Reliable connection-limit checks:** after a connection closes, the test
-  waits for a real reconnection within its existing 20-second deadline. Delayed
-  handshake packets can briefly fill a freed slot; the connection cap and
-  refusal checks remain enforced throughout recovery.
+- **Reliable connection-limit checks:** drain the refused test client's
+  handshake before checking that closing an accepted connection frees its slot.
+  The capacity check still requires a successful request within 20 seconds,
+  enforces the same connection cap and verifies refused requests never run.
 
 - **Reliable contact-sync checks:** test connections signal when their callbacks
   are installed before simulated messages arrive. A deliberately delayed start
