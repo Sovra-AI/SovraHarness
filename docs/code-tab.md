@@ -16,7 +16,15 @@ Developer words (diff, commit, subagent) are used on the Code tab only.
 1. **Start.** On the Code page press **Choose a folder…** (an empty folder is fine). You are
    in the workspace; the chat model does the work. **More** holds the model and the
    language for new code, and the button in the message box says how much the helper
-   asks, if you want to change them. For
+   asks, if you want to change them. When you
+   ask for something in chat instead (a request to build or change something, or
+   `/goal` with something to do), Code opens on **Where should this be saved?**
+   with a new folder already suggested under `Sovra Projects`, named after your
+   words and never one that exists. Press **Start here** to make it and start, type
+   another place, press **Choose another folder…**, or press **Keep working on …**
+   if you meant the project that was open. Nothing is made, and nothing is sent to
+   the helper, until you choose; the project that was open is never used unless
+   you pick it. For
    a board, install its plugin (Raspberry Pi, BeagleBone, …) and press **Code for my …**
    on the Plugins page: the project opens with the board set, its address is shown next
    to the project's name (click it to change, as you would type it after `ssh`), and
@@ -200,6 +208,11 @@ and independently reviews the evidence after each turn. If something remains,
 it takes the next step automatically. The goal stays visible above the composer;
 click its status for the full objective, reason and continuation count.
 
+Typed in chat, `/goal` with something to do is new work: Code asks where to save
+it first (step 1 above) and starts the goal in the folder you choose. The
+controls below (`/goal pause` and the rest) typed in chat go to the project that
+is open, because they are about its goal.
+
 - `/goal` shows the current goal and usage.
 - `/goal pause` prevents further automatic turns. The current turn can finish;
   **Stop** also stops that turn and pauses the goal.
@@ -268,8 +281,11 @@ Code desktop app, with no extra program to install.
 ### Getting there
 
 Asking in chat to build or change a website, app or program takes you to **Code** by
-itself, carrying your words; choose the project's folder and the helper starts. Type
-`/code` on its own for an empty start. Click the model name at the bottom left to
+itself, carrying your words. The first thing it asks is where to save the new project:
+a folder of its own is already suggested, so press **Start here**, type another place,
+or choose a folder, and the helper starts. A project that was already open is only
+used if you press **Keep working on …**. `/goal` with something to do works the same
+way from chat. Type `/code` on its own for an empty start. Click the model name at the bottom left to
 change the model you are working with. The chat-based builder (see
 [Build or change something](skills-and-file-knowledge.md#build-or-change-something))
 remains available.

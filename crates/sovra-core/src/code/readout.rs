@@ -27,6 +27,8 @@ pub const MORE: &str = "More for this project";
 pub const CONNECT: &str = "Where this project runs";
 /// The goal the helper is working toward.
 pub const GOAL: &str = "Goal";
+/// The Start page: where a project is chosen or made. It scrolls in a small window.
+pub const START: &str = "Start a project";
 /// What ends the name of the button that says how much the helper asks; the current
 /// choice comes before it.
 pub const MODE_CHIP_SUFFIX: &str = ". Choose how much the helper asks before it acts";
@@ -163,9 +165,45 @@ pub fn mode_choice_label(mode: &str, meaning: &str) -> String {
 /// The request waiting on the Start page, said in full (the page shows a short form).
 pub fn waiting_request(request: &str, sends: bool) -> String {
     if sends {
-        format!("Choose the folder for this and the helper starts: “{request}”")
+        format!("The helper starts on this as soon as you choose: “{request}”")
     } else {
         format!("Open a project to continue: “{request}”")
+    }
+}
+
+/// The Start page's title. A request from chat asks where to save its project first.
+pub fn start_title(asking: bool) -> &'static str {
+    if asking {
+        "Where should this be saved?"
+    } else {
+        "What do you want to build?"
+    }
+}
+
+/// The line under the Start page's title.
+pub fn start_hint(asking: bool) -> &'static str {
+    if asking {
+        "Your new project gets a folder of its own. Keep the one below, type another place, or choose a folder. Nothing is made until you start."
+    } else {
+        "Choose a folder, or type a path to a new one, then tell the helper what you want."
+    }
+}
+
+/// The folder box of the Start page, and the same box while it asks where to save.
+pub const FOLDER_BOX: &str = "Folder path, for example ~/Projects/my-app";
+pub const SAVE_FOLDER_BOX: &str = "Folder for the new project";
+/// What comes before the folder in [`save_place`].
+pub const SAVE_PLACE_PREFIX: &str = "The new project will be saved in ";
+pub const NO_SAVE_PLACE: &str = "No folder chosen yet for the new project.";
+
+/// Where the new project will be saved, as the folder box holds it now. What a box
+/// holds is not part of what a screen reports, so a phone reads the folder here.
+pub fn save_place(folder: &str) -> String {
+    let folder = folder.trim();
+    if folder.is_empty() {
+        NO_SAVE_PLACE.into()
+    } else {
+        format!("{SAVE_PLACE_PREFIX}{folder}")
     }
 }
 
@@ -297,9 +335,28 @@ mod tests {
     fn the_waiting_request_is_said_in_full() {
         let request = "x".repeat(500);
         assert!(waiting_request(&request, true).contains(&request));
-        assert!(waiting_request("a site", true).starts_with("Choose the folder"));
+        assert!(waiting_request("a site", true).starts_with("The helper starts on this"));
         assert!(waiting_request("a site", false).starts_with("Open a project"));
         assert!(waiting_request("a site", false).ends_with("“a site”"));
+    }
+
+    #[test]
+    fn the_start_page_says_where_a_new_project_will_be_saved() {
+        // A request from chat asks where to save before anything else.
+        assert_eq!(start_title(true), "Where should this be saved?");
+        assert_eq!(start_title(false), "What do you want to build?");
+        assert_ne!(start_hint(true), start_hint(false));
+        // The folder in the box is said beside it, trimmed; an empty box says so.
+        assert_eq!(
+            save_place(" ~/Projects/garden-club "),
+            "The new project will be saved in ~/Projects/garden-club"
+        );
+        assert!(save_place("~/x").starts_with(SAVE_PLACE_PREFIX));
+        assert_eq!(save_place("  "), NO_SAVE_PLACE);
+        assert!(!NO_SAVE_PLACE.starts_with(SAVE_PLACE_PREFIX));
+        // The box and what is said about it never share a name.
+        assert_ne!(NO_SAVE_PLACE, SAVE_FOLDER_BOX);
+        assert_ne!(FOLDER_BOX, SAVE_FOLDER_BOX);
     }
 
     #[test]

@@ -21,6 +21,8 @@ package version.
   the helper's questions and their answers, its plan, what it is doing right now, the
   files, and the file or change open in the viewer. The phone apps turn that into a Code
   screen of their own, and screen readers on the computer read the same words.
+  - When Code asks where a new project should be saved, the folder it suggests is said
+    out loud beside the box, so a phone can show it and start there in one press.
   - Replies, changes and command output reach a phone whole instead of being cut at
     1,024 characters (up to 12,000 each, within one allowance per look); a text that
     had to be cut ends with `…`. This applies to chat replies too.
@@ -37,6 +39,30 @@ package version.
   - What a phone reads is written down in `docs/remote-control.md` ("Code on a phone")
     and kept as real observations in `crates/sovra-ui/tests/fixtures/phone/`, which the
     phone apps test against.
+
+- **A coding project started from chat asks where to save it first.** Ask chat
+  to build something, or type `/goal` with something to do, and Code opens on
+  **Where should this be saved?** with a new folder of its own already suggested
+  (under `Sovra Projects`, named after your words, never one that already
+  exists). Press **Start here**, type another place, or choose a folder; nothing
+  is made until you do. **Keep working on …** is still there for when you did
+  mean the project that was open.
+- **Fixed: a `/goal` typed in chat started in whichever project was open.** It
+  now waits for its own folder like any other new work. `/goal pause`, `resume`,
+  `continue` and `clear` still go to the open project, because they are about it.
+- **Fixed: a request from chat could land in an old project.** The Start page
+  now gives way only to the project you choose there. A project that opens
+  without being chosen stays behind it, and going back to the open project with
+  **New** leaves your words in its box unsent.
+
+- **For contributors:** coding agents follow one worktree-first workflow in
+  `AGENTS.md`, with shared engineering rules across Codex, Claude Code, Cursor,
+  Gemini CLI, Copilot and other compatible tools. The development guide explains
+  how each tool loads the rules and how to verify the task's worktree before edits.
+  The shared product principles require ease of use for people with no technical
+  knowledge, deliberate review of the complete UI/UX, constructive pushback when
+  a better approach exists, and Skills-page discovery plus working `/<skill>`
+  shortcuts for meaningful user-facing capabilities.
 
 - **A new front page for the project.** The README is now a short page anyone can
   follow: what Sovra is in one sentence, real pictures of the app, a download button

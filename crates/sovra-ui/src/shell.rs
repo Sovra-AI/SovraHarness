@@ -1395,15 +1395,18 @@ impl Shell {
         self.select_tab(NavTab::Code, cx);
     }
 
-    /// Moves a coding request from chat to the Code workspace, ready to send there.
+    /// Puts words that belong to the open Code project (`/goal pause`) in its box,
+    /// ready to send there. New work goes through [`Self::route_to_code`] instead.
     pub(crate) fn continue_in_code(&mut self, prompt: String, cx: &mut Context<Self>) {
         self.code_view
             .update(cx, |view, cx| view.prefill(prompt, cx));
         self.select_tab(NavTab::Code, cx);
     }
 
-    /// Takes a request to build or change something from chat to Code's Start page.
-    /// Code sends it to the helper as soon as a project folder is open.
+    /// Takes new work from chat (a request to build or change something, a `/goal`
+    /// with an objective) to Code's Start page, which first asks where to save it.
+    /// Code sends it to the helper as soon as the person chooses the project's
+    /// folder, and never to a project that merely happened to be open.
     pub(crate) fn route_to_code(&mut self, prompt: String, cx: &mut Context<Self>) {
         self.code_view
             .update(cx, |view, cx| view.carry_request(prompt, cx));

@@ -240,9 +240,12 @@ test their readers against. Change a name there and the phone apps change with i
 | Part | Role | Name |
 | --- | --- | --- |
 | The Code page | `Group` | `Code workspace` |
-| Start page title | `Heading` | `What do you want to build?` |
-| A request waiting for its project | `Note` | `Choose the folder for this and the helper starts: “…”`, or `Open a project to continue: “…”`, with the whole request |
-| Folder box | text input | `Folder path, for example ~/Projects/my-app`; Enter opens it |
+| The Start page, which scrolls in a small window | `Group` | `Start a project` |
+| Start page title | `Heading` | `What do you want to build?`, or `Where should this be saved?` while a request from chat waits for its new project's folder |
+| A request waiting for its project | `Note` | `The helper starts on this as soon as you choose: “…”`, or `Open a project to continue: “…”`, with the whole request |
+| Folder box | text input | `Folder path, for example ~/Projects/my-app`, or `Folder for the new project` while the page asks where to save; Enter opens it |
+| The folder in that box, while the page asks where to save | `Note` | `The new project will be saved in <folder>`, or `No folder chosen yet for the new project.` What a box holds is not reported, so the folder Sovra suggests (or someone typed) is said here |
+| Start in the folder the box holds | `Button` | `Start here`, present while the box holds a folder; the picker button is then `Choose another folder…` instead of `Choose a folder…` |
 | The projects list | `List` | `Projects`; each project is a `Button` named `Resume <title>` (`, working` while its helper works) or `Restore <title>` |
 | The conversation | `Log` | `Code conversation` |
 | A request | `Comment` | its text |

@@ -12,6 +12,18 @@ fn keep_going(reason: &str) -> GoalVerdict {
 }
 
 #[test]
+fn only_an_objective_is_new_work_and_the_controls_are_not() {
+    for input in ["Build a deck that explains Sovra", "“Fix the parser”"] {
+        assert!(sets_objective(input), "{input}");
+    }
+    for input in ["", "  ", "pause", "Resume", "continue", "CLEAR", "\"\""] {
+        assert!(!sets_objective(input), "{input}");
+    }
+    // An objective too long to accept is not new work to find a folder for.
+    assert!(!sets_objective(&"x".repeat(MAX_OBJECTIVE_CHARS + 1)));
+}
+
+#[test]
 fn goal_command_is_exact_and_controls_are_case_insensitive() {
     assert_eq!(slash_input(" /goal\tFix it"), Some("Fix it"));
     assert_eq!(slash_input("/goal"), Some(""));

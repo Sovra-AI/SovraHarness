@@ -40,11 +40,6 @@ use crate::{
     widgets::select::{Choice, Selector, selector},
 };
 
-/// The Start page's one question and what to do about it.
-const START_TITLE: &str = "What do you want to build?";
-const START_HINT: &str =
-    "Choose a folder, or type a path to a new one, then tell the helper what you want.";
-
 gpui_kit::actions!(
     code_workspace,
     [
@@ -123,14 +118,14 @@ struct SubmittedGoal {
     accepted: bool,
 }
 
-/// Whether a Start page that was asked for (`/code`, or a request from chat) must
-/// survive the last project reopening on its own. Choosing a project ends it.
+/// Who asked for the project a command opens.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum StartHold {
-    Off,
-    On,
-    /// On, and the `Resume` in flight was sent by the view, not by a click.
-    Resuming,
+enum Asked {
+    /// The person: a folder they chose, a row they clicked in Projects.
+    Person,
+    /// The view itself, reopening the last project. Nobody chose it, so its answer
+    /// never takes the person off the Start page.
+    View,
 }
 
 /// A request carried over from chat.
@@ -301,7 +296,18 @@ pub(crate) struct CodeView {
     files_cache: std::cell::RefCell<Option<(String, u64, std::rc::Rc<files::FilesView>)>>,
     /// A request carried over from chat, placed in the next open session's composer.
     carried: Option<Carried>,
-    start_hold: StartHold,
+    /// Who asked for the command in `pending`.
+    asked: Asked,
+    /// Who asked for the command in `retry`, so Retry repeats it the same way.
+    retry_asked: Asked,
+    /// The folder name a suggestion was asked for, for the request carried now.
+    wanted_folder: Option<String>,
+    /// What goes in the folder box on the next frame: a suggested folder, or
+    /// nothing, to take an old suggestion out.
+    folder_fill: Option<String>,
+    /// The suggestion the folder box was last filled with. The box is refilled
+    /// only while it still holds this, so the person's own typing is kept.
+    suggested_folder: Option<String>,
     git: Entity<git::GitPanel>,
     /// The Files pane: `None` follows the pane width (shown where a side pane fits),
     /// `Some` is the person's own choice.
@@ -541,7 +547,11 @@ impl CodeView {
             transcript_releases: 0,
             files_cache: std::cell::RefCell::new(None),
             carried: None,
-            start_hold: StartHold::Off,
+            asked: Asked::Person,
+            retry_asked: Asked::Person,
+            wanted_folder: None,
+            folder_fill: None,
+            suggested_folder: None,
             git,
             files_open: None,
             front: Front::Chat,
@@ -656,10 +666,15 @@ impl CodeView {
         cx.notify();
     }
 
-    /// Shows the Start page with a request from chat. It is sent to the helper as
-    /// soon as a project is open: a folder chosen there, or the project already open.
+    /// Shows the Start page with a request from chat and asks where its new project
+    /// could be saved. The request goes to the helper as soon as the person chooses:
+    /// the suggested folder, another folder, or the project already open.
     pub(crate) fn carry_request(&mut self, prompt: String, cx: &mut Context<Self>) {
+        let name = sovra_core::project_folder_name(&prompt);
         self.carried = Some(Carried { prompt, send: true });
+        self.wanted_folder = Some(name.clone());
+        // Not a session control: it never holds up the Start page's buttons.
+        self.dispatch(CodeCommand::SuggestFolder { name }, cx);
         self.show_start(cx);
     }
 
@@ -682,27 +697,39 @@ impl CodeView {
             carried.send = false;
         }
         self.page = Page::Session;
-        self.start_hold = StartHold::Off;
         self.panels.strip = Strip::More;
         cx.notify();
     }
 
+    /// Shows the Start page. Only a project the person chooses there ends it: the
+    /// last project reopening on its own, however often, stays behind it.
     fn show_start(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Start;
-        self.start_hold = StartHold::On;
         self.panels.sessions = false;
         self.panels.strip = Strip::None;
         self.notice = None;
+        if !self.asking_where_to_save() {
+            self.forget_suggestion();
+        }
         cx.notify();
     }
 
-    /// Sends a `Resume` the person did not click, so it cannot cover a Start page
-    /// that was asked for.
-    fn resume_quietly(&mut self, session_id: String, cx: &mut Context<Self>) {
-        if self.start_hold == StartHold::On {
-            self.start_hold = StartHold::Resuming;
+    /// Whether a request the person already sent in chat is waiting for its project.
+    fn asking_where_to_save(&self) -> bool {
+        self.carried.as_ref().is_some_and(|carried| carried.send)
+    }
+
+    /// Takes a folder suggested for an earlier request out of the folder box.
+    fn forget_suggestion(&mut self) {
+        self.wanted_folder = None;
+        if self.suggested_folder.is_some() {
+            self.folder_fill = Some(String::new());
         }
-        self.send(CodeCommand::Resume { session_id }, cx);
+    }
+
+    /// Sends a `Resume` the person did not click, so it cannot cover the Start page.
+    fn resume_quietly(&mut self, session_id: String, cx: &mut Context<Self>) {
+        self.send_as(CodeCommand::Resume { session_id }, Asked::View, cx);
     }
 
     pub(crate) fn models_changed(&mut self, cx: &mut Context<Self>) {
@@ -719,14 +746,20 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) {
         self.code_revision = self.code_revision.wrapping_add(1);
-        if self
+        let answered = self
             .pending
             .as_ref()
-            .is_some_and(|pending| acknowledges(pending, event))
-        {
+            .is_some_and(|pending| acknowledges(pending, event));
+        // Only the answer to a command the person gave is their choice of project.
+        // The last project reopening on its own is not, and neither is an `Opened`
+        // this view is not waiting for.
+        let chosen = answered && self.asked == Asked::Person;
+        if answered {
             self.pending = None;
+            self.asked = Asked::Person;
             if !matches!(event, CodeEvent::Error(_)) {
                 self.retry = None;
+                self.retry_asked = Asked::Person;
             }
         }
         match event {
@@ -738,9 +771,6 @@ impl CodeView {
                 }
             }
             CodeEvent::Error(_) => {
-                if self.start_hold == StartHold::Resuming {
-                    self.start_hold = StartHold::On;
-                }
                 self.submitted_goals
                     .retain(|_, submitted| submitted.accepted);
                 self.refresh.selection = true;
@@ -753,12 +783,11 @@ impl CodeView {
             }
             CodeEvent::Opened(session) => {
                 self.panels.sessions = false;
-                if self.start_hold == StartHold::Resuming {
-                    // The last project reopened by itself; the Start page stays.
-                    self.start_hold = StartHold::On;
-                } else {
+                // The Start page gives way only to the project the person chose
+                // there. A project that opened without being chosen stays behind it,
+                // so a request from chat is never sent to an old project.
+                if chosen {
                     self.page = Page::Session;
-                    self.start_hold = StartHold::Off;
                 }
                 self.panels.rename = false;
                 self.refresh.selection = true;
@@ -848,6 +877,12 @@ impl CodeView {
                 }
             }
             CodeEvent::Renamed { .. } => self.panels.rename = false,
+            CodeEvent::FolderSuggested { name, folder } => {
+                // An answer for an earlier request is not for the one carried now.
+                if self.wanted_folder.as_deref() == Some(name.as_str()) {
+                    self.folder_fill = Some(folder.clone());
+                }
+            }
             CodeEvent::ModeChanged { .. }
             | CodeEvent::ModelChanged { .. }
             | CodeEvent::LanguageChanged { .. }
@@ -900,18 +935,28 @@ impl CodeView {
         cx.notify();
     }
 
+    /// Sends a session control the person asked for.
     fn send(&mut self, command: CodeCommand, cx: &mut Context<Self>) {
+        self.send_as(command, Asked::Person, cx);
+    }
+
+    /// Sends a session control and remembers who asked for it.
+    fn send_as(&mut self, command: CodeCommand, asked: Asked, cx: &mut Context<Self>) {
         if self.pending.is_some() {
             return;
         }
         self.notice = None;
         self.retry = Some(command.clone());
+        self.retry_asked = asked;
         match cx
             .global::<RuntimeClient>()
             .0
             .send(Command::Code(command.clone()))
         {
-            Ok(()) => self.pending = Some(command),
+            Ok(()) => {
+                self.pending = Some(command);
+                self.asked = asked;
+            }
             Err(error) => self.notice = Some(error.to_string()),
         }
         cx.notify();
@@ -1137,7 +1182,7 @@ impl CodeView {
             // see it nor close it, and it would sit over Sovra until someone at the
             // computer did. From a phone the folder is typed instead.
             self.notice = Some(
-                "Type the folder's path in the box below. The folder picker only opens from the computer itself."
+                "Type the folder's path in the folder box. The folder picker only opens from the computer itself."
                     .into(),
             );
             cx.notify();
@@ -1209,6 +1254,18 @@ impl CodeView {
     }
 
     fn sync_controls(&mut self, snapshot: &Snapshot, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(folder) = self.folder_fill.take() {
+            let shown = self.folder_path.read(cx).value().to_string();
+            // Only an empty box or an earlier suggestion is replaced, never typing.
+            if shown.trim().is_empty() || self.suggested_folder.as_deref() == Some(shown.as_str()) {
+                self.folder_path.update(cx, |input, cx| {
+                    input.set_value(folder.clone(), window, cx);
+                });
+                self.suggested_folder = (!folder.is_empty()).then_some(folder);
+            } else if folder.is_empty() {
+                self.suggested_folder = None;
+            }
+        }
         if self.refresh.models {
             let choices = self
                 .shell
@@ -1471,7 +1528,15 @@ impl CodeView {
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.page = match view.page {
                                     Page::Session => Page::Start,
-                                    Page::Start => Page::Session,
+                                    Page::Start => {
+                                        // Going back is not choosing that project for
+                                        // a request from chat: its words wait in the
+                                        // box there and are not sent.
+                                        if let Some(carried) = &mut view.carried {
+                                            carried.send = false;
+                                        }
+                                        Page::Session
+                                    }
                                 };
                                 // In a narrow pane the list is an overlay; the start
                                 // page must take its place to be seen.
@@ -2144,6 +2209,7 @@ impl CodeView {
         let t = design::tokens(cx);
         let draft = self.draft(session, window, cx);
         if let Some(carried) = self.carried.take() {
+            self.forget_suggestion();
             draft.update(cx, |input, cx| {
                 input.set_value(carried.prompt.clone(), window, cx);
             });
@@ -2510,32 +2576,83 @@ impl CodeView {
             .into_any_element()
     }
 
-    /// The whole start: one button. The chat model does the work; model, language
-    /// and permissions wait under More for whoever wants them.
+    /// The start: where the project lives. A request from chat asks where to save its
+    /// new project before anything else, with a folder already suggested. The model
+    /// and the language wait under More for whoever wants them.
     fn welcome(&mut self, snapshot: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
+        let busy = self.pending.is_some();
+        let asking = self.asking_where_to_save();
+        let typed = !self.folder_path.read(cx).value().trim().is_empty();
         // A request from chat can go on in the project already open, in one click.
-        let keep_working = self
-            .carried
-            .as_ref()
-            .filter(|carried| carried.send)
-            .and(snapshot.active.as_ref())
-            .map(|session| {
-                // A button label cannot wrap; the whole name and folder are in the tooltip.
-                let mut name: String = session.title.chars().take(32).collect();
-                if name.len() < session.title.len() {
-                    name.push('…');
-                }
-                design::button("code-keep-working", format!("Keep working on {name}"), cx)
-                    .icon(IconName::FolderOpen)
-                    .tooltip(format!("{} · {}", session.title, session.folder))
-                    .disabled(self.pending.is_some())
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.page = Page::Session;
-                        view.start_hold = StartHold::Off;
-                        cx.notify();
-                    }))
-            });
+        let keep_working = snapshot.active.as_ref().filter(|_| asking).map(|session| {
+            // A button label cannot wrap; the whole name and folder are in the tooltip.
+            let mut name: String = session.title.chars().take(32).collect();
+            if name.len() < session.title.len() {
+                name.push('…');
+            }
+            design::button("code-keep-working", format!("Keep working on {name}"), cx)
+                .icon(IconName::FolderOpen)
+                .tooltip(format!("{} · {}", session.title, session.folder))
+                .disabled(busy)
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.page = Page::Session;
+                    cx.notify();
+                }))
+        });
+        // With a folder in the box, starting there is the one obvious step.
+        let start_here = (asking && typed).then(|| {
+            design::primary_button("code-start-here", "Start here", cx)
+                .icon(IconName::Check)
+                .tooltip("Make this folder if it is new, and start the helper in it")
+                .disabled(busy)
+                .on_click(cx.listener(|view, _, _, cx| view.open_folder_path(cx)))
+        });
+        let choose = if start_here.is_some() {
+            design::button("code-start-project", "Choose another folder…", cx)
+        } else {
+            design::primary_button("code-start-project", "Choose a folder…", cx)
+        }
+        .icon(IconName::FolderOpen)
+        .disabled(busy)
+        .on_click(cx.listener(Self::open_clicked));
+        let actions = h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .justify_center()
+            .gap(t.space.small)
+            .children(start_here)
+            .child(choose)
+            .children(keep_working);
+        let folder = v_flex()
+            .w_full()
+            .max_w(t.layout.dialog_width)
+            .min_w_0()
+            .gap(t.space.compact)
+            .children(asking.then(|| {
+                div()
+                    .id("code-folder-label")
+                    .test_support()
+                    // What a box holds is not reported to a phone; the folder is said here.
+                    .role(Role::Note)
+                    .aria_label(readout::save_place(&self.folder_path.read(cx).value()))
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child("Folder for the new project")
+            }))
+            .child(
+                Input::new(&self.folder_path)
+                    .id("code-folder-path")
+                    .aria_label(if asking {
+                        readout::SAVE_FOLDER_BOX
+                    } else {
+                        readout::FOLDER_BOX
+                    })
+                    .disabled(busy)
+                    .w_full(),
+            );
         let body = v_flex()
             .w_full()
             .max_w(t.layout.reading_width)
@@ -2550,20 +2667,22 @@ impl CodeView {
                     .id("code-start-title")
                     .test_support()
                     .role(Role::Heading)
-                    .aria_label(START_TITLE)
+                    .aria_label(readout::start_title(asking))
+                    .whitespace_normal()
+                    .text_center()
                     .sovra_text(TextRole::Display, cx)
-                    .child(START_TITLE),
+                    .child(readout::start_title(asking)),
             )
             .child(
                 div()
                     .id("code-start-hint")
                     .test_support()
-                    .aria_label(START_HINT)
+                    .aria_label(readout::start_hint(asking))
                     .whitespace_normal()
                     .text_center()
                     .sovra_text(TextRole::Body, cx)
                     .text_color(t.text_secondary)
-                    .child(START_HINT),
+                    .child(readout::start_hint(asking)),
             )
             .children(self.carried.as_ref().map(|carried| {
                 let request = carried.prompt.chars().take(200).collect::<String>();
@@ -2579,46 +2698,30 @@ impl CodeView {
                     .text_center()
                     .sovra_text(TextRole::Caption, cx)
                     .child(readout::waiting_request(&request, carried.send))
-            }))
-            .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .flex_wrap()
-                    .justify_center()
-                    .gap(t.space.small)
-                    .child(
-                        design::primary_button("code-start-project", "Choose a folder…", cx)
-                            .icon(IconName::FolderOpen)
-                            .disabled(self.pending.is_some())
-                            .on_click(cx.listener(Self::open_clicked)),
-                    )
-                    .children(keep_working),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .max_w(t.layout.dialog_width)
-                    .min_w_0()
-                    .child(
-                        Input::new(&self.folder_path)
-                            .id("code-folder-path")
-                            .aria_label("Folder path, for example ~/Projects/my-app")
-                            .disabled(self.pending.is_some())
-                            .w_full(),
-                    ),
-            )
-            .child(
-                div()
-                    .whitespace_normal()
-                    .text_center()
-                    .sovra_text(TextRole::Caption, cx)
-                    .text_color(t.text_secondary)
-                    .child("Your projects are under Projects. The model and the language are under More."),
-            );
+            }));
+        // Asked where to save, the folder comes first; otherwise the one button does.
+        let body = if asking {
+            body.child(folder).child(actions)
+        } else {
+            body.child(actions).child(folder)
+        };
+        let body = body.child(
+            div()
+                .whitespace_normal()
+                .text_center()
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(t.text_secondary)
+                .child(
+                    "Your projects are under Projects. The model and the language are under More.",
+                ),
+        );
         div()
             .id("code-workspace-scroll")
             .test_support()
+            // The page scrolls in a small window; a phone scrolls it by this name to
+            // reach the folder box and the buttons under it.
+            .role(Role::Group)
+            .aria_label(readout::START)
             .flex_1()
             .min_w_0()
             .min_h_0()
@@ -2942,7 +3045,7 @@ impl Render for CodeView {
                         design::button("code-retry", "Retry", cx).on_click(cx.listener(
                             |view, _, _, cx| {
                                 if let Some(command) = view.retry.clone() {
-                                    view.send(command, cx);
+                                    view.send_as(command, view.retry_asked, cx);
                                 } else {
                                     view.load(cx);
                                 }

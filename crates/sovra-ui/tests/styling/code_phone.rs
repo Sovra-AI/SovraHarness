@@ -34,6 +34,8 @@ use std::time::{Duration, Instant};
 
 const PHONE: DeviceId = DeviceId([7; 32]);
 const REQUEST: &str = "Build a website for our garden club";
+/// Where Sovra offers to save the project that request starts.
+const SUGGESTED: &str = "/Users/sam/Projects/website-garden-club";
 
 /// The button that opens the project's settings. Its name lists what is under it and
 /// starts with `More: `, which is what a phone goes by.
@@ -139,6 +141,42 @@ impl Desk {
         deliver(&self.events, event, cx);
     }
 
+    /// The runtime answers where the new project of `request` could be saved.
+    fn suggest(&self, cx: &mut TestAppContext, request: &str, folder: &str) {
+        self.code(
+            cx,
+            CodeEvent::FolderSuggested {
+                name: sovra_core::project_folder_name(request),
+                folder: folder.into(),
+            },
+        );
+    }
+
+    /// One step of the phone's own typing: against a fresh look, as its apps do.
+    fn act(&mut self, cx: &mut TestAppContext, request: UiRequest) {
+        let view = self.look(cx);
+        self.phone(cx, view["revision"].as_str(), request)
+            .unwrap_or_else(|failure| panic!("the step failed: {failure:?}"));
+        settle(cx);
+    }
+
+    /// The phone replaces what a box holds: press it, select everything, delete, type.
+    fn fill(&mut self, cx: &mut TestAppContext, label: &str, text: &str) {
+        let view = self.look(cx);
+        let target = elements(&view)
+            .iter()
+            .find(|element| element["visible"] == true && element["label"] == label)
+            .unwrap_or_else(|| panic!("no box named {label:?}: {}", names(&view)))["target"]
+            .as_str()
+            .expect("a target")
+            .to_owned();
+        self.act(cx, UiRequest::Click { target });
+        for key in ["secondary-a", "backspace"] {
+            self.act(cx, UiRequest::Key { key: key.into() });
+        }
+        self.act(cx, UiRequest::Type { text: text.into() });
+    }
+
     /// The projects load and the last one reopens behind whatever page is showing.
     fn load(&mut self, cx: &mut TestAppContext, projects: &[CodeSessionSummary]) {
         self.code(
@@ -212,7 +250,9 @@ impl Desk {
             let Some(hidden) = anywhere(&view, role, label) else {
                 break;
             };
+            // The conversation scrolls, and so does the Start page in a small window.
             let frame = found(&view, "Log", readout::CONVERSATION)
+                .or_else(|| found(&view, "Group", readout::START))
                 .unwrap_or_else(|| panic!("{label:?} is off screen with nothing to scroll"));
             let (top, height) = (
                 number(&frame["bounds"]["y"]),
@@ -447,26 +487,37 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
     let recipes = project("recipes", "Recipe box", "/Users/sam/Projects/recipe-box");
     desk.load(cx, &[garden, recipes]);
 
-    // The Start page: the request waits, said in full, with where it can go.
+    desk.suggest(cx, REQUEST, SUGGESTED);
+
+    // The Start page asks where to save: the request waits, said in full, with the
+    // folder Sovra suggests and where else it can go.
     let start = desk.look(cx);
     assert!(
         has(&start, "Group", readout::WORKSPACE),
         "{}",
         names(&start)
     );
-    assert!(has(&start, "Heading", "What do you want to build?"));
+    assert!(has(&start, "Group", readout::START));
+    assert!(has(&start, "Heading", readout::start_title(true)));
     assert!(has(
         &start,
         "Note",
         &readout::waiting_request(REQUEST, true)
     ));
+    // What a box holds is not reported: the folder in it is said beside it.
+    assert!(
+        has(&start, "Note", &readout::save_place(SUGGESTED)),
+        "{}",
+        names(&start)
+    );
+    assert!(has(&start, "Button", "Start here"));
+    assert!(has(&start, "Button", "Choose another folder…"));
     assert!(has(&start, "Button", "Keep working on Garden site"));
-    assert!(has(&start, "Button", "Choose a folder…"));
     assert!(
         elements(&start)
             .iter()
             .any(|element| element["visible"] == true
-                && element["label"] == "Folder path, for example ~/Projects/my-app"),
+                && element["label"] == readout::SAVE_FOLDER_BOX),
         "{}",
         names(&start)
     );
@@ -1040,8 +1091,79 @@ fn a_phone_reads_code_in_a_narrow_window(cx: &mut TestAppContext) {
     assert!(has(&back, "Log", readout::CONVERSATION));
 }
 
+/// A request from chat asks where to save its new project. A phone reads the folder
+/// Sovra suggests and starts there in one press.
+#[gpui_kit::test]
+fn a_phone_starts_a_new_project_in_the_folder_sovra_suggests(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx, 1280., 820.);
+    desk.ask_in_chat(cx, REQUEST);
+    desk.load(
+        cx,
+        &[project(
+            "garden",
+            "Garden site",
+            "/Users/sam/Projects/garden-site",
+        )],
+    );
+    // Until Sovra has a folder to offer, the page says there is none yet.
+    let waiting = desk.look(cx);
+    assert!(has(&waiting, "Heading", readout::start_title(true)));
+    assert!(
+        has(&waiting, "Note", readout::NO_SAVE_PLACE),
+        "{}",
+        names(&waiting)
+    );
+    assert!(!has(&waiting, "Button", "Start here"));
+    desk.suggest(cx, REQUEST, SUGGESTED);
+    let start = desk.look(cx);
+    assert!(
+        has(&start, "Note", &readout::save_place(SUGGESTED)),
+        "{}",
+        names(&start)
+    );
+    let _ = desk.sent();
+    desk.press(cx, "Button", "Start here");
+    assert!(desk.sent().contains(&CodeCommand::Open {
+        folder: SUGGESTED.into()
+    }));
+}
+
+/// In a small Sovra window the Start page scrolls, and what is under its edge is
+/// reported without being on screen. The phone scrolls the page to reach it.
+#[gpui_kit::test]
+fn a_phone_reaches_start_here_under_the_edge_of_a_small_window(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx, 640., 420.);
+    desk.ask_in_chat(cx, REQUEST);
+    desk.load(
+        cx,
+        &[project(
+            "garden",
+            "Garden site",
+            "/Users/sam/Projects/garden-site",
+        )],
+    );
+    desk.suggest(cx, REQUEST, SUGGESTED);
+    let start = desk.look(cx);
+    assert!(has(&start, "Group", readout::START), "{}", names(&start));
+    // Said, though not on screen: the phone still shows the folder and the button.
+    assert!(anywhere(&start, "Note", &readout::save_place(SUGGESTED)).is_some());
+    assert!(anywhere(&start, "Button", "Start here").is_some());
+    assert!(
+        found(&start, "Button", "Start here").is_none(),
+        "this window is meant to be too small to show the button: {}",
+        names(&start)
+    );
+    keep("code-start-small", &start);
+    let _ = desk.sent();
+    desk.press(cx, "Button", "Start here");
+    assert!(desk.sent().contains(&CodeCommand::Open {
+        folder: SUGGESTED.into()
+    }));
+}
+
 /// "Choose a folder…" opens a window of the computer's own. Pressed from a phone it
-/// must not: nobody there could see it or close it.
+/// must not: nobody there could see it or close it. Another place is typed instead,
+/// over the folder Sovra suggested.
 #[gpui_kit::test]
 fn the_folder_picker_never_opens_for_a_phone(cx: &mut TestAppContext) {
     let mut desk = Desk::open(cx, 1280., 820.);
@@ -1054,7 +1176,9 @@ fn the_folder_picker_never_opens_for_a_phone(cx: &mut TestAppContext) {
             "/Users/sam/Projects/garden-site",
         )],
     );
-    let after = desk.press(cx, "Button", "Choose a folder…");
+    desk.suggest(cx, REQUEST, SUGGESTED);
+    let _ = desk.sent();
+    let after = desk.press(cx, "Button", "Choose another folder…");
     // No "Choose a project folder…" wait, and the page says what to do instead.
     assert!(!has(&after, "Status", "Choose a project folder…"));
     assert!(
@@ -1065,40 +1189,25 @@ fn the_folder_picker_never_opens_for_a_phone(cx: &mut TestAppContext) {
         names(&after)
     );
     assert_eq!(desk.sent(), Vec::<CodeCommand>::new());
-    // The typed path still opens the project, and the waiting request goes with it.
-    let view = desk.look(cx);
-    let field = elements(&view)
-        .iter()
-        .find(|element| element["label"] == "Folder path, for example ~/Projects/my-app")
-        .expect("the folder box")["target"]
-        .as_str()
-        .expect("a target")
-        .to_owned();
-    desk.phone(
+    // The phone types another place over the suggestion, and the page says it back.
+    desk.fill(cx, readout::SAVE_FOLDER_BOX, "~/Projects/garden-club");
+    let typed = desk.look(cx);
+    assert!(
+        has(
+            &typed,
+            "Note",
+            &readout::save_place("~/Projects/garden-club")
+        ),
+        "{}",
+        names(&typed)
+    );
+    // Enter opens it, and the waiting request goes with it.
+    desk.act(
         cx,
-        view["revision"].as_str(),
-        UiRequest::Click { target: field },
-    )
-    .expect("the box takes the keyboard");
-    let view = desk.look(cx);
-    desk.phone(
-        cx,
-        view["revision"].as_str(),
-        UiRequest::Type {
-            text: "~/Projects/garden-club".into(),
-        },
-    )
-    .expect("the path is typed");
-    let view = desk.look(cx);
-    desk.phone(
-        cx,
-        view["revision"].as_str(),
         UiRequest::Key {
             key: "enter".into(),
         },
-    )
-    .expect("Enter opens it");
-    settle(cx);
+    );
     assert!(desk.sent().contains(&CodeCommand::Open {
         folder: "~/Projects/garden-club".into()
     }));
