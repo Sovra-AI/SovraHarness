@@ -15,6 +15,47 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Orderly Voice startup:** Voice starts publishing after the runtime is ready.
+  An unconfigured Voice adapter stays quiet until queried, preserving the normal
+  startup handshake and command replies. Both startup paths have regression coverage.
+
+- **Voice checks on every desktop:** the Skills journey uses each platform's
+  Select All shortcut when switching examples, so Linux and Windows verify
+  both speaking and listening actions instead of appending the second search.
+
+- **Reliable WhatsApp checks:** simulated links wait until the adapter installs
+  its event callback before sending messages. A gated startup regression covers
+  the race exposed by the full macOS suite; production messaging is unchanged.
+
+- **Dependency fix:** replace the withdrawn Serde 1.0.229 workspace packages
+  with 1.0.230 so the dependency audit passes without allowing yanked releases.
+
+- **Reliable contact-sync checks:** test connections signal when their callbacks
+  are installed before simulated messages arrive. A deliberately delayed start
+  covers the race exposed by full-suite validation.
+
+- **Reliable connection-limit checks:** independently verify that excess
+  connections are refused and closing an accepted connection frees its slot.
+  Delayed packets from a refused dial no longer interfere with the capacity
+  check. The connection cap, request assertions and 20-second bounds remain.
+
+- **Speak instead of typing, or listen to a message.** The official Voice plugin
+  downloads Whisper base and Kokoro only when you choose **Download Voice**.
+  Compact microphone and play icons have hover labels and accessible names.
+  Chat options open from one compact menu; Voice controls open above the microphone.
+  Setup distinguishes downloading, checking, and installation. A compact waveform
+  responds to microphone input, and quiet recordings are amplified before recognition.
+  Starting and finishing a recording act directly from the icon, including in small windows.
+  macOS permission is checked before recording, with a system prompt on first use
+  and a settings shortcut after a denial. macOS development launches use their
+  own app bundle and permission identity. Windows checks microphone consent
+  and links to its microphone privacy settings.
+  The microphone adds words to the original chat draft for review; it never
+  sends them automatically. Messages have **Read aloud**, with pause, resume,
+  stop and reading speed. Discover both tasks in Skills (`/dictate`,
+  `/read-aloud`), and turn Voice off or remove its downloads in Plugins.
+  Speech runs locally; model downloads are resumable and checksum-verified.
+
 - **Windows setup installs the runtime Sovra needs.** It now asks to install
   Microsoft's Visual C++ runtime when it is missing, before starting Sovra.
   Previously, a computer without that runtime could fail to open the app even

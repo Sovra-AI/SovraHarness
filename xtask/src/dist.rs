@@ -77,8 +77,25 @@ pub(crate) fn run(root: &Path) -> anyhow::Result<()> {
         .arg("--outputDir")
         .arg(&output);
     if cfg!(target_os = "macos") {
+        let plist = output.join("Sovra-Info.plist");
+        let template = std::fs::read_to_string(root.join("packaging/macos/Info.plist.in"))?;
+        std::fs::write(
+            &plist,
+            template
+                .replace("@VERSION@", env!("CARGO_PKG_VERSION"))
+                .replace(
+                    "@SHORT_VERSION@",
+                    env!("CARGO_PKG_VERSION")
+                        .split(['-', '+'])
+                        .next()
+                        .expect("Cargo version has a numeric part"),
+                )
+                .replace("@ICON@", "DefaultApp.icns"),
+        )?;
         package
-            .args(["--bundleId", "com.sovra.harness", "--signEntitlements"])
+            .arg("--plist")
+            .arg(plist)
+            .arg("--signEntitlements")
             .arg(root.join("packaging/macos/sovra.entitlements"));
     }
     // MSVC executables import VCRUNTIME140.dll, which is not part of Windows.

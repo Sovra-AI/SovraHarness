@@ -202,7 +202,7 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement +
                 }))
                 .child(design::page_header(
                     "Plugins",
-                    "A plugin adds ready-made skills or tools to Sovra, and can suggest online services to connect. A plugin's own code runs only in a sealed box, and Sovra asks before it does anything on your computer. Plugins you add yourself stay off until you turn them on.",
+                    "A plugin adds ready-made skills or tools to Sovra. Choose what to add and when to turn it on. Plugins you add yourself stay off until you turn them on.",
                     cx,
                 ))
                 .children(notice(&shell.plugins.state, cx))
@@ -351,6 +351,7 @@ fn official_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement 
             "Ready-made plugins from the Sovra team. One click installs everything and turns it on.",
             cx,
         ));
+    section = section.child(crate::voice_view::panel(shell, true, cx));
     for (index, plugin) in OFFICIAL_PLUGINS.iter().enumerate() {
         section = section.child(official_card(index, plugin, shell, cx));
     }
@@ -718,7 +719,7 @@ fn installed_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
     let t = design::tokens(cx);
     let browser = &shell.plugins;
     let state = &browser.state;
-    let total = state.library.installed.len();
+    let total = state.library.installed.len() + usize::from(shell.voice.state.installed);
     let query = browser.search.read(cx).value().trim().to_lowercase();
     let installed: Vec<_> = state
         .library
@@ -753,7 +754,58 @@ fn installed_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
     if total == 0 {
         return section.child(empty_state(state.busy, cx));
     }
-    if installed.is_empty() {
+    let voice_matches = shell.voice.state.installed
+        && (query.is_empty()
+            || "voice speak microphone read aloud whisper kokoro".contains(&query));
+    if voice_matches {
+        let enabled = shell.voice.state.enabled;
+        section = section.child(
+            h_flex()
+                .id("plugin-installed-voice")
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .gap(t.space.small)
+                .child(
+                    div()
+                        .min_w_0()
+                        .sovra_text(TextRole::Body, cx)
+                        .child(if enabled {
+                            "Voice · On · Made by Sovra"
+                        } else {
+                            "Voice · Off · Made by Sovra"
+                        }),
+                )
+                .child(
+                    design::button(
+                        "plugin-voice-toggle",
+                        if enabled {
+                            "Turn off Voice"
+                        } else {
+                            "Turn on Voice"
+                        },
+                        cx,
+                    )
+                    .disabled(shell.voice.state.can_retry)
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.voice_command(
+                            sovra_core::voice::VoiceCommand::SetEnabled(!enabled),
+                            cx,
+                        );
+                    })),
+                )
+                .child(
+                    design::button("plugin-voice-manage", "Voice settings above", cx)
+                        .ghost()
+                        .on_click(cx.listener(|shell, _, _, cx| {
+                            shell.plugins.scroll.set_offset(gpui_kit::Point::default());
+                            cx.notify();
+                        })),
+                ),
+        );
+    }
+    if installed.is_empty() && !voice_matches {
         section = section.child(
             div()
                 .id("plugin-no-match")

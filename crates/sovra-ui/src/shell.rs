@@ -135,6 +135,7 @@ pub struct Shell {
     pub(crate) skill_menu: crate::skill_menu::MenuState,
     pub(crate) skill_library: crate::skill_library::SkillLibrary,
     pub(crate) plugins: crate::plugin_browser::PluginBrowser,
+    pub(crate) voice: crate::voice_view::VoiceUi,
     pub(crate) knowledge_map: crate::knowledge_map::MapView,
     pub(crate) explorer: crate::knowledge_explorer::ExplorerView,
     pub(crate) file_index: crate::file_index_view::FileIndexView,
@@ -531,6 +532,9 @@ impl Shell {
                     shell.state.observe_time(wall_time());
                     let mut threads_to_persist = std::collections::BTreeSet::new();
                     for event in batch {
+                        if let sovra_core::Event::Voice(event) = &event {
+                            shell.observe_voice(event, cx);
+                        }
                         shell.observe_knowledge_map(&event, cx);
                         shell.explorer.observe(&event);
                         let memory_visible = shell.state.active_tab == NavTab::Knowledge
@@ -1232,6 +1236,7 @@ impl Shell {
             skill_menu: crate::skill_menu::MenuState::default(),
             skill_library,
             plugins,
+            voice: crate::voice_view::VoiceUi::default(),
             knowledge_map: crate::knowledge_map::MapView::new(window, cx),
             explorer,
             file_index,
@@ -1761,6 +1766,8 @@ impl Shell {
     }
 
     pub fn logout(&mut self, cx: &mut Context<Self>) {
+        self.voice_command(sovra_core::voice::VoiceCommand::Stop, cx);
+        self.voice.open = false;
         self.login_create_account = false;
         let _ = cx
             .global::<RuntimeClient>()
@@ -1994,6 +2001,71 @@ impl Shell {
         });
         self.annotate_skill(window, cx);
         self.refresh(cx);
+    }
+
+    fn observe_voice(&mut self, event: &sovra_core::voice::VoiceEvent, cx: &mut Context<Self>) {
+        self.voice.state.apply(event);
+        match event {
+            sovra_core::voice::VoiceEvent::Changed(state) => {
+                if state.activity == sovra_core::voice::VoiceActivity::Recording {
+                    self.voice.levels.rotate_left(1);
+                    self.voice.levels[8] = state.input_level;
+                } else {
+                    self.voice.levels.fill(0);
+                }
+                if state.activity == sovra_core::voice::VoiceActivity::Idle
+                    && !state.can_retry
+                    && self
+                        .voice
+                        .pending
+                        .as_ref()
+                        .is_some_and(|(request, session)| {
+                            state.recording_request.as_ref() == Some(&(session.clone(), *request))
+                        })
+                {
+                    if state.notice.is_some() {
+                        self.voice.open = true;
+                    }
+                    self.voice.pending = None;
+                }
+            }
+            sovra_core::voice::VoiceEvent::RecordingRejected {
+                session_id,
+                request_id,
+                notice,
+            } => {
+                if self.voice.pending.as_ref() == Some(&(*request_id, session_id.clone())) {
+                    self.voice.pending = None;
+                    self.voice.state.notice = Some(notice.clone());
+                }
+            }
+            sovra_core::voice::VoiceEvent::Transcript { .. } => {}
+        }
+        if let sovra_core::voice::VoiceEvent::Transcript {
+            session_id,
+            request_id,
+            text,
+        } = event
+        {
+            if self.voice.pending.as_ref() != Some(&(*request_id, session_id.clone())) {
+                return;
+            }
+            self.voice.pending = None;
+            self.voice.open = false;
+            if self.state.session_id == *session_id {
+                let latest = self.pending_composer_text.as_deref().map_or_else(
+                    || self.composer_input.read(cx).value().to_string(),
+                    str::to_owned,
+                );
+                self.pending_composer_text =
+                    Some(sovra_core::voice::append_transcript(&latest, text));
+            } else {
+                let draft = self.text_drafts.entry(session_id.clone()).or_default();
+                *draft = sovra_core::voice::append_transcript(draft, text);
+            }
+            self.voice.state.notice =
+                Some("Words added to your chat draft. Review them before sending.".into());
+        }
     }
 
     /// Starts a slash command in the message box without losing what is typed:

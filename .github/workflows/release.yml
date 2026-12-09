@@ -311,7 +311,8 @@ jobs:
           ARGS=(pack --packId "$PACK_ID" --packVersion "$version" --packDir target/pack
                 --mainExe "$EXE" --channel "$CHANNEL" --outputDir target/dist)
           if [[ "$RUNNER_OS" == "macOS" ]]; then
-            ARGS+=(--bundleId com.sovra.harness --signEntitlements packaging/macos/sovra.entitlements)
+            python3 scripts/macos-plist.py "$version" target/Sovra-Info.plist
+            ARGS+=(--plist target/Sovra-Info.plist --signEntitlements packaging/macos/sovra.entitlements)
             [[ -f packaging/macos/icon.icns ]] && ARGS+=(--icon packaging/macos/icon.icns)
             if [[ "$HAS_MAC_SIGNING" == "true" ]]; then
               ARGS+=(--signAppIdentity "Developer ID Application: $MAC_SIGN_NAME"

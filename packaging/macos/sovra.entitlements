@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Hardened runtime with no exceptions: the native binary needs no JIT or unsigned memory.
-     Add an entitlement only with a stated reason in the PR. -->
+<!-- The official Voice plugin captures audio only after an explicit microphone action.
+     The hardened runtime still needs no JIT or unsigned-memory exceptions. -->
 <plist version="1.0">
-<dict/>
+<dict>
+  <key>com.apple.security.device.audio-input</key><true/>
+</dict>
 </plist>

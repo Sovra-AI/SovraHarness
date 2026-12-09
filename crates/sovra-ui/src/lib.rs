@@ -138,3 +138,5 @@ fn open_main_window(cx: &mut App, session_namespace: u128) {
         cx.quit();
     }
 }
+
+mod voice_view;

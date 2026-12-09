@@ -1,5 +1,8 @@
 //! Team and Artifacts, end to end through the shell with a scripted runtime.
 
+#[path = "support/composer.rs"]
+mod composer_options;
+
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
@@ -494,6 +497,7 @@ fn team_button_leaves_a_chat_that_already_has_a_message(cx: &mut TestAppContext)
     let original = shell.read_with(cx, |shell, _| shell.workspace().session_id.clone());
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
+        composer_options::reveal(window, "composer-team-mode", cx);
         window.click("composer-team-mode", cx);
     })
     .unwrap();
@@ -652,7 +656,9 @@ fn each_helpers_click_opens_another_chat(cx: &mut TestAppContext) {
 
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
+        composer_options::reveal(window, "composer-team-mode", cx);
         assert_eq!(owned_label(window, "composer-team-mode"), START_HELPERS);
+        composer_options::reveal(window, "composer-team-mode", cx);
         window.click("composer-team-mode", cx);
     })
     .unwrap();
@@ -663,10 +669,13 @@ fn each_helpers_click_opens_another_chat(cx: &mut TestAppContext) {
     ordinary_chat_unchanged(&shell, cx, &original);
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
+        composer_options::reveal(window, "composer-team-mode", cx);
         assert_eq!(owned_label(window, "composer-team-mode"), SOVRA_ONLY);
         shell.update(cx, |shell, cx| shell.select_thread(&original, cx));
         window.render_frame(cx);
+        composer_options::reveal(window, "composer-team-mode", cx);
         assert_eq!(owned_label(window, "composer-team-mode"), START_HELPERS);
+        composer_options::reveal(window, "composer-team-mode", cx);
         window.click("composer-team-mode", cx);
     })
     .unwrap();
@@ -754,7 +763,9 @@ fn each_helpers_click_opens_another_chat(cx: &mut TestAppContext) {
 
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
+        composer_options::reveal(window, "composer-team-mode", cx);
         assert_eq!(owned_label(window, "composer-team-mode"), SOVRA_ONLY);
+        composer_options::reveal(window, "composer-team-mode", cx);
         window.click("composer-team-mode", cx);
     })
     .unwrap();
@@ -779,6 +790,7 @@ fn each_helpers_click_opens_another_chat(cx: &mut TestAppContext) {
     cx.update_window(window.into(), |_, window, cx| {
         shell.update(cx, |shell, cx| shell.select_thread(&original, cx));
         window.render_frame(cx);
+        composer_options::reveal(window, "composer-team-mode", cx);
         assert_eq!(owned_label(window, "composer-team-mode"), START_HELPERS);
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Team, cx));
         window.render_frame(cx);

@@ -140,7 +140,12 @@ Packaging needs additional tools; see [Releasing](releasing.md).
 
 ## Launch and rebuild
 
-`cargo xtask dev` builds and launches **once**, with `SOVRA_DEV=1`. There is no
+`cargo xtask dev` builds and launches **once**, with `SOVRA_DEV=1`. On macOS it
+creates a locally signed **Sovra Development.app** in `target/dev` and opens it
+through LaunchServices. Microphone permission therefore belongs to Sovra
+Development, separately from the installed app and your terminal. Its log is
+`target/dev/app.log`, also forwarded to the launching terminal. Ctrl-C closes
+the owned development app. There is no
 file watcher, save-triggered rebuild, or automatic relaunch. Close the running
 session and rerun the command after source changes. Do not start `cargo watch`
 or a competing reload loop.
