@@ -4,9 +4,10 @@ The **Code** tab is a coding workspace for a real project folder on your compute
 You say what you want; Sovra's helper reads the project, changes files, runs your
 build and tests, and shows every step. It follows the rules and file formats of
 [OpenCode](https://opencode.ai), so a project already set up for OpenCode or Claude
-Code works as it is. Opening a project, permission modes, approval cards, undo and
-git are described in the [project README](../README.md#what-you-can-do); this guide covers
-what the helper can draw on and how to steer it.
+Code works as it is. Opening a project, permission modes, approval cards, undo,
+settings files and running without a window are described in
+[Working in the Code workspace](#working-in-the-code-workspace); the rest of this
+guide covers what the helper can draw on and how to steer it.
 
 Developer words (diff, commit, subagent) are used on the Code tab only.
 
@@ -253,3 +254,91 @@ When a command or search prints more than 2,000 lines or 50 KiB, the helper sees
 start and a note saying where the full text was saved, so it can read or search the
 rest. Saved output is private to your user account, kept in Sovra's data folder
 under `code/tool-output`, and removed after seven days.
+
+## Working in the Code workspace
+
+**Code** is a native coding workspace, Sovra's own take on OpenCode and the Claude
+Code desktop app, with no extra program to install.
+
+### Getting there
+
+Asking in chat to build or change a website, app or program takes you to **Code** by
+itself, carrying your words; choose the project's folder and the helper starts. Type
+`/code` on its own for an empty start. Click the model name at the bottom left to
+change the model you are working with. The chat-based builder (see
+[Build or change something](skills-and-file-knowledge.md#build-or-change-something))
+remains available.
+
+Press **Choose a folder**; if the system picker does not appear, enter the folder's
+path in the fallback form. The workspace opens with file previews, the OpenCode
+assistant and command output. Board setup remains available through
+**Plugins → Made by Sovra**.
+
+### How much the helper asks
+
+Choose the coding model under **More**, and how much the helper asks with the first
+button in the message box (**Ask first**, **Edits allowed**, **Plan only** or
+**Auto**). Type what you want in the OpenCode panel and press Enter. The helper reads
+the project, edits files, runs your build and tests, and streams every step: each
+change appears as a `+N −M` diff.
+
+- **Ask first** (manual): every edit and command waits for **Allow** or **Decline**
+  on its card. **Allow all edits** switches the session to **Edits allowed**.
+- **Plan only**: the helper explores and proposes, and changes nothing.
+- **Auto**: edits and commands run without asking and the helper may look at your
+  other folders; it still asks before risky commands, passwords and keys, and changes
+  outside the project.
+
+**Undo** puts back every file the last request changed, and **Stop** ends a request at
+once. Each session keeps its own model, mode and unsent draft, and follows
+`AGENTS.md` / `CLAUDE.md` from the project.
+
+### Approval cards and rules
+
+When Sovra asks before an edit or a command, the card offers **Allow**, **Always
+allow this** (saves a rule for this project: a command's first words, a website, an
+outside folder) and **Not now**, where you can say what to do instead. Rules follow
+OpenCode: the last matching rule wins, and a saved approval never overrides a block.
+
+Put standing instructions in `~/.config/opencode/AGENTS.md` (or
+`~/.claude/CLAUDE.md`) and per-project `AGENTS.md` files. Reusable requests go in
+`.opencode/commands/<name>.md` and show up as `/name`, with `$ARGUMENTS`, `$1`…`$N`
+and `` !`command` `` blocks.
+
+### What is kept, and project settings
+
+Conversations, todos and undo checkpoints survive restarting Sovra in private local
+storage; invalid saved history is kept and reported. Changing models keeps the
+conversation.
+
+Code reads instruction files listed in `opencode.json(c)`, resolves `{env:NAME}` and
+`{file:~/path}` values, and refreshes project permissions and formatter settings
+before each turn; configuration errors stop new work and appear in Code. A session
+model takes precedence over the project's configured model, which takes precedence
+over the chat default, and `snapshots: false` turns off project captures and edit
+backups. The **Web search** switch controls Code web searches and page reads.
+Background command results continue the current task automatically; **Stop** holds
+them for the next request.
+
+The [implementation tracker](opencode-implementation-progress.md) records the
+remaining OpenCode differences and reproducible performance measurements, and the
+[Code workspace roadmap](superpowers/plans/2026-11-27-code-tab-roadmap.md) lists what
+is planned.
+
+### Run without a window
+
+For scripts and CI:
+
+```text
+sovra --code-headless --folder <dir> --prompt <text>
+      [--mode manual|accept-edits|plan|auto] [--auto] [--continue] [--file <path>]
+```
+
+This runs one request without a window and prints one JSON object per line in the
+shape `opencode run --format json` uses: `text`, `reasoning`, `tool_use`,
+`step_start`, `step_finish`, `todos`, `committed` and `error`, each with a
+`timestamp` and `sessionID` (plus a first `session` line). Nobody can answer an
+approval card, so cards are declined unless `--auto` allows whatever no rule refuses.
+`--continue` picks up the folder's latest session and `--file` attaches a text file
+(up to 10 MiB) to the request. Exit code 0 when the request finishes, 1 when it
+fails, 2 for a usage error.
