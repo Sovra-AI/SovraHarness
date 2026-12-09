@@ -1182,7 +1182,7 @@ fn composer_options_escape_preserves_a_partly_typed_shortcut(cx: &mut TestAppCon
     let window = cx.open_window(size(px(1100.), px(800.)), |window, cx| {
         let shell = cx.new(|cx| Shell::new(0, window, cx));
         shell.update(cx, |shell, cx| {
-            shell.fill_composer_draft("/hel", window, cx)
+            shell.fill_composer_draft("/hel", window, cx);
         });
         Root::new(shell, window, cx)
     });

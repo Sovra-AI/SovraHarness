@@ -155,7 +155,8 @@ mod tests {
         let mut command = Command::new("sleep");
         command.arg("60");
         let cancel = signal.clone();
-        let task = tokio::spawn(async move { run(command, &cancel).await });
+        let task =
+            tokio::runtime::Handle::current().spawn(async move { run(command, &cancel).await });
         tokio::task::yield_now().await;
         signal.store(crate::download::CANCEL, Ordering::SeqCst);
         let result = tokio::time::timeout(Duration::from_secs(2), task)

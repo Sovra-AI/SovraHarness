@@ -1,8 +1,10 @@
 //! Pinned official voice package. No model or neural runtime is linked into Sovra.
 
 use crate::download::{self, Fetched, Wanted};
+use sha2::{Digest as _, Sha256};
 use sovra_core::voice::VoiceSetupStage;
 use std::{
+    io::Read as _,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -200,34 +202,28 @@ fn unpack(
     stage(VoiceSetupStage::Checking);
     let staged = root.join("unpacking");
     if staged.exists() {
-        std::fs::remove_dir_all(&staged).map_err(io_error)?;
+        std::fs::remove_dir_all(&staged).map_err(|error| io_error(&error))?;
     }
     crate::private_storage::private_directory(&staged)?;
     for file in files {
         // Cached archives are rechecked too, before any executable is unpacked.
-        use sha2::{Digest as _, Sha256};
         let path = root.join("downloads").join(&file.name);
-        let mut source = std::fs::File::open(&path).map_err(io_error)?;
+        let mut source = std::fs::File::open(&path).map_err(|error| io_error(&error))?;
         let mut hash = Sha256::new();
-        use std::io::Read as _;
         let mut buffer = vec![0u8; 1024 * 1024];
         loop {
             if signal.load(Ordering::SeqCst) != download::GO {
                 return Err("Voice setup paused. Choose Download to continue.".into());
             }
-            let count = source.read(&mut buffer).map_err(io_error)?;
+            let count = source.read(&mut buffer).map_err(|error| io_error(&error))?;
             if count == 0 {
                 break;
             }
             hash.update(&buffer[..count]);
         }
-        let digest = hash
-            .finalize()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>();
+        let digest = download::hex(&hash.finalize());
         if digest != file.sha256 {
-            std::fs::remove_dir_all(root.join("downloads")).map_err(io_error)?;
+            std::fs::remove_dir_all(root.join("downloads")).map_err(|error| io_error(&error))?;
             return Err(
                 "The voice download did not match its safety check. Download it again.".into(),
             );
@@ -241,14 +237,16 @@ fn unpack(
             total: files.len(),
         });
         let path = root.join("downloads").join(&file.name);
-        let reader = bzip2_rs::DecoderReader::new(std::fs::File::open(&path).map_err(io_error)?);
+        let reader = bzip2_rs::DecoderReader::new(
+            std::fs::File::open(&path).map_err(|error| io_error(&error))?,
+        );
         let mut archive = tar::Archive::new(CancellableRead { reader, signal });
-        for entry in archive.entries().map_err(io_error)? {
+        for entry in archive.entries().map_err(|error| io_error(&error))? {
             if signal.load(Ordering::SeqCst) != download::GO {
                 return Err("Voice setup paused. Choose Download to continue.".into());
             }
-            let mut entry = entry.map_err(io_error)?;
-            let path = entry.path().map_err(io_error)?.into_owned();
+            let mut entry = entry.map_err(|error| io_error(&error))?;
+            let path = entry.path().map_err(|error| io_error(&error))?.into_owned();
             if !safe_relative(&path) {
                 return Err("The voice package contains an unsafe path.".into());
             }
@@ -285,9 +283,11 @@ fn unpack(
             }
             let destination = staged.join(&path);
             if let Some(parent) = destination.parent() {
-                std::fs::create_dir_all(parent).map_err(io_error)?;
+                std::fs::create_dir_all(parent).map_err(|error| io_error(&error))?;
             }
-            entry.unpack(&destination).map_err(io_error)?;
+            entry
+                .unpack(&destination)
+                .map_err(|error| io_error(&error))?;
             inventory.push((path.to_string_lossy().into_owned(), size));
         }
     }
@@ -313,23 +313,23 @@ fn unpack(
             include_str!("../../../../plugins/voice/LICENSE-ONNX-Runtime.txt"),
         ),
     ] {
-        std::fs::write(staged.join(name), contents).map_err(io_error)?;
+        std::fs::write(staged.join(name), contents).map_err(|error| io_error(&error))?;
         inventory.push((name.to_owned(), contents.len() as u64));
     }
     std::fs::write(
         staged.join("inventory.json"),
         serde_json::to_vec(&inventory).map_err(|_| "Couldn't save voice inventory.")?,
     )
-    .map_err(io_error)?;
-    std::fs::write(staged.join(download::MARKER), REVISION).map_err(io_error)?;
+    .map_err(|error| io_error(&error))?;
+    std::fs::write(staged.join(download::MARKER), REVISION).map_err(|error| io_error(&error))?;
     if signal.load(Ordering::SeqCst) != download::GO {
         return Err("Voice setup paused. Choose Download to continue.".into());
     }
     let installed = root.join("installed");
     if installed.exists() {
-        std::fs::remove_dir_all(&installed).map_err(io_error)?;
+        std::fs::remove_dir_all(&installed).map_err(|error| io_error(&error))?;
     }
-    std::fs::rename(staged, installed).map_err(io_error)?;
+    std::fs::rename(staged, installed).map_err(|error| io_error(&error))?;
     if !ready(root) {
         return Err("The voice package is incomplete. Remove its downloads and try again.".into());
     }
@@ -350,7 +350,7 @@ impl<R: std::io::Read> std::io::Read for CancellableRead<'_, R> {
     }
 }
 
-fn io_error(error: std::io::Error) -> String {
+fn io_error(error: &std::io::Error) -> String {
     format!(
         "Couldn't save voice files ({}). Check free disk space and try again.",
         error.kind()

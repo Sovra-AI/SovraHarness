@@ -792,7 +792,7 @@ fn installed_section(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                         shell.voice_command(
                             sovra_core::voice::VoiceCommand::SetEnabled(!enabled),
                             cx,
-                        )
+                        );
                     })),
                 )
                 .child(

@@ -169,7 +169,7 @@ fn late_transcript_extends_the_original_chat_and_messages_can_be_read(cx: &mut T
         shell.update(cx, |shell, cx| shell.select_thread("original", cx));
         window.render_frame(cx);
         shell.update(cx, |shell, cx| {
-            shell.fill_composer_draft("My list:", window, cx)
+            shell.fill_composer_draft("My list:", window, cx);
         });
         window.render_frame(cx);
         window.click("voice-microphone", cx);
@@ -202,7 +202,7 @@ fn late_transcript_extends_the_original_chat_and_messages_can_be_read(cx: &mut T
         shell.update(cx, |shell, cx| shell.select_thread("other", cx));
         window.render_frame(cx);
         shell.update(cx, |shell, cx| {
-            shell.fill_composer_draft("Other draft", window, cx)
+            shell.fill_composer_draft("Other draft", window, cx);
         });
     })
     .unwrap();
@@ -431,7 +431,7 @@ fn recording_wave_and_permission_recovery_fit_without_covering_the_draft(cx: &mu
             let window = cx.open_window(size(px(width), px(height)), |window, cx| {
                 let shell = cx.new(|cx| Shell::new(0, window, cx));
                 shell.update(cx, |shell, cx| {
-                    shell.fill_composer_draft("Keep this draft", window, cx)
+                    shell.fill_composer_draft("Keep this draft", window, cx);
                 });
                 Root::new(shell, window, cx)
             });
