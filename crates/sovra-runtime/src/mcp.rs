@@ -340,6 +340,7 @@ impl McpRuntime {
             sample_program,
             environment,
             services: Vec::new(),
+            local_reports: Vec::new(),
             board: Arc::clone(&board),
             next_rpc: 1,
             listeners: HashMap::new(),
@@ -450,6 +451,8 @@ struct Actor {
     sample_program: Option<PathBuf>,
     environment: Option<crate::terminal::LoginEnvironment>,
     services: Vec<Live>,
+    /// Fresh host checks. Not written into the saved service list.
+    local_reports: Vec<sovra_core::plugins::LocalServiceReport>,
     board: Arc<ToolBoard>,
     next_rpc: u64,
     /// One sign-in waiter per service, so several sign-ins can be open at once.
@@ -687,6 +690,7 @@ impl Actor {
                 address,
                 secret,
             } => self.connect(name, address, secret).await,
+            McpCommand::StartLocalHost { address } => self.start_requested_host(address).await,
             McpCommand::SubmitClientDetails {
                 id,
                 client_id,
@@ -1319,11 +1323,153 @@ impl Actor {
         // Nobody asked just now (the app is starting, or a service was resumed):
         // a service that wants a sign-in shows its button and opens no page.
         self.set_interactive(id, false);
+        if !self
+            .local_service_ready(id, sovra_core::plugins::StartIntent::Automatic)
+            .await
+        {
+            return;
+        }
+        self.open_saved(id).await;
+    }
+
+    /// Continues a saved web connection once any host it needs is up.
+    async fn open_saved(&mut self, id: &str) {
         self.mark(id, McpPhase::Connecting, McpPhase::Connecting.label())
             .await;
         let bearer = self.saved_bearer(id).await;
         let authorized = bearer.is_some();
         self.establish(id, bearer, authorized, false);
+    }
+
+    /// The person pressed Start for a host they already added. Starting an
+    /// installed program does not ask again. A missing program is not installed.
+    async fn start_requested_host(&mut self, address: String) {
+        let Some(id) = self.id_for_address(&address) else {
+            return;
+        };
+        if self
+            .local_service_ready(&id, sovra_core::plugins::StartIntent::Person)
+            .await
+        {
+            self.open_saved(&id).await;
+        }
+    }
+
+    fn id_for_address(&self, address: &str) -> Option<String> {
+        let wanted = check_service_address(address).ok()?;
+        self.services.iter().find_map(|live| {
+            check_service_address(&live.service.address)
+                .ok()
+                .filter(|checked| checked.url == wanted.url)
+                .map(|_| live.service.id.clone())
+        })
+    }
+
+    /// Probes the host of a saved local service and starts it when that is
+    /// allowed. Returns false when the service must not be marked connected,
+    /// after publishing the fresh check. A service with no host returns true.
+    async fn local_service_ready(
+        &mut self,
+        id: &str,
+        intent: sovra_core::plugins::StartIntent,
+    ) -> bool {
+        use sovra_core::plugins::{
+            HostBringUp, HostProbe, ServiceProbe, bring_up, local_readiness, official_local_host,
+        };
+        let Some(address) = self.live(id).map(|live| live.service.address.clone()) else {
+            return false;
+        };
+        let Some((connection, host)) = official_local_host(&address) else {
+            return true;
+        };
+        // Asked means this service is already in the list and switched on.
+        // A host for any other address is left alone.
+        let asked = self.services.iter().any(|live| {
+            live.service.enabled
+                && official_local_host(&live.service.address)
+                    .is_some_and(|(known, _)| known.address == connection.address)
+        });
+        let mut probe = crate::local_host::probe_host(host.name).await;
+        match bring_up(&host, asked, probe, intent) {
+            HostBringUp::Leave => {
+                // Not a service they asked for. Do not start its host, and do
+                // not describe a start that is not happening.
+                self.note_local(connection.address, probe, ServiceProbe::Silent)
+                    .await;
+                self.mark(id, McpPhase::Saved, McpPhase::Saved.label())
+                    .await;
+                return false;
+            }
+            HostBringUp::Wait { .. } => {
+                self.note_local(connection.address, probe, ServiceProbe::Silent)
+                    .await;
+                let decision = local_readiness(&host, probe, ServiceProbe::Silent);
+                self.mark(id, McpPhase::Saved, &decision.words).await;
+                return false;
+            }
+            HostBringUp::Start => {
+                tracing::info!(host = host.name, "starting local host");
+                crate::local_host::start_host(host.name).await;
+                probe = crate::local_host::probe_host(host.name).await;
+                // The start did not bring it up, so the person has to open it.
+                // The card then offers one button instead of saying it is starting.
+                if !matches!(probe, HostProbe::Running) {
+                    probe = HostProbe::Stopped { can_start: false };
+                }
+            }
+            HostBringUp::CheckService => {}
+        }
+        // One miss right after Docker starts is not failure. The database is
+        // asked again until it answers or the attempt budget is spent, and
+        // only then is the connection continued. No second button.
+        let decision = if matches!(probe, HostProbe::Running) {
+            let mut script = Vec::new();
+            loop {
+                script.push(crate::local_host::probe_service(&self.http, connection.address).await);
+                let decision = crate::local_host::outcome_after_host(&host, probe, &script);
+                if !crate::local_host::still_waiting(&script) {
+                    break decision;
+                }
+                tokio::time::sleep(crate::local_host::SERVICE_PAUSE).await;
+            }
+        } else {
+            local_readiness(&host, probe, ServiceProbe::Silent)
+        };
+        let service = if decision.ready {
+            ServiceProbe::Answering
+        } else {
+            ServiceProbe::Silent
+        };
+        self.note_local(connection.address, probe, service).await;
+        if decision.ready {
+            true
+        } else {
+            self.mark(id, McpPhase::Saved, &decision.words).await;
+            false
+        }
+    }
+
+    async fn note_local(
+        &mut self,
+        address: &str,
+        host: sovra_core::plugins::HostProbe,
+        service: sovra_core::plugins::ServiceProbe,
+    ) {
+        let report = sovra_core::plugins::LocalServiceReport {
+            address: address.to_owned(),
+            host,
+            service,
+        };
+        if let Some(existing) = self
+            .local_reports
+            .iter_mut()
+            .find(|item| item.address == report.address)
+        {
+            *existing = report.clone();
+        } else {
+            self.local_reports.push(report.clone());
+        }
+        self.emit(McpEvent::LocalService(report)).await;
     }
 
     fn set_interactive(&mut self, id: &str, interactive: bool) {
@@ -1407,6 +1553,14 @@ impl Actor {
         self.services.push(live);
         self.publish(&id).await;
         tracing::info!(service_id = %id, "connecting service");
+        // A local service is not connected until its host is up and it answers.
+        // Starting an already installed host does not ask again.
+        if !self
+            .local_service_ready(&id, sovra_core::plugins::StartIntent::Automatic)
+            .await
+        {
+            return;
+        }
         self.establish(&id, None, false, false);
     }
 
@@ -2440,6 +2594,7 @@ impl Actor {
                 .map(|live| live.service.clone())
                 .collect(),
             notice: None,
+            local_services: self.local_reports.clone(),
         }
     }
 

@@ -10,6 +10,7 @@ use crate::skills::{EXAMPLE_METADATA_KEY, Skill, SkillCatalog, SkillError, Skill
 
 mod code;
 mod github;
+mod local_host;
 mod official;
 mod workspace;
 pub use code::{
@@ -25,6 +26,10 @@ pub use github::{
     PluginChanges, RepositoryPlan, RepositorySnapshot, SkillPlan, check_replacement,
     files_left_out, nothing_to_add, plan_repository, repository_skill, skill_label, valid_commit,
     valid_resource_path,
+};
+pub use local_host::{
+    HostBringUp, HostProbe, LocalHost, LocalReadiness, LocalServiceReport, LocalStep, ServiceProbe,
+    StartIntent, bring_up, classify_host, local_readiness, official_local_host,
 };
 pub use official::{
     OFFICIAL_PLUGINS, OfficialAction, OfficialConnection, OfficialPlugin, official_plugin,

@@ -621,6 +621,7 @@ async fn the_old_keychain_list_moves_to_the_file() {
         sample_program: None,
         environment: None,
         services: Vec::new(),
+        local_reports: Vec::new(),
         board,
         next_rpc: 1,
         listeners: HashMap::new(),
