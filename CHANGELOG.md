@@ -14,6 +14,9 @@ package version.
 
 ## [Unreleased]
 
+- **Build maintenance:** update the pinned tool installer action to 2.90.12 and
+  Azure sign-in action to 3.1.0, keeping the existing release signing settings.
+
 - **A new front page for the project.** The README is now a short page anyone can
   follow: what Sovra is in one sentence, real pictures of the app, a download button
   for each system, and four plain sections (it's yours, share what you know, add
