@@ -73,7 +73,7 @@ detection; those are therefore not parity requirements.
 | Fork at a message | none | Missing (S08) |
 | Timeline / jump to message | none | Missing (S08) |
 | Export Markdown/JSON, copy transcript, import | Markdown export and copy; no JSON or import | Partial (S08) |
-| Delete session | archive only | Missing |
+| Delete session | **Archive** and remove from the list; resumable | Native: Sovra never deletes work outright (AGENTS.md: deletes are soft) |
 | Steer / queue a prompt while busy, queued-prompt list | Enter steers, ⌘Enter queues; list with Send now / Remove; Stop holds | Done (S07); waiting messages are not kept across a restart, and there is no setting to make Enter queue |
 | Interrupt (Esc twice) | Stop button | Done |
 | Compaction auto + manual `/compact` | auto after turn; manual command without UI | Partial (M01) |
