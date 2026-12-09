@@ -14,6 +14,8 @@ package version.
 
 ## [Unreleased]
 
+- **Dependency maintenance:** update the Unix terminal adapter to nix 0.32.0.
+
 - **Build maintenance:** update the pinned tool installer action to 2.90.12 and
   Azure sign-in action to 3.1.0, keeping the existing release signing settings.
 
