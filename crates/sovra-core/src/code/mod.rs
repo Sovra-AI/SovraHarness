@@ -398,6 +398,12 @@ pub enum CodeCommand {
         session_id: String,
         turn: u32,
     },
+    /// Like [`CodeCommand::RevertTo`], for the request whose prompt is at `entry`
+    /// (absolute) in the conversation: "Go back to here" on a message.
+    RevertToEntry {
+        session_id: String,
+        entry: usize,
+    },
     /// Forgets every "Always allow this" saved for the session's project.
     ForgetApprovals {
         session_id: String,

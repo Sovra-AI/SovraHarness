@@ -209,6 +209,13 @@ ask (or not) as your mode says, and **Undo** covers them. Only its final report 
 back to the main helper. A helper agent can't start another one, and it doesn't use
 connected services. The main helper waits for the report before it carries on.
 
+## Go back to an earlier request
+
+Each request you sent has a **Go back** arrow beside it once the helper is idle. It puts
+the files, the conversation and what the helper remembers back as they were before that
+request, as OpenCode's revert does. Messages typed while the helper worked and `!` commands
+are part of the request around them and have no arrow of their own.
+
 ## What a project uses
 
 While a Code project is open, the status bar shows what it has used so far: tokens, the

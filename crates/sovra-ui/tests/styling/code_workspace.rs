@@ -1805,6 +1805,76 @@ fn the_status_bar_shows_what_the_project_used(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_request_can_be_gone_back_to_from_the_conversation(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(0, window, cx);
+            shell.select_tab(NavTab::Code, cx);
+            shell
+        });
+        Root::new(shell, window, cx)
+    });
+    assert_eq!(take(&commands), CodeCommand::Load);
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: Vec::new(),
+            sandboxed: false,
+        },
+        cx,
+    );
+    deliver(&events, CodeEvent::Opened(session("r")), cx);
+    deliver(
+        &events,
+        CodeEvent::TurnStarted {
+            session_id: "r".into(),
+            prompt: "Make it blue".into(),
+        },
+        cx,
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find(("code-go-back", 0usize)).is_none(),
+            "not while it works"
+        );
+    })
+    .unwrap();
+    deliver(
+        &events,
+        CodeEvent::TurnEnded {
+            session_id: "r".into(),
+            error: None,
+            undoable: true,
+        },
+        cx,
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal(
+            window,
+            "code-workspace-scroll",
+            ("code-go-back", 0usize),
+            cx,
+        );
+        window.click(("code-go-back", 0usize), cx);
+    })
+    .unwrap();
+    let sent = std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
+        Command::Code(command @ CodeCommand::RevertToEntry { .. }) => Some(command),
+        _ => None,
+    });
+    assert_eq!(
+        sent,
+        Some(CodeCommand::RevertToEntry {
+            session_id: "r".into(),
+            entry: 0
+        })
+    );
+}
+
+#[gpui_kit::test]
 fn the_start_page_is_one_button_at_every_size(cx: &mut TestAppContext) {
     for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
         let (client, commands, events) = Client::loopback();
