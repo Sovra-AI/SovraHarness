@@ -6,7 +6,7 @@ use sovra_core::decisions::{
 };
 use sovra_core::{Command, Event, NavTab, Timestamp};
 
-fn settle(cx: &mut TestAppContext) {
+pub(super) fn settle(cx: &mut TestAppContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(16));
     cx.run_until_parked();
@@ -26,9 +26,20 @@ fn reveal_target(
     find: impl Fn(&gpui_kit::Window) -> gpui_kit::test::ElementSnapshot,
     cx: &mut gpui_kit::App,
 ) {
+    reveal_in("sovra-decisions-view", window, find, cx);
+}
+
+/// Scrolls `pane` until the target is wholly inside it, and fails if it never is
+/// or if it is ever wider than the pane.
+pub(super) fn reveal_in(
+    pane_id: &'static str,
+    window: &mut gpui_kit::Window,
+    find: impl Fn(&gpui_kit::Window) -> gpui_kit::test::ElementSnapshot,
+    cx: &mut gpui_kit::App,
+) {
     for _ in 0..60 {
         window.render_frame(cx);
-        let pane = window.find("sovra-decisions-view").bounds();
+        let pane = window.find(pane_id).bounds();
         let target = find(window);
         let item = target.bounds();
         assert!(
@@ -45,7 +56,7 @@ fn reveal_target(
             pane.bottom() - item.bottom()
         };
         window.scroll(
-            "sovra-decisions-view",
+            pane_id,
             gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), delta)),
             cx,
         );
@@ -163,6 +174,11 @@ fn a_chat_reply_keeps_its_source_and_changed_stops_need_a_fresh_check(cx: &mut T
         })
         .expect("chat-started decision sends a valid draft");
     assert_eq!(draft.decision, reply);
+    assert_eq!(
+        draft.chat_model.as_deref(),
+        Some("Test model (Test)"),
+        "a pack can later say which model wrote the reply"
+    );
     assert_eq!(
         draft.chat,
         Some(DecisionEvidence {

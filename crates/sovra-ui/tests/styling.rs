@@ -49,6 +49,8 @@ mod plugins;
 mod pool_cards;
 #[path = "styling/raspberry_pi.rs"]
 mod raspberry_pi;
+#[path = "styling/records.rs"]
+mod records;
 #[path = "styling/remote_control.rs"]
 mod remote_control;
 #[path = "styling/research_board.rs"]

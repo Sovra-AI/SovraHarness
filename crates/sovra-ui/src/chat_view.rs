@@ -1448,6 +1448,11 @@ fn render_assistant_segment(
                 .iter()
                 .any(|artifact| artifact.source.message_id == msg.id);
             let decision_reference = format!("Chat {} / reply {}", state.session_id, msg.id);
+            // A pack that shows the working names the model that wrote the reply.
+            let decision_model = msg
+                .model
+                .as_ref()
+                .map(|model| format!("{} ({})", model.name, model.provider));
             let source = sovra_core::artifacts::ArtifactSource {
                 session_id: state.session_id.clone(),
                 message_id: msg.id.clone(),
@@ -1546,6 +1551,7 @@ fn render_assistant_segment(
                                         reference: decision_reference.clone(),
                                         passage: decision_text,
                                     }),
+                                    chat_model: decision_model.clone(),
                                     ..Default::default()
                                 };
                                 shell.record_decision(draft, window, cx);

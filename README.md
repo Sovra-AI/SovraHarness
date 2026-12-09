@@ -152,6 +152,11 @@ group's computers can join in to help, and everyone gets the finished model.
     <td width="33%" valign="top"><b>Schedules</b><br><i>"Every Monday at 9, send me the headlines."</i> Done.</td>
     <td width="33%" valign="top"><b>Connections</b><br>Google, Microsoft 365, GitHub, WhatsApp, Telegram and your own online storage.</td>
   </tr>
+  <tr>
+    <td width="33%" valign="top"><b>Decisions</b><br>Keep a company decision with its reasons and quotes. A second person accepts it.</td>
+    <td width="33%" valign="top"><b>Separate work</b><br>Keep each customer's or project's knowledge apart, and check for a clash before new work starts.</td>
+    <td width="33%" valign="top"><b>Company records</b><br>One page per supplier or tool, packs that show your working, and plans tied to your decisions.</td>
+  </tr>
 </table>
 
 <p align="center">
@@ -194,6 +199,7 @@ and press **Start training**.
 | [Choosing an AI](docs/models.md) | [Helpers and saved work](docs/teams-and-artifacts.md) | [Plugins](docs/plugins.md) |
 | [AI on your own computer](docs/local-models.md) | [Schedules](docs/schedules.md) and [Groups](docs/groups.md) | [Code workspace](docs/code-tab.md) |
 | [Settings and your data](docs/configuration.md) | [Connections](docs/connected-services.md) and [Online storage](docs/online-storage.md) | [Every guide](docs/README.md) |
+| | [Decisions](docs/decisions.md) and [Company records](docs/company-records.md) | |
 
 <details>
 <summary><b>For developers</b>: build it, change it, see how it fits together</summary>
@@ -223,6 +229,7 @@ cargo xtask dev
 | `cargo xtask fix` | Apply formatting and Clippy fixes |
 | `cargo xtask check-docs` | Check documentation links and required diagrams |
 | `cargo xtask dist` | Build and verify a native installer |
+| `cargo xtask release-status` | Say whether a release is due and what the next version is |
 
 **How it fits together.** Decisions live in `sovra-core`, input and output live
 in adapters, and views live in `sovra-ui`. The interface sends commands and
@@ -250,7 +257,9 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
   for each task, with `AGENTS.md` as the shared rules across coding environments.
 - [Test the running app through MCP](docs/development-mcp.md)
 - [Releasing](docs/releasing.md): a push to `main` that bumps the package
-  version publishes the installers.
+  version publishes the installers. `cargo xtask release-status` says when a
+  release is due, and `cargo xtask release` prepares it. The daily release watcher
+  verifies publication and CI before preparing a release PR; setup is in the guide.
 - This repository is also a plugin with skills for working on Sovra. In Sovra,
   paste `Sovra-AI/SovraHarness` into **Plugins → Add from GitHub**. See
   [This repository as a plugin](docs/plugins.md#this-repository-as-a-plugin).

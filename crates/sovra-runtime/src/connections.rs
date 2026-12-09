@@ -1739,6 +1739,7 @@ impl Actor {
             | Event::Teams(_)
             | Event::Artifacts(_)
             | Event::Decisions(_)
+            | Event::Records(_)
             | Event::Connections(_)
             | Event::RemoteControl(_)
             | Event::Development(_)

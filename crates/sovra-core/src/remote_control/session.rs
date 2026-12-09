@@ -40,14 +40,7 @@ impl SessionGuard {
         else {
             return Err(ErrorCode::InvalidRequest);
         };
-        if *generation != self.generation
-            || *session != self.session
-            || *sequence != self.next_sequence
-            || *sequence > MAX_SESSION_REQUESTS
-        {
-            return Err(ErrorCode::StaleSession);
-        }
-        self.next_sequence += 1;
+        self.take_sequence(*generation, *session, *sequence)?;
         request.validate().map_err(|_| ErrorCode::InvalidRequest)?;
         let mutation = match request {
             UiRequest::Inspect {} | UiRequest::Screenshot {} => false,
@@ -65,6 +58,46 @@ impl SessionGuard {
             return Err(ErrorCode::StaleObservation);
         }
         Ok(request)
+    }
+
+    /// A record read shares the connection's sequence with its controls, so a replayed
+    /// or reordered read is refused the same way; it needs no observed revision.
+    pub fn admit_data<'a>(
+        &mut self,
+        envelope: &'a RemoteRequest,
+    ) -> Result<&'a super::DataQuery, ErrorCode> {
+        if envelope.version != PROTOCOL_VERSION {
+            return Err(ErrorCode::UnsupportedVersion);
+        }
+        let RemoteOperation::Data {
+            generation,
+            session,
+            sequence,
+            query,
+        } = &envelope.operation
+        else {
+            return Err(ErrorCode::InvalidRequest);
+        };
+        self.take_sequence(*generation, *session, *sequence)?;
+        query.validate().map_err(|_| ErrorCode::InvalidRequest)?;
+        Ok(query)
+    }
+
+    fn take_sequence(
+        &mut self,
+        generation: DeviceId,
+        session: DeviceId,
+        sequence: u32,
+    ) -> Result<(), ErrorCode> {
+        if generation != self.generation
+            || session != self.session
+            || sequence != self.next_sequence
+            || sequence > MAX_SESSION_REQUESTS
+        {
+            return Err(ErrorCode::StaleSession);
+        }
+        self.next_sequence += 1;
+        Ok(())
     }
 }
 
@@ -137,5 +170,43 @@ mod tests {
         request.version = 1;
         request.operation = RemoteOperation::Hello {};
         assert_eq!(guard.admit(&request), Err(ErrorCode::InvalidRequest));
+    }
+
+    #[test]
+    fn record_reads_share_the_sequence_with_controls() {
+        let mut guard = SessionGuard::new(DeviceId([1; 32]), DeviceId([2; 32]));
+        let data = |sequence: u32, query: super::super::DataQuery| RemoteRequest {
+            version: 1,
+            operation: RemoteOperation::Data {
+                generation: DeviceId([1; 32]),
+                session: DeviceId([2; 32]),
+                sequence,
+                query,
+            },
+        };
+        let chats = super::super::DataQuery::Chats { limit: None };
+        assert!(guard.admit_data(&data(1, chats.clone())).is_ok());
+        assert_eq!(
+            guard.admit_data(&data(1, chats.clone())),
+            Err(ErrorCode::StaleSession),
+            "a read is not replayed either"
+        );
+        assert!(
+            guard.admit(&control(2)).is_ok(),
+            "controls continue the same count"
+        );
+        assert_eq!(
+            guard.admit_data(&data(3, super::super::DataQuery::Chats { limit: Some(0) })),
+            Err(ErrorCode::InvalidRequest)
+        );
+        assert_eq!(
+            guard.admit_data(&data(3, chats)),
+            Err(ErrorCode::StaleSession),
+            "an invalid read still consumed its sequence"
+        );
+        assert_eq!(
+            guard.admit_data(&control(4)),
+            Err(ErrorCode::InvalidRequest)
+        );
     }
 }

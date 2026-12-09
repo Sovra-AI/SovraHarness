@@ -23,6 +23,7 @@ impl RuntimeStatus {
             Event::Code(_)
             | Event::Training(_)
             | Event::Decisions(_)
+            | Event::Records(_)
             | Event::Auth(_)
             | Event::Memory(_)
             | Event::Connections(_)

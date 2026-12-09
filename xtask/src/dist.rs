@@ -251,6 +251,16 @@ mod tests {
         }
         assert!(workflow.contains("cargo build --release --locked --package sovra-app"));
         assert!(workflow.contains("[workspace.package]"));
+        assert!(workflow.contains("workflow_dispatch:"));
+        let publish_job = &workflow[workflow.find("  publish:\n").expect("publish job")..];
+        assert!(
+            publish_job.contains("if: github.event_name == 'push'"),
+            "a manually dispatched candidate build must never publish"
+        );
+        assert!(
+            workflow.contains("\"$EVENT_NAME\" == \"push\""),
+            "manual builds have no previous push to compare"
+        );
         assert!(workflow.contains("version = "));
         assert!(workflow.contains("packVersion \"$version\""));
         assert!(workflow.contains("tag=\"v$version\""));
@@ -286,9 +296,10 @@ mod tests {
         let skip_when_complete = workflow
             .find("already has the macOS, Windows, and Linux executables")
             .expect("a complete release is not published again");
-        let exit_ok = workflow
+        let exit_ok = workflow[skip_when_complete..]
             .find("exit 0")
-            .expect("complete release returns success");
+            .expect("complete draft returns success")
+            + skip_when_complete;
         assert!(
             required < assets_check
                 && assets_check < skip_when_complete
@@ -297,6 +308,19 @@ mod tests {
         let upload = workflow
             .find("gh release upload")
             .expect("uploads all three executables onto the version release");
+        let public_guard = workflow
+            .find("if jq -e '.draft == false'")
+            .expect("public releases are checked before any publishing mutation");
+        let public_done = workflow
+            .find("is already public and complete")
+            .expect("a complete public release is left unchanged");
+        assert!(public_guard < public_done && public_done < upload);
+        let guard = &workflow[public_guard..public_done];
+        assert!(guard.contains(".state == \"uploaded\" and .size > 0"));
+        assert!(
+            guard.contains("exit 1"),
+            "an incomplete public release requires a new version"
+        );
         for copy in [
             "cp dist/executable-osx/sovra named/sovra-macos",
             "cp dist/executable-win/sovra.exe named/sovra.exe",
