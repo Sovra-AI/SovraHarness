@@ -337,8 +337,22 @@ mod tests {
         assert!(workflow.contains("workflow_dispatch:"));
         let publish_job = &workflow[workflow.find("  publish:\n").expect("publish job")..];
         assert!(
-            publish_job.contains("if: github.event_name == 'push'"),
+            publish_job.contains("github.event_name == 'push'"),
             "a manually dispatched candidate build must never publish"
+        );
+        assert!(
+            publish_job.contains("needs.package.result == 'success'")
+                && publish_job
+                    .contains("(needs.verify.result == 'success' || needs.verify.result == 'skipped')")
+                && publish_job.contains(
+                    "(needs.verify_main.result == 'success' || needs.verify_main.result == 'skipped')"
+                ),
+            "publishing requires successful packages and the applicable CI gate"
+        );
+        assert!(
+            workflow.contains("github.ref_name == 'main'")
+                && workflow.contains("github.event_name != 'push'"),
+            "only a main push reuses its standalone CI run; candidates keep the reusable gate"
         );
         assert!(
             workflow.contains("\"$EVENT_NAME\" == \"push\""),
