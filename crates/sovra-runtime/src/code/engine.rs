@@ -18,7 +18,9 @@ use futures::StreamExt as _;
 use futures::stream::FuturesUnordered;
 use serde_json::Value;
 use sovra_core::Event;
-use sovra_core::code::acp::{self, Fold, Hello, Incoming, PermissionAsk, RpcError, Step, ToolServer};
+use sovra_core::code::acp::{
+    self, Fold, Hello, Incoming, PermissionAsk, RpcError, Step, ToolServer,
+};
 use sovra_core::code::engine::{CodeEngine, ENGINES, engine_mode};
 use sovra_core::code::{
     CallState, CheckContext, CodeAnswer, CodeEvent, Decision, PermissionMode, proposal,
@@ -402,9 +404,8 @@ impl EngineSession {
             Some(environment) => environment.variables().await,
             None => Vec::new(),
         };
-        let connection =
-            Connection::spawn(&program, args, start.folder, &variables, start.spawner)
-                .map_err(|error| format!("{} couldn't start: {error}", engine.name))?;
+        let connection = Connection::spawn(&program, args, start.folder, &variables, start.spawner)
+            .map_err(|error| format!("{} couldn't start: {error}", engine.name))?;
         Self::open(connection, &start).await
     }
 
@@ -441,9 +442,10 @@ impl EngineSession {
             None => None,
         };
         let resumed = reopened.is_some();
-        let (session, opened) = match reopened {
-            Some(reopened) => reopened,
-            None => {
+        let (session, opened) = if let Some(reopened) = reopened {
+            reopened
+        } else {
+            {
                 let opened = acp::Opened::read(
                     &connection
                         .request(
@@ -501,16 +503,18 @@ impl EngineSession {
         if lock(&self.mode).as_deref() == Some(wanted.as_str()) {
             return;
         }
-        match self
+        let changed = self
             .connection
             .request(
                 |id| acp::set_mode(id, &self.session, &wanted),
                 SESSION_TIMEOUT,
             )
             .await
-        {
-            Ok(_) => *lock(&self.mode) = Some(wanted),
-            Err(_) => tracing::warn!(engine = self.engine.id, "engine kept its own working mode"),
+            .is_ok();
+        if changed {
+            *lock(&self.mode) = Some(wanted);
+        } else {
+            tracing::warn!(engine = self.engine.id, "engine kept its own working mode");
         }
     }
 
@@ -531,9 +535,9 @@ impl EngineSession {
 
         let (updates, incoming) = async_channel::unbounded();
         *lock(&self.connection.listener) = Some(updates);
-        let (id, mut answer) = self.connection.ask(|id| {
-            acp::prompt(id, &self.session, turn.context.as_deref(), &turn.prompt)
-        });
+        let (id, mut answer) = self
+            .connection
+            .ask(|id| acp::prompt(id, &self.session, turn.context.as_deref(), &turn.prompt));
         let mut guard = Running {
             session: self,
             turn: &turn,
@@ -579,13 +583,13 @@ impl EngineSession {
         }
     }
 
-    fn emit(&self, turn: &Turn, event: CodeEvent) {
+    fn emit(turn: &Turn, event: CodeEvent) {
         // Unbounded: never blocks, safe from drop paths.
         let _ = turn.events.try_send(Event::Code(event));
     }
 
-    fn show(&self, turn: &Turn, call: sovra_core::code::CodeCall) {
-        self.emit(
+    fn show(turn: &Turn, call: sovra_core::code::CodeCall) {
+        Self::emit(
             turn,
             CodeEvent::Call {
                 session_id: turn.shared.session_id.clone(),
@@ -597,7 +601,7 @@ impl EngineSession {
     fn settle(&self, turn: &Turn, state: CallState) {
         let open = lock(&self.fold).finish(state);
         for call in open {
-            self.show(turn, call);
+            Self::show(turn, call);
         }
     }
 
@@ -611,13 +615,11 @@ impl EngineSession {
         let session_id = &turn.shared.session_id;
         match message {
             Incoming::Notification { method, params } if method == "session/update" => {
-                let Some(update) = params.get("update") else {
-                    return None;
-                };
+                let update = params.get("update")?;
                 let steps = lock(&self.fold).apply(update);
                 for step in steps {
                     match step {
-                        Step::Text(text) => self.emit(
+                        Step::Text(text) => Self::emit(
                             turn,
                             CodeEvent::Delta {
                                 session_id: session_id.clone(),
@@ -625,7 +627,7 @@ impl EngineSession {
                                 text,
                             },
                         ),
-                        Step::Thinking(text) => self.emit(
+                        Step::Thinking(text) => Self::emit(
                             turn,
                             CodeEvent::Delta {
                                 session_id: session_id.clone(),
@@ -633,8 +635,8 @@ impl EngineSession {
                                 text,
                             },
                         ),
-                        Step::Call(call) => self.show(turn, call),
-                        Step::Todos(items) => self.emit(
+                        Step::Call(call) => Self::show(turn, call),
+                        Step::Todos(items) => Self::emit(
                             turn,
                             CodeEvent::Todos {
                                 session_id: session_id.clone(),
@@ -644,7 +646,7 @@ impl EngineSession {
                         Step::Title(title) => {
                             let _ = turn.named.try_send(title);
                         }
-                        Step::Options(options) => self.emit(
+                        Step::Options(options) => Self::emit(
                             turn,
                             CodeEvent::EngineOptions {
                                 session_id: session_id.clone(),
@@ -709,7 +711,7 @@ impl EngineSession {
             Decision::Allow => {
                 self.reply(&request, &ask, &CodeAnswer::Allow);
                 if let Some(call) = lock(&self.fold).asking(&call_id, None) {
-                    self.show(turn, call);
+                    Self::show(turn, call);
                 }
                 None
             }
@@ -717,16 +719,14 @@ impl EngineSession {
                 self.reply(&request, &ask, &CodeAnswer::Decline);
                 let note = Some(deny_note(reason).to_owned());
                 if let Some(call) = lock(&self.fold).refuse(&call_id, CallState::Refused, note) {
-                    self.show(turn, call);
+                    Self::show(turn, call);
                 }
                 None
             }
             Decision::Ask(reason) => {
-                let answer = turn
-                    .shared
-                    .wait_for(&call_id, about.and_then(proposal));
+                let answer = turn.shared.wait_for(&call_id, about.and_then(proposal));
                 if let Some(call) = lock(&self.fold).asking(&call_id, Some(ask_note(reason))) {
-                    self.show(turn, call);
+                    Self::show(turn, call);
                 }
                 lock(&self.asking).push(request.clone());
                 Some(async move {
@@ -752,7 +752,7 @@ impl EngineSession {
             }
         };
         if let Some(call) = call {
-            self.show(turn, call);
+            Self::show(turn, call);
         }
     }
 

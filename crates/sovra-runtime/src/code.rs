@@ -2813,7 +2813,10 @@ impl Actor {
         let _ = events.try_send(Event::Code(started));
         let task_spawner = spawner.clone();
         let task = spawner.spawn(async move {
-            let lock_slot = || slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let lock_slot = || {
+                slot.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            };
             if let (Some(turn), Some(data)) = (before_turn, &snapshots) {
                 match shadow::Shadow::new(data, Path::new(&session.folder))
                     .snapshot()
@@ -2826,9 +2829,10 @@ impl Actor {
             let running = lock_slot()
                 .clone()
                 .filter(|running| running.engine.id == chosen.id);
-            let (engine, joined) = match running {
-                Some(engine) => (engine, false),
-                None => {
+            let (engine, joined) = if let Some(engine) = running {
+                (engine, false)
+            } else {
+                {
                     let resume = shared
                         .engine_session
                         .lock()

@@ -646,6 +646,7 @@ async fn serve(
                 .map(|models| models.web_search_enabled.clone()),
             remote: Some(mcp.remote_tools()),
             memory: memory.clone(),
+            engine_tools: Vec::new(),
         },
         events.clone(),
         &handle,

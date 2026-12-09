@@ -12,7 +12,10 @@ fn update(value: Value) -> Value {
     value
 }
 
-#[expect(clippy::needless_pass_by_value, reason = "keeps each test call a single expression")]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "keeps each test call a single expression"
+)]
 fn calls(steps: Vec<Step>) -> CodeCall {
     match steps.as_slice() {
         [Step::Call(call)] => call.clone(),
@@ -368,7 +371,10 @@ fn the_engines_title_and_options_are_passed_on() {
     assert!(matches!(steps.as_slice(), [Step::Options(options)] if options[0].id == "effort"));
 }
 
-#[expect(clippy::needless_pass_by_value, reason = "keeps each test call a single expression")]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "keeps each test call a single expression"
+)]
 fn ask(fold: &mut Fold, tool: Value) -> PermissionAsk {
     fold.permission(&json!({
         "sessionId": "s1",
