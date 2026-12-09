@@ -1,5 +1,5 @@
 //! Each connection has an owned handshake/read/reply loop, cancelled by its actor.
-use super::{IDLE_TIMEOUT, IO_TIMEOUT, WorkerMessage, failure};
+use super::{IDLE_TIMEOUT, IO_TIMEOUT, WorkerMessage, failure, reply_deadline};
 use async_channel::Sender;
 use sovra_core::{
     group::DeviceId,
@@ -75,8 +75,11 @@ pub(super) async fn serve(
         if refused {
             refusals += 1;
         }
+        // A large reply gets time in proportion to its size, so a window snapshot still
+        // reaches a phone on a slow relay instead of timing out and dropping the link.
+        let bytes = serde_json::to_vec(&response).map_or(0, |bytes| bytes.len());
         if !matches!(
-            tokio::time::timeout(IO_TIMEOUT, incoming.reply.send(response)).await,
+            tokio::time::timeout(reply_deadline(bytes), incoming.reply.send(response)).await,
             Ok(Ok(()))
         ) || refusals >= MAX_REFUSALS
         {

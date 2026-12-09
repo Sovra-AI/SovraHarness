@@ -6,8 +6,10 @@ use sha2::{Digest as _, Sha256};
 
 use crate::group::DeviceId;
 
+pub mod data;
 mod session;
 mod state;
+pub use data::{DEFAULT_PAGE, DataQuery, MAX_PAGE};
 pub use state::{RemoteCommand, RemoteEvent, RemoteFailure, RemoteState};
 mod transport;
 mod wire;
