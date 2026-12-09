@@ -15,17 +15,25 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
-- **A release can no longer stall unnoticed.** Finished changes reach nobody until
-  the version is bumped, and nothing said when that was overdue: 0.9.0 stayed the
-  only download for fifteen days. `cargo xtask release-status` now says whether a
-  release is due (changes waiting 7 days) or overdue (14 days) and what the next
-  version is, `cargo xtask ci` ends with the same lines, and a daily check on GitHub
-  keeps a `release-due` issue open until the release is out. `cargo xtask release`
-  prepares the release in one step (version, lockfile, changelog), and
-  `cargo xtask check-release` fails the gate when those three disagree. The
-  download page for a release now shows that version's section of this changelog.
-  Published releases can no longer be altered, and `v*` tags cannot be moved or
-  deleted. The rules are in the [release guide](docs/releasing.md).
+- Release preparation also recognizes removal-only batches. Removing a
+  capability needs a minor version before 1.0 and an explicit compatibility
+  decision afterward, even when the commit has no breaking-change marker.
+
+- Release candidates can build installers for all three platforms through a
+  manual Release workflow run without publishing a tag, release or update feed.
+  Each executable is smoke-tested before packaging without opening user data.
+
+- **Release preparation checks what people can actually download.** A daily
+  GitHub check prepares one release pull request when fixes are due or a feature
+  batch has waited seven days. It checks the published installers and update
+  feeds, passing CI for the current main commit, and any release already in
+  progress. It never merges or publishes. Offline status distinguishes recorded
+  versions from verified publication; published files are never replaced.
+  `cargo xtask release` prepares the version, lockfile and changelog together;
+  `cargo xtask check-release` checks their consistency. Offline release status
+  remains available in `cargo xtask ci`, and the release download page uses this
+  changelog for its notes. Watcher setup and hold controls are in the
+  [release guide](docs/releasing.md).
 - **A coding project started from chat asks where to save it first.** Ask chat
   to build something, or type `/goal` with something to do, and Code opens on
   **Where should this be saved?** with a new folder of its own already suggested

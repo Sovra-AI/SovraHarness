@@ -14,6 +14,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, bail, ensure};
 
+mod watch;
+pub(crate) use watch::watch;
+
 /// Changes that have waited this long are due for release: a weekly rhythm keeps
 /// each release small enough to check and to explain.
 const DUE_AFTER_DAYS: i64 = 7;
@@ -334,7 +337,9 @@ impl History {
                 "fix" | "perf" => history.fixes += 1,
                 _ => {}
             }
-            if prefix.ends_with('!') || subject.starts_with('💥') {
+            // A removed capability needs a minor release before 1.0 and an
+            // owner's compatibility decision afterward, even without `!`.
+            if kind == "remove" || prefix.ends_with('!') || subject.starts_with('💥') {
                 history.breaking += 1;
             }
         }
@@ -345,14 +350,38 @@ impl History {
     /// shallow clone). The verdict does not depend on it.
     fn since(root: &Path, tag: &str) -> Option<Self> {
         let output = Command::new("git")
-            .args(["log", "--format=%s", &format!("{tag}..HEAD")])
+            .args(["log", "--format=%s%n%b%x1e", &format!("{tag}..HEAD")])
             .current_dir(root)
             .output()
             .ok()?;
         output
             .status
             .success()
-            .then(|| Self::of_subjects(&String::from_utf8_lossy(&output.stdout)))
+            .then(|| Self::of_messages(&String::from_utf8_lossy(&output.stdout)))
+    }
+
+    fn of_messages(messages: &str) -> Self {
+        let mut result = Self::default();
+        for message in messages
+            .split('\u{1e}')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let mut lines = message.lines();
+            let mut history = Self::of_subjects(lines.next().unwrap_or_default());
+            if history.breaking == 0
+                && lines.any(|line| {
+                    line.starts_with("BREAKING CHANGE:") || line.starts_with("BREAKING-CHANGE:")
+                })
+            {
+                history.breaking = 1;
+            }
+            result.commits += history.commits;
+            result.features += history.features;
+            result.fixes += history.fixes;
+            result.breaking += history.breaking;
+        }
+        result
     }
 }
 
@@ -407,7 +436,7 @@ impl Status {
         let mut lines = vec![
             format!("Release status: {}", self.verdict.label()),
             format!(
-                "  Published  {version} on {date} ({} ago)",
+                "  Recorded   {version} on {date} ({} ago; publication not checked)",
                 days(self.days_since_release)
             ),
         ];
@@ -428,7 +457,7 @@ impl Status {
         }
         let reason = match (self.level, self.history) {
             (Level::Patch, _) => "patch: only fixes are waiting",
-            (_, Some(_)) => "minor: new features are waiting",
+            (_, Some(_)) => "minor: features or behavior changes are waiting",
             (_, None) => "minor: the history since the last release could not be read",
         };
         lines.push(format!("  Next       {} ({reason})", self.next));
@@ -570,6 +599,11 @@ pub(crate) fn prepare(root: &Path, args: &[String]) -> anyhow::Result<()> {
         "nothing is waiting under `{UNRELEASED}` in CHANGELOG.md, so there is nothing to release"
     );
     let current = status.published.version;
+    ensure!(
+        !(current.major >= 1 && status.history.is_some_and(|history| history.breaking > 0))
+            || level == Some(Level::Major),
+        "a breaking change after 1.0 needs an explicitly approved major release"
+    );
     let level = level.unwrap_or(status.level);
     let next = current.bump(level);
     let today = Date::today()?;
@@ -910,6 +944,31 @@ Intro text.
     }
 
     #[test]
+    fn breaking_change_footers_are_not_missed_or_double_counted() {
+        let history = History::of_messages(
+            "🐛 fix: change storage\n\nBREAKING CHANGE: old records need migration\u{1e}\n\
+             feat!: replace the protocol\nBREAKING-CHANGE: old clients need an update\u{1e}",
+        );
+        assert_eq!(history.commits, 2);
+        assert_eq!(history.breaking, 2);
+        assert_eq!(suggested_level(Some(history)), Level::Minor);
+    }
+
+    #[test]
+    fn removal_only_batches_are_not_overlooked() {
+        let history = History::of_subjects(
+            "🔥 remove(ui): drop the My Personal AI inspector\n\
+             🔥 remove(api)!: retire an old endpoint\n",
+        );
+        assert_eq!(history.commits, 2);
+        assert_eq!(
+            history.breaking, 2,
+            "count removals once, even with a breaking marker"
+        );
+        assert_eq!(suggested_level(Some(history)), Level::Minor);
+    }
+
+    #[test]
     fn the_status_names_the_verdict_the_next_version_and_the_command() {
         let changelog = Changelog::parse(SAMPLE).unwrap();
         let history = History {
@@ -924,10 +983,10 @@ Intro text.
         let text = status.render();
         for needle in [
             "Release status: OVERDUE",
-            "0.9.0 on 2026-11-24 (15 days ago)",
+            "0.9.0 on 2026-11-24 (15 days ago; publication not checked)",
             "2 changelog entries under Unreleased",
             "173 commits since v0.9.0 (87 features, 38 fixes)",
-            "0.10.0 (minor: new features are waiting)",
+            "0.10.0 (minor: features or behavior changes are waiting)",
             "`cargo xtask release`",
         ] {
             assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
@@ -1046,9 +1105,9 @@ Intro text.
     fn the_reminder_the_release_notes_and_the_rules_are_wired() {
         let root = crate::root().expect("release test runs from the invoked workspace");
         let reminder = read(&root, ".github/workflows/release-due.yml").unwrap();
-        assert!(reminder.contains("cargo xtask release-status --github-output"));
+        assert!(reminder.contains("cargo xtask release-watch --github-output"));
         assert!(reminder.contains("schedule:"));
-        assert!(reminder.contains("issues: write"));
+        assert!(reminder.contains("pull-requests: write"));
         assert!(
             reminder.contains("fetch-depth: 0"),
             "the tags say what landed since"

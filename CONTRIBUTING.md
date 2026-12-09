@@ -183,10 +183,11 @@ A release is its own commit, prepared by `cargo xtask release` (version,
 lockfile and changelog together) and never by hand. Ordinary changes leave the
 version alone. A release is **due** once changes have waited 7 days and
 **overdue** after 14 days: `cargo xtask release-status` and the last lines of
-`cargo xtask ci` say so, and `.github/workflows/release-due.yml` keeps a
-`release-due` issue open on GitHub until it is out. Published releases are
-immutable and `v*` tags cannot be moved or deleted; fix a bad release with
-the next patch release. Follow the [release guide](docs/releasing.md):
+`cargo xtask ci` say so, and `.github/workflows/release-due.yml` prepares a
+release PR when online publication and CI checks pass. It never merges or
+publishes; the workflow must be on `main` and Actions PR creation enabled.
+Never move published tags or replace published assets; fix a bad release with
+a new version. Offline status alone does not establish publication. Follow the [release guide](docs/releasing.md):
 [Versioning](docs/releasing.md#versioning),
 [When to release](docs/releasing.md#when-to-release) and
 [Cut a release](docs/releasing.md#cut-a-release).
