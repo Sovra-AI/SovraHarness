@@ -15,6 +15,11 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Reliable connection-limit checks:** after a connection closes, the test
+  waits for a real reconnection within its existing 20-second deadline. Delayed
+  handshake packets can briefly fill a freed slot; the connection cap and
+  refusal checks remain enforced throughout recovery.
+
 - **Reliable contact-sync checks:** test connections signal when their callbacks
   are installed before simulated messages arrive. A deliberately delayed start
   now covers the race exposed by the full macOS test run.

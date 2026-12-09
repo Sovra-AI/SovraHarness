@@ -1460,11 +1460,13 @@ async fn connections_beyond_the_limit_are_turned_away_until_one_closes() {
         },
     )
     .await;
-    let mut server = serve(&b, recorder());
+    let handler = recorder();
+    let mut server = serve(&b, handler.clone());
 
     a.request(&b.address(), sync_request(&a))
         .await
         .expect("the first connection is taken");
+    assert_eq!(b.intake.incoming.load(Ordering::SeqCst), 1);
     let turned_away = tokio::time::timeout(
         std::time::Duration::from_secs(20),
         c.request(&b.address(), sync_request(&c)),
@@ -1475,18 +1477,30 @@ async fn connections_beyond_the_limit_are_turned_away_until_one_closes() {
         matches!(turned_away, Err(TransportError::Unreachable(_))),
         "{turned_away:?}"
     );
+    assert_eq!(handler.calls.load(Ordering::SeqCst), 1);
 
     a.close().await;
-    tokio::time::timeout(std::time::Duration::from_secs(20), async {
-        while b.intake.incoming.load(Ordering::SeqCst) != 0 {
+    // Delayed Initial packets from a refused dial can arrive after the count
+    // reaches zero. Wait for an answered request, not a momentarily free slot.
+    let response = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        loop {
+            let incoming = b.intake.incoming.load(Ordering::SeqCst);
+            assert!(incoming <= 1, "the connection limit remains enforced");
+            if incoming == 0 {
+                match c.request(&b.address(), sync_request(&c)).await {
+                    Ok(response) => break response,
+                    Err(TransportError::Unreachable(_)) => {}
+                    Err(error) => panic!("unexpected reconnection error: {error:?}"),
+                }
+            }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
     })
     .await
-    .expect("the closed connection is no longer counted");
-    c.request(&b.address(), sync_request(&c))
-        .await
-        .expect("there is room again");
+    .expect("a request succeeds within the existing connection-release deadline");
+    assert!(matches!(response, PeerResponse::Synced { .. }));
+    assert_eq!(b.intake.incoming.load(Ordering::SeqCst), 1);
+    assert_eq!(handler.calls.load(Ordering::SeqCst), 2);
 
     c.close().await;
     b.close().await;
