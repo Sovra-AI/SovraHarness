@@ -754,8 +754,6 @@ async fn serve(
     if memory.is_some() {
         chat_history.load();
     }
-    let remote_control =
-        remote_control::RemoteRuntime::start(remote_control, events.clone(), &handle);
     let development = development
         .map(|config| development::DevelopmentRuntime::start(config, events.clone(), &handle));
     google.send(sovra_core::google::GoogleCommand::Load);
@@ -773,6 +771,17 @@ async fn serve(
             people: known_people,
             search: schedule_search_override.unwrap_or_else(|| search.clone()),
             skills: Arc::clone(&skills.catalog),
+        },
+    );
+    // After the schedules runtime: a paired phone reads the schedule book through it.
+    let remote_control = remote_control::RemoteRuntime::start(
+        remote_control,
+        events.clone(),
+        &handle,
+        remote_control::RemoteData {
+            memory: memory.clone(),
+            skills: Arc::clone(&skills.catalog),
+            schedules: Some(schedules.reader()),
         },
     );
     while let Ok(command) = commands.recv().await {

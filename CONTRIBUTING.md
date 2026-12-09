@@ -18,11 +18,19 @@ The canonical engineering rules live in [AGENTS.md](AGENTS.md) (plus a short
 `AGENTS.md` per crate) and apply to humans and coding agents alike. This file
 covers the workflow around them; it does not duplicate them.
 
+Start with the [product philosophy](AGENTS.md#product-philosophy-effortless-for-people-with-no-technical-knowledge):
+make tasks easy for someone with no technical knowledge, think through the whole
+experience, recommend better approaches when warranted, and expose capabilities
+through Skills and their `/<skill>` shortcuts.
+
 ## Getting started
 
 Fork the repository on GitHub if you do not have write access, clone your fork,
-and create a branch from the upstream `main`. Run the following commands from
-the checkout after installing your [platform prerequisites](docs/development.md#one-time-setup).
+and create a branch from the upstream `main`. Coding agents must work in a
+separate worktree for the task, following the
+[worktree setup](docs/development.md#agent-worktrees) before editing. Open that
+worktree in your coding environment. Run the following commands from that
+checkout after installing your [platform prerequisites](docs/development.md#one-time-setup).
 
 ```sh
 # Rust via https://rustup.rs — the pinned toolchain (1.99.1) installs on first build
@@ -97,7 +105,7 @@ plain-English title, description, and example prompt.
 
 | Job         | Runner        | What it proves                                      |
 | ----------- | ------------- | --------------------------------------------------- |
-| Lint        | Ubuntu        | fmt, layering, styles, docs, `plugin.wasm`, deny, shear, clippy |
+| Lint        | Ubuntu        | fmt, layering, styles, docs, `plugin.wasm`, version and changelog agree, deny, shear, clippy |
 | Test        | macOS         | `cargo nextest` including headless GPUI UI tests    |
 | Nearby      | Ubuntu        | Same-room code tests (macOS 15 runners block local multicast) |
 | Compile     | Windows       | `cargo check --workspace --locked --all-targets`    |
@@ -170,4 +178,15 @@ equals that package version. Signing is skipped when its secrets are absent.
 In-app update checks are not implemented. See the [roadmap](docs/roadmap.md).
 Do not bump the version on a push
 that does not publish executables, and do not publish the same version twice.
-Follow the [release guide](docs/releasing.md) before publishing.
+
+A release is its own commit, prepared by `cargo xtask release` (version,
+lockfile and changelog together) and never by hand. Ordinary changes leave the
+version alone. A release is **due** once changes have waited 7 days and
+**overdue** after 14 days: `cargo xtask release-status` and the last lines of
+`cargo xtask ci` say so, and `.github/workflows/release-due.yml` keeps a
+`release-due` issue open on GitHub until it is out. Published releases are
+immutable and `v*` tags cannot be moved or deleted; fix a bad release with
+the next patch release. Follow the [release guide](docs/releasing.md):
+[Versioning](docs/releasing.md#versioning),
+[When to release](docs/releasing.md#when-to-release) and
+[Cut a release](docs/releasing.md#cut-a-release).

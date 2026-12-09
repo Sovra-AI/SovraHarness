@@ -4,13 +4,14 @@ All notable changes to SovraHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/). A push to `main` that updates the downloadable executables bumps the
 package version above the one already published on the GitHub Release and
-Velopack feed (see [README → Shipping](README.md#shipping)). A matching
+Velopack feed (see the [release guide](docs/releasing.md)). A matching
 `vX.Y.Z` tag publishes the same version. The version is never the branch
 name `main`. Installed apps do not yet check that feed.
 
 Add entries under **Unreleased** as part of the change that introduces them.
-Move them under the new version heading in the same change that bumps the
-package version.
+`cargo xtask release` moves them under the new version heading in the same
+commit that bumps the package version; a release is due once they have waited
+seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
@@ -49,6 +50,62 @@ package version.
   schema version 15, which adds one table and changes no saved work. This completes
   [issue #11](https://github.com/Sovra-AI/SovraHarness/issues/11). See
   [Company records](docs/company-records.md).
+- **A release can no longer stall unnoticed.** Finished changes reach nobody until
+  the version is bumped, and nothing said when that was overdue: 0.9.0 stayed the
+  only download for fifteen days. `cargo xtask release-status` now says whether a
+  release is due (changes waiting 7 days) or overdue (14 days) and what the next
+  version is, `cargo xtask ci` ends with the same lines, and a daily check on GitHub
+  keeps a `release-due` issue open until the release is out. `cargo xtask release`
+  prepares the release in one step (version, lockfile, changelog), and
+  `cargo xtask check-release` fails the gate when those three disagree. The
+  download page for a release now shows that version's section of this changelog.
+  Published releases can no longer be altered, and `v*` tags cannot be moved or
+  deleted. The rules are in the [release guide](docs/releasing.md).
+- **A coding project started from chat asks where to save it first.** Ask chat
+  to build something, or type `/goal` with something to do, and Code opens on
+  **Where should this be saved?** with a new folder of its own already suggested
+  (under `Sovra Projects`, named after your words, never one that already
+  exists). Press **Start here**, type another place, or choose a folder; nothing
+  is made until you do. **Keep working on …** is still there for when you did
+  mean the project that was open.
+- **Fixed: a `/goal` typed in chat started in whichever project was open.** It
+  now waits for its own folder like any other new work. `/goal pause`, `resume`,
+  `continue` and `clear` still go to the open project, because they are about it.
+- **Fixed: a request from chat could land in an old project.** The Start page
+  now gives way only to the project you choose there. A project that opens
+  without being chosen stays behind it, and going back to the open project with
+  **New** leaves your words in its box unsent.
+
+- **For contributors:** coding agents follow one worktree-first workflow in
+  `AGENTS.md`, with shared engineering rules across Codex, Claude Code, Cursor,
+  Gemini CLI, Copilot and other compatible tools. The development guide explains
+  how each tool loads the rules and how to verify the task's worktree before edits.
+  The shared product principles require ease of use for people with no technical
+  knowledge, deliberate review of the complete UI/UX, constructive pushback when
+  a better approach exists, and Skills-page discovery plus working `/<skill>`
+  shortcuts for meaningful user-facing capabilities.
+
+- **Phone control shows the window from slow mobile links too.** A reply is given 20
+  more seconds per MiB to reach the phone instead of a flat 5 seconds, on top of the
+  smaller window description below. A phone that could say hello but never received
+  the snapshot of a busy window over a slow relay, and so showed no chats, no messages
+  and no schedules, now receives it.
+
+- **Phones can read your chats, messages, schedules and skills directly.** A new
+  `data` request on the phone protocol answers from this computer's records instead
+  of the window, so a phone shows every chat, a whole conversation (page by page) and
+  all schedules whatever the window is doing: before, the phone could only read what
+  was drawn, so older messages were missing, the chat list disappeared when the
+  window was narrow, and a page had to be open on the computer to be read. The phone
+  apps need an update to use it; the snapshot stays for driving controls.
+
+- **A new front page for the project.** The README is now a short page anyone can
+  follow: what Sovra is in one sentence, real pictures of the app, a download button
+  for each system, and four plain sections (it's yours, share what you know, add
+  plugins, train your own AI). The detail it used to carry moved into the guides: how
+  the Code workspace works (how much the helper asks, approval cards, settings files,
+  running without a window) is in the [Code tab guide](docs/code-tab.md#working-in-the-code-workspace),
+  and installing a release is in [Getting started](docs/getting-started.md#install-sovra).
 - **Auto in Code stops asking about every step.** With **Auto** chosen, the helper
   still asked before every read, list, search and command that touched a folder
   outside the project, so a project that needed to look at two other folders asked
@@ -4033,3 +4090,12 @@ Initial import of the native Rust desktop harness.
   deps), `clippy.toml`, workspace-level lints, pinned Rust 1.99.1.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
+
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.4.1...v0.6.0
+[0.4.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.3.0...v0.4.1
+[0.3.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/Sovra-AI/SovraHarness/releases/tag/v0.2.0

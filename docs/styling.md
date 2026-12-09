@@ -3,6 +3,11 @@
 The native design system: tokens, both themes, branding, and how layouts
 follow the pane at every window size.
 
+Begin with the [product philosophy](../AGENTS.md#product-philosophy-effortless-for-people-with-no-technical-knowledge).
+Design the full journey for someone with no technical knowledge before choosing
+the visual treatment. That shared policy also governs how to question a proposed
+interaction and how capabilities appear in Skills with `/<skill>` shortcuts.
+
 The product design lives in `crates/sovra-ui/src/design/`. GPUI Component receives
 registered **Sovra Dark** and **Sovra Light** themes during `sovra_ui::init`, before
 the first window. Dark is the initial mode. The

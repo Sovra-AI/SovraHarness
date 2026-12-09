@@ -234,6 +234,7 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::RemoveWorktree { session_id } => Some(session_id),
         CodeCommand::Load
         | CodeCommand::Open { .. }
+        | CodeCommand::SuggestFolder { .. }
         | CodeCommand::Rename { .. }
         | CodeCommand::SetMode { .. }
         | CodeCommand::SetLanguage { .. }
@@ -770,6 +771,7 @@ impl Actor {
                     .map_err(|error| format!("Couldn't create the folder {folder}: {error}"))?;
                 self.open(folder, None).await?;
             }
+            CodeCommand::SuggestFolder { name } => self.suggest_folder(name).await,
             CodeCommand::NewBoardProject {
                 model,
                 address,
@@ -2615,6 +2617,48 @@ impl Actor {
         device: Option<sovra_core::code::DeviceTarget>,
     ) -> Result<(), String> {
         self.open_session(folder, device, None).await
+    }
+
+    /// Answers where a new project called `name` could be saved: the first folder of
+    /// that name under the projects folder that is not on disk yet, so a suggestion
+    /// never lands among someone's existing files. Nothing is made here; opening the
+    /// accepted folder makes it.
+    ///
+    /// With no projects folder, or a name that is not one plain folder name, there is
+    /// no answer and the person chooses the folder themselves.
+    async fn suggest_folder(&mut self, name: String) {
+        /// How many numbered names are tried before giving up on a suggestion.
+        const ATTEMPTS: u32 = 1000;
+        let Some(parent) = self
+            .config
+            .as_ref()
+            .and_then(|config| config.projects.clone())
+        else {
+            return;
+        };
+        if !sovra_core::is_project_folder_name(&name) {
+            tracing::warn!("ignored a new project name that is not one plain folder name");
+            return;
+        }
+        for n in 1..=ATTEMPTS {
+            let candidate = if n == 1 {
+                parent.join(&name)
+            } else {
+                parent.join(format!("{name}-{n}"))
+            };
+            // Anything already there, even a broken link, is not a free place.
+            if tokio::fs::symlink_metadata(&candidate).await.is_ok() {
+                continue;
+            }
+            if let Some(folder) = candidate.to_str() {
+                self.emit(CodeEvent::FolderSuggested {
+                    name,
+                    folder: folder.to_owned(),
+                })
+                .await;
+            }
+            return;
+        }
     }
 
     /// Adds a session for `folder`, named after it unless `like` gives its settings.

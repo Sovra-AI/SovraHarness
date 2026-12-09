@@ -1,0 +1,321 @@
+//! What a phone shows without looking at the window: the chats, one conversation's
+//! messages, the schedules and the skills, shaped from this computer's own records.
+//! A window snapshot can only carry what is drawn: the transcript builds the messages
+//! on screen, the chat list vanishes when the sidebar folds, a page shows only while it
+//! is open. These replies do not depend on the window at all. Pure; the runtime fetches.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{
+    LocalZone, Timestamp,
+    agui::MessageRole,
+    chat_history::{ChatThread, ConversationKind},
+    schedules::{ScheduleBook, ScheduleItem, ScheduleStatus, latest_runs},
+    skills::Skill,
+};
+
+use super::WireError;
+
+/// Most items one reply carries. A phone pages for more.
+pub const MAX_PAGE: usize = 200;
+/// Items per reply when the phone names no limit.
+pub const DEFAULT_PAGE: usize = 50;
+const MAX_CHAT_ID_BYTES: usize = 128;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DataQuery {
+    /// The chats, pinned first and then newest first, without untouched drafts.
+    Chats {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+    },
+    /// The newest messages of one chat, or the `limit` before position `before`
+    /// (the `before` of the previous reply) for older ones.
+    Messages {
+        chat: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+    },
+    Schedules {},
+    Skills {},
+}
+
+impl DataQuery {
+    pub fn validate(&self) -> Result<(), WireError> {
+        let limit = match self {
+            Self::Chats { limit } | Self::Messages { limit, .. } => *limit,
+            Self::Schedules {} | Self::Skills {} => None,
+        };
+        if limit.is_some_and(|limit| limit == 0 || limit > MAX_PAGE) {
+            return Err(WireError);
+        }
+        if let Self::Messages { chat, .. } = self
+            && (chat.is_empty()
+                || chat.len() > MAX_CHAT_ID_BYTES
+                || chat.chars().any(char::is_control))
+        {
+            return Err(WireError);
+        }
+        Ok(())
+    }
+
+    fn page(limit: Option<usize>) -> usize {
+        limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE)
+    }
+}
+
+/// `{"chats": [...], "total": n}`: pinned first, then newest first.
+pub fn chats(threads: &[ChatThread], limit: Option<usize>) -> Value {
+    let mut listed: Vec<&ChatThread> = threads
+        .iter()
+        .filter(|thread| thread.is_active() && !thread.is_untouched_draft())
+        .collect();
+    listed.sort_by(|a, b| {
+        b.pinned
+            .cmp(&a.pinned)
+            .then_with(|| b.updated_at.0.cmp(&a.updated_at.0))
+    });
+    let total = listed.len();
+    let chats: Vec<Value> = listed
+        .into_iter()
+        .take(DataQuery::page(limit))
+        .map(|thread| {
+            json!({
+                "id": thread.id,
+                "title": thread.title,
+                "kind": match thread.kind {
+                    ConversationKind::Chat => "chat",
+                    ConversationKind::Scheduled => "scheduled",
+                },
+                "pinned": thread.pinned,
+                "updated_at_ms": thread.updated_at.0,
+                "preview": thread.last_message_preview,
+                "messages": thread.messages.len(),
+            })
+        })
+        .collect();
+    json!({ "chats": chats, "total": total })
+}
+
+/// One page of a chat, oldest first within the page. `before` in the reply is the
+/// position to ask for next to go further back, absent at the beginning.
+pub fn messages(thread: &ChatThread, before: Option<usize>, limit: Option<usize>) -> Value {
+    let total = thread.messages.len();
+    let end = before.unwrap_or(total).min(total);
+    let start = end.saturating_sub(DataQuery::page(limit));
+    let page: Vec<Value> = thread.messages[start..end]
+        .iter()
+        .map(|message| {
+            json!({
+                "id": message.id,
+                "from": match message.role {
+                    MessageRole::User => "you",
+                    MessageRole::Assistant => "sovra",
+                },
+                "author": message.author,
+                "text": message.text,
+                "timestamp": message.timestamp,
+                "at_ms": message.occurred_at.map(|at| at.0),
+            })
+        })
+        .collect();
+    json!({
+        "chat": thread.id,
+        "title": thread.title,
+        "messages": page,
+        "total": total,
+        "before": (start > 0).then_some(start),
+    })
+}
+
+/// The same words the Schedules page shows for each task.
+pub fn schedules(book: &ScheduleBook, now: Timestamp, zone: &LocalZone) -> Value {
+    let latest = latest_runs(&book.runs);
+    let schedules: Vec<Value> = book
+        .schedules
+        .iter()
+        .map(|item| {
+            json!({
+                "id": item.id,
+                "name": item.name,
+                "cadence": item.cadence_label(),
+                "next": item.next_run_label(now, zone),
+                "status": match item.status {
+                    ScheduleStatus::Active => "active",
+                    ScheduleStatus::Paused => "paused",
+                },
+                "last": ScheduleItem::result_label(latest.get(item.id.as_str()).copied(), now),
+            })
+        })
+        .collect();
+    json!({ "schedules": schedules, "time_zone": zone.label(now) })
+}
+
+/// The skills a phone may offer, enabled ones only.
+pub fn skills(skills: &[Skill]) -> Value {
+    let skills: Vec<Value> = skills
+        .iter()
+        .filter(|skill| skill.enabled)
+        .map(|skill| {
+            json!({
+                "name": skill.name,
+                "title": skill.title,
+                "description": skill.description,
+                "argument_hint": skill.argument_hint,
+            })
+        })
+        .collect();
+    json!({ "skills": skills })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agui::ChatMessage;
+
+    fn thread(id: &str, updated: i64, pinned: bool, messages: usize) -> ChatThread {
+        let mut thread = ChatThread::new(id, Timestamp(updated));
+        thread.title = format!("Chat {id}");
+        thread.pinned = pinned;
+        thread.updated_at = Timestamp(updated);
+        thread.last_message_preview = "preview".into();
+        for index in 0..messages {
+            let message = if index % 2 == 0 {
+                ChatMessage::user(
+                    format!("{id}-{index}"),
+                    format!("question {index}"),
+                    "10:00",
+                )
+            } else {
+                let mut reply =
+                    ChatMessage::user(format!("{id}-{index}"), format!("answer {index}"), "10:01");
+                reply.role = MessageRole::Assistant;
+                reply.author = "Sovra".into();
+                reply
+            };
+            thread.messages.push(message);
+        }
+        thread
+    }
+
+    #[test]
+    fn chats_are_pinned_first_then_newest_without_drafts() {
+        let threads = vec![
+            thread("old", 10, false, 2),
+            thread("new", 30, false, 2),
+            thread("pinned", 20, true, 2),
+            ChatThread::new("draft", Timestamp(40)),
+        ];
+        let value = chats(&threads, None);
+        let ids: Vec<&str> = value["chats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|chat| chat["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["pinned", "new", "old"]);
+        assert_eq!(value["total"], 3);
+        assert_eq!(value["chats"][0]["pinned"], true);
+        assert_eq!(value["chats"][0]["messages"], 2);
+        assert_eq!(value["chats"][0]["kind"], "chat");
+        assert_eq!(
+            chats(&threads, Some(1))["chats"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(
+            chats(&threads, Some(1))["total"],
+            3,
+            "the count says what is not shown"
+        );
+    }
+
+    #[test]
+    fn messages_page_backwards_from_the_newest() {
+        let thread = thread("t", 1, false, 7);
+        let newest = messages(&thread, None, Some(3));
+        let texts = |value: &Value| -> Vec<String> {
+            value["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| m["text"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(texts(&newest), ["question 4", "answer 5", "question 6"]);
+        assert_eq!(newest["before"], 4);
+        assert_eq!(newest["total"], 7);
+        assert_eq!(newest["messages"][1]["from"], "sovra");
+        assert_eq!(newest["messages"][0]["from"], "you");
+        let older = messages(&thread, Some(4), Some(3));
+        assert_eq!(texts(&older), ["answer 1", "question 2", "answer 3"]);
+        assert_eq!(older["before"], 1);
+        let oldest = messages(&thread, Some(1), Some(3));
+        assert_eq!(texts(&oldest), ["question 0"]);
+        assert!(oldest["before"].is_null(), "nothing further back");
+        assert_eq!(
+            messages(&thread, Some(99), Some(2))["messages"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn queries_are_bounded() {
+        assert!(DataQuery::Chats { limit: None }.validate().is_ok());
+        assert!(
+            DataQuery::Chats {
+                limit: Some(MAX_PAGE)
+            }
+            .validate()
+            .is_ok()
+        );
+        assert!(DataQuery::Chats { limit: Some(0) }.validate().is_err());
+        assert!(
+            DataQuery::Chats {
+                limit: Some(MAX_PAGE + 1)
+            }
+            .validate()
+            .is_err()
+        );
+        let messages = |chat: &str| DataQuery::Messages {
+            chat: chat.into(),
+            before: None,
+            limit: None,
+        };
+        assert!(messages("chat-1").validate().is_ok());
+        assert!(messages("").validate().is_err());
+        assert!(messages("a\nb").validate().is_err());
+        assert!(
+            messages(&"x".repeat(MAX_CHAT_ID_BYTES + 1))
+                .validate()
+                .is_err()
+        );
+        assert!(serde_json::from_str::<DataQuery>(r#"{"kind":"chats","extra":1}"#).is_err());
+        assert_eq!(
+            serde_json::to_value(DataQuery::Skills {}).unwrap(),
+            json!({"kind": "skills"})
+        );
+    }
+
+    #[test]
+    fn skills_list_only_enabled_ones() {
+        let mut off = crate::skills::SkillCatalog::default()
+            .skills()
+            .first()
+            .cloned()
+            .expect("a built-in skill");
+        off.enabled = false;
+        let mut on = off.clone();
+        on.enabled = true;
+        on.name = "on".into();
+        let value = skills(&[off, on]);
+        assert_eq!(value["skills"].as_array().unwrap().len(), 1);
+        assert_eq!(value["skills"][0]["name"], "on");
+    }
+}

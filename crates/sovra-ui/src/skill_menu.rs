@@ -177,7 +177,18 @@ impl Shell {
                     self.route_to_code(request, cx);
                 }
             }
-            SkillAction::CodeGoal => self.continue_in_code(format!("/goal {arguments}"), cx),
+            SkillAction::CodeGoal => {
+                let goal = format!("/goal {}", arguments.trim());
+                if sovra_core::code::goal::sets_objective(arguments) {
+                    // New work is a project of its own: Code asks where to save it
+                    // first, and never starts it in whichever project was open.
+                    self.clear_composer(window, cx);
+                    self.route_to_code(goal, cx);
+                } else {
+                    // Pause, resume, clear and show belong to the open project.
+                    self.continue_in_code(goal, cx);
+                }
+            }
             SkillAction::Training => self.select_tab(NavTab::Training, cx),
             SkillAction::Models => self.select_tab(NavTab::Models, cx),
             SkillAction::ExploreKnowledge => {

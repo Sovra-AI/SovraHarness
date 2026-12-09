@@ -1,0 +1,110 @@
+# Once a day: is a release due?
+#
+# Finished changes on main reach nobody until the package version is bumped, and
+# nothing used to say when that was overdue: 0.9.0 stayed the only download for
+# fifteen days while 173 commits waited. This asks `cargo xtask release-status`,
+# the same answer `cargo xtask ci` prints, and keeps one open issue labelled
+# `release-due` while a release is due. It closes the issue once the release is out.
+#
+# It never bumps the version or publishes anything. Cutting the release stays a
+# decision: `cargo xtask release` on a green main (docs/releasing.md).
+#
+# Optional repository variable (Settings → Secrets and variables → Actions):
+#   RELEASE_DUE_ASSIGNEES  comma-separated GitHub logins the issue is assigned to
+name: Release due
+
+on:
+  schedule:
+    - cron: "17 5 * * *" # daily, off the hour when scheduled runs queue
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-due
+  cancel-in-progress: false
+
+jobs:
+  remind:
+    name: Is a release due?
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read # the changelog and the history since the last release tag
+      issues: write # open, update and close the one reminder issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup show
+      - name: Ask whether a release is due
+        id: status
+        shell: bash
+        run: cargo xtask release-status --github-output | tee status.txt
+      - name: Open, update or close the reminder
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DUE: ${{ steps.status.outputs.due }}
+          VERDICT: ${{ steps.status.outputs.verdict }}
+          NEXT: ${{ steps.status.outputs.next }}
+          PUBLISHED: ${{ steps.status.outputs.published }}
+          DAYS: ${{ steps.status.outputs.days }}
+          WAITING: ${{ steps.status.outputs.waiting }}
+          ASSIGNEES: ${{ vars.RELEASE_DUE_ASSIGNEES }}
+        run: |
+          cat status.txt >> "$GITHUB_STEP_SUMMARY"
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --label release-due --state open \
+            --json number,title --jq '.[0] // empty')
+          number=""
+          was=""
+          if [[ -n "$existing" ]]; then
+            number=$(jq -r '.number' <<< "$existing")
+            was=$(jq -r '.title' <<< "$existing")
+          fi
+          if [[ "$DUE" != "true" ]]; then
+            if [[ -n "$number" ]]; then
+              gh issue close "$number" --repo "$GITHUB_REPOSITORY" \
+                --comment "No release is due any more: $PUBLISHED is published and the status is \`$VERDICT\`."
+            fi
+            exit 0
+          fi
+          word=due
+          [[ "$VERDICT" == "overdue" ]] && word=overdue
+          title="Release $word: $NEXT ($WAITING changes waiting, $DAYS days since $PUBLISHED)"
+          {
+            echo "Finished changes are on \`main\` that nobody can download yet."
+            echo
+            echo '```'
+            cat status.txt
+            echo '```'
+            echo
+            echo "To release, from a \`main\` whose CI is green:"
+            echo
+            echo '```sh'
+            echo "cargo xtask release"
+            echo "git add Cargo.toml Cargo.lock CHANGELOG.md"
+            echo "git commit -m \"🔖 release: SovraHarness $NEXT\""
+            echo "git push origin HEAD:main"
+            echo '```'
+            echo
+            echo "The policy is in [docs/releasing.md](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/releasing.md)."
+            echo "This issue is kept up to date daily and closes itself after the release."
+          } > body.md
+          if [[ -n "$number" ]]; then
+            gh issue edit "$number" --repo "$GITHUB_REPOSITORY" --title "$title" --body-file body.md
+            # An edit notifies nobody. Say it once when due turns into overdue.
+            if [[ "$word" == "overdue" && "$was" != "Release overdue:"* ]]; then
+              gh issue comment "$number" --repo "$GITHUB_REPOSITORY" \
+                --body "This release is now overdue: $DAYS days since $PUBLISHED."
+            fi
+            exit 0
+          fi
+          gh label create release-due --repo "$GITHUB_REPOSITORY" --color B60205 \
+            --description "Finished changes are waiting for a release" 2> /dev/null || true
+          create=(--title "$title" --body-file body.md --label release-due)
+          if [[ -n "$ASSIGNEES" ]]; then
+            create+=(--assignee "$ASSIGNEES")
+          fi
+          gh issue create --repo "$GITHUB_REPOSITORY" "${create[@]}"

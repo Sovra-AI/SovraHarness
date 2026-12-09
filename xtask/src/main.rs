@@ -18,6 +18,7 @@ mod embedder;
 mod hook;
 mod license;
 mod plugin;
+mod release;
 mod styles;
 
 use std::path::{Path, PathBuf};
@@ -34,7 +35,7 @@ cargo xtask <command>
   clean-cache  Report / reclaim Cargo target (and optional ~/.cargo) disk use when idle
                Prefer `just clear-cache` to reclaim reclaimable build artefacts
   ci           Every gate CI runs: fmt, clippy, check-deps, check-styles, check-docs, check-plugin,
-               deny, shear, tests
+               check-release, deny, shear, tests; then says whether a release is due
   fix          Auto-fix: cargo fmt + clippy --fix
   check-deps   Enforce the crate layering rules (see xtask/src/deps.rs)
   check-styles Enforce the UI colour boundary and single SVG brand asset
@@ -45,6 +46,10 @@ cargo xtask <command>
                (dev, run, ci and dist do this first; a checkout downloads it once)
   plugin-wasm  Rebuild plugin.wasm (this repository's code plugin) from examples/code-plugin
   check-plugin Check that the committed plugin.wasm is what examples/code-plugin builds to
+  release-status  Say whether a release is due, and what the next version is
+  release      Prepare the release commit: bump the version in Cargo.toml and Cargo.lock and
+               move Unreleased under it in CHANGELOG.md ([patch|minor|major] [--dry-run])
+  check-release   Check that Cargo.toml, Cargo.lock and CHANGELOG.md name the same version
 ";
 
 /// Development tools; versions match `.github/workflows/ci.yml`.
@@ -91,6 +96,9 @@ fn dispatch(args: &[String]) -> anyhow::Result<ExitCode> {
         Some("fetch-embedder") => embedder::fetch(&root()?)?,
         Some("plugin-wasm") => plugin::write(&root()?)?,
         Some("check-plugin") => plugin::check(&root()?)?,
+        Some("release-status") => release::status(&root()?, &args[1..])?,
+        Some("release") => release::prepare(&root()?, &args[1..])?,
+        Some("check-release") => release::check(&root()?)?,
         Some("help" | "-h" | "--help") | None => print!("{HELP}"),
         Some(other) => bail!("unknown command `{other}`\n\n{HELP}"),
     }
@@ -124,6 +132,7 @@ fn ci() -> anyhow::Result<()> {
     step("check-styles", || styles::check(&root()?))?;
     step("check-docs", || docs::check(&root()?))?;
     step("check-plugin", || plugin::check(&root()?))?;
+    step("check-release", || release::check(&root()?))?;
     step("deny", || cargo(&["deny", "--all-features", "check"]))?;
     step("shear", || cargo(&["shear"]))?;
     step("test", || {
@@ -134,6 +143,7 @@ fn ci() -> anyhow::Result<()> {
         }
     })?;
     println!("\nxtask ci: all gates passed");
+    release::remind(&root()?);
     Ok(())
 }
 
