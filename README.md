@@ -151,6 +151,11 @@ group's computers can join in to help, and everyone gets the finished model.
     <td width="33%" valign="top"><b>Schedules</b><br><i>"Every Monday at 9, send me the headlines."</i> Done.</td>
     <td width="33%" valign="top"><b>Connections</b><br>Google, Microsoft 365, GitHub, WhatsApp, Telegram and your own online storage.</td>
   </tr>
+  <tr>
+    <td width="33%" valign="top"><b>Decisions</b><br>Keep a company decision with its reasons and quotes. A second person accepts it.</td>
+    <td width="33%" valign="top"><b>Separate work</b><br>Keep each customer's or project's knowledge apart, and check for a clash before new work starts.</td>
+    <td width="33%" valign="top"><b>Company records</b><br>One page per supplier or tool, packs that show your working, and plans tied to your decisions.</td>
+  </tr>
 </table>
 
 <p align="center">
@@ -193,6 +198,7 @@ and press **Start training**.
 | [Choosing an AI](docs/models.md) | [Helpers and saved work](docs/teams-and-artifacts.md) | [Plugins](docs/plugins.md) |
 | [AI on your own computer](docs/local-models.md) | [Schedules](docs/schedules.md) and [Groups](docs/groups.md) | [Code workspace](docs/code-tab.md) |
 | [Settings and your data](docs/configuration.md) | [Connections](docs/connected-services.md) and [Online storage](docs/online-storage.md) | [Every guide](docs/README.md) |
+| | [Decisions](docs/decisions.md) and [Company records](docs/company-records.md) | |
 
 <details>
 <summary><b>For developers</b>: build it, change it, see how it fits together</summary>

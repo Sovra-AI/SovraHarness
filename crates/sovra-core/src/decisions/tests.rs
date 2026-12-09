@@ -26,6 +26,7 @@ fn draft() -> DecisionDraft {
             reference: "chat-one / reply-two".into(),
             passage: "Consider Acme.".into(),
         }),
+        chat_model: Some("Test model (Test)".into()),
     }
 }
 

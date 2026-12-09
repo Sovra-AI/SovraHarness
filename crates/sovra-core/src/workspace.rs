@@ -498,6 +498,8 @@ pub struct WorkspaceState {
     /// copying every record; a decision event copies it only while a reader
     /// still holds the old one.
     pub decisions: std::sync::Arc<crate::decisions::DecisionBook>,
+    /// The other company records, shared with their page the same way.
+    pub records: std::sync::Arc<crate::records::RecordBook>,
     /// Personal channel connections (`WhatsApp` Personal companion state, QR pairing, bridged messages).
     pub connections: crate::connections::ConnectionsState,
     /// The Google account, folded from [`Event::Google`].
@@ -596,6 +598,7 @@ impl WorkspaceState {
             team: crate::teams::TeamRoster::default(),
             artifacts: crate::artifacts::ArtifactLibrary::default(),
             decisions: std::sync::Arc::default(),
+            records: std::sync::Arc::default(),
             connections: crate::connections::ConnectionsState::default(),
             google: crate::google::GoogleConnection::default(),
             github: crate::github::GitHubConnection::default(),
@@ -1598,6 +1601,10 @@ impl WorkspaceState {
             }
             Event::Decisions(event) => {
                 std::sync::Arc::make_mut(&mut self.decisions).apply(event);
+                None
+            }
+            Event::Records(event) => {
+                std::sync::Arc::make_mut(&mut self.records).apply(event);
                 None
             }
             Event::Connections(connection_event) => {
