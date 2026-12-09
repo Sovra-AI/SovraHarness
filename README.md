@@ -210,8 +210,12 @@ layout, and adjustable text size. See the [getting started guide](docs/getting-s
 for a tour of the features.
 
 Asking in chat to build or change a website, app or program takes you to
-**Code** by itself, carrying your words; choose the project's folder and the
-helper starts. Type `/code` on its own for an empty start. Click the model name
+**Code** by itself, carrying your words. The first thing it asks is where to
+save the new project: a folder of its own is already suggested, so press
+**Start here**, type another place, or choose a folder, and the helper starts.
+A project that was already open is only used if you press **Keep working on …**.
+`/goal` with something to do works the same way from chat. Type `/code` on its
+own for an empty start. Click the model name
 at the bottom left to change the model you are working with.
 
 **Code** is a native coding workspace, Sovra's own take on OpenCode and the Claude

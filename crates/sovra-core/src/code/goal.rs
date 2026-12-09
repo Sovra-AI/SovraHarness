@@ -50,6 +50,15 @@ pub fn slash_input(prompt: &str) -> Option<&str> {
     (text.is_empty() || text.starts_with(char::is_whitespace)).then(|| text.trim())
 }
 
+/// Whether the words after `/goal` give the helper new work to do, as opposed to
+/// showing, pausing, resuming or clearing the goal a project already has.
+///
+/// New work typed in chat is a project of its own, so Code asks where to save it
+/// first. The controls belong to the project that is open.
+pub fn sets_objective(input: &str) -> bool {
+    matches!(parse_input(input), Ok(GoalInput::Set(_)))
+}
+
 /// Matching outer quotes are optional, including typographic quotation marks.
 pub fn parse_input(input: &str) -> Result<GoalInput, String> {
     let text = input.trim();
