@@ -14,6 +14,10 @@ package version.
 
 ## [Unreleased]
 
+- **Plugin build fix:** keep the shipped code plugin reproducible across macOS
+  and Linux after dependency updates by normalizing Cargo’s host-dependent crate
+  metadata. The byte-for-byte source check remains required.
+
 - **Dependency fix:** replace the withdrawn Serde 1.0.229 packages with 1.0.230
   so fresh dependency audits pass without allowing yanked releases.
 

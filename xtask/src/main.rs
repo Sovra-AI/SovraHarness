@@ -18,6 +18,7 @@ mod embedder;
 mod hook;
 mod license;
 mod plugin;
+mod plugin_compiler;
 mod styles;
 
 use std::path::{Path, PathBuf};
@@ -55,8 +56,13 @@ const TOOLS: &[&str] = &[
 ];
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match dispatch(&args) {
+    let result = if let Some(seed) = std::env::var_os(plugin_compiler::METADATA_ENV) {
+        plugin_compiler::run(&seed)
+    } else {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        dispatch(&args)
+    };
+    match result {
         Ok(code) => code,
         Err(error) => {
             eprintln!("xtask: {error:#}");
