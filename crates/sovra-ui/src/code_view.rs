@@ -3032,7 +3032,6 @@ impl CodeView {
                 .role(Role::RadioGroup)
                 .aria_label(readout::MODES)
                 .w_full()
-
                 .min_w_0()
                 .gap(t.space.hair)
                 .p(t.space.compact)
@@ -3261,12 +3260,13 @@ impl CodeView {
                         let id = session.id.clone();
                         move |view, _: &MoveDown, window, cx| view.recall(&id, false, window, cx)
                     }))
-                    .child(Textarea::new(&draft)
-                        .aria_label("Describe your next code change")
-                        .appearance(false)
-                        .bordered(false)
-                        .w_full(),
-                ),
+                    .child(
+                        Textarea::new(&draft)
+                            .aria_label("Describe your next code change")
+                            .appearance(false)
+                            .bordered(false)
+                            .w_full(),
+                    ),
             )
             .child(
                 h_flex()
@@ -3312,7 +3312,7 @@ impl CodeView {
                         .max_w(t.chat.column_width)
                         .min_w_0()
                         .gap(t.space.small)
-.px(t.space.medium)
+                        .px(t.space.medium)
                         .pt(t.space.small)
                         .pb(t.space.medium)
                         .children(slash_menu)
