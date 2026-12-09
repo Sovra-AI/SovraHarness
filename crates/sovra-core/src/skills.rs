@@ -34,6 +34,8 @@ pub enum SkillAction {
     Training,
     Code,
     CodeGoal,
+    /// Chooses who does the coding in the open Code project.
+    CodeHelper,
     Knowledge,
     ExploreKnowledge,
     Schedules,

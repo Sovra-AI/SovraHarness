@@ -30,7 +30,10 @@ use sovra_core::{
     code::{
         CodeCommand, CodeEvent, CodeModelChoice, CodeSessionSummary, CodeState, CodeTranscript,
         LANGUAGES, PermissionMode,
-        engine::{BUILT_IN_NAME, ENGINES, EngineAbilities, EngineOption},
+        engine::{
+            BUILT_IN_NAME, ENGINES, EngineAbilities, EngineOption, HELPER_SKILL, HelperChoice,
+            helper_choice, helper_slash_input,
+        },
     },
     models::ModelKey,
 };
@@ -749,6 +752,42 @@ impl CodeView {
         self.page == Page::Start
     }
 
+    /// `/coding-helper <words>`: chooses who does the coding in the open project,
+    /// then shows the choice under More so the result (or what is still needed) is
+    /// in front of the person. With no words it only shows the choice.
+    pub(crate) fn choose_helper(&mut self, arguments: &str, cx: &mut Context<Self>) {
+        let Some(session) = self.active(cx) else {
+            self.notice = Some("Open a project first, then choose who does its coding.".to_owned());
+            cx.notify();
+            return;
+        };
+        match helper_choice(arguments) {
+            HelperChoice::Show => {}
+            HelperChoice::Choose(engine) => {
+                let engine = engine.map(str::to_owned);
+                if engine != session.engine {
+                    self.send(
+                        CodeCommand::SetEngine {
+                            session_id: session.id,
+                            engine,
+                        },
+                        cx,
+                    );
+                }
+            }
+            HelperChoice::Unknown(words) => {
+                let names: Vec<&str> = std::iter::once(BUILT_IN_NAME)
+                    .chain(ENGINES.iter().map(|engine| engine.name))
+                    .collect();
+                self.notice = Some(format!(
+                    "Sovra doesn't know a coding helper called “{words}”. Choose one of: {}.",
+                    names.join(", ")
+                ));
+            }
+        }
+        self.show_model_choice(cx);
+    }
+
     /// Opens More on the open project, where its own model is chosen.
     pub(crate) fn show_model_choice(&mut self, cx: &mut Context<Self>) {
         // Opening a project's settings does not choose it for a request from chat:
@@ -1065,6 +1104,16 @@ impl CodeView {
         if prompt.trim().is_empty() {
             return;
         }
+        if let Some(arguments) = helper_slash_input(&prompt) {
+            // Typed here it is a choice, never a request for the helper.
+            self.choose_helper(arguments, cx);
+            if let Some(draft) = self.drafts.get(session_id) {
+                draft
+                    .input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+            }
+            return;
+        }
         if let Some(input) = sovra_core::code::goal::slash_input(&prompt) {
             if let Err(message) = sovra_core::code::goal::parse_input(input) {
                 self.notice = Some(message);
@@ -1246,6 +1295,13 @@ impl CodeView {
             (
                 "goal".into(),
                 "Keep working toward a goal · pause, resume or clear".into(),
+            ),
+        );
+        choices.insert(
+            1,
+            (
+                HELPER_SKILL.into(),
+                "Choose who does the coding · Sovra, Claude, Codex or Grok".into(),
             ),
         );
         let mut seen = BTreeSet::new();

@@ -154,6 +154,7 @@ impl Shell {
                 | SkillAction::IndexFolder
                 | SkillAction::Code
                 | SkillAction::CodeGoal
+                | SkillAction::CodeHelper
         ) {
             self.fill_composer_draft(arguments, window, cx);
         }
@@ -188,6 +189,13 @@ impl Shell {
                     // Pause, resume, clear and show belong to the open project.
                     self.continue_in_code(goal, cx);
                 }
+            }
+            SkillAction::CodeHelper => {
+                // The choice belongs to the open project; chat's box is left empty.
+                self.clear_composer(window, cx);
+                self.code_view
+                    .update(cx, |view, cx| view.choose_helper(arguments, cx));
+                self.select_tab(NavTab::Code, cx);
             }
             SkillAction::Training => self.select_tab(NavTab::Training, cx),
             SkillAction::Models => self.select_tab(NavTab::Models, cx),

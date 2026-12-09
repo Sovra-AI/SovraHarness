@@ -107,6 +107,62 @@ pub const ENGINES: &[CodeEngine] = &[
     },
 ];
 
+/// The skill that chooses who does the coding: `/coding-helper claude`.
+pub const HELPER_SKILL: &str = "coding-helper";
+
+/// What `/coding-helper <words>` asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HelperChoice {
+    /// Nothing named: show the choice.
+    Show,
+    /// A helper was named; `None` is Sovra's own.
+    Choose(Option<&'static str>),
+    /// Words Sovra could not match to a helper.
+    Unknown(String),
+}
+
+/// Reads the words after `/coding-helper`. A helper is named by its own name, its
+/// maker or the product people know it by, in any letter case.
+pub fn helper_choice(arguments: &str) -> HelperChoice {
+    let words = arguments.trim().to_lowercase();
+    let words = words
+        .trim_start_matches("use ")
+        .trim_start_matches("to ")
+        .trim_end_matches(['.', '!']);
+    if words.is_empty() {
+        return HelperChoice::Show;
+    }
+    let named = |names: &[&str]| names.contains(&words);
+    if named(&[
+        "sovra", "sovra's", "built in", "built-in", "default", "own", "yours",
+    ]) {
+        return HelperChoice::Choose(None);
+    }
+    let known: [(&str, &[&str]); 3] = [
+        ("claude", &["claude", "claude code", "anthropic"]),
+        ("codex", &["codex", "openai", "chatgpt"]),
+        ("grok", &["grok", "grok build", "xai"]),
+    ];
+    for (id, names) in known {
+        if named(names)
+            && let Some(engine) = engine(id)
+        {
+            return HelperChoice::Choose(Some(engine.id));
+        }
+    }
+    HelperChoice::Unknown(arguments.trim().chars().take(40).collect())
+}
+
+/// The words after `/coding-helper` when a message is that skill, as typed into
+/// Code's own message box.
+pub fn helper_slash_input(prompt: &str) -> Option<&str> {
+    let rest = prompt
+        .trim()
+        .strip_prefix('/')?
+        .strip_prefix(HELPER_SKILL)?;
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim())
+}
+
 /// The engine saved under `id`, if Sovra still knows it.
 pub fn engine(id: &str) -> Option<&'static CodeEngine> {
     ENGINES.iter().find(|engine| engine.id == id)
@@ -236,6 +292,45 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_helper_is_named_by_its_name_its_maker_or_its_product() {
+        assert_eq!(helper_choice(""), HelperChoice::Show);
+        assert_eq!(helper_choice("  "), HelperChoice::Show);
+        assert_eq!(
+            helper_choice("Claude"),
+            HelperChoice::Choose(Some("claude"))
+        );
+        assert_eq!(
+            helper_choice("use claude code."),
+            HelperChoice::Choose(Some("claude"))
+        );
+        assert_eq!(helper_choice("OpenAI"), HelperChoice::Choose(Some("codex")));
+        assert_eq!(helper_choice("grok"), HelperChoice::Choose(Some("grok")));
+        assert_eq!(helper_choice("Sovra"), HelperChoice::Choose(None));
+        assert_eq!(helper_choice("built in"), HelperChoice::Choose(None));
+        assert_eq!(
+            helper_choice("gemini"),
+            HelperChoice::Unknown("gemini".into())
+        );
+        for engine in ENGINES {
+            assert_eq!(
+                helper_choice(engine.name),
+                HelperChoice::Choose(Some(engine.id)),
+                "{} is chosen by its own name",
+                engine.name
+            );
+        }
+    }
+
+    #[test]
+    fn the_skill_is_recognised_in_codes_own_message_box() {
+        assert_eq!(helper_slash_input("/coding-helper"), Some(""));
+        assert_eq!(helper_slash_input(" /coding-helper  grok "), Some("grok"));
+        assert_eq!(helper_slash_input("/coding-helpers"), None);
+        assert_eq!(helper_slash_input("/goal ship it"), None);
+        assert_eq!(helper_slash_input("coding-helper grok"), None);
     }
 
     #[test]
