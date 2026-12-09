@@ -40,6 +40,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   - What a phone reads is written down in `docs/remote-control.md` ("Code on a phone")
     and kept as real observations in `crates/sovra-ui/tests/fixtures/phone/`, which the
     phone apps test against.
+- Group-runtime checks retain a group list received before a roster update,
+  so release validation does not depend on which event arrives first. The
+  fixture still waits for fresh state after another command and keeps its
+  existing time limits and assertions.
 
 - Release preparation also recognizes removal-only batches. Removing a
   capability needs a minor version before 1.0 and an explicit compatibility
