@@ -278,8 +278,9 @@ mod tests {
                 pid_arg,
             ],
             Duration::from_secs(1),
-        );
-        assert!(!probe.await, "a stalled probe must time out");
+        )
+        .await;
+        assert!(!probe, "a stalled probe must time out");
         let pid = tokio::fs::read_to_string(&pid_path)
             .await
             .expect("the probe started before timing out");
