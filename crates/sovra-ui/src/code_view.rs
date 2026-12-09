@@ -30,6 +30,7 @@ use sovra_core::{
     code::{
         CodeCommand, CodeEvent, CodeModelChoice, CodeSessionSummary, CodeState, CodeTranscript,
         LANGUAGES, PermissionMode,
+        engine::{BUILT_IN_NAME, ENGINES, EngineAbilities, EngineOption},
     },
     models::ModelKey,
 };
@@ -39,6 +40,14 @@ use crate::{
     design::{self, SovraStyled as _, Surface, TextRole},
     widgets::select::{Choice, Selector, selector},
 };
+
+/// The picker's value for Sovra's own helper; every other value is an engine id.
+const BUILT_IN_HELPER: &str = "sovra";
+/// Ids for the chosen helper's own choices, in the order it offers them.
+const ENGINE_CHOICE_FIELDS: [(&str, &str); 2] = [
+    ("code-helper-choice-1-field", "code-helper-choice-1"),
+    ("code-helper-choice-2-field", "code-helper-choice-2"),
+];
 
 gpui_kit::actions!(
     code_workspace,
@@ -145,6 +154,10 @@ struct Snapshot {
     loaded: bool,
     error: Option<String>,
     draft_error: Option<String>,
+    /// Helpers whose program is on this computer; `None` until Sovra has looked.
+    engines_found: Option<Vec<String>>,
+    /// The active project's helper's own choices.
+    engine_options: Vec<EngineOption>,
 }
 
 /// What a narrow pane shows while a file is open: the file, the board's pins or the
@@ -313,6 +326,12 @@ pub(crate) struct CodeView {
     language: Entity<Selector>,
     /// How much the helper thinks in this project.
     thinking: Entity<Selector>,
+    /// Who does the coding in this project: Sovra's own helper or another one.
+    helper: Entity<Selector>,
+    /// The chosen helper's own choices (its model, how hard it thinks) as it offers
+    /// them; `engine_options` holds the ones shown, in the same order.
+    engine_choices: [Entity<Selector>; 2],
+    engine_options: Vec<EngineOption>,
     /// The editor for the file in front, keyed by session and path.
     editor: Option<((String, String), Entity<EditorState>)>,
     /// The last finished edit the middle pane followed, so it follows each one once.
@@ -347,7 +366,39 @@ impl CodeView {
         });
         let language = selector(Vec::new(), window, cx);
         let thinking = selector(Vec::new(), window, cx);
+        let helper = selector(Vec::new(), window, cx);
+        let engine_choices = [
+            selector(Vec::new(), window, cx),
+            selector(Vec::new(), window, cx),
+        ];
         let subscriptions = vec![
+            cx.subscribe(&helper, |view, _, event, cx| {
+                let SelectEvent::Confirm(Some(value)) = event else {
+                    return;
+                };
+                if let Some(session) = view.active(cx) {
+                    let engine = (value != BUILT_IN_HELPER).then(|| value.clone());
+                    if engine != session.engine {
+                        view.send(
+                            CodeCommand::SetEngine {
+                                session_id: session.id,
+                                engine,
+                            },
+                            cx,
+                        );
+                    }
+                }
+            }),
+            cx.subscribe(&engine_choices[0], |view, _, event, cx| {
+                if let SelectEvent::Confirm(Some(value)) = event {
+                    view.set_engine_option(0, value.clone(), cx);
+                }
+            }),
+            cx.subscribe(&engine_choices[1], |view, _, event, cx| {
+                if let SelectEvent::Confirm(Some(value)) = event {
+                    view.set_engine_option(1, value.clone(), cx);
+                }
+            }),
             cx.subscribe(&thinking, |view, _, event, cx| {
                 let SelectEvent::Confirm(Some(value)) = event else {
                     return;
@@ -545,6 +596,9 @@ impl CodeView {
             folder_path,
             language,
             thinking,
+            helper,
+            engine_choices,
+            engine_options: Vec::new(),
             editor: None,
             followed_call: None,
             followed_path: None,
@@ -593,6 +647,12 @@ impl CodeView {
                 .as_ref()
                 .and_then(|s| state.draft_errors.get(&s.id))
                 .cloned(),
+            engines_found: state.engines_found.clone(),
+            engine_options: active
+                .as_ref()
+                .and_then(|s| state.engine_options.get(&s.id))
+                .cloned()
+                .unwrap_or_default(),
             active,
             rows: state
                 .sessions
@@ -847,6 +907,9 @@ impl CodeView {
             | CodeEvent::ModelChanged { .. }
             | CodeEvent::LanguageChanged { .. }
             | CodeEvent::ThinkingChanged { .. }
+            | CodeEvent::EngineChanged { .. }
+            | CodeEvent::EngineOptions { .. }
+            | CodeEvent::EnginesFound { .. }
             | CodeEvent::DeviceChanged { .. } => self.refresh.selection = true,
             CodeEvent::GoalChanged { .. }
             | CodeEvent::InstructionsLoaded { .. }
@@ -910,6 +973,26 @@ impl CodeView {
             Err(error) => self.notice = Some(error.to_string()),
         }
         cx.notify();
+    }
+
+    /// Changes one of the chosen helper's own choices, by its place in the list.
+    fn set_engine_option(&mut self, index: usize, value: String, cx: &mut Context<Self>) {
+        let (Some(session), Some(option)) = (self.active(cx), self.engine_options.get(index))
+        else {
+            return;
+        };
+        if option.current == value {
+            return;
+        }
+        let option = option.id.clone();
+        self.dispatch(
+            CodeCommand::SetEngineOption {
+                session_id: session.id,
+                option,
+                value,
+            },
+            cx,
+        );
     }
 
     /// Sends a turn command. These don't block the session controls: a turn runs
@@ -1220,6 +1303,60 @@ impl CodeView {
             return;
         }
         self.refresh.selection = false;
+        let mut helpers = vec![Choice::new(
+            BUILT_IN_HELPER,
+            &format!("{BUILT_IN_NAME} · built in"),
+        )];
+        helpers.extend(ENGINES.iter().map(|engine| {
+            // Said only once Sovra has looked, so nothing flashes "not set up".
+            let missing = snapshot
+                .engines_found
+                .as_ref()
+                .is_some_and(|found| !found.iter().any(|id| id == engine.id));
+            let title = if missing {
+                format!("{} · by {} · not set up yet", engine.name, engine.maker)
+            } else {
+                format!("{} · by {}", engine.name, engine.maker)
+            };
+            Choice::new(engine.id, &title)
+        }));
+        let chosen = snapshot
+            .active
+            .as_ref()
+            .and_then(|s| s.engine.as_deref())
+            .and_then(sovra_core::code::engine::engine)
+            .map_or(BUILT_IN_HELPER, |engine| engine.id)
+            .to_owned();
+        self.helper.update(cx, |select, cx| {
+            select.set_items(SearchableVec::new(helpers), window, cx);
+            select.set_selected_value(&chosen, window, cx);
+        });
+        self.engine_options = snapshot
+            .engine_options
+            .iter()
+            .take(self.engine_choices.len())
+            .cloned()
+            .collect();
+        for (select, option) in self.engine_choices.iter().zip(&self.engine_options) {
+            let items: Vec<Choice> = option
+                .choices
+                .iter()
+                .map(|choice| {
+                    if choice.description.is_empty() {
+                        Choice::new(&choice.value, &choice.name)
+                    } else {
+                        Choice::new(
+                            &choice.value,
+                            &format!("{} · {}", choice.name, choice.description),
+                        )
+                    }
+                })
+                .collect();
+            select.update(cx, |select, cx| {
+                select.set_items(SearchableVec::new(items), window, cx);
+                select.set_selected_value(&option.current, window, cx);
+            });
+        }
         let mut choices = vec![Choice::new("default", "Use the chat model")];
         choices.extend(self.choices.iter().map(|choice| {
             Choice::new(
@@ -1949,14 +2086,32 @@ impl CodeView {
                     ),
             );
         }
+        // Who does the coding comes first; what follows belongs to that helper.
         // Side by side when there is room; under each other when narrow.
-        panel = panel.child(
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .flex_wrap()
-                .items_start()
-                .gap(t.space.small)
+        let engine = session
+            .engine
+            .as_deref()
+            .and_then(sovra_core::code::engine::engine);
+        let abilities = EngineAbilities::of(session.engine.as_deref());
+        let mut row = h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .items_start()
+            .gap(t.space.small)
+            .child(labelled(
+                "code-helper-field",
+                "Who does the coding",
+                Select::new(&self.helper)
+                    .cursor_pointer()
+                    .id("code-helper")
+                    .accessibility_label("Who does the coding in this project")
+                    .disabled(self.pending.is_some() || snapshot_running(snapshot, &session.id))
+                    .size_full(),
+                cx,
+            ));
+        if abilities.sovra_models {
+            row = row
                 .child(labelled(
                     "code-model-field",
                     "Model",
@@ -1978,26 +2133,103 @@ impl CodeView {
                         .disabled(self.pending.is_some())
                         .size_full(),
                     cx,
-                ))
-                .child(labelled(
-                    "code-language-field",
-                    "Language for new code",
-                    Select::new(&self.language)
+                ));
+        } else {
+            let name = engine.map_or(BUILT_IN_NAME, |engine| engine.name);
+            for ((field, id), (select, option)) in ENGINE_CHOICE_FIELDS
+                .into_iter()
+                .zip(self.engine_choices.iter().zip(&self.engine_options))
+            {
+                row = row.child(labelled(
+                    field,
+                    option.name.clone(),
+                    Select::new(select)
                         .cursor_pointer()
-                        .id("code-language")
-                        .accessibility_label("Language for new code")
-                        .disabled(self.pending.is_some())
+                        .id(id)
+                        .accessibility_label(format!("{name}: {}", option.name))
+                        .disabled(snapshot_running(snapshot, &session.id))
                         .size_full(),
                     cx,
-                )),
+                ));
+            }
+        }
+        panel = panel.child(
+            row.child(labelled(
+                "code-language-field",
+                "Language for new code",
+                Select::new(&self.language)
+                    .cursor_pointer()
+                    .id("code-language")
+                    .accessibility_label("Language for new code")
+                    .disabled(self.pending.is_some())
+                    .size_full(),
+                cx,
+            )),
         );
+        if let Some(engine) = engine {
+            let missing = snapshot
+                .engines_found
+                .as_ref()
+                .is_some_and(|found| !found.iter().any(|id| id == engine.id));
+            // One plain sentence on where this helper stands, and the one thing
+            // to press when it is not ready.
+            let words = if missing {
+                format!("{} isn't set up on this computer yet.", engine.name)
+            } else if self.engine_options.is_empty() {
+                format!(
+                    "{} brings its own model. Its choices appear here after your first request.",
+                    engine.name
+                )
+            } else {
+                format!(
+                    "{} uses your own {} sign-in. Sovra's permission setting still decides what it may do.",
+                    engine.name, engine.maker
+                )
+            };
+            let mut hint = h_flex()
+                .id("code-helper-hint")
+                .test_support()
+                .role(Role::Status)
+                .aria_label(words.clone())
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .items_center()
+                .gap(t.space.small)
+                .child(
+                    div()
+                        .flex_1()
+                        .flex_basis(t.layout.card_min_width)
+                        .min_w_0()
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(words),
+                );
+            if missing {
+                hint = hint.child(
+                    design::primary_button(
+                        "code-helper-setup",
+                        format!("Set up {}", engine.name),
+                        cx,
+                    )
+                    .tooltip("Opens Plugins, where one click installs it and signs you in")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        let _ = view
+                            .shell
+                            .update(cx, |shell, cx| shell.select_tab(NavTab::Plugins, cx));
+                    })),
+                );
+            }
+            panel = panel.child(hint);
+        }
         let mut extras = h_flex()
             .w_full()
             .min_w_0()
             .flex_wrap()
             .items_center()
             .gap(t.space.small);
-        if self.choices.is_empty() {
+        if self.choices.is_empty() && abilities.sovra_models {
             extras = extras.child(
                 design::button("code-manage-models", "Set up a model", cx)
                     .ghost()
@@ -2282,14 +2514,26 @@ impl CodeView {
         });
         // What is doing the work and how hard it thinks; one click opens More to
         // change either. It gives way first when the pane is narrow.
-        let model_name = session
-            .model
-            .as_ref()
-            .map_or_else(|| "the chat model".to_owned(), |key| key.model_id.clone());
-        let setup_text = format!(
-            "{model_name} · {}",
-            sovra_core::code::code_thinking_label(session.thinking)
-        );
+        let setup_text = if let Some(engine) = session
+            .engine
+            .as_deref()
+            .and_then(sovra_core::code::engine::engine)
+        {
+            // Another helper: its name, and its own first choice (its model).
+            match snapshot.engine_options.first() {
+                Some(option) => format!("{} · {}", engine.name, option.current_name()),
+                None => engine.name.to_owned(),
+            }
+        } else {
+            let model_name = session
+                .model
+                .as_ref()
+                .map_or_else(|| "the chat model".to_owned(), |key| key.model_id.clone());
+            format!(
+                "{model_name} · {}",
+                sovra_core::code::code_thinking_label(session.thinking)
+            )
+        };
         let setup = design::button("code-setup-chip", "", cx)
             .ghost()
             .small()
@@ -2298,7 +2542,7 @@ impl CodeView {
             .justify_start()
             .icon(IconName::Settings)
             .accessibility_label(setup_text.clone())
-            .tooltip("The model and how much it thinks. Click to change them under More.")
+            .tooltip("What does the coding and how. Click to change it under More.")
             .child(
                 div()
                     .flex_1()
@@ -3055,7 +3299,7 @@ fn mode_hint(mode: PermissionMode) -> &'static str {
 /// A choice in More under the words that say what it chooses.
 fn labelled(
     id: &'static str,
-    label: &'static str,
+    label: impl Into<gpui_kit::SharedString>,
     control: impl IntoElement,
     cx: &App,
 ) -> impl IntoElement {
@@ -3071,7 +3315,7 @@ fn labelled(
             div()
                 .sovra_text(TextRole::Caption, cx)
                 .text_color(t.text_secondary)
-                .child(label),
+                .child(label.into()),
         )
         .child(
             div()
@@ -3080,6 +3324,15 @@ fn labelled(
                 .h(t.layout.control_height)
                 .child(control),
         )
+}
+
+/// Whether the helper is working in `session_id` right now; who codes and how can
+/// only change between requests.
+fn snapshot_running(snapshot: &Snapshot, session_id: &str) -> bool {
+    snapshot
+        .rows
+        .iter()
+        .any(|row| row.id == session_id && row.running)
 }
 
 /// A short, stable id for a mode's button.
@@ -3114,6 +3367,10 @@ fn acknowledges(command: &CodeCommand, event: &CodeEvent) -> bool {
         | (
             CodeCommand::SetModel { session_id: a, .. },
             CodeEvent::ModelChanged { session_id: b, .. },
+        )
+        | (
+            CodeCommand::SetEngine { session_id: a, .. },
+            CodeEvent::EngineChanged { session_id: b, .. },
         )
         | (
             CodeCommand::SetLanguage { session_id: a, .. },
