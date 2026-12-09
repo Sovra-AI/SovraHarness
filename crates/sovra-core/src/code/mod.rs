@@ -241,6 +241,12 @@ pub enum CodeCommand {
     Open {
         folder: String,
     },
+    /// Asks where a new project called `name` (a
+    /// [`crate::coding::project_folder_name`]) could be saved. Nothing is made: the
+    /// answer is a folder that does not exist yet, for the person to accept or change.
+    SuggestFolder {
+        name: String,
+    },
     Resume {
         session_id: String,
     },
@@ -460,6 +466,12 @@ pub enum CodeEvent {
         sandboxed: bool,
     },
     Opened(CodeSessionSummary),
+    /// The answer to [`CodeCommand::SuggestFolder`]: a full path, not on disk yet,
+    /// where the new project `name` could be saved.
+    FolderSuggested {
+        name: String,
+        folder: String,
+    },
     /// A saved conversation restored after a process restart or archive.
     ConversationRestored {
         session_id: String,
@@ -936,7 +948,9 @@ impl CodeState {
                 transcript.running = true;
                 transcript.notice("Continuing after a background command finished…");
             }
-            CodeEvent::SessionIdle { .. } => {}
+            // A suggested folder fills the Start page's folder box; no project
+            // changes until the person accepts a folder.
+            CodeEvent::SessionIdle { .. } | CodeEvent::FolderSuggested { .. } => {}
             CodeEvent::Delta {
                 session_id,
                 thinking,

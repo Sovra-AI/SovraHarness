@@ -4,7 +4,7 @@ All notable changes to SovraHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/). A push to `main` that updates the downloadable executables bumps the
 package version above the one already published on the GitHub Release and
-Velopack feed (see [README → Shipping](README.md#shipping)). A matching
+Velopack feed (see the [release guide](docs/releasing.md)). A matching
 `vX.Y.Z` tag publishes the same version. The version is never the branch
 name `main`. Installed apps do not yet check that feed.
 
@@ -32,6 +32,37 @@ package version.
   Claude, Codex and Grok get the same search, shown as the same **Search memory** step
   and never needing approval, through a tool server on this computer only that is
   protected by a secret made fresh each time Sovra starts.
+- **A coding project started from chat asks where to save it first.** Ask chat
+  to build something, or type `/goal` with something to do, and Code opens on
+  **Where should this be saved?** with a new folder of its own already suggested
+  (under `Sovra Projects`, named after your words, never one that already
+  exists). Press **Start here**, type another place, or choose a folder; nothing
+  is made until you do. **Keep working on …** is still there for when you did
+  mean the project that was open.
+- **Fixed: a `/goal` typed in chat started in whichever project was open.** It
+  now waits for its own folder like any other new work. `/goal pause`, `resume`,
+  `continue` and `clear` still go to the open project, because they are about it.
+- **Fixed: a request from chat could land in an old project.** The Start page
+  now gives way only to the project you choose there. A project that opens
+  without being chosen stays behind it, and going back to the open project with
+  **New** leaves your words in its box unsent.
+
+- **For contributors:** coding agents follow one worktree-first workflow in
+  `AGENTS.md`, with shared engineering rules across Codex, Claude Code, Cursor,
+  Gemini CLI, Copilot and other compatible tools. The development guide explains
+  how each tool loads the rules and how to verify the task's worktree before edits.
+  The shared product principles require ease of use for people with no technical
+  knowledge, deliberate review of the complete UI/UX, constructive pushback when
+  a better approach exists, and Skills-page discovery plus working `/<skill>`
+  shortcuts for meaningful user-facing capabilities.
+
+- **A new front page for the project.** The README is now a short page anyone can
+  follow: what Sovra is in one sentence, real pictures of the app, a download button
+  for each system, and four plain sections (it's yours, share what you know, add
+  plugins, train your own AI). The detail it used to carry moved into the guides: how
+  the Code workspace works (how much the helper asks, approval cards, settings files,
+  running without a window) is in the [Code tab guide](docs/code-tab.md#working-in-the-code-workspace),
+  and installing a release is in [Getting started](docs/getting-started.md#install-sovra).
 - **Auto in Code stops asking about every step.** With **Auto** chosen, the helper
   still asked before every read, list, search and command that touched a folder
   outside the project, so a project that needed to look at two other folders asked
@@ -71,6 +102,15 @@ package version.
   `dev`, `run` and `ci` fetch it once per checkout and carry on without it when
   offline; `dist` and the Release workflow refuse to build without it. New crate
   `sovra-embed`.
+
+- **Fixed: a phone on mobile data connected but showed no chats or pages.** Away
+  from home the phone reaches your computer through a shared public relay, which
+  slows down a connection that sends too much. Every couple of seconds the computer
+  was sending the phone a description of its whole window, about 180 KB each time,
+  so the relay throttled it and the answers arrived too late. That description is now
+  about a fifth of the size, and when nothing on screen has changed the computer
+  says so in a few bytes instead of sending it again. Phones that have not been
+  updated get the smaller description too.
 
 - **Docs:** the plugin guide's table of official plugins lists all five. Raspberry
   Pi, BeagleBone and Small boards were missing. A leftover merge marker above

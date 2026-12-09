@@ -5,12 +5,30 @@ details and working with your files. Your choice of model determines where chat
 content is processed: a cloud connection sends it to that provider; a local
 model runs on its configured computer.
 
+## Install Sovra
+
+The [project page](../README.md) has a download button for each system. They
+fetch the newest installer from
+[GitHub Releases](https://github.com/Sovra-AI/SovraHarness/releases):
+
+| Your computer | File |
+| --- | --- |
+| Mac with an Apple chip | `SovraHarness-osx-Setup.pkg` |
+| Windows, 64-bit | `SovraHarness-win-Setup.exe` |
+| Linux, 64-bit | `SovraHarness.AppImage` |
+
+Whether an installer is signed depends on the credentials available for that
+build, so your computer may ask you to confirm before opening it; check the
+release's notes. Sovra does not check for updates by itself: come back to the
+releases page for a newer version (see the [roadmap](roadmap.md)).
+
 ## Launch and sign in
 
 For a source checkout, follow [Native development](development.md) to install
 the build prerequisites and run `cargo xtask dev`. Installed builds can be
 launched normally. The interface starts in English; the sign-in screen and Settings include a language
-picker and **Text size** from 75–200%.
+picker and **Text size** from 75–200%. Choosing Arabic switches the whole
+interface to a right-to-left layout.
 
 On a fresh workspace, create a local account with your name, or choose
 **Continue as guest** and use Sovra without a name, email, or password. Email

@@ -360,6 +360,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::FileFailed { session_id, .. }
         | CodeEvent::Notice { session_id, .. } => Some(session_id),
         CodeEvent::Loaded { .. }
+        | CodeEvent::FolderSuggested { .. }
         | CodeEvent::BoardAccess { .. }
         | CodeEvent::EnginesFound { .. }
         | CodeEvent::Error(_) => None,

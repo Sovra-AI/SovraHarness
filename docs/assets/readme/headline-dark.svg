@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 290" width="1200" height="290" role="img" aria-labelledby="title">
+  <title id="title">Sovra. Your AI. Your computer. Your rules.</title>
+  <defs>
+    <linearGradient id="ink" x1="0.2" y1="0" x2="0.8" y2="0">
+      <stop class="from" offset="0" stop-color="#b98cf0"/>
+      <stop class="to" offset="1" stop-color="#7f8cff"/>
+    </linearGradient>
+  </defs>
+  <style>
+    text {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+      text-anchor: middle;
+    }
+    .name {
+      font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: 0.5em;
+      fill: #b98cf0;
+    }
+    .line {
+      font-size: 84px;
+      font-weight: 800;
+      letter-spacing: -0.022em;
+      word-spacing: 0.04em;
+      fill: #eff0f5;
+    }
+    .yours { fill: url(#ink); }
+    .rule { stroke: #b98cf0; stroke-opacity: 0.4; stroke-width: 2; stroke-linecap: round; }
+    .from { animation: from 8s ease-in-out infinite; }
+    .to { animation: to 8s ease-in-out infinite; }
+    @keyframes from { 50% { stop-color: #7f8cff; } }
+    @keyframes to { 50% { stop-color: #c9a6ff; } }
+    @media (prefers-reduced-motion: reduce) {
+      .from, .to { animation: none; }
+    }
+  </style>
+  <line class="rule" x1="452" y1="35" x2="502" y2="35"/>
+  <line class="rule" x1="698" y1="35" x2="748" y2="35"/>
+  <text class="name" x="606" y="43">SOVRA</text>
+  <text class="line" x="600" y="150">Your AI. Your computer.</text>
+  <text class="line yours" x="600" y="250">Your rules.</text>
+</svg>
