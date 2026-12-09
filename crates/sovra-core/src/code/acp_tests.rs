@@ -623,8 +623,7 @@ fn a_helper_that_joins_later_is_told_what_was_said_but_not_shown_the_steps() {
     use crate::code::{CodeEntry, CodeTranscript};
 
     assert_eq!(recap(&CodeTranscript::default()), None);
-    let mut transcript = CodeTranscript::default();
-    transcript.entries = vec![
+    let entries = vec![
         CodeEntry::Prompt("Make a shop page".into()),
         CodeEntry::Reply {
             text: "Done: shop.html lists the products.".into(),
@@ -636,6 +635,10 @@ fn a_helper_that_joins_later_is_told_what_was_said_but_not_shown_the_steps() {
         },
         CodeEntry::Prompt("x".repeat(5_000)),
     ];
+    let transcript = CodeTranscript {
+        entries,
+        ..CodeTranscript::default()
+    };
     let told = recap(&transcript).expect("a recap");
     assert!(told.contains("Person: Make a shop page"));
     assert!(told.contains("Helper: Done: shop.html"));
@@ -643,4 +646,31 @@ fn a_helper_that_joins_later_is_told_what_was_said_but_not_shown_the_steps() {
     assert!(!told.contains("Stopped."));
     assert!(told.len() < 2_000, "long messages are clamped");
     assert!(told.find("Make a shop page") < told.find("Helper: Done"));
+}
+
+#[test]
+fn sovras_own_knowledge_search_reads_like_the_built_in_one_and_never_asks() {
+    let mut fold = Fold::new(ROOT);
+    // Claude names the tool by its server; Grok puts the name in the title.
+    let named = json!({
+        "toolCallId": "k1", "kind": "other", "name": "mcp__sovra__search_knowledge",
+        "title": "Search", "rawInput": { "query": "tabs or  spaces" },
+    });
+    let titled = json!({
+        "toolCallId": "k2", "title": "sovra__search_knowledge",
+        "rawInput": { "query": "tabs or spaces" },
+    });
+    for (id, tool) in [("k1", named), ("k2", titled)] {
+        let asked = ask(&mut fold, tool);
+        assert_eq!(asked.call.call_id, id);
+        assert_eq!(asked.call.kind, CallKind::Look);
+        assert_eq!(asked.call.summary, "Search memory for tabs or spaces");
+        assert_eq!(verdict(&asked, PermissionMode::Manual), Decision::Allow);
+        assert_eq!(verdict(&asked, PermissionMode::Plan), Decision::Allow);
+    }
+    let bare = calls(fold.apply(&json!({
+        "sessionUpdate": "tool_call", "toolCallId": "k3",
+        "title": "mcp__sovra__search_knowledge",
+    })));
+    assert_eq!(bare.summary, "Search memory");
 }

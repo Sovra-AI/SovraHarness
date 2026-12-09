@@ -28,6 +28,10 @@ pub const MAX_OPEN_CALLS: usize = 512;
 /// One line from an engine is read up to this size; a longer one is dropped.
 pub const MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
 
+/// Sovra's own knowledge search, as engines name it once it is handed to them
+/// (`mcp__sovra__search_knowledge`, `sovra__search_knowledge`).
+const KNOWLEDGE_TOOL: &str = "search_knowledge";
+
 /// The JSON-RPC error an engine answers with when nobody is signed in.
 const AUTH_REQUIRED: i64 = -32000;
 
@@ -466,6 +470,9 @@ struct Partial {
     output: String,
     asking: Option<String>,
     refused: Option<(CallState, Option<String>)>,
+    /// The step is Sovra's own knowledge search, and what it looks for.
+    knowledge: bool,
+    query: Option<String>,
 }
 
 /// One session's updates folded into Code page steps. Kept for the session, so a
@@ -608,6 +615,19 @@ impl Fold {
         {
             partial.command = Some(command.to_owned());
         }
+        if [text(update, "title"), text(update, "name")]
+            .into_iter()
+            .flatten()
+            .any(|name| name.contains(KNOWLEDGE_TOOL))
+        {
+            partial.knowledge = true;
+        }
+        if let Some(query) = raw
+            .and_then(|raw| text(raw, "query"))
+            .filter(|query| !query.trim().is_empty())
+        {
+            partial.query = Some(query.to_owned());
+        }
         let locations: Vec<String> = list(update, "locations")
             .iter()
             .filter_map(|location| text(location, "path"))
@@ -649,6 +669,7 @@ impl Fold {
 
     fn row(&self, partial: &Partial) -> CodeCall {
         let kind = match partial.kind.as_str() {
+            _ if partial.knowledge => CallKind::Look,
             "edit" | "delete" | "move" => CallKind::Change,
             "execute" => CallKind::Command,
             "read" | "search" | "fetch" | "think" => CallKind::Look,
@@ -671,7 +692,13 @@ impl Fold {
                 None,
             ),
         };
-        let summary = if let (Some(command), CallKind::Command) = (&partial.command, kind) {
+        let summary = if partial.knowledge {
+            // The same words Sovra's own helper uses for the same search.
+            match &partial.query {
+                Some(query) => format!("Search memory for {}", one_line(query)),
+                None => "Search memory".to_owned(),
+            }
+        } else if let (Some(command), CallKind::Command) = (&partial.command, kind) {
             format!("Run {}", one_line(command))
         } else {
             let title = one_line(&partial.title.replace('`', ""));
@@ -715,6 +742,15 @@ impl Fold {
 
     fn actions(&self, partial: &Partial) -> Vec<ToolAction> {
         let paths = || partial.paths.iter().map(|path| resolve(&self.root, path));
+        if partial.knowledge {
+            // Reading what Sovra remembers is checked as the built-in helper's
+            // own search is.
+            return vec![ToolAction::Tool {
+                action: "knowledge".to_owned(),
+                resource: partial.query.clone().unwrap_or_default(),
+                read_only: true,
+            }];
+        }
         match partial.kind.as_str() {
             "edit" | "delete" | "move" => {
                 let edits: Vec<_> = paths().map(ToolAction::Edit).collect();

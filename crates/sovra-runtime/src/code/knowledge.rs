@@ -437,4 +437,4 @@ async fn serve(
 
 #[cfg(test)]
 #[path = "knowledge_tests.rs"]
-mod tests;
+pub(super) mod tests;

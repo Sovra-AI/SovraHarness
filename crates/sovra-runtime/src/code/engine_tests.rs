@@ -707,3 +707,84 @@ fn context_says_only_what_there_is_to_say() {
     assert!(told.contains("search_knowledge"));
     assert!(told.ends_with("Earlier"));
 }
+
+/// Drives a real engine installed and signed in on this computer, with the real
+/// knowledge tool server. Run by hand, naming the engine:
+/// `SOVRA_LIVE_ENGINE=grok cargo test -p sovra-runtime --lib live_engine -- --ignored`
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a signed-in engine on this computer and uses its account"]
+async fn live_engine_searches_knowledge_and_writes_a_file() {
+    let id = std::env::var("SOVRA_LIVE_ENGINE").expect("name an engine in SOVRA_LIVE_ENGINE");
+    let engine = sovra_core::code::engine::engine(&id).expect("a known engine");
+    let folder = tempfile::tempdir().expect("a folder");
+    let root = folder
+        .path()
+        .canonicalize()
+        .expect("a real path")
+        .to_string_lossy()
+        .into_owned();
+    let handle = tokio::runtime::Handle::current();
+    let knowledge = crate::code::knowledge::Knowledge::new(
+        Arc::new(crate::code::knowledge::tests::Empty),
+        crate::remembering::MemoryControl::new(),
+        None,
+    );
+    let server = crate::code::knowledge::Server::start(knowledge, &handle)
+        .await
+        .expect("the knowledge server");
+    let servers = [server.tool()];
+    let (session, _options) = EngineSession::start(Start {
+        engine,
+        folder: &root,
+        environment: None,
+        resume: None,
+        servers: &servers,
+        spawner: &handle,
+        version: env!("CARGO_PKG_VERSION"),
+    })
+    .await
+    .expect("the engine started");
+
+    let (events, seen) = async_channel::unbounded();
+    let (name, _named) = async_channel::unbounded();
+    let shared = Arc::new(Shared::new("live", &root, PermissionMode::Auto));
+    let result = tokio::time::timeout(
+        Duration::from_secs(300),
+        session.run(Turn {
+            shared,
+            events: events.into(),
+            mode: PermissionMode::Auto,
+            os: HostOs::current(),
+            context: super::context(None, None, true, None),
+            prompt: "First use the search_knowledge tool to look up \"favourite editor\". Then create a file named hello.txt in this folder containing the single word hi. Answer in one short sentence.".into(),
+            named: name,
+        }),
+    )
+    .await
+    .expect("the request finished in time");
+    let mut rows = Vec::new();
+    let mut said = String::new();
+    while let Ok(Event::Code(event)) = seen.try_recv() {
+        match event {
+            CodeEvent::Call { call, .. } => {
+                rows.push(format!("{:?} {}", call.state, call.summary));
+            }
+            CodeEvent::Delta {
+                thinking: false,
+                text,
+                ..
+            } => said.push_str(&text),
+            _ => {}
+        }
+    }
+    assert_eq!(result, Ok(()), "rows: {rows:#?}\nsaid: {said}");
+    assert!(
+        folder.path().join("hello.txt").is_file(),
+        "no file written. rows: {rows:#?}\nsaid: {said}"
+    );
+    assert!(
+        rows.iter().any(|row| row.contains("Search memory")),
+        "the knowledge search never ran. rows: {rows:#?}\nsaid: {said}"
+    );
+    assert!(!said.trim().is_empty(), "the engine said nothing");
+}

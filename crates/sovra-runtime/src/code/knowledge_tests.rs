@@ -18,7 +18,7 @@ fn unused<T>() -> Result<T, MemoryError> {
 }
 
 /// A store nothing is saved in; the searches here never reach it.
-struct Empty;
+pub(in crate::code) struct Empty;
 
 #[async_trait::async_trait]
 impl MemoryStore for Empty {
