@@ -276,7 +276,7 @@ fn company_records_keep_walls_check_new_work_and_stay_tied_across_a_restart() {
             assert_eq!(records.len(), 1);
             assert!(records[0].hidden);
             assert!(!records[0].title.contains("Acme"));
-            assert!(records[0].lists.is_empty());
+            assert_eq!(records[0].lists, Vec::<Vec<String>>::new());
         }
         other => panic!("work is listed: {other:?}"),
     }
