@@ -713,6 +713,10 @@ fn context_says_only_what_there_is_to_say() {
 /// `SOVRA_LIVE_ENGINE=grok cargo test -p sovra-runtime --lib live_engine -- --ignored`
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a signed-in engine on this computer and uses its account"]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a hand-run test is told which engine to drive through the environment"
+)]
 async fn live_engine_searches_knowledge_and_writes_a_file() {
     let id = std::env::var("SOVRA_LIVE_ENGINE").expect("name an engine in SOVRA_LIVE_ENGINE");
     let engine = sovra_core::code::engine::engine(&id).expect("a known engine");

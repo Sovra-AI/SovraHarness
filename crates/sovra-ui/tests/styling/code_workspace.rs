@@ -2614,6 +2614,10 @@ fn another_helper_is_chosen_under_more_and_says_where_it_stands_at_every_size(
             window.render_frame(cx);
             reveal(window, "code-strip-scroll", "code-helper", cx);
             assert!(window.find("code-helper").visible());
+            assert_eq!(
+                window.find("code-helper").label(),
+                Some("Who does the coding: Sovra")
+            );
             reveal(window, "code-strip-scroll", "code-model", cx);
             reveal(window, "code-strip-scroll", "code-thinking-level", cx);
             assert!(window.try_find("code-helper-hint").is_none());
@@ -2696,9 +2700,19 @@ fn another_helper_is_chosen_under_more_and_says_where_it_stands_at_every_size(
             window.render_frame(cx);
             reveal(window, "code-strip-scroll", "code-helper-choice-1", cx);
             reveal(window, "code-strip-scroll", "code-helper-choice-2", cx);
+            // Each setting is named with its current choice, which is how a paired
+            // phone lists the project's settings.
+            assert_eq!(
+                window.find("code-helper").label(),
+                Some("Who does the coding: Grok")
+            );
             assert_eq!(
                 window.find("code-helper-choice-1").label(),
-                Some("Grok: Model")
+                Some("Model: Grok 4.7")
+            );
+            assert_eq!(
+                window.find("code-helper-choice-2").label(),
+                Some("Reasoning Effort: High")
             );
             reveal(window, "code-strip-scroll", "code-helper-hint", cx);
             assert!(

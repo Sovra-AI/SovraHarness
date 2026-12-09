@@ -228,6 +228,12 @@ and the memory search it hands to the helper: a tool server on this computer's
 loopback address only, behind a secret made fresh each time Sovra starts
 (`crates/sovra-runtime/src/code/knowledge.rs`).
 
+On a paired phone the same choices appear. Each setting under **More** is named with
+its current choice (`Who does the coding: Grok`, `Model: Grok 4.7`), which is how the
+phone apps list a project's settings, so the helper picker and the helper's own choices
+show there without a change to the apps. Steps, plans, approval cards, **Stop** and
+**Undo** are the same events as for Sovra's own helper.
+
 To try a real helper from a checkout, with it installed and signed in:
 
 ```sh

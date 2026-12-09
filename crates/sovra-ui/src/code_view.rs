@@ -2105,7 +2105,12 @@ impl CodeView {
                 Select::new(&self.helper)
                     .cursor_pointer()
                     .id("code-helper")
-                    .accessibility_label("Who does the coding in this project")
+                    // Named with its current choice, as a paired phone and a screen
+                    // reader read every setting here: `Who does the coding: Grok`.
+                    .accessibility_label(format!(
+                        "Who does the coding: {}",
+                        engine.map_or(BUILT_IN_NAME, |engine| engine.name)
+                    ))
                     .disabled(self.pending.is_some() || snapshot_running(snapshot, &session.id))
                     .size_full(),
                 cx,
@@ -2135,7 +2140,6 @@ impl CodeView {
                     cx,
                 ));
         } else {
-            let name = engine.map_or(BUILT_IN_NAME, |engine| engine.name);
             for ((field, id), (select, option)) in ENGINE_CHOICE_FIELDS
                 .into_iter()
                 .zip(self.engine_choices.iter().zip(&self.engine_options))
@@ -2146,7 +2150,7 @@ impl CodeView {
                     Select::new(select)
                         .cursor_pointer()
                         .id(id)
-                        .accessibility_label(format!("{name}: {}", option.name))
+                        .accessibility_label(format!("{}: {}", option.name, option.current_name()))
                         .disabled(snapshot_running(snapshot, &session.id))
                         .size_full(),
                     cx,
