@@ -14,6 +14,10 @@ package version.
 
 ## [Unreleased]
 
+- **Dependency maintenance:** apply the grouped Rust patch updates for error handling,
+  file discovery, SHA-256, property lists, bidirectional text, local storage and
+  WebAssembly execution.
+
 - **Dependency maintenance:** validate plugin schemas with jsonschema 0.63.2;
   schema checks remain offline.
 
