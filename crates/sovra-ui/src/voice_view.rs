@@ -146,7 +146,7 @@ impl Shell {
     }
 }
 
-pub(crate) fn microphone(shell: &Shell, cx: &Context<Shell>) -> impl IntoElement + use<> {
+pub(crate) fn microphone(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
     let recording = shell.voice.state.activity == VoiceActivity::Recording;
     let inline = is_dictating(&shell.voice.state.activity);
     let busy = shell.voice.state.download.is_some()
@@ -181,6 +181,14 @@ pub(crate) fn microphone(shell: &Shell, cx: &Context<Shell>) -> impl IntoElement
                 shell.start_dictation(cx);
             }
         }));
+    // A popover opens on mouse-down and moves focus before the button's click.
+    // Direct recording controls must complete their click without opening a panel.
+    if inline
+        || (shell.voice.pending.is_some() && !shell.voice.state.can_retry)
+        || (shell.voice.state.ready() && !busy && !shell.voice.open)
+    {
+        return trigger.into_any_element();
+    }
     let view = cx.entity().downgrade();
     Popover::new("voice-popover")
         .anchor(Anchor::BottomRight)
@@ -217,6 +225,7 @@ pub(crate) fn microphone(shell: &Shell, cx: &Context<Shell>) -> impl IntoElement
             })
             .unwrap_or_else(|_| gpui_kit::div().into_any_element())
         })
+        .into_any_element()
 }
 
 fn is_dictating(activity: &VoiceActivity) -> bool {
