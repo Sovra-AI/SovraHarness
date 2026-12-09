@@ -109,23 +109,27 @@ fn workspace_samples_require_review_and_open_at_supported_sizes(cx: &mut TestApp
                     assert!(bounds.left() >= px(0.) && bounds.right() <= px(width));
                     assert!(bounds.top() >= px(0.) && bounds.bottom() <= px(height));
                 }
-                window.click("plugin-workspace-back", cx);
-                window.render_frame(cx);
-                for id in ["plugin-workspace-confirm-exit", "plugin-workspace-keep"] {
-                    let bounds = window.find(id).bounds();
-                    assert!(bounds.size.width > px(0.) && bounds.size.height > px(0.));
-                    assert!(
-                        bounds.left() >= px(0.) && bounds.right() <= px(width),
-                        "{id} is outside the window at {scale}% {mode:?}"
-                    );
-                    assert!(
-                        bounds.top() >= px(0.) && bounds.bottom() <= px(height),
-                        "{id} is outside the window at {scale}% {mode:?}"
-                    );
+                for trigger in ["plugin-workspace-back", "plugin-workspace-reopen"] {
+                    window.click(trigger, cx);
+                    window.render_frame(cx);
+                    for id in ["plugin-workspace-confirm-exit", "plugin-workspace-keep"] {
+                        let bounds = window.find(id).bounds();
+                        assert!(bounds.size.width > px(0.) && bounds.size.height > px(0.));
+                        assert!(
+                            bounds.left() >= px(0.) && bounds.right() <= px(width),
+                            "{id} is outside the window after {trigger} at {scale}% {mode:?}: {bounds:?}"
+                        );
+                        assert!(
+                            bounds.top() >= px(0.) && bounds.bottom() <= px(height),
+                            "{id} is outside the window after {trigger} at {scale}% {mode:?}: {bounds:?}"
+                        );
+                    }
+                    assert!(window.try_find("plugin-workspace-view").is_none());
+                    window.click("plugin-workspace-keep", cx);
+                    window.render_frame(cx);
+                    assert!(window.try_find("plugin-workspace-view").is_some());
+                    assert!(window.find(trigger).bounds().size.width > px(0.));
                 }
-                window.click("plugin-workspace-keep", cx);
-                window.render_frame(cx);
-                assert!(window.find("plugin-workspace-reopen").bounds().size.width > px(0.));
                 window.remove_window();
             })
             .unwrap();

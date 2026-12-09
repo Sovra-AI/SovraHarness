@@ -83,6 +83,10 @@ pub(crate) struct PluginBrowser {
 }
 
 impl PluginBrowser {
+    pub(crate) fn workspace_confirmation_open(&self) -> bool {
+        self.workspace_exit.is_some()
+    }
+
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Find a plugin by name or words"));
@@ -328,6 +332,65 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
     if let Some((id, view)) = &shell.plugins.workspace {
         let id = id.clone();
+        if let Some(exit) = shell.plugins.workspace_exit {
+            // Give the confirmation the pane while retaining the browser entity
+            // and its draft. Its actions must fit even at 200% in a short window.
+            return v_flex()
+                .size_full()
+                .min_w_0()
+                .min_h_0()
+                .p(t.space.small)
+                .gap(t.space.small)
+                .child(
+                    div()
+                        .id("plugin-workspace-exit-message")
+                        .test_support()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .sovra_text(TextRole::Body, cx)
+                        .child("Save unfinished changes in the workspace before continuing."),
+                )
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .flex_wrap()
+                        .flex_shrink_0()
+                        .gap(t.space.small)
+                        .child(
+                            design::button("plugin-workspace-keep", "Keep working", cx).on_click(
+                                cx.listener(|shell, _, _, cx| {
+                                    shell.plugins.workspace_exit = None;
+                                    cx.notify();
+                                }),
+                            ),
+                        )
+                        .child(
+                            design::button(
+                                "plugin-workspace-confirm-exit",
+                                match exit {
+                                    WorkspaceExit::Back => "Close workspace",
+                                    WorkspaceExit::Reopen => "Reopen workspace",
+                                },
+                                cx,
+                            )
+                            .on_click(cx.listener(
+                                move |shell, _, _, cx| {
+                                    match exit {
+                                        WorkspaceExit::Back => shell.close_plugin_workspace(),
+                                        WorkspaceExit::Reopen => {
+                                            shell.open_plugin_workspace(id.clone(), cx);
+                                        }
+                                    }
+                                    cx.notify();
+                                },
+                            )),
+                        ),
+                )
+                .into_any_element();
+        }
         return v_flex()
             .size_full()
             .min_w_0()
@@ -364,50 +427,6 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         ),
                     ),
             )
-            .children(shell.plugins.workspace_exit.map(|exit| {
-                let id = id.clone();
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .flex_wrap()
-                    .flex_shrink_0()
-                    .p(t.space.small)
-                    .gap(t.space.small)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .sovra_text(TextRole::Body, cx)
-                            .child("Save unfinished changes in the workspace before continuing."),
-                    )
-                    .child(
-                        design::button("plugin-workspace-keep", "Keep working", cx).on_click(
-                            cx.listener(|shell, _, _, cx| {
-                                shell.plugins.workspace_exit = None;
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .child(
-                        design::button(
-                            "plugin-workspace-confirm-exit",
-                            match exit {
-                                WorkspaceExit::Back => "Close workspace",
-                                WorkspaceExit::Reopen => "Reopen workspace",
-                            },
-                            cx,
-                        )
-                        .on_click(cx.listener(move |shell, _, _, cx| {
-                            match exit {
-                                WorkspaceExit::Back => shell.close_plugin_workspace(),
-                                WorkspaceExit::Reopen => {
-                                    shell.open_plugin_workspace(id.clone(), cx);
-                                }
-                            }
-                            cx.notify();
-                        })),
-                    )
-            }))
             .child(view.clone())
             .into_any_element();
     }
