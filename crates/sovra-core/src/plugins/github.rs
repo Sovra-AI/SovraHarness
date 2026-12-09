@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use super::{
     CODE_API_VERSION, CODE_MANIFEST_PATH, CODE_MODULE_PATH, CodeChanges, CodeManifest,
     InstalledPlugin, MAX_MODULE_BYTES, PluginEntry, PluginPackage, PluginService, PluginSkill,
-    check_download_url, check_update, error, short_text,
+    WORKSPACE_API_VERSION, WORKSPACE_MANIFEST_PATH, WorkspaceManifest, check_download_url,
+    check_update, error, short_text,
 };
 use crate::skills::{MAX_SKILL_BYTES, SkillError, valid_name};
 
@@ -200,6 +201,9 @@ pub struct RepositoryPlan {
     pub manifests: Vec<String>,
     /// `plugin.wasm`, downloaded only when `sovra-plugin.json` sits beside it.
     pub module: Option<String>,
+    /// Available workspace paths and declared sizes. Only files listed by the
+    /// workspace manifest are downloaded after the manifest has been validated.
+    pub workspace_files: BTreeMap<String, u64>,
     /// Skills that cannot be added, with the reason, so the rest still can.
     pub left_out: Vec<String>,
 }
@@ -230,6 +234,8 @@ struct TreeItem {
     kind: String,
     #[serde(default)]
     size: Option<u64>,
+    #[serde(default)]
+    mode: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,7 +261,7 @@ pub fn plan_repository(tree_json: &[u8]) -> Result<RepositoryPlan, SkillError> {
     let mut paths: Vec<_> = tree
         .tree
         .into_iter()
-        .filter(|item| item.kind == "blob")
+        .filter(|item| item.kind == "blob" && item.mode.as_deref() != Some("120000"))
         .map(|item| (item.path, item.size.unwrap_or(0)))
         .collect();
     paths.sort();
@@ -264,7 +270,10 @@ pub fn plan_repository(tree_json: &[u8]) -> Result<RepositoryPlan, SkillError> {
     let mut names: BTreeMap<Option<String>, String> = BTreeMap::new();
     for (path, size) in &paths {
         let (path, size) = (path.clone(), *size);
-        if path == ".mcp.json" || path == ".claude-plugin/plugin.json" || path == CODE_MANIFEST_PATH
+        if path == ".mcp.json"
+            || path == ".claude-plugin/plugin.json"
+            || path == CODE_MANIFEST_PATH
+            || path == WORKSPACE_MANIFEST_PATH
         {
             plan.manifests.push(path);
             continue;
@@ -319,6 +328,17 @@ pub fn plan_repository(tree_json: &[u8]) -> Result<RepositoryPlan, SkillError> {
             skipped_files: 0,
         });
     }
+    if plan
+        .manifests
+        .iter()
+        .any(|path| path == WORKSPACE_MANIFEST_PATH)
+    {
+        plan.workspace_files = paths
+            .iter()
+            .filter(|(path, _)| path.starts_with("workspace/"))
+            .cloned()
+            .collect();
+    }
     if !plan.manifests.iter().any(|path| path == CODE_MANIFEST_PATH) {
         // A module nobody describes is never downloaded, let alone run.
         plan.module = None;
@@ -353,6 +373,8 @@ pub struct RepositorySnapshot {
     pub manifests: Vec<(String, Vec<u8>)>,
     /// The bytes of `plugin.wasm`, when the plan asked for it.
     pub module: Option<Vec<u8>>,
+    /// Exact UTF-8 assets requested by the workspace manifest.
+    pub workspace_assets: BTreeMap<String, String>,
     /// Skills found but not usable, with the reason.
     pub left_out: Vec<String>,
 }
@@ -377,6 +399,7 @@ pub enum FetchedFile {
     Manifest(String, Vec<u8>),
     /// `plugin.wasm`, as raw bytes.
     Module(Vec<u8>),
+    WorkspaceAsset(String, String),
 }
 
 /// "It is not readable text." becomes "it is not readable text", to follow a skill name.
@@ -405,6 +428,7 @@ impl RepositorySnapshot {
         let mut skipped: Vec<usize> = plan.skills.iter().map(|s| s.skipped_files).collect();
         let mut manifests = Vec::with_capacity(plan.manifests.len());
         let mut module = None;
+        let mut workspace_assets = BTreeMap::new();
         let mut left_out = plan.left_out;
         for item in files {
             match item {
@@ -434,6 +458,9 @@ impl RepositorySnapshot {
                 }
                 FetchedFile::Manifest(path, bytes) => manifests.push((path, bytes)),
                 FetchedFile::Module(bytes) => module = Some(bytes),
+                FetchedFile::WorkspaceAsset(path, text) => {
+                    workspace_assets.insert(path, text);
+                }
             }
         }
         // Named in skill order, as the person sees them listed.
@@ -459,6 +486,7 @@ impl RepositorySnapshot {
             skills: kept,
             manifests,
             module,
+            workspace_assets,
             left_out,
         }
     }
@@ -474,7 +502,13 @@ impl RepositorySnapshot {
         let mut services: Vec<PluginService> = Vec::new();
         let mut code = None;
         let mut code_description = None;
+        let mut workspace = None;
         for (path, bytes) in &self.manifests {
+            if path == WORKSPACE_MANIFEST_PATH {
+                let manifest = WorkspaceManifest::parse(bytes)?;
+                workspace = Some(manifest.with_assets(self.workspace_assets.clone())?);
+                continue;
+            }
             if path == CODE_MANIFEST_PATH {
                 // Code is all or nothing: a mistake here stops the add instead of
                 // quietly leaving the plugin's tools out.
@@ -521,11 +555,16 @@ impl RepositorySnapshot {
                 }
             }
         }
-        if self.skills.is_empty() && services.is_empty() && code.is_none() {
+        if self.skills.is_empty() && services.is_empty() && code.is_none() && workspace.is_none() {
             return Err(nothing_to_add(&self.left_out));
         }
         let description = description
             .or(code_description)
+            .or_else(|| {
+                workspace
+                    .as_ref()
+                    .map(|workspace| workspace.manifest.description.clone())
+            })
             .or_else(|| self.description.clone())
             .map(|text| clean_text(&text, 1000))
             .filter(|text| short_text(text, 1000))
@@ -543,7 +582,13 @@ impl RepositorySnapshot {
             });
         let package = PluginPackage {
             schema_version: 1,
-            api_version: if code.is_some() { CODE_API_VERSION } else { 1 },
+            api_version: if workspace.is_some() {
+                WORKSPACE_API_VERSION
+            } else if code.is_some() {
+                CODE_API_VERSION
+            } else {
+                1
+            },
             id: self.repository.plugin_id(),
             version: GITHUB_PLUGIN_VERSION.into(),
             title: clean_text(
@@ -554,6 +599,7 @@ impl RepositorySnapshot {
             skills: self.skills.clone(),
             services,
             code,
+            workspace,
         };
         let bytes = serde_json::to_vec(&package)
             .map_err(|_| error("The repository could not be turned into a plugin."))?;
@@ -751,6 +797,7 @@ pub struct PluginChanges {
     pub left_out: Vec<String>,
     /// What changes in the plugin's code, its tools and the addresses it may contact.
     pub code: CodeChanges,
+    pub workspace: super::WorkspaceChanges,
 }
 
 /// Explains an empty result, naming the skills that were found but could not be used.
@@ -797,7 +844,28 @@ impl PluginChanges {
             }
         }
         changes.code = CodeChanges::between(old.code.as_ref(), new.code.as_ref());
+        changes.workspace = match (&old.workspace, &new.workspace) {
+            (None, Some(_)) => super::WorkspaceChanges::Added,
+            (Some(_), None) => super::WorkspaceChanges::Removed,
+            (Some(old), Some(new)) if old != new => super::WorkspaceChanges::Updated {
+                data_version_changed: old.manifest.state_version != new.manifest.state_version,
+            },
+            (None, None) | (Some(_), Some(_)) => super::WorkspaceChanges::Unchanged,
+        };
         changes
+    }
+
+    /// New executable interfaces and new data namespaces need an exact-package
+    /// review, just like new network access in a code plugin.
+    pub fn needs_approval(&self) -> bool {
+        self.code.needs_approval()
+            || matches!(
+                self.workspace,
+                super::WorkspaceChanges::Added
+                    | super::WorkspaceChanges::Updated {
+                        data_version_changed: true
+                    }
+            )
     }
 
     pub fn is_empty(&self) -> bool {
@@ -807,6 +875,7 @@ impl PluginChanges {
             && self.connections_added.is_empty()
             && self.connections_removed.is_empty()
             && self.code.is_empty()
+            && self.workspace == super::WorkspaceChanges::Unchanged
     }
 }
 

@@ -47,9 +47,9 @@ impl Skill {
             "packs" => "Make a pack that shows your working",
             "plans" => "Keep a recovery plan tied to your decisions",
             "record-language" => "Choose the language of your records",
-            "plugins" => "Add ready-made plugins and tools",
             "dictate" => "Speak instead of typing",
             "read-aloud" => "Listen to a message",
+            "plugins" => "Add extra tools, charts and planning boards",
             "connections" => "Link the things Sovra can use",
             "groups" => "Share with your family or team",
             "share-artifact" => "Share a document or list with your group",
@@ -212,7 +212,7 @@ impl Skill {
             ),
             "dictate" => ("Add voice, then say: Please help me plan dinner.".into(), "/dictate".into()),
             "read-aloud" => ("Read my message aloud so I can listen while I cook.".into(), "/read-aloud Dinner will be ready at seven.".into()),
-            "plugins" => ("Open Plugins and choose Install on Supabase to give your app a database and sign-in, or on Computer pool to join your computers into one, or paste a GitHub address to add someone else's helpers.".into(), "/plugins".into()),
+            "plugins" => ("Add trusted plugins for extra skills, charts or planning boards. Review what they can do, turn them on, then choose Open workspace for an interactive page.".into(), "/workspaces".into()),
             "connections" => (
                 "Opens Connections, where you link an AI, WhatsApp, Telegram, Google, or a service from a web address."
                     .to_owned(),
@@ -639,10 +639,10 @@ pub fn builtin_skills() -> Vec<Skill> {
         ),
         action(
             "plugins",
-            "Add ready-made plugins and tools",
-            "Install Sovra's own plugins, such as Supabase or Computer pool, with one click, or add helpers and tools from a GitHub address or catalog you trust. See what a plugin's code can reach before you allow it, review updates, turn plugins on or off, and get help cleaning up when you remove one.",
+            "Add extra tools, charts and planning boards",
+            "Install ready-made skills and tools, or open a plugin's interactive chart or planning board. Review what it can do before turning it on. Workspaces keep their own saved data; turning off or removing a plugin stops its workspace and keeps that data.",
             SkillAction::Plugins,
-            &[],
+            &["workspaces"],
         ),
         action(
             "connections",

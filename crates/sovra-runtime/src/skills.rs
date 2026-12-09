@@ -10,10 +10,14 @@ use tokio::sync::RwLock;
 
 enum LibraryCommand {
     Skill(SkillCommand),
-    Plugin(sovra_core::plugins::PluginCommand),
+    Plugin(
+        sovra_core::plugins::PluginCommand,
+        Option<crate::plugins::workspace::ChangeGuard>,
+    ),
 }
 
 pub(crate) struct SkillsRuntime {
+    workspaces: crate::plugins::workspace::Workspaces,
     pub(crate) resources: Option<Arc<dyn sovra_core::skills::SkillResources>>,
     pub(crate) catalog: Arc<RwLock<Arc<SkillCatalog>>>,
     commands: Sender<LibraryCommand>,
@@ -34,6 +38,12 @@ impl SkillsRuntime {
             engine,
             code,
         } = plugin_services;
+        let workspaces = crate::plugins::workspace::Workspaces::start(
+            plugins.clone(),
+            Arc::clone(&code),
+            events.clone(),
+            handle,
+        );
         let resources = (store.is_some() || plugins.is_some()).then(|| {
             Arc::new(ResourceReader {
                 skills: store.clone(),
@@ -46,16 +56,20 @@ impl SkillsRuntime {
         let output = events.clone();
         let task = handle.spawn(async move {
             let mut session = crate::plugins::PluginSession::new(hosts);
-            while let Ok(command) = receiver.recv().await {
-                let plugin_command = matches!(&command, LibraryCommand::Plugin(_));
+            while let Ok(mut command) = receiver.recv().await {
+                let _change = match &mut command {
+                    LibraryCommand::Plugin(_, change) => change.take(),
+                    LibraryCommand::Skill(_) => None,
+                };
+                let plugin_command = matches!(&command, LibraryCommand::Plugin(..));
                 let refresh = matches!(&command, LibraryCommand::Skill(SkillCommand::Refresh));
                 let saved = match &command {
                     LibraryCommand::Skill(SkillCommand::Save(skill)) => Some(skill.clone()),
-                    LibraryCommand::Skill(_) | LibraryCommand::Plugin(_) => None,
+                    LibraryCommand::Skill(_) | LibraryCommand::Plugin(..) => None,
                 };
                 let mut discovered = None;
                 let result = match command {
-                    LibraryCommand::Plugin(command) => {
+                    LibraryCommand::Plugin(command, _) => {
                         let _ = output
                             .send(Event::Plugins(sovra_core::plugins::PluginEvent::Busy))
                             .await;
@@ -178,6 +192,7 @@ impl SkillsRuntime {
             }
         });
         Self {
+            workspaces,
             resources,
             catalog,
             commands,
@@ -199,9 +214,14 @@ impl SkillsRuntime {
     }
 
     pub(crate) fn send_plugin(&self, command: sovra_core::plugins::PluginCommand) {
+        if let sovra_core::plugins::PluginCommand::Workspace(command) = command {
+            self.workspaces.send(command);
+            return;
+        }
+        let change = self.workspaces.before_plugin_change(&command);
         if self
             .commands
-            .try_send(LibraryCommand::Plugin(command))
+            .try_send(LibraryCommand::Plugin(command, change))
             .is_err()
         {
             let _ = self
@@ -461,6 +481,23 @@ mod tests {
     }
 
     impl sovra_core::plugins::PluginStore for OnePlugin {
+        fn workspace_data(
+            &self,
+            _: &str,
+            _: u32,
+        ) -> Result<sovra_core::plugins::WorkspaceData, SkillError> {
+            Err(SkillError("This fixture has no workspace data.".into()))
+        }
+        fn save_workspace_data(
+            &self,
+            _: &str,
+            _: u32,
+            _: u64,
+            _: serde_json::Value,
+        ) -> Result<sovra_core::plugins::WorkspaceData, SkillError> {
+            Err(SkillError("This fixture has no workspace data.".into()))
+        }
+
         fn load(&self) -> Result<sovra_core::plugins::PluginLibrary, SkillError> {
             Ok(self.library.clone())
         }
@@ -512,6 +549,7 @@ mod tests {
             skills: vec![skill],
             manifests: Vec::new(),
             module: None,
+            workspace_assets: std::collections::BTreeMap::default(),
             left_out: Vec::new(),
         };
         let (entry, bytes, pin) = snapshot.package().expect("package");

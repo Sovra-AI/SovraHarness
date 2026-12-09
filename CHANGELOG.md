@@ -15,6 +15,21 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Linux setup before first launch:** the download guide lists Ubuntu 24.04's
+  required system libraries, X11 session and AppImage launch steps, with recovery
+  guidance for missing-library or FUSE errors.
+
+- **Voice and plugin packaging:** preserve the microphone permission description
+  in macOS installers. Windows installers request both the workspace browser
+  and Visual C++ runtime together, with both checked in the generated package. Both
+  Voice shortcuts and interactive workspaces remain discoverable in Skills.
+
+- **Workspace confirmations fit at large text sizes.** Closing or reopening a
+  plugin workspace keeps both choices visible in a small window at 200% text.
+  The page and its unfinished work stay available through **Keep working**.
+  The shared browser visibility rule keeps confirmations and overlays in front
+  without discarding that work, and passes strict lint checks.
+
 - **Orderly Voice startup:** Voice starts publishing after the runtime is ready.
   An unconfigured Voice adapter stays quiet until queried, preserving the normal
   startup handshake and command replies. Both startup paths have regression coverage.
@@ -125,6 +140,18 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   remains available in `cargo xtask ci`, and the release download page uses this
   changelog for its notes. Watcher setup and hold controls are in the
   [release guide](docs/releasing.md).
+- **Interactive plugin workspaces.** Plugins can include a reviewed, local
+  HTML/CSS/JavaScript interface with checked assets, versioned messages, private
+  saved state, direct calls to their own approved tools, and immediate workspace
+  revocation. Plugins includes offline sample price-chart and project-board
+  workspaces; Skills and `/workspaces` lead to the same controls. Saved data stays
+  after removal, and **Save a copy** keeps it in saved work. Keyboard focus follows
+  moved tasks and watchlist changes, while background saves respect focus elsewhere.
+  The native backend
+  supports macOS, Windows and Linux X11; Windows installers provision WebView2.
+  Linux requires the WebKitGTK system runtime; bundled Linux dependencies and
+  Wayland remain open work.
+
 - **A coding project started from chat asks where to save it first.** Ask chat
   to build something, or type `/goal` with something to do, and Code opens on
   **Where should this be saved?** with a new folder of its own already suggested

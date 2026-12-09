@@ -76,7 +76,32 @@ pub(crate) fn run(root: &Path) -> anyhow::Result<()> {
         .arg(&stage)
         .arg("--outputDir")
         .arg(&output);
-    if cfg!(target_os = "macos") {
+    configure_platform_package(&mut package, root, &output, std::env::consts::OS, runtime)?;
+    crate::run(&mut package)?;
+    let installer = find_installer(&output, extension)?;
+    println!("\nInstaller: {}", installer.display());
+    println!("Local build: verify signing/notarization before distributing to other computers.");
+    Ok(())
+}
+
+fn configure_platform_package(
+    package: &mut Command,
+    root: &Path,
+    output: &Path,
+    os: &str,
+    runtime: &str,
+) -> anyhow::Result<()> {
+    // One prerequisite argument preserves both the browser and the native runtime.
+    match runtime {
+        "win-x64" => {
+            package.args(["--framework", "webview2,vcredist145-x64"]);
+        }
+        "win-arm64" => {
+            package.args(["--framework", "webview2,vcredist145-arm64"]);
+        }
+        _ => {}
+    }
+    if os == "macos" {
         let plist = output.join("Sovra-Info.plist");
         let template = std::fs::read_to_string(root.join("packaging/macos/Info.plist.in"))?;
         std::fs::write(
@@ -98,21 +123,6 @@ pub(crate) fn run(root: &Path) -> anyhow::Result<()> {
             .arg("--signEntitlements")
             .arg(root.join("packaging/macos/sovra.entitlements"));
     }
-    // MSVC executables import VCRUNTIME140.dll, which is not part of Windows.
-    // Let the installer obtain the matching Microsoft runtime before app hooks run.
-    match runtime {
-        "win-x64" => {
-            package.args(["--framework", "vcredist145-x64"]);
-        }
-        "win-arm64" => {
-            package.args(["--framework", "vcredist145-arm64"]);
-        }
-        _ => {}
-    }
-    crate::run(&mut package)?;
-    let installer = find_installer(&output, extension)?;
-    println!("\nInstaller: {}", installer.display());
-    println!("Local build: verify signing/notarization before distributing to other computers.");
     Ok(())
 }
 
@@ -152,6 +162,68 @@ fn find_installer(output: &Path, extension: &str) -> anyhow::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn platform_packages_keep_voice_permission_and_provision_the_workspace_browser() {
+        let root = crate::root().expect("package tests run from the workspace");
+        let output = std::env::temp_dir().join(format!(
+            "sovra-platform-package-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&output).expect("package test output");
+        for (os, runtime, expected) in [
+            ("windows", "win-x64", Some("webview2,vcredist145-x64")),
+            ("windows", "win-arm64", Some("webview2,vcredist145-arm64")),
+            ("macos", "osx-arm64", None),
+            ("linux", "linux-x64", None),
+        ] {
+            let mut command = Command::new("vpk");
+            configure_platform_package(&mut command, &root, &output, os, runtime)
+                .expect("platform package arguments");
+            let args: Vec<_> = command.get_args().collect();
+            let frameworks: Vec<_> = args
+                .windows(2)
+                .filter(|pair| pair[0] == "--framework")
+                .map(|pair| pair[1])
+                .collect();
+            let expected: Vec<_> = expected.into_iter().map(std::ffi::OsStr::new).collect();
+            assert_eq!(frameworks, expected);
+            if os == "macos" {
+                let plist = output.join("Sovra-Info.plist");
+                assert!(
+                    args.windows(2)
+                        .any(|pair| { pair[0] == "--plist" && pair[1] == plist.as_os_str() })
+                );
+                let entitlements = root.join("packaging/macos/sovra.entitlements");
+                assert!(args.windows(2).any(|pair| {
+                    pair[0] == "--signEntitlements" && pair[1] == entitlements.as_os_str()
+                }));
+                let contents = std::fs::read_to_string(plist).expect("generated app identity");
+                assert!(contents.contains("NSMicrophoneUsageDescription"));
+                assert!(contents.contains("com.sovra.harness"));
+                assert!(contents.contains(env!("CARGO_PKG_VERSION")));
+                assert!(!contents.contains("@VERSION@"));
+                assert!(!contents.contains("@SHORT_VERSION@"));
+                assert!(!contents.contains("@ICON@"));
+            }
+        }
+        std::fs::remove_dir_all(output).expect("remove package test output");
+        let (_, workflow) = shipped_release_sources();
+        let windows = workflow
+            .split_once("if [[ \"$RUNNER_OS\" == \"Windows\" ]]; then")
+            .expect("Windows prerequisites do not depend on signing secrets")
+            .1;
+        let (before_signing, _) = windows
+            .split_once("if [[ \"$HAS_WIN_SIGNING\" == \"true\" ]]; then")
+            .expect("signing remains optional");
+        assert!(before_signing.contains("ARGS+=(--framework \"webview2,vcredist145-x64\")"));
+        assert_eq!(before_signing.matches("--framework").count(), 1);
+        for prerequisite in ["webview2", "vcredist145-x64"] {
+            assert!(workflow.contains(&format!(
+                "python3 .github/scripts/check_windows_runtime.py target/dist {prerequisite}"
+            )));
+        }
+    }
 
     #[test]
     fn maps_supported_platforms_and_rejects_unknown_targets() {

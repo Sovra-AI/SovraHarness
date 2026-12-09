@@ -7,6 +7,136 @@ use sovra_core::{
     },
 };
 
+#[gpui_kit::test]
+fn workspace_samples_require_review_and_open_at_supported_sizes(cx: &mut TestAppContext) {
+    use sovra_core::plugins::{WorkspaceCommand, WorkspaceEvent, WorkspaceExample};
+    for (width, height, scale) in [
+        (640., 420., 100),
+        (2560., 1440., 100),
+        (640., 420., 200),
+        (2560., 1440., 200),
+    ] {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let (client, commands, events) = Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                Theme::change(mode, None, cx);
+                design::set_interface_scale(
+                    sovra_core::models::InterfaceScale::from_percent(scale),
+                    cx,
+                );
+            });
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let shell = cx.new(|cx| Shell::new(0, window, cx));
+                shell.update(cx, |shell, cx| {
+                    shell.select_tab(sovra_core::NavTab::Plugins, cx);
+                });
+                Root::new(shell, window, cx)
+            });
+            let example = WorkspaceExample::ProjectBoard;
+            let (entry, bytes) = example.package().unwrap();
+            let package = entry.verify_package(&bytes).unwrap();
+            let mut library = PluginLibrary {
+                catalog_url: None,
+                installed: vec![InstalledPlugin {
+                    entry: entry.clone(),
+                    catalog_url: example.url().into(),
+                    enabled: false,
+                    github: None,
+                }],
+            };
+            events
+                .send_blocking(Event::Plugins(PluginEvent::Loaded(library.clone())))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, ("plugin-workspace-example", 1usize), cx);
+                window.click(("plugin-workspace-example", 1usize), cx);
+            })
+            .unwrap();
+            assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command, Command::Plugins(PluginCommand::Inspect { id }) if id == entry.id)));
+            events
+                .send_blocking(Event::Plugins(PluginEvent::Details {
+                    id: entry.id.clone(),
+                    package: package.clone(),
+                }))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, ("plugin-code-allow", 0usize), cx);
+                window.click(("plugin-code-allow", 0usize), cx);
+            })
+            .unwrap();
+            assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command, Command::Plugins(PluginCommand::AllowCode { id, package_sha256 }) if id == entry.id && package_sha256 == entry.sha256)));
+            library.installed[0].enabled = true;
+            events
+                .send_blocking(Event::Plugins(PluginEvent::Loaded(library)))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            let request_id = std::iter::from_fn(|| commands.try_recv().ok())
+                .find_map(|command| match command {
+                    Command::Plugins(PluginCommand::Workspace(WorkspaceCommand::Open {
+                        request_id,
+                        ..
+                    })) => Some(request_id),
+                    _ => None,
+                })
+                .expect("approved example opens through the runtime");
+            events
+                .send_blocking(Event::Plugins(PluginEvent::Workspace(
+                    WorkspaceEvent::Opened {
+                        request_id,
+                        session: 7,
+                        plugin_id: entry.id.clone(),
+                        package_sha256: entry.sha256,
+                        workspace: std::sync::Arc::new(package.workspace.unwrap()),
+                    },
+                )))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                for id in ["plugin-workspace-back", "plugin-workspace-reopen"] {
+                    let bounds = window.find(id).bounds();
+                    assert!(bounds.left() >= px(0.) && bounds.right() <= px(width));
+                    assert!(bounds.top() >= px(0.) && bounds.bottom() <= px(height));
+                }
+                for trigger in ["plugin-workspace-back", "plugin-workspace-reopen"] {
+                    window.click(trigger, cx);
+                    window.render_frame(cx);
+                    for id in ["plugin-workspace-confirm-exit", "plugin-workspace-keep"] {
+                        let bounds = window.find(id).bounds();
+                        assert!(bounds.size.width > px(0.) && bounds.size.height > px(0.));
+                        assert!(
+                            bounds.left() >= px(0.) && bounds.right() <= px(width),
+                            "{id} is outside the window after {trigger} at {scale}% {mode:?}: {bounds:?}"
+                        );
+                        assert!(
+                            bounds.top() >= px(0.) && bounds.bottom() <= px(height),
+                            "{id} is outside the window after {trigger} at {scale}% {mode:?}: {bounds:?}"
+                        );
+                    }
+                    assert!(window.try_find("plugin-workspace-view").is_none());
+                    window.click("plugin-workspace-keep", cx);
+                    window.render_frame(cx);
+                    assert!(window.try_find("plugin-workspace-view").is_some());
+                    assert!(window.find(trigger).bounds().size.width > px(0.));
+                }
+                window.remove_window();
+            })
+            .unwrap();
+        }
+    }
+}
+
 fn reveal(
     window: &mut gpui_kit::Window,
     id: impl Into<gpui_kit::ElementId>,
@@ -231,6 +361,7 @@ fn github_plugin() -> InstalledPlugin {
         ],
         manifests: Vec::new(),
         module: None,
+        workspace_assets: std::collections::BTreeMap::default(),
         left_out: Vec::new(),
     };
     let (entry, _, pin) = snapshot.package().expect("package");
@@ -631,6 +762,7 @@ fn code_plugin() -> (InstalledPlugin, sovra_core::plugins::PluginPackage) {
             include_bytes!("../../../../sovra-plugin.json").to_vec(),
         )],
         module: Some(include_bytes!("../../../../plugin.wasm").to_vec()),
+        workspace_assets: std::collections::BTreeMap::default(),
         left_out: Vec::new(),
     };
     let (entry, bytes, pin) = snapshot
@@ -755,6 +887,7 @@ fn official_plugin(enabled: bool) -> (InstalledPlugin, sovra_core::plugins::Plug
         ],
         manifests: Vec::new(),
         module: None,
+        workspace_assets: std::collections::BTreeMap::default(),
         left_out: Vec::new(),
     };
     let (entry, bytes, pin) = snapshot.package().expect("package");
@@ -896,6 +1029,7 @@ fn installed_official(
         ],
         manifests: Vec::new(),
         module: None,
+        workspace_assets: std::collections::BTreeMap::default(),
         left_out: Vec::new(),
     };
     let (entry, bytes, pin) = snapshot.package().expect("package");
@@ -1061,6 +1195,7 @@ fn installed_board_plugin(index: usize) -> InstalledPlugin {
         ],
         manifests: Vec::new(),
         module: None,
+        workspace_assets: std::collections::BTreeMap::default(),
         left_out: Vec::new(),
     };
     let (entry, _, pin) = snapshot.package().expect("package");
