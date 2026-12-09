@@ -2,7 +2,7 @@
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{App, ElementId, ScrollDelta, Window, point, px};
 
-pub fn open(window: &mut Window, cx: &mut App) {
+pub(crate) fn open(window: &mut Window, cx: &mut App) {
     window.render_frame(cx);
     if window.try_find("composer-options-content").is_none() {
         window.click("composer-options", cx);
@@ -10,7 +10,7 @@ pub fn open(window: &mut Window, cx: &mut App) {
     }
 }
 
-pub fn reveal(window: &mut Window, id: impl Into<ElementId> + Clone, cx: &mut App) {
+pub(crate) fn reveal(window: &mut Window, id: impl Into<ElementId> + Clone, cx: &mut App) {
     open(window, cx);
     for _ in 0..30 {
         window.render_frame(cx);
