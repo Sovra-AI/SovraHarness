@@ -510,7 +510,7 @@ pub(super) struct Access {
     /// Reaches connected services (MCP); `None` when none can be called.
     pub(super) remote: Option<Arc<dyn sovra_core::mcp::RemoteToolCaller>>,
     /// What Sovra remembers; `None` when memory is off or unavailable.
-    pub(super) memory: Option<Arc<dyn sovra_core::MemoryStore>>,
+    pub(super) knowledge: Option<super::knowledge::Knowledge>,
     /// Runs background commands as owned tasks.
     pub(super) spawner: tokio::runtime::Handle,
     /// Call ids whose command moved to the background, so the row stays running.
@@ -797,7 +797,7 @@ impl Access {
             // session's own helper.
             remote: None,
             // A child may read memory too; it is read-only.
-            memory: self.memory.clone(),
+            knowledge: self.knowledge.clone(),
             agent: Some(task.agent),
             harness: Mutex::new(None),
             spawner: self.spawner.clone(),
@@ -1299,31 +1299,12 @@ impl Access {
         Ok(skills::model_output(&skill, &files))
     }
 
-    /// Remembered facts matching `query`, newest-ranked, one line each.
+    /// What Sovra remembers about `query`, searched as chat searches it.
     async fn knowledge(&self, query: &str, limit: usize) -> Result<String, String> {
-        let Some(store) = self.memory.clone() else {
-            return Err("Sovra's memory isn't available in this session.".into());
-        };
-        let facts = store
-            .recall(sovra_core::RecallQuery {
-                embedding: None,
-                text: Some(query.to_owned()),
-                entity: None,
-                limit,
-                include_expired: false,
-                valid_at: None,
-                known_at: None,
-            })
-            .await
-            .map_err(|error| format!("Couldn't search memory: {error}"))?;
-        if facts.is_empty() {
-            return Ok(format!("Nothing remembered matches \"{query}\"."));
+        match &self.knowledge {
+            Some(knowledge) => knowledge.search(query, limit).await,
+            None => Err("Sovra's memory isn't available in this session.".into()),
         }
-        Ok(facts
-            .iter()
-            .map(|found| format!("- {}", found.fact.content.trim()))
-            .collect::<Vec<_>>()
-            .join("\n"))
     }
 
     async fn command(

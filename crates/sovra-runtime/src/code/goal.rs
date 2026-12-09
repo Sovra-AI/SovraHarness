@@ -526,6 +526,7 @@ mod tests {
                 variables: Arc::default(),
             }),
             services: CodeServices::default(),
+            knowledge_server: None,
             store: None,
             approvals: None,
             book: Book::default(),

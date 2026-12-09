@@ -635,6 +635,14 @@ async fn serve(
     );
     mcp.set_home(code.as_ref().and_then(|code| code.home.clone()));
     let memory = open_memory(memory_factory).await;
+    let mut memory_semantic = memory_semantic::SemanticRuntime::start(
+        memory.clone(),
+        memory_repository,
+        search_helper,
+        memory_control.clone(),
+        events.clone(),
+        &handle,
+    );
     let mut code = code::CodeRuntime::start(
         code,
         code::CodeServices {
@@ -645,8 +653,13 @@ async fn serve(
                 .as_ref()
                 .map(|models| models.web_search_enabled.clone()),
             remote: Some(mcp.remote_tools()),
-            memory: memory.clone(),
-            engine_tools: Vec::new(),
+            knowledge: memory.clone().map(|store| {
+                code::Knowledge::new(
+                    store,
+                    memory_control.clone(),
+                    memory_semantic.service.clone(),
+                )
+            }),
         },
         events.clone(),
         &handle,
@@ -685,14 +698,6 @@ async fn serve(
             })
         }));
     }
-    let mut memory_semantic = memory_semantic::SemanticRuntime::start(
-        memory.clone(),
-        memory_repository,
-        search_helper,
-        memory_control.clone(),
-        events.clone(),
-        &handle,
-    );
     let mut memory_review = memory_review::MemoryReviewRuntime::start(
         memory.clone(),
         memory_control.clone(),

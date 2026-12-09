@@ -1,0 +1,440 @@
+//! What Sovra remembers, for whoever does the coding.
+//!
+//! [`Knowledge`] is the one search: the same recall chat uses, by meaning and by
+//! words, honouring the remembering switch, pauses and corrections. Sovra's own
+//! helper calls it as its `search_knowledge` tool. Another coding engine (Claude,
+//! Codex, Grok) reaches the same search through [`Server`], a tool server on this
+//! computer's loopback that speaks the Model Context Protocol over HTTP and offers
+//! exactly that one read-only tool.
+
+use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use sovra_core::code::acp::ToolServer;
+use sovra_core::code::{DEFAULT_KNOWLEDGE_LIMIT, MAX_KNOWLEDGE_LIMIT};
+use sovra_core::{MemorySearch, MemoryStore};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::task::JoinSet;
+
+use crate::memory_semantic::SemanticMemory;
+use crate::remembering::MemoryControl;
+
+/// The tool's name, the same for every engine.
+const TOOL: &str = "search_knowledge";
+const DESCRIPTION: &str = "Search what Sovra remembers about this person and their work: preferences, decisions, notes, facts from earlier conversations and knowledge they added. Use it before asking something they may already have told Sovra.";
+/// The newest protocol revision this server was written against; a client that
+/// asks for another gets its own back, since the tools part has not changed.
+const MCP_VERSION: &str = "2025-06-18";
+const MAX_HEADER_BYTES: usize = 16 * 1024;
+const MAX_BODY_BYTES: usize = 256 * 1024;
+const MAX_CLIENTS: usize = 16;
+const REQUEST_DEADLINE: Duration = Duration::from_secs(20);
+
+/// Searches what Sovra remembers.
+#[derive(Clone)]
+pub(crate) struct Knowledge {
+    store: Arc<dyn MemoryStore>,
+    control: MemoryControl,
+    semantics: Option<Arc<SemanticMemory>>,
+}
+
+impl std::fmt::Debug for Knowledge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Knowledge")
+            .field("by_meaning", &self.semantics.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Knowledge {
+    pub(crate) fn new(
+        store: Arc<dyn MemoryStore>,
+        control: MemoryControl,
+        semantics: Option<Arc<SemanticMemory>>,
+    ) -> Self {
+        Self {
+            store,
+            control,
+            semantics,
+        }
+    }
+
+    /// What is remembered about `query`, most relevant first, one line each.
+    pub(crate) async fn search(&self, query: &str, limit: usize) -> Result<String, String> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Err("Say what to look for.".into());
+        }
+        // A reader lives for one search, so a pause or a correction made since
+        // the last one is always honoured.
+        let Some(reader) =
+            crate::recalling::reader(Some(&self.store), &self.control, self.semantics.clone())
+        else {
+            return Ok(
+                "Remembering is switched off in Sovra, so there is nothing to search.".into(),
+            );
+        };
+        let found = reader
+            .search(MemorySearch {
+                text: query.to_owned(),
+                ..MemorySearch::default()
+            })
+            .await
+            .map_err(|error| format!("Couldn't search what Sovra remembers: {error}"))?;
+        let limit = limit.clamp(1, MAX_KNOWLEDGE_LIMIT);
+        let mut lines: Vec<String> = found
+            .memories
+            .iter()
+            .map(|memory| memory.statement.trim())
+            .chain(found.group.iter().map(|shared| shared.statement.trim()))
+            .filter(|statement| !statement.is_empty())
+            .take(limit)
+            .map(|statement| format!("- {statement}"))
+            .collect();
+        if lines.is_empty() {
+            return Ok(format!("Nothing remembered matches \"{query}\"."));
+        }
+        lines.extend(found.notice);
+        Ok(lines.join("\n"))
+    }
+}
+
+/// The knowledge tool server. Dropping it closes the address.
+pub(crate) struct Server {
+    address: SocketAddr,
+    token: String,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Server {
+    /// Opens the server on a free loopback port with a fresh secret. Only a
+    /// program given both (an engine Sovra started) can search.
+    pub(crate) async fn start(
+        knowledge: Knowledge,
+        handle: &tokio::runtime::Handle,
+    ) -> Result<Self, String> {
+        let mut secret = [0_u8; 32];
+        getrandom::fill(&mut secret).map_err(|_| "Secure randomness is unavailable.".to_owned())?;
+        let token = secret.iter().fold(String::new(), |mut token, byte| {
+            use std::fmt::Write as _;
+            let _ = write!(token, "{byte:02x}");
+            token
+        });
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .map_err(|error| format!("The knowledge tool server couldn't open: {error}"))?;
+        let address = listener
+            .local_addr()
+            .map_err(|error| format!("The knowledge tool server has no address: {error}"))?;
+        let expected = token.clone();
+        let task = handle.spawn(async move {
+            let mut clients = JoinSet::new();
+            loop {
+                tokio::select! {
+                    accepted = listener.accept(), if clients.len() < MAX_CLIENTS => {
+                        let Ok((stream, _)) = accepted else { break };
+                        let (knowledge, expected) = (knowledge.clone(), expected.clone());
+                        clients.spawn(async move {
+                            let _ = tokio::time::timeout(
+                                REQUEST_DEADLINE,
+                                serve(stream, address, &expected, &knowledge),
+                            )
+                            .await;
+                        });
+                    }
+                    _ = clients.join_next(), if !clients.is_empty() => {}
+                }
+            }
+        });
+        Ok(Self {
+            address,
+            token,
+            task,
+        })
+    }
+
+    /// How an engine is told to reach it.
+    pub(crate) fn tool(&self) -> ToolServer {
+        ToolServer {
+            name: "sovra".into(),
+            url: format!("http://{}/mcp", self.address),
+            bearer: self.token.clone(),
+        }
+    }
+}
+
+/// What one protocol message asks of the server.
+#[derive(Debug, PartialEq)]
+enum Asked {
+    /// Answer with this JSON-RPC message.
+    Reply(Value),
+    /// A notification: accepted, nothing to say.
+    Nothing,
+    Search {
+        id: Value,
+        query: String,
+        limit: usize,
+    },
+}
+
+fn result(id: &Value, result: &Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+fn failure(id: &Value, code: i64, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+/// The tool's answer in the protocol's shape; a failed search is a tool error the
+/// engine can read, not a protocol error.
+fn tool_answer(id: &Value, outcome: Result<String, String>) -> Value {
+    let (text, failed) = match outcome {
+        Ok(text) => (text, false),
+        Err(text) => (text, true),
+    };
+    result(
+        id,
+        &json!({ "content": [{ "type": "text", "text": text }], "isError": failed }),
+    )
+}
+
+/// Decides what a message asks for, without doing any IO.
+fn route(message: &Value) -> Asked {
+    let Some(method) = message.get("method").and_then(Value::as_str) else {
+        // A response to something this server never asked.
+        return Asked::Nothing;
+    };
+    let Some(id) = message.get("id").filter(|id| !id.is_null()) else {
+        return Asked::Nothing;
+    };
+    let params = message.get("params").unwrap_or(&Value::Null);
+    match method {
+        "initialize" => Asked::Reply(result(
+            id,
+            &json!({
+                "protocolVersion": params
+                    .get("protocolVersion")
+                    .and_then(Value::as_str)
+                    .unwrap_or(MCP_VERSION),
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "sovra", "version": env!("CARGO_PKG_VERSION") },
+            }),
+        )),
+        "ping" => Asked::Reply(result(id, &json!({}))),
+        "tools/list" => Asked::Reply(result(
+            id,
+            &json!({
+                "tools": [{
+                    "name": TOOL,
+                    "description": DESCRIPTION,
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "query": { "type": "string", "description": "What to look for, in plain words." },
+                            "limit": {
+                                "type": "integer", "minimum": 1, "maximum": MAX_KNOWLEDGE_LIMIT,
+                                "description": format!("How many facts to return (default {DEFAULT_KNOWLEDGE_LIMIT})."),
+                            },
+                        },
+                        "required": ["query"],
+                    },
+                    "annotations": { "readOnlyHint": true, "openWorldHint": false },
+                }],
+            }),
+        )),
+        "tools/call" if params.get("name").and_then(Value::as_str) == Some(TOOL) => {
+            let arguments = params.get("arguments").unwrap_or(&Value::Null);
+            match arguments.get("query").and_then(Value::as_str) {
+                Some(query) => Asked::Search {
+                    id: id.clone(),
+                    query: query.to_owned(),
+                    limit: arguments
+                        .get("limit")
+                        .and_then(Value::as_u64)
+                        .and_then(|limit| usize::try_from(limit).ok())
+                        .unwrap_or(DEFAULT_KNOWLEDGE_LIMIT),
+                },
+                None => Asked::Reply(tool_answer(id, Err("Say what to look for.".into()))),
+            }
+        }
+        "tools/call" => Asked::Reply(failure(id, -32602, "Sovra offers no tool by that name.")),
+        _ => Asked::Reply(failure(id, -32601, "Method not found.")),
+    }
+}
+
+struct Request {
+    method: String,
+    path: String,
+    host_ok: bool,
+    authorized: bool,
+    body: Vec<u8>,
+}
+
+/// Reads one request: its headers, then exactly the body they announce.
+async fn read_request(
+    stream: &mut TcpStream,
+    address: SocketAddr,
+    token: &str,
+) -> std::io::Result<Option<Request>> {
+    let mut bytes = Vec::new();
+    let mut chunk = [0_u8; 4096];
+    let head_end = loop {
+        if let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
+            break end + 4;
+        }
+        if bytes.len() > MAX_HEADER_BYTES {
+            return Ok(None);
+        }
+        let count = stream.read(&mut chunk).await?;
+        if count == 0 {
+            return Ok(None);
+        }
+        bytes.extend_from_slice(&chunk[..count]);
+    };
+    let head = String::from_utf8_lossy(&bytes[..head_end]).into_owned();
+    let mut lines = head.split("\r\n");
+    let mut first = lines.next().unwrap_or_default().split_whitespace();
+    let method = first.next().unwrap_or_default().to_owned();
+    let path = first.next().unwrap_or_default().to_owned();
+    let mut length = 0_usize;
+    let mut hosts = Vec::new();
+    let mut authorized = false;
+    for (name, value) in lines.filter_map(|line| line.split_once(':')) {
+        let value = value.trim();
+        if name.eq_ignore_ascii_case("content-length") {
+            length = value.parse().unwrap_or(usize::MAX);
+        } else if name.eq_ignore_ascii_case("host") {
+            hosts.push(value.to_owned());
+        } else if name.eq_ignore_ascii_case("authorization") {
+            authorized = value
+                .strip_prefix("Bearer ")
+                .is_some_and(|given| same(given.trim(), token));
+        }
+    }
+    if length > MAX_BODY_BYTES {
+        return Ok(None);
+    }
+    let mut body = bytes.split_off(head_end);
+    while body.len() < length {
+        let count = stream.read(&mut chunk).await?;
+        if count == 0 {
+            return Ok(None);
+        }
+        body.extend_from_slice(&chunk[..count]);
+    }
+    body.truncate(length);
+    Ok(Some(Request {
+        method,
+        path,
+        // Only this server's own loopback names: a web page that points a DNS
+        // name at 127.0.0.1 is refused.
+        host_ok: matches!(hosts.as_slice(), [host] if allowed_host(host, address.port())),
+        authorized,
+        body,
+    }))
+}
+
+/// Compares two secrets without stopping at the first difference.
+fn same(given: &str, expected: &str) -> bool {
+    given.len() == expected.len()
+        && given
+            .bytes()
+            .zip(expected.bytes())
+            .fold(0_u8, |difference, (a, b)| difference | (a ^ b))
+            == 0
+}
+
+fn allowed_host(host: &str, port: u16) -> bool {
+    host.rsplit_once(':').is_some_and(|(name, given)| {
+        given.parse() == Ok(port) && (name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost"))
+    })
+}
+
+async fn respond(
+    stream: &mut TcpStream,
+    status: &str,
+    body: Option<&Value>,
+) -> std::io::Result<()> {
+    let body = body.map(Value::to_string).unwrap_or_default();
+    let kind = if body.is_empty() {
+        String::new()
+    } else {
+        "Content-Type: application/json\r\n".to_owned()
+    };
+    stream
+        .write_all(
+            format!(
+                "HTTP/1.1 {status}\r\n{kind}Content-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n{body}",
+                body.len()
+            )
+            .as_bytes(),
+        )
+        .await?;
+    stream.shutdown().await
+}
+
+async fn serve(
+    mut stream: TcpStream,
+    address: SocketAddr,
+    token: &str,
+    knowledge: &Knowledge,
+) -> std::io::Result<()> {
+    let Some(request) = read_request(&mut stream, address, token).await? else {
+        return respond(&mut stream, "400 Bad Request", None).await;
+    };
+    if !request.host_ok {
+        return respond(&mut stream, "403 Forbidden", None).await;
+    }
+    if !request.authorized {
+        return respond(&mut stream, "401 Unauthorized", None).await;
+    }
+    if request.path.split('?').next() != Some("/mcp") {
+        return respond(&mut stream, "404 Not Found", None).await;
+    }
+    // Requests only: this server never starts a conversation, so it offers no
+    // stream to listen on and keeps no session to end.
+    if request.method != "POST" {
+        return respond(&mut stream, "405 Method Not Allowed", None).await;
+    }
+    let Ok(message) = serde_json::from_slice::<Value>(&request.body) else {
+        return respond(
+            &mut stream,
+            "400 Bad Request",
+            Some(&failure(&Value::Null, -32700, "Parse error.")),
+        )
+        .await;
+    };
+    if !message.is_object() {
+        return respond(
+            &mut stream,
+            "400 Bad Request",
+            Some(&failure(
+                &Value::Null,
+                -32600,
+                "Send one request at a time.",
+            )),
+        )
+        .await;
+    }
+    match route(&message) {
+        Asked::Reply(reply) => respond(&mut stream, "200 OK", Some(&reply)).await,
+        Asked::Nothing => respond(&mut stream, "202 Accepted", None).await,
+        Asked::Search { id, query, limit } => {
+            let answer = tool_answer(&id, knowledge.search(&query, limit).await);
+            respond(&mut stream, "200 OK", Some(&answer)).await
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "knowledge_tests.rs"]
+mod tests;

@@ -10,6 +10,7 @@ mod git;
 mod goal;
 mod headless;
 mod instructions;
+mod knowledge;
 mod project_config;
 mod shadow;
 mod skill_files;
@@ -35,6 +36,7 @@ use sovra_core::{
 
 use events::Events;
 pub use headless::run_code_headless;
+pub(crate) use knowledge::Knowledge;
 use store::{Book, Store};
 
 /// The composition root chooses where Code sessions are kept and how project files
@@ -75,11 +77,10 @@ pub(crate) struct CodeServices {
     pub(crate) web_search_enabled: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Connected services (MCP) the helper may use, each call gated by the rules.
     pub(crate) remote: Option<crate::mcp::RemoteTools>,
-    /// What Sovra remembers, for the helper's `search_knowledge`.
-    pub(crate) memory: Option<Arc<dyn sovra_core::MemoryStore>>,
-    /// Tool servers handed to another coding engine, so it too can look things up
-    /// in what Sovra remembers.
-    pub(crate) engine_tools: Vec<sovra_core::code::acp::ToolServer>,
+    /// What Sovra remembers, searched the way chat searches it. Sovra's own
+    /// helper calls it as `search_knowledge`; another engine reaches the same
+    /// search through a tool server the actor opens for it.
+    pub(crate) knowledge: Option<Knowledge>,
 }
 
 pub(crate) struct CodeRuntime {
@@ -307,10 +308,20 @@ impl CodeRuntime {
         let (reports, reported) = async_channel::unbounded();
         let spawner = handle.clone();
         let task = handle.spawn(async move {
+            // Another coding engine searches what Sovra remembers through this
+            // server; without it the engine still codes.
+            let knowledge_server = match &services.knowledge {
+                Some(knowledge) => knowledge::Server::start(knowledge.clone(), &spawner)
+                    .await
+                    .map_err(|error| tracing::warn!(%error, "knowledge tool server unavailable"))
+                    .ok(),
+                None => None,
+            };
             let mut actor = Actor {
                 spawner,
                 config,
                 services,
+                knowledge_server,
                 store: None,
                 approvals: None,
                 book: Book::default(),
@@ -440,6 +451,8 @@ struct Actor {
     spawner: tokio::runtime::Handle,
     config: Option<CodeConfig>,
     services: CodeServices,
+    /// Open for as long as the actor lives, so engines keep their knowledge.
+    knowledge_server: Option<knowledge::Server>,
     store: Option<Store>,
     approvals: Option<approvals::Approvals>,
     book: Book,
@@ -1667,7 +1680,7 @@ impl Actor {
                     .remote
                     .as_ref()
                     .map(crate::mcp::RemoteTools::caller),
-                memory: self.services.memory.clone(),
+                knowledge: self.services.knowledge.clone(),
                 spawner: self.spawner.clone(),
                 in_background: std::sync::Mutex::new(std::collections::HashSet::new()),
                 agent: None,
@@ -2772,7 +2785,11 @@ impl Actor {
             sovra_core::terminal::HostOs::current,
             crate::terminal::CommandHost::os,
         );
-        let servers = self.services.engine_tools.clone();
+        let servers: Vec<_> = self
+            .knowledge_server
+            .iter()
+            .map(knowledge::Server::tool)
+            .collect();
         let earlier = self.events.transcript(&session_id, None);
         if !automatic {
             self.paused_background.remove(&session_id);
