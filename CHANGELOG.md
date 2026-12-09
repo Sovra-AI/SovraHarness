@@ -26,6 +26,20 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   download page for a release now shows that version's section of this changelog.
   Published releases can no longer be altered, and `v*` tags cannot be moved or
   deleted. The rules are in the [release guide](docs/releasing.md).
+- **A coding project started from chat asks where to save it first.** Ask chat
+  to build something, or type `/goal` with something to do, and Code opens on
+  **Where should this be saved?** with a new folder of its own already suggested
+  (under `Sovra Projects`, named after your words, never one that already
+  exists). Press **Start here**, type another place, or choose a folder; nothing
+  is made until you do. **Keep working on …** is still there for when you did
+  mean the project that was open.
+- **Fixed: a `/goal` typed in chat started in whichever project was open.** It
+  now waits for its own folder like any other new work. `/goal pause`, `resume`,
+  `continue` and `clear` still go to the open project, because they are about it.
+- **Fixed: a request from chat could land in an old project.** The Start page
+  now gives way only to the project you choose there. A project that opens
+  without being chosen stays behind it, and going back to the open project with
+  **New** leaves your words in its box unsent.
 - **A new front page for the project.** The README is now a short page anyone can
   follow: what Sovra is in one sentence, real pictures of the app, a download button
   for each system, and four plain sections (it's yours, share what you know, add
