@@ -13,6 +13,11 @@ Neither an imported skill nor a model's request grants access to new files or to
 3. You can also type `/` in the composer. Choose a shortcut with Tab or Enter, or type its
    full name and a space. Missing arguments produce a usage hint.
 
+Every new chat shows an animated reminder to type `/help` to browse all skills,
+even before you connect an AI. That shortcut is drawn as a book icon in a pill.
+The reminder stops when you start a draft; reduced-motion settings show the
+complete reminder without animation.
+
 An explicit shortcut selects a procedure before model execution. Some actions,
 such as opening a page, do not need a model call. Model procedures keep your
 request separate from their instruction text.

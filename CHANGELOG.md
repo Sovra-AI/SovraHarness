@@ -4,7 +4,7 @@ All notable changes to SovraHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/). A push to `main` that updates the downloadable executables bumps the
 package version above the one already published on the GitHub Release and
-Velopack feed (see [README → Shipping](README.md#shipping)). A matching
+Velopack feed (see the [release guide](docs/releasing.md)). A matching
 `vX.Y.Z` tag publishes the same version. The version is never the branch
 name `main`. Installed apps do not yet check that feed.
 
@@ -28,6 +28,13 @@ package version.
   now gives way only to the project you choose there. A project that opens
   without being chosen stays behind it, and going back to the open project with
   **New** leaves your words in its box unsent.
+- **A new front page for the project.** The README is now a short page anyone can
+  follow: what Sovra is in one sentence, real pictures of the app, a download button
+  for each system, and four plain sections (it's yours, share what you know, add
+  plugins, train your own AI). The detail it used to carry moved into the guides: how
+  the Code workspace works (how much the helper asks, approval cards, settings files,
+  running without a window) is in the [Code tab guide](docs/code-tab.md#working-in-the-code-workspace),
+  and installing a release is in [Getting started](docs/getting-started.md#install-sovra).
 - **Auto in Code stops asking about every step.** With **Auto** chosen, the helper
   still asked before every read, list, search and command that touched a folder
   outside the project, so a project that needed to look at two other folders asked
