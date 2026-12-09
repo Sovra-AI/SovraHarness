@@ -34,6 +34,7 @@ enum Input {
     Store(Option<Arc<dyn MemoryStore>>),
     Command(AuthCommand),
     Decision(sovra_core::decisions::DecisionCommand),
+    Record(sovra_core::records::RecordCommand),
     /// What the Google browser hand-off produced.
     GoogleOutcome {
         /// Which browser hand-off this answers; an older one is ignored.
@@ -90,6 +91,12 @@ impl AuthRuntime {
     /// Serialize decisions with sign-in/out so a queued action cannot borrow another session.
     pub(crate) fn decisions(&self, command: sovra_core::decisions::DecisionCommand) {
         let _ = self.inbox.try_send(Input::Decision(command));
+    }
+
+    /// The other company records queue here too: the wall around a piece of work
+    /// reads whoever is signed in when the command is reached, not when it was sent.
+    pub(crate) fn company_records(&self, command: sovra_core::records::RecordCommand) {
+        let _ = self.inbox.try_send(Input::Record(command));
     }
 
     pub(crate) async fn stop(&mut self) {
@@ -152,6 +159,16 @@ impl Actor {
                     )
                     .await;
                     let _ = self.events.send(Event::Decisions(event)).await;
+                }
+                Input::Record(command) => {
+                    let event = crate::records::run(
+                        command,
+                        self.records.session.as_ref(),
+                        &self.records.accounts,
+                        self.store.as_deref(),
+                    )
+                    .await;
+                    let _ = self.events.send(Event::Records(event)).await;
                 }
                 Input::GoogleOutcome { attempt, outcome } if attempt == self.attempt => {
                     self.google_outcome(*outcome).await;

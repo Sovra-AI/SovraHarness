@@ -1,6 +1,7 @@
 # Decision records
 
-Keep a decision that should outlive the chat in **Artifacts → Decisions**.
+Keep a decision that should outlive the chat in **Artifacts → Records →
+Decisions**.
 The **Keep a company decision and its reasons** card on Skills opens the same
 page, as does `/decisions`.
 
@@ -19,8 +20,9 @@ page, as does `/decisions`.
 6. Choose **Save decision draft**. The record is saved only after storage succeeds.
    A failed save keeps your fields. Back asks before discarding unsaved changes.
 
-A chat-started record retains the original reply and its conversation reference,
-separately from the decision wording you edit. Quoted passages are saved with
+A chat-started record retains the original reply, its conversation reference and
+the model that wrote it, separately from the decision wording you edit. A
+[pack](company-records.md#packs) names that model. Quoted passages are saved with
 the record; later changes to the source files do not change those quotations.
 
 ## Accept a company position

@@ -98,6 +98,14 @@ fn sign_in_url_is_safe(url: &str) -> bool {
     }
 }
 
+/// The pages behind the Artifacts tab: saved work, decisions and the other company records.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SavedPage {
+    Work,
+    Decisions,
+    Records,
+}
+
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent view flags; a state enum would be artificial"
@@ -177,7 +185,9 @@ pub struct Shell {
     pub(crate) code_view: Entity<crate::code_view::CodeView>,
     artifacts_view: Entity<crate::artifacts_view::ArtifactsView>,
     decisions_view: Entity<crate::decisions_view::DecisionsView>,
-    decisions_open: bool,
+    records_view: Entity<crate::records_view::RecordsView>,
+    /// Which of the Artifacts pages is showing.
+    saved_page: SavedPage,
     /// The Google card on the Connections tab.
     google_card: Entity<crate::google_card::GoogleCard>,
     github_card: Entity<crate::github_card::GitHubCard>,
@@ -795,6 +805,9 @@ impl Shell {
                                 shell
                                     .decisions_view
                                     .update(cx, |view, cx| view.set_zone(zone.clone(), cx));
+                                shell
+                                    .records_view
+                                    .update(cx, |view, cx| view.set_zone(zone.clone(), cx));
                             }
                         }
                         if let sovra_core::Event::Artifacts(event) = &event {
@@ -805,6 +818,11 @@ impl Shell {
                         if let sovra_core::Event::Decisions(event) = &event {
                             shell
                                 .decisions_view
+                                .update(cx, |view, cx| view.apply(event, cx));
+                        }
+                        if let sovra_core::Event::Records(event) = &event {
+                            shell
+                                .records_view
                                 .update(cx, |view, cx| view.apply(event, cx));
                         }
                         if let sovra_core::Event::Artifacts(
@@ -1134,6 +1152,10 @@ impl Shell {
             let shell = shell_handle.clone();
             cx.new(|cx| crate::decisions_view::DecisionsView::new(shell, window, cx))
         };
+        let records_view = {
+            let shell = shell_handle.clone();
+            cx.new(|cx| crate::records_view::RecordsView::new(shell, window, cx))
+        };
         let google_card = {
             let shell = shell_handle.clone();
             cx.new(|cx| crate::google_card::GoogleCard::new(shell, window, cx))
@@ -1254,7 +1276,8 @@ impl Shell {
             team_view,
             artifacts_view,
             decisions_view,
-            decisions_open: false,
+            records_view,
+            saved_page: SavedPage::Work,
             _team_ask: team_ask,
             _try_asking: try_asking,
             google_card,
@@ -1287,6 +1310,7 @@ impl Shell {
             NavTab::Artifacts => {
                 self.artifacts_view.update(cx, |_, cx| cx.notify());
                 self.decisions_view.update(cx, |_, cx| cx.notify());
+                self.records_view.update(cx, |_, cx| cx.notify());
             }
             NavTab::Knowledge => self.memory_view.update(cx, |_, cx| cx.notify()),
             NavTab::Settings | NavTab::Connections => {
@@ -1435,16 +1459,27 @@ impl Shell {
 
     /// Opens one artifact in the Artifacts page (from a chat card).
     pub fn open_artifact(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.decisions_open = false;
+        self.saved_page = SavedPage::Work;
         self.select_tab(NavTab::Artifacts, cx);
         self.artifacts_view.update(cx, |view, cx| view.show(id, cx));
     }
 
     pub(crate) fn open_decisions(&mut self, cx: &mut Context<Self>) {
-        self.decisions_open = true;
+        self.saved_page = SavedPage::Decisions;
         self.select_tab(NavTab::Artifacts, cx);
         self.decisions_view
             .update(cx, crate::decisions_view::DecisionsView::show);
+    }
+
+    /// Opens the other company records on one of their pages.
+    pub(crate) fn open_records(
+        &mut self,
+        page: sovra_core::records::RecordPage,
+        cx: &mut Context<Self>,
+    ) {
+        self.saved_page = SavedPage::Records;
+        self.select_tab(NavTab::Artifacts, cx);
+        self.records_view.update(cx, |view, cx| view.show(page, cx));
     }
 
     pub(crate) fn record_decision(
@@ -1453,7 +1488,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.decisions_open = true;
+        self.saved_page = SavedPage::Decisions;
         self.select_tab(NavTab::Artifacts, cx);
         self.decisions_view
             .update(cx, |view, cx| view.start(draft, window, cx));
@@ -2946,25 +2981,33 @@ impl Shell {
                                     .p(t.space.small)
                                     .child(
                                         design::button("saved-work-artifacts", "Saved work", cx)
-                                            .selected(!self.decisions_open)
+                                            .selected(self.saved_page == SavedPage::Work)
                                             .on_click(cx.listener(|shell, _, _, cx| {
-                                                shell.decisions_open = false;
+                                                shell.saved_page = SavedPage::Work;
                                                 cx.notify();
                                             })),
                                     )
                                     .child(
-                                        design::button("saved-work-decisions", "Decisions", cx)
-                                            .selected(self.decisions_open)
+                                        // Decisions comes first among the company records. The
+                                        // label stays short so the row never wraps in a small window.
+                                        design::button("saved-work-decisions", "Records", cx)
+                                            .selected(self.saved_page != SavedPage::Work)
                                             .on_click(cx.listener(|shell, _, _, cx| {
                                                 shell.open_decisions(cx);
                                             })),
                                     ),
                             )
                             .child(div().flex_1().min_w_0().min_h_0().child(
-                                if self.decisions_open {
-                                    self.decisions_view.clone().into_any_element()
-                                } else {
-                                    self.artifacts_view.clone().into_any_element()
+                                match self.saved_page {
+                                    SavedPage::Work => {
+                                        self.artifacts_view.clone().into_any_element()
+                                    }
+                                    SavedPage::Decisions => {
+                                        self.decisions_view.clone().into_any_element()
+                                    }
+                                    SavedPage::Records => {
+                                        self.records_view.clone().into_any_element()
+                                    }
                                 },
                             ))
                             .into_any_element()
