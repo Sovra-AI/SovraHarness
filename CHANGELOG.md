@@ -59,10 +59,11 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 - Update Serde to 1.0.230 after the registry withdrew 1.0.229, keeping dependency
   validation on a supported patch release.
 
-- Security regression checks keep account data, password hashes and chat prompts
-  out of failure messages. The development queue test uses the bounded,
-  authenticated client, and audit-history fixtures name their content revision
-  explicitly. Deterministic test credentials remain available for validation.
+- Security regression checks no longer dump account details, password hashes,
+  chat prompts or company records in the flagged test failure messages. The
+  development queue test uses the bounded, authenticated client, and audit-history
+  fixtures name their content revision explicitly. Deterministic test credentials
+  remain available for validation.
 
 - Release preparation also recognizes removal-only batches. Removing a
   capability needs a minor version before 1.0 and an explicit compatibility
