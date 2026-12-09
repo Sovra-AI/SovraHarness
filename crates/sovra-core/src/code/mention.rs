@@ -179,7 +179,11 @@ mod tests {
 
     #[test]
     fn a_request_attaches_a_bounded_number_of_mentions() {
-        let many: String = (0..20).map(|n| format!("@f{n}.rs ")).collect();
+        let many = (0..20).fold(String::new(), |mut many, n| {
+            use std::fmt::Write as _;
+            write!(many, "@f{n}.rs ").expect("writing to String cannot fail");
+            many
+        });
         assert_eq!(mentions(&many).len(), MAX_MENTIONS);
     }
 }
