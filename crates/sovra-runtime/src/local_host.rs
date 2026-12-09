@@ -9,11 +9,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use sovra_core::plugins::{
-    HostProbe, LocalHost, LocalReadiness, ServiceProbe, classify_host, local_readiness,
-};
+use sovra_core::plugins::{HostProbe, LocalHost, ServiceProbe, classify_host};
 use tokio::process::Command;
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{sleep, timeout};
 
 const PROBE_FOR: Duration = Duration::from_secs(5);
 const START_FOR: Duration = Duration::from_secs(30);
@@ -24,10 +22,9 @@ pub(crate) const SERVICE_ATTEMPTS: usize = 60;
 
 /// Places to find the `docker` command. A bare `docker` is tried first, then
 /// the directories a desktop `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`) omits.
-pub(crate) fn docker_programs() -> Vec<PathBuf> {
+pub(crate) fn docker_programs(home: Option<&Path>) -> Vec<PathBuf> {
     let mut programs = vec![PathBuf::from("docker")];
-    if let Some(home) = std::env::var_os("HOME") {
-        let home = PathBuf::from(home);
+    if let Some(home) = home {
         programs.push(home.join(".local/bin/docker"));
         programs.push(home.join(".docker/bin/docker"));
     }
@@ -60,49 +57,13 @@ pub(crate) fn probe_from_programs(
     classify_host(binary, answers, can_launch)
 }
 
-/// Fold a series of service answers into one. Answering stops the wait. A
-/// silent answer before [`SERVICE_ATTEMPTS`] does not: the caller asks again.
-pub(crate) fn fold_service_wait(script: &[ServiceProbe]) -> ServiceProbe {
-    let mut last = ServiceProbe::Silent;
-    for (attempt, latest) in script.iter().copied().enumerate().take(SERVICE_ATTEMPTS) {
-        last = latest;
-        if latest == ServiceProbe::Answering {
-            return ServiceProbe::Answering;
-        }
-        if attempt + 1 >= SERVICE_ATTEMPTS {
-            return ServiceProbe::Silent;
-        }
-    }
-    last
-}
-
-/// True while another probe is still owed. One silent answer is not enough to stop.
-pub(crate) fn still_waiting(script: &[ServiceProbe]) -> bool {
-    !matches!(script.last(), Some(ServiceProbe::Answering)) && script.len() < SERVICE_ATTEMPTS
-}
-
-/// The readiness decision after the host probe and every service answer so far.
-/// When this is ready, the connection continues. There is no second button.
-pub(crate) fn outcome_after_host(
-    host: &LocalHost,
-    host_probe: HostProbe,
-    service_script: &[ServiceProbe],
-) -> LocalReadiness {
-    let service = if matches!(host_probe, HostProbe::Running) {
-        fold_service_wait(service_script)
-    } else {
-        ServiceProbe::Silent
-    };
-    local_readiness(host, host_probe, service)
-}
-
 /// What the operating system says about a named host. An unknown name is
 /// missing: Sovra does not start a program it does not know.
-pub(crate) async fn probe_host(name: &str) -> HostProbe {
+pub(crate) async fn probe_host(name: &str, home: Option<&Path>) -> HostProbe {
     if name != "Docker" {
         return HostProbe::Missing;
     }
-    let programs = docker_programs();
+    let programs = docker_programs(home);
     let mut found = Vec::with_capacity(programs.len());
     let mut info = Vec::with_capacity(programs.len());
     for program in &programs {
@@ -124,30 +85,74 @@ pub(crate) async fn probe_host(name: &str) -> HostProbe {
                 .zip(&info)
                 .any(|(candidate, answers)| candidate == path && *answers)
         },
-        docker_app_present(),
+        docker_app_present(home).await,
     )
 }
 
 /// Start an installed Docker. Returns whether `docker info` then succeeds
 /// through one of [`docker_programs`], not only a `docker` on `PATH`.
 /// Does not install anything.
-pub(crate) async fn start_host(name: &str) -> bool {
+pub(crate) async fn start_host(name: &str, home: Option<&Path>) -> bool {
     if name != "Docker" {
         return false;
     }
-    if !launch_docker().await {
-        return false;
-    }
-    let deadline = Instant::now() + START_FOR;
-    loop {
-        if matches!(probe_host(name).await, HostProbe::Running) {
-            return true;
-        }
-        if Instant::now() >= deadline {
+    // Bound the whole attempt, including launch and every candidate probe.
+    // Checking a deadline only between sweeps lets a slow sweep overrun it.
+    timeout(START_FOR, async {
+        if !launch_docker(home).await {
             return false;
         }
-        sleep(SERVICE_PAUSE).await;
+        loop {
+            if matches!(probe_host(name, home).await, HostProbe::Running) {
+                return true;
+            }
+            sleep(SERVICE_PAUSE).await;
+        }
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// Runs inside an owned connection task; dropping the task cancels probes and
+/// stops their child processes. The home folder comes from app configuration.
+pub(crate) async fn prepare(
+    http: reqwest::Client,
+    host: LocalHost,
+    address: &str,
+    intent: sovra_core::plugins::StartIntent,
+    home: Option<PathBuf>,
+) -> (HostProbe, ServiceProbe) {
+    use sovra_core::plugins::{HostBringUp, bring_up};
+    let home = home.as_deref();
+    let mut probe = probe_host(host.name, home).await;
+    match bring_up(&host, true, probe, intent) {
+        HostBringUp::Leave | HostBringUp::Wait { .. } => return (probe, ServiceProbe::Silent),
+        HostBringUp::Start => {
+            tracing::info!(host = host.name, "starting local host");
+            if !start_host(host.name, home).await {
+                return (
+                    HostProbe::Stopped { can_start: false },
+                    ServiceProbe::Silent,
+                );
+            }
+            probe = HostProbe::Running;
+        }
+        HostBringUp::CheckService => {}
     }
+    (probe, wait_for_service(&http, address).await)
+}
+
+async fn wait_for_service(http: &reqwest::Client, address: &str) -> ServiceProbe {
+    for attempt in 0..SERVICE_ATTEMPTS {
+        let service = probe_service(http, address).await;
+        if service == ServiceProbe::Answering {
+            return service;
+        }
+        if attempt + 1 < SERVICE_ATTEMPTS {
+            sleep(SERVICE_PAUSE).await;
+        }
+    }
+    ServiceProbe::Silent
 }
 
 /// Whether `address` answered. Any HTTP status counts: the service is there.
@@ -161,35 +166,44 @@ pub(crate) async fn probe_service(http: &reqwest::Client, address: &str) -> Serv
 
 async fn program_present(path: &Path) -> bool {
     if path.components().count() > 1 {
-        path.is_file()
+        tokio::fs::metadata(path)
+            .await
+            .is_ok_and(|metadata| metadata.is_file())
     } else {
         command_ok(path, &["--version"]).await
     }
 }
 
 async fn command_ok(program: &Path, args: &[&str]) -> bool {
+    command_ok_with_timeout(program, args, PROBE_FOR).await
+}
+
+async fn command_ok_with_timeout(program: &Path, args: &[&str], limit: Duration) -> bool {
     let mut command = Command::new(program);
     command
         .args(args)
+        .kill_on_drop(true)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);
     matches!(
-        timeout(PROBE_FOR, command.status()).await,
+        timeout(limit, command.status()).await,
         Ok(Ok(status)) if status.success()
     )
 }
 
-fn docker_app_present() -> bool {
+async fn docker_app_present(_home: Option<&Path>) -> bool {
     #[cfg(target_os = "macos")]
     {
-        app_bundle("OrbStack") || app_bundle("Docker")
+        app_bundle("OrbStack", _home).await || app_bundle("Docker", _home).await
     }
     #[cfg(target_os = "windows")]
     {
-        Path::new(r"C:\Program Files\Docker\Docker\Docker Desktop.exe").exists()
+        tokio::fs::metadata(r"C:\Program Files\Docker\Docker\Docker Desktop.exe")
+            .await
+            .is_ok_and(|metadata| metadata.is_file())
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -198,23 +212,28 @@ fn docker_app_present() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn app_bundle(name: &str) -> bool {
-    let mut paths = vec![format!("/Applications/{name}.app")];
-    if let Some(home) = std::env::var_os("HOME") {
-        paths.push(format!(
-            "{}/Applications/{name}.app",
-            Path::new(&home).display()
-        ));
+async fn app_bundle(name: &str, home: Option<&Path>) -> bool {
+    let mut paths = vec![PathBuf::from(format!("/Applications/{name}.app"))];
+    if let Some(home) = home {
+        paths.push(home.join("Applications").join(format!("{name}.app")));
     }
-    paths.iter().any(|path| Path::new(path).is_dir())
+    for path in paths {
+        if tokio::fs::metadata(path)
+            .await
+            .is_ok_and(|metadata| metadata.is_dir())
+        {
+            return true;
+        }
+    }
+    false
 }
 
-async fn launch_docker() -> bool {
+async fn launch_docker(_home: Option<&Path>) -> bool {
     #[cfg(target_os = "macos")]
     {
-        let app = if app_bundle("OrbStack") {
+        let app = if app_bundle("OrbStack", _home).await {
             "OrbStack"
-        } else if app_bundle("Docker") {
+        } else if app_bundle("Docker", _home).await {
             "Docker"
         } else {
             return false;
@@ -223,7 +242,16 @@ async fn launch_docker() -> bool {
     }
     #[cfg(target_os = "windows")]
     {
-        return command_ok(Path::new("cmd"), &["/C", "start", "", "Docker Desktop"]).await;
+        return command_ok(
+            Path::new("cmd"),
+            &[
+                "/C",
+                "start",
+                "",
+                r"C:\Program Files\Docker\Docker\Docker Desktop.exe",
+            ],
+        )
+        .await;
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -238,6 +266,45 @@ mod tests {
     use super::*;
     use sovra_core::plugins::LocalStep;
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_timed_out_host_probe_stops_its_process() {
+        let dir = tempfile::tempdir().expect("temporary probe directory");
+        let pid_path = dir.path().join("probe.pid");
+        let pid_arg = pid_path.to_str().expect("temporary path is UTF-8");
+        let probe = command_ok_with_timeout(
+            Path::new("sh"),
+            &[
+                "-c",
+                "printf '%s' $$ > \"$1\"; exec sleep 30",
+                "probe",
+                pid_arg,
+            ],
+            Duration::from_secs(1),
+        );
+        assert!(!probe.await, "a stalled probe must time out");
+        let pid = tokio::fs::read_to_string(&pid_path)
+            .await
+            .expect("the probe started before timing out");
+        timeout(Duration::from_secs(3), async {
+            loop {
+                let running = Command::new("kill")
+                    .args(["-0", pid.trim()])
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .await
+                    .expect("probe process status");
+                if !running.success() {
+                    break;
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the timed-out process is killed and reaped");
+    }
+
     fn database() -> LocalHost {
         LocalHost {
             name: "Docker",
@@ -248,7 +315,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn a_binary_only_at_the_known_macos_paths_counts_as_installed() {
-        let programs = docker_programs();
+        let programs = docker_programs(None);
         let known = [
             "/opt/homebrew/bin/docker",
             "/usr/local/bin/docker",
@@ -278,23 +345,39 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_service_that_answers_on_a_later_probe_is_ready_without_another_click() {
-        let host = database();
-        let one_miss = [ServiceProbe::Silent];
-        assert!(
-            still_waiting(&one_miss),
-            "one silent probe must not end the wait"
-        );
-        assert!(!outcome_after_host(&host, HostProbe::Running, &one_miss).ready);
-
-        let later = [
-            ServiceProbe::Silent,
-            ServiceProbe::Silent,
-            ServiceProbe::Answering,
-        ];
-        assert!(!still_waiting(&later));
-        let decision = outcome_after_host(&host, HostProbe::Running, &later);
+    #[tokio::test]
+    async fn a_service_that_answers_on_a_later_probe_is_ready_without_another_click() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("local server");
+        let address = format!("http://{}/", listener.local_addr().expect("local address"));
+        let server = tokio::runtime::Handle::current().spawn(async move {
+            // The first socket deliberately never replies, so the real probe
+            // must time out and make another request before readiness changes.
+            let (_silent, _) = listener.accept().await.expect("first probe");
+            let (mut answering, _) = listener.accept().await.expect("later probe");
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                assert!(request.len() < 4096, "bounded local test request");
+                request.push(answering.read_u8().await.expect("request header"));
+            }
+            answering
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await
+                .expect("service answer");
+            answering.shutdown().await.expect("finished response");
+        });
+        let result = timeout(
+            Duration::from_secs(8),
+            wait_for_service(&reqwest::Client::new(), &address),
+        )
+        .await;
+        server.abort();
+        let _ = server.await;
+        let service = result.expect("a later answer completes without another command");
+        let decision =
+            sovra_core::plugins::local_readiness(&database(), HostProbe::Running, service);
         assert!(decision.ready);
         assert_eq!(decision.step, LocalStep::Ready);
     }

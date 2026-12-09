@@ -694,3 +694,92 @@ async fn a_deleted_chats_pi_choice_is_forgotten() {
     fixture.runtime.forget_session("chat");
     assert_eq!(chosen(), 0);
 }
+
+struct LocalProbeDrop(Option<tokio::sync::oneshot::Sender<()>>);
+
+impl Drop for LocalProbeDrop {
+    fn drop(&mut self) {
+        if let Some(done) = self.0.take() {
+            let _ = done.send(());
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_pending_local_probe_does_not_block_pausing_and_is_cancelled() {
+    let (inbox, rx) = async_channel::unbounded();
+    let (events_tx, events) = async_channel::unbounded();
+    let mut actor = Actor {
+        handle: tokio::runtime::Handle::current(),
+        inbox: inbox.downgrade(),
+        events: events_tx,
+        http: http_client(),
+        vault: Vault::new(None),
+        catalogue_path: None,
+        sample_program: None,
+        environment: None,
+        services: vec![Live::new(McpService {
+            id: "local-probe".into(),
+            name: "Local database".into(),
+            address: "http://127.0.0.1:54321/mcp".into(),
+            ..McpService::default()
+        })],
+        local_reports: Vec::new(),
+        board: Arc::new(ToolBoard::default()),
+        next_rpc: 1,
+        listeners: HashMap::new(),
+        connects: HashMap::new(),
+        retries: HashMap::new(),
+        home: None,
+        programs: HashMap::new(),
+        next_generation: 1,
+        pi_searches: tokio::task::JoinSet::new(),
+        pi_pairing: None,
+        pi_pairing_generation: 0,
+    };
+    let (started_tx, started) = tokio::sync::oneshot::channel();
+    let (dropped_tx, dropped) = tokio::sync::oneshot::channel();
+    actor.queue_local_check(
+        "local-probe",
+        "http://127.0.0.1:54321/mcp",
+        false,
+        async move {
+            let _guard = LocalProbeDrop(Some(dropped_tx));
+            let _ = started_tx.send(());
+            std::future::pending().await
+        },
+    );
+    tokio::time::timeout(Duration::from_secs(3), started)
+        .await
+        .expect("probe started")
+        .expect("signal");
+    let task = tokio::runtime::Handle::current().spawn(actor.run(rx));
+    inbox
+        .send(Input::Command(McpCommand::SetEnabled {
+            id: "local-probe".into(),
+            enabled: false,
+        }))
+        .await
+        .expect("pause command");
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if let Event::Mcp(McpEvent::Upsert(service)) = events.recv().await.expect("events open")
+                && service.id == "local-probe"
+                && !service.enabled
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("pause is handled while the host probe is pending");
+    tokio::time::timeout(Duration::from_secs(3), dropped)
+        .await
+        .expect("probe cancelled")
+        .expect("drop signal");
+    inbox.close();
+    tokio::time::timeout(Duration::from_secs(3), task)
+        .await
+        .expect("actor stops")
+        .expect("actor joins");
+}

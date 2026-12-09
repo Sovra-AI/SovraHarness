@@ -15,6 +15,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Local service checks stay responsive:** checking or starting Docker no longer
+  holds up other connections. Pausing or removing a service cancels its check;
+  timed-out probes stop their child process, and host startup has a bounded wait.
+
 - **A database on this computer is not called ready while Docker is stopped.**
   The Supabase card no longer says Connected from a saved connection. Sovra
   checks that Docker is running and that the database on this computer answers.

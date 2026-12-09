@@ -120,6 +120,12 @@ enum Input {
 /// chain of these: each is made from a task of its own and handed back here, so
 /// an address that never answers holds up nothing but its own card.
 enum Step {
+    LocalChecked {
+        address: &'static str,
+        host: sovra_core::plugins::HostProbe,
+        service: sovra_core::plugins::ServiceProbe,
+        resume_saved: bool,
+    },
     /// The first request: the tool list (current protocol) or `initialize`.
     Greeted {
         requested: &'static str,
@@ -470,6 +476,17 @@ struct Actor {
     pi_searches: tokio::task::JoinSet<()>,
     pi_pairing: Option<pi_pairing::PendingPairing>,
     pi_pairing_generation: u64,
+}
+
+impl Drop for Actor {
+    fn drop(&mut self) {
+        for (_, task) in self.connects.values() {
+            task.abort();
+        }
+        for (_, task) in self.listeners.values() {
+            task.abort();
+        }
+    }
 }
 
 struct Live {
@@ -1324,7 +1341,7 @@ impl Actor {
         // a service that wants a sign-in shows its button and opens no page.
         self.set_interactive(id, false);
         if !self
-            .local_service_ready(id, sovra_core::plugins::StartIntent::Automatic)
+            .local_service_ready(id, sovra_core::plugins::StartIntent::Automatic, true)
             .await
         {
             return;
@@ -1348,7 +1365,7 @@ impl Actor {
             return;
         };
         if self
-            .local_service_ready(&id, sovra_core::plugins::StartIntent::Person)
+            .local_service_ready(&id, sovra_core::plugins::StartIntent::Person, true)
             .await
         {
             self.open_saved(&id).await;
@@ -1365,88 +1382,61 @@ impl Actor {
         })
     }
 
-    /// Probes the host of a saved local service and starts it when that is
-    /// allowed. Returns false when the service must not be marked connected,
-    /// after publishing the fresh check. A service with no host returns true.
+    /// Queue host startup and service probes through the normal cancellable
+    /// connection task, so pausing or removing a service remains responsive.
     async fn local_service_ready(
         &mut self,
         id: &str,
         intent: sovra_core::plugins::StartIntent,
+        resume_saved: bool,
     ) -> bool {
-        use sovra_core::plugins::{
-            HostBringUp, HostProbe, ServiceProbe, bring_up, local_readiness, official_local_host,
-        };
-        let Some(address) = self.live(id).map(|live| live.service.address.clone()) else {
+        let Some(live) = self.live(id) else {
             return false;
         };
-        let Some((connection, host)) = official_local_host(&address) else {
+        if !live.service.enabled {
+            return false;
+        }
+        let Some((connection, host)) =
+            sovra_core::plugins::official_local_host(&live.service.address)
+        else {
             return true;
         };
-        // Asked means this service is already in the list and switched on.
-        // A host for any other address is left alone.
-        let asked = self.services.iter().any(|live| {
-            live.service.enabled
-                && official_local_host(&live.service.address)
-                    .is_some_and(|(known, _)| known.address == connection.address)
+        let http = self.http.clone();
+        let home = self.home.clone();
+        self.mark(
+            id,
+            McpPhase::Connecting,
+            &format!("Checking {}…", host.runs),
+        )
+        .await;
+        self.queue_local_check(id, connection.address, resume_saved, async move {
+            crate::local_host::prepare(http, host, connection.address, intent, home).await
         });
-        let mut probe = crate::local_host::probe_host(host.name).await;
-        match bring_up(&host, asked, probe, intent) {
-            HostBringUp::Leave => {
-                // Not a service they asked for. Do not start its host, and do
-                // not describe a start that is not happening.
-                self.note_local(connection.address, probe, ServiceProbe::Silent)
-                    .await;
-                self.mark(id, McpPhase::Saved, McpPhase::Saved.label())
-                    .await;
-                return false;
+        false
+    }
+
+    fn queue_local_check(
+        &mut self,
+        id: &str,
+        address: &'static str,
+        resume_saved: bool,
+        work: impl Future<
+            Output = (
+                sovra_core::plugins::HostProbe,
+                sovra_core::plugins::ServiceProbe,
+            ),
+        > + Send
+        + 'static,
+    ) {
+        self.connect_step(id, async move {
+            let (host, service) = work.await;
+            Step::LocalChecked {
+                address,
+                host,
+                service,
+                resume_saved,
             }
-            HostBringUp::Wait { .. } => {
-                self.note_local(connection.address, probe, ServiceProbe::Silent)
-                    .await;
-                let decision = local_readiness(&host, probe, ServiceProbe::Silent);
-                self.mark(id, McpPhase::Saved, &decision.words).await;
-                return false;
-            }
-            HostBringUp::Start => {
-                tracing::info!(host = host.name, "starting local host");
-                crate::local_host::start_host(host.name).await;
-                probe = crate::local_host::probe_host(host.name).await;
-                // The start did not bring it up, so the person has to open it.
-                // The card then offers one button instead of saying it is starting.
-                if !matches!(probe, HostProbe::Running) {
-                    probe = HostProbe::Stopped { can_start: false };
-                }
-            }
-            HostBringUp::CheckService => {}
-        }
-        // One miss right after Docker starts is not failure. The database is
-        // asked again until it answers or the attempt budget is spent, and
-        // only then is the connection continued. No second button.
-        let decision = if matches!(probe, HostProbe::Running) {
-            let mut script = Vec::new();
-            loop {
-                script.push(crate::local_host::probe_service(&self.http, connection.address).await);
-                let decision = crate::local_host::outcome_after_host(&host, probe, &script);
-                if !crate::local_host::still_waiting(&script) {
-                    break decision;
-                }
-                tokio::time::sleep(crate::local_host::SERVICE_PAUSE).await;
-            }
-        } else {
-            local_readiness(&host, probe, ServiceProbe::Silent)
-        };
-        let service = if decision.ready {
-            ServiceProbe::Answering
-        } else {
-            ServiceProbe::Silent
-        };
-        self.note_local(connection.address, probe, service).await;
-        if decision.ready {
-            true
-        } else {
-            self.mark(id, McpPhase::Saved, &decision.words).await;
-            false
-        }
+        });
     }
 
     async fn note_local(
@@ -1556,7 +1546,7 @@ impl Actor {
         // A local service is not connected until its host is up and it answers.
         // Starting an already installed host does not ask again.
         if !self
-            .local_service_ready(&id, sovra_core::plugins::StartIntent::Automatic)
+            .local_service_ready(&id, sovra_core::plugins::StartIntent::Automatic, false)
             .await
         {
             return;
@@ -1608,6 +1598,26 @@ impl Actor {
             return;
         }
         match step {
+            Step::LocalChecked {
+                address,
+                host,
+                service,
+                resume_saved,
+            } => {
+                let Some((_, local_host)) = sovra_core::plugins::official_local_host(address)
+                else {
+                    return;
+                };
+                self.note_local(address, host, service).await;
+                let decision = sovra_core::plugins::local_readiness(&local_host, host, service);
+                if !decision.ready {
+                    self.mark(&id, McpPhase::Saved, &decision.words).await;
+                } else if resume_saved {
+                    self.open_saved(&id).await;
+                } else {
+                    self.establish(&id, None, false, false);
+                }
+            }
             Step::Greeted {
                 requested,
                 reply,
