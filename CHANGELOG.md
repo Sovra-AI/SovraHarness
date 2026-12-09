@@ -15,6 +15,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- Windows package validation checks that the installer requests the Microsoft
+  Visual C++ runtime used by the executable, even when the build computer
+  already has that runtime installed.
+
 - **The rest of a company's record: outside parties, separate work, packs and
   plans.** The **Decisions** button on Artifacts is now **Records**. It
   opens Decisions, and a row at the top of the page leads to four new kinds of
