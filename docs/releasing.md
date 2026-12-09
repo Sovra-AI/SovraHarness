@@ -121,6 +121,14 @@ A failed dispatch or API call is a failed workflow, not a successful check.
 
 ## Cut a release
 
+Before merging a release PR, build its exact branch with
+`gh workflow run release.yml --ref <release-branch>`. Manual runs execute CI and
+package all three platforms, but the publish job is disabled. Download the
+installer artifacts from that run for installation/startup checks. A passing
+build is not an installation test. Each executable also gets a bounded headless
+startup check that exits before opening user data or credentials. Only a push to `main` or a matching version
+tag can publish.
+
 1. Work in a [worktree](development.md#agent-worktrees) on its own branch
    (`release/X.Y.Z`) at the tip of `origin/main`, whose CI run is green
    (`gh run list --workflow ci.yml --branch main --limit 1`). The release reruns

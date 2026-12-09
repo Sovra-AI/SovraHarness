@@ -28,6 +28,8 @@ on: # zizmor: ignore[concurrency-limits]
   push:
     branches: [main]
     tags: ["v*"]
+  # Build and verify a candidate from the selected branch without publishing.
+  workflow_dispatch:
 
 # No workflow-level concurrency group: GitHub keeps one waiting run per group
 # and cancels the older one, which would drop the push that bumped the version
@@ -72,6 +74,7 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
           GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           package_version() {
             awk '
@@ -90,7 +93,7 @@ jobs:
             exit 1
           fi
           build=true
-          if [[ "$GITHUB_REF_TYPE" == "branch" && "$BEFORE" != "0000000000000000000000000000000000000000" ]]; then
+          if [[ "$EVENT_NAME" == "push" && "$GITHUB_REF_TYPE" == "branch" && "$BEFORE" != "0000000000000000000000000000000000000000" ]]; then
             previous=$(git show "$BEFORE:Cargo.toml" | package_version)
             if [[ "$previous" == "$version" ]]; then
               # This push did not change the version. Comparing with the previous
@@ -246,6 +249,22 @@ jobs:
           mkdir -p target/pack
           cp "target/release/$EXE" target/pack/
 
+      - name: Smoke-test the release executable without opening user data
+        shell: python
+        run: |
+          import os
+          import subprocess
+
+          # Missing headless arguments exit before paths, credentials or GUI
+          # initialization. This verifies OS loading, not installer behavior.
+          result = subprocess.run(
+              [f"target/release/{os.environ['EXE']}", "--code-headless"],
+              capture_output=True, text=True, timeout=20,
+          )
+          if result.returncode != 2 or "--code-headless" not in result.stderr:
+              raise RuntimeError(f"Release executable startup failed: {result.returncode}: {result.stderr}")
+          print("Release executable starts and validates arguments without opening user data.")
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: executable-${{ matrix.channel }}
@@ -316,6 +335,7 @@ jobs:
 
   publish:
     name: Publish GitHub Release + update feeds
+    if: github.event_name == 'push'
     needs: [prepare, verify, package]
     concurrency:
       group: publish-${{ needs.prepare.outputs.version }}

@@ -15,6 +15,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- Release candidates can build installers for all three platforms through a
+  manual Release workflow run without publishing a tag, release or update feed.
+  Each executable is smoke-tested before packaging without opening user data.
+
 ## [0.10.0] — 2026-12-09
 
 - **Release preparation checks what people can actually download.** A daily

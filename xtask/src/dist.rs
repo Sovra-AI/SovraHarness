@@ -234,6 +234,16 @@ mod tests {
         }
         assert!(workflow.contains("cargo build --release --locked --package sovra-app"));
         assert!(workflow.contains("[workspace.package]"));
+        assert!(workflow.contains("workflow_dispatch:"));
+        let publish_job = &workflow[workflow.find("  publish:\n").expect("publish job")..];
+        assert!(
+            publish_job.contains("if: github.event_name == 'push'"),
+            "a manually dispatched candidate build must never publish"
+        );
+        assert!(
+            workflow.contains("\"$EVENT_NAME\" == \"push\""),
+            "manual builds have no previous push to compare"
+        );
         assert!(workflow.contains("version = "));
         assert!(workflow.contains("packVersion \"$version\""));
         assert!(workflow.contains("tag=\"v$version\""));
