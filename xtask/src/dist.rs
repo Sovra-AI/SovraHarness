@@ -216,7 +216,7 @@ mod tests {
         let (before_signing, _) = windows
             .split_once("if [[ \"$HAS_WIN_SIGNING\" == \"true\" ]]; then")
             .expect("signing remains optional");
-        assert!(before_signing.contains("ARGS+=(--framework webview2,vcredist145-x64)"));
+        assert!(before_signing.contains("ARGS+=(--framework \"webview2,vcredist145-x64\")"));
         assert_eq!(before_signing.matches("--framework").count(), 1);
         for prerequisite in ["webview2", "vcredist145-x64"] {
             assert!(workflow.contains(&format!(

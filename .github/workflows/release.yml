@@ -322,7 +322,7 @@ jobs:
           fi
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             # Request both prerequisites once so neither replaces the other.
-            ARGS+=(--framework webview2,vcredist145-x64)
+            ARGS+=(--framework "webview2,vcredist145-x64")
             if [[ "$HAS_WIN_SIGNING" == "true" ]]; then
               ARGS+=(--azureTrustedSignFile packaging/windows/artifact-signing.json)
             fi

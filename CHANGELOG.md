@@ -17,7 +17,7 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 - **Voice and plugin packaging:** preserve the microphone permission description
   in macOS installers. Windows installers request both the workspace browser
-  and Visual C++ runtime, with both checked in the generated package. Both
+  and Visual C++ runtime together, with both checked in the generated package. Both
   Voice shortcuts and interactive workspaces remain discoverable in Skills.
 
 - **Workspace confirmations fit at large text sizes.** Closing or reopening a
