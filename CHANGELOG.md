@@ -15,6 +15,11 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- Group-runtime checks retain a group list received before a roster update,
+  so release validation does not depend on which event arrives first. The
+  fixture still waits for fresh state after another command and keeps its
+  existing time limits and assertions.
+
 - Release preparation also recognizes removal-only batches. Removing a
   capability needs a minor version before 1.0 and an explicit compatibility
   decision afterward, even when the commit has no breaking-change marker.
