@@ -15,6 +15,30 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Plugin build fix:** keep the shipped code plugin reproducible across macOS
+  and Linux after dependency updates by normalizing Cargo’s host-dependent crate
+  metadata. The byte-for-byte source check remains required.
+
+- **Dependency audit:** re-check the existing SurrealDB advisory exceptions after
+  its patch update. The vulnerable RSA dependency is confined to its WebAssembly
+  backend and is absent from all three desktop release dependency trees. Correct
+  the exception's explanation; the advisory rules and exceptions are unchanged.
+
+- **Dependency maintenance:** apply the grouped Rust patch updates for error handling,
+  file discovery, SHA-256, property lists, bidirectional text, local storage and
+  WebAssembly execution.
+
+- **Dependency maintenance:** validate plugin schemas with jsonschema 0.63.2;
+  schema checks remain offline.
+
+- **Dependency maintenance:** update the bounded XZ and LZMA archive reader to
+  lzma-rust2 0.26.0.
+
+- **Dependency maintenance:** update the Unix terminal adapter to nix 0.32.0.
+
+- **Build maintenance:** update the pinned tool installer action to 2.90.12 and
+  Azure sign-in action to 3.1.0, keeping the existing release signing settings.
+
 - **Linux setup before first launch:** the download guide lists Ubuntu 24.04's
   required system libraries, X11 session and AppImage launch steps, with recovery
   guidance for missing-library or FUSE errors.
