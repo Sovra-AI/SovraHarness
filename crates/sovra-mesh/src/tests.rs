@@ -1449,7 +1449,7 @@ async fn requests_are_refused_once_those_arriving_hold_all_the_room_set_aside() 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn connections_beyond_the_limit_are_turned_away_until_one_closes() {
+async fn connection_limit_refuses_additional_clients() {
     let a = Mesh::bind([55; 32], Reach::LocalOnly).await.expect("binds");
     let c = Mesh::bind([56; 32], Reach::LocalOnly).await.expect("binds");
     let b = bind_with(
@@ -1478,12 +1478,39 @@ async fn connections_beyond_the_limit_are_turned_away_until_one_closes() {
         "{turned_away:?}"
     );
     assert_eq!(handler.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(b.intake.incoming.load(Ordering::SeqCst), 1);
+    a.request(&b.address(), sync_request(&a))
+        .await
+        .expect("the accepted connection remains usable");
+    assert_eq!(handler.calls.load(Ordering::SeqCst), 2);
 
-    // Drain the refused dial while the first connection still holds the slot.
-    // Its delayed Initial packets must not become a new pending handshake in
-    // the separate check that closing an accepted connection frees capacity.
     c.close().await;
-    let c = Mesh::bind([56; 32], Reach::LocalOnly).await.expect("binds");
+    a.close().await;
+    b.close().await;
+    while server.join_next().await.is_some() {}
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn connection_capacity_is_released_after_a_client_closes() {
+    // A separate fixture keeps delayed Initial packets from the refusal check
+    // from occupying this slot with an unrelated pending handshake.
+    let a = Mesh::bind([58; 32], Reach::LocalOnly).await.expect("binds");
+    let c = Mesh::bind([59; 32], Reach::LocalOnly).await.expect("binds");
+    let b = bind_with(
+        60,
+        Limits {
+            max_incoming: 1,
+            ..Limits::default()
+        },
+    )
+    .await;
+    let handler = recorder();
+    let mut server = serve(&b, handler.clone());
+
+    a.request(&b.address(), sync_request(&a))
+        .await
+        .expect("the first connection is taken");
+    assert_eq!(b.intake.incoming.load(Ordering::SeqCst), 1);
     a.close().await;
     let response = tokio::time::timeout(std::time::Duration::from_secs(20), async {
         while b.intake.incoming.load(Ordering::SeqCst) != 0 {

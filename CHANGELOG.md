@@ -15,10 +15,11 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
-- **Reliable connection-limit checks:** drain the refused test client's
-  handshake before checking that closing an accepted connection frees its slot.
-  The capacity check still requires a successful request within 20 seconds,
-  enforces the same connection cap and verifies refused requests never run.
+- **Reliable connection-limit checks:** use separate network fixtures to verify
+  that excess connections are refused and closing an accepted connection frees
+  its slot. Delayed packets from a refused dial no longer interfere with the
+  capacity check. Both checks retain the one-connection cap and 20-second bounds,
+  verify which requests run, and require the accepted connection to remain usable.
 
 - **Reliable contact-sync checks:** test connections signal when their callbacks
   are installed before simulated messages arrive. A deliberately delayed start
