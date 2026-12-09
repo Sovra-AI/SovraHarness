@@ -15,6 +15,11 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Voice validation fixes:** start speech jobs through the runtime handle
+  supplied to Voice, keeping their existing ownership and cancellation. Package
+  verification formats checksums directly and borrows filesystem errors; the
+  workspace lint rules remain unchanged.
+
 - **Dependency fix:** replace the withdrawn Serde 1.0.229 workspace packages
   with 1.0.230 so the dependency audit passes without allowing yanked releases.
 
