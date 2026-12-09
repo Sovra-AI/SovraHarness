@@ -7,6 +7,97 @@ files in each crate add crate-specific rules; the closest file wins. Reasoning a
 Native Rust desktop app (a local LLM agent harness). GPUI via `gpui-kit` for UI, tokio for
 async, Velopack for installers and update feeds (in-app update checks are not wired; open work is only `docs/roadmap.md`). Rust 1.99.1 (pinned), edition 2024.
 
+## Product philosophy: effortless for people with no technical knowledge
+
+**Ease of use is Sovra's central product principle.** A person with no technical
+knowledge must be able to discover what Sovra does, start a task, understand its
+progress and result, and recover from a mistake without technical help. Treat
+UI and UX as part of correctness, from the first design decision through testing.
+
+- **Think through the whole journey before implementing.** Identify the person's
+  goal, where they begin, the simplest useful path and how they know it worked.
+  Review the first-use, empty, loading, success, failure, retry and cancellation
+  states. Preserve drafts and work; make recovery clear. Explain material design
+  choices in the change summary, including any remaining friction.
+- **Make the next step obvious.** Use familiar words, concrete examples, useful
+  defaults and a clear primary action. Justify every extra step, setting and
+  screen by its benefit to the person. Reveal advanced choices when needed.
+  Ordinary tasks must not require understanding internal architecture, tools or
+  protocols. Keep necessary confirmations and explain their consequences plainly.
+- **Make simplicity usable for everyone.** Consider keyboard use, accessible
+  labels, readable text, both themes, small windows and large text throughout
+  the flow. Follow the styling, responsive-layout and Development MCP rules
+  below. Test the actual journey and outcome; a button accepting input or a
+  screenshot looking tidy is not enough.
+- **Be a thoughtful product and engineering partner.** Understand the outcome
+  behind a request and question assumptions when a simpler, clearer or more
+  reliable approach would serve it better. Do not implement a poor interaction
+  just because the user proposed it. Explain the concrete drawback, recommend
+  an alternative and state the tradeoff before committing to that design.
+  Distinguish evidence from preference. Ask a focused question when the choice
+  changes the intended outcome or scope; use judgment for routine details.
+  Respect the user's final informed decision and do not silently change their
+  requirements or turn every small decision into an approval request.
+- **Think in skills.** Almost every meaningful user-facing task or capability
+  should be a skill, discoverable on **Skills** and callable with `/<skill>`.
+  A shortcut is an additional way to use it: a beginner must also have an obvious
+  clickable path. Follow the registration and invocation requirements below.
+
+## Worktree first (every coding environment)
+
+**Do all editing in a separate Git worktree assigned to this task.** This includes
+documentation, configuration, checked-in generated files and commands that rewrite them.
+The primary checkout is for inspection and worktree creation, not agent edits.
+A different branch in the primary checkout is not sufficient isolation.
+
+1. Before the first edit, inspect the actual working directory:
+
+   ```sh
+   git rev-parse --show-toplevel
+   git rev-parse --path-format=absolute --git-dir
+   git rev-parse --path-format=absolute --git-common-dir
+   git status --short --branch
+   git worktree list
+   ```
+
+   A linked worktree has different absolute Git-directory and common-directory
+   paths. If they are the same, you are in the primary checkout. Do not infer
+   isolation from the branch name, an editor badge or the folder name.
+2. Reuse the current linked worktree when it belongs to this task. Otherwise use
+   the environment's native worktree creation/handoff, or `git worktree add` as
+   described in [Native development](docs/development.md#agent-worktrees).
+   Creating this task's worktree is part of the authorized work; do not ask for
+   permission just to do that. Never take over another session's worktree.
+3. Use a unique topic branch for manual worktrees. Codex-managed detached HEAD
+   worktrees are valid; create a topic branch there before publishing commits.
+   Do not edit on `main` or `master`, even in a linked worktree. New work starts
+   from the intended up-to-date base; continuing a task uses its existing branch.
+4. Set **every** subsequent command's working directory and every edit path to the
+   verified worktree. A `cd` in one tool call may not persist, and creating a
+   worktree may not move the conversation or editor. Reopen/handoff to that
+   folder if the tool cannot target it. If isolation cannot be established,
+   stop edits and report the exact blocker rather than falling back to the
+   primary checkout.
+5. Read this worktree's `AGENTS.md` and the nested `AGENTS.md` files for the paths
+   being changed. Do this explicitly if the environment does not load nested
+   instructions. Recheck the directory and status after a handoff or resume.
+6. Preserve unrelated changes, branches, worktrees and running sessions. Do not
+   stash, reset, clean, force-switch or remove them to make room for your task.
+   Do not copy credentials or ignored local configuration into a worktree.
+   Run builds and checks from the worktree; worktrees do not isolate app data,
+   ports or shared build caches. Follow the single-session dev rules below.
+7. At handoff, report the worktree path, branch (or detached HEAD), changes and
+   checks. Keep it available for review; do not silently merge into `main` or
+   remove the worktree. Changes to these rules reach other checkouts only when
+   those checkouts include the revision containing them.
+
+Read-only investigation may inspect other checkouts. All shared engineering
+policy belongs in this file and nested `AGENTS.md` files. Tool-specific entry
+files only load or point here; do not maintain competing copies of the rules.
+Loading instructions and creating a worktree are separate steps: Markdown is
+guidance, not a filesystem access control. See the linked guide for each tool's
+entry point and launch procedure.
+
 ## Commands
 
 | Task                    | Command                     |
@@ -182,13 +273,9 @@ architecture. Changing it requires a stated reason in the same change.
 - **New capability end-to-end:** add `Command`/`Event` variants in `sovra-core` (exhaustive
   enums — the compiler lists every `match` to update), handle in `sovra-runtime`, fold state
   with a pure reducer in `sovra-core`, render in `sovra-ui`.
-- **New specialist agent, helper, or capability → MUST register on the Skills page:**
-  Every coding agent (Claude, Codex, Grok, Cursor, …) that adds a new specialist agent
-  (`crates/sovra-core/src/specialists.rs`), `AdkHarness` tool/capability, or workspace
-  action **must** register it in `crates/sovra-core/src/skills/builtin.rs` with a
-  grandma-friendly plain-English title, one-sentence description, and concrete
-  `example_prompt` (`Skill::friendly_card_copy`) so it appears on the **Skills** page
-  (`crates/sovra-ui/src/skill_library.rs`). Enforced by unit test in `sovra-core`.
+- **New specialist, tool, helper or capability:** follow the
+  [Skills registration and invocation rules](#skills-page--new-agent-registration-all-coding-agents).
+  Skills page discovery and a working `/<skill>` invocation are part of the feature.
 - **Open-ended plugin sets** (LLM providers, tools, MCP servers, storage backends): one trait
   in `sovra-core`, one impl per adapter, registered once in the composition root. Adding one =
   one struct + one `impl`. Never copy-paste a sibling implementation; extract the shared part
@@ -292,8 +379,14 @@ Design and sources: `docs/teams-and-artifacts.md`.
   never "persona", "agent" or "export". Never lose work: edits keep versions, deletes
   are soft and ask twice, built-in helpers switch off instead of being deleted.
 
-## Skills page & new agent registration (all agents: Claude, Codex, Grok, Cursor)
+## Skills page & new agent registration (all coding agents)
 
+- **Skills are the default home for capabilities.** For each new meaningful
+  user-facing task, add a skill or extend an existing skill that already covers
+  it. This includes helpers, tools, channels and workspace actions. Internal
+  plumbing and incidental UI controls do not each need a separate skill. Explain
+  any exception for a user-facing capability in the change summary; do not leave
+  a new task available only through an obscure screen or model-selected tool.
 - **The Skills page is the user's capability directory.** A complete beginner ("a grandma
   with zero technical knowledge") must be able to open **Skills** (`NavTab::Skills`,
   `crates/sovra-ui/src/skill_library.rs`) and immediately understand everything Sovra can
@@ -306,9 +399,27 @@ Design and sources: `docs/teams-and-artifacts.md`.
   2. Give it a plain-English human title (e.g. `"Write a document or letter"`, `"Coding & software helper"`),
      a jargon-free description of what it helps with, and a relatable everyday example prompt
      in `Skill::friendly_card_copy` (`crates/sovra-core/src/skills/builtin.rs`).
-  3. Keep `crates/sovra-core/src/skills/tests.rs::every_specialist_and_builtin_skill_has_grandma_friendly_skills_page_copy`
+  3. **Every such skill must have a working `/<skill>` shortcut.** Use a stable,
+     valid `Skill::name` and appropriate aliases in the shared `SkillCatalog`
+     (`crates/sovra-core/src/skills.rs`). Wire the real `SkillKind::Action` or
+     procedure through the existing invocation path. A catalogue row, prompt
+     description or hard-coded command label alone is not a working capability.
+     Keep existing shortcuts compatible and avoid collisions with names or aliases.
+  4. Make the same capability discoverable through Skills, its example and
+     **Try in chat**, with readable input hints and feedback. Both the clickable
+     path and `/<skill> [arguments]` must reach the intended action or procedure
+     with the same validation, permissions and required confirmations. A shortcut
+     never grants extra access. Plain-language use should be supported where
+     appropriate; memorizing commands must never be necessary for the basic task.
+  5. Verify shortcut resolution and the resulting action/procedure, including
+     meaningful arguments, missing input and disabled/unavailable behavior where
+     applicable. Exercise the Skills-page path as well as direct invocation for
+     new user-facing behavior, using the headless/runtime and live verification
+     rules above. Keep the catalogue validity, alias and collision checks passing.
+  6. Keep `crates/sovra-core/src/skills/tests.rs::every_specialist_and_builtin_skill_has_grandma_friendly_skills_page_copy`
      passing — it fails CI if any specialist agent or built-in skill is missing from the
-     Skills catalogue or lacks a concrete example prompt.
+     Skills catalogue or lacks a concrete example prompt. This check alone does
+     not prove that the shortcut executes the feature or that its UX is usable.
 
 ## Responsive layout (all agents, every UI change)
 

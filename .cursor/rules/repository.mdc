@@ -1,0 +1,11 @@
+---
+description: Load the shared Sovra worktree workflow and engineering rules before working.
+alwaysApply: true
+---
+
+@AGENTS.md
+
+Read and follow the repository-root `AGENTS.md`, including its worktree preflight,
+before editing. Read the nested `AGENTS.md` files for the paths you change.
+Keep shared policy there, including Skills page registration; this file is only
+the Cursor entry point.

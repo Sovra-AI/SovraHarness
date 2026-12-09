@@ -244,6 +244,10 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
 
 - [Native development](docs/development.md) and [Architecture](docs/architecture.md)
 - [Contributing](CONTRIBUTING.md) and the [engineering rules](AGENTS.md)
+- [Product philosophy](AGENTS.md#product-philosophy-effortless-for-people-with-no-technical-knowledge):
+  ease of use for people with no technical knowledge guides every feature and interaction.
+- [Coding agent setup](docs/development.md#agent-worktrees): a separate worktree
+  for each task, with `AGENTS.md` as the shared rules across coding environments.
 - [Test the running app through MCP](docs/development-mcp.md)
 - [Releasing](docs/releasing.md): a push to `main` that bumps the package
   version publishes the installers. `cargo xtask release-status` says when a

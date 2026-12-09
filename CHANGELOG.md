@@ -40,6 +40,16 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   now gives way only to the project you choose there. A project that opens
   without being chosen stays behind it, and going back to the open project with
   **New** leaves your words in its box unsent.
+
+- **For contributors:** coding agents follow one worktree-first workflow in
+  `AGENTS.md`, with shared engineering rules across Codex, Claude Code, Cursor,
+  Gemini CLI, Copilot and other compatible tools. The development guide explains
+  how each tool loads the rules and how to verify the task's worktree before edits.
+  The shared product principles require ease of use for people with no technical
+  knowledge, deliberate review of the complete UI/UX, constructive pushback when
+  a better approach exists, and Skills-page discovery plus working `/<skill>`
+  shortcuts for meaningful user-facing capabilities.
+
 - **A new front page for the project.** The README is now a short page anyone can
   follow: what Sovra is in one sentence, real pictures of the app, a download button
   for each system, and four plain sections (it's yours, share what you know, add

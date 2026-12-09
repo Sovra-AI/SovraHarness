@@ -18,11 +18,19 @@ The canonical engineering rules live in [AGENTS.md](AGENTS.md) (plus a short
 `AGENTS.md` per crate) and apply to humans and coding agents alike. This file
 covers the workflow around them; it does not duplicate them.
 
+Start with the [product philosophy](AGENTS.md#product-philosophy-effortless-for-people-with-no-technical-knowledge):
+make tasks easy for someone with no technical knowledge, think through the whole
+experience, recommend better approaches when warranted, and expose capabilities
+through Skills and their `/<skill>` shortcuts.
+
 ## Getting started
 
 Fork the repository on GitHub if you do not have write access, clone your fork,
-and create a branch from the upstream `main`. Run the following commands from
-the checkout after installing your [platform prerequisites](docs/development.md#one-time-setup).
+and create a branch from the upstream `main`. Coding agents must work in a
+separate worktree for the task, following the
+[worktree setup](docs/development.md#agent-worktrees) before editing. Open that
+worktree in your coding environment. Run the following commands from that
+checkout after installing your [platform prerequisites](docs/development.md#one-time-setup).
 
 ```sh
 # Rust via https://rustup.rs — the pinned toolchain (1.99.1) installs on first build
