@@ -17,6 +17,62 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [0.10.0] — 2026-12-09
 
+- **Linux setup before first launch:** the download guide lists Ubuntu 24.04's
+  required system libraries, X11 session and AppImage launch steps, with recovery
+  guidance for missing-library or FUSE errors.
+
+- **Voice and plugin packaging:** preserve the microphone permission description
+  in macOS installers. Windows installers request both the workspace browser
+  and Visual C++ runtime together, with both checked in the generated package. Both
+  Voice shortcuts and interactive workspaces remain discoverable in Skills.
+
+- **Workspace confirmations fit at large text sizes.** Closing or reopening a
+  plugin workspace keeps both choices visible in a small window at 200% text.
+  The page and its unfinished work stay available through **Keep working**.
+  The shared browser visibility rule keeps confirmations and overlays in front
+  without discarding that work, and passes strict lint checks.
+
+- **Orderly Voice startup:** Voice starts publishing after the runtime is ready.
+  An unconfigured Voice adapter stays quiet until queried, preserving the normal
+  startup handshake and command replies. Both startup paths have regression coverage.
+
+- **Voice checks on every desktop:** the Skills journey uses each platform's
+  Select All shortcut when switching examples, so Linux and Windows verify
+  both speaking and listening actions instead of appending the second search.
+
+- **Reliable WhatsApp checks:** simulated links wait until the adapter installs
+  its event callback before sending messages. A gated startup regression covers
+  the race exposed by the full macOS suite; production messaging is unchanged.
+
+- **Dependency fix:** replace the withdrawn Serde 1.0.229 workspace packages
+  with 1.0.230 so the dependency audit passes without allowing yanked releases.
+
+- **Reliable contact-sync checks:** test connections signal when their callbacks
+  are installed before simulated messages arrive. A deliberately delayed start
+  covers the race exposed by full-suite validation.
+
+- **Reliable connection-limit checks:** independently verify that excess
+  connections are refused and closing an accepted connection frees its slot.
+  Delayed packets from a refused dial no longer interfere with the capacity
+  check. The connection cap, request assertions and 20-second bounds remain.
+
+- **Speak instead of typing, or listen to a message.** The official Voice plugin
+  downloads Whisper base and Kokoro only when you choose **Download Voice**.
+  Compact microphone and play icons have hover labels and accessible names.
+  Chat options open from one compact menu; Voice controls open above the microphone.
+  Setup distinguishes downloading, checking, and installation. A compact waveform
+  responds to microphone input, and quiet recordings are amplified before recognition.
+  Starting and finishing a recording act directly from the icon, including in small windows.
+  macOS permission is checked before recording, with a system prompt on first use
+  and a settings shortcut after a denial. macOS development launches use their
+  own app bundle and permission identity. Windows checks microphone consent
+  and links to its microphone privacy settings.
+  The microphone adds words to the original chat draft for review; it never
+  sends them automatically. Messages have **Read aloud**, with pause, resume,
+  stop and reading speed. Discover both tasks in Skills (`/dictate`,
+  `/read-aloud`), and turn Voice off or remove its downloads in Plugins.
+  Speech runs locally; model downloads are resumable and checksum-verified.
+
 - **Windows setup installs the runtime Sovra needs.** It now asks to install
   Microsoft's Visual C++ runtime when it is missing, before starting Sovra.
   Previously, a computer without that runtime could fail to open the app even
@@ -86,6 +142,18 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   remains available in `cargo xtask ci`, and the release download page uses this
   changelog for its notes. Watcher setup and hold controls are in the
   [release guide](docs/releasing.md).
+- **Interactive plugin workspaces.** Plugins can include a reviewed, local
+  HTML/CSS/JavaScript interface with checked assets, versioned messages, private
+  saved state, direct calls to their own approved tools, and immediate workspace
+  revocation. Plugins includes offline sample price-chart and project-board
+  workspaces; Skills and `/workspaces` lead to the same controls. Saved data stays
+  after removal, and **Save a copy** keeps it in saved work. Keyboard focus follows
+  moved tasks and watchlist changes, while background saves respect focus elsewhere.
+  The native backend
+  supports macOS, Windows and Linux X11; Windows installers provision WebView2.
+  Linux requires the WebKitGTK system runtime; bundled Linux dependencies and
+  Wayland remain open work.
+
 - **A coding project started from chat asks where to save it first.** Ask chat
   to build something, or type `/goal` with something to do, and Code opens on
   **Where should this be saved?** with a new folder of its own already suggested

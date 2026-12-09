@@ -14,6 +14,9 @@ mod connections;
 mod decisions;
 mod development;
 mod dns;
+mod download;
+mod voice;
+pub use voice::VoiceConfig;
 mod private_storage;
 mod records;
 mod remote_control;
@@ -352,6 +355,7 @@ pub fn start_with_auth(
         version,
         agent_config,
         RuntimeServices {
+            voice: None,
             code: None,
             training: None,
             memory_extraction_slots: 0,
@@ -386,6 +390,7 @@ pub fn start_with_auth(
 /// Every adapter the composition root can hand the runtime; each is optional.
 #[derive(Default)]
 pub struct RuntimeServices {
+    pub voice: Option<VoiceConfig>,
     pub code: Option<CodeConfig>,
     pub training: Option<TrainingConfig>,
     /// Background extraction slots, 1–16; zero selects the default of four.
@@ -517,6 +522,7 @@ async fn serve(
     ui_events: Sender<Event>,
 ) {
     let RuntimeServices {
+        voice,
         code,
         training,
         memory: memory_factory,
@@ -737,6 +743,7 @@ async fn serve(
     if events.send(Event::Ready { version }).await.is_err() {
         return;
     }
+    let voice = voice::VoiceRuntime::start(voice, events.clone(), &handle);
     let mut remembering = memory.as_ref().map(|store| {
         remembering::RememberingRuntime::start(
             store.clone(),
@@ -884,6 +891,7 @@ async fn serve(
             Command::Memory(command) => memory_review.send(command),
             Command::Skills(command) => skills.send(command),
             Command::Plugins(command) => skills.send_plugin(command),
+            Command::Voice(command) => voice.send(command),
             Command::Google(command) => google.send(command),
             Command::GitHub(command) => github.send(command),
             Command::Storage(command) => storage.send(command),
@@ -1445,6 +1453,7 @@ async fn serve(
         run.interrupt(&session);
         run.task.abort();
     }
+    voice.stop().await;
     code.stop().await;
     training.stop().await;
     artifact_library.stop().await;

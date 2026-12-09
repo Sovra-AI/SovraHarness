@@ -10,8 +10,9 @@ use futures::{StreamExt as _, TryStreamExt as _};
 use serde::Deserialize;
 use sovra_core::plugins::{
     FetchedFile, GitHubHosts, GitHubPin, GitHubRepository, MAX_GITHUB_FILE_BYTES,
-    MAX_GITHUB_RESOURCE_BYTES, MAX_MODULE_BYTES, PluginEntry, PluginStore, RepositorySnapshot,
-    plan_repository, valid_commit,
+    MAX_GITHUB_RESOURCE_BYTES, MAX_MODULE_BYTES, MAX_WORKSPACE_ASSET_BYTES, PluginEntry,
+    PluginStore, RepositorySnapshot, WORKSPACE_MANIFEST_PATH, WorkspaceManifest, plan_repository,
+    valid_commit,
 };
 use sovra_core::skills::SkillError;
 
@@ -191,6 +192,35 @@ impl Reader {
         // Back in queue order: each skill's instructions come before its files, and the
         // result does not depend on which download finished first.
         fetched.sort_unstable_by_key(|(order, _)| *order);
+        let workspace = fetched
+            .iter()
+            .find_map(|(_, file)| match file {
+                FetchedFile::Manifest(path, bytes) if path == WORKSPACE_MANIFEST_PATH => {
+                    Some(bytes.as_slice())
+                }
+                _ => None,
+            })
+            .map(WorkspaceManifest::parse)
+            .transpose()?;
+        if let Some(manifest) = workspace {
+            manifest.check_files(&plan.workspace_files)?;
+            let assets: Vec<_> =
+                futures::stream::iter(manifest.assets.into_keys().map(|path| async move {
+                    let bytes = self
+                        .file(repository, commit, &path, MAX_WORKSPACE_ASSET_BYTES)
+                        .await?;
+                    let text = String::from_utf8(bytes).map_err(|_| {
+                        SkillError("A workspace file is not readable UTF-8 text.".into())
+                    })?;
+                    Ok::<_, SkillError>(FetchedFile::WorkspaceAsset(path, text))
+                }))
+                .buffer_unordered(PARALLEL_DOWNLOADS)
+                .try_collect()
+                .await?;
+            for asset in assets {
+                fetched.push((fetched.len(), asset));
+            }
+        }
         let snapshot = RepositorySnapshot::assemble(
             repository.clone(),
             head.commit,

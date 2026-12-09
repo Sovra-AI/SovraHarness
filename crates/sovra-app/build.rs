@@ -18,6 +18,34 @@ const FILES: [(&str, &[&str]); 2] = [
     reason = "a build script reads its build environment once"
 )]
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        let source =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/macos/Info.plist.in");
+        println!("cargo:rerun-if-changed={}", source.display());
+        let output =
+            std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo supplies OUT_DIR"))
+                .join("Sovra-Info.plist");
+        let template = std::fs::read_to_string(source).expect("checked-in macOS metadata exists");
+        std::fs::write(
+            &output,
+            template
+                .replace("@VERSION@", env!("CARGO_PKG_VERSION"))
+                .replace(
+                    "@SHORT_VERSION@",
+                    env!("CARGO_PKG_VERSION")
+                        .split(['-', '+'])
+                        .next()
+                        .expect("Cargo version has a numeric part"),
+                )
+                .replace("@ICON@", "DefaultApp.icns"),
+        )
+        .expect("Cargo output directory is writable");
+        println!(
+            "cargo:rustc-link-arg=-Wl,-sectcreate,__TEXT,__info_plist,{}",
+            output.display()
+        );
+    }
+
     for (name, keys) in FILES {
         let file = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")

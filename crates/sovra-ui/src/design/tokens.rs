@@ -38,6 +38,10 @@ pub struct ChatTokens {
     pub composer_focus_glow: BoxShadow,
     pub composer_radius: Pixels,
     pub send_size: Rems,
+    pub input_wave_height: Rems,
+    pub input_wave_bar_width: Rems,
+    pub input_wave_bar_min_height: Rems,
+    pub input_wave_gap: Rems,
     pub send_ready_background: Hsla,
     pub send_ready_foreground: Hsla,
     pub send_idle_foreground: Hsla,
@@ -130,6 +134,10 @@ pub struct LayoutTokens {
     /// Tallest the live team board above the chat box gets before it scrolls,
     /// so the conversation keeps most of a small window.
     pub team_dock_max_height: Rems,
+    /// Voice setup and playback yield to the draft; extra controls scroll.
+    pub composer_menu_width: Rems,
+    pub composer_menu_max_height: Rems,
+    pub composer_menu_compact_max_height: Rems,
     /// Tallest the guided tour card gets before it scrolls, so the page it
     /// explains stays in view even in the smallest window.
     pub tour_card_max_height: Rems,
@@ -446,6 +454,9 @@ fn build_tokens(cx: &App) -> SovraTokens {
             card_min_width: rem(224.),
             kanban_lane_width: rem(144.),
             team_dock_max_height: rem(132.),
+            composer_menu_width: rem(240.),
+            composer_menu_max_height: rem(320.),
+            composer_menu_compact_max_height: rem(144.),
             tour_card_max_height: rem(380.),
             tour_progress: rem(4.),
             scan_code: rem(272.),
@@ -530,6 +541,10 @@ fn build_tokens(cx: &App) -> SovraTokens {
             },
             composer_radius: radius(18.),
             send_size: rem(36.),
+            input_wave_height: rem(24.),
+            input_wave_bar_width: rem(3.),
+            input_wave_bar_min_height: rem(3.),
+            input_wave_gap: rem(3.),
             send_ready_background: colour(if dark { WHITE } else { 0x0a_0a_0f }),
             send_ready_foreground: colour(if dark { 0x0a_0a_0f } else { WHITE }),
             send_idle_foreground: colour(p.secondary_text),

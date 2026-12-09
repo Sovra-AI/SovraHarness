@@ -15,6 +15,9 @@ const OWN_CHAT: &str = "447700900123@s.whatsapp.net";
 #[derive(Default)]
 struct ScriptedChannel {
     sink: Mutex<Option<ChannelSink>>,
+    ready: tokio::sync::Notify,
+    waiting: tokio::sync::Notify,
+    start_gate: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     session: Arc<ScriptedSession>,
     starts: AtomicU64,
     forgotten: AtomicU64,
@@ -42,7 +45,12 @@ impl MessagingChannel for ScriptedChannel {
         events: ChannelSink,
     ) -> Result<Arc<dyn ChannelSession>, ChannelError> {
         self.starts.fetch_add(1, Ordering::SeqCst);
+        let gate = self.start_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            gate.await.expect("test releases channel startup");
+        }
         *self.sink.lock().unwrap() = Some(events);
+        self.ready.notify_one();
         Ok(self.session.clone())
     }
 
@@ -105,6 +113,21 @@ impl ChannelSession for ScriptedSession {
 }
 
 impl ScriptedChannel {
+    async fn wait_started(&self) {
+        self.waiting.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let ready = self.ready.notified();
+                if self.sink.lock().unwrap().is_some() {
+                    break;
+                }
+                ready.await;
+            }
+        })
+        .await
+        .expect("scripted channel installed its event callback");
+    }
+
     fn emit(&self, event: ChannelEvent) {
         let sink = self.sink.lock().unwrap().clone().expect("link started");
         sink(event);
@@ -210,14 +233,7 @@ async fn main_chat_delegates_to_messaging_but_only_native_review_can_send_once()
         ))
         .unwrap();
     status(&client, |s| matches!(s, WhatsAppStatus::Connecting { .. })).await;
-    // Load executes after start has installed the channel's event sink.
-    client
-        .send(Command::Connections(ConnectionCommand::Load))
-        .unwrap();
-    event(&client, |e| {
-        matches!(e, Event::Connections(ConnectionEvent::Loaded(_)))
-    })
-    .await;
+    channel.wait_started().await;
     channel.emit(ChannelEvent::Connected {
         device: LinkedDevice {
             phone_display: "+447700900123".into(),
@@ -328,13 +344,7 @@ async fn confirmed_timed_whatsapp_sends_on_tick_without_review() {
         ))
         .unwrap();
     status(&client, |s| matches!(s, WhatsAppStatus::Connecting { .. })).await;
-    client
-        .send(Command::Connections(ConnectionCommand::Load))
-        .unwrap();
-    event(&client, |e| {
-        matches!(e, Event::Connections(ConnectionEvent::Loaded(_)))
-    })
-    .await;
+    channel.wait_started().await;
     channel.emit(ChannelEvent::Connected {
         device: LinkedDevice {
             phone_display: "+447700900123".into(),
@@ -429,15 +439,8 @@ async fn linked_with_one_timed_text(
         ))
         .unwrap();
     status(&client, |s| matches!(s, WhatsAppStatus::Connecting { .. })).await;
-    // "Connecting" is published before the adapter has its event sink. The
-    // next reply is handled after the link has started.
-    client
-        .send(Command::Connections(ConnectionCommand::Load))
-        .unwrap();
-    event(&client, |e| {
-        matches!(e, Event::Connections(ConnectionEvent::Loaded(_)))
-    })
-    .await;
+    // The connecting status precedes the background adapter's event callback.
+    channel.wait_started().await;
     channel.emit(connected_event());
     status(&client, WhatsAppStatus::is_connected).await;
     client
@@ -691,13 +694,7 @@ async fn open_whatsapp(client: &Client, channel: &ScriptedChannel, connect: bool
         ))
         .unwrap();
     status(client, |s| matches!(s, WhatsAppStatus::Connecting { .. })).await;
-    client
-        .send(Command::Connections(ConnectionCommand::Load))
-        .unwrap();
-    event(client, |e| {
-        matches!(e, Event::Connections(ConnectionEvent::Loaded(_)))
-    })
-    .await;
+    channel.wait_started().await;
     if connect {
         channel.emit(ChannelEvent::Connected {
             device: LinkedDevice {
@@ -709,6 +706,26 @@ async fn open_whatsapp(client: &Client, channel: &ScriptedChannel, connect: bool
         });
         status(client, WhatsAppStatus::is_connected).await;
     }
+}
+
+#[tokio::test]
+async fn whatsapp_fixture_waits_for_the_adapter_before_emitting() {
+    let channel = Arc::new(ScriptedChannel::default());
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *channel.start_gate.lock().unwrap() = Some(gate);
+    let client = research_client(channel.clone());
+    {
+        let opening = open_whatsapp(&client, &channel, true);
+        tokio::pin!(opening);
+        tokio::select! {
+            () = &mut opening => panic!("pairing must wait for the adapter callback"),
+            () = channel.waiting.notified() => {}
+        }
+        assert!(channel.sink.lock().unwrap().is_none());
+        release.send(()).expect("release delayed adapter startup");
+        opening.await;
+    }
+    stop(client).await;
 }
 
 async fn store_groups(
@@ -946,13 +963,7 @@ async fn whatsapp_link_pairs_answers_on_the_phone_and_unlinks() {
     })
     .await;
     // Starting a fresh link opens the adapter once and clears stale keys first.
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while channel.sink.lock().unwrap().is_none() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .unwrap();
+    channel.wait_started().await;
     assert_eq!(channel.starts.load(Ordering::SeqCst), 1);
     assert_eq!(channel.forgotten.load(Ordering::SeqCst), 1);
 

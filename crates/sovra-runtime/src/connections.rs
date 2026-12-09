@@ -1735,6 +1735,7 @@ impl Actor {
             | Event::FileIndex(_)
             | Event::Skills(_)
             | Event::Plugins(_)
+            | Event::Voice(_)
             | Event::Teams(_)
             | Event::Artifacts(_)
             | Event::Decisions(_)

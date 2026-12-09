@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use sovra_core::mcp::{RemoteCall, RemoteOutput, RemoteToolCaller, TOOL_FAILED_TEXT, ToolOffer};
 use sovra_core::plugins::{
     CODE_API_VERSION, CodeFetch, CodeFetchReply, CodeHost, LoadedCode, MAX_FETCH_REPLY_BYTES,
-    PLUGIN_SERVICE_PREFIX, PluginCodeEngine, PluginLibrary, PluginStore, check_fetch,
-    public_address,
+    PLUGIN_SERVICE_PREFIX, PluginCodeEngine, PluginLibrary, PluginStore, WORKSPACE_API_VERSION,
+    check_fetch, public_address,
 };
 
 /// Longest a tool call may take, including its internet requests.
@@ -45,6 +45,7 @@ pub(crate) struct CodeTools {
     /// One internet client for every plugin request, so connections and TLS setup
     /// are reused instead of rebuilt for each fetch.
     http: OnceLock<reqwest::Client>,
+    workspace_slots: OnceLock<Arc<tokio::sync::Semaphore>>,
 }
 
 impl std::fmt::Debug for CodeTools {
@@ -54,6 +55,57 @@ impl std::fmt::Debug for CodeTools {
 }
 
 impl CodeTools {
+    /// Direct UI actions call only this exact package's declared tools. The slot
+    /// stays owned by the blocking call even if the view closes while it runs.
+    pub(crate) async fn call_workspace(
+        &self,
+        grant: &sovra_core::plugins::WorkspaceGrant,
+        tool: String,
+        arguments: serde_json::Value,
+        cancelled: tokio::sync::watch::Receiver<bool>,
+    ) -> Result<String, String> {
+        let plugin = self
+            .get(&sovra_core::plugins::code_service_id(&grant.plugin_id))
+            .filter(|plugin| plugin.package_sha256 == grant.package_sha256)
+            .ok_or("This plugin's tools are no longer available. Reopen its workspace.")?;
+        if *cancelled.borrow() || !plugin.offers.iter().any(|offer| offer.tool.name == tool) {
+            return Err("This workspace cannot call that tool.".into());
+        }
+        let permit = Arc::clone(
+            self.workspace_slots
+                .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(2))),
+        )
+        .try_acquire_owned()
+        .map_err(|_| "Two workspace tools are already running. Try again shortly.")?;
+        let client = if plugin.network.is_empty() {
+            None
+        } else {
+            Some(self.http()?)
+        };
+        let gate: Arc<dyn CodeHost> = Arc::new(Gate {
+            allowed: plugin.network.clone(),
+            client,
+            deadline: Instant::now() + CALL_TIMEOUT,
+            handle: tokio::runtime::Handle::current(),
+            cancelled: Some(cancelled.clone()),
+        });
+        let task = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            plugin.code.call(&tool, &arguments, gate)
+        });
+        let result = tokio::time::timeout(CALL_TIMEOUT, task)
+            .await
+            .map_err(|_| "The workspace tool took too long. Try again.")?
+            .map_err(|_| TOOL_FAILED_TEXT)??;
+        if *cancelled.borrow() {
+            return Err("This workspace is closed.".into());
+        }
+        if result.len() > sovra_core::plugins::MAX_WORKSPACE_STATE_BYTES {
+            return Err("The tool returned too much data for this workspace.".into());
+        }
+        Ok(result)
+    }
+
     /// Loads the code of every switched-on plugin that has some. Blocking. A plugin
     /// whose code cannot load is left out and named in the returned issues.
     pub(crate) fn refresh(
@@ -77,11 +129,13 @@ impl CodeTools {
             .values()
             .map(|plugin| (plugin.package_sha256.clone(), Arc::clone(plugin)))
             .collect();
-        for plugin in library
-            .installed
-            .iter()
-            .filter(|plugin| plugin.enabled && plugin.entry.api_version == CODE_API_VERSION)
-        {
+        for plugin in library.installed.iter().filter(|plugin| {
+            plugin.enabled
+                && matches!(
+                    plugin.entry.api_version,
+                    CODE_API_VERSION | WORKSPACE_API_VERSION
+                )
+        }) {
             if let Some(same) = unchanged.get(&plugin.entry.sha256)
                 && let Some(offer) = same.offers.first()
             {
@@ -90,14 +144,12 @@ impl CodeTools {
                 continue;
             }
             let loaded = store.package(&plugin.entry).and_then(|package| {
+                let Some(code) = package.code.as_ref() else {
+                    return Ok(None);
+                };
                 let Some(engine) = engine else {
                     return Err(sovra_core::skills::SkillError(
                         "This copy of Sovra cannot run plugin code.".into(),
-                    ));
-                };
-                let Some(code) = package.code.as_ref() else {
-                    return Err(sovra_core::skills::SkillError(
-                        "Its package has no code.".into(),
                     ));
                 };
                 let module = if let Some(module) = previous.get(&code.module_sha256) {
@@ -107,21 +159,22 @@ impl CodeTools {
                     engine.load(&code.validated_module()?, !code.network.is_empty())?
                 };
                 compiled.insert(code.module_sha256.clone(), Arc::clone(&module));
-                Ok(Running {
+                Ok(Some(Running {
                     package_sha256: plugin.entry.sha256.clone(),
                     module_sha256: code.module_sha256.clone(),
                     title: package.title.clone(),
                     network: code.network.clone(),
                     code: module,
                     offers: package.tool_offers(),
-                })
+                }))
             });
             match loaded {
-                Ok(plugin_code) => {
+                Ok(Some(plugin_code)) => {
                     if let Some(offer) = plugin_code.offers.first() {
                         running.insert(offer.service_id.clone(), Arc::new(plugin_code));
                     }
                 }
+                Ok(None) => {}
                 Err(error) => {
                     tracing::warn!(plugin = %plugin.entry.id, %error, "plugin code not loaded");
                     issues.push(format!(
@@ -217,6 +270,7 @@ impl RemoteToolCaller for ToolRouter {
             client,
             deadline: Instant::now() + CALL_TIMEOUT,
             handle: self.handle.clone(),
+            cancelled: None,
         });
         let title = plugin.title.clone();
         let (tool, arguments) = (request.tool, request.arguments);
@@ -235,6 +289,7 @@ impl RemoteToolCaller for ToolRouter {
 
 /// The only way plugin code reaches the internet.
 struct Gate {
+    cancelled: Option<tokio::sync::watch::Receiver<bool>>,
     allowed: Vec<String>,
     /// None when the plugin lists no addresses: its module cannot even import fetch.
     client: Option<reqwest::Client>,
@@ -246,6 +301,13 @@ struct Gate {
 
 impl CodeHost for Gate {
     fn fetch(&self, request: CodeFetch) -> Result<CodeFetchReply, String> {
+        if self
+            .cancelled
+            .as_ref()
+            .is_some_and(|cancelled| *cancelled.borrow())
+        {
+            return Err("This workspace is closed.".into());
+        }
         let url = check_fetch(&request, &self.allowed)?;
         let client = self
             .client
@@ -257,8 +319,21 @@ impl CodeHost for Gate {
             .filter(|left| !left.is_zero())
             .ok_or_else(|| "The plugin ran out of time for internet requests.".to_owned())?;
         // Called on a blocking thread, so waiting here never stalls the runtime.
-        self.handle
-            .block_on(send(client, url, request, left.min(FETCH_TIMEOUT)))
+        self.handle.block_on(async {
+            tokio::select! {
+                biased;
+                () = cancelled(self.cancelled.clone()) => Err("This workspace is closed.".into()),
+                result = send(client, url, request, left.min(FETCH_TIMEOUT)) => result,
+            }
+        })
+    }
+}
+
+async fn cancelled(receiver: Option<tokio::sync::watch::Receiver<bool>>) {
+    if let Some(mut receiver) = receiver {
+        let _ = receiver.wait_for(|cancelled| *cancelled).await;
+    } else {
+        std::future::pending::<()>().await;
     }
 }
 
@@ -314,6 +389,7 @@ impl reqwest::dns::Resolve for PublicOnly {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -355,6 +431,7 @@ mod tests {
                 serde_json::to_vec(&manifest).unwrap(),
             )],
             module: Some(MODULE.to_vec()),
+            workspace_assets: BTreeMap::default(),
             left_out: Vec::new(),
         };
         let (entry, bytes, pin) = snapshot.package().unwrap();
@@ -374,6 +451,23 @@ mod tests {
     }
 
     impl PluginStore for Store {
+        fn workspace_data(
+            &self,
+            _: &str,
+            _: u32,
+        ) -> Result<sovra_core::plugins::WorkspaceData, SkillError> {
+            Err(SkillError("This fixture has no workspace data.".into()))
+        }
+        fn save_workspace_data(
+            &self,
+            _: &str,
+            _: u32,
+            _: u64,
+            _: Value,
+        ) -> Result<sovra_core::plugins::WorkspaceData, SkillError> {
+            Err(SkillError("This fixture has no workspace data.".into()))
+        }
+
         fn load(&self) -> Result<PluginLibrary, SkillError> {
             unreachable!("refresh is handed the library")
         }
@@ -583,10 +677,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn workspace_revocation_stops_an_in_flight_network_request() {
+        struct WaitingDns(Arc<tokio::sync::Notify>);
+        impl reqwest::dns::Resolve for WaitingDns {
+            fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
+                let started = self.0.clone();
+                Box::pin(async move {
+                    started.notify_one();
+                    std::future::pending().await
+                })
+            }
+        }
+        let started = Arc::new(tokio::sync::Notify::new());
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .dns_resolver(Arc::new(WaitingDns(started.clone())))
+            .build()
+            .unwrap();
+        let (revoke, revoked) = tokio::sync::watch::channel(false);
+        let handle = tokio::runtime::Handle::current();
+        let request = tokio::task::spawn_blocking(move || {
+            Gate {
+                cancelled: Some(revoked),
+                allowed: vec!["api.example.com".into()],
+                client: Some(client),
+                deadline: Instant::now() + CALL_TIMEOUT,
+                handle,
+            }
+            .fetch(CodeFetch {
+                url: "https://api.example.com/".into(),
+                method: "POST".into(),
+                headers: BTreeMap::new(),
+                body: "test data".into(),
+            })
+        });
+        tokio::time::timeout(Duration::from_secs(2), started.notified())
+            .await
+            .unwrap();
+        revoke.send_replace(true);
+        let result = tokio::time::timeout(Duration::from_secs(2), request)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(result.unwrap_err().contains("workspace is closed"));
+    }
+
+    #[tokio::test]
     async fn the_gate_refuses_unlisted_hosts_and_local_addresses() {
         let handle = tokio::runtime::Handle::current();
         let refused = tokio::task::spawn_blocking(move || {
             let gate = Gate {
+                cancelled: None,
                 allowed: vec!["api.example.com".into()],
                 client: Some(CodeTools::default().http().unwrap()),
                 deadline: Instant::now() + CALL_TIMEOUT,
@@ -595,7 +736,7 @@ mod tests {
             gate.fetch(CodeFetch {
                 url: "https://evil.example.net/".into(),
                 method: "GET".into(),
-                headers: std::collections::BTreeMap::new(),
+                headers: BTreeMap::new(),
                 body: String::new(),
             })
         })
@@ -611,6 +752,7 @@ mod tests {
         let handle = tokio::runtime::Handle::current();
         let late = tokio::task::spawn_blocking(move || {
             Gate {
+                cancelled: None,
                 allowed: vec!["api.example.com".into()],
                 client: Some(CodeTools::default().http().unwrap()),
                 deadline: Instant::now(),
@@ -619,7 +761,7 @@ mod tests {
             .fetch(CodeFetch {
                 url: "https://api.example.com/".into(),
                 method: "GET".into(),
-                headers: std::collections::BTreeMap::new(),
+                headers: BTreeMap::new(),
                 body: String::new(),
             })
         })

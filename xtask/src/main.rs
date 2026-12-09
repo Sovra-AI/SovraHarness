@@ -17,6 +17,8 @@ mod docs;
 mod embedder;
 mod hook;
 mod license;
+#[cfg(target_os = "macos")]
+mod macos_dev;
 mod plugin;
 mod release;
 mod styles;

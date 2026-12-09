@@ -1,0 +1,541 @@
+//! Voice is reachable at every supported size and keeps work in its originating draft.
+use gpui_kit::component::{Root, Theme, ThemeMode};
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{AppContext as _, TestAppContext, px, size};
+use sovra_core::{
+    ChatMessage, ChatThread, Command, Event, NavTab, Timestamp,
+    voice::{VoiceCommand, VoiceEvent, VoiceState},
+};
+use sovra_runtime::Client;
+use sovra_ui::{Shell, design};
+
+fn settle(cx: &mut TestAppContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn voice_setup_preserves_draft_and_fits_small_wide_and_large_text(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let (client, commands, events) = Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                Theme::change(mode, None, cx);
+                design::set_interface_scale(
+                    sovra_core::models::InterfaceScale::from_percent(scale),
+                    cx,
+                );
+            });
+            let mut view = None;
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let shell = cx.new(|cx| Shell::new(0, window, cx));
+                view = Some(shell.clone());
+                shell.update(cx, |shell, cx| {
+                    shell.select_tab(NavTab::Chat, cx);
+                    shell.fill_composer_draft("My shopping list:", window, cx);
+                });
+                Root::new(shell, window, cx)
+            });
+            events
+                .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+                    supported: true,
+                    ..VoiceState::default()
+                })))
+                .unwrap();
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.click("voice-microphone", cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.find_by_label("Message Sovra").value(),
+                    Some("My shopping list:")
+                );
+                reveal_voice(window, "voice-install", cx);
+                let button = window.find("voice-install");
+                assert!(
+                    button.visible(),
+                    "setup action must be visible at {width}x{height} scale {scale}"
+                );
+                let bounds = button.bounds();
+                assert!(
+                    bounds.left() >= px(0.)
+                        && bounds.top() >= px(0.)
+                        && bounds.right() <= px(width)
+                        && bounds.bottom() <= px(height),
+                    "setup action must fit: {bounds:?}"
+                );
+                assert!(window.find("composer-send-btn").visible());
+                window.click("voice-install", cx);
+            })
+            .unwrap();
+            assert!(
+                std::iter::from_fn(|| commands.try_recv().ok())
+                    .any(|c| c == Command::Voice(VoiceCommand::Install))
+            );
+            for (stage, expected) in [
+                (
+                    sovra_core::voice::VoiceSetupStage::Checking,
+                    "Checking download",
+                ),
+                (
+                    sovra_core::voice::VoiceSetupStage::Installing {
+                        completed: 1,
+                        total: 3,
+                    },
+                    "Installing Voice",
+                ),
+            ] {
+                events
+                    .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+                        supported: true,
+                        download: Some((361_000_000, 361_000_000)),
+                        setup_stage: stage,
+                        ..VoiceState::default()
+                    })))
+                    .unwrap();
+                settle(cx);
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.render_frame(cx);
+                    let status = window.find("voice-status");
+                    let text = status.label().unwrap();
+                    assert!(text.starts_with(expected), "{text}");
+                    assert!(!text.contains("361 / 361"));
+                })
+                .unwrap();
+            }
+            events
+                .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+                    supported: true,
+                    installed: true,
+                    ..VoiceState::default()
+                })))
+                .unwrap();
+            settle(cx);
+            assert!(
+                !std::iter::from_fn(|| commands.try_recv().ok())
+                    .any(|c| matches!(c, Command::Voice(VoiceCommand::Record { .. })))
+            );
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                reveal_voice(window, "voice-dismiss", cx);
+                window.click("voice-dismiss", cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.find_by_label("Message Sovra").value(),
+                    Some("My shopping list:")
+                );
+                window.remove_window();
+            })
+            .unwrap();
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn late_transcript_extends_the_original_chat_and_messages_can_be_read(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut entity = None;
+    let window = cx.open_window(size(px(1100.), px(800.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        entity = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    let shell = entity.unwrap();
+    let mut original = ChatThread::new("original", Timestamp(1));
+    original.messages.push(ChatMessage::assistant(
+        "reply",
+        "Dinner is at seven.",
+        "Earlier",
+        vec![],
+    ));
+    events
+        .send_blocking(Event::ChatHistoryLoaded {
+            threads: vec![original, ChatThread::new("other", Timestamp(2))],
+        })
+        .unwrap();
+    events
+        .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+            supported: true,
+            installed: true,
+            ..VoiceState::default()
+        })))
+        .unwrap();
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_thread("original", cx));
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft("My list:", window, cx);
+        });
+        window.render_frame(cx);
+        window.click("voice-microphone", cx);
+        window.click("voice-microphone", cx);
+    })
+    .unwrap();
+    let submitted: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+    assert_eq!(
+        submitted
+            .iter()
+            .filter(|command| matches!(command, Command::Voice(VoiceCommand::Record { .. })))
+            .count(),
+        1
+    );
+    let (session_id, request_id) = submitted
+        .into_iter()
+        .find_map(|c| {
+            if let Command::Voice(VoiceCommand::Record {
+                session_id,
+                request_id,
+            }) = c
+            {
+                Some((session_id, request_id))
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_thread("other", cx));
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft("Other draft", window, cx);
+        });
+    })
+    .unwrap();
+    events
+        .send_blocking(Event::Voice(VoiceEvent::Transcript {
+            session_id,
+            request_id,
+            text: "Buy milk.".into(),
+        }))
+        .unwrap();
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Message Sovra").value(),
+            Some("Other draft")
+        );
+        shell.update(cx, |shell, cx| shell.select_thread("original", cx));
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Message Sovra").value(),
+            Some("My list: Buy milk.")
+        );
+        window.click(("voice-read-message", 0usize), cx);
+    })
+    .unwrap();
+    assert!(std::iter::from_fn(||commands.try_recv().ok()).any(|c|matches!(c,Command::Voice(VoiceCommand::Speak{message_id,text}) if message_id=="reply"&&text=="Dinner is at seven.")));
+    cx.update_window(window.into(), |_, window, _| window.remove_window())
+        .unwrap();
+}
+
+fn reveal_voice(window: &mut gpui_kit::Window, id: &'static str, cx: &mut gpui_kit::App) {
+    for _ in 0..30 {
+        window.render_frame(cx);
+        let pane = window.find("voice-panel-scroll").bounds();
+        let target = window.find(id).bounds();
+        assert!(
+            target.left() >= pane.left() && target.right() <= pane.right(),
+            "voice action must fit horizontally"
+        );
+        if target.top() >= pane.top() && target.bottom() <= pane.bottom() {
+            return;
+        }
+        let delta = if target.top() < pane.top() {
+            pane.top() - target.top()
+        } else {
+            pane.bottom() - target.bottom()
+        };
+        window.scroll(
+            "voice-panel-scroll",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), delta)),
+            cx,
+        );
+    }
+    panic!("voice action must be reachable without hiding the draft");
+}
+
+#[gpui_kit::test]
+fn microphone_shows_input_and_keeps_transcription_progress_visible(cx: &mut TestAppContext) {
+    use sovra_core::voice::VoiceActivity;
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1100.), px(800.)), |window, cx| {
+        Root::new(cx.new(|cx| Shell::new(0, window, cx)), window, cx)
+    });
+    events
+        .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+            supported: true,
+            installed: true,
+            ..VoiceState::default()
+        })))
+        .unwrap();
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("voice-microphone", cx);
+    })
+    .unwrap();
+    let mut state = VoiceState {
+        supported: true,
+        installed: true,
+        activity: VoiceActivity::Recording,
+        microphone: Some("Test microphone".into()),
+        input_level: 42,
+        ..VoiceState::default()
+    };
+    events
+        .send_blocking(Event::Voice(VoiceEvent::Changed(state.clone())))
+        .unwrap();
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("voice-input-level").label(),
+            Some("Microphone input level: 42 percent")
+        );
+        assert!(window.try_find("voice-speed").is_none());
+        window.click("voice-microphone", cx);
+        window.render_frame(cx);
+        assert!(window.find("voice-recording-strip").visible());
+        assert!(window.try_find("voice-panel").is_none());
+    })
+    .unwrap();
+    assert!(
+        std::iter::from_fn(|| commands.try_recv().ok())
+            .any(|c| c == Command::Voice(VoiceCommand::FinishRecording))
+    );
+    state.activity = VoiceActivity::Transcribing;
+    events
+        .send_blocking(Event::Voice(VoiceEvent::Changed(state)))
+        .unwrap();
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .find("voice-status")
+                .label()
+                .unwrap()
+                .starts_with("Writing your words")
+        );
+        window.remove_window();
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn voice_skills_examples_and_shortcuts_reach_real_actions(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut entity = None;
+    let window = cx.open_window(size(px(1100.), px(900.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        entity = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    let shell = entity.unwrap();
+    events
+        .send_blocking(Event::Voice(VoiceEvent::Changed(VoiceState {
+            supported: true,
+            installed: true,
+            ..VoiceState::default()
+        })))
+        .unwrap();
+    settle(cx);
+    for (name, title) in [
+        ("dictate", "Speak instead of typing"),
+        ("read-aloud", "Listen to a message"),
+    ] {
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
+            window.render_frame(cx);
+            window.click("skill-search", cx);
+            window.press(
+                if cfg!(target_os = "macos") {
+                    "cmd-a"
+                } else {
+                    "ctrl-a"
+                },
+                cx,
+            );
+            window.input(name, cx);
+            window.render_frame(cx);
+            let index = (0..160usize)
+                .find(|index| {
+                    window
+                        .try_find(("skill-card", *index))
+                        .is_some_and(|card| card.label().is_some_and(|label| label.contains(title)))
+                })
+                .unwrap();
+            let action = if name == "dictate" {
+                "skill-use"
+            } else {
+                "skill-try-example"
+            };
+            for _ in 0..30 {
+                let pane = window.find("sovra-skills-view").bounds();
+                let button = window.find((action, index)).bounds();
+                if button.top() >= pane.top() && button.bottom() <= pane.bottom() {
+                    break;
+                }
+                window.scroll(
+                    "sovra-skills-view",
+                    gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                        px(0.),
+                        pane.bottom() - button.bottom(),
+                    )),
+                    cx,
+                );
+                window.render_frame(cx);
+            }
+            window.click((action, index), cx);
+            window.render_frame(cx);
+            shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+        })
+        .unwrap();
+        let seen: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        if name == "dictate" {
+            assert!(
+                seen.iter()
+                    .any(|command| matches!(command, Command::Voice(VoiceCommand::Record { .. })))
+            );
+        } else {
+            assert!(seen.iter().any(|command| matches!(command,Command::Voice(VoiceCommand::Speak{text,..}) if text == "Dinner will be ready at seven.")));
+        }
+    }
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft("/speak A direct shortcut.", window, cx);
+            shell.submit_composer(window, cx);
+        });
+    })
+    .unwrap();
+    assert!(std::iter::from_fn(||commands.try_recv().ok()).any(|command|matches!(command,Command::Voice(VoiceCommand::Speak{text,..}) if text == "A direct shortcut.")));
+    cx.update_window(window.into(), |_, window, _| window.remove_window())
+        .unwrap();
+}
+
+#[gpui_kit::test]
+fn recording_wave_and_permission_recovery_fit_without_covering_the_draft(cx: &mut TestAppContext) {
+    use sovra_core::voice::{MicrophoneIssue, VoiceActivity};
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let (client, commands, events) = Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                Theme::change(mode, None, cx);
+                design::set_interface_scale(
+                    sovra_core::models::InterfaceScale::from_percent(scale),
+                    cx,
+                );
+            });
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let shell = cx.new(|cx| Shell::new(0, window, cx));
+                shell.update(cx, |shell, cx| {
+                    shell.fill_composer_draft("Keep this draft", window, cx);
+                });
+                Root::new(shell, window, cx)
+            });
+            let mut state = VoiceState {
+                supported: true,
+                installed: true,
+                ..VoiceState::default()
+            };
+            events
+                .send_blocking(Event::Voice(VoiceEvent::Changed(state.clone())))
+                .unwrap();
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.click("voice-microphone", cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+            settle(cx);
+            let (session, request) = std::iter::from_fn(|| commands.try_recv().ok())
+                .find_map(|command| {
+                    if let Command::Voice(VoiceCommand::Record {
+                        session_id,
+                        request_id,
+                    }) = command
+                    {
+                        Some((session_id, request_id))
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or_else(|| {
+                    panic!("microphone must start at {width}x{height}, {scale}% in {mode:?}")
+                });
+            state.recording_request = Some((session, request));
+            state.activity = VoiceActivity::Recording;
+            let mut silent_height = px(0.);
+            for level in [0, 80] {
+                state.input_level = level;
+                events
+                    .send_blocking(Event::Voice(VoiceEvent::Changed(state.clone())))
+                    .unwrap();
+                settle(cx);
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.render_frame(cx);
+                    assert!(window.try_find("voice-panel").is_none());
+                    let bar = window.find(("voice-wave-bar", 8usize)).bounds();
+                    if level == 0 {
+                        silent_height = bar.size.height;
+                    } else {
+                        assert!(bar.size.height > silent_height);
+                    }
+                    for id in [
+                        "voice-recording-strip",
+                        "voice-finish",
+                        "voice-stop",
+                        "chat-composer-input",
+                    ] {
+                        let bounds = window.find(id).bounds();
+                        assert!(
+                            bounds.left() >= px(0.)
+                                && bounds.top() >= px(0.)
+                                && bounds.right() <= px(width)
+                                && bounds.bottom() <= px(height),
+                            "{id}: {bounds:?}"
+                        );
+                    }
+                    assert_eq!(
+                        window.find_by_label("Message Sovra").value(),
+                        Some("Keep this draft")
+                    );
+                })
+                .unwrap();
+            }
+            state.activity = VoiceActivity::Idle;
+            state.microphone_issue = Some(MicrophoneIssue::Denied);
+            state.notice = Some(MicrophoneIssue::Denied.to_string());
+            events
+                .send_blocking(Event::Voice(VoiceEvent::Changed(state)))
+                .unwrap();
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.try_find("voice-recording-strip").is_none());
+                reveal_voice(window, "voice-permission-settings", cx);
+                window.click("voice-permission-settings", cx);
+                assert_eq!(
+                    window.find_by_label("Message Sovra").value(),
+                    Some("Keep this draft")
+                );
+                window.remove_window();
+            })
+            .unwrap();
+            assert!(
+                std::iter::from_fn(|| commands.try_recv().ok())
+                    .any(|c| c == Command::Voice(VoiceCommand::OpenMicrophoneSettings))
+            );
+        }
+    }
+}

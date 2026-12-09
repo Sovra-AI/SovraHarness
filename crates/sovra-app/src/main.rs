@@ -179,6 +179,10 @@ fn main() -> anyhow::Result<ExitCode> {
         VERSION,
         agent_config,
         sovra_runtime::RuntimeServices {
+            voice: Some(sovra_runtime::VoiceConfig {
+                directory: data_dir.as_path().join("voice"),
+                audio: Arc::new(sovra_audio::NativeAudio),
+            }),
             code: Some(sovra_runtime::CodeConfig {
                 directory: data_dir.as_path().join("code"),
                 global_instructions: global_instruction_files(),

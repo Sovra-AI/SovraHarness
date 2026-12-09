@@ -1,7 +1,7 @@
 //! The main window's root view: title bar (when the app draws one), Login / 3-column Main Chat workspace, and status bar.
 
 use gpui_kit::component::{
-    ActiveTheme as _, Selectable as _, TitleBar, h_flex,
+    ActiveTheme as _, Selectable as _, TitleBar, WindowExt as _, h_flex,
     input::{InputEvent, InputState, TextareaState},
     v_flex,
 };
@@ -135,6 +135,7 @@ pub struct Shell {
     pub(crate) skill_menu: crate::skill_menu::MenuState,
     pub(crate) skill_library: crate::skill_library::SkillLibrary,
     pub(crate) plugins: crate::plugin_browser::PluginBrowser,
+    pub(crate) voice: crate::voice_view::VoiceUi,
     pub(crate) knowledge_map: crate::knowledge_map::MapView,
     pub(crate) explorer: crate::knowledge_explorer::ExplorerView,
     pub(crate) file_index: crate::file_index_view::FileIndexView,
@@ -531,6 +532,9 @@ impl Shell {
                     shell.state.observe_time(wall_time());
                     let mut threads_to_persist = std::collections::BTreeSet::new();
                     for event in batch {
+                        if let sovra_core::Event::Voice(event) = &event {
+                            shell.observe_voice(event, cx);
+                        }
                         shell.observe_knowledge_map(&event, cx);
                         shell.explorer.observe(&event);
                         let memory_visible = shell.state.active_tab == NavTab::Knowledge
@@ -621,6 +625,10 @@ impl Shell {
                         }
                         if let sovra_core::Event::Plugins(event) = &event {
                             shell.plugins.state.apply(event);
+                            shell.observe_workspace_install(event, cx);
+                            if let sovra_core::plugins::PluginEvent::Workspace(event) = event {
+                                shell.plugin_workspace_event(event, cx);
+                            }
                         }
                         if let sovra_core::Event::Skills(event) = &event {
                             shell.skill_library.notice = match shell.skills.apply(event) {
@@ -811,6 +819,9 @@ impl Shell {
                             }
                         }
                         if let sovra_core::Event::Artifacts(event) = &event {
+                            if let Some((_, view)) = &shell.plugins.workspace {
+                                view.update(cx, |view, cx| view.artifact_event(event, cx));
+                            }
                             shell
                                 .artifacts_view
                                 .update(cx, |view, cx| view.artifact_event(event, cx));
@@ -934,6 +945,11 @@ impl Shell {
                             );
                             let _ = cx.global::<RuntimeClient>().0.send(command);
                             shell.report_started_schedule_runs(cx);
+                        }
+                        if matches!(&event, sovra_core::Event::Auth(_))
+                            && shell.state.route != ScreenRoute::MainWorkspace
+                        {
+                            shell.close_plugin_workspace();
                         }
                         if let sovra_core::Event::Code(event) = &event {
                             shell.code_view.update(cx, |view, cx| view.observed(event, &shell.state.code, cx));
@@ -1232,6 +1248,7 @@ impl Shell {
             skill_menu: crate::skill_menu::MenuState::default(),
             skill_library,
             plugins,
+            voice: crate::voice_view::VoiceUi::default(),
             knowledge_map: crate::knowledge_map::MapView::new(window, cx),
             explorer,
             file_index,
@@ -1761,12 +1778,15 @@ impl Shell {
     }
 
     pub fn logout(&mut self, cx: &mut Context<Self>) {
+        self.voice_command(sovra_core::voice::VoiceCommand::Stop, cx);
+        self.voice.open = false;
         self.login_create_account = false;
         let _ = cx
             .global::<RuntimeClient>()
             .0
             .send(Command::Auth(sovra_core::AuthCommand::SignOut));
         self.state.logout();
+        self.close_plugin_workspace();
         self.refresh(cx);
     }
 
@@ -1994,6 +2014,71 @@ impl Shell {
         });
         self.annotate_skill(window, cx);
         self.refresh(cx);
+    }
+
+    fn observe_voice(&mut self, event: &sovra_core::voice::VoiceEvent, cx: &mut Context<Self>) {
+        self.voice.state.apply(event);
+        match event {
+            sovra_core::voice::VoiceEvent::Changed(state) => {
+                if state.activity == sovra_core::voice::VoiceActivity::Recording {
+                    self.voice.levels.rotate_left(1);
+                    self.voice.levels[8] = state.input_level;
+                } else {
+                    self.voice.levels.fill(0);
+                }
+                if state.activity == sovra_core::voice::VoiceActivity::Idle
+                    && !state.can_retry
+                    && self
+                        .voice
+                        .pending
+                        .as_ref()
+                        .is_some_and(|(request, session)| {
+                            state.recording_request.as_ref() == Some(&(session.clone(), *request))
+                        })
+                {
+                    if state.notice.is_some() {
+                        self.voice.open = true;
+                    }
+                    self.voice.pending = None;
+                }
+            }
+            sovra_core::voice::VoiceEvent::RecordingRejected {
+                session_id,
+                request_id,
+                notice,
+            } => {
+                if self.voice.pending.as_ref() == Some(&(*request_id, session_id.clone())) {
+                    self.voice.pending = None;
+                    self.voice.state.notice = Some(notice.clone());
+                }
+            }
+            sovra_core::voice::VoiceEvent::Transcript { .. } => {}
+        }
+        if let sovra_core::voice::VoiceEvent::Transcript {
+            session_id,
+            request_id,
+            text,
+        } = event
+        {
+            if self.voice.pending.as_ref() != Some(&(*request_id, session_id.clone())) {
+                return;
+            }
+            self.voice.pending = None;
+            self.voice.open = false;
+            if self.state.session_id == *session_id {
+                let latest = self.pending_composer_text.as_deref().map_or_else(
+                    || self.composer_input.read(cx).value().to_string(),
+                    str::to_owned,
+                );
+                self.pending_composer_text =
+                    Some(sovra_core::voice::append_transcript(&latest, text));
+            } else {
+                let draft = self.text_drafts.entry(session_id.clone()).or_default();
+                *draft = sovra_core::voice::append_transcript(draft, text);
+            }
+            self.voice.state.notice =
+                Some("Words added to your chat draft. Review them before sending.".into());
+        }
     }
 
     /// Starts a slash command in the message box without losing what is typed:
@@ -2656,6 +2741,15 @@ impl Render for Shell {
             self.annotate_skill(window, cx);
         }
         let compact = Self::sidebar_rail(window);
+        if let Some((_, workspace)) = &self.plugins.workspace {
+            let visible = !(self.state.route != ScreenRoute::MainWorkspace
+                || self.state.active_tab != NavTab::Plugins
+                || self.plugins.workspace_confirmation_open()
+                || window.has_active_dialog(cx)
+                || window.has_active_sheet(cx)
+                || (self.history_compact && self.history_overlay_open));
+            workspace.update(cx, |workspace, _| workspace.set_visible(visible));
+        }
         self.inspector_docked = design::WidthClass::of_window(window).fits_side_pane();
         self.short_window = design::is_short_window(window);
         if self.history_compact != compact {

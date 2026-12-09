@@ -7,7 +7,7 @@
 //! One may name the online service its skills work through, so its card can offer
 //! **Connect** right after **Install** instead of leaving that under *What's included*.
 
-use super::{CODE_API_VERSION, GitHubRepository, PluginEntry, skill_command_prefix};
+use super::{GitHubRepository, PluginEntry, skill_command_prefix};
 use crate::skills::SkillError;
 
 /// One plugin made and kept working by the Sovra team.
@@ -265,7 +265,7 @@ pub fn official_plugin(id: &str) -> Option<&'static OfficialPlugin> {
 /// code never is: its code runs only after the person has seen what it can reach
 /// and chosen **Allow and turn on** (`PluginCommand::AllowCode`), official or not.
 pub fn turns_on_at_install(entry: &PluginEntry) -> bool {
-    entry.api_version != CODE_API_VERSION
+    entry.api_version == 1
 }
 
 /// Looks up an official plugin for a one-click install, refusing any other ID.
@@ -411,7 +411,10 @@ mod tests {
             sha256: String::new(),
         };
         assert!(turns_on_at_install(&entry(1)));
-        assert!(!turns_on_at_install(&entry(CODE_API_VERSION)));
+        assert!(!turns_on_at_install(&entry(super::super::CODE_API_VERSION)));
+        assert!(!turns_on_at_install(&entry(
+            super::super::WORKSPACE_API_VERSION
+        )));
     }
 
     #[test]

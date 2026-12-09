@@ -311,7 +311,8 @@ jobs:
           ARGS=(pack --packId "$PACK_ID" --packVersion "$version" --packDir target/pack
                 --mainExe "$EXE" --channel "$CHANNEL" --outputDir target/dist)
           if [[ "$RUNNER_OS" == "macOS" ]]; then
-            ARGS+=(--bundleId com.sovra.harness --signEntitlements packaging/macos/sovra.entitlements)
+            python3 scripts/macos-plist.py "$version" target/Sovra-Info.plist
+            ARGS+=(--plist target/Sovra-Info.plist --signEntitlements packaging/macos/sovra.entitlements)
             [[ -f packaging/macos/icon.icns ]] && ARGS+=(--icon packaging/macos/icon.icns)
             if [[ "$HAS_MAC_SIGNING" == "true" ]]; then
               ARGS+=(--signAppIdentity "Developer ID Application: $MAC_SIGN_NAME"
@@ -320,19 +321,20 @@ jobs:
             fi
           fi
           if [[ "$RUNNER_OS" == "Windows" ]]; then
-            # The executable imports VCRUNTIME140.dll. Developer runners already
-            # have it, but a person's computer may need the Microsoft runtime.
-            ARGS+=(--framework vcredist145-x64)
+            # Request both prerequisites once so neither replaces the other.
+            ARGS+=(--framework "webview2,vcredist145-x64")
             if [[ "$HAS_WIN_SIGNING" == "true" ]]; then
               ARGS+=(--azureTrustedSignFile packaging/windows/artifact-signing.json)
             fi
           fi
           vpk "${ARGS[@]}"
 
-      - name: Verify the packaged Windows runtime prerequisite
+      - name: Verify the packaged Windows prerequisites
         if: runner.os == 'Windows'
         shell: bash
-        run: python3 .github/scripts/check_windows_runtime.py target/dist vcredist145-x64
+        run: |
+          python3 .github/scripts/check_windows_runtime.py target/dist vcredist145-x64
+          python3 .github/scripts/check_windows_runtime.py target/dist webview2
 
       - name: Remove temporary keychain
         if: always() && runner.os == 'macOS'

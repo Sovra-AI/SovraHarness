@@ -27,6 +27,9 @@
   <sub>Free to use · Mac with an Apple chip · Windows 64-bit · Linux 64-bit · <a href="https://github.com/Sovra-AI/SovraHarness/releases">all versions</a> · <a href="CHANGELOG.md">what changed</a></sub>
 </p>
 
+On Linux, complete the [Ubuntu 24.04 setup](docs/getting-started.md#linux-ubuntu-2404-setup)
+before opening the AppImage. Plugin workspaces currently require X11.
+
 <p align="center">
   <img src="docs/assets/readme/app-chat.png" alt="Sovra's chat page answering a question about a weekend in Lisbon, with Chat, Code, Skills, Plugins, Groups and Training in the menu on the left" width="100%">
 </p>
@@ -102,6 +105,11 @@ Sovra server in the middle.
 Plugins teach Sovra new things. Install one with a single click, add any from
 GitHub, or make your own.
 
+Plugins can also open interactive workspaces inside Sovra. Try the included
+sample price chart or project board from **Plugins**, or type `/workspaces`.
+Review access before opening, keep your own saved data, and save a copy to your
+saved work. [Workspace guide and supported desktops →](docs/plugin-workspaces.md)
+
 A plugin's code runs in a sealed box, and Sovra asks before it does anything on
 your computer.
 
@@ -115,6 +123,7 @@ your computer.
 | [**BeagleBone**](https://github.com/Sovra-AI/sovra-beaglebone) | The same for a BeagleBone Black or other BeagleBoard. |
 | [**Small boards**](https://github.com/Sovra-AI/sovra-microcontrollers) | Program an ESP32, Arduino or similar board plugged into your computer. |
 | [**Computer pool**](https://github.com/Sovra-AI/sovra-compute-pool) | Join your Linux computers together to run big jobs, such as AI training. |
+| [**Voice**](docs/voice.md) | Use the microphone icon to dictate or the play icon to listen. Voice controls open when needed; speech models download only when you add Voice. |
 | [**Supabase**](https://github.com/Sovra-AI/sovra-supabase) | Run a database with sign-in and file storage on your own computer. |
 
 [How plugins work →](docs/plugins.md) · [Make your own →](https://github.com/Sovra-AI/sovra-plugin-template)

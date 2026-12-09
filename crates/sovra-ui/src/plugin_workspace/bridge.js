@@ -1,0 +1,66 @@
+(() => {
+  "use strict";
+  // Every frame gets these restrictions before publisher scripts. The response
+  // policy also denies frames, workers, remote resources and ordinary networking.
+  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "Worker", "SharedWorker"]) {
+    Object.defineProperty(window, name, { value: undefined, configurable: false, writable: false });
+  }
+  const post = window.ipc.postMessage.bind(window.ipc);
+  const pending = new Map();
+  let next = 0;
+  let queue = Promise.resolve();
+  let uncertain = false;
+  let queued = 0;
+  function request(action) {
+    if (queued >= 32) return Promise.reject(new Error("Too many workspace actions are waiting. Wait for them to finish."));
+    queued++;
+    const run = () => new Promise((resolve, reject) => {
+      if (uncertain) { reject(new Error("An earlier action did not finish. Reopen the workspace before trying another change.")); return; }
+      if (next === 0xffffffff) { reject(new Error("Reopen this workspace to continue.")); return; }
+      const request_id = ++next;
+      const message = JSON.stringify({ version: 1, request_id, action });
+      if (new TextEncoder().encode(message).length > 66560) {
+        reject(new Error("This workspace action contains too much data.")); return;
+      }
+      const timer = setTimeout(() => {
+        uncertain = true;
+        pending.delete(request_id);
+        reject(new Error("Sovra did not finish this action. Your draft is still here. Reopen the workspace before retrying a change."));
+      }, 75000);
+      pending.set(request_id, { resolve, reject, timer });
+      try { post(message); }
+      catch (error) {
+        uncertain = true;
+        pending.delete(request_id);
+        clearTimeout(timer);
+        reject(error);
+      }
+    });
+    const result = queue.then(run, run);
+    queue = result.catch(() => {});
+    return result.finally(() => { queued--; });
+  }
+  Object.defineProperty(window, "__sovraReceive", { value: reply => {
+    if (!reply || reply.version !== 1) return;
+    const entry = pending.get(reply.request_id);
+    if (!entry) return;
+    pending.delete(reply.request_id);
+    clearTimeout(entry.timer);
+    if (reply.status === "ok") entry.resolve(reply.value);
+    else entry.reject(new Error(reply.message || "The workspace action failed."));
+  }, writable: false, configurable: false });
+  Object.defineProperty(window, "__sovraTheme", { value: theme => {
+    if (!document.documentElement) return;
+    for (const [name, value] of Object.entries(theme.colors)) document.documentElement.style.setProperty(name, value);
+    document.documentElement.style.fontSize = theme.font_size + "px";
+    document.documentElement.style.colorScheme = theme.dark ? "dark" : "light";
+    document.documentElement.dataset.reduceMotion = String(theme.reduce_motion);
+    window.dispatchEvent(new CustomEvent("sovra-theme", { detail: theme }));
+  }, writable: false, configurable: false });
+  Object.defineProperty(window, "sovra", { value: Object.freeze({
+    version: 1,
+    readState: () => request({ type: "read_state" }),
+    saveState: (value, expected_revision) => request({ type: "save_state", expected_revision, value }),
+    callTool: (name, arguments_ = {}) => request({ type: "call_tool", name, arguments: arguments_ })
+  }), writable: false, configurable: false });
+})();

@@ -17,7 +17,9 @@ const ALREADY_ADDED: &str =
     "This repository is already added. Choose Check for update to get its newer changes.";
 
 pub(crate) mod code;
+mod examples;
 mod github;
+pub(crate) mod workspace;
 
 /// What the plugin library worker needs: storage, where GitHub is, and the sealed
 /// box with the set of running code plugins it keeps current.
@@ -250,6 +252,9 @@ pub(crate) async fn handle(
     skills: Option<Arc<dyn SkillStore>>,
     session: &mut PluginSession,
 ) -> Result<(PluginLibrary, Option<PluginEvent>), SkillError> {
+    if let PluginCommand::InstallExample(example) = command {
+        return examples::install(example, store).await;
+    }
     let (command, enable_on_add) = resolve_official(command, &store).await?;
     let mut discovered = None;
     let mut downloaded = None;
@@ -270,6 +275,8 @@ pub(crate) async fn handle(
         | PluginCommand::CheckForUpdate { .. }
         | PluginCommand::ApplyUpdate { .. }
         | PluginCommand::Remove { .. }
+        | PluginCommand::InstallExample(_)
+        | PluginCommand::Workspace(_)
         | PluginCommand::InstallOfficial { .. } => String::new(),
     };
     match &command {
@@ -291,6 +298,8 @@ pub(crate) async fn handle(
                 | PluginCommand::CheckForUpdate { .. }
                 | PluginCommand::ApplyUpdate { .. }
                 | PluginCommand::Remove { .. }
+                | PluginCommand::InstallExample(_)
+                | PluginCommand::Workspace(_)
                 | PluginCommand::InstallOfficial { .. } => unreachable!("catalog commands only"),
             };
             if matches!(&command, PluginCommand::Browse { .. }) {
@@ -409,7 +418,7 @@ pub(crate) async fn handle(
                     bytes,
                     catalog_url: installed.catalog_url,
                     github: Some(pin),
-                    requires_approval: changes.code.needs_approval(),
+                    requires_approval: changes.needs_approval(),
                 },
             ));
             return Ok((
@@ -435,6 +444,9 @@ pub(crate) async fn handle(
         | PluginCommand::AllowCode { .. }
         | PluginCommand::Inspect { .. }
         | PluginCommand::Remove { .. } => {}
+        PluginCommand::InstallExample(_) | PluginCommand::Workspace(_) => {
+            unreachable!("workspace commands have their own worker")
+        }
         PluginCommand::InstallOfficial { .. } => {
             unreachable!("resolve_official replaced it with an add or a turn-on")
         }
@@ -453,6 +465,8 @@ pub(crate) async fn handle(
         | PluginCommand::AddFromGitHub { .. }
         | PluginCommand::CheckForUpdate { .. }
         | PluginCommand::ApplyUpdate { .. }
+        | PluginCommand::InstallExample(_)
+        | PluginCommand::Workspace(_)
         | PluginCommand::InstallOfficial { .. } => None,
     };
     // Installs, updates and removals can leave a package file nothing refers to.
@@ -536,7 +550,8 @@ pub(crate) async fn handle(
             PluginCommand::NextPage
             | PluginCommand::PreviousPage
             | PluginCommand::CheckForUpdate { .. } => return Ok((library, details)),
-            PluginCommand::InstallOfficial { .. } => {
+            PluginCommand::InstallExample(_) | PluginCommand::Workspace(_) => unreachable!("workspace commands have their own worker"),
+        PluginCommand::InstallOfficial { .. } => {
                 unreachable!("resolve_official replaced it with an add or a turn-on")
             }
         }

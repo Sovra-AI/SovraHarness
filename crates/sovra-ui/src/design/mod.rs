@@ -10,6 +10,8 @@ pub(crate) mod scan_code;
 mod spinner;
 mod styles;
 mod tokens;
+mod workspace;
+pub(crate) use workspace::browser_theme;
 
 use std::rc::Rc;
 

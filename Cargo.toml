@@ -14,6 +14,13 @@ authors = ["Sovra"]
 # Every dependency is declared here once; members use `name = { workspace = true }`.
 # cargo-deny rejects a member that pins its own version.
 [workspace.dependencies]
+sovra-audio = { path = "crates/sovra-audio" }
+cpal = "=0.16.0"
+hound = "3.5.1"
+macos-privacy = { version = "=0.1.0", default-features = false }
+ctrlc = { version = "=3.5.4", features = ["termination"] }
+windows = { version = "=0.62.2", default-features = false, features = ["Security_Authorization_AppCapabilityAccess"] }
+open = "=5.4.5"
 csv = "1.4.0"
 rust-stemmers = "1.2.0"
 rust_decimal = { version = "1.43.0", default-features = false, features = ["std", "serde"] }
@@ -148,13 +155,18 @@ reqwest = { version = "0.12.28", default-features = false, features = ["json", "
 # exact: GPUI has no semver promise; bump deliberately. `syntect` highlights chat code
 # blocks with pure-Rust regexes (no C deps); results are cached per unchanged block.
 gpui-kit = { version = "=0.8.1", features = ["syntect"] }
+# Native browser views for explicitly approved, packaged plugin workspaces.
+# Use raw-window-handle interoperability, keeping the pinned GPUI dependency intact.
+wry = "=0.58.2"
+# WebKitGTK's event source must be pumped on GPUI's Linux UI thread.
+gtk = "=0.19.0"
 # The same syntax collection GPUI's code highlighter uses. Its highlight function is
 # crate-private, so saved-work code installs this pair and resolves colours from the
 # theme GPUI already built for light and dark.
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
 two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
 gpui-bidi = "=0.1.1"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 # Persisted optimizer moments must decode to the exact original f64 values.
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 serde-saphyr = { version = "=2.1.1", default-features = false, features = ["serialize", "deserialize"] }

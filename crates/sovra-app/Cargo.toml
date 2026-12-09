@@ -12,6 +12,7 @@ name = "sovra"
 path = "src/main.rs"
 
 [dependencies]
+sovra-audio = { workspace = true }
 anyhow = { workspace = true }
 directories = { workspace = true }
 getrandom = { workspace = true }

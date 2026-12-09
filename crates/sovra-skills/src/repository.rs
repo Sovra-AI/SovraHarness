@@ -7,7 +7,8 @@ use std::path::Path;
 
 use sovra_core::plugins::{
     FetchedFile, GitHubRepository, MAX_GITHUB_FILE_BYTES, MAX_GITHUB_RESOURCE_BYTES,
-    MAX_MODULE_BYTES, PluginPackage, PluginStore as _, RepositorySnapshot, plan_repository,
+    MAX_MODULE_BYTES, MAX_WORKSPACE_ASSET_BYTES, PluginPackage, PluginStore as _,
+    RepositorySnapshot, WORKSPACE_MANIFEST_PATH, WorkspaceManifest, plan_repository,
 };
 use sovra_core::skills::SkillError;
 
@@ -59,6 +60,25 @@ pub fn check_repository(folder: &Path, repository: &str) -> Result<RepositoryChe
         let bytes = read_bytes(&folder.join(path), MAX_MODULE_BYTES)
             .map_err(|error| SkillError(format!("{path}: {error}")))?;
         fetched.push(FetchedFile::Module(bytes));
+    }
+    let workspace = fetched
+        .iter()
+        .find_map(|file| match file {
+            FetchedFile::Manifest(path, bytes) if path == WORKSPACE_MANIFEST_PATH => {
+                Some(bytes.as_slice())
+            }
+            _ => None,
+        })
+        .map(WorkspaceManifest::parse)
+        .transpose()?;
+    if let Some(manifest) = workspace {
+        manifest.check_files(&plan.workspace_files)?;
+        for path in manifest.assets.keys() {
+            let bytes = read_bytes(&folder.join(path), MAX_WORKSPACE_ASSET_BYTES)?;
+            let text = String::from_utf8(bytes)
+                .map_err(|_| SkillError("A workspace file is not readable UTF-8 text.".into()))?;
+            fetched.push(FetchedFile::WorkspaceAsset(path.clone(), text));
+        }
     }
     // The parser never touches this folder; it only decodes `SKILL.md` text.
     let parser = LocalPluginStore::new(folder.join(".sovra-check-unused"));

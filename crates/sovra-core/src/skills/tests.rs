@@ -1,6 +1,42 @@
 use super::*;
 
 #[test]
+fn workspace_shortcut_and_clickable_example_resolve_to_the_plugin_action() {
+    let skills = builtin_skills();
+    let catalog = SkillCatalog::new(skills.clone()).unwrap();
+    let skill = catalog.find("plugins").unwrap();
+    for shortcut in [
+        "/plugins",
+        "/workspaces",
+        &skill.friendly_card_copy().sample_draft,
+    ] {
+        let invocation = catalog.resolve(shortcut).unwrap().unwrap();
+        assert_eq!(
+            invocation.skill.kind,
+            SkillKind::Action(SkillAction::Plugins)
+        );
+        assert_eq!(invocation.arguments, "");
+    }
+    let disabled = skills
+        .into_iter()
+        .map(|mut skill| {
+            if skill.name == "plugins" {
+                skill.enabled = false;
+            }
+            skill
+        })
+        .collect();
+    let disabled = SkillCatalog::new(disabled).unwrap();
+    assert!(
+        disabled
+            .resolve("/workspaces")
+            .unwrap_err()
+            .0
+            .contains("disabled")
+    );
+}
+
+#[test]
 fn automatic_shortcuts_support_any_title_and_avoid_names_and_aliases() {
     let mut existing = installed("weekly-plan", "Plan the week.", &[]);
     existing.enabled = false;
@@ -408,4 +444,40 @@ fn model_chosen_blocks_do_not_carry_the_explicit_selection_marker() {
     assert!(!applied.contains("Active user-selected skill."));
     assert!(applied.contains(&skill.instructions));
     assert!(applied.contains("cannot grant new permissions"));
+}
+
+#[test]
+fn voice_actions_resolve_arguments_aliases_and_disabled_state() {
+    let catalog = SkillCatalog::new(builtin_skills()).unwrap();
+    for name in ["dictate", "voice"] {
+        let prompt = format!("/{name} Shopping list:");
+        let invocation = catalog.resolve(&prompt).unwrap().unwrap();
+        assert_eq!(
+            invocation.skill.kind,
+            SkillKind::Action(SkillAction::Dictate)
+        );
+        assert_eq!(invocation.arguments, "Shopping list:");
+    }
+    for name in ["read-aloud", "speak"] {
+        let prompt = format!("/{name} Hello there.");
+        let invocation = catalog.resolve(&prompt).unwrap().unwrap();
+        assert_eq!(
+            invocation.skill.kind,
+            SkillKind::Action(SkillAction::ReadAloud)
+        );
+        assert_eq!(invocation.arguments, "Hello there.");
+    }
+    assert!(catalog.resolve("/read-aloud").unwrap().is_some());
+    let mut skills = builtin_skills();
+    skills
+        .iter_mut()
+        .find(|s| s.name == "dictate")
+        .unwrap()
+        .enabled = false;
+    assert!(
+        SkillCatalog::new(skills)
+            .unwrap()
+            .resolve("/voice")
+            .is_err()
+    );
 }

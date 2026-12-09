@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Sovra packaged plugin workspace",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["api_version", "title", "description", "entry", "state_version", "assets"],
+  "properties": {
+    "api_version": { "const": 3 },
+    "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "description": { "type": "string", "minLength": 1, "maxLength": 1000 },
+    "entry": { "type": "string", "maxLength": 200, "pattern": "^workspace/[A-Za-z0-9_./-]+\\.html$" },
+    "state_version": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+    "assets": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 64,
+      "propertyNames": { "maxLength": 200, "pattern": "^workspace/[A-Za-z0-9_./-]+\\.(html|js|mjs|css|json|svg|txt)$" },
+      "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+    }
+  }
+}

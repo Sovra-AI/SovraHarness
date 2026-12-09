@@ -1,5 +1,84 @@
 use super::*;
 
+#[test]
+fn both_workspace_examples_pass_the_same_publisher_check_as_github() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugin-workspaces");
+    for name in ["stock-chart", "project-board"] {
+        let checked = check_repository(&examples.join(name), &format!("example/{name}")).unwrap();
+        assert!(checked.package.code.is_none());
+        assert_eq!(
+            checked.package.api_version,
+            sovra_core::plugins::WORKSPACE_API_VERSION
+        );
+        checked.package.workspace.unwrap().validate().unwrap();
+        assert_eq!(checked.left_out, Vec::<String>::new());
+    }
+}
+
+#[test]
+fn workspace_data_is_atomic_scoped_and_preserved_after_plugin_cleanup() {
+    use sovra_core::plugins::{PluginLibrary, PluginStore as _, workspace_data_file};
+    let fixture = Fixture::new();
+    let store = LocalPluginStore::new(fixture.0.clone());
+    let id = "io.github.example.chart";
+    assert_eq!(store.workspace_data(id, 1).unwrap().revision, 0);
+    let saved = store
+        .save_workspace_data(id, 1, 0, serde_json::json!({"draft": "Keep this"}))
+        .unwrap();
+    assert!(
+        store
+            .save_workspace_data(id, 1, 0, serde_json::json!({"draft": "Stale"}))
+            .is_err()
+    );
+    store.remove_unused(&PluginLibrary::default()).unwrap();
+    assert_eq!(store.workspace_data(id, 1).unwrap(), saved);
+    assert_eq!(store.workspace_data(id, 2).unwrap().revision, 0);
+    assert_eq!(
+        store
+            .workspace_data("io.github.other.chart", 1)
+            .unwrap()
+            .revision,
+        0
+    );
+    let path = fixture.0.join(workspace_data_file(id, 1).unwrap());
+    fs::write(&path, b"broken data").unwrap();
+    assert!(
+        store
+            .save_workspace_data(id, 1, 0, serde_json::json!({}))
+            .is_err()
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"broken data");
+}
+
+#[cfg(unix)]
+#[test]
+fn workspace_data_refuses_links_and_uses_private_permissions() {
+    use sovra_core::plugins::{PluginStore as _, workspace_data_file};
+    use std::os::unix::{fs::PermissionsExt as _, fs::symlink};
+    let fixture = Fixture::new();
+    let store = LocalPluginStore::new(fixture.0.clone());
+    let id = "io.github.example.chart";
+    store
+        .save_workspace_data(id, 1, 0, serde_json::json!({}))
+        .unwrap();
+    let path = fixture.0.join(workspace_data_file(id, 1).unwrap());
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let outside = fixture.0.join("outside.json");
+    fs::write(&outside, b"private").unwrap();
+    fs::remove_file(&path).unwrap();
+    symlink(&outside, &path).unwrap();
+    assert!(store.workspace_data(id, 1).is_err());
+    assert!(
+        store
+            .save_workspace_data(id, 1, 0, serde_json::json!({}))
+            .is_err()
+    );
+    assert_eq!(fs::read(outside).unwrap(), b"private");
+}
+
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {

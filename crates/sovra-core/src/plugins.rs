@@ -11,6 +11,7 @@ use crate::skills::{EXAMPLE_METADATA_KEY, Skill, SkillCatalog, SkillError, Skill
 mod code;
 mod github;
 mod official;
+mod workspace;
 pub use code::{
     CODE_API_VERSION, CODE_MANIFEST_PATH, CODE_MODULE_PATH, CodeChanges, CodeFetch, CodeFetchReply,
     CodeHost, CodeManifest, LoadedCode, MAX_FETCH_BODY_BYTES, MAX_FETCH_REPLY_BYTES,
@@ -28,6 +29,14 @@ pub use github::{
 pub use official::{
     OFFICIAL_PLUGINS, OfficialAction, OfficialConnection, OfficialPlugin, official_plugin,
     require_official, turns_on_at_install,
+};
+pub use workspace::{
+    MAX_WORKSPACE_ASSET_BYTES, MAX_WORKSPACE_ASSETS, MAX_WORKSPACE_BYTES,
+    MAX_WORKSPACE_MESSAGE_BYTES, MAX_WORKSPACE_STATE_BYTES, PluginWorkspace, WORKSPACE_API_VERSION,
+    WORKSPACE_MANIFEST_PATH, WorkspaceAction, WorkspaceChanges, WorkspaceCommand, WorkspaceData,
+    WorkspaceEvent, WorkspaceExample, WorkspaceGrant, WorkspaceManifest, WorkspaceOutcome,
+    WorkspaceReply, WorkspaceRequest, check_workspace_state, workspace_asset_type,
+    workspace_data_file,
 };
 
 pub const MAX_CATALOG_BYTES: usize = 256 * 1024;
@@ -126,6 +135,10 @@ pub struct PluginPackage {
     /// `api_version` 2; left out when absent so earlier packages keep their checksums.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<PluginCode>,
+    /// Installed local HTML/CSS/JavaScript, separate from saved artifacts. API 3
+    /// packages require explicit approval even when they have no WebAssembly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<PluginWorkspace>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +165,20 @@ pub trait PluginStore: Send + Sync + std::fmt::Debug {
     fn save(&self, library: &PluginLibrary) -> Result<(), SkillError>;
     fn package(&self, entry: &PluginEntry) -> Result<PluginPackage, SkillError>;
     fn cache(&self, entry: &PluginEntry, bytes: &[u8]) -> Result<(), SkillError>;
+    fn workspace_data(
+        &self,
+        plugin_id: &str,
+        state_version: u32,
+    ) -> Result<WorkspaceData, SkillError>;
+    /// Atomically checks the revision and saves. Only the runtime supplies the
+    /// identity and namespace, after checking the current package's permission.
+    fn save_workspace_data(
+        &self,
+        plugin_id: &str,
+        state_version: u32,
+        expected_revision: u64,
+        value: serde_json::Value,
+    ) -> Result<WorkspaceData, SkillError>;
     /// Deletes stored packages that no entry in `library` refers to (removed plugins and
     /// replaced versions) and returns how many were deleted.
     fn remove_unused(&self, library: &PluginLibrary) -> Result<usize, SkillError>;
@@ -166,6 +193,8 @@ pub trait PluginStore: Send + Sync + std::fmt::Debug {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginCommand {
+    InstallExample(WorkspaceExample),
+    Workspace(WorkspaceCommand),
     Browse {
         url: String,
     },
@@ -215,6 +244,7 @@ pub enum PluginCommand {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginEvent {
+    Workspace(WorkspaceEvent),
     Loaded(PluginLibrary),
     Catalog {
         url: String,
@@ -264,8 +294,12 @@ pub struct PluginState {
 
 impl PluginState {
     pub fn apply(&mut self, event: &PluginEvent) {
+        if matches!(event, PluginEvent::Workspace(_)) {
+            return;
+        }
         self.problem = matches!(event, PluginEvent::Error(_));
         match event {
+            PluginEvent::Workspace(_) => {}
             PluginEvent::Loaded(library) => {
                 self.library = library.clone();
                 self.details = None;
@@ -303,13 +337,20 @@ impl PluginState {
                     format!(" Left out: {}.", left_out.join("; "))
                 };
                 let tools = package.code.as_ref().map_or(0, |code| code.tools.len());
-                let contents = match (package.skills.len(), tools) {
+                let mut contents = match (package.skills.len(), tools) {
                     (skills, 0) => plural(skills, "skill"),
                     (0, tools) => plural(tools, "tool"),
                     (skills, tools) => {
                         format!("{} and {}", plural(skills, "skill"), plural(tools, "tool"))
                     }
                 };
+                if package.workspace.is_some() {
+                    contents = if package.skills.is_empty() && tools == 0 {
+                        "an interactive workspace".into()
+                    } else {
+                        format!("{contents} and an interactive workspace")
+                    };
+                }
                 let title =
                     official_plugin(id).map_or(package.title.as_str(), |plugin| plugin.title);
                 self.notice = if *enabled {
@@ -369,7 +410,9 @@ impl PluginState {
 
 /// GitHub plugins can carry skill files, so their packages may be larger.
 pub fn package_limit(package_url: &str) -> usize {
-    if github::is_github_package_url(package_url) {
+    if github::is_github_package_url(package_url)
+        || WorkspaceExample::for_url(package_url).is_some()
+    {
         MAX_GITHUB_PLUGIN_BYTES
     } else {
         MAX_PLUGIN_BYTES
@@ -429,6 +472,15 @@ impl PluginEntry {
                 "The plugin has invalid names, version, description or checksum.",
             ));
         }
+        if let Some(example) = WorkspaceExample::for_url(&self.package_url) {
+            if self.id != example.id()
+                || self.api_version != WORKSPACE_API_VERSION
+                || self.version != "1.0.0"
+            {
+                return Err(error("The sample workspace has an invalid identity."));
+            }
+            return Ok(());
+        }
         check_download_url(&self.package_url)
     }
 
@@ -479,13 +531,17 @@ pub fn skill_command_prefix(id: &str) -> String {
 impl PluginPackage {
     fn validate(&self, entry: &PluginEntry) -> Result<(), SkillError> {
         let github = github::is_github_package_url(&entry.package_url);
+        let example = WorkspaceExample::for_url(&entry.package_url).is_some();
         // Version 1 is skills and connections; version 2 adds code, which only a
         // GitHub repository can bring.
-        let api_matches = match &self.code {
-            None => self.api_version == 1,
-            Some(_) => self.api_version == CODE_API_VERSION && github,
+        let api_matches = match (&self.code, &self.workspace) {
+            (_, Some(_)) => self.api_version == WORKSPACE_API_VERSION && (github || example),
+            (None, None) => self.api_version == 1,
+            (Some(_), None) => self.api_version == CODE_API_VERSION && github,
         };
         if self.schema_version != 1
+            || (example
+                && (self.code.is_some() || !self.skills.is_empty() || !self.services.is_empty()))
             || !api_matches
             || self.api_version != entry.api_version
             || self.title != entry.title
@@ -499,7 +555,10 @@ impl PluginPackage {
                     16
                 }
             || self.services.len() > 8
-            || (self.skills.is_empty() && self.services.is_empty() && self.code.is_none())
+            || (self.skills.is_empty()
+                && self.services.is_empty()
+                && self.code.is_none()
+                && self.workspace.is_none())
         {
             return Err(error(
                 "The package does not match its catalog entry or has unsupported contents.",
@@ -534,6 +593,9 @@ impl PluginPackage {
         }
         if let Some(code) = &self.code {
             code.validate()?;
+        }
+        if let Some(workspace) = &self.workspace {
+            workspace.validate()?;
         }
         Ok(())
     }
@@ -591,7 +653,12 @@ impl PluginLibrary {
     /// [`PluginLibrary::allow_code`], so every way in asks the person first.
     pub fn set_enabled(&mut self, id: &str, enabled: bool) -> Result<(), SkillError> {
         let plugin = self.installed_mut(id)?;
-        if enabled && plugin.entry.api_version == CODE_API_VERSION {
+        if enabled
+            && matches!(
+                plugin.entry.api_version,
+                CODE_API_VERSION | WORKSPACE_API_VERSION
+            )
+        {
             return Err(error(
                 "This plugin runs its own code. Choose Turn on in Plugins to see what it can reach first.",
             ));
@@ -650,7 +717,15 @@ impl PluginLibrary {
         let mut ids = BTreeSet::new();
         for installed in &self.installed {
             installed.entry.validate()?;
-            check_download_url(&installed.catalog_url)?;
+            if WorkspaceExample::for_url(&installed.entry.package_url).is_some() {
+                if installed.catalog_url != installed.entry.package_url
+                    || installed.github.is_some()
+                {
+                    return Err(error("The sample workspace has an invalid source."));
+                }
+            } else {
+                check_download_url(&installed.catalog_url)?;
+            }
             if let Some(pin) = &installed.github {
                 pin.validate(installed)?;
             }

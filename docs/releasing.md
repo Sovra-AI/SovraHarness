@@ -24,6 +24,14 @@ the exact CLI version before building. It builds the host platform with
 `--release --locked`, stages only the app binary, and requires exactly one
 nonempty native installer. Local packaging uses `--skip-updates`.
 
+Windows packaging, both locally and in the release workflow, declares
+`--framework webview2,vcredist145-x64` (with `vcredist145-arm64` for local ARM64
+packages). Keep both prerequisites in one comma-separated argument. Velopack
+checks for Microsoft Edge WebView2 Runtime and
+offers to download and install it when missing, independently of signing.
+That first installation needs Internet access. A downloaded standalone
+`sovra.exe` bypasses this installer check.
+
 Outputs are in `target/dist/<runtime>-<process-id>/`; staging is in
 `target/pack/<runtime>-<process-id>/`. Unlike ordinary builds, this command
 explicitly uses the checkout's `target/`, even if `CARGO_TARGET_DIR` is set.
@@ -59,7 +67,7 @@ for the app's architecture before using those downloads. Prefer the main
 Windows setup download for first use.
 
 The Release workflow reads the generated package manifest and fails if its
-runtime prerequisite is missing. A successful launch on a developer runner
+Visual C++ or WebView2 prerequisite is missing. A successful launch on a developer runner
 alone cannot establish that setup works without the runtime already installed.
 Before distribution, exercise both the runtime-present and runtime-missing
 installation paths on disposable Windows machines. See
@@ -240,6 +248,17 @@ staging folder or documentation. The exact secret names and signing arguments
 live in the workflow header and packaging step.
 
 ## Release limitations
+
+Linux packages currently stage the executable without bundling WebKitGTK 4.1
+or its helper processes. The corresponding system runtime must be installed
+before launching either the executable or AppImage; a missing shared library
+can prevent startup before Sovra can explain the problem. Plugin workspaces
+also require X11. The [Ubuntu 24.04 setup steps](getting-started.md#linux-ubuntu-2404-setup)
+list the runtime packages and AppImage launch commands. Release QA must check
+these prerequisites on a runtime-only system as well as normal FUSE launch;
+installing the development dependencies is not proof of the user installation path.
+Distribution packaging and Wayland support are tracked in
+the [roadmap](roadmap.md).
 
 Google OAuth scopes and verification have their own [release requirements](google.md#scopes-and-google-verification-release-blocker).
 Group Internet reach currently uses development relay infrastructure; see

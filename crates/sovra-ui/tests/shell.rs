@@ -1,5 +1,8 @@
 //! Headless UI tests: real views in a GPUI test window, runtime replaced by loopback channels.
 
+#[path = "support/composer.rs"]
+mod composer_options;
+
 #[path = "support/nav.rs"]
 mod nav;
 
@@ -956,6 +959,7 @@ fn composer_thinking_level_is_saved_shown_in_my_ais_and_left_out_of_the_message(
             let label = level.label();
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
+                composer_options::open(window, cx);
                 if sorting_on {
                     assert_eq!(
                         window.find("composer-thinking-note").label(),
@@ -967,6 +971,7 @@ fn composer_thinking_level_is_saved_shown_in_my_ais_and_left_out_of_the_message(
                 reveal_thinking_option(window, index, cx);
                 window.click(("composer-thinking-option", index), cx);
                 window.render_frame(cx);
+                composer_options::open(window, cx);
                 assert_eq!(window.find("composer-thinking").label(), Some(label));
                 for (other, other_level) in ThinkingLevel::ALL.into_iter().enumerate() {
                     let chip = window.find(("composer-thinking-option", other));
@@ -1052,6 +1057,7 @@ fn composer_thinking_level_is_saved_shown_in_my_ais_and_left_out_of_the_message(
                 assert_eq!(window.find("Chat AI thinking").value(), Some(label));
                 shell.update(cx, |shell, cx| shell.select_tab(NavTab::Chat, cx));
                 window.render_frame(cx);
+                composer_options::open(window, cx);
                 assert_eq!(window.find("composer-thinking").label(), Some(label));
                 shell.update(cx, |shell, cx| {
                     shell.fill_composer_draft(&typed, window, cx);
@@ -1099,24 +1105,33 @@ fn composer_thinking_control_stays_inside_small_wide_and_large_text_windows(
 ) {
     use sovra_core::ai_tiers::ThinkingLevel;
     for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
-        let (client, _commands, _events) = Client::loopback();
-        cx.update(|cx| {
-            sovra_ui::init(client, cx);
-            sovra_ui::design::set_interface_scale(
-                sovra_core::models::InterfaceScale::from_percent(scale),
-                cx,
-            );
-        });
-        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
-            Root::new(cx.new(|cx| Shell::new(0, window, cx)), window, cx)
-        });
-        cx.update_window(window.into(), |_, window, cx| {
+        for mode in [
+            gpui_kit::component::ThemeMode::Dark,
+            gpui_kit::component::ThemeMode::Light,
+        ] {
+            let (client, _commands, _events) = Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                gpui_kit::component::Theme::change(mode, None, cx);
+                sovra_ui::design::set_interface_scale(
+                    sovra_core::models::InterfaceScale::from_percent(scale),
+                    cx,
+                );
+            });
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                Root::new(cx.new(|cx| Shell::new(0, window, cx)), window, cx)
+            });
+            cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            let row = window.find("composer-thinking");
+            assert!(window.try_find("composer-thinking").is_none());
+            assert!(window.find("voice-microphone").visible());
+            composer_options::open(window, cx);
+            let row = window.find("composer-options-content");
             assert!(row.visible(), "{width}×{height} @{scale}%");
             let row_bounds = row.bounds();
             assert!(
-                row_bounds.left() >= px(-1.)
+                row_bounds.top() >= px(-1.)
+                    && row_bounds.left() >= px(-1.)
                     && row_bounds.right() <= px(width) + px(1.)
                     && row_bounds.bottom() <= px(height) + px(1.),
                 "thinking control leaves the window at {width}×{height} @{scale}%: {row_bounds:?}"
@@ -1153,44 +1168,39 @@ fn composer_thinking_control_stays_inside_small_wide_and_large_text_windows(
                     label = level.label()
                 );
             }
+            window.remove_window();
         })
         .unwrap();
+        }
     }
 }
 
-fn reveal_thinking_option(window: &mut gpui_kit::Window, index: usize, cx: &mut gpui_kit::App) {
-    for _ in 0..12 {
+#[gpui_kit::test]
+fn composer_options_escape_preserves_a_partly_typed_shortcut(cx: &mut TestAppContext) {
+    let (client, _commands, _events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1100.), px(800.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft("/hel", window, cx);
+        });
+        Root::new(shell, window, cx)
+    });
+    cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        let option = window.find(("composer-thinking-option", index)).bounds();
-        let row = window.find("composer-thinking").bounds();
-        let inside = option.left() >= row.left() - px(1.)
-            && option.right() <= row.right() + px(1.)
-            && option.top() >= row.top() - px(1.)
-            && option.bottom() <= row.bottom() + px(1.);
-        if inside && window.find(("composer-thinking-option", index)).visible() {
-            return;
-        }
-        let delta_x = if option.left() < row.left() {
-            row.left() - option.left()
-        } else if option.right() > row.right() {
-            row.right() - option.right()
-        } else {
-            px(0.)
-        };
-        let delta_y = if option.top() < row.top() {
-            row.top() - option.top()
-        } else if option.bottom() > row.bottom() {
-            row.bottom() - option.bottom()
-        } else {
-            px(0.)
-        };
-        window.scroll(
-            "composer-thinking",
-            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(delta_x, delta_y)),
-            cx,
-        );
-    }
-    panic!("thinking option {index} must be reachable in the composer");
+        composer_options::open(window, cx);
+        assert!(window.try_find("skill-command-menu").is_none());
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("composer-options-content").is_none());
+        assert_eq!(window.find_by_label("Message Sovra").value(), Some("/hel"));
+        window.remove_window();
+    })
+    .unwrap();
+}
+
+fn reveal_thinking_option(window: &mut gpui_kit::Window, index: usize, cx: &mut gpui_kit::App) {
+    composer_options::reveal(window, ("composer-thinking-option", index), cx);
 }
 
 fn reveal_my_ai_action(window: &mut gpui_kit::Window, id: &'static str, cx: &mut gpui_kit::App) {
@@ -2168,6 +2178,7 @@ fn file_setup_flow(
             shell.fill_composer_draft("What does this sign say?", window, cx);
         });
         window.render_frame(cx);
+        composer_options::reveal(window, "composer-add-files", cx);
         window.click("composer-add-files", cx);
     })
     .expect("file setup test fixture succeeds");

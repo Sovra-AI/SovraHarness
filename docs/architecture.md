@@ -102,6 +102,10 @@ sign-in records, not independent encrypted stores. See
 ## UI and build dependencies
 
 GPUI is confined to `sovra-ui` and pinned exactly in the workspace manifest.
+Approved plugin workspaces also render there through Wry's native child view;
+Linux's WebKitGTK event integration stays in that UI boundary. The package and
+message rules are pure core code, and the runtime owns data IO, tool calls and
+revocation. This adds no browser engine or shared UI state to core or runtime.
 Its API must be checked against the pinned source when changing views. The
 native theme, embedded SVG logo, and responsive layout contract are in
 [Styling](styling.md).
