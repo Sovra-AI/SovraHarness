@@ -258,6 +258,7 @@ impl PiResults {
             McpEvent::Upsert(_)
             | McpEvent::ToolResult { .. }
             | McpEvent::Notice(_)
+            | McpEvent::LocalService(_)
             | McpEvent::RaspberryPiPairing(_)
             | McpEvent::RaspberryPiDiscovery(_)
             | McpEvent::OpenSignIn { .. } => {}

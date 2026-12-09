@@ -127,7 +127,7 @@ your computer.
 | [**Small boards**](https://github.com/Sovra-AI/sovra-microcontrollers) | Program an ESP32, Arduino or similar board plugged into your computer. |
 | [**Computer pool**](https://github.com/Sovra-AI/sovra-compute-pool) | Join your Linux computers together to run big jobs, such as AI training. |
 | [**Voice**](docs/voice.md) | Use the microphone icon to dictate or the play icon to listen. Voice controls open when needed; speech models download only when you add Voice. |
-| [**Supabase**](https://github.com/Sovra-AI/sovra-supabase) | Run a database with sign-in and file storage on your own computer. |
+| [**Supabase**](https://github.com/Sovra-AI/sovra-supabase) | Run a database with sign-in and file storage on your own computer. Checks Docker and the database before calling the connection ready; you can pause it while it checks. |
 
 [How plugins work →](docs/plugins.md) · [Make your own →](https://github.com/Sovra-AI/sovra-plugin-template)
 
