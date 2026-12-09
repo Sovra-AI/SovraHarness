@@ -9,8 +9,9 @@ Velopack feed (see the [release guide](docs/releasing.md)). A matching
 name `main`. Installed apps do not yet check that feed.
 
 Add entries under **Unreleased** as part of the change that introduces them.
-Move them under the new version heading in the same change that bumps the
-package version.
+`cargo xtask release` moves them under the new version heading in the same
+commit that bumps the package version; a release is due once they have waited
+seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
@@ -40,6 +41,17 @@ package version.
     and kept as real observations in `crates/sovra-ui/tests/fixtures/phone/`, which the
     phone apps test against.
 
+- **A release can no longer stall unnoticed.** Finished changes reach nobody until
+  the version is bumped, and nothing said when that was overdue: 0.9.0 stayed the
+  only download for fifteen days. `cargo xtask release-status` now says whether a
+  release is due (changes waiting 7 days) or overdue (14 days) and what the next
+  version is, `cargo xtask ci` ends with the same lines, and a daily check on GitHub
+  keeps a `release-due` issue open until the release is out. `cargo xtask release`
+  prepares the release in one step (version, lockfile, changelog), and
+  `cargo xtask check-release` fails the gate when those three disagree. The
+  download page for a release now shows that version's section of this changelog.
+  Published releases can no longer be altered, and `v*` tags cannot be moved or
+  deleted. The rules are in the [release guide](docs/releasing.md).
 - **A coding project started from chat asks where to save it first.** Ask chat
   to build something, or type `/goal` with something to do, and Code opens on
   **Where should this be saved?** with a new folder of its own already suggested
@@ -4069,3 +4081,12 @@ Initial import of the native Rust desktop harness.
   deps), `clippy.toml`, workspace-level lints, pinned Rust 1.99.1.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
+
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.4.1...v0.6.0
+[0.4.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.3.0...v0.4.1
+[0.3.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/Sovra-AI/SovraHarness/releases/tag/v0.2.0

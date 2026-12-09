@@ -46,6 +46,14 @@ clear-cache *args:
 # Free Rust build-cache space using the same guarded cleanup
 alias free-cache := clear-cache
 
+# Say whether a release is due, and what the next version is
+release-status:
+    cargo xtask release-status
+
+# Prepare the release commit: version, lockfile and changelog (patch|minor|major, --dry-run)
+release *args:
+    cargo xtask release {{args}}
+
 # Release build + Velopack packaging
 dist:
     cargo xtask dist
