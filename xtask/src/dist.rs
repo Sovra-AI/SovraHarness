@@ -81,6 +81,17 @@ pub(crate) fn run(root: &Path) -> anyhow::Result<()> {
             .args(["--bundleId", "com.sovra.harness", "--signEntitlements"])
             .arg(root.join("packaging/macos/sovra.entitlements"));
     }
+    // MSVC executables import VCRUNTIME140.dll, which is not part of Windows.
+    // Let the installer obtain the matching Microsoft runtime before app hooks run.
+    match runtime {
+        "win-x64" => {
+            package.args(["--framework", "vcredist145-x64"]);
+        }
+        "win-arm64" => {
+            package.args(["--framework", "vcredist145-arm64"]);
+        }
+        _ => {}
+    }
     crate::run(&mut package)?;
     let installer = find_installer(&output, extension)?;
     println!("\nInstaller: {}", installer.display());
