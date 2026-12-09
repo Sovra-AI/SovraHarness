@@ -45,7 +45,7 @@ impl ModelsView {
 }
 
 fn target_id(element: &ElementSnapshot, generation: &str) -> String {
-    format!("{generation}:{:?}", element.path())
+    sovra_core::development::compact_target(generation, &format!("{:?}", element.path()))
 }
 
 fn target(window: &Window, id: &str, generation: &str) -> Result<ElementSnapshot, String> {

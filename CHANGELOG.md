@@ -14,6 +14,21 @@ package version.
 
 ## [Unreleased]
 
+- **Phone control shows the window from slow mobile links too.** Each control's
+  opaque `target` in a window snapshot is now a short digest instead of its full
+  path, which was more than half of every snapshot, and a reply is given 20 more
+  seconds per MiB to reach the phone instead of a flat 5 seconds. A phone that could
+  say hello but never received the snapshot of a busy window over a slow relay, and so
+  showed no chats, no messages and no schedules, now receives it.
+
+- **Phones can read your chats, messages, schedules and skills directly.** A new
+  `data` request on the phone protocol answers from this computer's records instead
+  of the window, so a phone shows every chat, a whole conversation (page by page) and
+  all schedules whatever the window is doing: before, the phone could only read what
+  was drawn, so older messages were missing, the chat list disappeared when the
+  window was narrow, and a page had to be open on the computer to be read. The phone
+  apps need an update to use it; the snapshot stays for driving controls.
+
 - **Saved details are found by meaning, with nothing to set up.** Sovra now
   carries its own small search helper, so asking for "a snack" can bring up a
   saved peanut allergy even though no word matches. It runs on this computer:
