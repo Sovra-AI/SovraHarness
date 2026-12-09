@@ -15,6 +15,8 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12-09
+
 - **Code: go back to any earlier request.** Each request in the conversation has a
   **Go back** arrow (once the helper is idle) that puts the files, the conversation and
   the helper's memory back as they were before it, as OpenCode reverts a message.
@@ -4353,7 +4355,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.7.0...v0.8.0
