@@ -1449,7 +1449,7 @@ async fn requests_are_refused_once_those_arriving_hold_all_the_room_set_aside() 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn connections_beyond_the_limit_are_turned_away_until_one_closes() {
+async fn connection_limit_refuses_additional_clients() {
     let a = Mesh::bind([55; 32], Reach::LocalOnly).await.expect("binds");
     let c = Mesh::bind([56; 32], Reach::LocalOnly).await.expect("binds");
     let b = bind_with(
@@ -1460,11 +1460,13 @@ async fn connections_beyond_the_limit_are_turned_away_until_one_closes() {
         },
     )
     .await;
-    let mut server = serve(&b, recorder());
+    let handler = recorder();
+    let mut server = serve(&b, handler.clone());
 
     a.request(&b.address(), sync_request(&a))
         .await
         .expect("the first connection is taken");
+    assert_eq!(b.intake.incoming.load(Ordering::SeqCst), 1);
     let turned_away = tokio::time::timeout(
         std::time::Duration::from_secs(20),
         c.request(&b.address(), sync_request(&c)),
@@ -1475,18 +1477,55 @@ async fn connections_beyond_the_limit_are_turned_away_until_one_closes() {
         matches!(turned_away, Err(TransportError::Unreachable(_))),
         "{turned_away:?}"
     );
+    assert_eq!(handler.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(b.intake.incoming.load(Ordering::SeqCst), 1);
+    a.request(&b.address(), sync_request(&a))
+        .await
+        .expect("the accepted connection remains usable");
+    assert_eq!(handler.calls.load(Ordering::SeqCst), 2);
 
+    c.close().await;
     a.close().await;
-    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+    b.close().await;
+    while server.join_next().await.is_some() {}
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn connection_capacity_is_released_after_a_client_closes() {
+    // A separate fixture keeps delayed Initial packets from the refusal check
+    // from occupying this slot with an unrelated pending handshake.
+    let a = Mesh::bind([58; 32], Reach::LocalOnly).await.expect("binds");
+    let c = Mesh::bind([59; 32], Reach::LocalOnly).await.expect("binds");
+    let b = bind_with(
+        60,
+        Limits {
+            max_incoming: 1,
+            ..Limits::default()
+        },
+    )
+    .await;
+    let handler = recorder();
+    let mut server = serve(&b, handler.clone());
+
+    a.request(&b.address(), sync_request(&a))
+        .await
+        .expect("the first connection is taken");
+    assert_eq!(b.intake.incoming.load(Ordering::SeqCst), 1);
+    a.close().await;
+    let response = tokio::time::timeout(std::time::Duration::from_secs(20), async {
         while b.intake.incoming.load(Ordering::SeqCst) != 0 {
+            assert!(b.intake.incoming.load(Ordering::SeqCst) <= 1);
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
+        c.request(&b.address(), sync_request(&c))
+            .await
+            .expect("there is room again")
     })
     .await
-    .expect("the closed connection is no longer counted");
-    c.request(&b.address(), sync_request(&c))
-        .await
-        .expect("there is room again");
+    .expect("a request succeeds within the existing connection-release deadline");
+    assert!(matches!(response, PeerResponse::Synced { .. }));
+    assert_eq!(b.intake.incoming.load(Ordering::SeqCst), 1);
+    assert_eq!(handler.calls.load(Ordering::SeqCst), 2);
 
     c.close().await;
     b.close().await;

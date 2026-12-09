@@ -15,6 +15,18 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Dependency fix:** replace the withdrawn Serde 1.0.229 workspace packages
+  with 1.0.230 so the dependency audit passes without allowing yanked releases.
+
+- **Reliable contact-sync checks:** test connections signal when their callbacks
+  are installed before simulated messages arrive. A deliberately delayed start
+  covers the race exposed by full-suite validation.
+
+- **Reliable connection-limit checks:** independently verify that excess
+  connections are refused and closing an accepted connection frees its slot.
+  Delayed packets from a refused dial no longer interfere with the capacity
+  check. The connection cap, request assertions and 20-second bounds remain.
+
 - **Speak instead of typing, or listen to a message.** The official Voice plugin
   downloads Whisper base and Kokoro only when you choose **Download Voice**.
   Compact microphone and play icons have hover labels and accessible names.
