@@ -14,6 +14,9 @@ package version.
 
 ## [Unreleased]
 
+- **Dependency maintenance:** validate plugin schemas with jsonschema 0.63.2;
+  schema checks remain offline.
+
 - **Dependency maintenance:** update the bounded XZ and LZMA archive reader to
   lzma-rust2 0.26.0.
 
