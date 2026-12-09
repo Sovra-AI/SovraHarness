@@ -1419,13 +1419,28 @@ impl Actor {
             }
             HostBringUp::CheckService => {}
         }
-        let service = if matches!(probe, HostProbe::Running) {
-            crate::local_host::probe_service(&self.http, connection.address).await
+        // One miss right after Docker starts is not failure. The database is
+        // asked again until it answers or the attempt budget is spent, and
+        // only then is the connection continued. No second button.
+        let decision = if matches!(probe, HostProbe::Running) {
+            let mut script = Vec::new();
+            loop {
+                script.push(crate::local_host::probe_service(&self.http, connection.address).await);
+                let decision = crate::local_host::outcome_after_host(&host, probe, &script);
+                if !crate::local_host::still_waiting(&script) {
+                    break decision;
+                }
+                tokio::time::sleep(crate::local_host::SERVICE_PAUSE).await;
+            }
+        } else {
+            local_readiness(&host, probe, ServiceProbe::Silent)
+        };
+        let service = if decision.ready {
+            ServiceProbe::Answering
         } else {
             ServiceProbe::Silent
         };
         self.note_local(connection.address, probe, service).await;
-        let decision = local_readiness(&host, probe, service);
         if decision.ready {
             true
         } else {
