@@ -752,18 +752,31 @@ impl CodeView {
         self.page == Page::Start
     }
 
-    /// `/coding-helper <words>`: chooses who does the coding in the open project,
-    /// then shows the choice under More so the result (or what is still needed) is
-    /// in front of the person. With no words it only shows the choice.
-    pub(crate) fn choose_helper(&mut self, arguments: &str, cx: &mut Context<Self>) {
-        let Some(session) = self.active(cx) else {
+    /// `/coding-helper <words>`: chooses who does the coding in `session`, the open
+    /// project, then shows the choice under More so the result is in front of the
+    /// person. With no words it only shows the choice.
+    ///
+    /// Returns the helper that was chosen but is not on this computer yet (`found`
+    /// lists the ones that are), so the caller can set it up. The project and the
+    /// list are passed in because chat calls this while it holds the app's state.
+    pub(crate) fn choose_helper(
+        &mut self,
+        session: Option<CodeSessionSummary>,
+        found: Option<&[String]>,
+        arguments: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<&'static str> {
+        let Some(session) = session else {
             self.notice = Some("Open a project first, then choose who does its coding.".to_owned());
             cx.notify();
-            return;
+            return None;
         };
+        let mut missing = None;
         match helper_choice(arguments) {
             HelperChoice::Show => {}
             HelperChoice::Choose(engine) => {
+                missing = engine
+                    .filter(|id| found.is_some_and(|found| !found.iter().any(|have| have == id)));
                 let engine = engine.map(str::to_owned);
                 if engine != session.engine {
                     self.send(
@@ -786,6 +799,7 @@ impl CodeView {
             }
         }
         self.show_model_choice(cx);
+        missing
     }
 
     /// Opens More on the open project, where its own model is chosen.
@@ -1106,7 +1120,16 @@ impl CodeView {
         }
         if let Some(arguments) = helper_slash_input(&prompt) {
             // Typed here it is a choice, never a request for the helper.
-            self.choose_helper(arguments, cx);
+            let session = self.active(cx);
+            let found = self
+                .shell
+                .upgrade()
+                .and_then(|shell| shell.read(cx).state.code.engines_found.clone());
+            if let Some(engine) = self.choose_helper(session, found.as_deref(), arguments, cx) {
+                let _ = self
+                    .shell
+                    .update(cx, |shell, cx| shell.set_up_helper(engine, cx));
+            }
             if let Some(draft) = self.drafts.get(session_id) {
                 draft
                     .input
@@ -2343,11 +2366,13 @@ impl CodeView {
                         format!("Set up {}", engine.name),
                         cx,
                     )
-                    .tooltip("Opens Plugins, where one click installs it and signs you in")
-                    .on_click(cx.listener(|view, _, _, cx| {
+                    .tooltip(
+                        "Sovra adds its plugin and sets it up in chat, asking before each step",
+                    )
+                    .on_click(cx.listener(move |view, _, _, cx| {
                         let _ = view
                             .shell
-                            .update(cx, |shell, cx| shell.select_tab(NavTab::Plugins, cx));
+                            .update(cx, |shell, cx| shell.set_up_helper(engine.id, cx));
                     })),
                 );
             }

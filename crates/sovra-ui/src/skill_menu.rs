@@ -15,6 +15,29 @@ use sovra_core::skills::{Skill, SkillAction, SkillKind, slash_query};
 use crate::design::{self, SovraStyled as _, TextRole};
 use crate::shell::Shell;
 
+/// How long a set-up waits for its plugin to be added before giving up.
+const HELPER_SETUP_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The official plugin that sets up a coding helper, the chat command of its set-up
+/// skill, and the request that starts it.
+fn helper_setup(
+    engine: &str,
+) -> Option<(
+    &'static sovra_core::plugins::OfficialPlugin,
+    String,
+    &'static str,
+)> {
+    let engine = sovra_core::code::engine::engine(engine)?;
+    let plugin = sovra_core::plugins::OFFICIAL_PLUGINS
+        .iter()
+        .find(|plugin| plugin.engine == Some(engine.id))?;
+    let action = plugin
+        .actions
+        .iter()
+        .find(|action| action.skill == engine.setup_skill)?;
+    Some((plugin, plugin.command(action), action.prompt))
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct MenuState {
     pub(crate) selected: usize,
@@ -141,6 +164,66 @@ impl Shell {
         self.annotate_skill(window, cx);
     }
 
+    /// Sets up a coding helper that is not on this computer yet, with nothing more
+    /// to press: adds its official plugin if it is not here, then starts the
+    /// plugin's set-up skill in chat, where every install step still shows its own
+    /// approval card. The skill is started from the next frame once it exists
+    /// ([`Self::continue_helper_setup`]), since adding a plugin takes a moment.
+    pub(crate) fn set_up_helper(&mut self, engine: &'static str, cx: &mut Context<Self>) {
+        let Some((plugin, command, _)) = helper_setup(engine) else {
+            return;
+        };
+        if !self
+            .skills
+            .find(&command)
+            .is_some_and(|skill| skill.enabled)
+        {
+            self.plugin_command(
+                sovra_core::plugins::PluginCommand::InstallOfficial { id: plugin.id() },
+                cx,
+            );
+            self.skill_menu.notice = Some(format!(
+                "Adding the {} plugin, then setting it up…",
+                plugin.title
+            ));
+        }
+        self.pending_helper_setup = Some((engine, std::time::Instant::now()));
+        self.select_tab(NavTab::Chat, cx);
+        cx.notify();
+    }
+
+    /// Starts a waiting set-up once its skill is installed and chat is free. A
+    /// plugin that never arrived is given up on, so nothing starts by surprise later.
+    pub(crate) fn continue_helper_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((engine, asked)) = self.pending_helper_setup else {
+            return;
+        };
+        let Some((_, command, prompt)) = helper_setup(engine) else {
+            self.pending_helper_setup = None;
+            return;
+        };
+        if asked.elapsed() > HELPER_SETUP_WAIT {
+            self.pending_helper_setup = None;
+            self.skill_menu.notice = Some(
+                "The plugin could not be added. Open Plugins and press Install to try again."
+                    .to_owned(),
+            );
+            return;
+        }
+        if self.state.is_generating
+            || !self
+                .skills
+                .find(&command)
+                .is_some_and(|skill| skill.enabled)
+        {
+            return;
+        }
+        self.pending_helper_setup = None;
+        self.skill_menu.notice = None;
+        self.stage_skill(&command, prompt, window, cx);
+        self.submit_composer(window, cx);
+    }
+
     pub(crate) fn run_skill_action(
         &mut self,
         action: SkillAction,
@@ -193,9 +276,16 @@ impl Shell {
             SkillAction::CodeHelper => {
                 // The choice belongs to the open project; chat's box is left empty.
                 self.clear_composer(window, cx);
-                self.code_view
-                    .update(cx, |view, cx| view.choose_helper(arguments, cx));
-                self.select_tab(NavTab::Code, cx);
+                let session = self.state.code.active_session().cloned();
+                let found = self.state.code.engines_found.clone();
+                let missing = self.code_view.update(cx, |view, cx| {
+                    view.choose_helper(session, found.as_deref(), arguments, cx)
+                });
+                match missing {
+                    // Not on this computer yet: set it up without another press.
+                    Some(engine) => self.set_up_helper(engine, cx),
+                    None => self.select_tab(NavTab::Code, cx),
+                }
             }
             SkillAction::Training => self.select_tab(NavTab::Training, cx),
             SkillAction::Models => self.select_tab(NavTab::Models, cx),
@@ -376,6 +466,159 @@ mod tests {
                 .focus(window, cx);
         });
         window.render_frame(cx);
+    }
+
+    /// An open Code project, and which helpers this computer has.
+    fn open_project(shell: &Entity<Shell>, found: &[&str], cx: &mut gpui_kit::App) {
+        use sovra_core::code::{CodeEvent, CodeSessionSummary, PermissionMode};
+        let session = CodeSessionSummary {
+            id: "p1".into(),
+            title: "Garden site".into(),
+            folder: "/home/ada/garden".into(),
+            mode: PermissionMode::Manual,
+            model: None,
+            draft: String::new(),
+            archived: false,
+            device: None,
+            language: None,
+            worktree_root: None,
+            thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
+            engine: None,
+        };
+        shell.update(cx, |shell, _| {
+            shell.state.code.apply(&CodeEvent::Loaded {
+                sessions: vec![session.clone()],
+                sandboxed: false,
+            });
+            shell.state.code.apply(&CodeEvent::Opened(session));
+            shell.state.code.apply(&CodeEvent::EnginesFound {
+                engines: found.iter().map(|id| (*id).to_owned()).collect(),
+            });
+        });
+    }
+
+    fn sent(commands: &async_channel::Receiver<Command>) -> Vec<Command> {
+        std::iter::from_fn(|| commands.try_recv().ok()).collect()
+    }
+
+    #[gpui_kit::test]
+    fn the_helper_skill_chooses_a_helper_that_is_on_this_computer(cx: &mut TestAppContext) {
+        use sovra_core::code::CodeCommand;
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            open_project(&shell, &["grok"], cx);
+            let _ = sent(&commands);
+            shell.update(cx, |shell, cx| {
+                shell.run_skill_action(SkillAction::CodeHelper, "Grok", window, cx);
+            });
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Code);
+            assert!(shell.read(cx).pending_helper_setup.is_none());
+        })
+        .unwrap();
+        let sent = sent(&commands);
+        assert!(
+            sent.iter().any(|command| matches!(
+                command,
+                Command::Code(CodeCommand::SetEngine { session_id, engine })
+                    if session_id == "p1" && engine.as_deref() == Some("grok")
+            )),
+            "{sent:?}"
+        );
+        assert!(
+            !sent
+                .iter()
+                .any(|command| matches!(command, Command::Plugins(_))),
+            "nothing is installed for a helper that is already here: {sent:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_helper_skill_sets_up_a_helper_that_is_not_here_yet(cx: &mut TestAppContext) {
+        use sovra_core::code::CodeCommand;
+        use sovra_core::plugins::PluginCommand;
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            open_project(&shell, &[], cx);
+            let _ = sent(&commands);
+            shell.update(cx, |shell, cx| {
+                shell.run_skill_action(SkillAction::CodeHelper, "claude", window, cx);
+            });
+            window.render_frame(cx);
+            let shell = shell.read(cx);
+            // The set-up happens in chat, and waits there for its plugin.
+            assert_eq!(shell.state.active_tab, NavTab::Chat);
+            assert_eq!(
+                shell.pending_helper_setup.map(|(engine, _)| engine),
+                Some("claude")
+            );
+            assert!(
+                shell
+                    .skill_menu
+                    .notice
+                    .as_deref()
+                    .is_some_and(|notice| notice.contains("Adding the Claude plugin"))
+            );
+        })
+        .unwrap();
+        let sent = sent(&commands);
+        // Chosen for the project now, so it is ready the moment it is set up.
+        assert!(
+            sent.iter().any(|command| matches!(
+                command,
+                Command::Code(CodeCommand::SetEngine { engine, .. })
+                    if engine.as_deref() == Some("claude")
+            )),
+            "{sent:?}"
+        );
+        let plugin = sovra_core::plugins::OFFICIAL_PLUGINS
+            .iter()
+            .find(|plugin| plugin.engine == Some("claude"))
+            .expect("the Claude plugin")
+            .id();
+        assert!(
+            sent.iter().any(|command| matches!(
+                command,
+                Command::Plugins(PluginCommand::InstallOfficial { id }) if *id == plugin
+            )),
+            "{sent:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_helper_skill_without_a_project_or_a_known_name_changes_nothing(cx: &mut TestAppContext) {
+        use sovra_core::code::CodeCommand;
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            let _ = sent(&commands);
+            // No project is open.
+            shell.update(cx, |shell, cx| {
+                shell.run_skill_action(SkillAction::CodeHelper, "grok", window, cx);
+            });
+            window.render_frame(cx);
+            // A project is open, but the name is not a helper Sovra knows.
+            open_project(&shell, &["grok"], cx);
+            shell.update(cx, |shell, cx| {
+                shell.run_skill_action(SkillAction::CodeHelper, "gemini", window, cx);
+            });
+            window.render_frame(cx);
+            assert!(shell.read(cx).pending_helper_setup.is_none());
+        })
+        .unwrap();
+        let sent = sent(&commands);
+        assert!(
+            !sent.iter().any(|command| matches!(
+                command,
+                Command::Code(CodeCommand::SetEngine { .. }) | Command::Plugins(_)
+            )),
+            "{sent:?}"
+        );
     }
 
     #[gpui_kit::test]
