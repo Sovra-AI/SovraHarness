@@ -15,6 +15,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Faster pull request checks:** save compiled Rust dependencies to each pull
+  request's isolated cache so follow-up pushes can reuse them without changing
+  the cache available to the default branch.
+
 - **Plugin build fix:** keep the shipped code plugin reproducible across macOS
   and Linux after dependency updates by normalizing Cargo’s host-dependent crate
   metadata. The byte-for-byte source check remains required.
