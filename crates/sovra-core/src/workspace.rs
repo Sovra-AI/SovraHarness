@@ -1,11 +1,11 @@
-//! Pure workspace state machine: authentication, sidebar navigation, Personal AI
-//! inspector configuration, AG-UI chat stream, `SovraSRX` 22-specialist roster,
-//! and `CogniRouteSLM` + `SovraSRX` routing tree.
+//! Pure workspace state machine: authentication, sidebar navigation, AG-UI chat
+//! stream, `SovraSRX` 22-specialist roster, and `CogniRouteSLM` + `SovraSRX`
+//! routing tree.
 
 mod conversations;
 use conversations::ConversationRun;
 
-use crate::agui::{AgUiWidget, BuildStepState, ChatMessage, default_personal_ai_build_widget};
+use crate::agui::{AgUiWidget, ChatMessage};
 use crate::chat_history::{ChatHistoryFilter, ChatThread, NEW_CHAT_TITLE};
 use crate::memory::Timestamp;
 use crate::models::ModelKey;
@@ -356,41 +356,6 @@ impl TourStep {
     }
 }
 
-/// Status badge state for each of the 6 cards in the right "My Personal AI" inspector.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ConfigCardStatus {
-    Connected,
-    Configured,
-    Selected,
-    Finalizing,
-    Ready,
-}
-
-impl ConfigCardStatus {
-    pub fn badge_text(&self) -> &'static str {
-        match self {
-            Self::Connected => "Connected",
-            Self::Configured => "Configured",
-            Self::Selected => "Selected",
-            Self::Finalizing => "Finalizing...",
-            Self::Ready => "Deployed",
-        }
-    }
-
-    pub fn is_complete(&self) -> bool {
-        !matches!(self, Self::Finalizing)
-    }
-}
-
-/// One of the 6 configuration rows inside the right "My Personal AI" panel.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PersonalAiConfigCard {
-    pub key: String,
-    pub title: String,
-    pub subtitle: String,
-    pub status: ConfigCardStatus,
-}
-
 /// Authenticated user profile shown in the bottom-left workspace switcher.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserProfile {
@@ -448,10 +413,6 @@ pub struct WorkspaceState {
     pub file_drafts: std::collections::BTreeMap<String, crate::files::AttachmentDraft>,
     pub file_setup: Option<crate::files::FileSetup>,
     pub is_generating: bool,
-    pub ai_name: String,
-    pub ai_description: String,
-    pub ai_building: bool,
-    pub config_cards: Vec<PersonalAiConfigCard>,
     pub schedules: Vec<ScheduleItem>,
     pub schedule_runs: Vec<ScheduleRun>,
     /// This computer's time zone, as the runtime reports it (with the
@@ -464,7 +425,6 @@ pub struct WorkspaceState {
     pub specialists: Vec<SpecialistAgentSpec>,
     pub routing: RoutingConfig,
     pub last_route_evaluation: Option<RouteEvaluation>,
-    pub search_query: String,
     /// Whether model connections/preferences have been loaded from the runtime.
     pub models_loaded: bool,
     /// Whether an active chat LLM is selected and has required credentials.
@@ -565,12 +525,6 @@ impl WorkspaceState {
             file_drafts: std::collections::BTreeMap::new(),
             file_setup: None,
             is_generating: false,
-            ai_name: "My Personal AI".to_owned(),
-            ai_description:
-                "A trusted partner that understands my work, thinks like me, and helps me go further."
-                    .to_owned(),
-            ai_building: false,
-            config_cards: default_config_cards(),
             schedules: default_schedules(),
             code: crate::code::CodeState::default(),
             training: crate::training::TrainingState::default(),
@@ -580,7 +534,6 @@ impl WorkspaceState {
             specialists,
             routing,
             last_route_evaluation: None,
-            search_query: String::new(),
             models_loaded: false,
             has_active_llm: false,
             group_can_answer: false,
@@ -617,55 +570,6 @@ impl WorkspaceState {
             next_thread_seq: 0,
         }
     }
-}
-
-fn default_config_cards() -> Vec<PersonalAiConfigCard> {
-    let rows = [
-        (
-            "knowledge",
-            "Knowledge",
-            "Docs, notes, emails, links and more.",
-            ConfigCardStatus::Connected,
-        ),
-        (
-            "memory",
-            "Memory",
-            "Remembers what matters to you.",
-            ConfigCardStatus::Configured,
-        ),
-        (
-            "behaviour",
-            "Behaviour",
-            "Tone, style, and working preferences.",
-            ConfigCardStatus::Configured,
-        ),
-        (
-            "guardrails",
-            "Guardrails",
-            "Boundaries, safety and privacy.",
-            ConfigCardStatus::Configured,
-        ),
-        (
-            "model",
-            "Model",
-            "Tree Router · Laya SystemOne",
-            ConfigCardStatus::Selected,
-        ),
-        (
-            "deployment",
-            "Deployment",
-            "Private, secure, under your control.",
-            ConfigCardStatus::Finalizing,
-        ),
-    ];
-    rows.into_iter()
-        .map(|(key, title, subtitle, status)| PersonalAiConfigCard {
-            key: key.to_owned(),
-            title: title.to_owned(),
-            subtitle: subtitle.to_owned(),
-            status,
-        })
-        .collect()
 }
 
 impl WorkspaceState {
@@ -1168,12 +1072,10 @@ impl WorkspaceState {
 
     pub fn set_routing_mode(&mut self, mode: SelectionMode) {
         self.routing.mode = mode;
-        self.sync_model_card_subtitle();
     }
 
     pub fn set_decision_backend(&mut self, backend: DecisionBackend) {
         self.routing.backend = backend;
-        self.sync_model_card_subtitle();
     }
 
     pub fn set_specialist_model(
@@ -1218,24 +1120,6 @@ impl WorkspaceState {
         self.has_active_llm = temp.has_active_llm();
         self.setup_stage = temp.setup_stage();
         self.llm_setup_hint = temp.setup_status_hint();
-    }
-
-    fn sync_model_card_subtitle(&mut self) {
-        let subtitle = match self.routing.mode {
-            SelectionMode::SingleGlobalModel => self.routing.global_model.as_ref().map_or_else(
-                || "Single Model · Default Gemini".to_owned(),
-                |k| format!("Pinned · {}", k.model_id),
-            ),
-            SelectionMode::PerAgentModel => {
-                format!("Per-Agent · {} Specialists", self.specialists.len())
-            }
-            SelectionMode::DynamicTreeRouting => {
-                format!("Tree Router · {}", self.routing.backend.label())
-            }
-        };
-        if let Some(card) = self.config_cards.iter_mut().find(|c| c.key == "model") {
-            card.subtitle = subtitle;
-        }
     }
 
     pub fn submit_prompt(&mut self, raw_prompt: &str) -> Option<String> {
@@ -1306,30 +1190,6 @@ impl WorkspaceState {
         self.messages.push(message);
         self.is_generating = true;
         self.sync_active_thread();
-    }
-
-    pub fn activate_preview_ai(&mut self) {
-        self.ai_building = false;
-        for card in &mut self.config_cards {
-            if card.key == "deployment" {
-                card.status = ConfigCardStatus::Ready;
-            }
-        }
-        for msg in &mut self.messages {
-            for widget in &mut msg.widgets {
-                if let AgUiWidget::BuildProgress {
-                    steps,
-                    footer_quote,
-                    ..
-                } = widget
-                {
-                    for step in steps {
-                        step.state = BuildStepState::Completed;
-                    }
-                    "\"Your Personal AI is live and ready.\"".clone_into(footer_quote);
-                }
-            }
-        }
     }
 
     pub fn toggle_schedule(&mut self, schedule_id: &str) {
@@ -1510,30 +1370,12 @@ impl WorkspaceState {
                         self.model_connections.clone_from(connections);
                         self.routing.global_model.clone_from(&preferences.active);
                         self.refresh_llm_readiness();
-                        if let Some(active) = &preferences.active {
-                            if let Some(card) =
-                                self.config_cards.iter_mut().find(|c| c.key == "model")
-                            {
-                                card.subtitle.clone_from(&active.model_id);
-                            }
-                        } else {
-                            self.sync_model_card_subtitle();
-                        }
                     }
                     crate::models::ModelEvent::PreferencesChanged(preferences) => {
                         self.onboarding_completed = preferences.onboarding_completed;
                         self.language.clone_from(&preferences.language);
                         self.routing.global_model.clone_from(&preferences.active);
                         self.refresh_llm_readiness();
-                        if let Some(active) = &preferences.active {
-                            if let Some(card) =
-                                self.config_cards.iter_mut().find(|c| c.key == "model")
-                            {
-                                card.subtitle.clone_from(&active.model_id);
-                            }
-                        } else {
-                            self.sync_model_card_subtitle();
-                        }
                     }
                     crate::models::ModelEvent::ConnectionDeleted { id } => {
                         self.model_connections.retain(|c| c.id != *id);
@@ -1547,7 +1389,6 @@ impl WorkspaceState {
                             self.active_model_problem = None;
                         }
                         self.refresh_llm_readiness();
-                        self.sync_model_card_subtitle();
                     }
                     crate::models::ModelEvent::ActiveModelStatus { problem } => {
                         self.active_model_problem.clone_from(problem);
@@ -2025,13 +1866,6 @@ impl WorkspaceState {
             }
         }
         Some(next)
-    }
-
-    pub fn reset_build_progress(&mut self) {
-        self.ai_building = true;
-        if let Some(first_assistant) = self.messages.get_mut(1) {
-            first_assistant.widgets = vec![default_personal_ai_build_widget()];
-        }
     }
 }
 
@@ -2552,7 +2386,6 @@ mod tests {
         assert_eq!(state.messages, Vec::<ChatMessage>::new());
         assert_eq!(state.queued_prompts, Vec::<String>::new());
         assert!(!state.is_generating);
-        assert!(!state.ai_building);
         assert!(state.last_route_evaluation.is_none());
     }
 
@@ -2617,15 +2450,6 @@ mod tests {
         assert_eq!(state.queued_prompts.len(), 0);
     }
 
-    #[test]
-    fn preview_ai_completes_deployment_and_checklist() {
-        let mut state = WorkspaceState::new(0);
-        state.reset_build_progress();
-        assert!(state.ai_building);
-        state.activate_preview_ai();
-        assert!(!state.ai_building);
-        assert!(state.config_cards.iter().all(|c| c.status.is_complete()));
-    }
     #[test]
     fn stream_chunks_preserve_exact_markdown_and_unicode() {
         let mut state = WorkspaceState::new(0);

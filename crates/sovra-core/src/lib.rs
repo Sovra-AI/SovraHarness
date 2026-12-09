@@ -193,7 +193,4 @@ pub use web_search::{
     is_explicit_web_search, parse_and_rank_searxng, parse_mwmbl, parse_wikipedia,
     rank_search_outcomes, strip_html, wikipedia_article_url,
 };
-pub use workspace::{
-    ConfigCardStatus, NavTab, PersonalAiConfigCard, ScreenRoute, TourStep, UserProfile,
-    WorkspaceState, window_title,
-};
+pub use workspace::{NavTab, ScreenRoute, TourStep, UserProfile, WorkspaceState, window_title};
