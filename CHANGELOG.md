@@ -58,8 +58,9 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 - **Reliable restart checks:** the shared-training regression waits for a fresh
   signed group change from the restarted computer before requesting work. A
-  restored local roster alone no longer stands in for a live peer connection;
-  the no-sharing and no-new-work assertions keep their existing deadlines.
+  restored local roster alone no longer stands in for a live peer connection.
+  Its bounded assertion also lets the normal 60-second network request finish
+  before checking the result; no-sharing and no-new-work assertions remain.
 
 - **Linux setup before first launch:** the download guide lists Ubuntu 24.04's
   required system libraries, X11 session and AppImage launch steps, with recovery
