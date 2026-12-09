@@ -391,6 +391,17 @@ async fn restarting_a_shared_run_does_not_resume_sharing_or_accept_work() {
     );
     assert_eq!(restored.progress.rounds, durable_round);
 
+    // A restored local roster does not prove the helper has found the new
+    // endpoint. Observe a fresh signed change from it before asking for work.
+    reopened.send(GroupCommand::Rename {
+        name: "Training group after restart".into(),
+    });
+    helper
+        .roster("helper sees the restarted host", |state| {
+            state.name == "Training group after restart"
+        })
+        .await;
+
     // Asking by hand gets nothing: a restart is not a new "train with my group".
     helper.training(TrainingCommand::Help(device(95)));
     let refused = helper

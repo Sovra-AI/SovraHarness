@@ -56,6 +56,11 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   official plugin that names the program its service runs inside, and Sovra does
   not start that program for a service you have not added.
 
+- **Reliable restart checks:** the shared-training regression waits for a fresh
+  signed group change from the restarted computer before requesting work. A
+  restored local roster alone no longer stands in for a live peer connection;
+  the no-sharing and no-new-work assertions keep their existing deadlines.
+
 - **Linux setup before first launch:** the download guide lists Ubuntu 24.04's
   required system libraries, X11 session and AppImage launch steps, with recovery
   guidance for missing-library or FUSE errors.
