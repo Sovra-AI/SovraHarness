@@ -53,7 +53,7 @@
       }
     },
     {
-      "target": "d83d537f7e951861",
+      "target": "a0751f237fc9b60f",
       "label": "Code workspace",
       "role": "Group",
       "visible": true,
@@ -87,7 +87,7 @@
       }
     },
     {
-      "target": "6ff23c75d5ddfb5a",
+      "target": "53cf1d2d7761a7f5",
       "label": "Projects",
       "role": "Button",
       "visible": true,
@@ -100,7 +100,7 @@
       }
     },
     {
-      "target": "c8fca0ab79792bc5",
+      "target": "cf4b954341e10768",
       "label": "New project",
       "role": "Button",
       "visible": true,
@@ -112,7 +112,7 @@
       }
     },
     {
-      "target": "276f70c1547494f9",
+      "target": "baa7fd98e1c95191",
       "label": "Files",
       "role": "Button",
       "visible": true,
@@ -125,7 +125,7 @@
       }
     },
     {
-      "target": "18bd981175a46b3d",
+      "target": "0e1abd34923a1dd2",
       "label": "Project Garden site. Copy its folder path",
       "role": "Button",
       "visible": true,
@@ -137,7 +137,7 @@
       }
     },
     {
-      "target": "b7fb0287892c7050",
+      "target": "809e3a370bfcdf86",
       "label": "More: name, model, thinking, language, instructions and git",
       "role": "Button",
       "visible": true,
@@ -162,7 +162,7 @@
       }
     },
     {
-      "target": "203c42f396835a51",
+      "target": "01b384f7ba706d32",
       "label": "Run this project",
       "role": "Button",
       "visible": true,
@@ -210,7 +210,7 @@
       }
     },
     {
-      "target": "4c7ecca1728d710a",
+      "target": "7e2936b095845471",
       "label": "Files",
       "role": "Group",
       "visible": true,
@@ -232,7 +232,7 @@
       }
     },
     {
-      "target": "110fe818d7782350",
+      "target": "fc76f6fd83f3a9d3",
       "label": "Close",
       "role": "Button",
       "visible": true,
@@ -267,7 +267,7 @@
       }
     },
     {
-      "target": "17ed1e5d98586182",
+      "target": "4c8deee61cadeea9",
       "visible": true,
       "bounds": {
         "x": 56.0,
@@ -277,7 +277,7 @@
       }
     },
     {
-      "target": "b29ea7b5d99fb052",
+      "target": "737d0a764ea363c2",
       "visible": true,
       "bounds": {
         "x": 64.0,
@@ -300,7 +300,7 @@
       }
     },
     {
-      "target": "6e9c04ba3a43297d",
+      "target": "b0f4df9cb5d036f8",
       "label": "Find a file by name",
       "role": "TextInput",
       "visible": true,
@@ -335,7 +335,7 @@
       }
     },
     {
-      "target": "efb2da4f88b2e3c2",
+      "target": "008e9547eb020aad",
       "label": "Folder src",
       "role": "Button",
       "visible": true,
@@ -381,7 +381,7 @@
       }
     },
     {
-      "target": "41c8f2498b49e4ac",
+      "target": "47dc1c2d3bd79909",
       "label": "Open README.md",
       "role": "Button",
       "visible": true,
@@ -417,7 +417,7 @@
       }
     },
     {
-      "target": "ed2942664dbbe288",
+      "target": "01e3ef354568f0fa",
       "label": "Open package.json",
       "role": "Button",
       "visible": true,
@@ -453,7 +453,7 @@
       }
     },
     {
-      "target": "7b54fe2fbb7d1d94",
+      "target": "0bcee333a05c5bde",
       "label": "1 changed by the helper",
       "role": "Button",
       "visible": true,
@@ -643,6 +643,6 @@
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
-  "revision": "b75c77d66f6847aa",
-  "view": "93fb1b2db6d6c7ae"
+  "revision": "c477d1c08ba9e5b7",
+  "view": "85d067813a2c5554"
 }

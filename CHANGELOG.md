@@ -63,6 +63,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   accept typed answers and multi-select. Files open in Code can be edited and saved; unsaved
   edits survive tab changes, and a save refuses to overwrite a newer change from the helper.
 
+- **Code: send a follow-up while the helper is working.** The Send button stays available
+  beside Stop when you have typed a message, including in a compact window. Send steers the
+  helper's next step; ⌘Enter keeps the request queued until it finishes.
+
 - **Faster pull request checks:** save compiled Rust dependencies to each pull
   request's isolated cache so follow-up pushes can reuse them without changing
   the cache available to the default branch.

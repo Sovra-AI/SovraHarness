@@ -3188,9 +3188,35 @@ impl CodeView {
                     );
                 }))
         });
-        let id = session.id.clone();
-        let act = if running && sovra_core::code::goal::slash_input(&text).is_none() {
-            design::round_icon_button("code-stop", c.send_size)
+        let running = running && sovra_core::code::goal::slash_input(&text).is_none();
+        let ready = !text.trim().is_empty();
+        let send_id = session.id.clone();
+        let send = design::round_icon_button("code-send", c.send_size)
+            .icon(IconName::ArrowUp)
+            .accessibility_label("Send")
+            .tooltip(if running {
+                "Send this message to the helper's next step. Enter does the same; ⌘Enter waits until it finishes."
+            } else {
+                "Send (Enter). Shift+Enter starts a new line."
+            })
+            .disabled(!ready)
+            .on_click(cx.listener(move |view, _, window, cx| {
+                let prompt = view
+                    .drafts
+                    .get(&send_id)
+                    .map(|draft| draft.input.read(cx).value().to_string())
+                    .unwrap_or_default();
+                view.submit(&send_id, prompt, window, cx);
+            }));
+        let send = if ready {
+            send.bg(c.send_ready_background)
+                .text_color(c.send_ready_foreground)
+        } else {
+            send.ghost().text_color(c.send_idle_foreground)
+        };
+        let act: AnyElement = if running {
+            let stop_id = session.id.clone();
+            let stop = design::round_icon_button("code-stop", c.send_size)
                 .icon(IconName::Square)
                 .accessibility_label("Stop")
                 .tooltip("Stop the helper")
@@ -3199,32 +3225,19 @@ impl CodeView {
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.dispatch(
                         CodeCommand::Stop {
-                            session_id: id.clone(),
+                            session_id: stop_id.clone(),
                         },
                         cx,
                     );
-                }))
-        } else {
-            let ready = !text.trim().is_empty();
-            let send = design::round_icon_button("code-send", c.send_size)
-                .icon(IconName::ArrowUp)
-                .accessibility_label("Send")
-                .tooltip("Send (Enter). Shift+Enter starts a new line.")
-                .disabled(!ready)
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    let prompt = view
-                        .drafts
-                        .get(&id)
-                        .map(|draft| draft.input.read(cx).value().to_string())
-                        .unwrap_or_default();
-                    view.submit(&id, prompt, window, cx);
                 }));
-            if ready {
-                send.bg(c.send_ready_background)
-                    .text_color(c.send_ready_foreground)
-            } else {
-                send.ghost().text_color(c.send_idle_foreground)
-            }
+            let row = h_flex()
+                .items_center()
+                .gap(t.space.compact)
+                .children(ready.then_some(send))
+                .child(stop);
+            row.into_any_element()
+        } else {
+            send.into_any_element()
         };
         let mut field = v_flex()
             .id("code-composer-box")
@@ -3279,7 +3292,7 @@ impl CodeView {
                     .child(setup)
                     .child(status)
                     .children(undo)
-                    .child(act.flex_shrink_0()),
+                    .child(div().flex_shrink_0().child(act)),
             );
         div()
             .id("code-composer")
