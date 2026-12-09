@@ -122,6 +122,48 @@ async fn shutdown(client: &Client) {
 }
 
 #[tokio::test]
+async fn voice_startup_follows_ready_and_unconfigured_refresh_is_explicit() {
+    let root = tempfile::tempdir().unwrap();
+    let client = start(root.path(), Arc::new(Audio::default()));
+    let first = tokio::time::timeout(Duration::from_secs(10), client.events().recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        first,
+        Event::Ready {
+            version: "test".into()
+        }
+    );
+    state(&client, |voice| !voice.installed).await;
+    shutdown(&client).await;
+
+    let client = sovra_runtime::start("unconfigured").unwrap();
+    let events = client.events();
+    let first = tokio::time::timeout(Duration::from_secs(10), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        first,
+        Event::Ready {
+            version: "unconfigured".into()
+        }
+    );
+    client.send(Command::Ping).unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(10), events.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        Event::Pong
+    );
+    send(&client, VoiceCommand::Refresh);
+    state(&client, |voice| !voice.supported && !voice.installed).await;
+    shutdown(&client).await;
+}
+
+#[tokio::test]
 async fn missing_voice_never_opens_audio_and_settings_survive_restart() {
     let root = tempfile::tempdir().unwrap();
     let audio = Arc::new(Audio::default());

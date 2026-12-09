@@ -26,6 +26,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   The shared browser visibility rule keeps confirmations and overlays in front
   without discarding that work, and passes strict lint checks.
 
+- **Orderly Voice startup:** Voice starts publishing after the runtime is ready.
+  An unconfigured Voice adapter stays quiet until queried, preserving the normal
+  startup handshake and command replies. Both startup paths have regression coverage.
+
 - **Voice checks on every desktop:** the Skills journey uses each platform's
   Select All shortcut when switching examples, so Linux and Windows verify
   both speaking and listening actions instead of appending the second search.
