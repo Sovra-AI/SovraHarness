@@ -126,9 +126,10 @@ input or pairing.
 | Inspect | Generation, session and sequence; optionally the `view` already held | Bounded native control snapshot, observed target IDs, revision and view, or `unchanged` when the held view is still current |
 | Screenshot | Generation, session and sequence | Bounded image of the current Sovra window |
 | Click, type, key, scroll | Generation, session, sequence, observed revision and validated action arguments | Delivered acknowledgment or typed refusal |
+| Data | Generation, session, sequence and a query: `chats`, `messages`, `schedules` or `skills` | The records themselves, not the window (see *Record reads*) |
 
-The outer request has `version` and `operation`; `operation.op` is `pair`, `hello`
-or `control`. Control embeds the validated native `request`, whose `action` is
+The outer request has `version` and `operation`; `operation.op` is `pair`, `hello`,
+`control` or `data`. Control embeds the validated native `request`, whose `action` is
 `inspect`, `screenshot`, `click`, `type`, `key` or `scroll`. Fixed 32-byte values
 are represented by 64 hexadecimal characters. Requests cannot supply a claimed
 phone identity. Replies use the `status` tag: `paired`, `ready`, `result` or
@@ -160,7 +161,8 @@ offers an update instruction, not silent downgrade.
 
 Enforced protocol limits: 32 KiB request frames, 8 MiB response
 frames, 5 MiB PNGs, 1000 observed controls, 4096-byte text, 100 scroll lines,
-16 connections, 8 pending UI calls, 5-second transport deadlines and 3-second UI
+16 connections, 8 pending UI calls, 5-second transport deadlines (a reply gets 20 more
+seconds per MiB it carries, so a window snapshot still reaches a phone on a slow relay) and 3-second UI
 deadlines. After 4096 control requests, require a fresh Hello session with a new
 random nonce; never reuse previous session IDs. Rate-limit handshake
 and pairing attempts globally so new keys cannot bypass limits: the runtime
@@ -178,7 +180,8 @@ while the phone app is suspended.
 
 A `result.value` for Inspect contains `elements`, `total`, `truncated`,
 `input_values`, `appearance`, `interface_scale_percent` and `revision`. Each
-element has an opaque `target`, optional `label` and `role`, `visible`, optional
+element has an opaque `target` (the activation generation and a 16-digit hex digest of
+the control's place in the window, about 80 bytes), optional `label` and `role`, `visible`, optional
 `disabled`/`checked`/`selected`/`expanded`, and logical-coordinate `bounds`
 (`x`, `y`, `width`, `height`). Input values are intentionally omitted. Do not parse
 or construct target IDs; discard them on reconnect.
@@ -225,6 +228,28 @@ types does not share Development MCP authorization. Key names follow the pinned
 GPUI keystroke parser, including `enter`, `escape`, `backspace` and modifier
 combinations. Clients must handle unsupported text/key errors without replaying
 a possibly partially delivered mutation.
+
+### Record reads (`data`)
+
+A window snapshot can only carry what is drawn: the transcript builds the messages on
+screen, the chat list is gone while the sidebar is folded, a page shows only while it is
+open. A `data` request reads this computer's records instead, so a phone shows every
+chat, a whole conversation and the schedules whatever the window is doing, and uses
+the snapshot only to drive controls. It carries `generation`, `session` and `sequence`
+like a control (one count for both), needs no revision, and is answered from the
+records on an owned task, within 10 seconds, at most 8 at once. Reads carry on while a
+new phone is being paired. `query.kind` is one of:
+
+| Query | Fields | `result.value` |
+| --- | --- | --- |
+| `chats` | `limit` (1–200, default 50) | `chats`: `[{id, title, kind: "chat"\|"scheduled", pinned, updated_at_ms, preview, messages}]` pinned first then newest first, without untouched drafts; `total` counts them all |
+| `messages` | `chat` (its id), `before`, `limit` (1–200, default 50) | `chat`, `title`, `messages`: `[{id, from: "you"\|"sovra", author, text, timestamp, at_ms}]` oldest first within the page, the newest page when `before` is absent; `total`; `before`: the position to ask for next for older ones, absent at the beginning |
+| `schedules` | none | `schedules`: `[{id, name, cadence, next, status: "active"\|"paused", last}]` in the Schedules page's own words; `time_zone` |
+| `skills` | none | `skills`: `[{name, title, description, argument_hint}]`, enabled ones only |
+
+A `messages` read for a chat this computer does not have returns `invalid_request`;
+ask for the chats again. A store that cannot be read returns `storage_unavailable`.
+The checked fixture is [`data-request.json`](../crates/sovra-core/src/remote_control/fixtures/data-request.json).
 
 ## Code on a phone
 
@@ -289,7 +314,6 @@ set to.
 **Choose a folder…** opens a window of the computer's own, which a phone can neither see
 nor close. Pressed through phone control it does not open; the page says to type the
 folder's path instead. A phone offers the folder box and the projects, not that button.
-
 ## Runnable reference phone client
 
 Build with `cargo build -p sovra-app`, then run the resulting `sovra` binary with
