@@ -144,6 +144,51 @@ async fn load(client: &crate::Client) -> Vec<CodeSessionSummary> {
 }
 
 #[tokio::test]
+async fn a_new_project_is_offered_a_free_folder_and_nothing_is_made_until_it_is_accepted() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("code");
+    let client = client(&root);
+    let projects = root.join("projects");
+    let suggested = async |name: &str| {
+        send(&client, CodeCommand::SuggestFolder { name: name.into() });
+        match next(&client).await {
+            CodeEvent::FolderSuggested {
+                name: answered,
+                folder,
+            } => {
+                assert_eq!(answered, name);
+                std::path::PathBuf::from(folder)
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(suggested("garden-club").await, projects.join("garden-club"));
+    assert!(!projects.exists(), "asking where to save makes no folder");
+    // A folder that is already there holds someone's files: it is never offered.
+    std::fs::create_dir_all(projects.join("garden-club")).unwrap();
+    std::fs::write(projects.join("garden-club-2"), "a file, not a folder").unwrap();
+    assert_eq!(
+        suggested("garden-club").await,
+        projects.join("garden-club-3")
+    );
+    assert!(!projects.join("garden-club-3").exists());
+    // Accepting the suggestion is what makes the folder and opens the project.
+    let session = open(&client, &projects.join("garden-club-3")).await;
+    assert!(projects.join("garden-club-3").is_dir());
+    assert_eq!(
+        Path::new(&session.folder).file_name(),
+        Some(std::ffi::OsStr::new("garden-club-3"))
+    );
+    // A name that is not one plain folder name is not answered at all.
+    for name in ["../outside", "/etc", "a/b", ""] {
+        send(&client, CodeCommand::SuggestFolder { name: name.into() });
+    }
+    assert_eq!(load(&client).await.len(), 1);
+    assert!(!temp.path().join("outside").exists());
+    stop(client).await;
+}
+
+#[tokio::test]
 async fn invalid_policy_is_visible_and_blocks_opening_or_sending_until_repaired() {
     let temp = tempfile::tempdir().unwrap();
     let client = client(&temp.path().join("code"));
