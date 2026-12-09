@@ -73,7 +73,7 @@ fn part_name(name: &str) -> String {
     format!("{name}.part")
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     bytes
         .iter()

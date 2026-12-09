@@ -21,7 +21,7 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 - **Voice validation fixes:** start speech jobs through the runtime handle
   supplied to Voice, keeping their existing ownership and cancellation. Package
-  verification formats checksums directly and borrows filesystem errors; the
+  verification uses the shared download checksum formatter and borrows filesystem errors; the
   workspace lint rules remain unchanged.
 
 - **Dependency fix:** replace the withdrawn Serde 1.0.229 workspace packages

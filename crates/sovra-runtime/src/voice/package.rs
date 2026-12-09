@@ -221,7 +221,7 @@ fn unpack(
             }
             hash.update(&buffer[..count]);
         }
-        let digest = format!("{:x}", hash.finalize());
+        let digest = download::hex(&hash.finalize());
         if digest != file.sha256 {
             std::fs::remove_dir_all(root.join("downloads")).map_err(|error| io_error(&error))?;
             return Err(
