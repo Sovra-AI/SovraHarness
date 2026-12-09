@@ -573,7 +573,6 @@ async fn serve(
         known_people.clone(),
     );
     let events = connections.route_events(ui_events, &handle);
-    let voice = voice::VoiceRuntime::start(voice, events.clone(), &handle);
     let mut auth = auth::AuthRuntime::start(
         signin,
         google.clone(),
@@ -744,6 +743,7 @@ async fn serve(
     if events.send(Event::Ready { version }).await.is_err() {
         return;
     }
+    let voice = voice::VoiceRuntime::start(voice, events.clone(), &handle);
     let mut remembering = memory.as_ref().map(|store| {
         remembering::RememberingRuntime::start(
             store.clone(),

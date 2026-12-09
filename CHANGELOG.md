@@ -15,6 +15,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Orderly Voice startup:** Voice starts publishing after the runtime is ready.
+  An unconfigured Voice adapter stays quiet until queried, preserving the normal
+  startup handshake and command replies. Both startup paths have regression coverage.
+
 - **Voice checks on every desktop:** the Skills journey uses each platform's
   Select All shortcut when switching examples, so Linux and Windows verify
   both speaking and listening actions instead of appending the second search.

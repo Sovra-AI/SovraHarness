@@ -148,7 +148,11 @@ async fn serve(
         paused_activity: VoiceActivity::Idle,
     };
     worker.load().await;
-    worker.publish().await;
+    // An absent optional service stays quiet until explicitly queried, like the
+    // other adapters. Configured Voice announces its state after runtime Ready.
+    if worker.config.is_some() {
+        worker.publish().await;
+    }
     loop {
         tokio::select! {
             command = commands.recv() => {
