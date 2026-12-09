@@ -1736,7 +1736,8 @@ fn the_status_says_what_the_helper_is_doing_while_it_works(cx: &mut TestAppConte
             window.render_frame(cx);
             assert!(window.try_find("code-call-live-c-1").is_none());
             reveal(window, "code-workspace-scroll", "code-call-hint-c-1", cx);
-            assert_eq!(window.find("code-call-hint-c-1").label(), None);
+            // What the command came back with is said, so a phone can show it too.
+            assert!(window.find("code-call-hint-c-1").label().is_some());
         })
         .unwrap();
         // The turn ending removes the status.

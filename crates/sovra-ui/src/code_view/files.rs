@@ -21,11 +21,14 @@ use gpui_kit::{
 };
 use sovra_core::code::{
     CodeCommand, CodeEntry, CodeSessionSummary, FileChange, FileState, FolderEntry, Found,
-    FoundFiles,
+    FoundFiles, readout,
 };
 
 use super::{ChangesList, CodeView, Drawing, Front, TabBody, transcript::diff_rows};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
+
+/// Said where a file would be, before one is open.
+const NOTHING_OPEN: &str = "Nothing open yet";
 
 /// What the Files pane shows for one session, copied out of the shell's state without
 /// the open files' text.
@@ -349,6 +352,7 @@ impl CodeView {
                         IconName::ChevronRight
                     })
                     .selected(shown)
+                    .toggled(shown)
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.changes_list = match view.changes_list {
                             ChangesList::Folded => ChangesList::Shown,
@@ -407,6 +411,8 @@ impl CodeView {
         v_flex()
             .id("code-files")
             .test_support()
+            .role(Role::Group)
+            .aria_label(readout::FILES)
             .size_full()
             .min_w_0()
             .min_h_0()
@@ -494,6 +500,7 @@ impl CodeView {
                         format!("Open {name}")
                     })
                     .selected(!is_folder && view.active.as_deref() == Some(entry.path.as_str()))
+                    .toggled(!is_folder && view.active.as_deref() == Some(entry.path.as_str()))
                     .child(label)
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.file_clicked(&sid, &path, is_folder, cx);
@@ -537,6 +544,7 @@ impl CodeView {
             .icon(IconName::Pencil)
             .accessibility_label(format!("See the change to {}", file_name(&change.path)))
             .selected(view.active.as_deref() == Some(change.path.as_str()))
+            .toggled(view.active.as_deref() == Some(change.path.as_str()))
             .child(
                 div()
                     .flex_1()
@@ -575,6 +583,7 @@ impl CodeView {
             .icon(IconName::File)
             .accessibility_label(format!("Open {}", file_name(path)))
             .selected(view.active.as_deref() == Some(path))
+            .toggled(view.active.as_deref() == Some(path))
             .child(
                 div()
                     .flex_1()
@@ -650,6 +659,19 @@ impl CodeView {
             .find(|change| change.path == active)
             .cloned();
         let shows_changes = change.is_some() && self.tab_body == TabBody::Changes;
+        // What the middle shows, as text: a phone and a screen reader read the file or
+        // the change through this, since the editor's own value is never reported.
+        let file_label = shell
+            .read(cx)
+            .state
+            .code
+            .files
+            .get(&session.id)
+            .and_then(|files| files.active_file())
+            .map_or_else(
+                || active.clone(),
+                |file| readout::file_text(&active, &file.text),
+            );
         let mut row = h_flex()
             .id("code-file-tabs")
             .test_support()
@@ -672,6 +694,7 @@ impl CodeView {
                 design::button(tab_id, name.clone(), cx)
                     .ghost()
                     .selected(selected)
+                    .toggled(selected)
                     .tooltip(path.clone())
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.open_file(&sid, &target, cx);
@@ -771,6 +794,8 @@ impl CodeView {
             v_flex()
                 .id("code-editor-pane")
                 .test_support()
+                .role(Role::Group)
+                .aria_label(readout::VIEWER)
                 .size_full()
                 .min_w_0()
                 .min_h_0()
@@ -779,6 +804,8 @@ impl CodeView {
                     div()
                         .id("code-changes")
                         .test_support()
+                        .role(Role::Figure)
+                        .aria_label(readout::change_text(&change))
                         .flex_1()
                         .min_w_0()
                         .min_h_0()
@@ -801,6 +828,8 @@ impl CodeView {
                     div()
                         .id("code-preview")
                         .test_support()
+                        .role(Role::Code)
+                        .aria_label(file_label)
                         .flex_1()
                         .min_w_0()
                         .min_h_0()
@@ -831,6 +860,8 @@ impl CodeView {
                     div()
                         .id("code-drawing")
                         .test_support()
+                        .role(Role::Image)
+                        .aria_label(readout::drawing_label(file_name(&active)))
                         .flex_1()
                         .min_w_0()
                         .min_h_0()
@@ -846,6 +877,8 @@ impl CodeView {
                     div()
                         .id("code-editor")
                         .test_support()
+                        .role(Role::Code)
+                        .aria_label(file_label)
                         .flex_1()
                         .min_w_0()
                         .min_h_0()
@@ -875,9 +908,13 @@ impl CodeView {
             .p(t.space.large)
             .child(
                 div()
+                    .id("code-editor-empty-title")
+                    .test_support()
+                    .role(Role::Heading)
+                    .aria_label(NOTHING_OPEN)
                     .sovra_text(TextRole::SectionTitle, cx)
                     .text_color(t.text_secondary)
-                    .child("Nothing open yet"),
+                    .child(NOTHING_OPEN),
             )
             .child(
                 div()
@@ -906,6 +943,8 @@ impl CodeView {
         v_flex()
             .id("code-editor-empty")
             .test_support()
+            .role(Role::Group)
+            .aria_label(readout::VIEWER)
             .size_full()
             .min_w_0()
             .min_h_0()

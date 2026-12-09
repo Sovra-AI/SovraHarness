@@ -92,6 +92,8 @@ impl CodeView {
         let mut panel = v_flex()
             .id("code-goal-status")
             .test_support()
+            .role(Role::Group)
+            .aria_label(readout::GOAL)
             .w_full()
             .min_w_0()
             .gap(t.space.compact)

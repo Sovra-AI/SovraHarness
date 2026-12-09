@@ -14,7 +14,7 @@ use gpui_kit::{
 use serde_json::{Value, json};
 use sovra_core::{
     Command,
-    development::{DevelopmentCommand, MAX_ELEMENTS, UiRequest},
+    development::{DevelopmentCommand, LabelBudget, MAX_ELEMENTS, UiRequest},
 };
 
 impl ModelsView {
@@ -114,11 +114,16 @@ pub(crate) fn execute(
             // Long pages must not crowd currently visible controls out of the budget.
             elements.sort_by_key(|element| !element.visible());
             let total = elements.len();
+            // What is read (a reply, a change, command output) keeps far more text than
+            // a control's name, within one allowance for the whole observation; what is
+            // on screen is offered first.
+            let mut labels = LabelBudget::default();
             let elements = elements.into_iter().take(MAX_ELEMENTS).map(|element| {
                 let bounds = element.bounds();
+                let role = element.role().map(|role| format!("{role:?}"));
                 json!({
-                    "target": target_id(&element, generation), "label": element.label().map(|label| label.chars().take(1024).collect::<String>()),
-                    "role": element.role().map(|role| format!("{role:?}")),
+                    "target": target_id(&element, generation), "label": element.label().map(|label| labels.bound(role.as_deref(), label)),
+                    "role": role,
                     "visible": element.visible(), "disabled": element.disabled(),
                     "checked": element.checked(), "selected": element.selected(), "expanded": element.expanded(),
                     "bounds": {"x": f32::from(bounds.origin.x), "y": f32::from(bounds.origin.y), "width": f32::from(bounds.size.width), "height": f32::from(bounds.size.height)}

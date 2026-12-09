@@ -1,0 +1,1214 @@
+//! What a paired phone reads and presses on the Code page.
+//!
+//! A phone rebuilds Code from the labelled elements of an observation
+//! (`docs/remote-control.md`, "Code on a phone"). These tests take real observations
+//! through the phone's own request path and pin the names and roles the phone apps
+//! depend on. The observations are also kept in `tests/fixtures/phone/`, which the
+//! phone apps copy and test their readers against; a fixture that no longer says what
+//! the page says fails here. Rewrite them with
+//! `SOVRA_WRITE_PHONE_FIXTURES=1 cargo test -p sovra-ui --test styling code_phone`.
+
+use super::code_workspace::deliver;
+use super::knowledge_profile::settle;
+use gpui_kit::component::Root;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AppContext as _, TestAppContext, px, size};
+use serde_json::Value;
+use sovra_core::{
+    Command, Event,
+    code::{
+        CallKind, CallState, CodeAnswer, CodeCall, CodeCommand, CodeEvent, CodeSessionSummary,
+        FileChange, FolderEntry, PermissionMode, TodoItem, TodoStatus,
+        question::{QuestionOption, QuestionPrompt, QuestionReply},
+        readout,
+    },
+    development::UiRequest,
+    group::DeviceId,
+    remote_control::{
+        ErrorCode, PairedPhone, RemoteCommand, RemoteEvent, RemoteFailure, RemoteState,
+    },
+};
+use sovra_runtime::Client;
+use sovra_ui::Shell;
+use std::time::{Duration, Instant};
+
+const PHONE: DeviceId = DeviceId([7; 32]);
+const REQUEST: &str = "Build a website for our garden club";
+/// Where Sovra offers to save the project that request starts.
+const SUGGESTED: &str = "/Users/sam/Projects/website-garden-club";
+
+/// The button that opens the project's settings. Its name lists what is under it and
+/// starts with `More: `, which is what a phone goes by.
+fn more_button(view: &Value) -> String {
+    elements(view)
+        .iter()
+        .filter(|element| element["visible"] == true && element["role"] == "Button")
+        .filter_map(|element| element["label"].as_str())
+        .find(|label| label.starts_with("More: "))
+        .unwrap_or_else(|| panic!("no More button: {}", names(view)))
+        .to_owned()
+}
+
+/// A window on Code with a phone connected to it.
+struct Desk {
+    window: gpui_kit::AnyWindowHandle,
+    shell: gpui_kit::Entity<Shell>,
+    commands: async_channel::Receiver<Command>,
+    events: async_channel::Sender<Event>,
+    /// Code commands that arrived while waiting for a reply to the phone.
+    code: Vec<CodeCommand>,
+}
+
+fn project(id: &str, title: &str, folder: &str) -> CodeSessionSummary {
+    CodeSessionSummary {
+        thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
+        id: id.into(),
+        title: title.into(),
+        folder: folder.into(),
+        mode: PermissionMode::Manual,
+        model: None,
+        draft: String::new(),
+        archived: false,
+        device: None,
+        language: None,
+        worktree_root: None,
+    }
+}
+
+fn file(path: &str, is_folder: bool) -> FolderEntry {
+    FolderEntry {
+        path: path.into(),
+        is_folder,
+    }
+}
+
+impl Desk {
+    fn open(cx: &mut TestAppContext, width: f32, height: f32) -> Self {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| sovra_ui::init(client, cx));
+        let mut shell = None;
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let desk = Self {
+            window: window.into(),
+            shell: shell.expect("the shell was built"),
+            commands,
+            events,
+            code: Vec::new(),
+        };
+        desk.events
+            .send_blocking(Event::Skills(sovra_core::skills::SkillEvent::Loaded {
+                skills: sovra_core::skills::builtin_skills(),
+                issues: Vec::new(),
+            }))
+            .expect("the shell receives events");
+        desk.events
+            .send_blocking(Event::RemoteControl(Box::new(RemoteEvent::State(
+                RemoteState {
+                    generation: Some(PHONE),
+                    connected_phone: Some(PHONE),
+                    session: Some(PHONE),
+                    phones: vec![PairedPhone {
+                        device: PHONE,
+                        name: "Test phone".into(),
+                    }],
+                    ..RemoteState::default()
+                },
+            ))))
+            .expect("the shell receives events");
+        settle(cx);
+        desk
+    }
+
+    /// A build request typed in chat: Code opens on its Start page holding it.
+    fn ask_in_chat(&mut self, cx: &mut TestAppContext, text: &str) {
+        let shell = self.shell.clone();
+        cx.update_window(self.window, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.fill_composer_draft(text, window, cx);
+                shell.submit_composer(window, cx);
+            });
+            window.render_frame(cx);
+        })
+        .expect("the window is open");
+        settle(cx);
+    }
+
+    fn code(&self, cx: &mut TestAppContext, event: CodeEvent) {
+        deliver(&self.events, event, cx);
+    }
+
+    /// The runtime answers where the new project of `request` could be saved.
+    fn suggest(&self, cx: &mut TestAppContext, request: &str, folder: &str) {
+        self.code(
+            cx,
+            CodeEvent::FolderSuggested {
+                name: sovra_core::project_folder_name(request),
+                folder: folder.into(),
+            },
+        );
+    }
+
+    /// One step of the phone's own typing: against a fresh look, as its apps do.
+    fn act(&mut self, cx: &mut TestAppContext, request: UiRequest) {
+        let view = self.look(cx);
+        self.phone(cx, view["revision"].as_str(), request)
+            .unwrap_or_else(|failure| panic!("the step failed: {failure:?}"));
+        settle(cx);
+    }
+
+    /// The phone replaces what a box holds: press it, select everything, delete, type.
+    fn fill(&mut self, cx: &mut TestAppContext, label: &str, text: &str) {
+        let view = self.look(cx);
+        let target = elements(&view)
+            .iter()
+            .find(|element| element["visible"] == true && element["label"] == label)
+            .unwrap_or_else(|| panic!("no box named {label:?}: {}", names(&view)))["target"]
+            .as_str()
+            .expect("a target")
+            .to_owned();
+        self.act(cx, UiRequest::Click { target });
+        for key in ["secondary-a", "backspace"] {
+            self.act(cx, UiRequest::Key { key: key.into() });
+        }
+        self.act(cx, UiRequest::Type { text: text.into() });
+    }
+
+    /// The projects load and the last one reopens behind whatever page is showing.
+    fn load(&mut self, cx: &mut TestAppContext, projects: &[CodeSessionSummary]) {
+        self.code(
+            cx,
+            CodeEvent::Loaded {
+                sessions: projects.to_vec(),
+                sandboxed: false,
+            },
+        );
+        self.code(cx, CodeEvent::Opened(projects[0].clone()));
+        self.code(
+            cx,
+            CodeEvent::Folder {
+                session_id: projects[0].id.clone(),
+                path: String::new(),
+                entries: vec![
+                    file("src", true),
+                    file("README.md", false),
+                    file("package.json", false),
+                ],
+                truncated: false,
+            },
+        );
+        let _ = self.sent();
+    }
+
+    /// One request from the phone, answered the way the phone receives it.
+    fn phone(
+        &mut self,
+        cx: &mut TestAppContext,
+        revision: Option<&str>,
+        request: UiRequest,
+    ) -> Result<Value, RemoteFailure> {
+        self.events
+            .send_blocking(Event::RemoteControl(Box::new(RemoteEvent::UiRequest {
+                generation: PHONE,
+                phone: PHONE,
+                session: PHONE,
+                request_id: 1,
+                revision: revision.map(str::to_owned),
+                request,
+                deadline: Instant::now() + Duration::from_secs(3),
+            })))
+            .expect("the shell receives events");
+        settle(cx);
+        loop {
+            match self.commands.try_recv().expect("a reply to the phone") {
+                Command::RemoteControl(RemoteCommand::UiReply { result, .. }) => return result,
+                Command::Code(command) => self.code.push(command),
+                _ => {}
+            }
+        }
+    }
+
+    /// What the phone sees now.
+    fn look(&mut self, cx: &mut TestAppContext) -> Value {
+        self.phone(cx, None, UiRequest::Inspect {})
+            .expect("an observation")
+    }
+
+    /// The phone presses the control with this role and name, as its apps do: look,
+    /// bring it into the window if the conversation has scrolled it out, press it
+    /// against that look.
+    fn press(&mut self, cx: &mut TestAppContext, role: &str, label: &str) -> Value {
+        let mut view = self.look(cx);
+        for _ in 0..12 {
+            if found(&view, role, label).is_some() {
+                break;
+            }
+            // A press needs its target on screen: scroll the conversation to it.
+            let Some(hidden) = anywhere(&view, role, label) else {
+                break;
+            };
+            // The conversation scrolls, and so does the Start page in a small window.
+            let frame = found(&view, "Log", readout::CONVERSATION)
+                .or_else(|| found(&view, "Group", readout::START))
+                .unwrap_or_else(|| panic!("{label:?} is off screen with nothing to scroll"));
+            let (top, height) = (
+                number(&frame["bounds"]["y"]),
+                number(&frame["bounds"]["height"]),
+            );
+            let (y, tall) = (
+                number(&hidden["bounds"]["y"]),
+                number(&hidden["bounds"]["height"]),
+            );
+            let below = y + tall - (top + height);
+            // Negative lines move down the page.
+            let lines = if below > 0. {
+                -scroll_lines(below)
+            } else {
+                scroll_lines(top - y)
+            };
+            let target = frame["target"].as_str().expect("a target").to_owned();
+            self.phone(
+                cx,
+                view["revision"].as_str(),
+                UiRequest::Scroll { target, lines },
+            )
+            .unwrap_or_else(|failure| panic!("scrolling to {label:?} failed: {failure:?}"));
+            settle(cx);
+            view = self.look(cx);
+        }
+        let target = found(&view, role, label)
+            .unwrap_or_else(|| panic!("no visible {role} named {label:?}: {}", names(&view)))
+            ["target"]
+            .as_str()
+            .expect("a target")
+            .to_owned();
+        self.phone(cx, view["revision"].as_str(), UiRequest::Click { target })
+            .unwrap_or_else(|failure| panic!("pressing {label:?} failed: {failure:?}"));
+        settle(cx);
+        self.look(cx)
+    }
+
+    /// Every Code command sent so far, in order. The Files pane's own requests for a
+    /// folder's entries are left out.
+    fn sent(&mut self) -> Vec<CodeCommand> {
+        let mut sent = std::mem::take(&mut self.code);
+        sent.extend(
+            std::iter::from_fn(|| self.commands.try_recv().ok()).filter_map(
+                |command| match command {
+                    Command::Code(command) => Some(command),
+                    _ => None,
+                },
+            ),
+        );
+        sent.retain(|command| !matches!(command, CodeCommand::ListFolder { .. }));
+        sent
+    }
+}
+
+fn elements(view: &Value) -> &[Value] {
+    view["elements"].as_array().expect("elements")
+}
+
+/// The visible element with this role and exactly this name.
+fn found<'a>(view: &'a Value, role: &str, label: &str) -> Option<&'a Value> {
+    elements(view).iter().find(|element| {
+        element["visible"] == true && element["role"] == role && element["label"] == label
+    })
+}
+
+/// The element with this role and exactly this name, on screen or scrolled out of it.
+fn anywhere<'a>(view: &'a Value, role: &str, label: &str) -> Option<&'a Value> {
+    elements(view)
+        .iter()
+        .find(|element| element["role"] == role && element["label"] == label)
+}
+
+/// How many lines cover this distance on the page, one more for good measure.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a whole number between 0 and 100"
+)]
+fn scroll_lines(distance: f64) -> i16 {
+    (distance / 20.).ceil().clamp(0., 100.) as i16 + 1
+}
+
+fn number(value: &Value) -> f64 {
+    value.as_f64().expect("a number")
+}
+
+/// The names of the elements with this role, in the order reported. A conversation is
+/// read whole, so what has scrolled out of the window counts.
+fn named(view: &Value, role: &str) -> Vec<String> {
+    elements(view)
+        .iter()
+        .filter(|element| element["role"] == role)
+        .filter_map(|element| element["label"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Every visible role and name, for a failure message.
+fn names(view: &Value) -> String {
+    elements(view)
+        .iter()
+        .filter(|element| element["visible"] == true && !element["label"].is_null())
+        .map(|element| format!("{}:{}", element["role"], element["label"]))
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
+/// Whether the page has this, on screen or scrolled out of it.
+fn has(view: &Value, role: &str, label: &str) -> bool {
+    elements(view)
+        .iter()
+        .any(|element| element["role"] == role && element["label"] == label)
+}
+
+/// What an observation says, without where things are: that depends on the fonts of
+/// the computer the test runs on, and a running clock is never the same twice.
+fn said(view: &Value) -> Vec<(String, String)> {
+    let mut said: Vec<_> = elements(view)
+        .iter()
+        .filter(|element| element["role"] != "Timer")
+        .filter_map(|element| {
+            let label = element["label"].as_str()?;
+            Some((
+                element["role"].as_str().unwrap_or_default().to_owned(),
+                label.to_owned(),
+            ))
+        })
+        .collect();
+    said.sort();
+    said.dedup();
+    said
+}
+
+/// What a revision is made of, per element: what must not change between a look
+/// and a press.
+fn facts(view: &Value) -> std::collections::BTreeMap<String, String> {
+    elements(view)
+        .iter()
+        .map(|element| {
+            let role = element["role"].as_str();
+            let name = (role.is_some() && !sovra_core::development::is_reading_role(role))
+                .then(|| element["label"].as_str())
+                .flatten();
+            (
+                element["target"].as_str().unwrap_or_default().to_owned(),
+                format!(
+                    "{role:?} {name:?} disabled={} checked={} selected={} expanded={}",
+                    element["disabled"],
+                    element["checked"],
+                    element["selected"],
+                    element["expanded"]
+                ),
+            )
+        })
+        .collect()
+}
+
+/// The elements whose facts differ between two looks, for a failure message.
+fn differences(before: &Value, after: &Value) -> String {
+    let (before, after) = (facts(before), facts(after));
+    let mut lines = Vec::new();
+    for (target, fact) in &before {
+        match after.get(target) {
+            None => lines.push(format!("gone: {target} {fact}")),
+            Some(now) if now != fact => lines.push(format!("changed: {target} {fact} -> {now}")),
+            Some(_) => {}
+        }
+    }
+    for (target, fact) in &after {
+        if !before.contains_key(target) {
+            lines.push(format!("new: {target} {fact}"));
+        }
+    }
+    lines.join("\n")
+}
+
+/// Keeps the observation for the phone apps' tests, or checks that the kept one still
+/// says what the page says.
+fn keep(name: &str, view: &Value) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/phone")
+        .join(format!("{name}.json"));
+    if std::env::var_os("SOVRA_WRITE_PHONE_FIXTURES").is_some() {
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("the fixture folder");
+        let mut text = serde_json::to_string_pretty(view).expect("JSON");
+        text.push('\n');
+        std::fs::write(&path, text).expect("the fixture is written");
+        return;
+    }
+    let kept = std::fs::read_to_string(&path).unwrap_or_else(|_| {
+        panic!("{name}.json is missing; write the fixtures as this file's header says")
+    });
+    let kept: Value = serde_json::from_str(&kept).expect("the fixture is JSON");
+    assert_eq!(
+        said(&kept),
+        said(view),
+        "{name}.json no longer says what the page says. Rewrite the fixtures as this file's \
+         header says and copy them to the phone apps."
+    );
+}
+
+fn step(id: &str, kind: CallKind, summary: &str, state: CallState) -> CodeCall {
+    CodeCall {
+        call_id: id.into(),
+        kind,
+        summary: summary.into(),
+        state,
+        note: None,
+        output: String::new(),
+        change: None,
+    }
+}
+
+fn call(session: &str, call: CodeCall) -> CodeEvent {
+    CodeEvent::Call {
+        session_id: session.into(),
+        call,
+    }
+}
+
+const BEFORE: &str = "const title = 'Hello';\nexport function greet() {\n  return title;\n}\n";
+const AFTER: &str =
+    "const title = 'Garden club';\nexport function greet() {\n  return `Welcome to ${title}`;\n}\n";
+
+/// The whole journey a phone makes through Code at a laptop-sized window: a request
+/// from chat, choosing the project, watching the helper work, allowing a change,
+/// answering a question, reading the result, the files and a change.
+#[gpui_kit::test]
+fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx, 1280., 820.);
+    desk.ask_in_chat(cx, REQUEST);
+    let garden = project("garden", "Garden site", "/Users/sam/Projects/garden-site");
+    let recipes = project("recipes", "Recipe box", "/Users/sam/Projects/recipe-box");
+    desk.load(cx, &[garden, recipes]);
+
+    desk.suggest(cx, REQUEST, SUGGESTED);
+
+    // The Start page asks where to save: the request waits, said in full, with the
+    // folder Sovra suggests and where else it can go.
+    let start = desk.look(cx);
+    assert!(
+        has(&start, "Group", readout::WORKSPACE),
+        "{}",
+        names(&start)
+    );
+    assert!(has(&start, "Group", readout::START));
+    assert!(has(&start, "Heading", readout::start_title(true)));
+    assert!(has(
+        &start,
+        "Note",
+        &readout::waiting_request(REQUEST, true)
+    ));
+    // What a box holds is not reported: the folder in it is said beside it.
+    assert!(
+        has(&start, "Note", &readout::save_place(SUGGESTED)),
+        "{}",
+        names(&start)
+    );
+    assert!(has(&start, "Button", "Start here"));
+    assert!(has(&start, "Button", "Choose another folder…"));
+    assert!(has(&start, "Button", "Keep working on Garden site"));
+    assert!(
+        elements(&start)
+            .iter()
+            .any(|element| element["visible"] == true
+                && element["label"] == readout::SAVE_FOLDER_BOX),
+        "{}",
+        names(&start)
+    );
+    assert!(!has(&start, "Log", readout::CONVERSATION));
+    keep("code-start-request", &start);
+
+    // Projects: every project by name, the one open marked.
+    let projects = desk.press(cx, "Button", "Projects");
+    assert!(has(&projects, "List", readout::PROJECTS));
+    assert!(has(&projects, "Button", "Resume Garden site"));
+    assert!(has(&projects, "Button", "Resume Recipe box"));
+    keep("code-projects", &projects);
+    desk.press(cx, "Button", "Projects");
+
+    // Keep working: the request goes to the open project and the helper starts.
+    desk.press(cx, "Button", "Keep working on Garden site");
+    assert!(desk.sent().contains(&CodeCommand::Send {
+        session_id: "garden".into(),
+        prompt: REQUEST.into(),
+    }));
+    desk.code(
+        cx,
+        CodeEvent::TurnStarted {
+            session_id: "garden".into(),
+            prompt: REQUEST.into(),
+        },
+    );
+    let reply = format!(
+        "I'll set up the **garden club** site.\n\n```js\nexport const title = 'Garden club';\n```\n\n{}",
+        "Each page gets its own file so it stays easy to change. ".repeat(40)
+    );
+    desk.code(
+        cx,
+        CodeEvent::Delta {
+            session_id: "garden".into(),
+            thinking: false,
+            text: reply.clone(),
+        },
+    );
+    desk.code(
+        cx,
+        CodeEvent::Todos {
+            session_id: "garden".into(),
+            items: vec![
+                TodoItem {
+                    content: "Read the project".into(),
+                    status: TodoStatus::Completed,
+                },
+                TodoItem {
+                    content: "Write the home page".into(),
+                    status: TodoStatus::InProgress,
+                },
+                TodoItem {
+                    content: "Add the sign-up form".into(),
+                    status: TodoStatus::Pending,
+                },
+            ],
+        },
+    );
+    let mut read = step(
+        "c-read",
+        CallKind::Look,
+        "Read package.json",
+        CallState::Done,
+    );
+    read.output = "{\n  \"name\": \"garden-site\"\n}\n".into();
+    desk.code(cx, call("garden", read));
+    let mut install = step(
+        "c-install",
+        CallKind::Command,
+        "Run: npm install",
+        CallState::Running,
+    );
+    install.output = "added 12 packages\nauditing dependencies\nfound 0 vulnerabilities\n".into();
+    desk.code(cx, call("garden", install.clone()));
+    let working = desk.look(cx);
+    assert!(
+        has(&working, "Log", readout::CONVERSATION),
+        "{}",
+        names(&working)
+    );
+    assert!(has(&working, "Comment", REQUEST));
+    // A long reply arrives whole: a phone must not show a reply cut short.
+    assert!(reply.chars().count() > 1024);
+    assert!(has(&working, "Article", &reply));
+    assert!(has(&working, "ListItem", "Read package.json · Done"));
+    assert!(has(&working, "ListItem", "Run: npm install · Running"));
+    assert!(has(&working, "List", readout::PLAN));
+    assert!(has(&working, "ListItem", "Write the home page · Doing now"));
+    assert!(has(&working, "ListItem", "Read the project · Done"));
+    assert!(has(&working, "ListItem", "Add the sign-up form · To do"));
+    assert!(
+        named(&working, "Terminal")
+            .iter()
+            .any(|output| output.contains("found 0 vulnerabilities")),
+        "{}",
+        names(&working)
+    );
+    // What the helper is doing now, in words.
+    assert!(
+        named(&working, "Status")
+            .iter()
+            .any(|status| status.contains("npm install")),
+        "{}",
+        names(&working)
+    );
+    assert!(has(&working, "Button", "Stop"));
+    assert!(has(
+        &working,
+        "Button",
+        &readout::mode_chip_label("Ask first")
+    ));
+    assert!(!has(&working, "RadioGroup", readout::MODES));
+    keep("code-working", &working);
+
+    // Text still being written does not make Stop unusable: a look taken while the
+    // helper writes is still good for pressing it after more text, more output and
+    // the scrolling they cause.
+    desk.code(
+        cx,
+        CodeEvent::Delta {
+            session_id: "garden".into(),
+            thinking: false,
+            text: "Next, the sign-up form.".into(),
+        },
+    );
+    let writing = desk.look(cx);
+    let stop = found(&writing, "Button", "Stop").expect("Stop")["target"]
+        .as_str()
+        .expect("a target")
+        .to_owned();
+    desk.code(
+        cx,
+        CodeEvent::Delta {
+            session_id: "garden".into(),
+            thinking: false,
+            text: " One more page for the sign-up form.".repeat(40),
+        },
+    );
+    install.output.push_str("building\nbundling 14 modules\n");
+    desk.code(cx, call("garden", install.clone()));
+    let later = desk.look(cx);
+    assert_ne!(
+        named(&writing, "Article"),
+        named(&later, "Article"),
+        "more text arrived"
+    );
+    assert_eq!(
+        writing["revision"],
+        later["revision"],
+        "text being written changed the revision:\n{}",
+        differences(&writing, &later)
+    );
+    desk.phone(
+        cx,
+        writing["revision"].as_str(),
+        UiRequest::Click { target: stop },
+    )
+    .expect("Stop is pressed while the helper writes");
+    assert!(desk.sent().contains(&CodeCommand::Stop {
+        session_id: "garden".into()
+    }));
+    install.state = CallState::Done;
+    desk.code(cx, call("garden", install));
+
+    // A change that needs a yes: what it is, why it asks, the change itself, and the
+    // three answers.
+    let mut edit = step(
+        "c-edit",
+        CallKind::Change,
+        "Edit src/app.js",
+        CallState::Asking,
+    );
+    edit.note = Some("Your permission mode asks before this.".into());
+    edit.change = Some(FileChange::between("src/app.js", Some(BEFORE), AFTER));
+    desk.code(cx, call("garden", edit.clone()));
+    let approval = desk.look(cx);
+    assert!(has(
+        &approval,
+        "ListItem",
+        "Edit src/app.js · Waiting for you"
+    ));
+    assert!(has(
+        &approval,
+        "Note",
+        "Your permission mode asks before this."
+    ));
+    let change = readout::change_text(edit.change.as_ref().expect("a change"));
+    assert!(change.starts_with("Changes to src/app.js\n"));
+    assert!(change.contains("\n+ const title = 'Garden club';"));
+    assert!(change.contains("\n− const title = 'Hello';"));
+    assert!(has(&approval, "Figure", &change), "{}", names(&approval));
+    assert!(has(&approval, "Button", "Allow: Edit src/app.js"));
+    assert!(has(&approval, "Button", "Allow all edits"));
+    assert!(has(&approval, "Button", "Decline"));
+    keep("code-approval", &approval);
+    // A press against an old look is refused once the answers have appeared.
+    let allow = anywhere(&approval, "Button", "Allow: Edit src/app.js").expect("Allow")["target"]
+        .as_str()
+        .expect("a target")
+        .to_owned();
+    assert_eq!(
+        desk.phone(
+            cx,
+            working["revision"].as_str(),
+            UiRequest::Click { target: allow },
+        )
+        .expect_err("the page is not the one looked at")
+        .code,
+        ErrorCode::StaleObservation
+    );
+    desk.press(cx, "Button", "Allow: Edit src/app.js");
+    assert!(desk.sent().contains(&CodeCommand::Answer {
+        session_id: "garden".into(),
+        call_id: "c-edit".into(),
+        answer: CodeAnswer::Allow,
+    }));
+    edit.state = CallState::Done;
+    edit.note = None;
+    desk.code(cx, call("garden", edit));
+
+    // A question: what is asked, each answer, and Skip.
+    desk.code(
+        cx,
+        call(
+            "garden",
+            step("c-ask", CallKind::Look, "Ask: Sign-ups", CallState::Running),
+        ),
+    );
+    desk.code(
+        cx,
+        CodeEvent::Question {
+            session_id: "garden".into(),
+            call_id: "c-ask".into(),
+            questions: Some(vec![QuestionPrompt {
+                question: "Where should sign-ups be kept?".into(),
+                header: "Sign-ups".into(),
+                options: vec![
+                    QuestionOption {
+                        label: "A file".into(),
+                        description: "One file in the project".into(),
+                    },
+                    QuestionOption {
+                        label: "A database".into(),
+                        description: "Better for many people".into(),
+                    },
+                ],
+                multiple: false,
+            }]),
+        },
+    );
+    let question = desk.look(cx);
+    assert!(has(
+        &question,
+        "Legend",
+        "Sign-ups: Where should sign-ups be kept?"
+    ));
+    assert!(has(&question, "Button", "Sign-ups: A file"));
+    assert!(has(&question, "Button", "Sign-ups: A database"));
+    assert!(has(&question, "Button", "Skip"));
+    keep("code-question", &question);
+    desk.press(cx, "Button", "Sign-ups: A file");
+    assert!(desk.sent().contains(&CodeCommand::AnswerQuestion {
+        session_id: "garden".into(),
+        call_id: "c-ask".into(),
+        reply: QuestionReply::Answered(vec![vec!["A file".into()]]),
+    }));
+    desk.code(
+        cx,
+        CodeEvent::Question {
+            session_id: "garden".into(),
+            call_id: "c-ask".into(),
+            questions: None,
+        },
+    );
+    desk.code(
+        cx,
+        call(
+            "garden",
+            step("c-ask", CallKind::Look, "Ask: Sign-ups", CallState::Done),
+        ),
+    );
+
+    // Finished: what changed, the way to undo it, and Send for the next request.
+    desk.code(
+        cx,
+        CodeEvent::Notice {
+            session_id: "garden".into(),
+            text: "Older messages were summarised to make room.".into(),
+        },
+    );
+    desk.code(
+        cx,
+        CodeEvent::TurnEnded {
+            session_id: "garden".into(),
+            error: None,
+            undoable: true,
+        },
+    );
+    let done = desk.look(cx);
+    assert!(
+        has(&done, "Note", "Changed 1 file · +2 −2"),
+        "{}",
+        names(&done)
+    );
+    assert!(has(
+        &done,
+        "Note",
+        "Older messages were summarised to make room."
+    ));
+    assert!(has(&done, "Button", "Undo changes"));
+    assert!(has(&done, "Button", "Send"));
+    assert!(!has(&done, "Button", "Stop"));
+    assert!(has(&done, "Button", "Run this project"));
+    assert!(has(&done, "Button", &readout::project_label("Garden site")));
+    // A finished step with something to show says it is closed, and opens.
+    let closed = found(&done, "ListItem", "Edit src/app.js · Done").expect("the step");
+    assert_eq!(closed["expanded"], false);
+    assert_eq!(named(&done, "Figure"), Vec::<String>::new());
+    let opened = desk.press(cx, "ListItem", "Edit src/app.js · Done");
+    assert_eq!(
+        found(&opened, "ListItem", "Edit src/app.js · Done").expect("the step")["expanded"],
+        true
+    );
+    assert!(has(&opened, "Figure", &change), "{}", names(&opened));
+    keep("code-done", &opened);
+
+    // How much the helper asks: the button opens the choices, the chosen one is said,
+    // and pressing another sets it.
+    let modes = desk.press(cx, "Button", &readout::mode_chip_label("Ask first"));
+    assert!(
+        has(&modes, "RadioGroup", readout::MODES),
+        "{}",
+        names(&modes)
+    );
+    let chosen: Vec<_> = elements(&modes)
+        .iter()
+        .filter(|element| element["role"] == "Button" && element["checked"] == true)
+        .filter_map(|element| element["label"].as_str())
+        .filter(|label| label.starts_with("Ask first: "))
+        .collect();
+    assert_eq!(chosen.len(), 1, "{}", names(&modes));
+    let edits = elements(&modes)
+        .iter()
+        .filter_map(|element| element["label"].as_str())
+        .find(|label| label.starts_with("Edits allowed: "))
+        .expect("the Edits allowed choice")
+        .to_owned();
+    keep("code-modes", &modes);
+    let after = desk.press(cx, "Button", &edits);
+    assert!(!has(&after, "RadioGroup", readout::MODES));
+    assert!(desk.sent().contains(&CodeCommand::SetMode {
+        session_id: "garden".into(),
+        mode: PermissionMode::AcceptEdits,
+    }));
+    desk.code(
+        cx,
+        CodeEvent::ModeChanged {
+            session_id: "garden".into(),
+            mode: PermissionMode::AcceptEdits,
+        },
+    );
+    let after = desk.look(cx);
+    assert!(has(
+        &after,
+        "Button",
+        &readout::mode_chip_label("Edits allowed")
+    ));
+
+    // The project's settings open above the conversation and close again.
+    let more_name = more_button(&after);
+    let more = desk.press(cx, "Button", &more_name);
+    assert!(has(&more, "Group", readout::MORE), "{}", names(&more));
+    assert!(has(&more, "Button", "Rename"));
+    assert!(has(&more, "Button", "Archive"));
+    // Each setting says what it is set to: a picker's own text is never reported.
+    for setting in [
+        "Code session model: Use the chat model",
+        "Language for new code: Let the helper decide",
+        "How much the helper thinks: Think a little",
+    ] {
+        assert!(
+            has(&more, "ComboBox", setting),
+            "{setting}: {}",
+            names(&more)
+        );
+    }
+    keep("code-more", &more);
+    // A setting opens its choices, each one something to press.
+    let choices = desk.press(cx, "ComboBox", "How much the helper thinks: Think a little");
+    keep("code-more-choices", &choices);
+    // The choices themselves are not reported, but the picker's own search box is: a
+    // phone picks one by typing its name there and pressing Enter.
+    assert_eq!(
+        anywhere(
+            &choices,
+            "ComboBox",
+            "How much the helper thinks: Think a little"
+        )
+        .expect("the picker")["expanded"],
+        true
+    );
+    let search = elements(&choices)
+        .iter()
+        .find(|element| element["visible"] == true && element["label"] == "Search...")
+        .unwrap_or_else(|| panic!("no search box in the open picker: {}", names(&choices)))["target"]
+        .as_str()
+        .expect("a target")
+        .to_owned();
+    desk.phone(
+        cx,
+        choices["revision"].as_str(),
+        UiRequest::Click { target: search },
+    )
+    .expect("the search box takes the keyboard");
+    let view = desk.look(cx);
+    desk.phone(
+        cx,
+        view["revision"].as_str(),
+        UiRequest::Type {
+            text: "Think hard".into(),
+        },
+    )
+    .expect("the choice is typed");
+    settle(cx);
+    let view = desk.look(cx);
+    desk.phone(
+        cx,
+        view["revision"].as_str(),
+        UiRequest::Key {
+            key: "enter".into(),
+        },
+    )
+    .expect("Enter chooses it");
+    settle(cx);
+    let sent = desk.sent();
+    assert!(
+        sent.contains(&CodeCommand::SetThinking {
+            session_id: "garden".into(),
+            level: sovra_core::ai_tiers::ThinkingLevel::High,
+        }),
+        "{sent:?}"
+    );
+    desk.code(
+        cx,
+        CodeEvent::ThinkingChanged {
+            session_id: "garden".into(),
+            level: sovra_core::ai_tiers::ThinkingLevel::High,
+        },
+    );
+    let set = desk.look(cx);
+    assert!(
+        has(&set, "ComboBox", "How much the helper thinks: Think hard"),
+        "{}",
+        names(&set)
+    );
+    let closed = desk.press(cx, "Button", &more_name);
+    assert!(!has(&closed, "Group", readout::MORE));
+
+    // Files, beside the conversation at this width: the tree and what the helper changed.
+    assert!(has(&opened, "Group", readout::FILES));
+    assert!(has(&opened, "Button", "Folder src"));
+    assert!(has(&opened, "Button", "Open README.md"));
+    assert!(has(&opened, "Button", "1 changed by the helper"));
+    let changes = desk.press(cx, "Button", "1 changed by the helper");
+    assert!(has(&changes, "Button", "See the change to app.js"));
+    keep("code-files", &changes);
+
+    // The change opens in the viewer; File shows the file itself.
+    desk.press(cx, "Button", "See the change to app.js");
+    assert!(desk.sent().contains(&CodeCommand::OpenFile {
+        session_id: "garden".into(),
+        path: "src/app.js".into(),
+    }));
+    desk.code(
+        cx,
+        CodeEvent::FileOpened {
+            session_id: "garden".into(),
+            path: "src/app.js".into(),
+            text: AFTER.into(),
+        },
+    );
+    let viewer = desk.look(cx);
+    assert!(has(&viewer, "Group", readout::VIEWER), "{}", names(&viewer));
+    assert!(has(&viewer, "Figure", &change));
+    assert!(has(&viewer, "Button", "File"));
+    keep("code-viewer-change", &viewer);
+    let file = desk.press(cx, "Button", "File");
+    assert!(
+        has(&file, "Code", &readout::file_text("src/app.js", AFTER)),
+        "{}",
+        names(&file)
+    );
+    assert!(has(&file, "Button", "Changes"));
+    keep("code-viewer-file", &file);
+}
+
+/// In a narrow window Code shows one pane at a time; the phone reads whichever it is
+/// and finds the way back.
+#[gpui_kit::test]
+fn a_phone_reads_code_in_a_narrow_window(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx, 700., 600.);
+    cx.update_window(desk.window, |_, window, cx| {
+        desk.shell.update(cx, |shell, cx| {
+            shell.select_tab(sovra_core::NavTab::Code, cx);
+        });
+        window.render_frame(cx);
+    })
+    .expect("the window is open");
+    settle(cx);
+    let garden = project("garden", "Garden site", "/Users/sam/Projects/garden-site");
+    desk.load(cx, std::slice::from_ref(&garden));
+    desk.code(
+        cx,
+        CodeEvent::TurnStarted {
+            session_id: "garden".into(),
+            prompt: "Add a contact page".into(),
+        },
+    );
+    desk.code(
+        cx,
+        CodeEvent::Delta {
+            session_id: "garden".into(),
+            thinking: false,
+            text: "The contact page is in `contact.html`.".into(),
+        },
+    );
+    let mut edit = step(
+        "c-new",
+        CallKind::Change,
+        "Write contact.html",
+        CallState::Done,
+    );
+    edit.change = Some(FileChange::between(
+        "contact.html",
+        None,
+        "<h1>Contact us</h1>\n",
+    ));
+    desk.code(cx, call("garden", edit));
+    desk.code(
+        cx,
+        CodeEvent::TurnEnded {
+            session_id: "garden".into(),
+            error: None,
+            undoable: true,
+        },
+    );
+    let conversation = desk.look(cx);
+    assert!(
+        has(&conversation, "Log", readout::CONVERSATION),
+        "{}",
+        names(&conversation)
+    );
+    assert!(has(&conversation, "Comment", "Add a contact page"));
+    assert!(has(
+        &conversation,
+        "Article",
+        "The contact page is in `contact.html`."
+    ));
+    assert!(!has(&conversation, "Group", readout::FILES));
+    keep("code-narrow-conversation", &conversation);
+
+    // Files takes the pane; Close gives the conversation back.
+    let files = desk.press(cx, "Button", "Files");
+    assert!(has(&files, "Group", readout::FILES), "{}", names(&files));
+    assert!(!has(&files, "Log", readout::CONVERSATION));
+    assert!(has(&files, "Button", "Open README.md"));
+    assert!(has(&files, "Button", "Close"));
+    keep("code-narrow-files", &files);
+    let back = desk.press(cx, "Button", "Close");
+    assert!(has(&back, "Log", readout::CONVERSATION));
+}
+
+/// A request from chat asks where to save its new project. A phone reads the folder
+/// Sovra suggests and starts there in one press.
+#[gpui_kit::test]
+fn a_phone_starts_a_new_project_in_the_folder_sovra_suggests(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx, 1280., 820.);
+    desk.ask_in_chat(cx, REQUEST);
+    desk.load(
+        cx,
+        &[project(
+            "garden",
+            "Garden site",
+            "/Users/sam/Projects/garden-site",
+        )],
+    );
+    // Until Sovra has a folder to offer, the page says there is none yet.
+    let waiting = desk.look(cx);
+    assert!(has(&waiting, "Heading", readout::start_title(true)));
+    assert!(
+        has(&waiting, "Note", readout::NO_SAVE_PLACE),
+        "{}",
+        names(&waiting)
+    );
+    assert!(!has(&waiting, "Button", "Start here"));
+    desk.suggest(cx, REQUEST, SUGGESTED);
+    let start = desk.look(cx);
+    assert!(
+        has(&start, "Note", &readout::save_place(SUGGESTED)),
+        "{}",
+        names(&start)
+    );
+    let _ = desk.sent();
+    desk.press(cx, "Button", "Start here");
+    assert!(desk.sent().contains(&CodeCommand::Open {
+        folder: SUGGESTED.into()
+    }));
+}
+
+/// In a small Sovra window the Start page scrolls, and what is under its edge is
+/// reported without being on screen. The phone scrolls the page to reach it.
+#[gpui_kit::test]
+fn a_phone_reaches_start_here_under_the_edge_of_a_small_window(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx, 640., 420.);
+    desk.ask_in_chat(cx, REQUEST);
+    desk.load(
+        cx,
+        &[project(
+            "garden",
+            "Garden site",
+            "/Users/sam/Projects/garden-site",
+        )],
+    );
+    desk.suggest(cx, REQUEST, SUGGESTED);
+    let start = desk.look(cx);
+    assert!(has(&start, "Group", readout::START), "{}", names(&start));
+    // Said, though not on screen: the phone still shows the folder and the button.
+    assert!(anywhere(&start, "Note", &readout::save_place(SUGGESTED)).is_some());
+    assert!(anywhere(&start, "Button", "Start here").is_some());
+    assert!(
+        found(&start, "Button", "Start here").is_none(),
+        "this window is meant to be too small to show the button: {}",
+        names(&start)
+    );
+    keep("code-start-small", &start);
+    let _ = desk.sent();
+    desk.press(cx, "Button", "Start here");
+    assert!(desk.sent().contains(&CodeCommand::Open {
+        folder: SUGGESTED.into()
+    }));
+}
+
+/// "Choose a folder…" opens a window of the computer's own. Pressed from a phone it
+/// must not: nobody there could see it or close it. Another place is typed instead,
+/// over the folder Sovra suggested.
+#[gpui_kit::test]
+fn the_folder_picker_never_opens_for_a_phone(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx, 1280., 820.);
+    desk.ask_in_chat(cx, REQUEST);
+    desk.load(
+        cx,
+        &[project(
+            "garden",
+            "Garden site",
+            "/Users/sam/Projects/garden-site",
+        )],
+    );
+    desk.suggest(cx, REQUEST, SUGGESTED);
+    let _ = desk.sent();
+    let after = desk.press(cx, "Button", "Choose another folder…");
+    // No "Choose a project folder…" wait, and the page says what to do instead.
+    assert!(!has(&after, "Status", "Choose a project folder…"));
+    assert!(
+        named(&after, "Alert")
+            .iter()
+            .any(|alert| alert.starts_with("Type the folder's path")),
+        "{}",
+        names(&after)
+    );
+    assert_eq!(desk.sent(), Vec::<CodeCommand>::new());
+    // The phone types another place over the suggestion, and the page says it back.
+    desk.fill(cx, readout::SAVE_FOLDER_BOX, "~/Projects/garden-club");
+    let typed = desk.look(cx);
+    assert!(
+        has(
+            &typed,
+            "Note",
+            &readout::save_place("~/Projects/garden-club")
+        ),
+        "{}",
+        names(&typed)
+    );
+    // Enter opens it, and the waiting request goes with it.
+    desk.act(
+        cx,
+        UiRequest::Key {
+            key: "enter".into(),
+        },
+    );
+    assert!(desk.sent().contains(&CodeCommand::Open {
+        folder: "~/Projects/garden-club".into()
+    }));
+}

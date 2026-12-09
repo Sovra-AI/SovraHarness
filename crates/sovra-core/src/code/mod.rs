@@ -23,6 +23,7 @@ mod output;
 mod path;
 mod permissions;
 pub mod question;
+pub mod readout;
 pub mod retry;
 pub mod run;
 pub mod skills;
