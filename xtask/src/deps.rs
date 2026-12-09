@@ -64,6 +64,11 @@ const LAYERS: &[(&str, &[&str])] = &[
     // TuneEngine port. Kept apart from sovra-train so Burn and candle never meet in one
     // crate; runtime receives the engine from the composition root.
     ("sovra-tune", &["sovra-core"]),
+    // The search helper built into Sovra: a 32 MB model compiled into the binary, with
+    // the build script that decides whether it is there. Its own crate so only the
+    // composition root links the model and no other crate's tests carry it; it reaches
+    // the runtime through core's TextEmbedder port as a BuiltInSearchHelper.
+    ("sovra-embed", &["sovra-core"]),
     (
         "sovra-ui",
         &[
@@ -100,6 +105,8 @@ const LAYERS: &[(&str, &[&str])] = &[
             "sovra-laya",
             // Composition root supplies the real-model teaching engine through its core port.
             "sovra-tune",
+            // Composition root supplies the built-in search helper through its core port.
+            "sovra-embed",
         ],
     ),
     ("xtask", &[]),

@@ -28,6 +28,8 @@ pub(crate) fn run(root: &Path) -> anyhow::Result<()> {
     let mut build = Command::new(env!("CARGO"));
     build
         .current_dir(root)
+        // crates/sovra-embed/build.rs stops the build if the search-helper model is missing.
+        .env("SOVRA_REQUIRE_EMBEDDER", "1")
         .args([
             "build",
             "--release",

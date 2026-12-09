@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 pub mod automatic;
 pub mod clustering;
 mod options;
+pub(crate) use options::holds_secrets;
 pub use options::{DocumentBudget, ScanOptions};
 
 mod dated;

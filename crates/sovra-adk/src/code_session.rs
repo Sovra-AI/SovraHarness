@@ -914,8 +914,10 @@ fn mode_note(mode: PermissionMode) -> &'static str {
              change, steps, how to verify) and wait for the developer to approve it."
         }
         PermissionMode::Auto => {
-            "Permission mode: Auto. Edits and sandboxed commands run without asking; risky or \
-             unsandboxed commands still ask."
+            "Permission mode: Auto. Edits inside the project, commands, and reading other \
+             folders run without asking. Risky commands (deleting, admin rights), passwords \
+             and keys, and changing anything outside the project still ask, so read other \
+             folders with read-only commands and keep changes inside the project."
         }
         PermissionMode::Bypass => {
             "Permission mode: Bypass permissions, inside the OS sandbox. Only the developer's \

@@ -100,8 +100,8 @@ impl ScanOptions {
 }
 
 /// Folders and files that exist to hold passwords, tokens or private keys.
-/// `lower` is one lower-cased path component.
-fn holds_secrets(lower: &str) -> bool {
+/// `lower` is one lower-cased path component. Code's Auto mode asks before these too.
+pub(crate) fn holds_secrets(lower: &str) -> bool {
     const NAMES: [&str; 12] = [
         ".ssh",
         ".gnupg",

@@ -15,6 +15,15 @@ off to pause both; your saved history stays available. Messages used for learnin
 may be sent to your selected AI service, even though the resulting details are
 stored on this computer.
 
+**Find related memories in chat** finds a saved detail by what it means, not only
+by the words in it: asking for "a snack" can bring up a peanut allergy. It works
+from the start with the helper **Built into Sovra**, which runs on this computer:
+nothing is sent anywhere, nothing is downloaded and it costs nothing. It knows
+English best; details in other languages are still found by matching words.
+**Choose a search helper** offers a model on a service you set up in Models
+instead, which sends your saved details to that service. **Turn off search by
+meaning** leaves matching words only, and it stays off until you choose again.
+
 **OK to train on**, below it, lets [Training](training.md#train-from-what-you-marked)
 learn from your current saved details. It starts off. Folders under **Files** and
 written saved work each have their own switch, which also starts off.

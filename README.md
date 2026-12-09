@@ -126,7 +126,8 @@ has the first run, group steps, every setting, privacy details and limits.
   page, and follow the live work log as helpers work together.
 - **Work with your knowledge:** attach files, index local folders, recall saved
   details, and follow each file as Sovra checks it for changes, extracts text, or saves
-  passages. Search files, personal details, and saved artifacts together at the top of
+  passages. Saved details are found by what they mean, not only by matching words,
+  with a search helper built into the app: it runs on this computer and sends nothing. Search files, personal details, and saved artifacts together at the top of
   **Knowledge**. Choose **Open knowledge map** to explore folders, findings, personal
   records, saved work, people and group knowledge together. Scroll over the full-workspace map to zoom. Hover over a point to highlight its neighbours. **Found in your files** shows what Sovra classified automatically.
   Expand **Relationships & categories** to see what your files are, read each
@@ -217,14 +218,19 @@ at the bottom left to change the model you are working with.
 Code desktop app, with no extra program to install. Press **Choose a folder**;
 if the system picker does not appear, enter the folder's path in the fallback
 form. The workspace opens with file previews, the OpenCode assistant and command
-output. Choose the coding model and permissions under **More**. Type what you want
+output. Choose the coding model under **More**, and how much the helper asks with the
+first button in the message box (**Ask first**, **Edits allowed**, **Plan only** or
+**Auto**). Type what you want
 in the OpenCode panel and press Enter. The helper reads the project, edits files, runs your
 build and tests, and streams every step: each change appears as a `+N −M` diff. In
 **Manual** mode every edit and command waits for **Allow** or **Decline** on its card;
 **Always allow** stops that kind of step asking in this project, and **Tell it what to
 do instead** declines with your own instruction. **Allow all edits** switches the
-session to **Accept edits**; **Plan** only explores and proposes. Files you open can be
-edited and saved (⌘S); a save never overwrites a change the helper made meanwhile. **Undo changes** puts back every file the last request changed, and **Stop**
+session to **Accept edits**; **Plan** only explores and proposes. **Auto** runs edits and
+commands without asking and may look at your other folders; it still asks before risky
+commands, passwords and keys, and changes outside the project. Files you open can be
+edited and saved (⌘S); a save never overwrites a change the helper made meanwhile.
+**Undo** puts back every file the last request changed, and **Stop**
 ends a request at once. Each session keeps its own model, mode and unsent draft, and
 follows `AGENTS.md` / `CLAUDE.md` from the project. With web search on, the helper
 looks up current documentation, and it can fetch a page you name (a library's docs, an
