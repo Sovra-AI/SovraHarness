@@ -15,9 +15,14 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
-- Windows package validation checks that the installer requests the Microsoft
-  Visual C++ runtime used by the executable, even when the build computer
-  already has that runtime installed.
+- **Windows setup installs the runtime Sovra needs.** It now asks to install
+  Microsoft's Visual C++ runtime when it is missing, before starting Sovra.
+  Previously, a computer without that runtime could fail to open the app even
+  though installation passed on a developer's computer. Both local and release
+  packaging declare the prerequisite; release validation checks the generated
+  package. Portable and standalone downloads still need the runtime installed
+  separately. Installing a missing runtime needs internet access and may ask
+  for administrator approval or a restart.
 
 - **The rest of a company's record: outside parties, separate work, packs and
   plans.** The **Decisions** button on Artifacts is now **Records**. It
