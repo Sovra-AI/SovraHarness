@@ -14,6 +14,21 @@ package version.
 
 ## [Unreleased]
 
+- **Dependency maintenance.** Use Serde 1.0.230 in place of the yanked 1.0.229
+  packages, retaining the existing dependency checks.
+
+- **Interactive plugin workspaces.** Plugins can include a reviewed, local
+  HTML/CSS/JavaScript interface with checked assets, versioned messages, private
+  saved state, direct calls to their own approved tools, and immediate workspace
+  revocation. Plugins includes offline sample price-chart and project-board
+  workspaces; Skills and `/workspaces` lead to the same controls. Saved data stays
+  after removal, and **Save a copy** keeps it in saved work. Keyboard focus follows
+  moved tasks and watchlist changes, while background saves respect focus elsewhere.
+  The native backend
+  supports macOS, Windows and Linux X11; Windows installers provision WebView2.
+  Linux requires the WebKitGTK system runtime; bundled Linux dependencies and
+  Wayland remain open work.
+
 - **A coding project started from chat asks where to save it first.** Ask chat
   to build something, or type `/goal` with something to do, and Code opens on
   **Where should this be saved?** with a new folder of its own already suggested

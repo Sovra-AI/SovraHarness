@@ -1,7 +1,7 @@
 //! The main window's root view: title bar (when the app draws one), Login / 3-column Main Chat workspace, and status bar.
 
 use gpui_kit::component::{
-    ActiveTheme as _, Selectable as _, TitleBar, h_flex,
+    ActiveTheme as _, Selectable as _, TitleBar, WindowExt as _, h_flex,
     input::{InputEvent, InputState, TextareaState},
     v_flex,
 };
@@ -611,6 +611,10 @@ impl Shell {
                         }
                         if let sovra_core::Event::Plugins(event) = &event {
                             shell.plugins.state.apply(event);
+                            shell.observe_workspace_install(event, cx);
+                            if let sovra_core::plugins::PluginEvent::Workspace(event) = event {
+                                shell.plugin_workspace_event(event, cx);
+                            }
                         }
                         if let sovra_core::Event::Skills(event) = &event {
                             shell.skill_library.notice = match shell.skills.apply(event) {
@@ -798,6 +802,9 @@ impl Shell {
                             }
                         }
                         if let sovra_core::Event::Artifacts(event) = &event {
+                            if let Some((_, view)) = &shell.plugins.workspace {
+                                view.update(cx, |view, cx| view.artifact_event(event, cx));
+                            }
                             shell
                                 .artifacts_view
                                 .update(cx, |view, cx| view.artifact_event(event, cx));
@@ -916,6 +923,11 @@ impl Shell {
                             );
                             let _ = cx.global::<RuntimeClient>().0.send(command);
                             shell.report_started_schedule_runs(cx);
+                        }
+                        if matches!(&event, sovra_core::Event::Auth(_))
+                            && shell.state.route != ScreenRoute::MainWorkspace
+                        {
+                            shell.close_plugin_workspace();
                         }
                         if let sovra_core::Event::Code(event) = &event {
                             shell.code_view.update(cx, |view, cx| view.observed(event, &shell.state.code, cx));
@@ -1732,6 +1744,7 @@ impl Shell {
             .0
             .send(Command::Auth(sovra_core::AuthCommand::SignOut));
         self.state.logout();
+        self.close_plugin_workspace();
         self.refresh(cx);
     }
 
@@ -2621,6 +2634,14 @@ impl Render for Shell {
             self.annotate_skill(window, cx);
         }
         let compact = Self::sidebar_rail(window);
+        if let Some((_, workspace)) = &self.plugins.workspace {
+            let visible = self.state.route == ScreenRoute::MainWorkspace
+                && self.state.active_tab == NavTab::Plugins
+                && !(self.history_compact && self.history_overlay_open)
+                && !window.has_active_dialog(cx)
+                && !window.has_active_sheet(cx);
+            workspace.update(cx, |workspace, _| workspace.set_visible(visible));
+        }
         self.inspector_docked = design::WidthClass::of_window(window).fits_side_pane();
         self.short_window = design::is_short_window(window);
         if self.history_compact != compact {

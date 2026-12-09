@@ -102,6 +102,11 @@ Sovra server in the middle.
 Plugins teach Sovra new things. Install one with a single click, add any from
 GitHub, or make your own.
 
+Plugins can also open interactive workspaces inside Sovra. Try the included
+sample price chart or project board from **Plugins**, or type `/workspaces`.
+Review access before opening, keep your own saved data, and save a copy to your
+saved work. [Workspace guide and supported desktops →](docs/plugin-workspaces.md)
+
 A plugin's code runs in a sealed box, and Sovra asks before it does anything on
 your computer.
 

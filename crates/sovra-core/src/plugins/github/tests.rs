@@ -3,6 +3,125 @@ use super::*;
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 const NEWER: &str = "89abcdef0123456789abcdef0123456789abcdef";
 
+fn workspace_snapshot() -> RepositorySnapshot {
+    let mut snapshot = snapshot(COMMIT, Vec::new());
+    let path = "workspace/index.html";
+    let content = "<h1>Sample prices</h1>";
+    let manifest = WorkspaceManifest {
+        api_version: WORKSPACE_API_VERSION,
+        title: "Watch sample prices".into(),
+        description: "Explore a chart using sample prices.".into(),
+        state_version: 1,
+        entry: path.into(),
+        assets: BTreeMap::from([(path.into(), super::super::sha256_hex(content.as_bytes()))]),
+    };
+    snapshot.manifests.push((
+        WORKSPACE_MANIFEST_PATH.into(),
+        serde_json::to_vec(&manifest).unwrap(),
+    ));
+    snapshot
+        .workspace_assets
+        .insert(path.into(), content.into());
+    snapshot
+}
+
+#[test]
+fn workspace_only_packages_need_no_dummy_skill_or_wasm() {
+    let snapshot = workspace_snapshot();
+    let (entry, bytes, pin) = snapshot.package().unwrap();
+    assert_eq!(entry.api_version, WORKSPACE_API_VERSION);
+    let package = entry.verify_package(&bytes).unwrap();
+    assert!(package.code.is_none());
+    assert_eq!(package.skills.len(), 0);
+    assert_eq!(
+        package.workspace.as_ref().unwrap().assets,
+        snapshot.workspace_assets
+    );
+    assert!(PluginEntry::for_package("https://example.com/package.json".into(), &bytes).is_err());
+    let mut library = super::super::PluginLibrary {
+        catalog_url: None,
+        installed: vec![InstalledPlugin {
+            entry: entry.clone(),
+            catalog_url: snapshot.repository.web_url(),
+            enabled: false,
+            github: Some(pin),
+        }],
+    };
+    assert!(library.set_enabled(&entry.id, true).is_err());
+    assert!(library.allow_code(&entry.id, &"0".repeat(64)).is_err());
+    library.allow_code(&entry.id, &entry.sha256).unwrap();
+    assert!(library.installed[0].enabled);
+    let grant = super::super::WorkspaceGrant {
+        plugin_id: entry.id.clone(),
+        package_sha256: entry.sha256,
+    };
+    grant.check(&library).unwrap();
+    library.installed[0].entry.sha256 = "f".repeat(64);
+    assert!(grant.check(&library).is_err());
+    library.installed[0]
+        .entry
+        .sha256
+        .clone_from(&grant.package_sha256);
+    library.set_enabled(&entry.id, false).unwrap();
+    assert!(grant.check(&library).is_err());
+    library.installed.clear();
+    assert!(grant.check(&library).is_err());
+}
+
+#[test]
+fn workspace_manifest_plans_only_available_files_without_a_wasm_requirement() {
+    let tree = serde_json::json!({"tree": [
+        {"path": WORKSPACE_MANIFEST_PATH, "type": "blob", "size": 200},
+        {"path": "workspace/index.html", "type": "blob", "size": 21},
+        {"path": "workspace/unused.js", "type": "blob", "size": 700_000},
+        {"path": "other/secret.txt", "type": "blob", "size": 30}
+    ]});
+    let plan = plan_repository(&serde_json::to_vec(&tree).unwrap()).unwrap();
+    assert!(plan.module.is_none());
+    assert_eq!(plan.skills.len(), 0);
+    assert_eq!(plan.manifests, [WORKSPACE_MANIFEST_PATH]);
+    let snapshot = workspace_snapshot();
+    WorkspaceManifest::parse(&snapshot.manifests[0].1)
+        .unwrap()
+        .check_files(&plan.workspace_files)
+        .unwrap();
+}
+
+#[test]
+fn corrupt_workspace_cannot_fall_back_to_installing_just_its_skills() {
+    let mut snapshot = workspace_snapshot();
+    snapshot.skills.push(skill("notes", "Write a note."));
+    snapshot.workspace_assets.clear();
+    assert!(snapshot.package().is_err());
+}
+
+#[test]
+fn workspace_updates_explain_new_interfaces_and_data_namespaces() {
+    let snapshot = workspace_snapshot();
+    let (entry, bytes, _) = snapshot.package().unwrap();
+    let package = entry.verify_package(&bytes).unwrap();
+    let mut prior = package.clone();
+    prior.workspace = None;
+    let changes = PluginChanges::between(&prior, &package);
+    assert_eq!(changes.workspace, super::super::WorkspaceChanges::Added);
+    assert!(changes.needs_approval() && !changes.is_empty());
+    let mut updated = package.clone();
+    updated.workspace.as_mut().unwrap().manifest.state_version += 1;
+    let changes = PluginChanges::between(&package, &updated);
+    assert_eq!(
+        changes.workspace,
+        super::super::WorkspaceChanges::Updated {
+            data_version_changed: true
+        }
+    );
+    assert!(changes.needs_approval());
+    assert_eq!(
+        PluginChanges::between(&package, &prior).workspace,
+        super::super::WorkspaceChanges::Removed
+    );
+    assert!(PluginChanges::between(&package, &package).is_empty());
+}
+
 fn repository() -> GitHubRepository {
     GitHubRepository::parse("owner/skills").unwrap()
 }
@@ -25,6 +144,7 @@ fn snapshot(commit: &str, skills: Vec<PluginSkill>) -> RepositorySnapshot {
         skills,
         manifests: Vec::new(),
         module: None,
+        workspace_assets: BTreeMap::default(),
         left_out: Vec::new(),
     }
 }

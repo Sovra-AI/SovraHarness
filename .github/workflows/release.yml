@@ -300,8 +300,11 @@ jobs:
                      --notaryProfile velopack-profile --keychain "$RUNNER_TEMP/app-signing.keychain-db")
             fi
           fi
-          if [[ "$RUNNER_OS" == "Windows" && "$HAS_WIN_SIGNING" == "true" ]]; then
-            ARGS+=(--azureTrustedSignFile packaging/windows/artifact-signing.json)
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            ARGS+=(--framework webview2)
+            if [[ "$HAS_WIN_SIGNING" == "true" ]]; then
+              ARGS+=(--azureTrustedSignFile packaging/windows/artifact-signing.json)
+            fi
           fi
           vpk "${ARGS[@]}"
 

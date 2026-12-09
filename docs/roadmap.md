@@ -47,6 +47,15 @@ From [Training](training.md) and [Swarm internals](swarm.md).
 
 ## Files, plugins, and connections
 
+- **Plugin workspace platform verification and Wayland embedding.** The native
+  child-view adapter supports macOS, Windows and Linux X11. Verify focus, input
+  methods, accessibility, overlay ordering, network denial and process recovery on
+  each platform; add an embedding backend for GPUI's non-GTK Wayland window.
+  Package WebKitGTK and its helper processes for Linux distribution, then test
+  the AppImage on a clean machine; current packages require the system runtime.
+  Automatic workspace data migrations and package rollback are not implemented.
+  [Plugin workspaces](plugin-workspaces.md).
+
 - **A hard deadline for the document decoder.** The configured decoder timeout is not enforced without Xberg's tokio-runtime feature. Cancellation is cooperative. [Files in chat](files.md).
 - **Plugin versions beyond `major.minor.patch`.** Prerelease and range syntax are not accepted. [Plugins](plugins.md).
 - **Microsoft work this connection does not do.** Live spreadsheet editing, Office automation, Power BI, Dynamics, Azure administration, and Purview. [Microsoft 365](microsoft-365.md).

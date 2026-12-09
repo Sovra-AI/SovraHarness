@@ -76,16 +76,24 @@ pub(crate) fn run(root: &Path) -> anyhow::Result<()> {
         .arg(&stage)
         .arg("--outputDir")
         .arg(&output);
-    if cfg!(target_os = "macos") {
-        package
-            .args(["--bundleId", "com.sovra.harness", "--signEntitlements"])
-            .arg(root.join("packaging/macos/sovra.entitlements"));
-    }
+    configure_platform_package(&mut package, root, std::env::consts::OS);
     crate::run(&mut package)?;
     let installer = find_installer(&output, extension)?;
     println!("\nInstaller: {}", installer.display());
     println!("Local build: verify signing/notarization before distributing to other computers.");
     Ok(())
+}
+
+fn configure_platform_package(package: &mut Command, root: &Path, os: &str) {
+    if os == "windows" {
+        // Setup provisions the system browser even on a clean Windows install.
+        package.args(["--framework", "webview2"]);
+    }
+    if os == "macos" {
+        package
+            .args(["--bundleId", "com.sovra.harness", "--signEntitlements"])
+            .arg(root.join("packaging/macos/sovra.entitlements"));
+    }
 }
 
 fn platform(os: &str, arch: &str) -> anyhow::Result<(&'static str, &'static str, &'static str)> {
@@ -124,6 +132,28 @@ fn find_installer(output: &Path, extension: &str) -> anyhow::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_installers_provision_the_workspace_browser_without_signing() {
+        for os in ["windows", "macos", "linux"] {
+            let mut command = Command::new("vpk");
+            configure_platform_package(&mut command, Path::new("."), os);
+            let args: Vec<_> = command.get_args().collect();
+            let has_browser = args
+                .windows(2)
+                .any(|pair| pair == ["--framework", "webview2"]);
+            assert_eq!(has_browser, os == "windows");
+        }
+        let (_, workflow) = shipped_release_sources();
+        let windows = workflow
+            .split_once("if [[ \"$RUNNER_OS\" == \"Windows\" ]]; then")
+            .expect("Windows prerequisites do not depend on signing secrets")
+            .1;
+        let (before_signing, _) = windows
+            .split_once("if [[ \"$HAS_WIN_SIGNING\" == \"true\" ]]; then")
+            .expect("signing remains optional");
+        assert!(before_signing.contains("ARGS+=(--framework webview2)"));
+    }
 
     #[test]
     fn maps_supported_platforms_and_rejects_unknown_targets() {

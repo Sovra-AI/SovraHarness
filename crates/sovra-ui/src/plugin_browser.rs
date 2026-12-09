@@ -21,7 +21,7 @@ use sovra_core::{
     plugins::{
         CODE_API_VERSION, InstalledPlugin, OFFICIAL_PLUGINS, OfficialPlugin, PLUGIN_TEMPLATE,
         PluginChanges, PluginCommand, PluginEntry, PluginEvent, PluginPackage, PluginState,
-        official_plugin,
+        WORKSPACE_API_VERSION, WorkspaceCommand, WorkspaceEvent, WorkspaceExample, official_plugin,
     },
 };
 
@@ -38,7 +38,18 @@ const OFFICIAL_ACTION_SLOTS: usize = 8;
 mod board_setup;
 mod cleanup;
 
+#[derive(Clone, Copy)]
+enum WorkspaceExit {
+    Back,
+    Reopen,
+}
+
 pub(crate) struct PluginBrowser {
+    pub(crate) workspace: Option<(String, Entity<crate::plugin_workspace::WorkspaceView>)>,
+    workspace_opening: Option<(String, u64)>,
+    next_workspace_open: u64,
+    workspace_exit: Option<WorkspaceExit>,
+    open_after_approval: Option<String>,
     scroll: gpui_kit::ScrollHandle,
     pub(crate) state: PluginState,
     url: Entity<InputState>,
@@ -97,6 +108,11 @@ impl PluginBrowser {
             },
         );
         Self {
+            workspace: None,
+            workspace_opening: None,
+            next_workspace_open: 0,
+            workspace_exit: None,
+            open_after_approval: None,
             scroll: gpui_kit::ScrollHandle::new(),
             state: PluginState::default(),
             url: cx.new(|cx| {
@@ -131,12 +147,147 @@ impl PluginBrowser {
 }
 
 impl Shell {
+    pub(crate) fn close_plugin_workspace(&mut self) {
+        self.plugins.workspace = None;
+        self.plugins.workspace_opening = None;
+        self.plugins.workspace_exit = None;
+        self.plugins.open_after_approval = None;
+    }
+
+    pub(crate) fn observe_workspace_install(
+        &mut self,
+        event: &PluginEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            PluginEvent::Added { id, .. } | PluginEvent::Details { id, .. } => {
+                if self.plugins.open_after_approval.as_ref() == Some(id) {
+                    self.plugins.confirm_code = Some(id.clone());
+                }
+            }
+            PluginEvent::Loaded(library) => {
+                if self.plugins.open_after_approval.as_ref().is_some_and(|id| {
+                    library
+                        .installed
+                        .iter()
+                        .any(|plugin| &plugin.entry.id == id && plugin.enabled)
+                }) && let Some(id) = self.plugins.open_after_approval.take()
+                {
+                    self.open_plugin_workspace(id, cx);
+                }
+            }
+            PluginEvent::Error(_) => self.plugins.open_after_approval = None,
+            PluginEvent::Workspace(_)
+            | PluginEvent::Catalog { .. }
+            | PluginEvent::UpdateReady { .. }
+            | PluginEvent::UpToDate { .. }
+            | PluginEvent::Removed { .. }
+            | PluginEvent::Busy => {}
+        }
+    }
+
+    pub(crate) fn open_plugin_workspace(&mut self, id: String, cx: &mut Context<Self>) {
+        self.plugins.workspace = None;
+        self.plugins.workspace_exit = None;
+        self.plugins.next_workspace_open = self.plugins.next_workspace_open.saturating_add(1);
+        let request_id = self.plugins.next_workspace_open;
+        self.plugins.workspace_opening = Some((id.clone(), request_id));
+        self.select_tab(sovra_core::NavTab::Plugins, cx);
+        if cx
+            .global::<RuntimeClient>()
+            .0
+            .send(Command::Plugins(PluginCommand::Workspace(
+                WorkspaceCommand::Open {
+                    plugin_id: id,
+                    request_id,
+                },
+            )))
+            .is_err()
+        {
+            self.plugins.workspace_opening = None;
+            self.plugins.state.notice =
+                "The workspace could not open because Sovra is not ready. Try again shortly."
+                    .into();
+            self.plugins.state.problem = true;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn plugin_workspace_event(
+        &mut self,
+        event: &WorkspaceEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            WorkspaceEvent::Opened {
+                request_id,
+                session,
+                plugin_id,
+                workspace,
+                ..
+            } => {
+                if self
+                    .plugins
+                    .workspace_opening
+                    .as_ref()
+                    .is_some_and(|(id, pending)| id == plugin_id && pending == request_id)
+                {
+                    self.plugins.workspace_opening = None;
+                    let client = cx.global::<RuntimeClient>().0.clone();
+                    let view = cx.new(|cx| {
+                        crate::plugin_workspace::WorkspaceView::new(
+                            *session,
+                            workspace.clone(),
+                            client,
+                            cx,
+                        )
+                    });
+                    self.plugins.workspace = Some((plugin_id.clone(), view));
+                } else {
+                    let _ = cx.global::<RuntimeClient>().0.send(Command::Plugins(
+                        PluginCommand::Workspace(WorkspaceCommand::Close { session: *session }),
+                    ));
+                }
+            }
+            WorkspaceEvent::Error {
+                plugin_id,
+                request_id,
+                message,
+            } => {
+                if self
+                    .plugins
+                    .workspace_opening
+                    .as_ref()
+                    .is_some_and(|(id, pending)| id == plugin_id && pending == request_id)
+                {
+                    self.plugins.workspace_opening = None;
+                    self.plugins.state.notice.clone_from(message);
+                    self.plugins.state.problem = true;
+                }
+            }
+            WorkspaceEvent::Closed { .. } | WorkspaceEvent::Replied { .. } => {
+                if let Some((_, view)) = &self.plugins.workspace {
+                    view.update(cx, |view, cx| view.apply(event, cx));
+                }
+            }
+        }
+        cx.notify();
+    }
+
     pub(crate) fn plugin_command(&mut self, command: PluginCommand, cx: &mut Context<Self>) {
         if self.plugins.state.busy {
             return;
         }
         self.plugins.confirm_remove = None;
         self.plugins.confirm_code = None;
+        if !matches!(
+            command,
+            PluginCommand::AllowCode { .. }
+                | PluginCommand::Inspect { .. }
+                | PluginCommand::InstallExample(_)
+        ) {
+            self.plugins.open_after_approval = None;
+        }
         self.plugins.installing = match &command {
             PluginCommand::InstallOfficial { id } => Some(id.clone()),
             PluginCommand::Browse { .. }
@@ -149,6 +300,8 @@ impl Shell {
             | PluginCommand::CheckForUpdate { .. }
             | PluginCommand::ApplyUpdate { .. }
             | PluginCommand::Remove { .. }
+            | PluginCommand::InstallExample(_)
+            | PluginCommand::Workspace(_)
             | PluginCommand::AllowCode { .. } => None,
         };
         if matches!(&command, PluginCommand::Browse { .. }) {
@@ -171,8 +324,115 @@ impl Shell {
 
 /// The Plugins page. Plugins bring skills *and* suggested connections, so they have
 /// their own page instead of living inside Skills or Connections.
-pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
+    if let Some((id, view)) = &shell.plugins.workspace {
+        let id = id.clone();
+        return v_flex()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .p(t.space.small)
+                    .gap(t.space.small)
+                    .child(
+                        design::button("plugin-workspace-back", "Back to Plugins", cx).on_click(
+                            cx.listener(|shell, _, _, cx| {
+                                shell.plugins.workspace_exit = Some(WorkspaceExit::Back);
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .whitespace_normal()
+                            .sovra_text(TextRole::SectionTitle, cx)
+                            .child(shell.plugins.state.title(&id)),
+                    )
+                    .child(
+                        design::button("plugin-workspace-reopen", "Reopen", cx).on_click(
+                            cx.listener(move |shell, _, _, cx| {
+                                shell.plugins.workspace_exit = Some(WorkspaceExit::Reopen);
+                                cx.notify();
+                            }),
+                        ),
+                    ),
+            )
+            .children(shell.plugins.workspace_exit.map(|exit| {
+                let id = id.clone();
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .flex_shrink_0()
+                    .p(t.space.small)
+                    .gap(t.space.small)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .sovra_text(TextRole::Body, cx)
+                            .child("Save unfinished changes in the workspace before continuing."),
+                    )
+                    .child(
+                        design::button("plugin-workspace-keep", "Keep working", cx).on_click(
+                            cx.listener(|shell, _, _, cx| {
+                                shell.plugins.workspace_exit = None;
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        design::button(
+                            "plugin-workspace-confirm-exit",
+                            match exit {
+                                WorkspaceExit::Back => "Close workspace",
+                                WorkspaceExit::Reopen => "Reopen workspace",
+                            },
+                            cx,
+                        )
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            match exit {
+                                WorkspaceExit::Back => shell.close_plugin_workspace(),
+                                WorkspaceExit::Reopen => {
+                                    shell.open_plugin_workspace(id.clone(), cx);
+                                }
+                            }
+                            cx.notify();
+                        })),
+                    )
+            }))
+            .child(view.clone())
+            .into_any_element();
+    }
+    if shell.plugins.workspace_opening.is_some() {
+        return v_flex()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .p(t.space.medium)
+            .gap(t.space.small)
+            .child(
+                div()
+                    .sovra_text(TextRole::Body, cx)
+                    .child("Opening workspace…"),
+            )
+            .child(
+                design::button("plugin-workspace-cancel", "Cancel", cx).on_click(cx.listener(
+                    |shell, _, _, cx| {
+                        shell.plugins.workspace_opening = None;
+                        cx.notify();
+                    },
+                )),
+            )
+            .into_any_element();
+    }
     v_flex()
         .id("sovra-plugins-view")
         .test_support()
@@ -206,11 +466,13 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement +
                     cx,
                 ))
                 .children(notice(&shell.plugins.state, cx))
+                .child(workspace_examples(shell, cx))
                 .child(official_section(shell, cx))
                 .child(installed_section(shell, cx))
                 .child(add_section(shell, cx))
                 .children(catalog_section(shell, cx)),
         )
+        .into_any_element()
 }
 
 /// What just happened, or what went wrong. Hidden when there is nothing to say.
@@ -257,6 +519,48 @@ fn notice(state: &PluginState, cx: &Context<Shell>) -> Option<impl IntoElement +
 }
 
 /// A section title with an optional count and a one-line explanation.
+fn workspace_examples(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    let mut section = v_flex().w_full().min_w_0().gap(t.space.small)
+        .child(heading("Try an interactive workspace", None, "These samples are included with Sovra. They use no account, internet connection or AI model.", cx));
+    let mut actions = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
+    for (index, example) in WorkspaceExample::ALL.into_iter().enumerate() {
+        let installed = shell
+            .plugins
+            .state
+            .library
+            .installed
+            .iter()
+            .find(|plugin| plugin.entry.id == example.id());
+        let enabled = installed.is_some_and(|plugin| plugin.enabled);
+        let exists = installed.is_some();
+        actions = actions.child(
+            design::button(("plugin-workspace-example", index), example.title(), cx)
+                .disabled(shell.plugins.state.busy)
+                .accessibility_label(format!("Try {}", example.title()))
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    if enabled {
+                        shell.open_plugin_workspace(example.id().into(), cx);
+                    } else {
+                        shell.plugins.open_after_approval = Some(example.id().into());
+                        shell.plugin_command(
+                            if exists {
+                                PluginCommand::Inspect {
+                                    id: example.id().into(),
+                                }
+                            } else {
+                                PluginCommand::InstallExample(example)
+                            },
+                            cx,
+                        );
+                    }
+                })),
+        );
+    }
+    section = section.child(actions);
+    section
+}
+
 fn heading(title: &str, count: Option<usize>, blurb: &str, cx: &Context<Shell>) -> Div {
     let t = design::tokens(cx);
     v_flex()
@@ -312,6 +616,9 @@ fn card(cx: &Context<Shell>) -> Div {
 /// ID, which means nothing to most people, so it stays out of the card; a
 /// catalog's version is a real release number and is shown.
 fn source(plugin: &InstalledPlugin) -> String {
+    if WorkspaceExample::for_url(&plugin.catalog_url).is_some() {
+        return "Included with Sovra · works offline".into();
+    }
     match &plugin.github {
         None => format!("From a catalog · version {}", plugin.entry.version),
         Some(_) if official_plugin(&plugin.entry.id).is_some() => "Made by Sovra".to_owned(),
@@ -883,7 +1190,10 @@ fn plugin_card(
     };
 
     let toggle_id = id.clone();
-    let has_code = plugin.entry.api_version == CODE_API_VERSION;
+    let has_code = matches!(
+        plugin.entry.api_version,
+        CODE_API_VERSION | WORKSPACE_API_VERSION
+    );
     let approving = browser.confirm_code.as_deref() == Some(id.as_str());
     let toggle_label = if enabled { "Turn off" } else { "Turn on" };
     let toggle = if enabled {
@@ -1004,6 +1314,18 @@ fn plugin_card(
         .pt(t.space.compact)
         .child(toggle)
         .children((!confirming).then_some(details_button));
+    if plugin.entry.api_version == WORKSPACE_API_VERSION {
+        let open_id = id.clone();
+        actions = actions.child(
+            design::primary_button(("plugin-workspace-open", index), "Open workspace", cx)
+                .small()
+                .disabled(busy || !enabled)
+                .accessibility_label(format!("Open {title} workspace"))
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.open_plugin_workspace(open_id.clone(), cx);
+                })),
+        );
+    }
     if plugin.github.is_some() {
         let update_id = id.clone();
         actions = actions.child(
@@ -1123,8 +1445,9 @@ fn approval(
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let code = package.and_then(|package| package.code.as_ref());
+    let workspace = package.and_then(|package| package.workspace.as_ref());
     // Read in full by screen readers: the question, what it can reach and its tools.
-    let spoken = code.map_or_else(
+    let mut spoken = code.map_or_else(
         || format!("Allow {title} to run its own code? Checking what it can do."),
         |code| {
             format!(
@@ -1138,6 +1461,9 @@ fn approval(
             )
         },
     );
+    if workspace.is_some() {
+        spoken.push_str(" Opens an interactive workspace and saves its own data on this computer.");
+    }
     let mut panel = v_flex()
         .id(("plugin-code-approval", index))
         .test_support()
@@ -1162,7 +1488,7 @@ fn approval(
                 panel = panel.child(tool_row(&tool.title, &tool.description, cx));
             }
         }
-        None => {
+        None if workspace.is_none() => {
             panel = panel.child(
                 div()
                     .sovra_text(TextRole::Caption, cx)
@@ -1170,6 +1496,12 @@ fn approval(
                     .child("Checking what this plugin can do…"),
             );
         }
+        None => {}
+    }
+    if let Some(workspace) = workspace {
+        panel = panel.child(tool_row(&workspace.manifest.title, &workspace.manifest.description, cx))
+            .child(div().w_full().min_w_0().whitespace_normal().sovra_text(TextRole::Caption, cx)
+                .child("Opens an interactive workspace. It can save its own data on this computer. Internet access is limited to the tools listed above; it cannot read your accounts or other workspaces."));
     }
     let allow_id = id.to_owned();
     let allow_sha256 = package_sha256.to_owned();
@@ -1185,7 +1517,7 @@ fn approval(
                     .small()
                     .icon(IconName::Lock)
                     // Only once the person can read what they are allowing.
-                    .disabled(busy || code.is_none())
+                    .disabled(busy || (code.is_none() && workspace.is_none()))
                     .accessibility_label(format!("Allow {title} to run its code and turn it on"))
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         shell.plugin_command(
@@ -1203,6 +1535,7 @@ fn approval(
                     .accessibility_label(format!("Keep {title} off"))
                     .on_click(cx.listener(|shell, _, _, cx| {
                         shell.plugins.confirm_code = None;
+                        shell.plugins.open_after_approval = None;
                         shell.plugins.state.details = None;
                         cx.notify();
                     })),
@@ -1479,7 +1812,28 @@ fn update_review(
     } else if code.code_changed {
         lines.push("Its code has changed.".into());
     }
-    if enabled && code.needs_approval() {
+    match changes.workspace {
+        sovra_core::plugins::WorkspaceChanges::Added => {
+            lines.push("It adds an interactive workspace.".into());
+        }
+        sovra_core::plugins::WorkspaceChanges::Removed => {
+            lines
+                .push("It removes its interactive workspace. Saved workspace data is kept.".into());
+        }
+        sovra_core::plugins::WorkspaceChanges::Updated {
+            data_version_changed,
+        } => {
+            lines.push("Its interactive workspace has changed.".into());
+            if data_version_changed {
+                lines.push(
+                    "It starts a new set of workspace data. The previous version's data is kept."
+                        .into(),
+                );
+            }
+        }
+        sovra_core::plugins::WorkspaceChanges::Unchanged => {}
+    }
+    if enabled && changes.needs_approval() {
         lines.push(
             "Updating turns this plugin off, because its code would be able to do something new. Turn it on again to allow that."
                 .into(),

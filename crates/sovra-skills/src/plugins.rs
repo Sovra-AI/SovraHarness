@@ -6,8 +6,9 @@ use std::path::PathBuf;
 use std::sync::{Mutex, atomic::Ordering};
 
 use sovra_core::plugins::{
-    MAX_PLUGIN_LIBRARY_BYTES, PluginEntry, PluginLibrary, PluginPackage, PluginSkill, PluginStore,
-    package_limit, repository_skill,
+    MAX_PLUGIN_LIBRARY_BYTES, MAX_WORKSPACE_STATE_BYTES, PluginEntry, PluginLibrary, PluginPackage,
+    PluginSkill, PluginStore, WorkspaceData, check_workspace_state, package_limit,
+    repository_skill, workspace_data_file,
 };
 use sovra_core::skills::SkillError;
 
@@ -29,6 +30,57 @@ impl LocalPluginStore {
 }
 
 impl PluginStore for LocalPluginStore {
+    fn workspace_data(
+        &self,
+        plugin_id: &str,
+        state_version: u32,
+    ) -> Result<WorkspaceData, SkillError> {
+        let name = workspace_data_file(plugin_id, state_version)?;
+        private_directory(&self.directory)?;
+        let path = self.directory.join(name);
+        match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(WorkspaceData::default());
+            }
+            Err(error) => return Err(io_error(&error)),
+            Ok(_) => {}
+        }
+        let bytes = read_bytes(&path, MAX_WORKSPACE_STATE_BYTES + 128)?;
+        let data: WorkspaceData = serde_json::from_slice(&bytes)
+            .map_err(|_| SkillError("Saved workspace data could not be read. The file has been kept; no changes were made.".into()))?;
+        check_workspace_state(&data.value)?;
+        Ok(data)
+    }
+
+    fn save_workspace_data(
+        &self,
+        plugin_id: &str,
+        state_version: u32,
+        expected_revision: u64,
+        value: serde_json::Value,
+    ) -> Result<WorkspaceData, SkillError> {
+        let _guard = self
+            .writes
+            .lock()
+            .map_err(|_| SkillError("Plugin storage is unavailable.".into()))?;
+        let data = self
+            .workspace_data(plugin_id, state_version)?
+            .save(expected_revision, value)?;
+        let bytes = serde_json::to_vec(&data).map_err(|_| {
+            SkillError(
+                "Workspace data could not be saved. Your current draft has been kept on screen."
+                    .into(),
+            )
+        })?;
+        self.write(
+            &self
+                .directory
+                .join(workspace_data_file(plugin_id, state_version)?),
+            &bytes,
+        )?;
+        Ok(data)
+    }
+
     fn load(&self) -> Result<PluginLibrary, SkillError> {
         private_directory(&self.directory)?;
         let path = self.directory.join("plugins.json");

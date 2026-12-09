@@ -1,0 +1,617 @@
+//! A native child browser for a verified plugin package. Navigation, permissions,
+//! downloads and resource serving are host policy; domain actions use Client only.
+
+use std::borrow::Cow;
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::component::{Disableable as _, v_flex};
+use gpui_kit::{
+    Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+    StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _, Window, canvas, div,
+};
+use sovra_core::{
+    Command,
+    plugins::{
+        MAX_WORKSPACE_MESSAGE_BYTES, PluginCommand, PluginWorkspace, WorkspaceCommand,
+        WorkspaceEvent, WorkspaceReply, workspace_asset_type,
+    },
+};
+use sovra_runtime::Client;
+
+use crate::design::{self, SovraStyled as _, Surface, TextRole};
+
+const SCHEME: &str = "sovra-workspace";
+const BRIDGE: &str = include_str!("plugin_workspace/bridge.js");
+const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox allow-scripts; webrtc 'block'";
+
+enum NativeEvent {
+    Loaded,
+    Failed(String),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IpcState {
+    Ready,
+    Waiting,
+    Closed,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum IpcAdmission {
+    Forward,
+    Reject,
+    Ignore,
+}
+
+fn admit_ipc(gate: &Cell<IpcState>, bytes: usize) -> IpcAdmission {
+    match gate.get() {
+        IpcState::Closed => IpcAdmission::Ignore,
+        IpcState::Ready if bytes <= MAX_WORKSPACE_MESSAGE_BYTES => {
+            gate.set(IpcState::Waiting);
+            IpcAdmission::Forward
+        }
+        IpcState::Ready | IpcState::Waiting => {
+            gate.set(IpcState::Closed);
+            IpcAdmission::Reject
+        }
+    }
+}
+
+fn finish_ipc(gate: &Cell<IpcState>) {
+    if gate.get() == IpcState::Waiting {
+        gate.set(IpcState::Ready);
+    }
+}
+
+pub(crate) struct WorkspaceView {
+    session: u64,
+    package: Arc<PluginWorkspace>,
+    client: Client,
+    browser: Option<wry::WebView>,
+    signal: async_channel::Sender<NativeEvent>,
+    ipc: Rc<Cell<IpcState>>,
+    visible: bool,
+    loaded: bool,
+    problem: Option<String>,
+    theme: Option<serde_json::Value>,
+    saved_data: Option<serde_json::Value>,
+    pending_copy: Option<String>,
+    copy_number: u32,
+    copy_notice: String,
+    _native: Task<()>,
+    _deadline: Task<()>,
+    #[cfg(target_os = "linux")]
+    _gtk: Task<()>,
+}
+
+impl WorkspaceView {
+    pub(crate) fn new(
+        session: u64,
+        package: Arc<PluginWorkspace>,
+        client: Client,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (signal, receiver) = async_channel::bounded(8);
+        let native = cx.spawn(async move |view, cx| {
+            while let Ok(event) = receiver.recv().await {
+                if view
+                    .update(cx, |view: &mut Self, cx| {
+                        match event {
+                            NativeEvent::Loaded => {
+                                view.loaded = true;
+                                view.theme = None;
+                            }
+                            NativeEvent::Failed(message) => view.fail(message),
+                        }
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        let deadline = cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
+            let _ = view.update(cx, |view: &mut Self, cx| {
+                if !view.loaded && view.problem.is_none() {
+                    view.fail("This workspace did not finish opening. Choose Reopen to try again; your saved data is kept.".into());
+                    cx.notify();
+                }
+            });
+        });
+        #[cfg(target_os = "linux")]
+        let gtk = cx.spawn(async move |view, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(16))
+                    .await;
+                if view
+                    .update(cx, |view: &mut Self, _| {
+                        if view.browser.is_some() {
+                            // Bound each pump so an untrusted page cannot monopolize
+                            // GPUI's event loop by scheduling more GTK callbacks.
+                            for _ in 0..8 {
+                                if !gtk::events_pending() {
+                                    break;
+                                }
+                                gtk::main_iteration_do(false);
+                            }
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        Self {
+            session,
+            package,
+            client,
+            browser: None,
+            signal,
+            ipc: Rc::new(Cell::new(IpcState::Ready)),
+            visible: true,
+            loaded: false,
+            problem: None,
+            theme: None,
+            saved_data: None,
+            pending_copy: None,
+            copy_number: 0,
+            copy_notice: String::new(),
+            _native: native,
+            _deadline: deadline,
+            #[cfg(target_os = "linux")]
+            _gtk: gtk,
+        }
+    }
+
+    pub(crate) fn set_visible(&mut self, visible: bool) {
+        self.visible = visible;
+        if let Some(browser) = &self.browser
+            && let Err(error) = browser.set_visible(visible)
+        {
+            tracing::warn!(%error, "workspace visibility could not change");
+        }
+    }
+
+    pub(crate) fn apply(&mut self, event: &WorkspaceEvent, cx: &mut Context<Self>) {
+        match event {
+            WorkspaceEvent::Replied { session, reply } if *session == self.session => {
+                self.reply(reply);
+            }
+            WorkspaceEvent::Closed { session, reason } if *session == self.session => {
+                self.ipc.set(IpcState::Closed);
+                self.browser = None;
+                self.problem.get_or_insert_with(|| reason.clone());
+            }
+            WorkspaceEvent::Opened { .. }
+            | WorkspaceEvent::Replied { .. }
+            | WorkspaceEvent::Closed { .. }
+            | WorkspaceEvent::Error { .. } => {}
+        }
+        cx.notify();
+    }
+
+    fn fail(&mut self, message: String) {
+        self.ipc.set(IpcState::Closed);
+        self.browser = None;
+        self.problem = Some(message);
+        let _ = self.client.send(Command::Plugins(PluginCommand::Workspace(
+            WorkspaceCommand::Close {
+                session: self.session,
+            },
+        )));
+    }
+
+    fn reply(&mut self, reply: &WorkspaceReply) {
+        finish_ipc(&self.ipc);
+        if let sovra_core::plugins::WorkspaceOutcome::Ok { value } = &reply.outcome
+            && value
+                .get("revision")
+                .and_then(serde_json::Value::as_u64)
+                .is_some()
+            && let Some(data) = value.get("value")
+        {
+            self.saved_data = Some(data.clone());
+        }
+        if let Some(browser) = &self.browser {
+            match serde_json::to_string(reply) {
+                Ok(json) => {
+                    if let Err(error) =
+                        browser.evaluate_script(&format!("window.__sovraReceive({json})"))
+                    {
+                        tracing::warn!(%error, "workspace reply could not be delivered");
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "workspace reply could not be encoded");
+                }
+            }
+        }
+    }
+
+    fn save_copy(&mut self, cx: &mut Context<Self>) {
+        let Some(data) = &self.saved_data else { return };
+        if self.pending_copy.is_some() {
+            return;
+        }
+        let Ok(content) = serde_json::to_string_pretty(data) else {
+            return;
+        };
+        self.copy_number = self.copy_number.saturating_add(1);
+        let marker = format!("workspace-{}-copy-{}", self.session, self.copy_number);
+        let draft = sovra_core::artifacts::ArtifactDraft {
+            title: format!("{} — saved data", self.package.manifest.title),
+            kind: sovra_core::artifacts::ArtifactKind::Data,
+            language: "json".into(),
+            content,
+            source: sovra_core::artifacts::ArtifactSource {
+                message_id: marker.clone(),
+                author: self.package.manifest.title.clone(),
+                ..Default::default()
+            },
+        };
+        if self
+            .client
+            .send(Command::Artifacts(
+                sovra_core::artifacts::ArtifactCommand::Save(draft),
+            ))
+            .is_ok()
+        {
+            self.pending_copy = Some(marker);
+            self.copy_notice = "Saving a copy of the last saved workspace data…".into();
+        } else {
+            self.copy_notice =
+                "The copy could not be saved. Your workspace data is kept; try again shortly."
+                    .into();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn artifact_event(
+        &mut self,
+        event: &sovra_core::artifacts::ArtifactEvent,
+        cx: &mut Context<Self>,
+    ) {
+        use sovra_core::artifacts::ArtifactEvent;
+        match event {
+            ArtifactEvent::Saved(artifact)
+                if self.pending_copy.as_ref() == Some(&artifact.source.message_id) =>
+            {
+                self.pending_copy = None;
+                self.copy_notice = "Copy saved. Find it in your saved work.".into();
+            }
+            ArtifactEvent::Error(message) if self.pending_copy.is_some() => {
+                self.pending_copy = None;
+                self.copy_notice =
+                    format!("The copy was not confirmed: {message}. Your workspace data is kept.");
+            }
+            ArtifactEvent::Loaded(_)
+            | ArtifactEvent::Saved(_)
+            | ArtifactEvent::Error(_)
+            | ArtifactEvent::BuildStatus { .. }
+            | ArtifactEvent::Deployed { .. }
+            | ArtifactEvent::DeploymentStopped { .. }
+            | ArtifactEvent::Deleted { .. }
+            | ArtifactEvent::Exported { .. } => {}
+        }
+        cx.notify();
+    }
+
+    fn place(&mut self, bounds: Bounds<Pixels>, window: &mut Window) {
+        let bounds = wry::Rect {
+            position: wry::dpi::LogicalPosition::new(
+                f64::from(f32::from(bounds.origin.x)),
+                f64::from(f32::from(bounds.origin.y)),
+            )
+            .into(),
+            size: wry::dpi::LogicalSize::new(
+                f64::from(f32::from(bounds.size.width)),
+                f64::from(f32::from(bounds.size.height)),
+            )
+            .into(),
+        };
+        if self.browser.is_none() && self.problem.is_none() {
+            match self.build(bounds, window) {
+                Ok(browser) => self.browser = Some(browser),
+                Err(message) => {
+                    let _ = self.signal.try_send(NativeEvent::Failed(message));
+                }
+            }
+        }
+        if let Some(browser) = &self.browser {
+            if let Err(error) = browser.set_bounds(bounds) {
+                tracing::warn!(%error, "workspace bounds could not change");
+            }
+            let _ = browser.set_visible(self.visible);
+        }
+    }
+
+    fn build(&self, bounds: wry::Rect, window: &Window) -> Result<wry::WebView, String> {
+        self.package.validate().map_err(|error| error.to_string())?;
+        #[cfg(target_os = "linux")]
+        gtk::init().map_err(|_| "The system webview could not start. Install WebKitGTK 4.1 and use an X11 session to open plugin workspaces.".to_owned())?;
+        let origin = origin(self.session, cfg!(target_os = "windows"));
+        let entry_url = format!("{origin}/{}", self.package.manifest.entry);
+        let navigation_url = entry_url.clone();
+        let navigated = Cell::new(false);
+        let package = Arc::clone(&self.package);
+        let client = self.client.clone();
+        let session = self.session;
+        let loaded = self.signal.clone();
+        let failed = self.signal.clone();
+        let ipc = Rc::clone(&self.ipc);
+        let builder = wry::WebViewBuilder::new()
+            .with_incognito(true)
+            .with_devtools(false)
+            .with_clipboard(false)
+            .with_permission_handler(|_| wry::PermissionResponse::Deny)
+            .with_download_started_handler(|_, _| false)
+            .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
+            .with_navigation_handler(move |url| {
+                allow_initial_navigation(&navigation_url, &url, &navigated)
+            })
+            .with_initialization_script_for_main_only(BRIDGE, false)
+            .with_ipc_handler(move |request| {
+                // Publisher scripts can call Wry's raw IPC directly. Bound that
+                // ingress before the shared Client queue, independently of JS.
+                match admit_ipc(&ipc, request.body().len()) {
+                    IpcAdmission::Forward => {
+                        if client.send(Command::Plugins(PluginCommand::Workspace(
+                            WorkspaceCommand::Request {
+                                session,
+                                message: request.into_body(),
+                            },
+                        ))).is_err() {
+                            ipc.set(IpcState::Closed);
+                            let _ = failed.try_send(NativeEvent::Failed("Sovra could not receive this workspace action. Reopen to try again; saved data is kept.".into()));
+                        }
+                    }
+                    IpcAdmission::Reject => {
+                        let _ = client.send(Command::Plugins(PluginCommand::Workspace(
+                            WorkspaceCommand::Close { session },
+                        )));
+                        let _ = failed.try_send(NativeEvent::Failed("The workspace sent too much data or too many actions at once. Reopen it to try again; saved data is kept.".into()));
+                    }
+                    IpcAdmission::Ignore => {}
+                }
+            })
+            .with_custom_protocol(SCHEME.into(), move |_, request| {
+                resource(
+                    &package,
+                    session,
+                    request.method().as_str(),
+                    &request.uri().to_string(),
+                )
+            })
+            .with_on_page_load_handler(move |event, _| {
+                if matches!(event, wry::PageLoadEvent::Finished) {
+                    let _ = loaded.try_send(NativeEvent::Loaded);
+                }
+            })
+            .with_bounds(bounds)
+            .with_visible(self.visible)
+            .with_url(&entry_url);
+        #[cfg(target_os = "macos")]
+        let builder = {
+            use wry::WebViewBuilderExtDarwin as _;
+            let failed = self.signal.clone();
+            builder.with_allow_link_preview(false).with_on_web_content_process_terminate_handler(move || {
+                let _ = failed.try_send(NativeEvent::Failed("The workspace stopped unexpectedly. Choose Reopen; your saved data is kept.".into()));
+            })
+        };
+        builder.build_as_child(window).map_err(|error| {
+            tracing::warn!(%error, "plugin workspace webview could not open");
+            "This computer's webview could not open the workspace. On Windows, install Microsoft Edge WebView2 Runtime; on Linux, use WebKitGTK 4.1 under X11. Your saved data is kept.".into()
+        })
+    }
+}
+
+impl Drop for WorkspaceView {
+    fn drop(&mut self) {
+        let _ = self.client.send(Command::Plugins(PluginCommand::Workspace(
+            WorkspaceCommand::Close {
+                session: self.session,
+            },
+        )));
+    }
+}
+
+impl Render for WorkspaceView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = design::tokens(cx);
+        let theme = design::browser_theme(window, cx);
+        if self.loaded && self.theme.as_ref() != Some(&theme) {
+            if let Some(browser) = &self.browser {
+                let _ = browser.evaluate_script(&format!("window.__sovraTheme({theme})"));
+            }
+            self.theme = Some(theme);
+        }
+        let view = cx.weak_entity();
+        v_flex()
+            .id("plugin-workspace-view")
+            .test_support()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .sovra_surface(Surface::Canvas, cx)
+            .child(
+                design::button("plugin-workspace-save-copy", "Save a copy", cx)
+                    .disabled(self.saved_data.is_none() || self.pending_copy.is_some())
+                    .accessibility_label("Save the last saved workspace data to your saved work")
+                    .on_click(cx.listener(|view, _, _, cx| view.save_copy(cx))),
+            )
+            .children((!self.copy_notice.is_empty()).then(|| {
+                div()
+                    .p(t.space.small)
+                    .sovra_text(TextRole::Caption, cx)
+                    .child(self.copy_notice.clone())
+            }))
+            .children(self.problem.as_ref().map(|message| {
+                div()
+                    .id("plugin-workspace-problem")
+                    .test_support()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p(t.space.medium)
+                    .sovra_text(TextRole::Body, cx)
+                    .child(message.clone())
+            }))
+            .children((!self.loaded && self.problem.is_none()).then(|| {
+                div()
+                    .p(t.space.small)
+                    .sovra_text(TextRole::Caption, cx)
+                    .child("Opening workspace…")
+            }))
+            .child(
+                div().relative().flex_1().min_w_0().min_h_0().child(
+                    canvas(
+                        move |bounds, window, cx| {
+                            let _ = view.update(cx, |view, _| view.place(bounds, window));
+                        },
+                        |_, (), _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                ),
+            )
+    }
+}
+
+fn origin(session: u64, windows: bool) -> String {
+    if windows {
+        format!("http://{SCHEME}.s{session}")
+    } else {
+        format!("{SCHEME}://s{session}")
+    }
+}
+
+fn allow_initial_navigation(entry: &str, url: &str, navigated: &Cell<bool>) -> bool {
+    // A second document would reset the bridge request IDs while keeping the
+    // host's session. Only the native Reopen control may create a fresh document.
+    url == entry && !navigated.replace(true)
+}
+
+fn resource(
+    package: &PluginWorkspace,
+    session: u64,
+    method: &str,
+    uri: &str,
+) -> wry::http::Response<Cow<'static, [u8]>> {
+    // WebView2's callback restores the custom scheme; the document itself uses
+    // an http origin. Use the canonical callback URI on every platform.
+    let origin = origin(session, false);
+    let path = uri
+        .strip_prefix(origin.as_str())
+        .and_then(|rest| rest.strip_prefix('/'));
+    let asset = path
+        .filter(|_| method == "GET")
+        .and_then(|path| workspace_asset_type(path).zip(package.assets.get(path)));
+    let (status, mime, bytes) = asset.map_or((404, "text/plain", Vec::new()), |(mime, text)| {
+        (200, mime, text.as_bytes().to_vec())
+    });
+    wry::http::Response::builder().status(status)
+        .header("Content-Type", mime).header("Content-Security-Policy", POLICY)
+        .header("X-Content-Type-Options", "nosniff").header("X-DNS-Prefetch-Control", "off")
+        .header("Referrer-Policy", "no-referrer")
+        .header("Access-Control-Allow-Origin", "*")
+        .header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), display-capture=(), usb=(), serial=(), bluetooth=(), payment=(), clipboard-read=(), clipboard-write=()")
+        .body(Cow::Owned(bytes)).expect("fixed valid response headers and status")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raw_browser_ipc_cannot_queue_concurrent_or_oversized_requests() {
+        let gate = Cell::new(IpcState::Ready);
+        assert_eq!(
+            admit_ipc(&gate, MAX_WORKSPACE_MESSAGE_BYTES),
+            IpcAdmission::Forward
+        );
+        assert_eq!(admit_ipc(&gate, 1), IpcAdmission::Reject);
+        assert_eq!(admit_ipc(&gate, 1), IpcAdmission::Ignore);
+        finish_ipc(&gate);
+        assert_eq!(admit_ipc(&gate, 1), IpcAdmission::Ignore);
+
+        let gate = Cell::new(IpcState::Ready);
+        assert_eq!(
+            admit_ipc(&gate, MAX_WORKSPACE_MESSAGE_BYTES + 1),
+            IpcAdmission::Reject
+        );
+        assert_eq!(admit_ipc(&gate, 1), IpcAdmission::Ignore);
+
+        let gate = Cell::new(IpcState::Ready);
+        assert_eq!(admit_ipc(&gate, 1), IpcAdmission::Forward);
+        finish_ipc(&gate);
+        assert_eq!(admit_ipc(&gate, 1), IpcAdmission::Forward);
+    }
+
+    #[test]
+    fn navigation_cannot_replace_the_document_and_reuse_its_session() {
+        let entry = "sovra-workspace://s17/workspace/index.html";
+        let navigated = Cell::new(false);
+        assert!(!allow_initial_navigation(
+            entry,
+            "https://example.com",
+            &navigated
+        ));
+        assert!(allow_initial_navigation(entry, entry, &navigated));
+        assert!(!allow_initial_navigation(entry, entry, &navigated));
+        assert!(!allow_initial_navigation(entry, "about:blank", &navigated));
+    }
+
+    #[test]
+    fn resource_server_serves_only_the_bound_packages_exact_asset_paths() {
+        let example = sovra_core::plugins::WorkspaceExample::ProjectBoard;
+        let (entry, bytes) = example.package().unwrap();
+        let package = entry.verify_package(&bytes).unwrap().workspace.unwrap();
+        for windows in [false, true] {
+            // Wry reverses its Windows http mapping before invoking the handler.
+            let origin = origin(17, false);
+            let path = format!("{origin}/workspace/index.html");
+            let reply = resource(&package, 17, "GET", &path);
+            assert_eq!(reply.status(), 200);
+            assert_eq!(
+                reply.body().as_ref(),
+                package.assets["workspace/index.html"].as_bytes()
+            );
+            assert_eq!(reply.headers()["Content-Type"], "text/html; charset=utf-8");
+            assert_eq!(reply.headers()["X-Content-Type-Options"], "nosniff");
+            assert!(
+                reply.headers()["Content-Security-Policy"]
+                    .to_str()
+                    .unwrap()
+                    .contains("connect-src 'none'")
+            );
+            assert_eq!(resource(&package, 17, "POST", &path).status(), 404);
+            if windows {
+                assert_eq!(
+                    resource(
+                        &package,
+                        17,
+                        "GET",
+                        "http://sovra-workspace.s17/workspace/index.html"
+                    )
+                    .status(),
+                    404
+                );
+            }
+            for uri in [
+                format!("{origin}/workspace/../workspace/index.html"),
+                format!("{origin}/workspace/%69ndex.html"),
+                format!("{origin}/workspace/index.html?secret=yes"),
+                format!("{origin}.attacker/workspace/index.html"),
+                "file:///etc/passwd".into(),
+                "https://example.com/workspace/index.html".into(),
+            ] {
+                assert_eq!(resource(&package, 17, "GET", &uri).status(), 404, "{uri}");
+            }
+        }
+    }
+}
