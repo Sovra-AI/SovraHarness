@@ -337,7 +337,9 @@ impl History {
                 "fix" | "perf" => history.fixes += 1,
                 _ => {}
             }
-            if prefix.ends_with('!') || subject.starts_with('💥') {
+            // A removed capability needs a minor release before 1.0 and an
+            // owner's compatibility decision afterward, even without `!`.
+            if kind == "remove" || prefix.ends_with('!') || subject.starts_with('💥') {
                 history.breaking += 1;
             }
         }
@@ -455,7 +457,7 @@ impl Status {
         }
         let reason = match (self.level, self.history) {
             (Level::Patch, _) => "patch: only fixes are waiting",
-            (_, Some(_)) => "minor: new features are waiting",
+            (_, Some(_)) => "minor: features or behavior changes are waiting",
             (_, None) => "minor: the history since the last release could not be read",
         };
         lines.push(format!("  Next       {} ({reason})", self.next));
@@ -953,6 +955,20 @@ Intro text.
     }
 
     #[test]
+    fn removal_only_batches_are_not_overlooked() {
+        let history = History::of_subjects(
+            "🔥 remove(ui): drop the My Personal AI inspector\n\
+             🔥 remove(api)!: retire an old endpoint\n",
+        );
+        assert_eq!(history.commits, 2);
+        assert_eq!(
+            history.breaking, 2,
+            "count removals once, even with a breaking marker"
+        );
+        assert_eq!(suggested_level(Some(history)), Level::Minor);
+    }
+
+    #[test]
     fn the_status_names_the_verdict_the_next_version_and_the_command() {
         let changelog = Changelog::parse(SAMPLE).unwrap();
         let history = History {
@@ -970,7 +986,7 @@ Intro text.
             "0.9.0 on 2026-11-24 (15 days ago; publication not checked)",
             "2 changelog entries under Unreleased",
             "173 commits since v0.9.0 (87 features, 38 fixes)",
-            "0.10.0 (minor: new features are waiting)",
+            "0.10.0 (minor: features or behavior changes are waiting)",
             "`cargo xtask release`",
         ] {
             assert!(text.contains(needle), "missing `{needle}` in:\n{text}");

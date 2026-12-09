@@ -134,7 +134,8 @@ tag can publish.
    (`gh run list --workflow ci.yml --branch main --limit 1`). The release reruns
    CI on its own commit and publishes nothing if that fails, hours later.
 2. Run `cargo xtask release`. It picks the version from the commits since the
-   last release (any `feat` makes it minor, otherwise patch); pass `patch`,
+   last release (`feat`, `remove` or a breaking marker makes it minor before
+   1.0; fixes alone make it patch); pass `patch`,
    `minor` or `major` to choose, and `--dry-run` to look first. It sets the
    version in `Cargo.toml` and `Cargo.lock`, moves everything under
    **Unreleased** to `## [X.Y.Z] — date` (today in UTC) and moves the compare
