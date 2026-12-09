@@ -69,7 +69,7 @@ detection; those are therefore not parity requirements.
 | Automatic titles, rename | yes | Done |
 | `/rename` with no title regenerates | none | Missing |
 | Undo (stage revert to last prompt, put prompt back) / redo | **Undo changes** restores files only; no redo | Partial (S06) |
-| Revert to a chosen message | runtime `RevertTo`, no button | Partial (S06) |
+| Revert to a chosen message | **Go back** on each request: files, conversation and model history return to before it | Done (S06); no redo yet |
 | Fork at a message | none | Missing (S08) |
 | Timeline / jump to message | none | Missing (S08) |
 | Export Markdown/JSON, copy transcript, import | Markdown export and copy; no JSON or import | Partial (S08) |

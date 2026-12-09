@@ -118,6 +118,10 @@ pub struct CodeTranscript {
     /// Tokens and cost so far, as `OpenCode` shows a session's usage.
     #[serde(default)]
     pub usage: super::usage::SessionUsage,
+    /// Absolute positions of the prompts that started a request: the points the
+    /// conversation can go back to.
+    #[serde(default)]
+    pub request_starts: Vec<usize>,
     /// What the model's stream was last doing, for the status while it works.
     /// Never saved: a restored session is waiting, not mid-stream.
     #[serde(skip)]
@@ -426,6 +430,12 @@ impl CodeTranscript {
             undoable: false,
             // Tokens already spent stay spent.
             usage: self.usage.clone(),
+            request_starts: self
+                .request_starts
+                .iter()
+                .copied()
+                .filter(|start| *start < cursor)
+                .collect(),
             live: Live::Deciding,
         })
     }
@@ -472,6 +482,10 @@ impl CodeTranscript {
     }
 
     pub(super) fn start(&mut self, prompt: &str) {
+        // A `!command` is not a request to the helper and has no way back.
+        if !prompt.starts_with('!') {
+            self.request_starts.push(self.cursor());
+        }
         self.push(CodeEntry::Prompt(prompt.to_owned()));
         self.running = true;
         self.undoable = false;

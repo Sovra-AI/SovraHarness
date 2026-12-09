@@ -57,6 +57,9 @@ impl CodeView {
             .min_w_0()
             .gap(t.space.medium);
         let entries = transcript.map(|t| t.entries.as_slice()).unwrap_or_default();
+        let removed = transcript.map_or(0, |t| t.removed_entries);
+        let running = transcript.is_some_and(|t| t.running);
+        let starts: &[usize] = transcript.map_or(&[], |t| t.request_starts.as_slice());
         let question = self
             .shell
             .upgrade()
@@ -75,6 +78,27 @@ impl CodeView {
                     .w_full()
                     .min_w_0()
                     .justify_end()
+                    .items_center()
+                    .gap(t.space.compact)
+                    // Every request can be gone back to, as OpenCode reverts a message.
+                    .children((!running && starts.contains(&(removed + index))).then(|| {
+                        let (session_id, entry) = (session_id.to_owned(), removed + index);
+                        design::button(("code-go-back", entry), "", cx)
+                            .ghost()
+                            .small()
+                            .icon(IconName::Undo2)
+                            .accessibility_label("Go back to before this request")
+                            .tooltip("Puts the files and the conversation back as they were before this request.")
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.dispatch(
+                                    CodeCommand::RevertToEntry {
+                                        session_id: session_id.clone(),
+                                        entry,
+                                    },
+                                    cx,
+                                );
+                            }))
+                    }))
                     .child(
                         div()
                             .id(("code-prompt", index))

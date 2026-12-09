@@ -429,6 +429,32 @@ fn a_steered_message_joins_the_running_turn_and_the_inbox_clears() {
 }
 
 #[test]
+fn only_requests_to_the_helper_can_be_gone_back_to() {
+    let mut state = CodeState::default();
+    for prompt in ["Make it blue", "!ls", "Now add tests"] {
+        state.apply(&CodeEvent::TurnStarted {
+            session_id: "s1".into(),
+            prompt: prompt.into(),
+        });
+        state.apply(&CodeEvent::Steered {
+            session_id: "s1".into(),
+            prompt: "and quickly".into(),
+        });
+        state.apply(&CodeEvent::TurnEnded {
+            session_id: "s1".into(),
+            error: None,
+            undoable: false,
+        });
+    }
+    let transcript = &state.transcripts["s1"];
+    // Each round is a prompt, a steer and the turn's end; of the three prompts
+    // (0, 3 for `!ls`, 6) only the two requests count.
+    assert_eq!(transcript.request_starts, [0, 6]);
+    let rewound = transcript.rewound(6, Vec::new()).unwrap();
+    assert_eq!(rewound.request_starts, [0]);
+}
+
+#[test]
 fn manual_compaction_marks_busy_without_inventing_a_user_turn() {
     let mut state = CodeState::default();
     state.apply(&CodeEvent::TurnStarted {

@@ -15,6 +15,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Code: go back to any earlier request.** Each request in the conversation has a
+  **Go back** arrow (once the helper is idle) that puts the files, the conversation and
+  the helper's memory back as they were before it, as OpenCode reverts a message.
+
 - **Code: usage and cost.** Each turn's tokens (sent, written, cached, thinking) are
   added up per project, priced from the model catalogue when it lists prices, and shown
   in the status bar with how full the context is; `/usage` gives the breakdown, as

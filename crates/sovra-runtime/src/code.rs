@@ -246,6 +246,7 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::Compact { session_id }
         | CodeCommand::Undo { session_id }
         | CodeCommand::RevertTo { session_id, .. }
+        | CodeCommand::RevertToEntry { session_id, .. }
         | CodeCommand::Archive { session_id }
         | CodeCommand::Resume { session_id }
         | CodeCommand::NewWorktree { session_id, .. }
@@ -1085,6 +1086,19 @@ impl Actor {
                 arguments,
             } => self.run_slash(session_id, &name, &arguments).await?,
             CodeCommand::RevertTo { session_id, turn } => {
+                self.pause_goal(
+                    &session_id,
+                    "Paused because you requested an earlier version.",
+                )
+                .await?;
+                self.revert_to(&session_id, turn).await?;
+            }
+            CodeCommand::RevertToEntry { session_id, entry } => {
+                let turn = self
+                    .live
+                    .get(&session_id)
+                    .and_then(|live| live.shared.turn_at(entry))
+                    .ok_or("That message has no saved point to go back to.")?;
                 self.pause_goal(
                     &session_id,
                     "Paused because you requested an earlier version.",

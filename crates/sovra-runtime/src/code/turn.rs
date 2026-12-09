@@ -216,6 +216,14 @@ impl Shared {
         });
     }
 
+    /// The request whose saved point starts at transcript position `cursor`.
+    pub(super) fn turn_at(&self, cursor: usize) -> Option<u32> {
+        lock(&self.rewind_points)
+            .iter()
+            .find(|point| point.cursor == cursor)
+            .map(|point| point.turn)
+    }
+
     pub(super) fn rewind_point(&self, turn: u32) -> Option<super::store::RewindPoint> {
         lock(&self.rewind_points)
             .iter()
