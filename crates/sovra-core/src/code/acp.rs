@@ -15,7 +15,9 @@ use super::engine::{EngineChoice, EngineOption, MAX_ENGINE_CHOICES, MAX_ENGINE_O
 use super::path::{ProjectPath, resolve};
 use super::permissions::ToolAction;
 use super::tools::{CodeToolRequest, MAX_TODOS, TodoItem, TodoStatus};
-use super::turns::{CallKind, CallState, CodeAnswer, CodeCall, output_tail};
+use super::turns::{
+    CallKind, CallState, CodeAnswer, CodeCall, CodeEntry, CodeTranscript, output_tail,
+};
 
 /// The protocol's major version this client speaks.
 pub const PROTOCOL_VERSION: u64 = 1;
@@ -362,6 +364,43 @@ pub fn stop_notice(result: &Value) -> Option<String> {
         "refusal" => Some("The helper declined this request.".into()),
         _ => None,
     }
+}
+
+/// Messages kept, and characters kept of each, when a project's conversation so far
+/// is told to an engine that has just joined it.
+const RECAP_MESSAGES: usize = 12;
+const RECAP_MESSAGE_CHARS: usize = 600;
+
+/// What was said in the project before this engine joined, so choosing another
+/// helper part-way never means explaining everything again. `None` for a new
+/// project. The engine has not seen the steps themselves, only the words.
+pub fn recap(transcript: &CodeTranscript) -> Option<String> {
+    let mut said: Vec<String> = transcript
+        .entries
+        .iter()
+        .rev()
+        .filter_map(|entry| match entry {
+            CodeEntry::Prompt(text) if !text.trim().is_empty() => {
+                Some(format!("Person: {}", clamp(text, RECAP_MESSAGE_CHARS)))
+            }
+            CodeEntry::Reply { text, .. } if !text.trim().is_empty() => {
+                Some(format!("Helper: {}", clamp(text, RECAP_MESSAGE_CHARS)))
+            }
+            CodeEntry::Prompt(_)
+            | CodeEntry::Reply { .. }
+            | CodeEntry::Call(_)
+            | CodeEntry::Notice { .. } => None,
+        })
+        .take(RECAP_MESSAGES)
+        .collect();
+    if said.is_empty() {
+        return None;
+    }
+    said.reverse();
+    Some(format!(
+        "For context only: this is what the person and another coding helper said earlier in this project. The files already reflect that work; do not redo it.\n\n{}",
+        said.join("\n\n")
+    ))
 }
 
 /// Something an engine's update means for the Code page.

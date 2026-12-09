@@ -148,7 +148,7 @@ fn client_info() -> ClientConfig {
 
 /// Finds `name` on `PATH`; on Windows also tries `.exe`, `.cmd` and `.bat`
 /// (`npx` is `npx.cmd` there and is not found without its extension).
-fn resolve_program(name: &str, search_path: Option<&OsString>) -> OsString {
+pub(crate) fn resolve_program(name: &str, search_path: Option<&OsString>) -> OsString {
     if name.contains(['/', '\\']) {
         return OsString::from(name);
     }

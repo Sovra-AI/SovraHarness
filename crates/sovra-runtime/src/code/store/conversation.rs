@@ -27,6 +27,10 @@ pub(in crate::code) struct Conversation {
     pub(in crate::code) shown_instructions: BTreeSet<String>,
     #[serde(default)]
     pub(in crate::code) notices: Vec<String>,
+    /// Another engine's own conversation for this project: the engine's id and
+    /// its session id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::code) engine_session: Option<(String, String)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

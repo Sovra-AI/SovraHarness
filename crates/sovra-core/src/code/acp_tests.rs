@@ -611,3 +611,30 @@ fn long_labels_are_clamped_and_kept_on_one_line() {
     assert!(!long.summary.contains('\n'));
     assert!(long.summary.ends_with('…'));
 }
+
+#[test]
+fn a_helper_that_joins_later_is_told_what_was_said_but_not_shown_the_steps() {
+    use crate::code::{CodeEntry, CodeTranscript};
+
+    assert_eq!(recap(&CodeTranscript::default()), None);
+    let mut transcript = CodeTranscript::default();
+    transcript.entries = vec![
+        CodeEntry::Prompt("Make a shop page".into()),
+        CodeEntry::Reply {
+            text: "Done: shop.html lists the products.".into(),
+            thinking: "secret reasoning".into(),
+        },
+        CodeEntry::Notice {
+            text: "Stopped.".into(),
+            error: true,
+        },
+        CodeEntry::Prompt("x".repeat(5_000)),
+    ];
+    let told = recap(&transcript).expect("a recap");
+    assert!(told.contains("Person: Make a shop page"));
+    assert!(told.contains("Helper: Done: shop.html"));
+    assert!(!told.contains("secret reasoning"));
+    assert!(!told.contains("Stopped."));
+    assert!(told.len() < 2_000, "long messages are clamped");
+    assert!(told.find("Make a shop page") < told.find("Helper: Done"));
+}
