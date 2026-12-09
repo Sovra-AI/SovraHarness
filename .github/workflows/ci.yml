@@ -128,7 +128,7 @@ jobs:
       - run: cargo nextest run --locked --package sovra-app --package sovra-mesh --lib --test two_computers --profile nearby
 
   compile:
-    name: Check Windows production targets (${{ matrix.os }})
+    name: Compile (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -144,9 +144,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Tests compile and run in the macOS/Linux jobs. Keep this Windows check
-      # focused on the shipped libraries and binaries instead of rebuilding tests.
-      - run: cargo check --workspace --locked --lib --bins
+      - run: cargo check --workspace --locked --all-targets
 
   workflows:
     name: Workflows
