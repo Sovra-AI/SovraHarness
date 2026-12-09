@@ -47,8 +47,8 @@ Sovra follows [Semantic Versioning](https://semver.org/). There is one version:
 `version` under `[workspace.package]` in the root `Cargo.toml`. Every crate, the
 installers and the update feeds take it from there.
 
-- **It names the last release.** It changes only in a release commit. Work in
-  between is recorded under **Unreleased** in the [changelog](../CHANGELOG.md),
+- **It names the prepared or released version.** It changes only in a release
+  commit. Work in between is recorded under **Unreleased** in the [changelog](../CHANGELOG.md),
   which follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Before 1.0.0** (now): a release with a new feature, a removal or changed
   behaviour is a minor version (`0.9.0 → 0.10.0`). A release with only fixes is a
@@ -57,10 +57,11 @@ installers and the update feeds take it from there.
 - **1.0.0 and every major version after it** is the owner's decision, never an
   agent's or a tool's. From 1.0.0 on, a breaking change needs a major version.
 - **A version is published once.** A tag or a published release is never moved,
-  replaced or reused. A bad release is followed by a patch release. GitHub
-  enforces this for the repository: published releases are
-  [immutable](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases),
-  and a ruleset stops `v*` tags being moved or deleted.
+  replaced or reused. A bad release is followed by a patch release. The publishing
+  workflow refuses to replace public assets, including an incomplete public release. GitHub
+  [release immutability](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
+  and tag rulesets provide additional protection when enabled; do not assume
+  repository settings have been configured.
 - Plain `X.Y.Z` only: no pre-release or build suffix, and never the branch name.
 
 `cargo xtask check-release` (part of `cargo xtask ci` and the Lint job) fails when
@@ -68,36 +69,55 @@ installers and the update feeds take it from there.
 
 ## When to release
 
-Changes on `main` reach nobody until a release is cut, and nothing breaks when
-nobody cuts one. That is how 0.9.0 stayed the only download for fifteen days
-while 173 commits waited. Small, frequent releases are also the safer ones:
-[DORA's research](https://dora.dev/capabilities/working-in-small-batches/) finds
-that working in small batches predicts delivery performance and counters the
-instability that fast AI-assisted change brings. So releases follow a rhythm
-instead of waiting for someone to feel that it is time:
+Changes on `main` reach download users only when a release is published. Readiness
+requires finished changes and passing checks, not just elapsed time.
 
 | Situation | What to do |
 | --- | --- |
-| A fix for something broken in the published download is on `main` | Release the same day |
-| A finished feature is on a green `main` | Release whenever you like; there is nothing to wait for |
-| Changes have waited 7 days since the last release | **Due.** Cut the release as part of the task in hand |
-| Changes have waited 14 days | **Overdue.** Cut it before starting anything else |
-| Nothing is under **Unreleased** | Nothing to release. Never bump the version for its own sake |
+| A fix for a published problem is on green `main` | Prepare a patch promptly; the watcher checks daily |
+| A finished feature is on green `main` | A reviewed release can be prepared immediately |
+| A feature batch has waited 7 days since publication | Prepare a release pull request |
+| Changes have waited 14 days | Review the delay and resolve blockers; failing checks still block publication |
+| Nothing is waiting, or only documentation changed | Keep the existing download version |
 
-At most one release a day: each one builds three platforms for hours, and a
-second push while one is building only queues.
+The watcher prepares at most one release per UTC day. Set repository variable
+`RELEASE_HOLD=true` to hold automatic preparation during an incident or freeze.
+A critical fix can be prepared manually sooner after its checks pass.
 
-Three things say when a release is due, so it cannot go unnoticed again:
+### Persistent release watcher
 
-- `cargo xtask release-status` prints the verdict, what is waiting and the next
-  version. It needs no network.
-- `cargo xtask ci` ends with the same lines, so everyone who runs the gate sees
-  them. They inform and never fail the gate: the same commit must not pass one
-  day and fail the next.
-- [release-due.yml](../.github/workflows/release-due.yml) asks the same question
-  on GitHub every day. While a release is due it keeps one open issue labelled
-  `release-due`, assigned to the people in the `RELEASE_DUE_ASSIGNEES` repository
-  variable, and closes it once the release is out. It never bumps or publishes.
+[release-due.yml](../.github/workflows/release-due.yml) checks daily at 05:17 UTC
+(12:17 Asia/Bangkok), or on manual dispatch. GitHub can delay scheduled runs.
+It runs `cargo xtask release-watch`, which verifies:
+
+- The checkout is the current `main` SHA and its latest CI attempt passed.
+- The recorded version is the latest published stable release, all files in the
+  packaging inventory exist, and all three Velopack feeds name that version.
+- The published tag is an ancestor, the proposed tag is unused, and no draft,
+  release build or release pull request is already in progress.
+- There are unreleased feature/fix commits, the actual publication date makes
+  them due, and no owner decision about a stable major release is needed.
+
+Unavailable evidence stops preparation. A changelog heading or tag alone never
+proves publication. Offline `cargo xtask release-status` and the summary after
+`cargo xtask ci` are advisory and say publication has not been checked. They
+use changelog dates; the watcher uses GitHub's actual publication date.
+
+When ready, the workflow rechecks after acquiring a runner, creates its own
+worktree, and uses `cargo xtask release` to prepare exactly the manifest,
+lockfile and changelog on `automation/release-X.Y.Z`. It opens one PR and
+explicitly dispatches CI for that commit. It never merges or publishes.
+Review the new revision's results and installation evidence before merging;
+the existing Release workflow gates publication on CI again.
+
+To activate it, merge this workflow into `main` and enable **Settings → Actions
+→ General → Workflow permissions → Allow GitHub Actions to create and approve
+pull requests**. No workflow approves a PR, and no personal access token is
+required. Bot-created PR checks can require approval, so CI is dispatched
+explicitly as described in
+[GitHub's trigger rules](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
+Check the first manual run and its summary before relying on the schedule.
+A failed dispatch or API call is a failed workflow, not a successful check.
 
 ## Cut a release
 
@@ -124,9 +144,9 @@ Three things say when a release is due, so it cannot go unnoticed again:
    git push origin HEAD:main
    ```
 
-5. Watch the Release run (`gh run watch`). When it finishes,
-   `cargo xtask release-status` says nothing is waiting and the `release-due`
-   issue closes itself within a day.
+5. Watch the Release run (`gh run watch`). Verify its published files and feeds;
+   `cargo xtask release-watch` checks online evidence. An empty **Unreleased**
+   section alone does not prove that publishing succeeded.
 6. Before pointing many people at a release, install-test the packages on their
    target systems (normal startup, credential storage, Development mode starting
    off) and verify the signatures, as described under [Signing](#signing).
@@ -144,9 +164,9 @@ jobs on that revision while it builds the three release executables, and
 publishes only if they pass. The tag is tied to the commit that built the
 packages. Later commits with the same version skip packaging. A matching
 `vX.Y.Z` tag runs the same workflow when the tag equals `v` plus that package
-version. A release that already has the macOS, Windows, and Linux executables is
-not published again. A version whose release is missing or unfinished (an
-earlier run failed) is built again by the next push. Do not bump the version on
+version. A complete public release is never published again. Missing releases and
+unfinished drafts may be retried. An incomplete public release requires a new
+version; its existing assets are never replaced. Do not bump the version on
 a push that does not publish executables.
 
 Before building, each platform runs `cargo xtask fetch-embedder` for the model

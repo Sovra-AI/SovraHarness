@@ -15,6 +15,13 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Release preparation checks what people can actually download.** A daily
+  GitHub check prepares one release pull request when fixes are due or a feature
+  batch has waited seven days. It checks the published installers and update
+  feeds, passing CI for the current main commit, and any release already in
+  progress. It never merges or publishes. Offline status distinguishes recorded
+  versions from verified publication; published files are never replaced.
+
 ## [0.10.0] — 2026-12-09
 
 - **A release can no longer stall unnoticed.** Finished changes reach nobody until

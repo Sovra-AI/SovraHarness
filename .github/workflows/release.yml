@@ -339,6 +339,23 @@ jobs:
         run: |
           version="$VERSION"
           tag="v$version"
+          read -r -a required <<< "${RELEASE_ASSETS//@VERSION@/$version}"
+          # Only unfinished drafts may retry: never replace a public asset.
+          if existing=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" 2> lookup.err); then
+            if jq -e '.draft == false' <<< "$existing" > /dev/null; then
+              for name in "${required[@]}"; do
+                if ! jq -e --arg name "$name" '.assets[] | select(.name == $name and .state == "uploaded" and .size > 0)' <<< "$existing" > /dev/null; then
+                  echo "::error::Published $tag is incomplete. Prepare a new version; published assets are never replaced."
+                  exit 1
+                fi
+              done
+              echo "$tag is already public and complete; leaving it unchanged."
+              exit 0
+            fi
+          elif ! grep -q 'HTTP 404' lookup.err; then
+            cat lookup.err
+            exit 1
+          fi
           # Velopack otherwise creates a tag at the current default branch tip,
           # which can move while the three packages are building.
           sha=$(git rev-parse HEAD)
@@ -352,7 +369,6 @@ jobs:
           fi
           # The same list the prepare job checks (RELEASE_ASSETS at the top).
           # A tag with no assets, or with only some of these, is not updated yet.
-          read -r -a required <<< "${RELEASE_ASSETS//@VERSION@/$version}"
           uploaded_assets() {
             gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets \
               --jq '.assets[] | select(.state == "uploaded" and .size > 0) | .name'
