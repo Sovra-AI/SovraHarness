@@ -72,7 +72,7 @@ pub fn default_sovra_srx_agents() -> Vec<SpecialistAgentSpec> {
             "DeepResearchAgent",
             "deep_research",
             "Deep Research Pipeline",
-            "Multi-source investigation via /deep-research: a live in-chat board of research goals, then a saved research document (never a solo chat dump).",
+            "A sourced report on a question you care about. A board in the chat shows the work as it happens, then the report is saved. Ask for a short overview, a detailed report, or a very detailed one.",
             false,
             ModelTier::Deep,
         ),
