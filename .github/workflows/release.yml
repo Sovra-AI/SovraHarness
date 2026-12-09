@@ -320,10 +320,20 @@ jobs:
                      --notaryProfile velopack-profile --keychain "$RUNNER_TEMP/app-signing.keychain-db")
             fi
           fi
-          if [[ "$RUNNER_OS" == "Windows" && "$HAS_WIN_SIGNING" == "true" ]]; then
-            ARGS+=(--azureTrustedSignFile packaging/windows/artifact-signing.json)
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            # The executable imports VCRUNTIME140.dll. Developer runners already
+            # have it, but a person's computer may need the Microsoft runtime.
+            ARGS+=(--framework vcredist145-x64)
+            if [[ "$HAS_WIN_SIGNING" == "true" ]]; then
+              ARGS+=(--azureTrustedSignFile packaging/windows/artifact-signing.json)
+            fi
           fi
           vpk "${ARGS[@]}"
+
+      - name: Verify the packaged Windows runtime prerequisite
+        if: runner.os == 'Windows'
+        shell: bash
+        run: python3 .github/scripts/check_windows_runtime.py target/dist vcredist145-x64
 
       - name: Remove temporary keychain
         if: always() && runner.os == 'macOS'
