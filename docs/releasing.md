@@ -41,6 +41,30 @@ A version bump on `main`, or a matching `vX.Y.Z` tag, packages macOS `sovra` on
 That workflow does not provide the full local architecture matrix. Build each
 installer on its target OS.
 
+### Windows runtime prerequisite
+
+The Windows executable imports `VCRUNTIME140.dll`, which is supplied by the
+Microsoft Visual C++ Redistributable rather than Windows itself. Both packaging
+paths declare Velopack's `vcredist145` prerequisite for the target architecture:
+`vcredist145-x64` in CI, and x64 or ARM64 in `cargo xtask dist`. This is the
+Visual Studio 2026 runtime family used by `windows-latest`; the pinned Velopack
+CLI supports it. Setup downloads it from Microsoft and installs it before
+running the app's installation hooks. Missing-runtime setup needs internet
+access and may require administrator approval or a restart. Keep Velopack's
+confirmation and failure handling intact.
+
+The portable ZIP and standalone `sovra.exe` do not run setup. Install the
+[Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)
+for the app's architecture before using those downloads. Prefer the main
+Windows setup download for first use.
+
+The Release workflow reads the generated package manifest and fails if its
+runtime prerequisite is missing. A successful launch on a developer runner
+alone cannot establish that setup works without the runtime already installed.
+Before distribution, exercise both the runtime-present and runtime-missing
+installation paths on disposable Windows machines. See
+[Velopack bootstrapping](https://docs.velopack.io/packaging/bootstrapping).
+
 ## Versioning
 
 Sovra follows [Semantic Versioning](https://semver.org/). There is one version:
