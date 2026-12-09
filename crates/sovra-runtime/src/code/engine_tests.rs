@@ -99,6 +99,7 @@ fn start<'a>(
         servers,
         spawner,
         version: "1.2.3",
+        home: None,
     }
 }
 
@@ -745,6 +746,7 @@ async fn live_engine_searches_knowledge_and_writes_a_file() {
         servers: &servers,
         spawner: &handle,
         version: env!("CARGO_PKG_VERSION"),
+        home: None,
     })
     .await
     .expect("the engine started");

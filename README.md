@@ -102,8 +102,8 @@ Sovra server in the middle.
 Plugins teach Sovra new things. Install one with a single click, add any from
 GitHub, or make your own.
 
-Three of them bring another coding helper: **Claude**, **Codex** and **Grok**. Install
-one, sign in, and choose it under **More → Who does the coding** in any Code project.
+Four of them bring another coding helper: **Claude**, **Codex**, **Grok** and
+**OpenCode**. Type `/coding-helper Claude` and Sovra sets it up and switches to it.
 
 A plugin's code runs in a sealed box, and Sovra asks before it does anything on
 your computer.

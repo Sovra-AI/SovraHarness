@@ -105,6 +105,30 @@ pub const ENGINES: &[CodeEngine] = &[
         setup_prompt: "Set up Grok as my coding helper on this computer.",
         sign_in_hint: "Grok isn't signed in on this computer yet. Open Plugins, choose Grok, and press Sign in.",
     },
+    CodeEngine {
+        id: "opencode",
+        name: "OpenCode",
+        maker: "Anomaly",
+        summary: "An open coding helper that works with many AI services. Uses the ones you connect in it.",
+        plugin: "Sovra-AI/sovra-opencode",
+        launches: &[EngineLaunch {
+            program: "opencode",
+            args: &["acp"],
+        }],
+        setup_skill: "set-up-opencode",
+        setup_prompt: "Set up OpenCode as my coding helper on this computer.",
+        sign_in_hint: "OpenCode has no AI service connected yet. Open Plugins, choose OpenCode, and press Sign in.",
+    },
+];
+
+/// Folders under the person's home folder where these helpers install themselves.
+/// Sovra looks here as well as on the `PATH` it read when it started, so a helper
+/// set up a moment ago is found without restarting Sovra.
+pub const INSTALL_FOLDERS: &[&str] = &[
+    ".local/bin",
+    ".grok/bin",
+    ".opencode/bin",
+    ".npm-global/bin",
 ];
 
 /// The skill that chooses who does the coding: `/coding-helper claude`.
@@ -138,10 +162,11 @@ pub fn helper_choice(arguments: &str) -> HelperChoice {
     ]) {
         return HelperChoice::Choose(None);
     }
-    let known: [(&str, &[&str]); 3] = [
+    let known: [(&str, &[&str]); 4] = [
         ("claude", &["claude", "claude code", "anthropic"]),
         ("codex", &["codex", "openai", "chatgpt"]),
         ("grok", &["grok", "grok build", "xai"]),
+        ("opencode", &["opencode", "open code", "open-code"]),
     ];
     for (id, names) in known {
         if named(names)

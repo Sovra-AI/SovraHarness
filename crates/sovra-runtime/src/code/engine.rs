@@ -50,8 +50,11 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// Which engines have their program on this computer, by id.
-pub(super) async fn found(environment: Option<&LoginEnvironment>) -> Vec<String> {
-    let path = search_path(environment).await;
+pub(super) async fn found(
+    environment: Option<&LoginEnvironment>,
+    home: Option<&std::path::Path>,
+) -> Vec<String> {
+    let path = search_path(environment, home).await;
     tokio::task::spawn_blocking(move || {
         ENGINES
             .iter()
@@ -63,11 +66,26 @@ pub(super) async fn found(environment: Option<&LoginEnvironment>) -> Vec<String>
     .unwrap_or_default()
 }
 
-async fn search_path(environment: Option<&LoginEnvironment>) -> Option<OsString> {
-    match environment {
+/// Where programs are looked for: the person's `PATH`, then the folders these
+/// helpers install themselves into, which a `PATH` read when Sovra started does
+/// not have yet for a helper set up a moment ago.
+async fn search_path(
+    environment: Option<&LoginEnvironment>,
+    home: Option<&std::path::Path>,
+) -> Option<OsString> {
+    let path = match environment {
         Some(environment) => environment.search_path().await,
         None => std::env::var_os("PATH"),
-    }
+    };
+    let Some(home) = home else {
+        return path;
+    };
+    let folders = path.iter().flat_map(std::env::split_paths).chain(
+        sovra_core::code::engine::INSTALL_FOLDERS
+            .iter()
+            .map(|folder| home.join(folder)),
+    );
+    std::env::join_paths(folders).ok().or(path)
 }
 
 /// The first of an engine's launch commands whose program exists, resolved.
@@ -380,6 +398,8 @@ pub(super) struct Start<'a> {
     pub(super) servers: &'a [ToolServer],
     pub(super) spawner: &'a tokio::runtime::Handle,
     pub(super) version: &'a str,
+    /// The person's home folder, for helpers installed since Sovra started.
+    pub(super) home: Option<&'a std::path::Path>,
 }
 
 impl EngineSession {
@@ -389,7 +409,7 @@ impl EngineSession {
         start: Start<'_>,
     ) -> Result<(Self, Vec<sovra_core::code::engine::EngineOption>), String> {
         let engine = start.engine;
-        let path = search_path(start.environment).await;
+        let path = search_path(start.environment, start.home).await;
         let found = tokio::task::spawn_blocking(move || launch(engine, path.as_ref()))
             .await
             .ok()

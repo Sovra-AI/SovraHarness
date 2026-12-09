@@ -14,9 +14,9 @@ package version.
 
 ## [Unreleased]
 
-- **Choose who does the coding: Sovra, Claude, Codex or Grok.** Under **More** in a Code
-  project, **Who does the coding** lists Sovra's own helper beside Claude (Anthropic),
-  Codex (OpenAI) and Grok (xAI). Add the one you want from **Plugins → Made by Sovra**,
+- **Choose who does the coding: Sovra, Claude, Codex, Grok or OpenCode.** Under **More**
+  in a Code project, **Who does the coding** lists Sovra's own helper beside Claude
+  (Anthropic), Codex (OpenAI), Grok (xAI) and OpenCode. Add the one you want from **Plugins → Made by Sovra**,
   where **Set up** installs it and **Sign in** signs you in with its maker; Sovra never
   sees your password or key. Everything on the Code page works the same whoever codes:
   each step and change is shown, **Ask first**, **Edits allowed**, **Plan only** and
@@ -24,12 +24,19 @@ package version.
   **Stop** stops it and **Undo** puts the files back. The helper's own model choices
   take the place of Sovra's model picker. A helper that is not set up yet says so with
   one button. Goals and summarising the conversation stay with Sovra's own helper.
-  Changing to Claude, Codex or Grok part-way tells it what was said so far. Sovra talks to these
-  helpers over the open Agent Client Protocol, so one piece of Sovra serves all three.
+  Changing to another helper part-way tells it what was said so far. Sovra talks to these
+  helpers over the open Agent Client Protocol, so one piece of Sovra serves them all.
+- **Type `/coding-helper Claude` and it just works.** The new skill chooses who does
+  the coding in the open project from chat, from the Skills page or from Code's own
+  message box (`/coding-helper` on its own shows the choice). If the helper you name
+  is not on this computer yet, Sovra adds its plugin and starts its set-up in chat
+  with nothing more to press; each install step still asks first. The **Set up**
+  button under More does the same. A helper installed a moment ago is found without
+  restarting Sovra.
 - **Every coding helper can look things up in what Sovra remembers.** Sovra's own
   helper searched memory by exact words only; it now searches the way chat does, by
   meaning as well as by words, and honours the remembering switch and corrections.
-  Claude, Codex and Grok get the same search, shown as the same **Search memory** step
+  Claude, Codex, Grok and OpenCode get the same search, shown as the same **Search memory** step
   and never needing approval, through a tool server on this computer only that is
   protected by a secret made fresh each time Sovra starts.
 - **A coding project started from chat asks where to save it first.** Ask chat

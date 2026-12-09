@@ -2642,8 +2642,9 @@ impl Actor {
             .as_ref()
             .map(crate::terminal::CommandHost::environment);
         let events = self.events.clone();
+        let home = self.config.as_ref().and_then(|config| config.home.clone());
         self.spawner.spawn(async move {
-            let engines = engine::found(environment.as_ref()).await;
+            let engines = engine::found(environment.as_ref(), home.as_deref()).await;
             let _ = events.try_send(Event::Code(CodeEvent::EnginesFound { engines }));
         });
     }
@@ -2792,6 +2793,7 @@ impl Actor {
             .iter()
             .map(knowledge::Server::tool)
             .collect();
+        let home = self.config.as_ref().and_then(|config| config.home.clone());
         let earlier = self.events.transcript(&session_id, None);
         if !automatic {
             self.paused_background.remove(&session_id);
@@ -2867,6 +2869,7 @@ impl Actor {
                         servers: &servers,
                         spawner: &task_spawner,
                         version: env!("CARGO_PKG_VERSION"),
+                        home: home.as_deref(),
                     })
                     .await;
                     match start {

@@ -1324,7 +1324,7 @@ impl CodeView {
             1,
             (
                 HELPER_SKILL.into(),
-                "Choose who does the coding · Sovra, Claude, Codex or Grok".into(),
+                "Choose who does the coding · Sovra, Claude, Codex, Grok or OpenCode".into(),
             ),
         );
         let mut seen = BTreeSet::new();
@@ -2335,8 +2335,8 @@ impl CodeView {
                 )
             } else {
                 format!(
-                    "{} uses your own {} sign-in. Sovra's permission setting still decides what it may do.",
-                    engine.name, engine.maker
+                    "{} uses the sign-in you set up in it. Sovra's permission setting still decides what it may do.",
+                    engine.name
                 )
             };
             let mut hint = h_flex()

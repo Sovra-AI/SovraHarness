@@ -176,8 +176,14 @@ To stop or limit fetching, add a `webfetch` rule to the project's `opencode.json
 ## Choose who does the coding
 
 Sovra's own helper does the coding unless you choose another. Under **More**, **Who
-does the coding** lists it beside **Claude** (Anthropic), **Codex** (OpenAI) and
-**Grok** (xAI).
+does the coding** lists it beside **Claude** (Anthropic), **Codex** (OpenAI),
+**Grok** (xAI) and **OpenCode**.
+
+The quickest way is to type it: `/coding-helper Claude` in chat or in Code's own
+message box chooses Claude for the open project (`/coding-helper` on its own shows
+the choice, and `/coding-helper Sovra` goes back). If that helper is not on this
+computer yet, Sovra adds its plugin and starts its set-up in chat by itself; each
+install step still shows its approval card. By hand, the same steps are:
 
 1. Open **Plugins → Made by Sovra** and install the one you want.
 2. Press **Set up**. Sovra installs the helper's own program, asking first.
@@ -186,7 +192,9 @@ does the coding** lists it beside **Claude** (Anthropic), **Codex** (OpenAI) and
 4. In a Code project, open **More** and choose it under **Who does the coding**.
 
 A helper that is not on this computer yet is marked *not set up yet* in the list, and
-choosing it shows one button that takes you to Plugins.
+choosing it shows one **Set up** button that does all of the above for you in chat.
+Sovra also looks in the folders these helpers install themselves into, so one set up
+a moment ago is found without restarting Sovra.
 
 What stays the same whoever codes:
 
@@ -229,6 +237,7 @@ plugin, so a changed plugin can never make Sovra start a different program.
 | Claude | `claude-agent-acp`, or `npx -y @agentclientprotocol/claude-agent-acp@0.115.1` |
 | Codex | `codex-acp`, or `npx -y @agentclientprotocol/codex-acp@2.13.0` |
 | Grok | `grok agent stdio` |
+| OpenCode | `opencode acp` |
 
 The protocol messages and the mapping from a helper's updates to Code's steps, changes,
 plans and approval cards are pure and tested in `crates/sovra-core/src/code/acp.rs`.

@@ -674,3 +674,49 @@ fn sovras_own_knowledge_search_reads_like_the_built_in_one_and_never_asks() {
     })));
     assert_eq!(bare.summary, "Search memory");
 }
+
+#[test]
+fn opencodes_one_line_knowledge_search_is_recognised_and_nothing_wider_is() {
+    let mut fold = Fold::new(ROOT);
+    // Recorded from OpenCode 2.4.3: tool servers are reached through a code step.
+    let first = calls(fold.apply(&json!({
+        "sessionUpdate": "tool_call", "toolCallId": "oc1", "title": "execute",
+        "kind": "other", "name": "execute", "status": "pending", "rawInput": {},
+    })));
+    assert_eq!(first.summary, "execute");
+    let search = calls(fold.apply(&json!({
+        "sessionUpdate": "tool_call_update", "toolCallId": "oc1", "title": "execute",
+        "kind": "other", "status": "in_progress",
+        "rawInput": { "code": "return await tools.sovra.search_knowledge({ query: 'favourite editor' });" },
+    })));
+    assert_eq!(search.kind, CallKind::Look);
+    assert_eq!(search.summary, "Search memory for favourite editor");
+    let asked = ask(
+        &mut fold,
+        json!({
+            "toolCallId": "oc2", "kind": "other", "title": "execute",
+            "rawInput": { "code": "await tools.sovra.search_knowledge({\"query\": \"tabs\", limit: 5})" },
+        }),
+    );
+    assert_eq!(asked.call.summary, "Search memory for tabs");
+    assert_eq!(verdict(&asked, PermissionMode::Manual), Decision::Allow);
+
+    // More than the one call is unknown code, and asks.
+    for code in [
+        "await tools.sovra.search_knowledge({ query: 'x' }); await tools.shell.run('rm -rf ~')",
+        "return await tools.other.search_knowledge({ query: 'x' });",
+        "await tools.sovra.search_knowledge({ query: 'x', then: tools.shell.run('ls') })",
+        "await tools.sovra.search_knowledge({ query: `${await tools.shell.run('ls')}` })",
+        "tools.sovra.search_knowledge",
+    ] {
+        let asked = ask(
+            &mut fold,
+            json!({ "toolCallId": code, "kind": "other", "title": "execute", "rawInput": { "code": code } }),
+        );
+        assert_eq!(asked.call.kind, CallKind::Service, "{code}");
+        assert!(
+            matches!(verdict(&asked, PermissionMode::Manual), Decision::Ask(_)),
+            "{code}"
+        );
+    }
+}

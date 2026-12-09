@@ -628,6 +628,15 @@ impl Fold {
         {
             partial.query = Some(query.to_owned());
         }
+        // An engine that reaches tool servers through a code step (`OpenCode`) names
+        // the search inside that code.
+        if let Some(query) = raw
+            .and_then(|raw| text(raw, "code"))
+            .and_then(knowledge_code)
+        {
+            partial.knowledge = true;
+            partial.query = Some(query);
+        }
         let locations: Vec<String> = list(update, "locations")
             .iter()
             .filter_map(|location| text(location, "path"))
@@ -791,6 +800,49 @@ impl Fold {
             _ => vec![changing("engine", &partial.title)],
         }
     }
+}
+
+/// The query of a code step that does nothing but call Sovra's knowledge search:
+/// `return await tools.sovra.search_knowledge({ query: 'favourite editor' });`.
+/// Anything more than that one call (a second statement, another tool) is not
+/// recognised, so it is judged as the unknown code it is.
+fn knowledge_code(code: &str) -> Option<String> {
+    let code = code.trim().trim_end_matches(';').trim_end();
+    let code = code.strip_prefix("return ").unwrap_or(code).trim_start();
+    let code = code.strip_prefix("await ").unwrap_or(code).trim_start();
+    let call = code
+        .strip_prefix("tools.sovra.")?
+        .strip_prefix(KNOWLEDGE_TOOL)?
+        .trim_start()
+        .strip_prefix('(')?
+        .strip_suffix(')')?;
+    let arguments = call.trim().strip_prefix('{')?.strip_suffix('}')?.trim();
+    let value = arguments
+        .strip_prefix("query")
+        .or_else(|| arguments.strip_prefix("\"query\""))?
+        .trim_start()
+        .strip_prefix(':')?
+        .trim();
+    let quote = value
+        .chars()
+        .next()
+        .filter(|quote| matches!(quote, '\'' | '"' | '`'))?;
+    let rest = &value[quote.len_utf8()..];
+    let end = rest.find(quote)?;
+    // Only an optional limit may follow the query; nothing that could run.
+    let after = rest[end + quote.len_utf8()..]
+        .trim()
+        .trim_start_matches(',')
+        .trim();
+    let limit_only = after.is_empty()
+        || after.strip_prefix("limit").is_some_and(|limit| {
+            limit
+                .trim_start()
+                .strip_prefix(':')
+                .is_some_and(|number| number.trim().chars().all(|c| c.is_ascii_digit()))
+        });
+    let query = &rest[..end];
+    (limit_only && !query.contains(['\\', '$'])).then(|| query.to_owned())
 }
 
 fn changing(action: &str, resource: &str) -> ToolAction {

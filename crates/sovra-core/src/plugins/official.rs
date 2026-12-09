@@ -339,6 +339,39 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
         connection: None,
         engine: Some("grok"),
     },
+    OfficialPlugin {
+        repository: "Sovra-AI/sovra-opencode",
+        title: "OpenCode",
+        summary: "Let OpenCode, an open coding helper that works with many AI services, do the coding in your projects, inside Sovra's Code page.",
+        does: &[
+            "Adds OpenCode to the helpers you can choose in any Code project",
+            "Shows every change it wants to make and asks first, the same way Sovra's own helper does",
+            "Lets it look things up in what Sovra remembers about you and your work",
+            "Keeps Undo working, so anything it changes can be put back",
+        ],
+        needs: "An account or a key for one of the AI services OpenCode works with. You connect it in OpenCode yourself; Sovra never sees or stores your password or key.",
+        good_to_know: "This runs OpenCode's own program on this computer. Sovra's built-in helper stays. Choose between them under More in each Code project.",
+        actions: &[
+            OfficialAction {
+                label: "Set up OpenCode",
+                skill: "set-up-opencode",
+                prompt: "Set up OpenCode as my coding helper on this computer.",
+            },
+            OfficialAction {
+                label: "Sign in",
+                skill: "sign-in-to-opencode",
+                prompt: "Help me connect an AI service to OpenCode on this computer.",
+            },
+            OfficialAction {
+                label: "Check it works",
+                skill: "check-opencode",
+                prompt: "Check that OpenCode is installed, connected and ready to code.",
+            },
+        ],
+        boards: &[],
+        connection: None,
+        engine: Some("opencode"),
+    },
 ];
 
 impl OfficialPlugin {

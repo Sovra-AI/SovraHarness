@@ -46,6 +46,7 @@ of jargon.
 | Claude | [Sovra-AI/sovra-claude](https://github.com/Sovra-AI/sovra-claude) | Lets Claude, Anthropic's coding helper (the one inside Claude Code), do the coding in Code projects: installs it, signs you in with Anthropic, checks it works |
 | Codex | [Sovra-AI/sovra-codex](https://github.com/Sovra-AI/sovra-codex) | Lets Codex, OpenAI's coding helper, do the coding in Code projects: installs it, signs you in with OpenAI, checks it works |
 | Grok | [Sovra-AI/sovra-grok](https://github.com/Sovra-AI/sovra-grok) | Lets Grok, xAI's coding helper, do the coding in Code projects: installs it, signs you in with xAI, checks it works |
+| OpenCode | [Sovra-AI/sovra-opencode](https://github.com/Sovra-AI/sovra-opencode) | Lets OpenCode, an open coding helper that works with many AI services, do the coding in Code projects: installs it, connects an AI service, checks it works |
 | Supabase | [Sovra-AI/sovra-supabase](https://github.com/Sovra-AI/sovra-supabase) | Runs Supabase on this computer in Docker (installs Docker and the Supabase tool, starts it, connects), then sets up tables with privacy rules, adds sign-in to apps, stores files, runs code in the background, checks on it, and moves it to a server the person owns |
 
 **Install** sends `PluginCommand::InstallOfficial`. The runtime refuses any ID
