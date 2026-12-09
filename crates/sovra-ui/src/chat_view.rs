@@ -116,6 +116,7 @@ pub(crate) struct ChatPresentation {
     pub(crate) turn_started: HashMap<String, Instant>,
     was_generating: bool,
     pub(crate) composer_focused: bool,
+    pub(crate) composer_options_open: bool,
     /// "Share with group" on messages.
     pub(crate) share: crate::chat_share::ChatShare,
 }
@@ -306,6 +307,7 @@ impl ChatPresentation {
             turn_started: HashMap::new(),
             was_generating: false,
             composer_focused: false,
+            composer_options_open: false,
             share: crate::chat_share::ChatShare::default(),
         }
     }
@@ -948,6 +950,7 @@ fn render_user_message(
                 .share
                 .control(&msg.id, !msg.text.trim().is_empty(), index, cx),
         )
+        .child(crate::voice_view::read_button(&msg.id, index, cx))
         .child(
             design::button(("copy-user-message", index), "", cx)
                 .ghost()
@@ -1457,6 +1460,7 @@ fn render_assistant_segment(
             content = content.child(
                 h_flex()
                     .id(("message-actions", index))
+                    .child(crate::voice_view::read_button(&msg.id, index, cx))
                     .w_full()
                     .flex_wrap()
                     .items_center()

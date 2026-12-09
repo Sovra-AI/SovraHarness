@@ -1581,6 +1581,7 @@ impl WorkspaceState {
             )
             | Event::Skills(_)
             | Event::Plugins(_)
+            | Event::Voice(_)
             | Event::KnowledgeMapped { .. }
             | Event::Explored { .. }
             | Event::FileIndex(_)

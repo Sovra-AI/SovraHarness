@@ -63,6 +63,8 @@ mod storage;
 mod terminal;
 #[path = "styling/training.rs"]
 mod training;
+#[path = "styling/voice.rs"]
+mod voice;
 #[path = "styling/whatsapp_link.rs"]
 mod whatsapp_link;
 #[path = "styling/workspace_fit.rs"]

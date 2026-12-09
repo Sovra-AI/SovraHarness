@@ -43,6 +43,7 @@ impl RuntimeStatus {
             | Event::Storage(_)
             | Event::Schedule(_)
             | Event::Plugins(_)
+            | Event::Voice(_)
             | Event::Group(_)
             | Event::AgUi { .. }
             | Event::FilePrepared(_)

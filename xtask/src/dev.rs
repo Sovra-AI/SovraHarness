@@ -74,6 +74,16 @@ pub(crate) fn run(root: &Path) -> anyhow::Result<()> {
 
     report_budget(&target_dir(root)?, budget_bytes());
 
+    #[cfg(target_os = "macos")]
+    let result = crate::macos_dev::run(root, &target_dir(root)?);
+    #[cfg(not(target_os = "macos"))]
+    let result = launch_direct(root);
+    drop(lock); // Held for this session; the OS releases it even after a crash.
+    result
+}
+
+#[cfg(not(target_os = "macos"))]
+fn launch_direct(root: &Path) -> anyhow::Result<()> {
     let mut command = Command::new(env!("CARGO"));
     command
         .args(["run", "--package", "sovra-app"])
@@ -83,9 +93,7 @@ pub(crate) fn run(root: &Path) -> anyhow::Result<()> {
     if std::env::var_os("RUST_BACKTRACE").is_none() {
         command.env("RUST_BACKTRACE", "1");
     }
-    let result = crate::run(&mut command);
-    drop(lock); // Held for this session; the OS releases it even after a crash.
-    result
+    crate::run(&mut command)
 }
 
 pub(crate) fn budget_gib() -> u64 {

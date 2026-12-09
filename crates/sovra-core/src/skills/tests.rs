@@ -409,3 +409,39 @@ fn model_chosen_blocks_do_not_carry_the_explicit_selection_marker() {
     assert!(applied.contains(&skill.instructions));
     assert!(applied.contains("cannot grant new permissions"));
 }
+
+#[test]
+fn voice_actions_resolve_arguments_aliases_and_disabled_state() {
+    let catalog = SkillCatalog::new(builtin_skills()).unwrap();
+    for name in ["dictate", "voice"] {
+        let prompt = format!("/{name} Shopping list:");
+        let invocation = catalog.resolve(&prompt).unwrap().unwrap();
+        assert_eq!(
+            invocation.skill.kind,
+            SkillKind::Action(SkillAction::Dictate)
+        );
+        assert_eq!(invocation.arguments, "Shopping list:");
+    }
+    for name in ["read-aloud", "speak"] {
+        let prompt = format!("/{name} Hello there.");
+        let invocation = catalog.resolve(&prompt).unwrap().unwrap();
+        assert_eq!(
+            invocation.skill.kind,
+            SkillKind::Action(SkillAction::ReadAloud)
+        );
+        assert_eq!(invocation.arguments, "Hello there.");
+    }
+    assert!(catalog.resolve("/read-aloud").unwrap().is_some());
+    let mut skills = builtin_skills();
+    skills
+        .iter_mut()
+        .find(|s| s.name == "dictate")
+        .unwrap()
+        .enabled = false;
+    assert!(
+        SkillCatalog::new(skills)
+            .unwrap()
+            .resolve("/voice")
+            .is_err()
+    );
+}

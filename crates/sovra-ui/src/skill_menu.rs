@@ -151,6 +151,8 @@ impl Shell {
         if !matches!(
             action,
             SkillAction::AddFiles
+                | SkillAction::Dictate
+                | SkillAction::ReadAloud
                 | SkillAction::IndexFolder
                 | SkillAction::Code
                 | SkillAction::CodeGoal
@@ -158,6 +160,8 @@ impl Shell {
             self.fill_composer_draft(arguments, window, cx);
         }
         match action {
+            SkillAction::Dictate => self.voice_skill(false, arguments, window, cx),
+            SkillAction::ReadAloud => self.voice_skill(true, arguments, window, cx),
             SkillAction::AddFiles => self.choose_files(window, cx),
             SkillAction::IndexFolder => self.choose_index_folder(window, cx),
             SkillAction::Help => {

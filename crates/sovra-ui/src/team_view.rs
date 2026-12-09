@@ -1171,37 +1171,47 @@ pub(crate) fn composer_team_button(
     shell: &Shell,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
-    let t = design::tokens(cx);
     let team = shell.state.room.is_team_chat();
-    let button = design::round_icon_button("composer-team-mode", t.chat.send_size)
-        .icon(gpui_kit::component::Icon::new(
-            gpui_kit::assets::IconName::Users,
-        ))
-        .selected(team)
-        .accessibility_label(if team {
-            "Helpers are in this chat. Click so only Sovra answers"
+    let button = design::button(
+        "composer-team-mode",
+        if team {
+            "Only Sovra in this chat"
         } else {
-            "Start a new chat with my helpers"
-        })
-        .tooltip(if team {
-            "Helpers answer this chat · click for Sovra only"
+            "New chat with helpers"
+        },
+        cx,
+    )
+    .w_full()
+    .justify_start()
+    .icon(gpui_kit::component::Icon::new(
+        gpui_kit::assets::IconName::Users,
+    ))
+    .selected(team)
+    .accessibility_label(if team {
+        "Helpers are in this chat. Click so only Sovra answers"
+    } else {
+        "Start a new chat with my helpers"
+    })
+    .tooltip(if team {
+        "Helpers answer this chat · click for Sovra only"
+    } else {
+        "New chat with my helpers"
+    })
+    .on_click(cx.listener(|shell, _, window, cx| {
+        shell.chat.composer_options_open = false;
+        if shell.state.room.is_team_chat() {
+            shell.state.set_room(TeamRoom::ordinary());
         } else {
-            "New chat with my helpers"
-        })
-        .on_click(cx.listener(|shell, _, window, cx| {
-            if shell.state.room.is_team_chat() {
-                shell.state.set_room(TeamRoom::ordinary());
-            } else {
-                shell.state.open_distinct_room(TeamRoom::all_helpers());
-                shell.select_tab(sovra_core::NavTab::Chat, cx);
-            }
-            shell
-                .composer_input
-                .read(cx)
-                .focus_handle(cx)
-                .focus(window, cx);
-            shell.refresh(cx);
-        }));
+            shell.state.open_distinct_room(TeamRoom::all_helpers());
+            shell.select_tab(sovra_core::NavTab::Chat, cx);
+        }
+        shell
+            .composer_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+        shell.refresh(cx);
+    }));
     if team {
         button
             .bg(cx.theme().primary)

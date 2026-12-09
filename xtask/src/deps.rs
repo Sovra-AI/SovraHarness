@@ -12,6 +12,8 @@ use serde_json::Value;
 /// Allowed internal dependencies (normal, build and dev) for each workspace crate.
 const LAYERS: &[(&str, &[&str])] = &[
     ("sovra-core", &[]),
+    // Native microphone/speaker APIs and WAV codecs are an independent IO boundary.
+    ("sovra-audio", &["sovra-core"]),
     ("sovra-adk", &["sovra-core"]),
     // Document codecs and managed attachment IO are a separate adapter dependency
     // set. Runtime receives the core FileStore port from the composition root.
@@ -83,6 +85,7 @@ const LAYERS: &[(&str, &[&str])] = &[
     (
         "sovra-app",
         &[
+            "sovra-audio",
             "sovra-core",
             "sovra-files",
             "sovra-github",

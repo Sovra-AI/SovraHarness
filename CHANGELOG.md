@@ -14,6 +14,22 @@ package version.
 
 ## [Unreleased]
 
+- **Speak instead of typing, or listen to a message.** The official Voice plugin
+  downloads Whisper base and Kokoro only when you choose **Download Voice**.
+  Compact microphone and play icons have hover labels and accessible names.
+  Chat options open from one compact menu; Voice controls open above the microphone.
+  Setup distinguishes downloading, checking, and installation. A compact waveform
+  responds to microphone input, and quiet recordings are amplified before recognition.
+  macOS permission is checked before recording, with a system prompt on first use
+  and a settings shortcut after a denial. macOS development launches use their
+  own app bundle and permission identity. Windows checks microphone consent
+  and links to its microphone privacy settings.
+  The microphone adds words to the original chat draft for review; it never
+  sends them automatically. Messages have **Read aloud**, with pause, resume,
+  stop and reading speed. Discover both tasks in Skills (`/dictate`,
+  `/read-aloud`), and turn Voice off or remove its downloads in Plugins.
+  Speech runs locally; model downloads are resumable and checksum-verified.
+
 - **A coding project started from chat asks where to save it first.** Ask chat
   to build something, or type `/goal` with something to do, and Code opens on
   **Where should this be saved?** with a new folder of its own already suggested

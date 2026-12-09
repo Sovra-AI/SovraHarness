@@ -158,6 +158,7 @@ pub(crate) fn tap(
                     | Event::Models(_)
                     | Event::Skills(_)
                     | Event::Plugins(_)
+                    | Event::Voice(_)
                     | Event::Teams(_)
                     | Event::Artifacts(_)
                     | Event::Decisions(_)

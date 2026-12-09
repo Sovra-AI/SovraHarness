@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Sovra</string>
+  <key>CFBundleDisplayName</key><string>Sovra</string>
+  <key>CFBundleIdentifier</key><string>com.sovra.harness</string>
+  <key>CFBundleExecutable</key><string>sovra</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>@VERSION@</string>
+  <key>CFBundleShortVersionString</key><string>@SHORT_VERSION@</string>
+  <key>CFBundleIconFile</key><string>@ICON@</string>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Sovra uses your microphone only when you choose to dictate a message. Your recording is processed on this computer and the words are added to your draft for review.</string>
+</dict>
+</plist>

@@ -14,6 +14,13 @@ authors = ["Sovra"]
 # Every dependency is declared here once; members use `name = { workspace = true }`.
 # cargo-deny rejects a member that pins its own version.
 [workspace.dependencies]
+sovra-audio = { path = "crates/sovra-audio" }
+cpal = "=0.16.0"
+hound = "3.5.1"
+macos-privacy = { version = "=0.1.0", default-features = false }
+ctrlc = { version = "=3.5.4", features = ["termination"] }
+windows = { version = "=0.62.2", default-features = false, features = ["Security_Authorization_AppCapabilityAccess"] }
+open = "=5.4.5"
 csv = "1.4.0"
 rust-stemmers = "1.2.0"
 rust_decimal = { version = "1.43.0", default-features = false, features = ["std", "serde"] }

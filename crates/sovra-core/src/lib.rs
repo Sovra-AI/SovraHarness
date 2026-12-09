@@ -59,6 +59,7 @@ pub mod text_search;
 mod time_zone;
 mod tool_calls;
 pub mod training;
+pub mod voice;
 mod web_search;
 pub mod work;
 mod workspace;
