@@ -2,6 +2,7 @@
 pub(crate) mod attachments;
 
 pub(crate) mod model_destination;
+pub(crate) mod record_fields;
 
 pub(crate) mod select;
 pub(crate) mod skill_pill;

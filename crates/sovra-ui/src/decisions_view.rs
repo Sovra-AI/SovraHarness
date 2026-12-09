@@ -10,20 +10,21 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    TestSupportExt as _, WeakEntity, Window, div,
+    App, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _,
+    WeakEntity, Window, div,
 };
+use sovra_core::Command;
 use sovra_core::decisions::{
     DECISION_PAGE_SIZE, DecisionBook, DecisionCommand, DecisionDraft, DecisionEvent,
     DecisionEvidence, DecisionPerson, DecisionRecord, DecisionStop,
 };
-use sovra_core::{Command, Timestamp};
 
 use crate::{
     RuntimeClient,
     design::{self, SovraStyled as _, Surface, TextRole},
     shell::Shell,
+    widgets::record_fields::{input, now, reading, textarea},
 };
 
 struct EvidenceInput {
@@ -83,39 +84,6 @@ pub(crate) struct DecisionsView {
     history: bool,
     scroll: gpui_kit::ScrollHandle,
     _review_tick: Task<()>,
-}
-
-pub(crate) fn now() -> Timestamp {
-    Timestamp(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |duration| {
-                i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
-            }),
-    )
-}
-
-pub(crate) fn input<V: 'static>(
-    value: &str,
-    window: &mut Window,
-    cx: &mut Context<V>,
-) -> Entity<InputState> {
-    cx.new(|cx| {
-        let mut state = InputState::new(window, cx);
-        state.set_value(value.to_owned(), window, cx);
-        state
-    })
-}
-pub(crate) fn textarea<V: 'static>(
-    value: &str,
-    window: &mut Window,
-    cx: &mut Context<V>,
-) -> Entity<TextareaState> {
-    cx.new(|cx| {
-        let mut state = TextareaState::new(window, cx).auto_grow(3, 10);
-        state.set_value(value.to_owned(), window, cx);
-        state
-    })
 }
 
 fn stop_input(
@@ -732,25 +700,6 @@ impl DecisionsView {
         }
         detail
     }
-}
-
-pub(crate) fn reading(label: &str, value: &str, cx: &App) -> gpui_kit::Div {
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .gap(design::tokens(cx).space.small)
-        .child(
-            div()
-                .sovra_text(TextRole::SectionTitle, cx)
-                .child(label.to_owned()),
-        )
-        .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .whitespace_normal()
-                .child(value.to_owned()),
-        )
 }
 
 fn version_view(

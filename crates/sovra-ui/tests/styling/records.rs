@@ -21,6 +21,13 @@ fn reveal(
     reveal_in(PANE, window, |window| window.find(id.clone()), cx);
 }
 
+/// Types into a single-line input by its own ID.
+fn fill(window: &mut gpui_kit::Window, id: &'static str, value: &str, cx: &mut gpui_kit::App) {
+    reveal(window, id, cx);
+    window.click(id, cx);
+    window.input(value, cx);
+}
+
 /// Types into the input a label names. Native inputs share their leaf ID; their
 /// owning view is unique.
 fn write(window: &mut gpui_kit::Window, label: &str, value: &str, cx: &mut gpui_kit::App) {
@@ -236,18 +243,13 @@ fn record_pages_fit_at_every_size_and_keep_failed_drafts(cx: &mut TestAppContext
             .expect("record test operation succeeds");
             assert_eq!(record_commands(&commands), []);
             cx.update_window(window.into(), |_, window, cx| {
-                write(window, "Name", "Acme Couriers", cx);
+                fill(window, "record-title", "Acme Couriers", cx);
                 for heading in RecordKind::Party.spec().headings {
                     write(window, heading, "Written by the company.", cx);
                 }
                 reveal(window, ("record-type", 2usize), cx);
                 window.click(("record-type", 2usize), cx);
-                write(
-                    window,
-                    "When it expires (YYYY-MM-DD, or leave empty)",
-                    "2099-01-01",
-                    cx,
-                );
+                fill(window, "record-date", "2099-01-01", cx);
                 reveal(window, "record-save", cx);
                 window.click("record-save", cx);
             })
@@ -453,7 +455,7 @@ fn new_work_is_held_until_its_clashes_are_read_and_walled_work_stays_closed(
     send(prepared(RecordKind::Work, &["me", "colleague"]));
     settle(cx);
     cx.update_window(window.into(), |_, window, cx| {
-        write(window, "Name of this work", "Acme supply", cx);
+        fill(window, "record-title", "Acme supply", cx);
         write(
             window,
             "What this work is",

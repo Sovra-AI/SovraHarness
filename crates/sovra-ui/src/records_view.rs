@@ -25,9 +25,9 @@ use sovra_core::records::{
 
 use crate::{
     RuntimeClient,
-    decisions_view::{input, now, reading, textarea},
     design::{self, SovraStyled as _, Surface, TextRole},
     shell::Shell,
+    widgets::record_fields::{input, now, reading, textarea},
 };
 
 struct SectionInput {
