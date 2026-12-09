@@ -18,10 +18,11 @@ use gpui_kit::{
 };
 use sovra_core::{
     Command,
+    mcp::{McpCommand, McpPhase},
     plugins::{
-        CODE_API_VERSION, InstalledPlugin, OFFICIAL_PLUGINS, OfficialPlugin, PLUGIN_TEMPLATE,
-        PluginChanges, PluginCommand, PluginEntry, PluginEvent, PluginPackage, PluginState,
-        official_plugin,
+        CODE_API_VERSION, InstalledPlugin, LocalStep, OFFICIAL_PLUGINS, OfficialPlugin,
+        PLUGIN_TEMPLATE, PluginChanges, PluginCommand, PluginEntry, PluginEvent, PluginPackage,
+        PluginState, local_readiness, official_plugin,
     },
 };
 
@@ -327,6 +328,78 @@ fn display_title(plugin: &InstalledPlugin) -> String {
     )
 }
 
+/// How an official local service is shown once the person has added it.
+/// Ready is the only state that may say Connected, and only together with a
+/// live Connected phase.
+enum HostFace {
+    /// A saved connection, and no fresh probe yet.
+    Checking { words: String },
+    /// The probe is in. `action` is the one button, when Sovra cannot finish alone.
+    Pending {
+        words: String,
+        action: Option<HostButton>,
+    },
+    /// Host is up, the service answered, and the connection is live.
+    Ready,
+}
+
+enum HostButton {
+    /// Opens the setup skill, which still asks before it installs anything.
+    Install(String),
+    /// Starts a program that is already installed. No second question.
+    Start(String),
+}
+
+fn host_status(index: usize, words: String, cx: &Context<Shell>) -> impl IntoElement {
+    let t = design::tokens(cx);
+    div()
+        .id(("plugin-official-host", index))
+        .test_support()
+        .w_full()
+        .min_w_0()
+        .sovra_text(TextRole::Caption, cx)
+        .text_color(t.text_secondary)
+        .aria_label(words.clone())
+        .child(words)
+}
+
+fn host_action(
+    index: usize,
+    plugin: &'static OfficialPlugin,
+    action: HostButton,
+    busy: bool,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement {
+    let (label, install) = match action {
+        HostButton::Install(label) => (label, true),
+        HostButton::Start(label) => (label, false),
+    };
+    let address = plugin
+        .connection
+        .map(|connection| connection.address.to_owned())
+        .unwrap_or_default();
+    let starter = plugin.starter();
+    let command = plugin.command(starter);
+    let prompt = starter.prompt.to_owned();
+    let spoken = label.clone();
+    design::primary_button(("plugin-official-host-action", index), label, cx)
+        .accessibility_label(spoken)
+        .disabled(busy)
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            if install {
+                // The setup skill asks before each install command.
+                shell.stage_skill(&command, &prompt, window, cx);
+            } else {
+                let _ =
+                    cx.global::<RuntimeClient>()
+                        .0
+                        .send(Command::Mcp(McpCommand::StartLocalHost {
+                            address: address.clone(),
+                        }));
+            }
+        }))
+}
+
 /// The picture on an official plugin's card.
 fn official_icon(plugin: &OfficialPlugin) -> IconName {
     match plugin.repository {
@@ -494,28 +567,70 @@ fn official_card(
             })),
         );
     }
-    // A plugin that works through an online service connects it first. The button does
-    // what **Set up connection** under *What's included* does, so there is one way to
-    // connect, and the card says when it is done.
-    let connect = plugin.connection.filter(|_| enabled).map(|connection| {
-        let services = &shell.models().read(cx).services.services;
-        let service = services
-            .iter()
-            .find(|service| service.address == connection.address);
-        let phase = service.map(|service| service.phase);
-        let connected = phase == Some(sovra_core::mcp::McpPhase::Connected);
-        let (label, icon) = match phase {
-            Some(sovra_core::mcp::McpPhase::Connected) => ("Connected", IconName::Check),
-            Some(sovra_core::mcp::McpPhase::Connecting) => {
-                ("Connecting…", IconName::LoaderCircle)
+    // A plugin that works through a service connects it first. When that service
+    // names a host program, a saved Connected phase is not enough: the card follows
+    // the fresh host and service check instead.
+    let (saved_service, service_phase, host_report) = {
+        let state = &shell.models().read(cx).services;
+        let saved = plugin.connection.is_some_and(|connection| {
+            state
+                .services
+                .iter()
+                .any(|service| service.address == connection.address)
+        });
+        let phase = plugin.connection.and_then(|connection| {
+            state
+                .services
+                .iter()
+                .find(|service| service.address == connection.address)
+                .map(|service| service.phase)
+        });
+        let report = plugin.connection.and_then(|connection| {
+            state
+                .local_services
+                .iter()
+                .find(|report| report.address == connection.address)
+                .cloned()
+        });
+        (saved, phase, report)
+    };
+    let host_face = plugin
+        .connection
+        .filter(|_| enabled)
+        .and_then(|connection| {
+            let host = connection.host?;
+            if !saved_service && host_report.is_none() {
+                return None;
             }
+            let Some(report) = host_report.as_ref() else {
+                return Some(HostFace::Checking {
+                    words: format!("Checking whether {} is running.", host.name),
+                });
+            };
+            let decision = local_readiness(&host, report.host, report.service);
+            if decision.ready && service_phase == Some(McpPhase::Connected) {
+                return Some(HostFace::Ready);
+            }
+            let action = match decision.step {
+                LocalStep::AskInstall { label } => Some(HostButton::Install(label)),
+                LocalStep::AskStart { label } => Some(HostButton::Start(label)),
+                LocalStep::StartHost | LocalStep::StartService | LocalStep::Ready => None,
+            };
+            Some(HostFace::Pending {
+                words: decision.words,
+                action,
+            })
+        });
+    let connect = plugin.connection.filter(|_| enabled).map(|connection| {
+        let phase = service_phase;
+        let connected = phase == Some(McpPhase::Connected);
+        let (label, icon) = match phase {
+            Some(McpPhase::Connected) => ("Connected", IconName::Check),
+            Some(McpPhase::Connecting) => ("Connecting…", IconName::LoaderCircle),
             Some(
-                sovra_core::mcp::McpPhase::NeedsSignIn
-                | sovra_core::mcp::McpPhase::NeedsClientDetails
-                | sovra_core::mcp::McpPhase::NeedsApproval,
+                McpPhase::NeedsSignIn | McpPhase::NeedsClientDetails | McpPhase::NeedsApproval,
             ) => ("Finish signing in", IconName::Plug),
-            Some(sovra_core::mcp::McpPhase::Saved | sovra_core::mcp::McpPhase::Failed)
-            | None => ("Connect", IconName::Plug),
+            Some(McpPhase::Saved | McpPhase::Failed) | None => ("Connect", IconName::Plug),
         };
         let label = format!("{label} {}", connection.name);
         let hint = if connected {
@@ -571,8 +686,15 @@ fn official_card(
                 continue;
             }
             let command = plugin.command(action);
-            // Until the account is connected, connecting is the one primary step.
-            let primary = step == 0 && !boards && connect.as_ref().is_none_or(|c| c.2);
+            // Until the service is really ready, connecting (or starting its host)
+            // is the one primary step. A plugin with no service keeps its first
+            // action primary.
+            let settled = match &host_face {
+                Some(HostFace::Ready) => true,
+                Some(_) => false,
+                None => connect.as_ref().is_none_or(|face| face.2),
+            };
+            let primary = step == 0 && !boards && settled;
             let button = if primary {
                 design::primary_button(("plugin-official-try", index), action.label, cx)
                     .icon(IconName::MessageCircle)
@@ -634,7 +756,25 @@ fn official_card(
             .children(setup)
             .children(enabled.then(|| caption("Ask Sovra about your board", cx)));
     } else if enabled {
-        if let Some((hint, button, _)) = connect {
+        if let Some(face) = host_face {
+            match face {
+                HostFace::Ready => {
+                    if let Some((hint, button, _)) = connect {
+                        steps = steps.child(caption(hint, cx)).child(row().child(button));
+                    }
+                }
+                HostFace::Checking { words } => {
+                    steps = steps.child(host_status(index, words, cx));
+                }
+                HostFace::Pending { words, action } => {
+                    steps = steps.child(host_status(index, words, cx));
+                    if let Some(action) = action {
+                        steps =
+                            steps.child(row().child(host_action(index, plugin, action, busy, cx)));
+                    }
+                }
+            }
+        } else if let Some((hint, button, _)) = connect {
             steps = steps.child(caption(hint, cx)).child(row().child(button));
         }
         steps = steps.child(caption("What you can do next", cx));

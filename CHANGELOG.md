@@ -15,6 +15,16 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **A database on this computer is not called ready while Docker is stopped.**
+  The Supabase card no longer says Connected from a saved connection. Sovra
+  checks that Docker is running and that the database on this computer answers.
+  If Docker is already installed and you have added that database, Sovra starts
+  Docker and then connects, with no extra step. If Docker is not installed, or
+  this computer needs you to open it, there is one button: **Install Docker** or
+  **Start Docker**. Installing still asks first. The same check is used for any
+  official plugin that names the program its service runs inside, and Sovra does
+  not start that program for a service you have not added.
+
 - Group-runtime checks retain a group list received before a roster update,
   so release validation does not depend on which event arrives first. The
   fixture still waits for fresh state after another command and keeps its
@@ -39,6 +49,7 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   remains available in `cargo xtask ci`, and the release download page uses this
   changelog for its notes. Watcher setup and hold controls are in the
   [release guide](docs/releasing.md).
+
 - **A coding project started from chat asks where to save it first.** Ask chat
   to build something, or type `/goal` with something to do, and Code opens on
   **Where should this be saved?** with a new folder of its own already suggested

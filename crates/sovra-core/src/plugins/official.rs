@@ -7,7 +7,7 @@
 //! One may name the online service its skills work through, so its card can offer
 //! **Connect** right after **Install** instead of leaving that under *What's included*.
 
-use super::{CODE_API_VERSION, GitHubRepository, PluginEntry, skill_command_prefix};
+use super::{CODE_API_VERSION, GitHubRepository, LocalHost, PluginEntry, skill_command_prefix};
 use crate::skills::SkillError;
 
 /// One plugin made and kept working by the Sovra team.
@@ -47,6 +47,10 @@ pub struct OfficialConnection {
     pub name: &'static str,
     /// Its address: HTTPS, or plain HTTP only on this computer (`127.0.0.1`, `localhost`).
     pub address: &'static str,
+    /// The program this service runs inside, when one must be up on this
+    /// computer before the address can answer. None for a service that only
+    /// signs in on the web.
+    pub host: Option<LocalHost>,
 }
 
 /// One thing to do with an official plugin, started in chat with one click.
@@ -230,6 +234,10 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
         connection: Some(OfficialConnection {
             name: "Supabase",
             address: "http://127.0.0.1:54321/mcp",
+            host: Some(LocalHost {
+                name: "Docker",
+                runs: "the database on this computer",
+            }),
         }),
     },
 ];

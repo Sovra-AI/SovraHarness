@@ -26,6 +26,7 @@ mod github;
 mod google;
 mod groups;
 mod knowledge_analysis;
+mod local_host;
 mod local_models;
 mod mcp;
 mod memory_capture;
