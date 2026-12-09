@@ -2813,6 +2813,17 @@ impl Render for Shell {
                             .on_click(cx.listener(|shell, _, _, cx| shell.choose_status_model(cx)))
                             .child(model)
                     })
+                    // What the open Code project has used, as OpenCode's status shows.
+                    .children(self.code_usage(cx).map(|usage| {
+                        div()
+                            .id("status-usage")
+                            .test_support()
+                            .role(Role::Status)
+                            .aria_label(format!("Used so far: {usage}"))
+                            .min_w_0()
+                            .truncate()
+                            .child(usage)
+                    }))
                     .child(match &self.state.runtime_status {
                         RuntimeStatus::Starting => "Connecting…",
                         RuntimeStatus::Ready { .. } => "Ready",
@@ -2823,6 +2834,16 @@ impl Render for Shell {
 }
 
 impl Shell {
+    /// The open Code project's tokens, cost and context use while the Code tab shows it.
+    fn code_usage(&self, cx: &App) -> Option<String> {
+        let code = &self.state.code;
+        (self.state.active_tab == NavTab::Code && !self.code_view.read(cx).showing_start())
+            .then_some(code.active.as_ref())
+            .flatten()
+            .and_then(|id| code.transcripts.get(id))
+            .and_then(|transcript| transcript.usage.summary())
+    }
+
     /// The open Code project's own model while the Code tab shows that project. On
     /// the Start page a request is not going to it, so its model is not the one used.
     fn code_project_model(&self, cx: &App) -> Option<&sovra_core::models::ModelKey> {

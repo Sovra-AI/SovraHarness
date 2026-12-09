@@ -15,6 +15,12 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Code: usage and cost.** Each turn's tokens (sent, written, cached, thinking) are
+  added up per project, priced from the model catalogue when it lists prices, and shown
+  in the status bar with how full the context is; `/usage` gives the breakdown, as
+  OpenCode's session usage does. A turn without a price makes the total unknown rather
+  than wrong.
+
 - **Code: run a command yourself with !.** `!cargo test` in the Code box runs it in the
   project folder without the helper, as OpenCode's shell mode does; the output shows in
   the conversation and the helper reads it with your next request. Stop ends it, and a

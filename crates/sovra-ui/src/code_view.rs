@@ -1077,6 +1077,7 @@ impl CodeView {
             | CodeEvent::DraftFailed { .. }
             | CodeEvent::SessionIdle { .. }
             | CodeEvent::Inbox { .. }
+            | CodeEvent::Usage { .. }
             | CodeEvent::ConversationRestored { .. }
             | CodeEvent::Undone { .. } => {}
             // Summarising and carrying on after a background command are work too.
@@ -1561,6 +1562,21 @@ impl CodeView {
                     Some("Saving the conversation as a Markdown file in the project…".into());
             }
             Builtin::Help => self.info = Some(builtin::help_text()),
+            Builtin::Usage => {
+                let usage = self.shell.upgrade().and_then(|shell| {
+                    shell
+                        .read(cx)
+                        .state
+                        .code
+                        .transcripts
+                        .get(session_id)
+                        .map(|transcript| transcript.usage.clone())
+                });
+                self.info = Some(match usage {
+                    Some(usage) if usage.summary().is_some() => usage.details(),
+                    _ => "Nothing used yet: send a request first.".to_owned(),
+                });
+            }
         }
         self.clear_draft(session_id, window, cx);
         cx.notify();

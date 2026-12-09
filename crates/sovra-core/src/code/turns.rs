@@ -115,6 +115,9 @@ pub struct CodeTranscript {
     pub todos: Vec<TodoItem>,
     /// Whether the latest turn changed files that Undo can restore.
     pub undoable: bool,
+    /// Tokens and cost so far, as `OpenCode` shows a session's usage.
+    #[serde(default)]
+    pub usage: super::usage::SessionUsage,
     /// What the model's stream was last doing, for the status while it works.
     /// Never saved: a restored session is waiting, not mid-stream.
     #[serde(skip)]
@@ -421,6 +424,8 @@ impl CodeTranscript {
             todos,
             running: false,
             undoable: false,
+            // Tokens already spent stay spent.
+            usage: self.usage.clone(),
             live: Live::Deciding,
         })
     }

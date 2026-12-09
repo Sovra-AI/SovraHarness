@@ -200,6 +200,12 @@ struct Compaction {
     /// What this turn did with its plan; reset each turn, so never saved.
     #[serde(skip)]
     plan: PlanThisTurn,
+    /// What this turn's model calls used; reset each turn, so never saved.
+    #[serde(skip)]
+    turn_usage: sovra_core::code::usage::Usage,
+    /// The prompt size of the latest call: how full the context is.
+    #[serde(skip)]
+    last_prompt: u64,
 }
 
 /// What the nudge rule needs to know about the current turn.
@@ -518,6 +524,7 @@ impl CodeHelper {
             let mut state = self.state();
             state.used_tools = false;
             state.plan = PlanThisTurn::default();
+            state.turn_usage = sovra_core::code::usage::Usage::default();
         }
         let mut reply = self.run_once(turn, deltas).await?;
         let mut nudges = 0;
@@ -626,6 +633,9 @@ impl CodeHelper {
         let sleep = self.retries.as_ref().map(|hooks| hooks.sleep.clone());
         let tick = PREPARING_EVERY.min(self.stall);
         let mut quiet = std::time::Duration::ZERO;
+        // The latest usage a call reported, added once when the call ends: some
+        // services repeat it on every chunk.
+        let mut pending_usage: Option<adk_core::UsageMetadata> = None;
         loop {
             let next = stream.next();
             let item = match &sleep {
@@ -684,9 +694,13 @@ impl CodeHelper {
             if let Some(usage) = &event.llm_response.usage_metadata {
                 let used = u64::try_from(usage.total_token_count).unwrap_or(0);
                 self.state().used = used;
+                pending_usage = Some(usage.clone());
             }
             let ends =
                 event.llm_response.turn_complete || event.llm_response.finish_reason.is_some();
+            if ends && let Some(usage) = pending_usage.take() {
+                self.note_usage(&usage);
+            }
             let (thinking, text) = extract_output(&accumulator.push(&event));
             let silent = thinking.is_none() && text.is_none();
             if let Some(chunk) = thinking {
@@ -708,6 +722,9 @@ impl CodeHelper {
                 let _ = deltas.send(CodeDelta::Preparing).await;
             }
         }
+        if let Some(usage) = pending_usage.take() {
+            self.note_usage(&usage);
+        }
         if reply.trim().is_empty() {
             // Why a step ended with nothing to show: the log is the only place to see
             // whether the model was cut off, refused, or simply stopped.
@@ -721,6 +738,31 @@ impl CodeHelper {
             );
         }
         Ok(reply)
+    }
+
+    fn note_usage(&self, usage: &adk_core::UsageMetadata) {
+        let count = |value: i32| u64::try_from(value).unwrap_or(0);
+        let mut state = self.state();
+        state.turn_usage.add(sovra_core::code::usage::Usage {
+            input: count(usage.prompt_token_count),
+            output: count(usage.candidates_token_count),
+            cache_read: usage.cache_read_input_token_count.map_or(0, count),
+            cache_write: usage.cache_creation_input_token_count.map_or(0, count),
+            reasoning: usage.thinking_token_count.map_or(0, count),
+        });
+        state.last_prompt = count(usage.prompt_token_count);
+    }
+
+    /// What this turn's model calls used and cost, priced from the model catalogue.
+    pub fn turn_usage(&self) -> sovra_core::code::usage::TurnUsage {
+        let state = self.state();
+        let model = &self.harness.model_info;
+        sovra_core::code::usage::TurnUsage {
+            usage: state.turn_usage,
+            cost: state.turn_usage.cost_nanos(model),
+            context_used: state.last_prompt,
+            context_window: self.context_window.or(model.context_length),
+        }
     }
 
     /// Keeps what the nudge rule needs to know about the turn's tool steps.

@@ -329,6 +329,13 @@ ask (or not) as your mode says, and **Undo** covers them. Only its final report 
 back to the main helper. A helper agent can't start another one, and it doesn't use
 connected services. The main helper waits for the report before it carries on.
 
+## What a project uses
+
+While a Code project is open, the status bar shows what it has used so far: tokens, the
+cost when the model's price is listed in Models, and how full the model's context is
+(`12.3k tokens · $0.04 · 18% of context`). `/usage` gives the full breakdown: tokens sent
+and written, cache reads and writes, thinking, cost and context.
+
 ## Built-in commands
 
 Type `/` in the Code box to see every command. A command file of your own with the
@@ -345,6 +352,7 @@ same name (see [OpenCode commands](https://opencode.ai/docs/commands/)) takes it
 | `/models`, `/agents` | Open **More**, where the model and the permission mode are chosen |
 | `/copy` | Copies the conversation as Markdown |
 | `/export` | Saves the conversation as a Markdown file in the project and opens it; an existing file is never replaced |
+| `/usage` | Shows the tokens, cost and context the session used |
 | `/help` | Lists the commands |
 | `/goal` | Keeps working toward a goal (below) |
 
