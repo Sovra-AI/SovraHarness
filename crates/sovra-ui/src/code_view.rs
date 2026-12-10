@@ -10,6 +10,7 @@ mod inbox;
 mod review;
 mod transcript;
 
+use sovra_core::code::engine::EngineInstall;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use gpui_kit::assets::IconName;
@@ -178,7 +179,7 @@ struct Snapshot {
     /// The active project's helper's own choices.
     engine_options: Vec<EngineOption>,
     /// Where installing the active project's helper stands, if it is being installed.
-    engine_install: Option<sovra_core::code::engine::EngineInstall>,
+    engine_install: Option<EngineInstall>,
     /// The agents the active project offers, the default first.
     agents: Vec<sovra_core::code::agent_registry::AgentSummary>,
 }
@@ -2897,7 +2898,6 @@ impl CodeView {
             // One plain sentence on where this helper stands, and the one thing
             // to press when it is not ready. A helper that installs itself is
             // installed by Sovra with one press; no chat model is involved.
-            use sovra_core::code::engine::EngineInstall;
             let installer = engine.installer_for(cfg!(windows));
             let installing = matches!(snapshot.engine_install, Some(EngineInstall::Installing));
             let words = match (&snapshot.engine_install, missing) {
