@@ -83,6 +83,9 @@ jobs:
     timeout-minutes: 180
     env:
       CARGO_BUILD_JOBS: 3
+      # Keep source lines in panic backtraces without paying for full test DWARF.
+      # The cached macOS test compile took 13m28s on 2026-12-10.
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,6 +97,7 @@ jobs:
           # PR caches are scoped to that PR's merge ref, so untrusted branches
           # cannot populate the default-branch cache. Reuse them on later pushes.
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
+          env-vars: CARGO_PROFILE_TEST_DEBUG
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-nextest@0.9.149

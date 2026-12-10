@@ -15,6 +15,9 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Faster CI test builds:** retain source lines in panic backtraces while
+  omitting full debug symbols from the macOS test artifacts.
+
 - **Deep research asks how long the report should be, then keeps what it found.**
   Start research without saying how long it should be, and Sovra asks once: a
   short overview, a detailed report (recommended), or a very detailed report.
