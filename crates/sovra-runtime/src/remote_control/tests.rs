@@ -731,7 +731,10 @@ async fn a_paired_phone_reads_records_without_the_window() {
     else {
         panic!("chats")
     };
-    assert_eq!(chats, serde_json::json!({"chats": [], "total": 0}));
+    assert_eq!(
+        chats,
+        serde_json::json!({"chats": [], "total": 0, "open": null})
+    );
     let RemoteResponse::Result { value: schedules } = phone
         .call(data(3, generation, session, DataQuery::Schedules {}))
         .await
@@ -774,5 +777,41 @@ async fn a_paired_phone_reads_records_without_the_window() {
             ..
         }
     ));
+    // The window reports the conversation it shows; reads then name it, so the phone
+    // opens the chat its typing goes into. The command loop applies it on its own
+    // time, so read until it shows; each read takes the next sequence.
+    client
+        .send(Command::ConversationShown {
+            session_id: "chat-c1".into(),
+        })
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut sequence = 5;
+    loop {
+        let RemoteResponse::Result { value: chats } = phone
+            .call(data(
+                sequence,
+                generation,
+                session,
+                DataQuery::Chats { limit: None },
+            ))
+            .await
+        else {
+            panic!("chats")
+        };
+        if chats["open"] == "chat-c1" {
+            break;
+        }
+        assert!(
+            chats["open"].is_null(),
+            "only the shown conversation is named"
+        );
+        assert!(
+            Instant::now() < deadline,
+            "the shown conversation reaches the phone"
+        );
+        sequence += 1;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     stop(&client, &fixture).await;
 }
