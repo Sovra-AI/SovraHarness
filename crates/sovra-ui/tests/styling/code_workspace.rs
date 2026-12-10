@@ -3075,6 +3075,7 @@ fn a_build_request_in_chat_moves_to_code_and_starts_in_the_chosen_folder(cx: &mu
 /// set up for that Pi, waiting to be told what to make.
 #[gpui_kit::test]
 fn a_new_project_on_the_pi_the_chat_was_about_opens_code_for_that_pi(cx: &mut TestAppContext) {
+    const SUGGESTED: &str = "/home/me/Sovra Projects/raspberry-pi-project";
     for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
         let (client, commands, events) = Client::loopback();
         cx.update(|cx| {
@@ -3135,7 +3136,6 @@ fn a_new_project_on_the_pi_the_chat_was_about_opens_code_for_that_pi(cx: &mut Te
             },
             cx,
         );
-        const SUGGESTED: &str = "/home/me/Sovra Projects/raspberry-pi-project";
         deliver(
             &events,
             CodeEvent::FolderSuggested {
