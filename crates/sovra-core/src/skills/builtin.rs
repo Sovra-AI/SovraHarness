@@ -90,7 +90,7 @@ impl Skill {
             "progress" => "Show a step-by-step progress bar",
             "pool-card" => "See your computer pool at a glance",
             "coding" => "Build a website or get help with code",
-            "deep-research" => "Deep research with a living board",
+            "deep-research" => "Research a question and save a sourced report",
             "stock-market" => "Stock market & company helper",
             "housing-market" => "Home buying & rental explorer",
             "housing-advisor" => "Mortgage & home budget advisor",
@@ -115,20 +115,25 @@ impl Skill {
         }
         .to_owned();
 
-        let summary = self
-            .description
-            .strip_prefix("Consult this specialist when you need help with: ")
-            .or_else(|| self.description.strip_prefix("Use when "))
-            .map_or_else(
-                || self.description.clone(),
-                |rest| {
-                    let mut chars = rest.chars();
-                    match chars.next() {
-                        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-                        None => self.description.clone(),
-                    }
-                },
-            );
+        let summary = if self.name == "deep-research" {
+            "Looks into your question, shows the work on a board, and saves a report with the sources it found. You can choose a short overview, a detailed report, or a very detailed one.".to_owned()
+        } else {
+            self.description
+                .strip_prefix("Consult this specialist when you need help with: ")
+                .or_else(|| self.description.strip_prefix("Use when "))
+                .map_or_else(
+                    || self.description.clone(),
+                    |rest| {
+                        let mut chars = rest.chars();
+                        match chars.next() {
+                            Some(first) => {
+                                first.to_uppercase().collect::<String>() + chars.as_str()
+                            }
+                            None => self.description.clone(),
+                        }
+                    },
+                )
+        };
 
         let (example_display, sample_draft) = match self.name.as_str() {
             "goal" => ("Make the opening times on my garden club website easy to read on a phone, and check that the tests pass.".into(), "/goal Make the opening times easy to read on a phone, and check that the tests pass.".into()),
@@ -342,7 +347,7 @@ impl Skill {
             ),
             "deep-research" => sample_pair(
                 "deep-research",
-                "Compare heat pumps vs gas boilers for a small family home and save a clear report",
+                "Compare heat pumps vs gas boilers for a small family home and save a detailed report",
             ),
             "stock-market" => sample_pair(
                 "stock-market",

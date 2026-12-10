@@ -53,6 +53,24 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   `--fork`, `-m <provider/model>`, `--agent <name>` and `--title <text>`, as
   `opencode run` does.
 
+- **Finished git checkouts can be cleared on purpose.** Ask to clean up
+  branches or checkouts, and the finished ones go: a merged pull request, or
+  commits already on the main line, with nothing left unsaved. The checkout you
+  are in, the main checkout, and anything still in progress stay.
+
+- **Deep research asks how long the report should be, then keeps what it found.**
+  Start research without saying how long it should be, and Sovra asks once: a
+  short overview, a detailed report (recommended), or a very detailed report.
+  A request that already says, and a task that runs on its own, skip the
+  question. The saved report keeps each finding and its sources. The chat shows
+  what was found on the board and a readable part of the report, and the full
+  report stays saved so you can open it.
+
+- **The My Personal AI column is gone from Knowledge.** That side panel
+  (search, the six cards, and Preview my AI) did not set anything up: Deployment
+  and Preview only changed a local label, and the other cards opened pages the
+  sidebar already opens. Knowledge is now just the knowledge page.
+
 ## [0.11.0] — 2026-12-09
 
 - **The status bar shows which version you have.** Its bottom left quietly reads the
