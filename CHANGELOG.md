@@ -15,6 +15,10 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Your phone can reconnect after the computer has been asleep.** When the computer
+  wakes, Sovra now restarts phone access by itself. Your phone stays paired, so you
+  should no longer need to forget it and pair it again.
+
 - **The status bar shows which version you have.** Its bottom left quietly reads the
   installed version (for example "Sovra 0.10.0"), and the model moved to the bottom
   right, where it can still be clicked to change it. The word "Ready" is gone: the bar

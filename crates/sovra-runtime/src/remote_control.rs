@@ -19,7 +19,7 @@ use std::{
     path::PathBuf,
     pin::Pin,
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use tokio::{
     sync::oneshot,
@@ -144,6 +144,14 @@ impl RemoteData {
 /// network yet, a locked keychain): first soon, then more slowly.
 const FIRST_RETRY: Duration = Duration::from_secs(5);
 const MAX_RETRY: Duration = Duration::from_secs(60);
+/// A gap this long between two one-second ticks means the computer was asleep.
+const SLEEP_GAP: Duration = Duration::from_secs(30);
+
+/// Whether the computer slept between two ticks. macOS and Linux stop the monotonic
+/// clock during sleep, so only the wall clock runs ahead; Windows may advance both.
+fn slept(monotonic: Duration, wall: Duration) -> bool {
+    monotonic > SLEEP_GAP || wall.saturating_sub(monotonic) > SLEEP_GAP
+}
 
 pub(crate) struct RemoteRuntime {
     commands: Sender<RemoteCommand>,
@@ -233,6 +241,8 @@ struct Actor {
     /// When to try starting again, while access should be on but is not.
     retry_at: Option<Instant>,
     retry_delay: Duration,
+    /// Both clocks at the last tick, to notice that the computer slept.
+    last_tick: (Instant, SystemTime),
     data: RemoteData,
     /// Record reads in progress, each owned here so stopping access cancels them.
     queries: JoinSet<()>,
@@ -272,6 +282,7 @@ impl Actor {
             request_id: 0,
             retry_at: None,
             retry_delay: FIRST_RETRY,
+            last_tick: (Instant::now(), SystemTime::now()),
             data,
             queries: JoinSet::new(),
         }
@@ -307,6 +318,7 @@ impl Actor {
                     requests = 0;
                     stranger_requests = 0;
                     self.make_room();
+                    self.restart_after_sleep(Instant::now(), SystemTime::now()).await;
                     self.expire().await;
                     self.retry().await;
                 }
@@ -405,6 +417,30 @@ impl Actor {
             }
         }
         self.publish().await;
+    }
+
+    /// Sleep can leave the connection to phones dead without any error to react to
+    /// (the network library cannot see a wake on macOS), so open it afresh. Paired
+    /// phones stay paired and reconnect by themselves; a stopped computer stays stopped.
+    async fn restart_after_sleep(&mut self, now: Instant, wall: SystemTime) {
+        let (last, last_wall) = std::mem::replace(&mut self.last_tick, (now, wall));
+        let monotonic = now.saturating_duration_since(last);
+        // A clock set backwards is not sleep.
+        if !slept(
+            monotonic,
+            wall.duration_since(last_wall).unwrap_or_default(),
+        ) {
+            return;
+        }
+        if self.endpoint.is_some() {
+            tracing::info!("computer woke from sleep; restarting phone access");
+            self.disable().await;
+        } else if self.retry_at.is_none() {
+            return;
+        }
+        self.retry_delay = FIRST_RETRY;
+        self.retry_at = Some(Instant::now());
+        self.retry().await;
     }
 
     /// Where a phone can reach this computer right now, bounded like a pairing code.

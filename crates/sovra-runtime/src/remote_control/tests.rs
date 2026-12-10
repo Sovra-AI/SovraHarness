@@ -132,39 +132,45 @@ impl Fixture {
         )
     }
     fn start(&self) -> (crate::Client, Receiver<Arc<Endpoint>>) {
-        let (output, endpoints) = async_channel::bounded(8);
-        let addrs = self.1.clone();
+        let (config, endpoints) = self.config();
         let client = crate::start_with_services(
             "test",
             AgentConfig::default(),
             crate::RuntimeServices {
-                remote_control: Some(RemoteConfig {
-                    directory: self.0.clone(),
-                    qr: Arc::new(|_| Vec::new()),
-                    transport: Arc::new(move || {
-                        let output = output.clone();
-                        let addrs = addrs.clone();
-                        Box::pin(async move {
-                            let (sender, incoming) = async_channel::bounded(16);
-                            let endpoint = Arc::new(Endpoint {
-                                incoming,
-                                sender,
-                                closed: AtomicBool::new(false),
-                                addrs,
-                            });
-                            output
-                                .send(endpoint.clone())
-                                .await
-                                .map_err(|_| "test observer closed".to_owned())?;
-                            Ok(endpoint as Arc<dyn RemoteEndpoint>)
-                        })
-                    }),
-                }),
+                remote_control: Some(config),
                 ..crate::RuntimeServices::default()
             },
         )
         .unwrap();
         (client, endpoints)
+    }
+    /// A configuration whose transport reports every endpoint it opens.
+    fn config(&self) -> (RemoteConfig, Receiver<Arc<Endpoint>>) {
+        let (output, endpoints) = async_channel::bounded(8);
+        let addrs = self.1.clone();
+        let config = RemoteConfig {
+            directory: self.0.clone(),
+            qr: Arc::new(|_| Vec::new()),
+            transport: Arc::new(move || {
+                let output = output.clone();
+                let addrs = addrs.clone();
+                Box::pin(async move {
+                    let (sender, incoming) = async_channel::bounded(16);
+                    let endpoint = Arc::new(Endpoint {
+                        incoming,
+                        sender,
+                        closed: AtomicBool::new(false),
+                        addrs,
+                    });
+                    output
+                        .send(endpoint.clone())
+                        .await
+                        .map_err(|_| "test observer closed".to_owned())?;
+                    Ok(endpoint as Arc<dyn RemoteEndpoint>)
+                })
+            }),
+        };
+        (config, endpoints)
     }
 }
 impl Drop for Fixture {
@@ -533,6 +539,58 @@ async fn a_full_table_makes_room_by_dropping_an_unpaired_phone() {
     assert!(!closed[0], "the paired phone stays");
     assert!(closed[1], "the longest-connected unpaired phone goes");
     assert_eq!(closed.iter().filter(|closed| **closed).count(), 1);
+}
+
+#[test]
+fn only_a_gap_in_time_counts_as_sleep() {
+    let second = Duration::from_secs(1);
+    let ten_minutes = Duration::from_secs(600);
+    assert!(!slept(second, second), "an ordinary tick");
+    assert!(!slept(second, Duration::ZERO), "a clock set backwards");
+    assert!(slept(second, ten_minutes), "macOS and Linux");
+    assert!(slept(ten_minutes, ten_minutes), "Windows");
+}
+
+/// Regression (#61): after the computer slept, a paired phone could not get back
+/// in until it was forgotten and paired again.
+#[tokio::test]
+async fn waking_from_sleep_reopens_phone_access_and_keeps_phones_paired() {
+    let fixture = Fixture::new();
+    let (config, endpoints) = fixture.config();
+    let (events, _published) = async_channel::unbounded();
+    let mut actor = Actor::new(Some(config), events, RemoteData::none()).await;
+    actor.policy = RemoteAccess::restore(
+        vec![sovra_core::remote_control::PairedPhone {
+            device: DeviceId([1; 32]),
+            name: "My phone".into(),
+        }],
+        false,
+    )
+    .unwrap();
+    actor.command(RemoteCommand::Start).await;
+    let before = endpoints.recv().await.unwrap();
+    let generation = actor.state.generation;
+    let second = Duration::from_secs(1);
+    let night = Duration::from_secs(8 * 60 * 60);
+
+    let (now, wall) = actor.last_tick;
+    actor.restart_after_sleep(now + second, wall + second).await;
+    assert!(!before.closed.load(Ordering::SeqCst), "awake: left alone");
+
+    let (now, wall) = actor.last_tick;
+    actor.restart_after_sleep(now + second, wall + night).await;
+    assert!(before.closed.load(Ordering::SeqCst));
+    let after = endpoints.try_recv().expect("a fresh endpoint is opened");
+    assert!(!after.closed.load(Ordering::SeqCst));
+    assert!(actor.state.generation.is_some());
+    assert_ne!(actor.state.generation, generation);
+    assert_eq!(actor.policy.phones().len(), 1);
+
+    actor.command(RemoteCommand::Stop).await;
+    let (now, wall) = actor.last_tick;
+    actor.restart_after_sleep(now + second, wall + night).await;
+    assert_eq!(actor.state.generation, None, "Stop holds through sleep");
+    assert!(endpoints.try_recv().is_err());
 }
 
 #[test]
