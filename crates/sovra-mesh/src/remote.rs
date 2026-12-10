@@ -92,7 +92,7 @@ impl RemoteMesh {
         secret: [u8; 32],
         preserve: Option<&PeerAddress>,
     ) -> Result<Self, MeshError> {
-        let sockets = preserved_sockets(preserve);
+        let sockets = listen_sockets(preserve);
         let endpoint =
             Self::open_keeping(secret, &sockets, || Endpoint::builder(presets::Minimal)).await?;
         Ok(Self {
@@ -158,7 +158,7 @@ impl RemoteMesh {
         // and one after another they add up on a busy computer. Only the first endpoint
         // keeps the direct ports a phone already saved; the others are relay stand-ins
         // and each needs its own socket.
-        let saved_ports = preserved_sockets(preserve);
+        let saved_ports = listen_sockets(preserve);
         let opened = n0_future::join_all(relays.iter().enumerate().map(|(index, relay)| {
             let relay = relay.clone();
             let sockets = if index == 0 {
@@ -495,23 +495,63 @@ impl RemoteReply for Reply {
     }
 }
 
-/// Direct sockets named by an address a phone already saved. Port 0 is "pick any"
-/// and is not something a phone could have dialled.
-fn preserved_sockets(preserve: Option<&PeerAddress>) -> Vec<SocketAddr> {
+/// One wildcard socket per address family, on the port this computer was actually
+/// bound to.
+///
+/// The address a phone saved names the LAN socket and, once iroh has mapped a
+/// port, that mapped port too. Both are IPv4, so binding each one is a second
+/// default route and iroh refuses it (`DuplicateDefaultAddr`). The mapped port
+/// is not a socket here. Listening on `0.0.0.0` (and `[::]` when a local IPv6
+/// port was saved) at the local port still accepts the address the phone dials.
+fn listen_sockets(preserve: Option<&PeerAddress>) -> Vec<SocketAddr> {
     let Some(address) = preserve else {
         return Vec::new();
     };
-    let mut sockets = Vec::new();
+    let mut parsed = Vec::new();
     for text in &address.addrs {
         let Ok(socket) = text.parse::<SocketAddr>() else {
             continue;
         };
-        if socket.port() == 0 || sockets.contains(&socket) {
+        if socket.port() == 0 || parsed.contains(&socket) {
             continue;
         }
-        sockets.push(socket);
+        parsed.push(socket);
+    }
+    let mut sockets = Vec::new();
+    if let Some(port) = local_port(&parsed, true) {
+        sockets.push(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port));
+    }
+    if let Some(port) = local_port(&parsed, false) {
+        sockets.push(SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), port));
     }
     sockets
+}
+
+/// The port of a local bind in this family. A public address is the router's
+/// mapped port, so it loses to a private, link-local, or loopback one.
+fn local_port(sockets: &[SocketAddr], ipv4: bool) -> Option<u16> {
+    let same: Vec<&SocketAddr> = sockets
+        .iter()
+        .filter(|socket| socket.is_ipv4() == ipv4)
+        .collect();
+    same.iter()
+        .find(|socket| is_local_bind(socket.ip()))
+        .or_else(|| same.first())
+        .map(|socket| socket.port())
+}
+
+fn is_local_bind(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified()
+        }
+        IpAddr::V6(ip) => {
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_unicast_link_local()
+                || (ip.segments()[0] & 0xfe00) == 0xfc00
+        }
+    }
 }
 
 /// Same ports, on every interface, for when the saved IP is no longer assigned.

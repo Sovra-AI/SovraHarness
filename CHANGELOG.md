@@ -18,7 +18,9 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 - **Your phone reconnects after the computer wakes.** A paired phone reaches Sovra
   again on its own, on the address it already saved, without forgetting it or
-  pairing again. Stopping phone control still stays stopped.
+  pairing again. That address can name both the local port and the port the
+  router mapped; Sovra keeps listening on the local port. Stopping phone control
+  still stays stopped.
 
 ## [0.12.0] — 2026-12-11
 

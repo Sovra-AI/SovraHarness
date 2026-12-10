@@ -257,6 +257,83 @@ async fn a_rebind_keeps_the_direct_address_a_phone_already_saved() {
     fresh.close().await;
 }
 
+/// iroh publishes the LAN socket and the port the router mapped. Both are IPv4.
+/// Rebinding must still come up on the local port; the mapped port is not a second socket.
+#[tokio::test]
+async fn a_rebind_with_two_ipv4_ports_keeps_the_local_one() {
+    let secret = [95; 32];
+    let first = RemoteMesh::bind(secret, Reach::LocalOnly).await.unwrap();
+    let mut saved = first.address();
+    let local = saved
+        .addrs
+        .iter()
+        .find(|addr| {
+            addr.parse::<SocketAddr>()
+                .is_ok_and(|socket| socket.is_ipv4() && is_local_bind(socket.ip()))
+        })
+        .cloned()
+        .expect("a local IPv4 address");
+    let local_port = local.parse::<SocketAddr>().unwrap().port();
+    let mapped_port = if local_port == 9 { 10 } else { 9 };
+    saved.addrs.push(format!("203.0.113.10:{mapped_port}"));
+    let ipv4_ports: Vec<u16> = saved
+        .addrs
+        .iter()
+        .filter_map(|addr| addr.parse::<SocketAddr>().ok())
+        .filter(SocketAddr::is_ipv4)
+        .map(|socket| socket.port())
+        .collect();
+    assert_eq!(
+        ipv4_ports
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        2,
+        "the saved address names two IPv4 ports"
+    );
+    first.close().await;
+    drop(first);
+
+    let restored = RemoteMesh::bind_keeping(secret, Reach::LocalOnly, Some(&saved))
+        .await
+        .expect("two IPv4 ports must not stop the listener coming back");
+    let restored_ports: Vec<u16> = restored
+        .primary()
+        .bound_sockets()
+        .into_iter()
+        .map(|socket| socket.port())
+        .collect();
+    assert!(
+        restored_ports.contains(&local_port),
+        "local port {local_port} is not listening; bound {restored_ports:?}"
+    );
+    assert!(
+        !restored_ports.contains(&mapped_port),
+        "the mapped port was bound as a second socket: {restored_ports:?}"
+    );
+
+    let phone = RemoteMesh::bind([96; 32], Reach::LocalOnly).await.unwrap();
+    let dial = PeerAddress {
+        device: saved.device,
+        relay: None,
+        addrs: vec![local],
+    };
+    let (server, client) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(
+            async { restored.accept().await.unwrap().complete().await.unwrap() },
+            phone.connect(&dial),
+        )
+    })
+    .await
+    .expect("the local address still connects when a mapped port was also saved");
+    let client = client.expect("dial the local address");
+    assert_eq!(client.peer(), saved.device);
+    client.close();
+    phone.close().await;
+    restored.close().await;
+    drop(server);
+}
+
 /// A relay named in the address a phone saved is still one this computer answers
 /// on, under the same device key, including a relay that was not in the pin list.
 #[tokio::test]
