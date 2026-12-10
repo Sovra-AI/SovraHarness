@@ -278,6 +278,13 @@ Type **@** and part of a file name to mention a file: pick it from the list, and
 helper gets that file's text with your request, as OpenCode attaches it. `@src/app.rs#L10-20`
 sends only those lines, and `@src` lists a folder. Files your rules hide are never sent.
 
+Typing **@** and the name of one of the project's helper agents (say `@docs`) hands that
+request to it instead.
+
+Paste a picture into the box, or press **+** to choose pictures and text files. They wait
+above the box (each with a **×** to take it off) and go with your next request: pictures
+to a model that can see them, text files as OpenCode attaches them.
+
 Start a line with **!** to run a command yourself, such as `!cargo test`: it runs in the
 project folder without the helper, the output shows in the conversation, and the helper
 reads it with your next request. A rule that forbids the command still applies.
@@ -536,3 +543,25 @@ approval card, so cards are declined unless `--auto` allows whatever no rule ref
 `--continue` picks up the folder's latest session and `--file` attaches a text file
 (up to 10 MiB) to the request. Exit code 0 when the request finishes, 1 when it
 fails, 2 for a usage error.
+
+## Agents, going back, copies and review
+
+**Agent** under **More** chooses who the helper works as: **Build** (the default),
+**Plan**, or an agent the project defines in `.opencode/agents/<name>.md` or the
+`agents` setting of `opencode.json`. A project agent can choose its own model, how many
+steps it may take, its own rules and its own instructions; the setup chip names the
+agent you picked. `/agents` opens the picker.
+
+Each of your requests has two small buttons once the helper is idle: **Go back** puts
+the files and the conversation back as they were before it, and the copy button starts
+a new session from just before it, with the request ready to change (your files are not
+touched). After **Go back**, **Redo** (or `/redo`) brings back what it took away, until
+you send a new request. `/fork` copies the whole conversation.
+
+`/export json` saves the conversation as a file in the project; `/import <file>` opens
+such a file as a new session, here or on another computer. `/export` alone saves a page
+you can read.
+
+**Review** in the bar lists every file that differs from the last commit, each with its
+changes. Type a branch or commit name and press **Compare** to compare with that
+instead. **Mark reviewed** folds a file away.

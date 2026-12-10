@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use sovra_core::code::{
-    GitStatus, GitWorktree, alternative_worktree_folder, configured_worktree_folder,
-    sovra_worktree, valid_branch_name, valid_commit_message,
+    FileChange, GitStatus, GitWorktree, MAX_REVIEW_FILES, alternative_worktree_folder,
+    configured_worktree_folder, parse_name_status, sovra_worktree, valid_branch_name,
+    valid_commit_message, valid_review_base,
 };
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _};
 
@@ -212,6 +213,104 @@ pub(super) async fn status(dir: &Path) -> Result<Option<GitStatus>, String> {
     } else {
         Err(failure(&output))
     }
+}
+
+/// Largest file a review shows line by line.
+const MAX_REVIEW_FILE_BYTES: u64 = 1024 * 1024;
+
+/// Every file in `dir` that differs from `base` (the last commit when `None`),
+/// new files included, each as the changes the conversation shows. Paths are
+/// relative to `dir`. Returns the files and how many more did not fit.
+pub(super) async fn review(
+    dir: &Path,
+    base: Option<&str>,
+) -> Result<(Vec<FileChange>, usize), String> {
+    let base = match base {
+        Some(base) => valid_review_base(base).ok_or("That isn't a branch or commit name.")?,
+        None => "HEAD".to_owned(),
+    };
+    let commit = format!("{base}^{{commit}}");
+    let has_base = git(dir, &["rev-parse", "--verify", "--quiet", &commit], QUICK)
+        .await?
+        .success;
+    if !has_base && base != "HEAD" {
+        return Err(format!("There is no branch or commit called {base}."));
+    }
+    let mut entries = Vec::new();
+    if has_base {
+        let diff = git(
+            dir,
+            &[
+                "diff",
+                "--name-status",
+                "-z",
+                "--no-renames",
+                "--relative",
+                &base,
+                "--",
+            ],
+            SLOW,
+        )
+        .await?;
+        if !diff.success {
+            return Err(failure(&diff));
+        }
+        entries = parse_name_status(&diff.stdout);
+    }
+    let mut listing = vec!["ls-files", "--others", "--exclude-standard", "-z"];
+    if !has_base {
+        // No commit yet: everything tracked is new as well.
+        listing.push("--cached");
+    }
+    let untracked = git(dir, &listing, SLOW).await?;
+    if !untracked.success {
+        return Err(failure(&untracked));
+    }
+    entries.extend(
+        untracked
+            .stdout
+            .split('\0')
+            .filter(|path| !path.is_empty())
+            .map(|path| ('A', path.to_owned())),
+    );
+    entries.sort_by(|a, b| a.1.cmp(&b.1));
+    entries.dedup_by(|a, b| a.1 == b.1);
+    let more = entries.len().saturating_sub(MAX_REVIEW_FILES);
+    entries.truncate(MAX_REVIEW_FILES);
+    let mut files = Vec::with_capacity(entries.len());
+    for (status, path) in entries {
+        let before = if status == 'A' || !has_base {
+            None
+        } else {
+            let shown = git(dir, &["show", &format!("{base}:./{path}")], QUICK).await?;
+            shown.success.then_some(shown.stdout)
+        };
+        let after = if status == 'D' {
+            String::new()
+        } else {
+            read_text(&dir.join(&path)).await.unwrap_or_default()
+        };
+        let binary =
+            before.as_deref().is_some_and(|text| text.contains('\0')) || after.contains('\0');
+        let mut change = if binary {
+            FileChange::between(&path, Some(""), "")
+        } else {
+            FileChange::between(&path, before.as_deref(), &after)
+        };
+        change.created = status == 'A';
+        files.push(change);
+    }
+    Ok((files, more))
+}
+
+/// A file's text for review; `None` when it is too big or unreadable.
+async fn read_text(path: &Path) -> Option<String> {
+    let meta = tokio::fs::metadata(path).await.ok()?;
+    if !meta.is_file() || meta.len() > MAX_REVIEW_FILE_BYTES {
+        return None;
+    }
+    let bytes = tokio::fs::read(path).await.ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Stages every change and commits it. Returns the new commit's hash.

@@ -27,6 +27,52 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   and the Pi card's **Build a project** button take the same path; the button used to
   write code in chat instead.
 
+- **Security:** update `p521` to 0.14.1 (and `ecdsa` to 0.17.1) to address
+  RustSec advisory RUSTSEC-2026-0662.
+
+- **Code: choose the agent the helper works as.** More has an **Agent** picker beside
+  the model: Build, Plan, or an agent the project defines in `.opencode/agents/*.md` or
+  the `agents` setting of `opencode.json`, such as a careful reviewer. A project's own
+  agent starts from OpenCode's default rules, follows its own `model`, `steps` (tools
+  switch off and it sums up when they run out) and prompt, and the setup chip names it.
+  `/agents` and the **Choose how the coding helper works** skill (`/code-agent`) open
+  the picker. Typing `@docs` hands a request to the project's `docs` subagent; the
+  helper is told about the project's own subagents, which now get the project's
+  instructions and skills and may use their own model. Command files' `agent`, `model`
+  and `subagent` fields apply to the request they send.
+
+- **Code: more of opencode.json is honoured.** `agents` (and the older `agent`),
+  `commands` (and `command`), `compaction` (`auto`, `buffer` as a share or tokens,
+  `keep.tokens` of recent conversation kept word for word), `tool_output`
+  (`max_lines`, `max_bytes`), `skills` folders and the older `permission` and `tools`
+  maps (in the order written) now take effect instead of being refused or ignored. A
+  `#variant` on a model (`anthropic/claude#high`) sets how much it thinks.
+
+- **Code: Redo, fork and conversation files.** After **Go back**, **Redo** (or `/redo`)
+  brings back what it took away until you send a new request. The copy button beside a
+  request starts a new session from just before it, with that request ready to change;
+  `/fork` copies the whole conversation. Your files are not touched. `/export json`
+  saves the conversation as a file and `/import <file>` opens it as a new session, here
+  or on another computer (skill **Save or open a coding conversation**, `/code-save`).
+
+- **Code: attach pictures and files.** Paste a picture into the Code box, or press **+**
+  to choose pictures and text files; they wait above the box (each can be taken off)
+  and go with your next request. A model that can't see pictures is told so instead.
+
+- **Code: review every change.** **Review** in the Code bar lists every file that
+  differs from the last commit (or a branch or commit you type), each with its changes;
+  **Mark reviewed** folds a file away so what is left stays in view, as OpenCode's
+  review view does.
+
+- **Code: more headless options.** `sovra --code-headless` takes `-s <session>`,
+  `--fork`, `-m <provider/model>`, `--agent <name>` and `--title <text>`, as
+  `opencode run` does.
+
+- **Finished git checkouts can be cleared on purpose.** Ask to clean up
+  branches or checkouts, and the finished ones go: a merged pull request, or
+  commits already on the main line, with nothing left unsaved. The checkout you
+  are in, the main checkout, and anything still in progress stay.
+
 - **Deep research asks how long the report should be, then keeps what it found.**
   Start research without saying how long it should be, and Sovra asks once: a
   short overview, a detailed report (recommended), or a very detailed report.

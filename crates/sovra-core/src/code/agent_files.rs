@@ -29,7 +29,8 @@ impl Front {
         }
     }
 
-    fn map(&self) -> Option<&[(String, Self)]> {
+    /// The entries of a map, in the order they were written.
+    pub fn map(&self) -> Option<&[(String, Self)]> {
         match self {
             Self::Map(entries) => Some(entries),
             _ => None,
@@ -41,6 +42,83 @@ impl Front {
             .iter()
             .find(|(name, _)| name == key)
             .map(|(_, value)| value)
+    }
+}
+
+/// Read straight from JSON with each map's key order kept, so a config's
+/// `permission` map keeps the author's order (the last matching rule wins)
+/// whatever `serde_json` features the build has.
+impl<'de> serde::Deserialize<'de> for Front {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = Front;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a JSON value")
+            }
+            fn visit_unit<E>(self) -> Result<Front, E> {
+                Ok(Front::Null)
+            }
+            fn visit_none<E>(self) -> Result<Front, E> {
+                Ok(Front::Null)
+            }
+            fn visit_some<D: serde::Deserializer<'de>>(self, d: D) -> Result<Front, D::Error> {
+                <Front as serde::Deserialize>::deserialize(d)
+            }
+            fn visit_bool<E>(self, value: bool) -> Result<Front, E> {
+                Ok(Front::Bool(value))
+            }
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "config numbers are small counts"
+            )]
+            fn visit_i64<E>(self, value: i64) -> Result<Front, E> {
+                Ok(Front::Number(value as f64))
+            }
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "config numbers are small counts"
+            )]
+            fn visit_u64<E>(self, value: u64) -> Result<Front, E> {
+                Ok(Front::Number(value as f64))
+            }
+            fn visit_f64<E>(self, value: f64) -> Result<Front, E> {
+                Ok(Front::Number(value))
+            }
+            fn visit_str<E>(self, value: &str) -> Result<Front, E> {
+                Ok(Front::Text(value.to_owned()))
+            }
+            fn visit_string<E>(self, value: String) -> Result<Front, E> {
+                Ok(Front::Text(value))
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Front, A::Error> {
+                let mut items = Vec::new();
+                while let Some(item) = seq.next_element()? {
+                    items.push(item);
+                }
+                Ok(Front::List(items))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Front, A::Error> {
+                let mut entries: Vec<(String, Front)> = Vec::new();
+                while let Some((key, value)) = map.next_entry::<String, Front>()? {
+                    // A repeated key replaces the earlier value in place, as JSON.parse does.
+                    if let Some(slot) = entries.iter_mut().find(|(name, _)| *name == key) {
+                        slot.1 = value;
+                    } else {
+                        entries.push((key, value));
+                    }
+                }
+                Ok(Front::Map(entries))
+            }
+        }
+        deserializer.deserialize_any(Visitor)
     }
 }
 
@@ -226,23 +304,22 @@ fn native_agent(front: &Front) -> Result<AgentOverride, String> {
     })
 }
 
-fn legacy_agent(front: &Front) -> Result<AgentOverride, String> {
-    let model = optional_text(front, "model")?
-        .map(|model| {
-            let variant = optional_text(front, "variant")?;
-            let joined = match variant {
-                Some(variant)
-                    if !model.contains('#') && !variant.is_empty() && !variant.contains('#') =>
-                {
-                    format!("{model}#{variant}")
-                }
-                _ => model.to_owned(),
-            };
-            model_from_text(&joined)
-        })
-        .transpose()?;
-    // Ordered by first appearance; a later entry for the same key replaces the value
-    // in place, like `Object.assign`.
+/// One `agents.<id>` entry of `opencode.json` (the current format), or of the
+/// older `agent.<id>` map when `legacy` is set.
+pub fn parse_agent_entry(id: &str, front: &Front, legacy: bool) -> Result<AgentOverride, String> {
+    let mut agent = if legacy {
+        legacy_agent(front)?
+    } else {
+        native_agent(front)?
+    };
+    id.clone_into(&mut agent.id);
+    Ok(agent)
+}
+
+/// The older (v1) `tools` and `permission` settings as ordered rules: `tools`
+/// first, then `permission`, each key where it first appears and a later value for
+/// the same key replacing it in place, like `Object.assign`.
+pub fn legacy_rules(front: &Front) -> Result<Vec<FileRule>, String> {
     let mut permission: Vec<(String, Front)> = Vec::new();
     let mut set = |key: String, value: Front| {
         if let Some(slot) = permission.iter_mut().find(|(name, _)| *name == key) {
@@ -304,6 +381,25 @@ fn legacy_agent(front: &Front) -> Result<AgentOverride, String> {
             }
         }
     }
+    Ok(permissions)
+}
+
+fn legacy_agent(front: &Front) -> Result<AgentOverride, String> {
+    let model = optional_text(front, "model")?
+        .map(|model| {
+            let variant = optional_text(front, "variant")?;
+            let joined = match variant {
+                Some(variant)
+                    if !model.contains('#') && !variant.is_empty() && !variant.contains('#') =>
+                {
+                    format!("{model}#{variant}")
+                }
+                _ => model.to_owned(),
+            };
+            model_from_text(&joined)
+        })
+        .transpose()?;
+    let permissions = legacy_rules(front)?;
     let color = optional_text(front, "color")?.map(|color| {
         if color.starts_with('#') {
             color.to_owned()

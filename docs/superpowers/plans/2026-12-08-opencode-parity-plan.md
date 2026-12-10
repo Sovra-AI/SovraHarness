@@ -52,7 +52,7 @@ passing `cargo xtask ci`. Plain words in the UI; developer words only on the Cod
 
 - [x] `@` menu with fuzzy file and folder matches; `@file` and `@file#L10-20` attach
       the content as OpenCode does.
-- [ ] Attach files and pasted images (image models only).
+- [x] Attach files and pasted images (image models only).
 - [x] Up/Down history of sent prompts (per session).
 - [x] `!command` runs a command directly and shows its output in the conversation.
 
@@ -63,32 +63,41 @@ passing `cargo xtask ci`. Plain words in the UI; developer words only on the Cod
 
 ## Phase 7 — Agents (C08, C09, C10)
 
-- [ ] Resolved agent registry: custom primary and subagents from files and
+- [x] Resolved agent registry: custom primary and subagents from files and
       `agents` config, `model`, `steps`, `mode`, `hidden`, `disabled`, `system`.
-- [ ] Agent picker in the composer chip; `@agent` mentions; `/agents`.
-- [ ] Helpers receive project instructions and skills; optional `model`; command
+- [x] Agent picker (More, named on the setup chip); `@agent` mentions; `/agents`.
+- [x] Helpers receive project instructions and skills; optional `model`; command
       `agent`/`model`/`subagent` fields applied; `commands` config.
 
 ## Phase 8 — Sessions (S06, S08)
 
-- [ ] Revert to any of your messages from the conversation (button on the message),
-      with redo; fork from a message into a new session; delete session; JSON export
-      and import.
+- [x] Revert to any of your messages from the conversation (button on the message),
+      with redo; fork from a message into a new session; JSON export and import.
+      Delete stays Sovra's soft **Archive** (work is never deleted outright).
 
 ## Phase 9 — Configuration completeness
 
-- [ ] Accept `agents`, `commands`, `compaction`, `tool_output`, `model#variant`, V1
-      `permission` maps, `mcp.servers` (local and remote), `skills[]`.
+- [x] Accept `agents`, `commands`, `compaction`, `tool_output`, `model#variant`, V1
+      `permission` maps, `skills[]`. `mcp.servers` moves to Phase 10 with E03.
 
 ## Phase 10 — Terminal, compaction, review, headless
 
-- [ ] Interactive terminal pane (PTY with input and resize) (U01).
-- [ ] Compaction before a step, keep recent messages, honour settings (M01).
-- [ ] Review view of all changes in the turn or against a branch (U04).
-- [ ] Headless `-m`, `--agent`, `-s`, `--fork`, `--title` (U02).
-- [ ] MCP resources and prompts (E03).
+- [x] Compaction keeps recent messages and honours settings (M01).
+- [x] Review view of all changes against the last commit or a branch, file by file,
+      with Mark reviewed (U04).
+- [x] Headless `-m`, `--agent`, `-s`, `--fork`, `--title` (U02).
 
 ## Deferred, with reasons
+
+- **Interactive terminal pane (U01).** A real PTY needs a new platform dependency, a
+  terminal emulator and a GPUI grid with keyboard input on macOS, Windows and Linux: a
+  project of its own. Meanwhile the helper's commands stream their output in the
+  conversation and `!command` runs one yourself.
+- **MCP resources, prompts and `mcp.servers` (E03).** Sovra's MCP client serves
+  tools only, through local programs and HTTP sessions with sign-in and retries;
+  resources and prompts need a second request path through both, and `mcp.servers`
+  would start programs from a project file, which needs the same trust review as
+  Connections. Services connected in Sovra keep working as Code tools.
 
 OpenCode's HTTP server/SDK/ACP (E01, E06), npm plugin hooks (E02), hosted services and
 sharing (E07; sharing is removed upstream), media generation, machines and automations

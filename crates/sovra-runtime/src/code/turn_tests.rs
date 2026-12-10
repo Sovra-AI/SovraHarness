@@ -239,6 +239,7 @@ fn setup(mode: PermissionMode) -> (Arc<Access>, Arc<Memory>, async_channel::Rece
         spawner: tokio::runtime::Handle::current(),
         in_background: Mutex::new(std::collections::HashSet::new()),
         agent: None,
+        models: None,
         harness: Mutex::new(None),
     });
     (access, memory, received)
@@ -1086,10 +1087,16 @@ fn the_rule_preset_follows_the_mode_and_the_project_default_agent() {
         shared.decision(&env, context(PermissionMode::Manual)),
         Decision::Allow
     );
-    assert_eq!(shared.agent(), CodeAgent::Build);
+    assert_eq!(
+        shared.agent().map(|agent| agent.id),
+        Some("build".to_owned())
+    );
     // Switching to Plan rebuilds the preset as the plan agent, keeping the project rules.
     shared.set_mode(PermissionMode::Plan);
-    assert_eq!(shared.agent(), CodeAgent::Plan);
+    assert_eq!(
+        shared.agent().map(|agent| agent.id),
+        Some("plan".to_owned())
+    );
     assert_eq!(
         shared.decision(
             &ToolAction::Edit(ProjectPath::Inside("src/lib.rs".into())),
@@ -1156,6 +1163,7 @@ fn with_tools(redirect: &str, skills: Vec<sovra_core::code::skills::CodeSkill>) 
         spawner: tokio::runtime::Handle::current(),
         in_background: Mutex::new(std::collections::HashSet::new()),
         agent: None,
+        models: None,
         harness: Mutex::new(None),
     });
     access.set_skills(skills);
@@ -1348,7 +1356,7 @@ fn agent_file_rules_and_prompts_follow_the_sessions_agent() {
     ));
     assert_eq!(
         shared.agent_prompt(),
-        Some(("build", "Build carefully.".to_owned()))
+        Some(("build".to_owned(), "Build carefully.".to_owned()))
     );
 
     shared.set_mode(PermissionMode::Plan);
@@ -1358,7 +1366,7 @@ fn agent_file_rules_and_prompts_follow_the_sessions_agent() {
     );
     assert_eq!(
         shared.agent_prompt(),
-        Some(("plan", "Plan first.".to_owned()))
+        Some(("plan".to_owned(), "Plan first.".to_owned()))
     );
 }
 
@@ -1504,6 +1512,7 @@ async fn connected_service_calls_follow_the_rules_and_reach_the_service() {
         spawner: tokio::runtime::Handle::current(),
         in_background: Mutex::new(std::collections::HashSet::new()),
         agent: None,
+        models: None,
         harness: Mutex::new(None),
     });
     let request = || CodeToolRequest::Connected {
@@ -1805,6 +1814,10 @@ async fn a_real_background_job_stays_live_after_the_model_turn_ends() {
 }
 
 fn child_of(access: &Access, agent: CodeAgent) -> Arc<Access> {
+    let agent = sovra_core::code::agent_registry::AgentRegistry::default()
+        .get(agent.id())
+        .cloned()
+        .expect("built-in agent");
     Arc::new(Access {
         shared: Arc::clone(&access.shared),
         files: Arc::clone(&access.files),
@@ -1821,6 +1834,7 @@ fn child_of(access: &Access, agent: CodeAgent) -> Arc<Access> {
         remote: None,
         knowledge: None,
         agent: Some(agent),
+        models: None,
         harness: Mutex::new(None),
         spawner: tokio::runtime::Handle::current(),
         in_background: Mutex::new(std::collections::HashSet::new()),
