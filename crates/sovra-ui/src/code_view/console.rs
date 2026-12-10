@@ -41,7 +41,7 @@ impl CodeView {
             cx,
         );
         self.panels.strip = Strip::Console;
-        window.focus(&self.console_focus);
+        window.focus(&self.console_focus, cx);
         cx.notify();
     }
 
@@ -195,7 +195,7 @@ impl CodeView {
         } else {
             lines = lines.child(div().child("Starting the terminal…"));
         }
-        let key_id = id.clone();
+        let key_id = id;
         let terminal = div()
             .id("code-console")
             .test_support()
@@ -210,7 +210,7 @@ impl CodeView {
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
                 view.console_key(&key_id, event, cx);
             }))
-            .on_click(cx.listener(|view, _, window, _| window.focus(&view.console_focus)))
+            .on_click(cx.listener(|view, _, window, cx| window.focus(&view.console_focus, cx)))
             .w_full()
             .min_w_0()
             .max_h(t.diff.max_height)
@@ -235,6 +235,7 @@ impl CodeView {
             .child(terminal)
             .children(ended.map(|ended| {
                 div()
+                    .id("code-console-ended")
                     .role(Role::Status)
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(t.text_secondary)

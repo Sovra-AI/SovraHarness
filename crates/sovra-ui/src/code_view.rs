@@ -2837,7 +2837,7 @@ impl CodeView {
             })
             .unwrap_or_default();
         if !suggested.is_empty() {
-            panel = panel.child(self.suggested_services(&suggested, cx));
+            panel = panel.child(Self::suggested_services(&suggested, cx));
         }
         // Who does the coding comes first; what follows belongs to that helper.
         // Side by side when there is room; under each other when narrow.
@@ -4367,7 +4367,6 @@ impl CodeView {
     /// The services the project's `opencode.json` uses, each with a button that
     /// adds it under Connections, where a program still waits for approval.
     fn suggested_services(
-        &mut self,
         services: &[sovra_core::code::SuggestedService],
         cx: &mut Context<Self>,
     ) -> AnyElement {

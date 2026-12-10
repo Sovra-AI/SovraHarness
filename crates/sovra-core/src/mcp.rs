@@ -20,6 +20,7 @@ pub use servers::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::fmt::Write as _;
 use url::Url;
 
 use crate::agui::AgUiWidget;
@@ -1705,11 +1706,11 @@ pub fn service_reply_text(request: &ServiceRequest, result: &Value) -> String {
                             format!("- {} ({})", text(resource, "name"), text(resource, "uri"));
                         let mime = text(resource, "mimeType");
                         if !mime.is_empty() {
-                            line.push_str(&format!(" {mime}"));
+                            let _ = write!(line, " {mime}");
                         }
                         let about = text(resource, "description");
                         if !about.is_empty() {
-                            line.push_str(&format!(": {about}"));
+                            let _ = write!(line, ": {about}");
                         }
                         line
                     })
@@ -1771,10 +1772,10 @@ pub fn service_reply_text(request: &ServiceRequest, result: &Value) -> String {
                         let mut line = format!("- {}", text(prompt, "name"));
                         let about = text(prompt, "description");
                         if !about.is_empty() {
-                            line.push_str(&format!(": {about}"));
+                            let _ = write!(line, ": {about}");
                         }
                         if !arguments.is_empty() {
-                            line.push_str(&format!(" (arguments: {})", arguments.join(", ")));
+                            let _ = write!(line, " (arguments: {})", arguments.join(", "));
                         }
                         line
                     })

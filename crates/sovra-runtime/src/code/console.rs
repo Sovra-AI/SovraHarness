@@ -1,5 +1,5 @@
 //! The Code page's terminal: the person's own shell in the project folder, run in a
-//! pseudo-terminal (ConPTY on Windows) as `OpenCode`'s terminal pane. A blocking
+//! pseudo-terminal (`ConPTY` on Windows) as `OpenCode`'s terminal pane. A blocking
 //! task reads what the shell prints; an owned task feeds it to the screen model and
 //! sends the page a picture of the screen at most once a frame.
 

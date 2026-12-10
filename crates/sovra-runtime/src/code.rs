@@ -1547,23 +1547,22 @@ impl Actor {
                 cols,
                 rows,
             } => {
-                let screen = match self.consoles.get(&session_id) {
-                    Some(console) => console.screen(),
-                    None => {
-                        let folder =
-                            PathBuf::from(&self.book.sessions[self.index(&session_id)?].folder);
-                        let console = console::Console::open(
-                            &folder,
-                            cols,
-                            rows,
-                            session_id.clone(),
-                            self.events.clone(),
-                            &self.spawner,
-                        )?;
-                        let screen = console.screen();
-                        self.consoles.insert(session_id.clone(), console);
-                        screen
-                    }
+                let screen = if let Some(console) = self.consoles.get(&session_id) {
+                    console.screen()
+                } else {
+                    let folder =
+                        PathBuf::from(&self.book.sessions[self.index(&session_id)?].folder);
+                    let console = console::Console::open(
+                        &folder,
+                        cols,
+                        rows,
+                        session_id.clone(),
+                        self.events.clone(),
+                        &self.spawner,
+                    )?;
+                    let screen = console.screen();
+                    self.consoles.insert(session_id.clone(), console);
+                    screen
                 };
                 self.emit(CodeEvent::Console {
                     session_id,
