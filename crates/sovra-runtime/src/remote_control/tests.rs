@@ -727,7 +727,7 @@ async fn a_paired_phone_reads_records_without_the_window() {
             session_id: "chat-c1".into(),
         })
         .unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(10);
     let mut sequence = 5;
     loop {
         let RemoteResponse::Result { value: chats } = phone
@@ -749,7 +749,7 @@ async fn a_paired_phone_reads_records_without_the_window() {
             "only the shown conversation is named"
         );
         assert!(
-            std::time::Instant::now() < deadline,
+            Instant::now() < deadline,
             "the shown conversation reaches the phone"
         );
         sequence += 1;
