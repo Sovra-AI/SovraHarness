@@ -2817,11 +2817,12 @@ impl Render for Shell {
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(muted_foreground)
                     // The installed version, quietly bottom left, for "which version do I have?".
+                    // Plain drawn text with no accessible label: labelled elements are what a
+                    // phone reads, and its saved readouts must not change with every release.
                     .child(
                         div()
                             .id("status-version")
                             .test_support()
-                            .aria_label(concat!("Sovra version ", env!("CARGO_PKG_VERSION")))
                             .flex_shrink_0()
                             .px(t.space.small)
                             .child(concat!("Sovra ", env!("CARGO_PKG_VERSION"))),
