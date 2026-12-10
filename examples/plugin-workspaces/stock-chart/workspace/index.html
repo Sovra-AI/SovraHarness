@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Watch sample prices</title><link rel="stylesheet" href="styles.css"><script src="app.js" defer></script></head>
+<body><main>
+  <div class="row"><h1>Watch sample prices</h1><span class="badge">Sample data · works offline</span></div>
+  <p class="muted">Explore a chart, keep a watchlist and write down what you notice. These invented companies and prices are for trying the workspace. No accounts are connected and no orders can be placed.</p>
+  <p id="status" role="status">Loading your saved workspace…</p>
+  <p id="error" role="alert"></p>
+  <div class="row">
+    <label>Company<select id="symbol"><option value="ACORN">Acorn</option><option value="HARBOR">Harbor</option><option value="MEADOW">Meadow</option></select></label>
+    <label>Show<select id="range"><option value="7">One week</option><option value="30">One month</option><option value="90">Three months</option></select></label>
+    <button id="watch">Add to watchlist</button>
+  </div>
+  <div class="layout">
+    <section class="panel" aria-label="Sample price chart"><h2 id="chart-title">Acorn</h2><div class="price" id="price"></div><svg id="chart" class="chart" viewBox="0 0 800 300" role="img" aria-labelledby="chart-title chart-description"><desc id="chart-description"></desc></svg>
+      <details><summary>More tools</summary><label><span><input id="average" type="checkbox"> Show the seven-day average</span></label><h2>Recent sample prices</h2><table><thead><tr><th scope="col">Date</th><th scope="col">Price</th></tr></thead><tbody id="prices"></tbody></table></details>
+    </section>
+    <aside class="panel"><h2>My watchlist</h2><p id="empty-watch" class="muted">Choose a company above, then add it here.</p><ul id="watchlist"></ul><label>My notes<textarea disabled id="notes" maxlength="12000" placeholder="What would I like to understand about this chart?"></textarea></label><p><button id="save" class="primary">Save notes</button></p><p class="muted">Your selections and watchlist save automatically. Save notes before leaving. Sovra's Save a copy keeps your last saved data in your saved work.</p></aside>
+  </div>
+</main></body></html>

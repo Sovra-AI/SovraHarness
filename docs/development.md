@@ -6,6 +6,114 @@ Commands below run from the repository root. Environment-variable examples use
 POSIX shell syntax; in PowerShell, set variables with `$env:NAME = "value"` before
 running the command.
 
+## Agent worktrees
+
+Every coding agent edits in a separate Git worktree for its task, following
+[AGENTS.md](../AGENTS.md#worktree-first-every-coding-environment). Keep that file
+as the shared source for product philosophy, UX judgment, skills and shortcuts,
+worktree policy, architecture, testing, commits and changelog requirements.
+Crate-specific instructions stay in nested `AGENTS.md`
+files. The small entry files below direct tools to those rules.
+
+### Start in an isolated checkout
+
+For **Codex desktop**, start the chat in **Worktree**, or use the supported
+worktree creation/handoff for an existing chat. Verify the resulting path before
+editing: the chat or editor can still point at the original checkout. A managed
+worktree can use detached HEAD; it does not need a branch until you publish the
+work. See [Codex worktrees](https://learn.chatgpt.com/docs/environments/git-worktrees).
+
+For **Claude Code**, start a new task from the repository with:
+
+```sh
+claude --worktree my-task
+```
+
+When continuing a task, launch Claude inside that task's existing worktree.
+This repository keeps its `CLAUDE.md` import for compatibility across versions.
+See [Claude worktrees](https://code.claude.com/docs/en/common-workflows#run-parallel-sessions-with-worktrees).
+
+For **Codex CLI, IDE agents and other tools**, use their worktree feature when
+available, or create one with Git before starting the agent. From the primary
+checkout, this example starts a new task from the remote `main`:
+
+```sh
+git status --short --branch
+git worktree list
+git fetch origin &&
+  git worktree add -b chore/my-task ../SovraHarnessRust-my-task origin/main &&
+  cd ../SovraHarnessRust-my-task &&
+  codex
+```
+
+The chained commands stop if setup fails. Replace the final `codex` command with
+your tool's launcher when using another environment.
+
+Choose a unique path and branch for the task. `origin/main` must be the intended
+base; fork contributors use the appropriate upstream remote, and existing tasks
+continue their own branch. If a fetch fails, inspect the available local revision
+and report which base you used. Do not force an occupied branch or reuse another
+session's folder. Open the new folder as the editor workspace too; changing an
+integrated terminal's directory does not redirect the editor's file tools.
+Git's [worktree documentation](https://git-scm.com/docs/git-worktree) describes
+branch ownership and worktree lifecycle.
+
+### Verify before editing
+
+Run the preflight commands in `AGENTS.md` from the actual task directory. The
+absolute `--git-dir` and `--git-common-dir` paths must differ: the former belongs
+to this linked worktree, while the latter is shared repository metadata. Equal
+paths mean the primary checkout, even if it is on a topic branch. Inspect the
+status and worktree list to confirm this task owns the checkout. A linked
+worktree on `main` or `master` still needs its own topic branch before edits.
+
+Use that verified path as the working directory for commands, edits and checks.
+Read its instruction files again after changing worktrees. Keep unrelated local
+changes where they are; a new Git worktree starts from a commit and does not
+automatically carry uncommitted work. Do not copy secrets, local MCP descriptors
+or credential stores. Fetch the built-in search model through xtask as usual.
+
+Worktrees share Git refs and may share build caches, ports and application data.
+They do not allow a second native dev session or cache cleanup while another
+session is running. Follow [Launch and rebuild](#launch-and-rebuild) and
+[Development data and credentials](#development-data-and-credentials).
+
+### How coding environments load the shared rules
+
+| Environment | Repository entry point | What to check |
+| --- | --- | --- |
+| Codex desktop, CLI and IDE | Root and scoped `AGENTS.md` | Start a fresh session after changing startup instructions; inspect any `AGENTS.override.md` that could replace them. [Codex instructions](https://learn.chatgpt.com/docs/agent-configuration/agents-md). |
+| Claude Code | [CLAUDE.md](../CLAUDE.md) imports `@AGENTS.md` | Keep the import; read nested `AGENTS.md` files explicitly when they are not loaded. [Claude memory](https://code.claude.com/docs/en/memory#share-one-file-with-other-coding-tools). |
+| Cursor / Grok Build | `AGENTS.md` and the always-applied [.cursor/rules/repository.mdc](../.cursor/rules/repository.mdc) entry | Keep the rule enabled. The entry points at shared policy instead of duplicating it. [Rules](https://cursor.com/docs/context/rules). |
+| Gemini CLI | [GEMINI.md](../GEMINI.md) imports `@./AGENTS.md` | Use `/memory show` to inspect loaded instructions. Read nested `AGENTS.md` files explicitly. [Gemini context](https://geminicli.com/docs/cli/gemini-md/). |
+| GitHub Copilot | [.github/copilot-instructions.md](../.github/copilot-instructions.md) directs it to `AGENTS.md`; some surfaces load `AGENTS.md` directly | Custom-instruction support differs by IDE and feature. Confirm repository instructions are enabled and the shared file is read. [Support matrix](https://docs.github.com/en/copilot/reference/custom-instructions-support). |
+| OpenCode | `AGENTS.md` | Keep project instruction discovery enabled. [OpenCode instructions](https://opencode.ai/docs/instructions). |
+| Antigravity | Root `AGENTS.md` | Read nested crate instructions explicitly; discovery below the workspace differs from Codex. [Antigravity rules](https://antigravity.google/docs/rules/). |
+| Cline | `AGENTS.md` | Keep it enabled in the Rules panel. [Cline rules](https://docs.cline.bot/customization/cline-rules). |
+| Windsurf / Devin Local | `AGENTS.md` | Confirm the shared file appears in the environment's loaded rules. [Customizations](https://docs.windsurf.com/windsurf/cascade/agents-md). |
+
+For a different environment or an older version, configure its documented startup
+instructions to read the repository's `AGENTS.md`, then open the task worktree.
+Do not create another full copy of the engineering rules. If the environment
+cannot load the file or target the worktree, resolve that before allowing edits.
+
+### Scope and enforcement
+
+These are repository instructions, not a machine-wide setting or filesystem
+restriction. There is no single Markdown filename or configuration switch that
+forces every coding tool to create a worktree. The file tells agents what to do;
+the tool's worktree launcher and the Git preflight establish where they work.
+An environment that ignores instructions needs its own enforced launcher or
+write restrictions. This repository's existing post-edit hooks check edited
+files; they do not enforce worktree isolation.
+
+Keep the instruction files tracked so new worktrees inherit them. Existing
+branches must incorporate the revision containing the rules, and sessions must
+reload instructions before relying on changes. A new worktree based on an older
+commit has that commit's older rules. Unmerged edits in one worktree do not
+configure the primary checkout or other projects. Personal rules for other
+repositories belong in each tool's supported user-level configuration.
+
 ## One-time setup
 
 | Platform | Build prerequisites |
@@ -32,7 +140,12 @@ Packaging needs additional tools; see [Releasing](releasing.md).
 
 ## Launch and rebuild
 
-`cargo xtask dev` builds and launches **once**, with `SOVRA_DEV=1`. There is no
+`cargo xtask dev` builds and launches **once**, with `SOVRA_DEV=1`. On macOS it
+creates a locally signed **Sovra Development.app** in `target/dev` and opens it
+through LaunchServices. Microphone permission therefore belongs to Sovra
+Development, separately from the installed app and your terminal. Its log is
+`target/dev/app.log`, also forwarded to the launching terminal. Ctrl-C closes
+the owned development app. There is no
 file watcher, save-triggered rebuild, or automatic relaunch. Close the running
 session and rerun the command after source changes. Do not start `cargo watch`
 or a competing reload loop.

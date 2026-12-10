@@ -23,6 +23,7 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 | Review and correct saved knowledge | [Knowledge](knowledge.md) |
 | Work with helpers and save their output | [Teams and artifacts](teams-and-artifacts.md) |
 | Keep company decisions, evidence and acceptance | [Decision records](decisions.md) |
+| Keep outside parties, separate pieces of work, packs and plans | [Company records](company-records.md) |
 | Run prompts or send messages later | [Schedules](schedules.md) |
 | Share selected work across computers | [Groups](groups.md) |
 | Train your own small AI, alone or with your group | [Training](training.md) |
@@ -32,6 +33,7 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 | Work with repositories and issues | [GitHub](github.md) |
 | Link S3 buckets, Azure containers or WebDAV file servers | [Online storage](online-storage.md) |
 | Download plugins or publish a catalog | [Plugin contract and GitHub Pages](plugins.md) |
+| Use or build an interactive plugin page | [Plugin workspaces](plugin-workspaces.md) |
 | Add external tools | [MCP servers](connected-services.md) |
 | Set up or check a Raspberry Pi | [Raspberry Pi plugins](raspberry-pi.md) |
 | Allow local commands | [Terminal](terminal.md) |

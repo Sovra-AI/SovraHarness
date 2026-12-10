@@ -8,10 +8,12 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+async-channel = { workspace = true }
 base64 = { workspace = true }
 image = { workspace = true }
 gpui-kit = { workspace = true, features = ["test-support"] }
 gpui-bidi = { workspace = true }
+wry = { workspace = true }
 unicode-bidi = { workspace = true }
 sovra-core = { workspace = true }
 sovra-runtime = { workspace = true }
@@ -22,8 +24,10 @@ two-face = { workspace = true }
 
 serde_json = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = { workspace = true }
+
 [dev-dependencies]
-async-channel = { workspace = true }
 gpui-kit = { workspace = true, features = ["test-support"] }
 # Headless Knowledge Files test: scan a real folder, then render the catalogue.
 sovra-files = { workspace = true }

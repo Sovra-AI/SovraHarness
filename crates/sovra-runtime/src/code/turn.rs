@@ -91,6 +91,12 @@ pub(super) struct Shared {
     notices: Mutex<Vec<String>>,
     /// Wakes the owning actor; delivery never directly starts model work.
     wake: Mutex<Option<async_channel::Sender<String>>>,
+    /// Another engine's own conversation for this project (engine id, its session
+    /// id), saved so the conversation can be reopened after a restart.
+    pub(super) engine_session: Mutex<Option<(String, String)>>,
+    /// The engine's pay-as-you-go key had no credit, so this project starts the
+    /// engine without it and the person's plan sign-in is used.
+    pub(super) engine_without_key: AtomicBool,
     /// Messages typed while the helper works. The actor adds and removes them;
     /// the running turn takes the steered ones between steps.
     pub(super) inbox: Mutex<sovra_core::code::inbox::Inbox>,
@@ -116,6 +122,7 @@ impl Shared {
             rewind_points: lock(&self.rewind_points).clone(),
             shown_instructions: lock(&self.shown_instructions).clone(),
             notices: lock(&self.notices).clone(),
+            engine_session: lock(&self.engine_session).clone(),
         }
     }
 
@@ -127,6 +134,7 @@ impl Shared {
         lock(&self.rewind_points).clone_from(&saved.rewind_points);
         lock(&self.shown_instructions).clone_from(&saved.shown_instructions);
         lock(&self.notices).clone_from(&saved.notices);
+        lock(&self.engine_session).clone_from(&saved.engine_session);
     }
 
     pub(super) fn new(session_id: &str, root: &str, mode: PermissionMode) -> Self {
@@ -154,6 +162,8 @@ impl Shared {
             active_jobs: AtomicUsize::new(0),
             notices: Mutex::new(Vec::new()),
             wake: Mutex::new(None),
+            engine_session: Mutex::new(None),
+            engine_without_key: AtomicBool::new(false),
             inbox: Mutex::new(sovra_core::code::inbox::Inbox::default()),
         }
     }
@@ -317,6 +327,40 @@ impl Shared {
         Some(Answered {
             proposal: waiting.proposal,
         })
+    }
+
+    /// Puts up an approval card for a step another engine wants to run, and
+    /// returns where its answer arrives. Stop and shutdown answer it Decline.
+    pub(super) fn wait_for(
+        &self,
+        call_id: &str,
+        proposal: Option<RuleTarget>,
+    ) -> oneshot::Receiver<CodeAnswer> {
+        let (reply, answer) = oneshot::channel();
+        lock(&self.waiting).insert(call_id.to_owned(), Waiting { reply, proposal });
+        answer
+    }
+
+    /// Whether the folder differs from how the current request found it, by the
+    /// snapshots taken around it. This is how a request run by another engine,
+    /// which edits files itself, is known to be undoable.
+    pub(super) fn snapshot_changed(&self) -> bool {
+        let turn = *lock(&self.turn);
+        let before = lock(&self.trees)
+            .iter()
+            .find(|(t, _)| *t == turn)
+            .map(|(_, tree)| tree.clone());
+        let after = lock(&self.after_trees)
+            .iter()
+            .find(|(t, _)| *t == turn)
+            .map(|(_, tree)| tree.clone());
+        matches!((before, after), (Some(before), Some(after)) if before != after)
+    }
+
+    /// Forgets the current request's snapshots once its files were put back.
+    pub(super) fn forget_current_snapshot(&self) {
+        let turn = *lock(&self.turn);
+        self.forget_trees_from(turn);
     }
 
     /// Adds a saved approval to this session's checks.
@@ -497,7 +541,7 @@ pub(super) struct Access {
     /// Reaches connected services (MCP); `None` when none can be called.
     pub(super) remote: Option<Arc<dyn sovra_core::mcp::RemoteToolCaller>>,
     /// What Sovra remembers; `None` when memory is off or unavailable.
-    pub(super) memory: Option<Arc<dyn sovra_core::MemoryStore>>,
+    pub(super) knowledge: Option<super::knowledge::Knowledge>,
     /// Runs background commands as owned tasks.
     pub(super) spawner: tokio::runtime::Handle,
     /// Call ids whose command moved to the background, so the row stays running.
@@ -630,7 +674,7 @@ fn kind(request: &CodeToolRequest) -> CallKind {
     }
 }
 
-fn ask_note(reason: AskReason) -> &'static str {
+pub(super) fn ask_note(reason: AskReason) -> &'static str {
     match reason {
         AskReason::Mode => "Your permission mode asks before this.",
         AskReason::Rule => "One of your rules asks before this.",
@@ -640,7 +684,7 @@ fn ask_note(reason: AskReason) -> &'static str {
     }
 }
 
-fn deny_note(reason: DenyReason) -> &'static str {
+pub(super) fn deny_note(reason: DenyReason) -> &'static str {
     match reason {
         DenyReason::Rule => "One of your rules blocks this.",
         DenyReason::PlanMode => {
@@ -786,7 +830,7 @@ impl Access {
             // session's own helper.
             remote: None,
             // A child may read memory too; it is read-only.
-            memory: self.memory.clone(),
+            knowledge: self.knowledge.clone(),
             agent: Some(task.agent),
             harness: Mutex::new(None),
             spawner: self.spawner.clone(),
@@ -1314,31 +1358,12 @@ impl Access {
         Ok(skills::model_output(&skill, &files))
     }
 
-    /// Remembered facts matching `query`, newest-ranked, one line each.
+    /// What Sovra remembers about `query`, searched as chat searches it.
     async fn knowledge(&self, query: &str, limit: usize) -> Result<String, String> {
-        let Some(store) = self.memory.clone() else {
-            return Err("Sovra's memory isn't available in this session.".into());
-        };
-        let facts = store
-            .recall(sovra_core::RecallQuery {
-                embedding: None,
-                text: Some(query.to_owned()),
-                entity: None,
-                limit,
-                include_expired: false,
-                valid_at: None,
-                known_at: None,
-            })
-            .await
-            .map_err(|error| format!("Couldn't search memory: {error}"))?;
-        if facts.is_empty() {
-            return Ok(format!("Nothing remembered matches \"{query}\"."));
+        match &self.knowledge {
+            Some(knowledge) => knowledge.search(query, limit).await,
+            None => Err("Sovra's memory isn't available in this session.".into()),
         }
-        Ok(facts
-            .iter()
-            .map(|found| format!("- {}", found.fact.content.trim()))
-            .collect::<Vec<_>>()
-            .join("\n"))
     }
 
     async fn command(

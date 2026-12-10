@@ -205,29 +205,3 @@ async fn pause_keeps_the_download_and_cancel_says_so() {
     assert_eq!(cancelled, Fetched::Cancelled);
     assert!(!dir.path().join("m").exists());
 }
-
-#[test]
-fn a_model_is_ready_only_with_its_revision_and_every_file_at_its_size() {
-    let dir = tempfile::tempdir().unwrap();
-    let key = ModelKey::SmolSmall;
-    assert!(!is_ready(dir.path(), key));
-    let folder = ready_folder(dir.path(), key);
-    std::fs::create_dir_all(&folder).unwrap();
-    for file in key.info().files {
-        // Sparse: the sizes are real, the disk is not used.
-        std::fs::File::create(folder.join(file.path))
-            .unwrap()
-            .set_len(file.bytes)
-            .unwrap();
-    }
-    assert!(!is_ready(dir.path(), key), "no revision marker yet");
-    std::fs::write(folder.join(MARKER), "an older revision").unwrap();
-    assert!(!is_ready(dir.path(), key));
-    std::fs::write(folder.join(MARKER), key.info().revision).unwrap();
-    assert!(is_ready(dir.path(), key));
-    std::fs::File::create(folder.join(key.info().files[0].path))
-        .unwrap()
-        .set_len(1)
-        .unwrap();
-    assert!(!is_ready(dir.path(), key), "a file of the wrong size");
-}

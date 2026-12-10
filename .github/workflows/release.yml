@@ -1,7 +1,8 @@
 # Push to main, or a matching vX.Y.Z tag → build per OS → sign/notarize when
 # secrets exist → Velopack installers + update feeds → GitHub Release.
-# The CI workflow runs on the same revision first; nothing is published unless
-# it passes.
+# Nothing is published unless CI passes on the exact source revision. A main
+# push already starts CI.yml, so Release waits for that run instead of repeating
+# the full suite. Manually selected candidates and tags run the reusable CI here.
 # The package version comes from Cargo.toml. It is never the branch name.
 # Update feeds are produced; in-app update checks are not implemented yet.
 # A version already published is not published again. A push that leaves the
@@ -28,6 +29,8 @@ on: # zizmor: ignore[concurrency-limits]
   push:
     branches: [main]
     tags: ["v*"]
+  # Build and verify a candidate from the selected branch without publishing.
+  workflow_dispatch:
 
 # No workflow-level concurrency group: GitHub keeps one waiting run per group
 # and cancels the older one, which would drop the push that bumped the version
@@ -72,6 +75,7 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
           GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           package_version() {
             awk '
@@ -90,7 +94,7 @@ jobs:
             exit 1
           fi
           build=true
-          if [[ "$GITHUB_REF_TYPE" == "branch" && "$BEFORE" != "0000000000000000000000000000000000000000" ]]; then
+          if [[ "$EVENT_NAME" == "push" && "$GITHUB_REF_TYPE" == "branch" && "$BEFORE" != "0000000000000000000000000000000000000000" ]]; then
             previous=$(git show "$BEFORE:Cargo.toml" | package_version)
             if [[ "$previous" == "$version" ]]; then
               # This push did not change the version. Comparing with the previous
@@ -140,16 +144,74 @@ jobs:
           echo "build=$build" >> "$GITHUB_OUTPUT"
 
   verify:
-    name: Verify
-    # The same jobs as a push to main, on the revision being released. The
-    # packages build meanwhile; publishing waits for both.
+    name: Verify candidate
+    # workflow_dispatch and tag builds have no push-to-main CI run to reuse.
     needs: prepare
-    if: needs.prepare.outputs.build == 'true'
+    if: >-
+      needs.prepare.outputs.build == 'true' &&
+      (github.event_name != 'push' || github.ref_type != 'branch' || github.ref_name != 'main')
     # A `./` reusable workflow is already read from the commit that is running.
     # actionlint 1.7.12 does not accept the newer `$/` spelling yet.
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
     permissions:
       contents: read
+
+  verify_main:
+    name: Verify main CI run
+    # A main push starts CI.yml independently. Reuse its result for this exact
+    # SHA instead of compiling and running the same full suite a second time.
+    needs: prepare
+    if: >-
+      needs.prepare.outputs.build == 'true' && github.event_name == 'push' &&
+      github.ref_type == 'branch' && github.ref_name == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for CI on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + 10800))
+          while (( SECONDS < deadline )); do
+            if ! runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SOURCE_SHA&per_page=100"); then
+              echo "GitHub Actions run list is temporarily unavailable; retrying."
+              sleep 20
+              continue
+            fi
+            run=$(jq -c --arg sha "$SOURCE_SHA" '
+              [.workflow_runs[]
+                | select(.event == "push" and .head_branch == "main" and .head_sha == $sha)]
+              | sort_by(.run_number, .run_attempt)
+              | last // empty
+            ' <<< "$runs")
+            if [[ -z "$run" ]]; then
+              echo "CI has not registered its run for $SOURCE_SHA yet; waiting."
+              sleep 20
+              continue
+            fi
+            run_id=$(jq -r '.id' <<< "$run")
+            run_number=$(jq -r '.run_number' <<< "$run")
+            run_attempt=$(jq -r '.run_attempt' <<< "$run")
+            run_url=$(jq -r '.html_url' <<< "$run")
+            status=$(jq -r '.status' <<< "$run")
+            conclusion=$(jq -r '.conclusion // empty' <<< "$run")
+            if [[ "$status" == completed ]]; then
+              if [[ "$conclusion" == success ]]; then
+                echo "CI run $run_number attempt $run_attempt passed for $SOURCE_SHA: $run_url"
+                exit 0
+              fi
+              echo "::error::CI run $run_id for $SOURCE_SHA ended with $conclusion: $run_url"
+              exit 1
+            fi
+            echo "CI run $run_number attempt $run_attempt is $status for $SOURCE_SHA: $run_url"
+            sleep 20
+          done
+          echo "::error::Timed out waiting for CI to finish on $SOURCE_SHA."
+          exit 1
 
   package:
     needs: prepare
@@ -246,6 +308,22 @@ jobs:
           mkdir -p target/pack
           cp "target/release/$EXE" target/pack/
 
+      - name: Smoke-test the release executable without opening user data
+        shell: python
+        run: |
+          import os
+          import subprocess
+
+          # Missing headless arguments exit before paths, credentials or GUI
+          # initialization. This verifies OS loading, not installer behavior.
+          result = subprocess.run(
+              [f"target/release/{os.environ['EXE']}", "--code-headless"],
+              capture_output=True, text=True, timeout=20,
+          )
+          if result.returncode != 2 or "--code-headless" not in result.stderr:
+              raise RuntimeError(f"Release executable startup failed: {result.returncode}: {result.stderr}")
+          print("Release executable starts and validates arguments without opening user data.")
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: executable-${{ matrix.channel }}
@@ -277,7 +355,7 @@ jobs:
             --password "$APPLE_PASSWORD" --keychain "$KEYCHAIN"
 
       - if: runner.os == 'Windows' && env.HAS_WIN_SIGNING == 'true'
-        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -292,7 +370,8 @@ jobs:
           ARGS=(pack --packId "$PACK_ID" --packVersion "$version" --packDir target/pack
                 --mainExe "$EXE" --channel "$CHANNEL" --outputDir target/dist)
           if [[ "$RUNNER_OS" == "macOS" ]]; then
-            ARGS+=(--bundleId com.sovra.harness --signEntitlements packaging/macos/sovra.entitlements)
+            python3 scripts/macos-plist.py "$version" target/Sovra-Info.plist
+            ARGS+=(--plist target/Sovra-Info.plist --signEntitlements packaging/macos/sovra.entitlements)
             [[ -f packaging/macos/icon.icns ]] && ARGS+=(--icon packaging/macos/icon.icns)
             if [[ "$HAS_MAC_SIGNING" == "true" ]]; then
               ARGS+=(--signAppIdentity "Developer ID Application: $MAC_SIGN_NAME"
@@ -300,10 +379,21 @@ jobs:
                      --notaryProfile velopack-profile --keychain "$RUNNER_TEMP/app-signing.keychain-db")
             fi
           fi
-          if [[ "$RUNNER_OS" == "Windows" && "$HAS_WIN_SIGNING" == "true" ]]; then
-            ARGS+=(--azureTrustedSignFile packaging/windows/artifact-signing.json)
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            # Request both prerequisites once so neither replaces the other.
+            ARGS+=(--framework "webview2,vcredist145-x64")
+            if [[ "$HAS_WIN_SIGNING" == "true" ]]; then
+              ARGS+=(--azureTrustedSignFile packaging/windows/artifact-signing.json)
+            fi
           fi
           vpk "${ARGS[@]}"
+
+      - name: Verify the packaged Windows prerequisites
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python3 .github/scripts/check_windows_runtime.py target/dist vcredist145-x64
+          python3 .github/scripts/check_windows_runtime.py target/dist webview2
 
       - name: Remove temporary keychain
         if: always() && runner.os == 'macOS'
@@ -316,7 +406,12 @@ jobs:
 
   publish:
     name: Publish GitHub Release + update feeds
-    needs: [prepare, verify, package]
+    if: >-
+      always() && github.event_name == 'push' && needs.prepare.outputs.build == 'true' &&
+      needs.package.result == 'success' &&
+      (needs.verify.result == 'success' || needs.verify.result == 'skipped') &&
+      (needs.verify_main.result == 'success' || needs.verify_main.result == 'skipped')
+    needs: [prepare, verify, verify_main, package]
     concurrency:
       group: publish-${{ needs.prepare.outputs.version }}
       cancel-in-progress: false
@@ -339,6 +434,23 @@ jobs:
         run: |
           version="$VERSION"
           tag="v$version"
+          read -r -a required <<< "${RELEASE_ASSETS//@VERSION@/$version}"
+          # Only unfinished drafts may retry: never replace a public asset.
+          if existing=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" 2> lookup.err); then
+            if jq -e '.draft == false' <<< "$existing" > /dev/null; then
+              for name in "${required[@]}"; do
+                if ! jq -e --arg name "$name" '.assets[] | select(.name == $name and .state == "uploaded" and .size > 0)' <<< "$existing" > /dev/null; then
+                  echo "::error::Published $tag is incomplete. Prepare a new version; published assets are never replaced."
+                  exit 1
+                fi
+              done
+              echo "$tag is already public and complete; leaving it unchanged."
+              exit 0
+            fi
+          elif ! grep -q 'HTTP 404' lookup.err; then
+            cat lookup.err
+            exit 1
+          fi
           # Velopack otherwise creates a tag at the current default branch tip,
           # which can move while the three packages are building.
           sha=$(git rev-parse HEAD)
@@ -352,7 +464,6 @@ jobs:
           fi
           # The same list the prepare job checks (RELEASE_ASSETS at the top).
           # A tag with no assets, or with only some of these, is not updated yet.
-          read -r -a required <<< "${RELEASE_ASSETS//@VERSION@/$version}"
           uploaded_assets() {
             gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets \
               --jq '.assets[] | select(.state == "uploaded" and .size > 0) | .name'
@@ -374,8 +485,29 @@ jobs:
               fi
             done
           else
+            # The release page shows this version's section of CHANGELOG.md: what
+            # the download changes, in the words written for the people using it.
+            # (Generated notes list pull requests, and most work lands without one.)
+            awk -v heading="## [$version]" '
+              index($0, heading) == 1 { found = 1; next }
+              found && index($0, "## [") == 1 { exit }
+              found { print }
+            ' CHANGELOG.md > notes.md
+            # GitHub refuses a release body over 125,000 characters.
+            if (( $(wc -c < notes.md) > 100000 )); then
+              head -c 100000 notes.md | sed '$d' > notes.cut
+              printf '\n…\n\nThe full list is in [CHANGELOG.md](https://github.com/%s/blob/%s/CHANGELOG.md).\n' \
+                "$GITHUB_REPOSITORY" "$tag" >> notes.cut
+              mv notes.cut notes.md
+            fi
+            notes=(--generate-notes)
+            if grep -q '[^[:space:]]' notes.md; then
+              notes=(--notes-file notes.md)
+            else
+              echo "::warning title=Release notes::CHANGELOG.md has no section for $version, so the notes were generated from the commits."
+            fi
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-              --title "SovraHarness $tag" --generate-notes
+              --title "SovraHarness $tag" "${notes[@]}"
           fi
           if [[ "$have_all" == "1" ]]; then
             publish_draft

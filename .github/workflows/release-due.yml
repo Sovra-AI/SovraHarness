@@ -1,0 +1,115 @@
+# Verify publication and CI before preparing a release PR. Never merge or publish.
+name: Release due
+
+on:
+  schedule:
+    - cron: "17 5 * * *" # 12:17 Asia/Bangkok; scheduled runs can be delayed
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-due
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    if: github.repository == 'Sovra-AI/SovraHarness' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      ready: ${{ steps.status.outputs.ready }}
+      next: ${{ steps.status.outputs.next }}
+      level: ${{ steps.status.outputs.level }}
+      head: ${{ steps.status.outputs.head }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup show
+      - name: Verify release readiness
+        id: status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_HOLD: ${{ vars.RELEASE_HOLD }}
+        run: |
+          cargo xtask release-watch --github-output | tee "$RUNNER_TEMP/release-status.txt"
+          cat "$RUNNER_TEMP/release-status.txt" >> "$GITHUB_STEP_SUMMARY"
+          echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  prepare:
+    needs: inspect
+    if: needs.inspect.outputs.ready == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write # push only automation/release-X.Y.Z
+      pull-requests: write # prepare a reviewable release, never merge it
+      actions: write # dispatch CI explicitly for the bot-created branch
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_HOLD: ${{ vars.RELEASE_HOLD }}
+      BASE_SHA: ${{ needs.inspect.outputs.head }}
+      VERSION: ${{ needs.inspect.outputs.next }}
+      LEVEL: ${{ needs.inspect.outputs.level }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.inspect.outputs.head }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Create an isolated release worktree
+        run: git worktree add --detach "$RUNNER_TEMP/release-worktree" "$BASE_SHA"
+      - name: Recheck after waiting for a runner
+        id: recheck
+        working-directory: ${{ runner.temp }}/release-worktree
+        run: cargo xtask release-watch --github-output
+      - name: Prepare a release pull request and start its CI
+        if: steps.recheck.outputs.ready == 'true'
+        working-directory: ${{ runner.temp }}/release-worktree
+        run: |
+          branch="automation/release-$VERSION"
+          git switch -c "$branch"
+          cargo xtask release "$LEVEL"
+          cargo xtask check-release
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add Cargo.toml Cargo.lock CHANGELOG.md
+          git commit -m "🔖 release: SovraHarness $VERSION"
+          release_sha=$(git rev-parse HEAD)
+          # Recover a push whose PR creation failed only when the tree matches.
+          if git ls-remote --exit-code --heads origin "$branch" > "$RUNNER_TEMP/release-ref.txt"; then
+            git fetch origin "$branch"
+            test "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$(git rev-parse 'HEAD^{tree}')" || {
+              echo '::error::The release branch contains different work; review it manually.'
+              exit 1
+            }
+            release_sha=$(git rev-parse FETCH_HEAD)
+          else
+            code=$?
+            test "$code" = 2 || exit "$code"
+            git -c 'credential.helper=!gh auth git-credential' push origin "HEAD:refs/heads/$branch"
+          fi
+          body="$RUNNER_TEMP/release-pr.md"
+          cat > "$body" <<EOF
+          Prepare SovraHarness $VERSION from verified main commit $BASE_SHA.
+
+          The version, workspace lockfile entries and changelog move together.
+          The watcher verified the published release assets and feeds, passing CI
+          for that main commit, and no competing release. CI for this new commit
+          is dispatched separately and must pass before merge.
+
+          Install-test the target packages before broad distribution. Merging
+          triggers the existing three-platform Release workflow. This automation
+          never merges, publishes, moves tags or replaces published assets.
+          EOF
+          gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" \
+            --title "🔖 release: SovraHarness $VERSION" --body-file "$body"
+          # Bot-created PR runs can require approval. Dispatch checks explicitly.
+          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$branch" -f "revision=$release_sha"

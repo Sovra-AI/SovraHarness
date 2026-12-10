@@ -25,6 +25,8 @@ const SELECTED_SKILL_MARKER: &str = "Active user-selected skill.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SkillAction {
+    Dictate,
+    ReadAloud,
     AddFiles,
     IndexFolder,
     Help,
@@ -34,6 +36,8 @@ pub enum SkillAction {
     Training,
     Code,
     CodeGoal,
+    /// Chooses who does the coding in the open Code project.
+    CodeHelper,
     /// Opens Code with `/init` ready: the helper writes or improves `AGENTS.md`.
     CodeInit,
     /// Opens Code with `/review` ready: the helper reviews the project's changes.
@@ -45,6 +49,8 @@ pub enum SkillAction {
     TeamChat,
     Artifacts,
     Decisions,
+    /// Opens the other company records on one of their pages.
+    Records(crate::records::RecordPage),
     Connections,
     /// Opens Connections on the card that asks for a web address.
     ConnectService,

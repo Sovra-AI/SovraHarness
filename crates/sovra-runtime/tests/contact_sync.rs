@@ -23,6 +23,7 @@ const NOTE: &str = "The school gate opens at 3.";
 
 struct ScriptedWhatsApp {
     sink: Mutex<Option<ChannelSink>>,
+    ready: async_channel::Sender<()>,
     session: Arc<ScriptedSession>,
     entered: AtomicBool,
     finished: AtomicBool,
@@ -35,6 +36,7 @@ struct ScriptedSession {
 
 struct ScriptedTelegram {
     sink: Mutex<Option<ChannelSink>>,
+    ready: async_channel::Sender<()>,
 }
 
 struct QuietSession;
@@ -47,6 +49,7 @@ impl MessagingChannel for ScriptedWhatsApp {
         events: ChannelSink,
     ) -> Result<Arc<dyn ChannelSession>, ChannelError> {
         *self.sink.lock().expect("sink") = Some(events);
+        self.ready.send(()).await.expect("test waits for startup");
         Ok(self.session.clone())
     }
 
@@ -103,6 +106,7 @@ impl MessagingChannel for ScriptedTelegram {
         events: ChannelSink,
     ) -> Result<Arc<dyn ChannelSession>, ChannelError> {
         *self.sink.lock().expect("sink") = Some(events);
+        self.ready.send(()).await.expect("test waits for startup");
         Ok(Arc::new(QuietSession))
     }
 
@@ -158,6 +162,13 @@ struct Seen {
     kind_probed: bool,
 }
 
+async fn wait_for_start(ready: &async_channel::Receiver<()>) {
+    tokio::time::timeout(Duration::from_secs(15), ready.recv())
+        .await
+        .expect("channel fixture started")
+        .expect("startup signal");
+}
+
 async fn wait(
     client: &sovra_runtime::Client,
     seen: &mut Seen,
@@ -182,8 +193,11 @@ async fn wait(
 async fn synced_contact_can_be_prepared_before_they_write_and_a_stalled_pull_does_not_block_telegram()
  {
     let (release_tx, release) = async_channel::bounded(1);
+    let (whatsapp_ready_tx, whatsapp_ready) = async_channel::bounded(1);
+    let (telegram_ready_tx, telegram_ready) = async_channel::bounded(1);
     let whatsapp = Arc::new(ScriptedWhatsApp {
         sink: Mutex::new(None),
+        ready: whatsapp_ready_tx,
         session: Arc::new(ScriptedSession {
             sent: Mutex::new(Vec::new()),
         }),
@@ -193,6 +207,7 @@ async fn synced_contact_can_be_prepared_before_they_write_and_a_stalled_pull_doe
     });
     let telegram = Arc::new(ScriptedTelegram {
         sink: Mutex::new(None),
+        ready: telegram_ready_tx,
     });
     let client = sovra_runtime::start_with_services(
         "contact-sync",
@@ -234,6 +249,7 @@ async fn synced_contact_can_be_prepared_before_they_write_and_a_stalled_pull_doe
     })
     .await;
 
+    wait_for_start(&whatsapp_ready).await;
     whatsapp.emit(ChannelEvent::Connected {
         device: LinkedDevice {
             phone_display: "+447700900123".into(),
@@ -275,6 +291,7 @@ async fn synced_contact_can_be_prepared_before_they_write_and_a_stalled_pull_doe
         matches!(event, Event::Connections(ConnectionEvent::Loaded(_)))
     })
     .await;
+    wait_for_start(&telegram_ready).await;
     telegram.emit(ChannelEvent::Connected {
         device: LinkedDevice {
             phone_display: "@sovra_test_bot".into(),
@@ -466,6 +483,8 @@ async fn synced_contact_can_be_prepared_before_they_write_and_a_stalled_pull_doe
 /// Pull results the test hands the link, one per connect.
 struct QueuedWhatsApp {
     sink: Mutex<Option<ChannelSink>>,
+    ready: async_channel::Sender<()>,
+    start_permit: async_channel::Receiver<()>,
     started: AtomicUsize,
     finished: AtomicUsize,
     results: async_channel::Receiver<Result<AddressBookSnapshot, ChannelError>>,
@@ -478,7 +497,12 @@ impl MessagingChannel for QueuedWhatsApp {
         _options: ChannelStartOptions,
         events: ChannelSink,
     ) -> Result<Arc<dyn ChannelSession>, ChannelError> {
+        self.start_permit
+            .recv()
+            .await
+            .expect("test releases startup");
         *self.sink.lock().expect("sink") = Some(events);
+        self.ready.send(()).await.expect("test waits for startup");
         Ok(Arc::new(QuietSession))
     }
 
@@ -542,8 +566,12 @@ async fn a_large_pull_and_a_later_event_keep_unsaved_chats_when_refresh_is_empty
     let (contacts, unsaved) = address_book(count);
     let unsaved_title = format!("+{unsaved}");
     let (results_tx, results) = async_channel::unbounded();
+    let (start_tx, start_permit) = async_channel::bounded(1);
+    let (ready_tx, ready) = async_channel::bounded(1);
     let whatsapp = Arc::new(QueuedWhatsApp {
         sink: Mutex::new(None),
+        ready: ready_tx,
+        start_permit,
         started: AtomicUsize::new(0),
         finished: AtomicUsize::new(0),
         results,
@@ -586,6 +614,11 @@ async fn a_large_pull_and_a_later_event_keep_unsaved_chats_when_refresh_is_empty
         matches!(event, Event::Connections(ConnectionEvent::Loaded(_)))
     })
     .await;
+
+    // Connecting and Load are actor events; startup runs independently of them.
+    assert!(whatsapp.sink.lock().expect("sink").is_none());
+    start_tx.send(()).await.expect("release startup");
+    wait_for_start(&ready).await;
 
     whatsapp.emit(ChannelEvent::Connected {
         device: LinkedDevice {

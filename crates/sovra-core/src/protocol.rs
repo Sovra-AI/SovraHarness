@@ -12,8 +12,11 @@ use crate::routing_tree::{DecisionBackend, RouteEvaluation, SelectionMode};
 /// A request from the UI to the runtime.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    Voice(crate::voice::VoiceCommand),
     Code(crate::code::CodeCommand),
     Decisions(crate::decisions::DecisionCommand),
+    /// Outside parties, pieces of work, packs, plans and the language of record.
+    Records(crate::records::RecordCommand),
     Training(crate::training::TrainingCommand),
     RemoteControl(crate::remote_control::RemoteCommand),
     Development(crate::development::DevelopmentCommand),
@@ -101,8 +104,10 @@ pub enum Command {
 /// A notification from the runtime to the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
+    Voice(crate::voice::VoiceEvent),
     Code(crate::code::CodeEvent),
     Decisions(crate::decisions::DecisionEvent),
+    Records(crate::records::RecordEvent),
     Training(crate::training::TrainingEvent),
     RemoteControl(Box<crate::remote_control::RemoteEvent>),
     Development(crate::development::DevelopmentEvent),
@@ -219,6 +224,7 @@ impl Event {
             Self::Code(_)
             | Self::RemoteControl(_)
             | Self::Decisions(_)
+            | Self::Records(_)
             | Self::Development(_)
             | Self::Auth(_)
             | Self::Memory(_)
@@ -228,6 +234,7 @@ impl Event {
             | Self::FileIndex(_)
             | Self::Skills(_)
             | Self::Plugins(_)
+            | Self::Voice(_)
             | Self::Teams(_)
             | Self::Artifacts(_)
             | Self::Connections(_)

@@ -1,0 +1,368 @@
+//! Owned plugin workspace sessions. Browser messages carry no authority: the
+//! runtime binds every operation to an opened package and checks it again at IO.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use async_channel::Sender;
+use serde_json::Value;
+use sovra_core::{
+    Event,
+    plugins::{
+        MAX_WORKSPACE_MESSAGE_BYTES, PluginCommand, PluginEvent, PluginStore, WorkspaceAction,
+        WorkspaceCommand, WorkspaceEvent, WorkspaceGrant, WorkspaceOutcome, WorkspaceReply,
+        WorkspaceRequest,
+    },
+};
+use tokio::sync::watch;
+
+const MAX_SESSIONS: usize = 4;
+
+type Leases = Arc<Mutex<BTreeMap<u64, (String, watch::Sender<bool>)>>>;
+type Changes = Arc<Mutex<BTreeMap<String, usize>>>;
+
+pub(crate) struct ChangeGuard {
+    id: String,
+    changes: Changes,
+}
+
+impl Drop for ChangeGuard {
+    fn drop(&mut self) {
+        let mut changes = self
+            .changes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(count) = changes.get_mut(&self.id) {
+            *count -= 1;
+            if *count == 0 {
+                changes.remove(&self.id);
+            }
+        }
+    }
+}
+
+pub(crate) struct Workspaces {
+    commands: Sender<WorkspaceCommand>,
+    events: Sender<Event>,
+    leases: Leases,
+    changes: Changes,
+    task: tokio::task::JoinHandle<()>,
+}
+
+struct Session {
+    grant: WorkspaceGrant,
+    state_version: u32,
+    cancelled: watch::Receiver<bool>,
+    last_request: u32,
+    busy: bool,
+}
+
+fn event(event: WorkspaceEvent) -> Event {
+    Event::Plugins(PluginEvent::Workspace(event))
+}
+
+impl Workspaces {
+    pub(crate) fn start(
+        store: Option<Arc<dyn PluginStore>>,
+        code: Arc<super::code::CodeTools>,
+        events: Sender<Event>,
+        handle: &tokio::runtime::Handle,
+    ) -> Self {
+        let (commands, receiver) = async_channel::bounded(32);
+        let leases: Leases = Arc::default();
+        let task_leases = Arc::clone(&leases);
+        let changes: Changes = Arc::default();
+        let changing = Arc::clone(&changes);
+        let output = events.clone();
+        let task = handle.spawn(async move {
+            let mut sessions = BTreeMap::<u64, Session>::new();
+            let mut next_session = 0_u64;
+            let mut jobs = tokio::task::JoinSet::new();
+            loop {
+                tokio::select! {
+                    completed = jobs.join_next(), if !jobs.is_empty() => {
+                        if let Some(Ok((session, request_id, result))) = completed
+                            && let Some(current) = sessions.get_mut(&session) {
+                                current.busy = false;
+                                if !*current.cancelled.borrow() {
+                                    let outcome = match result {
+                                        Ok(value) => WorkspaceOutcome::Ok { value },
+                                        Err(message) => WorkspaceOutcome::Error { message },
+                                    };
+                                    let _ = output.send(event(WorkspaceEvent::Replied { session, reply: WorkspaceReply { version: 1, request_id, outcome } })).await;
+                                }
+                        }
+                    }
+                    command = receiver.recv() => {
+                        let Ok(command) = command else { break };
+                        sessions.retain(|_, session| !*session.cancelled.borrow());
+                        task_leases.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|id, _| sessions.contains_key(id));
+                        match command {
+                            WorkspaceCommand::Open { plugin_id, request_id: opening } => {
+                                let Some(id) = next_session.checked_add(1) else { break };
+                                next_session = id;
+                                let (cancel, cancelled) = watch::channel(false);
+                                let admitted = {
+                                    let changes = changing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                                    if changes.contains_key(&plugin_id) { false } else {
+                                        task_leases.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id, (plugin_id.clone(), cancel));
+                                        true
+                                    }
+                                };
+                                if !admitted {
+                                    let _ = output.send(event(WorkspaceEvent::Error { request_id: opening, plugin_id, message: "This plugin is being changed. Wait for that to finish, then reopen its workspace.".into() })).await;
+                                    continue;
+                                }
+                                let opened = open(store.clone(), &plugin_id, sessions.len()).await;
+                                if *cancelled.borrow() {
+                                    task_leases.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
+                                    let _ = output.send(event(WorkspaceEvent::Error { request_id: opening, plugin_id, message: "The plugin changed while its workspace was opening. Reopen it after the change finishes.".into() })).await;
+                                    continue;
+                                }
+                                match opened {
+                                    Ok((grant, workspace)) => {
+                                        sessions.insert(id, Session { state_version: workspace.manifest.state_version, grant: grant.clone(), cancelled, last_request: 0, busy: false });
+                                        let _ = output.send(event(WorkspaceEvent::Opened { request_id: opening, session: id, plugin_id, package_sha256: grant.package_sha256, workspace: Arc::new(workspace) })).await;
+                                    }
+                                    Err(message) => {
+                                        task_leases.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
+                                        let _ = output.send(event(WorkspaceEvent::Error { request_id: opening, plugin_id, message })).await;
+                                    }
+                                }
+                            }
+                            WorkspaceCommand::Close { session } => { sessions.remove(&session); }
+                            WorkspaceCommand::Request { session, message } => {
+                                let Some(current) = sessions.get_mut(&session) else { continue };
+                                let request = match WorkspaceRequest::parse(message.as_bytes()) {
+                                    Ok(request) => request,
+                                    Err(error) => {
+                                        if let Some((_, cancel)) = task_leases.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&session) { cancel.send_replace(true); }
+                                        let _ = output.send(event(WorkspaceEvent::Closed { session, reason: error.to_string() })).await;
+                                        continue;
+                                    }
+                                };
+                                let request_id = request.request_id;
+                                if current.busy || request_id <= current.last_request {
+                                    let _ = output.send(event(WorkspaceEvent::Replied { session, reply: WorkspaceReply { version: 1, request_id, outcome: WorkspaceOutcome::Error { message: "Wait for the current workspace action to finish before trying again.".into() } } })).await;
+                                    continue;
+                                }
+                                current.last_request = request_id;
+                                current.busy = true;
+                                let store = store.clone();
+                                let grant = current.grant.clone();
+                                let version = current.state_version;
+                                let cancelled = current.cancelled.clone();
+                                let code = Arc::clone(&code);
+                                jobs.spawn(async move {
+                                    let result = act(store, code, grant, version, cancelled, request.action).await;
+                                    (session, request_id, result)
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        Self {
+            commands,
+            events,
+            leases,
+            changes,
+            task,
+        }
+    }
+
+    pub(crate) fn send(&self, command: WorkspaceCommand) {
+        if let WorkspaceCommand::Close { session } = &command {
+            self.cancel(*session, "Workspace closed. Saved data is kept.");
+        }
+        if let WorkspaceCommand::Request { session, message } = &command
+            && message.len() > MAX_WORKSPACE_MESSAGE_BYTES
+        {
+            self.cancel(
+                *session,
+                "The workspace sent too much data. Reopen it to try again.",
+            );
+            return;
+        }
+        if let Err(error) = self.commands.try_send(command) {
+            match error.into_inner() {
+                WorkspaceCommand::Open { plugin_id, request_id: opening } => {
+                    let _ = self.events.try_send(event(WorkspaceEvent::Error { request_id: opening, plugin_id, message: "Too many workspace actions are waiting. Try again shortly.".into() }));
+                }
+                WorkspaceCommand::Request { session, .. } | WorkspaceCommand::Close { session } => self.cancel(session, "Too many workspace actions are waiting. Reopen the workspace to try again."),
+            }
+        }
+    }
+
+    /// Revokes synchronously before a library mutation is queued, so an in-flight
+    /// download or busy skills worker cannot delay removal of browser authority.
+    pub(crate) fn before_plugin_change(&self, command: &PluginCommand) -> Option<ChangeGuard> {
+        let id = match command {
+            PluginCommand::SetEnabled { id, enabled: false }
+            | PluginCommand::Remove { id }
+            | PluginCommand::ApplyUpdate { id } => Some(id),
+            PluginCommand::InstallExample(_)
+            | PluginCommand::Workspace(_)
+            | PluginCommand::Browse { .. }
+            | PluginCommand::Install { .. }
+            | PluginCommand::NextPage
+            | PluginCommand::PreviousPage
+            | PluginCommand::Inspect { .. }
+            | PluginCommand::SetEnabled { enabled: true, .. }
+            | PluginCommand::AllowCode { .. }
+            | PluginCommand::AddFromGitHub { .. }
+            | PluginCommand::CheckForUpdate { .. }
+            | PluginCommand::InstallOfficial { .. } => None,
+        };
+        if let Some(id) = id {
+            *self
+                .changes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entry(id.clone())
+                .or_default() += 1;
+            let sessions: Vec<_> = self
+                .leases
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .filter(|(_, (plugin, _))| plugin == id)
+                .map(|(session, _)| *session)
+                .collect();
+            for session in sessions {
+                self.cancel(
+                    session,
+                    "This plugin was switched off, removed or updated. Saved data is kept.",
+                );
+            }
+            return Some(ChangeGuard {
+                id: id.clone(),
+                changes: Arc::clone(&self.changes),
+            });
+        }
+        None
+    }
+
+    fn cancel(&self, session: u64, reason: &str) {
+        if let Some((_, cancel)) = self
+            .leases
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&session)
+        {
+            cancel.send_replace(true);
+        }
+        let _ = self.events.try_send(event(WorkspaceEvent::Closed {
+            session,
+            reason: reason.into(),
+        }));
+    }
+}
+
+impl Drop for Workspaces {
+    fn drop(&mut self) {
+        for (_, cancel) in self
+            .leases
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+        {
+            cancel.send_replace(true);
+        }
+        self.task.abort();
+    }
+}
+
+async fn open(
+    store: Option<Arc<dyn PluginStore>>,
+    id: &str,
+    count: usize,
+) -> Result<(WorkspaceGrant, sovra_core::plugins::PluginWorkspace), String> {
+    if count >= MAX_SESSIONS {
+        return Err("Four workspaces are already open. Close one before opening another.".into());
+    }
+    let store = store.ok_or("Plugin storage is unavailable in this session.")?;
+    let id = id.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let library = store.load().map_err(|error| error.to_string())?;
+        let installed = library
+            .installed
+            .iter()
+            .find(|plugin| plugin.entry.id == id)
+            .ok_or("This plugin is no longer installed.")?;
+        let grant = WorkspaceGrant {
+            plugin_id: id,
+            package_sha256: installed.entry.sha256.clone(),
+        };
+        grant.check(&library).map_err(|error| error.to_string())?;
+        let package = store
+            .package(&installed.entry)
+            .map_err(|error| error.to_string())?;
+        let workspace = package
+            .workspace
+            .ok_or("This plugin has no interactive workspace.")?;
+        Ok((grant, workspace))
+    })
+    .await
+    .map_err(|_| "The workspace could not be opened. Try again.".to_owned())?
+}
+
+async fn act(
+    store: Option<Arc<dyn PluginStore>>,
+    code: Arc<super::code::CodeTools>,
+    grant: WorkspaceGrant,
+    version: u32,
+    cancelled: watch::Receiver<bool>,
+    action: WorkspaceAction,
+) -> Result<Value, String> {
+    let store = store.ok_or("Plugin storage is unavailable in this session.")?;
+    let checked_grant = grant.clone();
+    let checked_cancel = cancelled.clone();
+    let tool = tokio::task::spawn_blocking(move || {
+        checked_grant
+            .check(&store.load().map_err(|error| error.to_string())?)
+            .map_err(|error| error.to_string())?;
+        if *checked_cancel.borrow() {
+            return Err("This workspace is closed.".to_owned());
+        }
+        match action {
+            WorkspaceAction::ReadState {} => {
+                let data = store
+                    .workspace_data(&checked_grant.plugin_id, version)
+                    .map_err(|error| error.to_string())?;
+                serde_json::to_value(data)
+                    .map(Ok)
+                    .map_err(|_| "Workspace data could not be read.".into())
+            }
+            WorkspaceAction::SaveState {
+                expected_revision,
+                value,
+            } => {
+                let data = store
+                    .save_workspace_data(
+                        &checked_grant.plugin_id,
+                        version,
+                        expected_revision,
+                        value,
+                    )
+                    .map_err(|error| error.to_string())?;
+                serde_json::to_value(data)
+                    .map(Ok)
+                    .map_err(|_| "Workspace data could not be returned.".into())
+            }
+            WorkspaceAction::CallTool { name, arguments } => Ok(Err((name, arguments))),
+        }
+    })
+    .await
+    .map_err(|_| {
+        "The workspace action stopped unexpectedly. Your saved data is kept.".to_owned()
+    })??;
+    match tool {
+        Ok(value) => Ok(value),
+        Err((name, arguments)) => code
+            .call_workspace(&grant, name, arguments, cancelled)
+            .await
+            .map(Value::String),
+    }
+}

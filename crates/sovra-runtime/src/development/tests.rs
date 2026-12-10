@@ -308,7 +308,6 @@ async fn development_startup_policy_overrides_saved_state_but_keeps_revocation()
 async fn a_busy_queue_is_told_to_the_client_in_its_own_words() {
     let fixture = Fixture::new();
     let endpoint = endpoint::Active::open(&fixture.0).await.unwrap();
-    let address = endpoint.listener.local_addr().unwrap();
     // A queue with no room left: the request is authentic but cannot be taken.
     let (sender, receiver) = async_channel::bounded(1);
     let (parked, _parked_reply) = oneshot::channel();
@@ -319,17 +318,7 @@ async fn a_busy_queue_is_told_to_the_client_in_its_own_words() {
             reply: parked,
         })
         .unwrap();
-    let client = async {
-        let mut socket = tokio::net::TcpStream::connect(address).await.unwrap();
-        let request = json!({"token": endpoint.descriptor.token, "request": {"action": "inspect"}});
-        socket
-            .write_all(format!("{request}\n").as_bytes())
-            .await
-            .unwrap();
-        let mut reply = Vec::new();
-        socket.read_to_end(&mut reply).await.unwrap();
-        serde_json::from_slice::<Result<serde_json::Value, String>>(&reply).unwrap()
-    };
+    let client = endpoint::call(&fixture.0, UiRequest::Inspect {});
     let server = async {
         let (socket, _) = endpoint.listener.accept().await.unwrap();
         endpoint::serve_connection(

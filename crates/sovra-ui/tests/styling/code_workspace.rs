@@ -65,6 +65,7 @@ pub(super) fn deliver(
 fn session(id: &str) -> CodeSessionSummary {
     CodeSessionSummary {
         thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
+        engine: None,
         id: id.into(),
         title: format!(
             "Improve the website for our community garden · {}",
@@ -2530,7 +2531,8 @@ fn the_status_says_what_the_helper_is_doing_while_it_works(cx: &mut TestAppConte
             window.render_frame(cx);
             assert!(window.try_find("code-call-live-c-1").is_none());
             reveal(window, "code-workspace-scroll", "code-call-hint-c-1", cx);
-            assert_eq!(window.find("code-call-hint-c-1").label(), None);
+            // What the command came back with is said, so a phone can show it too.
+            assert!(window.find("code-call-hint-c-1").label().is_some());
         })
         .unwrap();
         // The turn ending removes the status.
@@ -2967,6 +2969,7 @@ fn type_in_chat(
 #[gpui_kit::test]
 fn a_build_request_in_chat_moves_to_code_and_starts_in_the_chosen_folder(cx: &mut TestAppContext) {
     const REQUEST: &str = "Build a website for our garden club";
+    const SUGGESTED: &str = "/home/me/Sovra Projects/website-garden-club";
     for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
         let (client, commands, events) = Client::loopback();
         cx.update(|cx| {
@@ -2988,6 +2991,13 @@ fn a_build_request_in_chat_moves_to_code_and_starts_in_the_chosen_folder(cx: &mu
             assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Code);
             assert_eq!(shell.read(cx).workspace().messages.len(), 0);
         });
+        // Before any project opens, Code asks where this new one could be saved.
+        assert_eq!(
+            take(&commands),
+            CodeCommand::SuggestFolder {
+                name: "website-garden-club".into(),
+            }
+        );
         assert_eq!(take(&commands), CodeCommand::Load);
         let last = session("m");
         deliver(
@@ -3000,23 +3010,50 @@ fn a_build_request_in_chat_moves_to_code_and_starts_in_the_chosen_folder(cx: &mu
         );
         assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
         deliver(&events, CodeEvent::Opened(last), cx);
+        deliver(
+            &events,
+            CodeEvent::FolderSuggested {
+                name: "website-garden-club".into(),
+                folder: SUGGESTED.into(),
+            },
+            cx,
+        );
         let _ = take_files(&commands);
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            reveal(window, "code-workspace-scroll", "code-carried", cx);
-            reveal(window, "code-workspace-scroll", "code-keep-working", cx);
-            reveal(window, "code-workspace-scroll", "code-start-project", cx);
-            reveal(window, "code-workspace-scroll", "code-folder-path", cx);
+            // The first thing asked is where to save: the suggested folder, another
+            // one, or (said out loud) the project that was already open.
+            // The big title wraps taller than a minimum window at 200% text; it only
+            // has to stay inside the pane's width, and the page scrolls.
+            let pane = window.find("code-workspace-scroll").bounds();
+            let title = window.find("code-start-title").bounds();
+            assert!(
+                title.left() >= pane.left() - px(1.) && title.right() <= pane.right() + px(1.),
+                "the title exceeds its pane: {title:?} vs {pane:?}"
+            );
+            for id in [
+                "code-carried",
+                "code-folder-label",
+                "code-folder-path",
+                "code-start-here",
+                "code-start-project",
+                "code-keep-working",
+            ] {
+                reveal(window, "code-workspace-scroll", id, cx);
+            }
+            assert_eq!(
+                window.find("code-start-project").label(),
+                Some("Choose another folder…")
+            );
             assert!(window.try_find("code-composer").is_none());
-            window.click("code-folder-path", cx);
-            window.input("~/Projects/garden-club", cx);
-            window.press("enter", cx);
+            reveal(window, "code-workspace-scroll", "code-start-here", cx);
+            window.click("code-start-here", cx);
         })
         .unwrap();
         settle(cx);
         assert!(matches!(
             take(&commands),
-            CodeCommand::Open { folder } if folder == "~/Projects/garden-club"
+            CodeCommand::Open { folder } if folder == SUGGESTED
         ));
         // The chosen folder opens and the helper starts on the request at once.
         deliver(&events, CodeEvent::Opened(session("n")), cx);
@@ -3083,6 +3120,12 @@ fn slash_code_starts_empty_and_a_request_can_keep_working_in_the_open_project(
         "/code Fix the garden club page so the heading says Welcome",
         cx,
     );
+    assert_eq!(
+        take(&commands),
+        CodeCommand::SuggestFolder {
+            name: "garden-club-page".into(),
+        }
+    );
     assert_eq!(take(&commands), CodeCommand::Load);
     deliver(
         &events,
@@ -3112,6 +3155,201 @@ fn slash_code_starts_empty_and_a_request_can_keep_working_in_the_open_project(
     );
 }
 
+/// A chat window on Code's Start page holding `request`, with the last project
+/// (`m`) reopened behind it, as a running app has.
+fn held_on_the_start_page(
+    request: &str,
+    cx: &mut TestAppContext,
+) -> (
+    gpui_kit::Entity<Shell>,
+    gpui_kit::AnyWindowHandle,
+    async_channel::Receiver<Command>,
+    async_channel::Sender<Event>,
+) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell_entity = None;
+    let window = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        shell_entity = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    let shell = shell_entity.expect("the window built its shell");
+    load_skills(&events, cx);
+    type_in_chat(&shell, window.into(), request, cx);
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Code));
+    assert!(matches!(take(&commands), CodeCommand::SuggestFolder { .. }));
+    assert_eq!(take(&commands), CodeCommand::Load);
+    let last = session("m");
+    deliver(
+        &events,
+        CodeEvent::Loaded {
+            sessions: vec![last.clone()],
+            sandboxed: false,
+        },
+        cx,
+    );
+    assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+    deliver(&events, CodeEvent::Opened(last), cx);
+    (shell, window.into(), commands, events)
+}
+
+/// Every Code command sent so far that starts the helper on something.
+fn started(commands: &async_channel::Receiver<Command>) -> Vec<CodeCommand> {
+    std::iter::from_fn(|| commands.try_recv().ok())
+        .filter_map(|command| match command {
+            Command::Code(
+                command @ (CodeCommand::Send { .. }
+                | CodeCommand::Goal { .. }
+                | CodeCommand::RunSlash { .. }),
+            ) => Some(command),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+fn a_project_nobody_chose_never_covers_the_start_page_or_takes_the_request(
+    cx: &mut TestAppContext,
+) {
+    const REQUEST: &str = "Build a website for our garden club";
+    let (_shell, window, commands, events) = held_on_the_start_page(REQUEST, cx);
+    // More projects open that nobody here chose: the last one again, and another.
+    deliver(&events, CodeEvent::Opened(session("m")), cx);
+    deliver(&events, CodeEvent::Opened(session("other")), cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        reveal(window, "code-workspace-scroll", "code-carried", cx);
+        assert!(window.try_find("code-composer").is_none());
+        // The person types their own folder.
+        reveal(window, "code-workspace-scroll", "code-folder-path", cx);
+        window.click("code-folder-path", cx);
+        window.input("~/Projects/garden-club", cx);
+    })
+    .unwrap();
+    settle(cx);
+    // A suggestion that arrives late never replaces what they typed.
+    deliver(
+        &events,
+        CodeEvent::FolderSuggested {
+            name: "website-garden-club".into(),
+            folder: "/home/me/Sovra Projects/website-garden-club".into(),
+        },
+        cx,
+    );
+    assert_eq!(started(&commands), Vec::new(), "nothing went to a project");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        reveal(window, "code-workspace-scroll", "code-start-here", cx);
+        window.click("code-start-here", cx);
+    })
+    .unwrap();
+    settle(cx);
+    assert!(matches!(
+        take(&commands),
+        CodeCommand::Open { folder } if folder == "~/Projects/garden-club"
+    ));
+    // The folder they chose opens, and only then does the helper start, there.
+    deliver(&events, CodeEvent::Opened(session("n")), cx);
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    settle(cx);
+    assert_eq!(
+        started(&commands),
+        vec![CodeCommand::Send {
+            session_id: "n".into(),
+            prompt: REQUEST.into(),
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn going_back_from_the_start_page_leaves_the_request_unsent_in_the_open_project(
+    cx: &mut TestAppContext,
+) {
+    let (_shell, window, commands, _events) =
+        held_on_the_start_page("Build a website for our garden club", cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("code-toggle-sessions", cx);
+        window.render_frame(cx);
+        // New is lit on the Start page; pressing it again goes back to the project.
+        window.click("code-new", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("code-composer").is_some());
+    })
+    .unwrap();
+    settle(cx);
+    assert_eq!(
+        started(&commands),
+        Vec::new(),
+        "going back is not choosing that project for the request"
+    );
+}
+
+#[gpui_kit::test]
+fn a_goal_typed_in_chat_asks_where_to_save_it_and_goal_controls_stay_with_the_open_project(
+    cx: &mut TestAppContext,
+) {
+    const GOAL: &str = "Build a deck that explains Sovra";
+    let (shell, window, commands, events) = held_on_the_start_page(&format!("/goal {GOAL}"), cx);
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().messages.len(), 0));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        // The goal is new work: it waits for its own folder, not in the old project.
+        reveal(window, "code-workspace-scroll", "code-carried", cx);
+        assert!(window.try_find("code-composer").is_none());
+        reveal(window, "code-workspace-scroll", "code-folder-path", cx);
+        window.click("code-folder-path", cx);
+        window.input("~/Decks/explainer", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    settle(cx);
+    let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+    assert!(
+        !sent
+            .iter()
+            .any(|command| matches!(command, Command::Code(CodeCommand::Goal { .. }))),
+        "the goal did not start in the old project: {sent:?}"
+    );
+    assert!(sent.iter().any(|command| matches!(
+        command,
+        Command::Code(CodeCommand::Open { folder }) if folder == "~/Decks/explainer"
+    )));
+    deliver(&events, CodeEvent::Opened(session("n")), cx);
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    settle(cx);
+    assert_eq!(
+        started(&commands),
+        vec![CodeCommand::Goal {
+            session_id: "n".into(),
+            input: GOAL.into(),
+        }]
+    );
+    // Pausing is about the project that is open: no folder is asked for, and the
+    // words wait in its box.
+    shell.update(cx, |shell, cx| shell.select_tab(NavTab::Chat, cx));
+    type_in_chat(&shell, window, "/goal pause", cx);
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Code));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("code-carried").is_none());
+        assert!(window.try_find("code-composer").is_some());
+    })
+    .unwrap();
+    settle(cx);
+    let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+    assert!(
+        !sent.iter().any(|command| matches!(
+            command,
+            Command::Code(CodeCommand::SuggestFolder { .. } | CodeCommand::Goal { .. })
+        )),
+        "{sent:?}"
+    );
+}
+
 #[gpui_kit::test]
 fn clicking_the_status_bar_model_opens_where_it_is_chosen(cx: &mut TestAppContext) {
     let (client, commands, events) = Client::loopback();
@@ -3128,9 +3366,16 @@ fn clicking_the_status_bar_model_opens_where_it_is_chosen(cx: &mut TestAppContex
         window.render_frame(cx);
         let model = window.find("status-model");
         assert_eq!(model.role(), Some(gpui_kit::Role::Button));
-        // Bottom left of the window, where people look for it.
-        assert!(model.bounds().left() < px(1280.) / 4.);
+        // Bottom right of the window; the installed version takes the bottom left.
+        assert!(model.bounds().right() > px(1280.) * 0.75);
         assert!(model.bounds().bottom() > px(800.) * 0.9);
+        let version = window.find("status-version");
+        assert_eq!(
+            version.label(),
+            Some(concat!("Sovra version ", env!("CARGO_PKG_VERSION")))
+        );
+        assert!(version.bounds().left() < px(1280.) / 4.);
+        assert!(version.bounds().bottom() > px(800.) * 0.9);
         window.click("status-model", cx);
         window.render_frame(cx);
     })
@@ -3183,6 +3428,7 @@ fn the_model_click_never_sends_a_request_held_on_the_start_page(cx: &mut TestApp
         "Build a website for our garden club",
         cx,
     );
+    assert!(matches!(take(&commands), CodeCommand::SuggestFolder { .. }));
     assert_eq!(take(&commands), CodeCommand::Load);
     // The last project, with a model of its own, reopens behind the Start page.
     let mut last = session("m");
@@ -3360,6 +3606,193 @@ fn the_composer_is_one_box_and_the_conversation_keeps_its_room(cx: &mut TestAppC
             window.click("code-more-close", cx);
             window.render_frame(cx);
             assert!(window.try_find("code-more-panel").is_none());
+        })
+        .unwrap();
+    }
+}
+
+/// Who does the coding is one choice under More. Another helper says where it
+/// stands in one sentence, offers one button when it is not set up, and brings its
+/// own choices in place of Sovra's model and thinking pickers.
+#[gpui_kit::test]
+fn another_helper_is_chosen_under_more_and_says_where_it_stands_at_every_size(
+    cx: &mut TestAppContext,
+) {
+    use sovra_core::code::engine::{EngineChoice, EngineOption};
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (1280., 800., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        assert_eq!(take(&commands), CodeCommand::Load);
+        let s = session("helper");
+        deliver(
+            &events,
+            CodeEvent::Loaded {
+                sessions: vec![s.clone()],
+                sandboxed: false,
+            },
+            cx,
+        );
+        assert!(matches!(take(&commands), CodeCommand::Resume { .. }));
+        deliver(&events, CodeEvent::Opened(s.clone()), cx);
+        let _ = take_files(&commands);
+        // Sovra's own helper: the picker comes first, with Sovra's own choices.
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-composer", "code-setup-chip", cx);
+            window.click("code-setup-chip", cx);
+            window.render_frame(cx);
+            reveal(window, "code-strip-scroll", "code-helper", cx);
+            assert!(window.find("code-helper").visible());
+            assert_eq!(
+                window.find("code-helper").label(),
+                Some("Who does the coding: Sovra")
+            );
+            reveal(window, "code-strip-scroll", "code-model", cx);
+            reveal(window, "code-strip-scroll", "code-thinking-level", cx);
+            assert!(window.try_find("code-helper-hint").is_none());
+        })
+        .unwrap();
+        // Grok is chosen on a computer that does not have it yet.
+        deliver(&events, CodeEvent::EnginesFound { engines: vec![] }, cx);
+        deliver(
+            &events,
+            CodeEvent::EngineChanged {
+                session_id: "helper".into(),
+                engine: Some("grok".into()),
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-strip-scroll", "code-helper-hint", cx);
+            assert_eq!(
+                window.find("code-helper-hint").label(),
+                Some("Grok isn't set up on this computer yet.")
+            );
+            reveal(window, "code-strip-scroll", "code-helper-setup", cx);
+            assert_eq!(
+                window.find("code-helper-setup").label(),
+                Some("Set up Grok")
+            );
+            // Sovra's model and thinking pickers are gone, not shown switched off.
+            assert!(window.try_find("code-model").is_none());
+            assert!(window.try_find("code-thinking-level").is_none());
+            assert!(window.try_find("code-manage-models").is_none());
+            reveal(window, "code-strip-scroll", "code-language", cx);
+        })
+        .unwrap();
+        // Once it is on this computer, the button goes and the sentence changes.
+        deliver(
+            &events,
+            CodeEvent::EnginesFound {
+                engines: vec!["grok".into()],
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-helper-setup").is_none());
+            reveal(window, "code-strip-scroll", "code-helper-hint", cx);
+            assert!(
+                window
+                    .find("code-helper-hint")
+                    .label()
+                    .is_some_and(|label| label.contains("after your first request"))
+            );
+            assert!(window.try_find("code-helper-choice-1").is_none());
+        })
+        .unwrap();
+        // Its first request brings its own choices, shown in its own words.
+        let option = |id: &str, name: &str, current: &str, shown: &str| EngineOption {
+            id: id.into(),
+            name: name.into(),
+            current: current.into(),
+            choices: vec![EngineChoice {
+                value: current.into(),
+                name: shown.into(),
+                description: String::new(),
+            }],
+        };
+        deliver(
+            &events,
+            CodeEvent::EngineOptions {
+                session_id: "helper".into(),
+                options: vec![
+                    option("model", "Model", "grok-4.7", "Grok 4.7"),
+                    option("reasoning_effort", "Reasoning Effort", "high", "High"),
+                    option("third", "Not shown", "x", "X"),
+                ],
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-strip-scroll", "code-helper-choice-1", cx);
+            reveal(window, "code-strip-scroll", "code-helper-choice-2", cx);
+            // Each setting is named with its current choice, which is how a paired
+            // phone lists the project's settings.
+            assert_eq!(
+                window.find("code-helper").label(),
+                Some("Who does the coding: Grok")
+            );
+            assert_eq!(
+                window.find("code-helper-choice-1").label(),
+                Some("Model: Grok 4.7")
+            );
+            assert_eq!(
+                window.find("code-helper-choice-2").label(),
+                Some("Reasoning Effort: High")
+            );
+            reveal(window, "code-strip-scroll", "code-helper-hint", cx);
+            assert!(
+                window
+                    .find("code-helper-hint")
+                    .label()
+                    .is_some_and(|label| label.contains("Sovra's permission setting"))
+            );
+            // The chip beside the message box names who is coding and its model.
+            reveal(window, "code-strip-scroll", "code-more-close", cx);
+            window.click("code-more-close", cx);
+            window.render_frame(cx);
+            reveal(window, "code-composer", "code-setup-chip", cx);
+            assert_eq!(
+                window.find("code-setup-chip").label(),
+                Some("Grok · Grok 4.7")
+            );
+        })
+        .unwrap();
+        // Back to Sovra's own helper: its pickers return and the hint goes.
+        deliver(
+            &events,
+            CodeEvent::EngineChanged {
+                session_id: "helper".into(),
+                engine: None,
+            },
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-composer", "code-setup-chip", cx);
+            assert_eq!(
+                window.find("code-setup-chip").label(),
+                Some("the chat model · Think a little")
+            );
+            window.click("code-setup-chip", cx);
+            window.render_frame(cx);
+            reveal(window, "code-strip-scroll", "code-model", cx);
+            assert!(window.try_find("code-helper-hint").is_none());
+            assert!(window.try_find("code-helper-choice-1").is_none());
         })
         .unwrap();
     }

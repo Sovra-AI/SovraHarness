@@ -103,7 +103,7 @@ fn connections_lists_every_shipped_kind_and_settings_does_not(cx: &mut TestAppCo
     let secret_words = expected.first_screen_copy();
     assert!(
         !first_screen_asks_for_secret(&secret_words),
-        "catalogue copy asks for a secret: {secret_words}"
+        "catalogue copy asks for a secret"
     );
 
     let mut seen = Vec::new();

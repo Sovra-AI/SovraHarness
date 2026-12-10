@@ -126,9 +126,10 @@ input or pairing.
 | Inspect | Generation, session and sequence; optionally the `view` already held | Bounded native control snapshot, observed target IDs, revision and view, or `unchanged` when the held view is still current |
 | Screenshot | Generation, session and sequence | Bounded image of the current Sovra window |
 | Click, type, key, scroll | Generation, session, sequence, observed revision and validated action arguments | Delivered acknowledgment or typed refusal |
+| Data | Generation, session, sequence and a query: `chats`, `messages`, `schedules` or `skills` | The records themselves, not the window (see *Record reads*) |
 
-The outer request has `version` and `operation`; `operation.op` is `pair`, `hello`
-or `control`. Control embeds the validated native `request`, whose `action` is
+The outer request has `version` and `operation`; `operation.op` is `pair`, `hello`,
+`control` or `data`. Control embeds the validated native `request`, whose `action` is
 `inspect`, `screenshot`, `click`, `type`, `key` or `scroll`. Fixed 32-byte values
 are represented by 64 hexadecimal characters. Requests cannot supply a claimed
 phone identity. Replies use the `status` tag: `paired`, `ready`, `result` or
@@ -160,7 +161,8 @@ offers an update instruction, not silent downgrade.
 
 Enforced protocol limits: 32 KiB request frames, 8 MiB response
 frames, 5 MiB PNGs, 1000 observed controls, 4096-byte text, 100 scroll lines,
-16 connections, 8 pending UI calls, 5-second transport deadlines and 3-second UI
+16 connections, 8 pending UI calls, 5-second transport deadlines (a reply gets 20 more
+seconds per MiB it carries, so a window snapshot still reaches a phone on a slow relay) and 3-second UI
 deadlines. After 4096 control requests, require a fresh Hello session with a new
 random nonce; never reuse previous session IDs. Rate-limit handshake
 and pairing attempts globally so new keys cannot bypass limits: the runtime
@@ -178,12 +180,28 @@ while the phone app is suspended.
 
 A `result.value` for Inspect contains `elements`, `total`, `truncated`,
 `input_values`, `appearance`, `interface_scale_percent` and `revision`. Each
-element has an opaque `target`, optional `label` and `role`, `visible`, optional
+element has an opaque `target` (the activation generation and a 16-digit hex digest of
+the control's place in the window, about 80 bytes), optional `label` and `role`, `visible`, optional
 `disabled`/`checked`/`selected`/`expanded`, and logical-coordinate `bounds`
 (`x`, `y`, `width`, `height`). Input values are intentionally omitted. Do not parse
-or construct target IDs; discard them on reconnect. A revision covers the observed
-structure and focus, not asynchronous task completion. Inspect again after each
-input and wait for a relevant visible result with a deadline.
+or construct target IDs; discard them on reconnect.
+
+A label is a control's name, cut at 1,024 characters, or something to read. What is
+read (roles `Article`, `Comment`, `Code`, `Figure`, `Terminal`, `Note`, `Status`,
+`Alert`, `Legend`, `Timer`) keeps up to 12,000 characters, within 128 KiB for one observation;
+elements on screen are reported first, so they keep their text when that allowance
+runs out, and the rest are cut like names. A label that was cut ends with `…`.
+
+A revision covers which elements exist, the names of the controls, whether each is
+available, its state (checked, selected, expanded), and where the keyboard is. It does
+not cover text that is read, where things are, whether something has scrolled out of
+the window, or the order of the report: a reply still being written, a running clock
+and the scrolling they cause leave it unchanged, so Stop, an answer or the message box
+stay usable while a helper works. A press is resolved from its target when it is
+delivered and lands on the control wherever that now is; a target that is hidden or
+unavailable by then is refused. A revision says nothing about asynchronous task
+completion. Inspect again after each input and wait for a relevant visible result with
+a deadline.
 
 Snapshots are kept small, because a phone away from home is served through a public
 relay that throttles each connection. A `target` is 16 hexadecimal digits standing for
@@ -211,6 +229,91 @@ GPUI keystroke parser, including `enter`, `escape`, `backspace` and modifier
 combinations. Clients must handle unsupported text/key errors without replaying
 a possibly partially delivered mutation.
 
+### Record reads (`data`)
+
+A window snapshot can only carry what is drawn: the transcript builds the messages on
+screen, the chat list is gone while the sidebar is folded, a page shows only while it is
+open. A `data` request reads this computer's records instead, so a phone shows every
+chat, a whole conversation and the schedules whatever the window is doing, and uses
+the snapshot only to drive controls. It carries `generation`, `session` and `sequence`
+like a control (one count for both), needs no revision, and is answered from the
+records on an owned task, within 10 seconds, at most 8 at once. Reads carry on while a
+new phone is being paired. `query.kind` is one of:
+
+| Query | Fields | `result.value` |
+| --- | --- | --- |
+| `chats` | `limit` (1–200, default 50) | `chats`: `[{id, title, kind: "chat"\|"scheduled", pinned, updated_at_ms, preview, messages}]` pinned first then newest first, without untouched drafts; `total` counts them all |
+| `messages` | `chat` (its id), `before`, `limit` (1–200, default 50) | `chat`, `title`, `messages`: `[{id, from: "you"\|"sovra", author, text, timestamp, at_ms}]` oldest first within the page, the newest page when `before` is absent; `total`; `before`: the position to ask for next for older ones, absent at the beginning |
+| `schedules` | none | `schedules`: `[{id, name, cadence, next, status: "active"\|"paused", last}]` in the Schedules page's own words; `time_zone` |
+| `skills` | none | `skills`: `[{name, title, description, argument_hint}]`, enabled ones only |
+
+A `messages` read for a chat this computer does not have returns `invalid_request`;
+ask for the chats again. A store that cannot be read returns `storage_unavailable`.
+The checked fixture is [`data-request.json`](../crates/sovra-core/src/remote_control/fixtures/data-request.json).
+
+## Code on a phone
+
+A phone shows Code as its own screen, rebuilt from the observation like every other
+page. Everything of Code sits inside one element, and each part has a role and a name a
+phone can rely on. The names are decided in
+[`readout.rs`](../crates/sovra-core/src/code/readout.rs) and pinned by
+[`code_phone.rs`](../crates/sovra-ui/tests/styling/code_phone.rs), which also keeps real
+observations of each state in
+[`tests/fixtures/phone`](../crates/sovra-ui/tests/fixtures/phone) for the phone apps to
+test their readers against. Change a name there and the phone apps change with it.
+
+| Part | Role | Name |
+| --- | --- | --- |
+| The Code page | `Group` | `Code workspace` |
+| The Start page, which scrolls in a small window | `Group` | `Start a project` |
+| Start page title | `Heading` | `What do you want to build?`, or `Where should this be saved?` while a request from chat waits for its new project's folder |
+| A request waiting for its project | `Note` | `The helper starts on this as soon as you choose: “…”`, or `Open a project to continue: “…”`, with the whole request |
+| Folder box | text input | `Folder path, for example ~/Projects/my-app`, or `Folder for the new project` while the page asks where to save; Enter opens it |
+| The folder in that box, while the page asks where to save | `Note` | `The new project will be saved in <folder>`, or `No folder chosen yet for the new project.` What a box holds is not reported, so the folder Sovra suggests (or someone typed) is said here |
+| Start in the folder the box holds | `Button` | `Start here`, present while the box holds a folder; the picker button is then `Choose another folder…` instead of `Choose a folder…` |
+| The projects list | `List` | `Projects`; each project is a `Button` named `Resume <title>` (`, working` while its helper works) or `Restore <title>` |
+| The conversation | `Log` | `Code conversation` |
+| A request | `Comment` | its text |
+| A reply | `Article` | its text, as Markdown |
+| One step of the helper's work | `ListItem` | `<what it is> · <state>`; the state is after the last ` · ` and is one of `Waiting for you`, `Running`, `Running in background`, `Done`, `Declined`, `Blocked`, `Didn't work`. `expanded` is present when the step has a change or output to show; pressing the step opens or closes it |
+| What a finished step came back with | none | a few words, inside the step's bounds |
+| Why a step asks, was refused or failed | `Note` | its text, after the step |
+| A change | `Figure` | `Changes to <path>`, then one line per row starting with `+`, `−`, a space or `⋯` and one space; `More lines changed than are shown here.` ends a change with more lines than are kept |
+| Command output | `Terminal` | its text; the last lines while the command runs |
+| The answers to a step that asks | `Button` | `Allow: <what it is>`, `Allow all edits` (a file change in Manual mode), `Decline` |
+| A question | `Legend` | `<heading>: <question>`; each answer is a `Button` named `<heading>: <answer>`, then `Skip` |
+| The plan | `List` | `Plan`; inside it each item is a `ListItem` named `<item> · <state>`, the state one of `To do`, `Doing now`, `Done`, `Dropped` |
+| What the helper is doing now | `Status` | a sentence; inside its bounds the latest line of thought or output, what is done so far, and a `Timer` with how long the turn has run |
+| How a turn ended, or what it changed | `Note` (`Alert` for a failure) | its text, such as `Changed 2 files · +10 −3` |
+| The message box | multi-line text input | `Describe your next code change`; Enter sends |
+| Its buttons | `Button` | `Send`, or `Stop` while the helper works; `Undo changes` after a turn that changed files |
+| How much the helper asks | `Button` | `<choice>. Choose how much the helper asks before it acts`: it names the current choice, and pressing it opens or closes the list of choices |
+| The list of those choices, while open | `RadioGroup` | `How much the helper may do`; inside it each choice is a `Button` named `<choice>: <what it means>`, the current one `checked`. Pressing one sets it and closes the list |
+| The open project | `Button` | `Project <title>. Copy its folder path` |
+| The top bar | `Button` | `Projects`, `New project`, `Files`, `More: <what is under it>`, `<Run> this project`, `Deploy to <board>`; `Projects`, `Files` and `More: …` are `checked` while what they open is showing |
+| The files | `Group` | `Files`; `Folder <name>` and `Open <name>` buttons, indented by depth, `<n> changed by the helper`, `See the change to <name>` |
+| The open file | `Group` | `File viewer`; a `Code` element named `<path>` then the file's text, or a `Figure` with what the helper changed in it; `Back to the conversation` where the viewer takes the whole pane |
+| The project's settings | `Group` | `More for this project`; each picker is a `ComboBox` named `<setting>: <what it is set to>`, the settings being `Code session model`, `How much the helper thinks` and `Language for new code` |
+| Where a board project runs | `Group` | `Where this project runs` |
+| The goal | `Group` | `Goal` |
+
+The conversation is not virtualised: requests, replies and steps that have scrolled out
+of the window are still reported, with `visible` false, so a phone reads the whole
+conversation. A press needs a visible target; scroll the conversation to it first.
+
+In a window too narrow for them side by side, Code shows one of the projects list, the
+files, the file viewer or the conversation. A phone reads whichever is there and uses
+`Close`, `Back to the conversation`, `Files` and `Projects` to move between them.
+
+The settings scroll on their own above the conversation, and both are reported as tall as
+their content, so below the settings' window the two overlap on paper. An open picker
+reports its search box (`Search...`) but not its choices: a phone chooses by typing the
+choice there and pressing Enter, and reads the picker's name again to see what it is now
+set to.
+
+**Choose a folder…** opens a window of the computer's own, which a phone can neither see
+nor close. Pressed through phone control it does not open; the page says to type the
+folder's path instead. A phone offers the folder box and the projects, not that button.
 ## Runnable reference phone client
 
 Build with `cargo build -p sovra-app`, then run the resulting `sovra` binary with

@@ -286,6 +286,7 @@ fn pi_plugins_fit_and_route_through_mcp_at_every_supported_layout(cx: &mut TestA
                 .send_blocking(Event::Mcp(McpEvent::Loaded(McpState {
                     services: vec![service],
                     notice: None,
+                    local_services: Vec::new(),
                 })))
                 .expect("loaded");
             settle(cx);

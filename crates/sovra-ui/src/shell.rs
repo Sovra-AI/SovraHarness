@@ -1,7 +1,7 @@
 //! The main window's root view: title bar (when the app draws one), Login / 3-column Main Chat workspace, and status bar.
 
 use gpui_kit::component::{
-    ActiveTheme as _, Selectable as _, TitleBar, h_flex,
+    ActiveTheme as _, Selectable as _, TitleBar, WindowExt as _, h_flex,
     input::{InputEvent, InputState, TextareaState},
     v_flex,
 };
@@ -98,6 +98,14 @@ fn sign_in_url_is_safe(url: &str) -> bool {
     }
 }
 
+/// The pages behind the Artifacts tab: saved work, decisions and the other company records.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SavedPage {
+    Work,
+    Decisions,
+    Records,
+}
+
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent view flags; a state enum would be artificial"
@@ -125,8 +133,12 @@ pub struct Shell {
     pub(crate) started_chat_drafts: std::collections::HashSet<String>,
     pub(crate) skills: sovra_core::skills::SkillCatalog,
     pub(crate) skill_menu: crate::skill_menu::MenuState,
+    /// A coding helper being set up, and when that was asked: its set-up skill
+    /// starts in chat as soon as its plugin is here.
+    pub(crate) pending_helper_setup: Option<(&'static str, std::time::Instant)>,
     pub(crate) skill_library: crate::skill_library::SkillLibrary,
     pub(crate) plugins: crate::plugin_browser::PluginBrowser,
+    pub(crate) voice: crate::voice_view::VoiceUi,
     pub(crate) knowledge_map: crate::knowledge_map::MapView,
     pub(crate) explorer: crate::knowledge_explorer::ExplorerView,
     pub(crate) file_index: crate::file_index_view::FileIndexView,
@@ -177,7 +189,9 @@ pub struct Shell {
     pub(crate) code_view: Entity<crate::code_view::CodeView>,
     artifacts_view: Entity<crate::artifacts_view::ArtifactsView>,
     decisions_view: Entity<crate::decisions_view::DecisionsView>,
-    decisions_open: bool,
+    records_view: Entity<crate::records_view::RecordsView>,
+    /// Which of the Artifacts pages is showing.
+    saved_page: SavedPage,
     /// The Google card on the Connections tab.
     google_card: Entity<crate::google_card::GoogleCard>,
     github_card: Entity<crate::github_card::GitHubCard>,
@@ -521,6 +535,9 @@ impl Shell {
                     shell.state.observe_time(wall_time());
                     let mut threads_to_persist = std::collections::BTreeSet::new();
                     for event in batch {
+                        if let sovra_core::Event::Voice(event) = &event {
+                            shell.observe_voice(event, cx);
+                        }
                         shell.observe_knowledge_map(&event, cx);
                         shell.explorer.observe(&event);
                         let memory_visible = shell.state.active_tab == NavTab::Knowledge
@@ -611,6 +628,10 @@ impl Shell {
                         }
                         if let sovra_core::Event::Plugins(event) = &event {
                             shell.plugins.state.apply(event);
+                            shell.observe_workspace_install(event, cx);
+                            if let sovra_core::plugins::PluginEvent::Workspace(event) = event {
+                                shell.plugin_workspace_event(event, cx);
+                            }
                         }
                         if let sovra_core::Event::Skills(event) = &event {
                             shell.skill_library.notice = match shell.skills.apply(event) {
@@ -795,9 +816,15 @@ impl Shell {
                                 shell
                                     .decisions_view
                                     .update(cx, |view, cx| view.set_zone(zone.clone(), cx));
+                                shell
+                                    .records_view
+                                    .update(cx, |view, cx| view.set_zone(zone.clone(), cx));
                             }
                         }
                         if let sovra_core::Event::Artifacts(event) = &event {
+                            if let Some((_, view)) = &shell.plugins.workspace {
+                                view.update(cx, |view, cx| view.artifact_event(event, cx));
+                            }
                             shell
                                 .artifacts_view
                                 .update(cx, |view, cx| view.artifact_event(event, cx));
@@ -805,6 +832,11 @@ impl Shell {
                         if let sovra_core::Event::Decisions(event) = &event {
                             shell
                                 .decisions_view
+                                .update(cx, |view, cx| view.apply(event, cx));
+                        }
+                        if let sovra_core::Event::Records(event) = &event {
+                            shell
+                                .records_view
                                 .update(cx, |view, cx| view.apply(event, cx));
                         }
                         if let sovra_core::Event::Artifacts(
@@ -916,6 +948,11 @@ impl Shell {
                             );
                             let _ = cx.global::<RuntimeClient>().0.send(command);
                             shell.report_started_schedule_runs(cx);
+                        }
+                        if matches!(&event, sovra_core::Event::Auth(_))
+                            && shell.state.route != ScreenRoute::MainWorkspace
+                        {
+                            shell.close_plugin_workspace();
                         }
                         if let sovra_core::Event::Code(event) = &event {
                             shell.code_view.update(cx, |view, cx| view.observed(event, &shell.state.code, cx));
@@ -1134,6 +1171,10 @@ impl Shell {
             let shell = shell_handle.clone();
             cx.new(|cx| crate::decisions_view::DecisionsView::new(shell, window, cx))
         };
+        let records_view = {
+            let shell = shell_handle.clone();
+            cx.new(|cx| crate::records_view::RecordsView::new(shell, window, cx))
+        };
         let google_card = {
             let shell = shell_handle.clone();
             cx.new(|cx| crate::google_card::GoogleCard::new(shell, window, cx))
@@ -1208,8 +1249,10 @@ impl Shell {
             started_chat_drafts: std::collections::HashSet::new(),
             skills: sovra_core::skills::SkillCatalog::default(),
             skill_menu: crate::skill_menu::MenuState::default(),
+            pending_helper_setup: None,
             skill_library,
             plugins,
+            voice: crate::voice_view::VoiceUi::default(),
             knowledge_map: crate::knowledge_map::MapView::new(window, cx),
             explorer,
             file_index,
@@ -1254,7 +1297,8 @@ impl Shell {
             team_view,
             artifacts_view,
             decisions_view,
-            decisions_open: false,
+            records_view,
+            saved_page: SavedPage::Work,
             _team_ask: team_ask,
             _try_asking: try_asking,
             google_card,
@@ -1287,6 +1331,7 @@ impl Shell {
             NavTab::Artifacts => {
                 self.artifacts_view.update(cx, |_, cx| cx.notify());
                 self.decisions_view.update(cx, |_, cx| cx.notify());
+                self.records_view.update(cx, |_, cx| cx.notify());
             }
             NavTab::Knowledge => self.memory_view.update(cx, |_, cx| cx.notify()),
             NavTab::Settings | NavTab::Connections => {
@@ -1395,15 +1440,18 @@ impl Shell {
         self.select_tab(NavTab::Code, cx);
     }
 
-    /// Moves a coding request from chat to the Code workspace, ready to send there.
+    /// Puts words that belong to the open Code project (`/goal pause`) in its box,
+    /// ready to send there. New work goes through [`Self::route_to_code`] instead.
     pub(crate) fn continue_in_code(&mut self, prompt: String, cx: &mut Context<Self>) {
         self.code_view
             .update(cx, |view, cx| view.prefill(prompt, cx));
         self.select_tab(NavTab::Code, cx);
     }
 
-    /// Takes a request to build or change something from chat to Code's Start page.
-    /// Code sends it to the helper as soon as a project folder is open.
+    /// Takes new work from chat (a request to build or change something, a `/goal`
+    /// with an objective) to Code's Start page, which first asks where to save it.
+    /// Code sends it to the helper as soon as the person chooses the project's
+    /// folder, and never to a project that merely happened to be open.
     pub(crate) fn route_to_code(&mut self, prompt: String, cx: &mut Context<Self>) {
         self.code_view
             .update(cx, |view, cx| view.carry_request(prompt, cx));
@@ -1432,16 +1480,27 @@ impl Shell {
 
     /// Opens one artifact in the Artifacts page (from a chat card).
     pub fn open_artifact(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.decisions_open = false;
+        self.saved_page = SavedPage::Work;
         self.select_tab(NavTab::Artifacts, cx);
         self.artifacts_view.update(cx, |view, cx| view.show(id, cx));
     }
 
     pub(crate) fn open_decisions(&mut self, cx: &mut Context<Self>) {
-        self.decisions_open = true;
+        self.saved_page = SavedPage::Decisions;
         self.select_tab(NavTab::Artifacts, cx);
         self.decisions_view
             .update(cx, crate::decisions_view::DecisionsView::show);
+    }
+
+    /// Opens the other company records on one of their pages.
+    pub(crate) fn open_records(
+        &mut self,
+        page: sovra_core::records::RecordPage,
+        cx: &mut Context<Self>,
+    ) {
+        self.saved_page = SavedPage::Records;
+        self.select_tab(NavTab::Artifacts, cx);
+        self.records_view.update(cx, |view, cx| view.show(page, cx));
     }
 
     pub(crate) fn record_decision(
@@ -1450,7 +1509,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.decisions_open = true;
+        self.saved_page = SavedPage::Decisions;
         self.select_tab(NavTab::Artifacts, cx);
         self.decisions_view
             .update(cx, |view, cx| view.start(draft, window, cx));
@@ -1723,12 +1782,15 @@ impl Shell {
     }
 
     pub fn logout(&mut self, cx: &mut Context<Self>) {
+        self.voice_command(sovra_core::voice::VoiceCommand::Stop, cx);
+        self.voice.open = false;
         self.login_create_account = false;
         let _ = cx
             .global::<RuntimeClient>()
             .0
             .send(Command::Auth(sovra_core::AuthCommand::SignOut));
         self.state.logout();
+        self.close_plugin_workspace();
         self.refresh(cx);
     }
 
@@ -1956,6 +2018,71 @@ impl Shell {
         });
         self.annotate_skill(window, cx);
         self.refresh(cx);
+    }
+
+    fn observe_voice(&mut self, event: &sovra_core::voice::VoiceEvent, cx: &mut Context<Self>) {
+        self.voice.state.apply(event);
+        match event {
+            sovra_core::voice::VoiceEvent::Changed(state) => {
+                if state.activity == sovra_core::voice::VoiceActivity::Recording {
+                    self.voice.levels.rotate_left(1);
+                    self.voice.levels[8] = state.input_level;
+                } else {
+                    self.voice.levels.fill(0);
+                }
+                if state.activity == sovra_core::voice::VoiceActivity::Idle
+                    && !state.can_retry
+                    && self
+                        .voice
+                        .pending
+                        .as_ref()
+                        .is_some_and(|(request, session)| {
+                            state.recording_request.as_ref() == Some(&(session.clone(), *request))
+                        })
+                {
+                    if state.notice.is_some() {
+                        self.voice.open = true;
+                    }
+                    self.voice.pending = None;
+                }
+            }
+            sovra_core::voice::VoiceEvent::RecordingRejected {
+                session_id,
+                request_id,
+                notice,
+            } => {
+                if self.voice.pending.as_ref() == Some(&(*request_id, session_id.clone())) {
+                    self.voice.pending = None;
+                    self.voice.state.notice = Some(notice.clone());
+                }
+            }
+            sovra_core::voice::VoiceEvent::Transcript { .. } => {}
+        }
+        if let sovra_core::voice::VoiceEvent::Transcript {
+            session_id,
+            request_id,
+            text,
+        } = event
+        {
+            if self.voice.pending.as_ref() != Some(&(*request_id, session_id.clone())) {
+                return;
+            }
+            self.voice.pending = None;
+            self.voice.open = false;
+            if self.state.session_id == *session_id {
+                let latest = self.pending_composer_text.as_deref().map_or_else(
+                    || self.composer_input.read(cx).value().to_string(),
+                    str::to_owned,
+                );
+                self.pending_composer_text =
+                    Some(sovra_core::voice::append_transcript(&latest, text));
+            } else {
+                let draft = self.text_drafts.entry(session_id.clone()).or_default();
+                *draft = sovra_core::voice::append_transcript(draft, text);
+            }
+            self.voice.state.notice =
+                Some("Words added to your chat draft. Review them before sending.".into());
+        }
     }
 
     /// Starts a slash command in the message box without losing what is typed:
@@ -2608,6 +2735,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.continue_helper_setup(window, cx);
         if let Some(text) = self.pending_composer_text.take() {
             let end = text.len();
             self.skill_menu = crate::skill_menu::MenuState::default();
@@ -2618,6 +2746,15 @@ impl Render for Shell {
             self.annotate_skill(window, cx);
         }
         let compact = Self::sidebar_rail(window);
+        if let Some((_, workspace)) = &self.plugins.workspace {
+            let visible = !(self.state.route != ScreenRoute::MainWorkspace
+                || self.state.active_tab != NavTab::Plugins
+                || self.plugins.workspace_confirmation_open()
+                || window.has_active_dialog(cx)
+                || window.has_active_sheet(cx)
+                || (self.history_compact && self.history_overlay_open));
+            workspace.update(cx, |workspace, _| workspace.set_visible(visible));
+        }
         self.inspector_docked = design::WidthClass::of_window(window).fits_side_pane();
         self.short_window = design::is_short_window(window);
         if self.history_compact != compact {
@@ -2656,26 +2793,16 @@ impl Render for Shell {
                     .border_color(border)
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(muted_foreground)
-                    // The model sits bottom left, where people look to change it.
-                    .child({
-                        let model = self.status_model(cx);
-                        let foreground = cx.theme().foreground;
+                    // The installed version, quietly bottom left, for "which version do I have?".
+                    .child(
                         div()
-                            .id("status-model")
+                            .id("status-version")
                             .test_support()
-                            .role(Role::Button)
-                            .aria_label(model.clone())
-                            .tooltip(|window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new("Change the model")
-                                    .build(window, cx)
-                            })
-                            .cursor_pointer()
-                            .rounded(t.radius.small)
+                            .aria_label(concat!("Sovra version ", env!("CARGO_PKG_VERSION")))
+                            .flex_shrink_0()
                             .px(t.space.small)
-                            .hover(move |style| style.text_color(foreground))
-                            .on_click(cx.listener(|shell, _, _, cx| shell.choose_status_model(cx)))
-                            .child(model)
-                    })
+                            .child(concat!("Sovra ", env!("CARGO_PKG_VERSION"))),
+                    )
                     // What the open Code project has used, as OpenCode's status shows.
                     .children(self.code_usage(cx).map(|usage| {
                         div()
@@ -2687,10 +2814,42 @@ impl Render for Shell {
                             .truncate()
                             .child(usage)
                     }))
-                    .child(match &self.state.runtime_status {
-                        RuntimeStatus::Starting => "Connecting…",
-                        RuntimeStatus::Ready { .. } => "Ready",
-                        RuntimeStatus::Stopped => "Disconnected",
+                    // The model sits bottom right; a working connection needs no word, but
+                    // a missing one still says so beside it.
+                    .child({
+                        let model = self.status_model(cx);
+                        let foreground = cx.theme().foreground;
+                        let connection = match &self.state.runtime_status {
+                            RuntimeStatus::Starting => Some("Connecting…"),
+                            RuntimeStatus::Ready { .. } => None,
+                            RuntimeStatus::Stopped => Some("Disconnected"),
+                        };
+                        h_flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(t.space.small)
+                            .children(connection)
+                            .child(
+                                div()
+                                    .id("status-model")
+                                    .test_support()
+                                    .role(Role::Button)
+                                    .aria_label(model.clone())
+                                    .tooltip(|window, cx| {
+                                        gpui_kit::component::tooltip::Tooltip::new(
+                                            "Change the model",
+                                        )
+                                        .build(window, cx)
+                                    })
+                                    .cursor_pointer()
+                                    .rounded(t.radius.small)
+                                    .px(t.space.small)
+                                    .hover(move |style| style.text_color(foreground))
+                                    .on_click(cx.listener(|shell, _, _, cx| {
+                                        shell.choose_status_model(cx);
+                                    }))
+                                    .child(model),
+                            )
                     }),
             )
     }
@@ -2964,25 +3123,33 @@ impl Shell {
                                     .p(t.space.small)
                                     .child(
                                         design::button("saved-work-artifacts", "Saved work", cx)
-                                            .selected(!self.decisions_open)
+                                            .selected(self.saved_page == SavedPage::Work)
                                             .on_click(cx.listener(|shell, _, _, cx| {
-                                                shell.decisions_open = false;
+                                                shell.saved_page = SavedPage::Work;
                                                 cx.notify();
                                             })),
                                     )
                                     .child(
-                                        design::button("saved-work-decisions", "Decisions", cx)
-                                            .selected(self.decisions_open)
+                                        // Decisions comes first among the company records. The
+                                        // label stays short so the row never wraps in a small window.
+                                        design::button("saved-work-decisions", "Records", cx)
+                                            .selected(self.saved_page != SavedPage::Work)
                                             .on_click(cx.listener(|shell, _, _, cx| {
                                                 shell.open_decisions(cx);
                                             })),
                                     ),
                             )
                             .child(div().flex_1().min_w_0().min_h_0().child(
-                                if self.decisions_open {
-                                    self.decisions_view.clone().into_any_element()
-                                } else {
-                                    self.artifacts_view.clone().into_any_element()
+                                match self.saved_page {
+                                    SavedPage::Work => {
+                                        self.artifacts_view.clone().into_any_element()
+                                    }
+                                    SavedPage::Decisions => {
+                                        self.decisions_view.clone().into_any_element()
+                                    }
+                                    SavedPage::Records => {
+                                        self.records_view.clone().into_any_element()
+                                    }
                                 },
                             ))
                             .into_any_element()

@@ -1,0 +1,748 @@
+{
+  "elements": [
+    {
+      "target": "d2abf3774f7244a9",
+      "visible": true,
+      "bounds": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 700.0,
+        "height": 34.0
+      }
+    },
+    {
+      "target": "31c0045311cfcfaa",
+      "label": "Phone control is on. Open phone controls",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 531.0,
+        "y": 0.0,
+        "width": 169.0,
+        "height": 33.0
+      }
+    },
+    {
+      "target": "22797b7906a2449b",
+      "visible": true,
+      "bounds": {
+        "x": 80.0,
+        "y": 7.5,
+        "width": 451.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "67c156a77138acf8",
+      "visible": true,
+      "bounds": {
+        "x": 0.0,
+        "y": 34.0,
+        "width": 56.0,
+        "height": 540.0
+      }
+    },
+    {
+      "target": "700e7edee6710834",
+      "visible": true,
+      "bounds": {
+        "x": 0.0,
+        "y": 34.0,
+        "width": 700.0,
+        "height": 540.0
+      }
+    },
+    {
+      "target": "a0751f237fc9b60f",
+      "label": "Code workspace",
+      "role": "Group",
+      "visible": true,
+      "bounds": {
+        "x": 56.0,
+        "y": 34.0,
+        "width": 644.0,
+        "height": 540.0
+      }
+    },
+    {
+      "target": "d7363389545fb633",
+      "label": "Expand sidebar and chat history",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 16.5,
+        "y": 38.0,
+        "width": 22.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "6999988f46df2336",
+      "visible": true,
+      "bounds": {
+        "x": 16.5,
+        "y": 38.0,
+        "width": 22.0,
+        "height": 504.0
+      }
+    },
+    {
+      "target": "53cf1d2d7761a7f5",
+      "label": "Projects",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 64.0,
+        "y": 42.0,
+        "width": 124.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "cf4b954341e10768",
+      "label": "New project",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 196.0,
+        "y": 42.0,
+        "width": 82.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "baa7fd98e1c95191",
+      "label": "Files",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 286.0,
+        "y": 42.0,
+        "width": 98.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0e1abd34923a1dd2",
+      "label": "Project Garden site. Copy its folder path",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 392.0,
+        "y": 42.0,
+        "width": 125.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "809e3a370bfcdf86",
+      "label": "More: name, model, thinking, language, instructions and git",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 602.0,
+        "y": 42.0,
+        "width": 90.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "8409638d8504332e",
+      "label": "Start a fresh conversation",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 16.5,
+        "y": 68.0,
+        "width": 22.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "01b384f7ba706d32",
+      "label": "Run this project",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 64.0,
+        "y": 86.0,
+        "width": 82.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "3f29f98cb38f81de",
+      "label": "Chat",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 16.5,
+        "y": 98.0,
+        "width": 22.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "29c5dfc24c814635",
+      "visible": true,
+      "bounds": {
+        "x": 20.5,
+        "y": 105.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "7ea0dfafe61cd5b3",
+      "label": "Code",
+      "role": "Button",
+      "visible": true,
+      "checked": true,
+      "bounds": {
+        "x": 16.5,
+        "y": 128.0,
+        "width": 22.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "a683dd287e91bd44",
+      "label": "Code conversation",
+      "role": "Log",
+      "visible": true,
+      "bounds": {
+        "x": 56.0,
+        "y": 131.0,
+        "width": 644.0,
+        "height": 304.0
+      }
+    },
+    {
+      "target": "164d40269d330c99",
+      "visible": true,
+      "bounds": {
+        "x": 20.5,
+        "y": 135.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "3f93935182707104",
+      "visible": true,
+      "bounds": {
+        "x": 80.0,
+        "y": 155.0,
+        "width": 596.0,
+        "height": 212.0
+      }
+    },
+    {
+      "target": "f0d8de70f5479c31",
+      "label": "Add a contact page",
+      "role": "Comment",
+      "visible": true,
+      "bounds": {
+        "x": 490.0,
+        "y": 155.0,
+        "width": 186.0,
+        "height": 39.0
+      }
+    },
+    {
+      "target": "bacaae7640059a86",
+      "label": "Go back to before this request",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 462.0,
+        "y": 156.5,
+        "width": 24.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "ecbcf08cdad3d767",
+      "label": "Team",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 16.5,
+        "y": 158.0,
+        "width": 22.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "a56e9e0e10a79cd0",
+      "visible": true,
+      "bounds": {
+        "x": 20.5,
+        "y": 165.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "0e1c42cd5be5620f",
+      "label": "Artifacts",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 16.5,
+        "y": 188.0,
+        "width": 22.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "b33472cb13be2b09",
+      "visible": true,
+      "bounds": {
+        "x": 20.5,
+        "y": 195.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "5327849f98b22ef2",
+      "label": "The contact page is in `contact.html`.",
+      "role": "Article",
+      "visible": true,
+      "bounds": {
+        "x": 80.0,
+        "y": 210.0,
+        "width": 596.0,
+        "height": 27.0
+      }
+    },
+    {
+      "target": "0aedf32b0afcf1fa",
+      "label": "Groups",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 16.5,
+        "y": 218.0,
+        "width": 22.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "1dc076d08c5365cf",
+      "visible": true,
+      "bounds": {
+        "x": 20.5,
+        "y": 225.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "0ca2a736bb231603",
+      "label": "Save this answer to Saved work",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 80.0,
+        "y": 245.0,
+        "width": 596.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "49839a8ecbce977e",
+      "label": "Training",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 16.5,
+        "y": 248.0,
+        "width": 22.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "0d767e4609b4e8cb",
+      "visible": true,
+      "bounds": {
+        "x": 20.5,
+        "y": 255.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "d850be722a6a8417",
+      "label": "My AIs",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 16.5,
+        "y": 278.0,
+        "width": 22.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "5a9db31d1b6182ce",
+      "visible": true,
+      "bounds": {
+        "x": 20.5,
+        "y": 285.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "8263bf4ec91b8b70",
+      "label": "Write contact.html · Done",
+      "role": "ListItem",
+      "visible": true,
+      "expanded": false,
+      "bounds": {
+        "x": 97.0,
+        "y": 306.0,
+        "width": 562.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "b0f994f4f3274d20",
+      "label": "Knowledge",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 16.5,
+        "y": 308.0,
+        "width": 22.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "b4152e663e331523",
+      "visible": true,
+      "bounds": {
+        "x": 20.5,
+        "y": 315.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "8f0d8b12ab83e0cf",
+      "label": "Skills",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 16.5,
+        "y": 338.0,
+        "width": 22.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "84177c817a55f458",
+      "visible": true,
+      "bounds": {
+        "x": 20.5,
+        "y": 345.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "f198f409878dabd5",
+      "label": "Changed 1 file · +1 −0",
+      "role": "Note",
+      "visible": true,
+      "bounds": {
+        "x": 80.0,
+        "y": 349.0,
+        "width": 596.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "bcef98b6c987f85b",
+      "label": "Plugins",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 16.5,
+        "y": 368.0,
+        "width": 22.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "97d8f05ac01c839b",
+      "visible": true,
+      "bounds": {
+        "x": 20.5,
+        "y": 375.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "87df77682026d5de",
+      "label": "Models",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 16.5,
+        "y": 398.0,
+        "width": 22.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "677aa248993b5232",
+      "visible": true,
+      "bounds": {
+        "x": 20.5,
+        "y": 405.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "5710295e386b332d",
+      "label": "Schedules",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 16.5,
+        "y": 428.0,
+        "width": 22.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "c1f94f6d80b55a52",
+      "visible": true,
+      "bounds": {
+        "x": 20.5,
+        "y": 435.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "dcb2382d6abcc08e",
+      "visible": true,
+      "bounds": {
+        "x": 56.0,
+        "y": 435.0,
+        "width": 644.0,
+        "height": 139.0
+      }
+    },
+    {
+      "target": "f149d76eb8eb5556",
+      "visible": true,
+      "bounds": {
+        "x": 72.0,
+        "y": 444.0,
+        "width": 612.0,
+        "height": 114.0
+      }
+    },
+    {
+      "target": "dcac4ae8bc1cd7eb",
+      "label": "Describe your next code change",
+      "role": "MultilineTextInput",
+      "visible": true,
+      "bounds": {
+        "x": 89.0,
+        "y": 453.0,
+        "width": 586.0,
+        "height": 56.0
+      }
+    },
+    {
+      "target": "b24a9365bf7f28ef",
+      "visible": true,
+      "bounds": {
+        "x": 89.0,
+        "y": 453.0,
+        "width": 586.0,
+        "height": 56.0
+      }
+    },
+    {
+      "target": "7c6a960c95b5d097",
+      "visible": true,
+      "bounds": {
+        "x": 89.0,
+        "y": 453.0,
+        "width": 586.0,
+        "height": 56.0
+      }
+    },
+    {
+      "target": "105f336da31dff46",
+      "label": "Connections",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 16.5,
+        "y": 458.0,
+        "width": 22.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "9ce72c43cb788c98",
+      "visible": true,
+      "bounds": {
+        "x": 20.5,
+        "y": 465.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "92437bdc83995fb4",
+      "label": "Settings",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 16.5,
+        "y": 488.0,
+        "width": 22.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "69ac02231c2666ca",
+      "visible": true,
+      "bounds": {
+        "x": 20.5,
+        "y": 495.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "5e9a8337be502126",
+      "label": "Ask first. Choose how much the helper asks before it acts",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 89.0,
+        "y": 513.0,
+        "width": 126.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "88b3a19248261b86",
+      "label": "the chat model · Think a little",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 219.0,
+        "y": 513.0,
+        "width": 324.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "b11d6d5041c51f02",
+      "label": "Undo changes",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 551.0,
+        "y": 513.0,
+        "width": 84.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "c98cd85136b1f247",
+      "label": "Send",
+      "role": "Button",
+      "visible": true,
+      "disabled": true,
+      "bounds": {
+        "x": 639.0,
+        "y": 513.0,
+        "width": 36.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "63a2d76f9b21dff9",
+      "label": "Sign out",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 11.5,
+        "y": 542.0,
+        "width": 32.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "c55368a9ecec299c",
+      "label": "Sovra",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 578.5,
+        "width": 52.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "d59b07b0e5f96e9a",
+      "visible": false,
+      "bounds": {
+        "x": 700.0,
+        "y": 16.5,
+        "width": 0.0,
+        "height": 0.0
+      }
+    },
+    {
+      "target": "3808414a195ae185",
+      "label": "Draft saved",
+      "role": "Status",
+      "visible": false,
+      "bounds": {
+        "x": 547.0,
+        "y": 531.0,
+        "width": 0.0,
+        "height": 0.0
+      }
+    }
+  ],
+  "total": 64,
+  "truncated": false,
+  "input_values": "omitted for privacy",
+  "appearance": "dark",
+  "interface_scale_percent": 100,
+  "revision": "2a14de181d844cc6",
+  "view": "be985bdd337e43f7"
+}

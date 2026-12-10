@@ -3,6 +3,11 @@
 The native design system: tokens, both themes, branding, and how layouts
 follow the pane at every window size.
 
+Begin with the [product philosophy](../AGENTS.md#product-philosophy-effortless-for-people-with-no-technical-knowledge).
+Design the full journey for someone with no technical knowledge before choosing
+the visual treatment. That shared policy also governs how to question a proposed
+interaction and how capabilities appear in Skills with `/<skill>` shortcuts.
+
 The product design lives in `crates/sovra-ui/src/design/`. GPUI Component receives
 registered **Sovra Dark** and **Sovra Light** themes during `sovra_ui::init`, before
 the first window. Dark is the initial mode. The
@@ -156,6 +161,10 @@ claims that a design system prescribes this exact palette or layout.
 - **Conversation:** reading comes first. Neutral user bubbles replace repeated
   gradients; the brand remains in the avatar. The composer is an 18px rounded
   surface with a clear focus treatment, send/stop controls and keyboard hint.
+- **Chat composer:** a compact **+** menu holds attachments, helpers and thinking
+  choices. The microphone stays visible as an icon; Voice controls appear in a
+  bounded native popover. Popovers scroll at small sizes and restore focus when
+  dismissed. Installation names each real stage while unpacking continues.
 - **Welcome:** a small brand mark, one clear greeting and four editable starters.
   No dashboard statistics or decorative motion compete with the message box.
 - **Pages:** `design::page_header` keeps title, description and spacing consistent.
@@ -283,3 +292,11 @@ A missing size is a new semantic token in `design/tokens.rs`, never a literal in
 
 Headless tests do not prove GPU pixel fidelity. Also look at a real window at a
 small size, on a large monitor and at a 1.0 or 2.0 scale factor.
+
+### Voice input feedback
+
+Recording uses a compact row above the draft with measured input history and
+labelled icon controls for Finish and Cancel. Zero input stays still; reduced
+motion uses a static shape with a readable listening status. Setup, permission
+recovery and playback controls use the microphone popover. Recording and
+transcription never obscure the draft. Waveform geometry belongs to chat tokens.

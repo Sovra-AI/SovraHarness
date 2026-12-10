@@ -31,6 +31,11 @@ use sovra_core::{
     code::{
         CodeCommand, CodeEvent, CodeModelChoice, CodeSessionSummary, CodeState, CodeTranscript,
         LANGUAGES, PermissionMode,
+        engine::{
+            BUILT_IN_NAME, ENGINES, EngineAbilities, EngineOption, HELPER_SKILL, HelperChoice,
+            helper_choice, helper_slash_input,
+        },
+        readout,
     },
     models::ModelKey,
 };
@@ -40,6 +45,14 @@ use crate::{
     design::{self, SovraStyled as _, Surface, TextRole},
     widgets::select::{Choice, Selector, selector},
 };
+
+/// The picker's value for Sovra's own helper; every other value is an engine id.
+const BUILT_IN_HELPER: &str = "sovra";
+/// Ids for the chosen helper's own choices, in the order it offers them.
+const ENGINE_CHOICE_FIELDS: [(&str, &str); 2] = [
+    ("code-helper-choice-1-field", "code-helper-choice-1"),
+    ("code-helper-choice-2-field", "code-helper-choice-2"),
+];
 
 gpui_kit::actions!(
     code_workspace,
@@ -129,14 +142,14 @@ struct SubmittedGoal {
     accepted: bool,
 }
 
-/// Whether a Start page that was asked for (`/code`, or a request from chat) must
-/// survive the last project reopening on its own. Choosing a project ends it.
+/// Who asked for the project a command opens.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum StartHold {
-    Off,
-    On,
-    /// On, and the `Resume` in flight was sent by the view, not by a click.
-    Resuming,
+enum Asked {
+    /// The person: a folder they chose, a row they clicked in Projects.
+    Person,
+    /// The view itself, reopening the last project. Nobody chose it, so its answer
+    /// never takes the person off the Start page.
+    View,
 }
 
 /// A request carried over from chat.
@@ -158,6 +171,10 @@ struct Snapshot {
     loaded: bool,
     error: Option<String>,
     draft_error: Option<String>,
+    /// Helpers whose program is on this computer; `None` until Sovra has looked.
+    engines_found: Option<Vec<String>>,
+    /// The active project's helper's own choices.
+    engine_options: Vec<EngineOption>,
 }
 
 /// What a narrow pane shows while a file is open: the file, the board's pins or the
@@ -322,7 +339,18 @@ pub(crate) struct CodeView {
     files_cache: std::cell::RefCell<Option<(String, u64, std::rc::Rc<files::FilesView>)>>,
     /// A request carried over from chat, placed in the next open session's composer.
     carried: Option<Carried>,
-    start_hold: StartHold,
+    /// Who asked for the command in `pending`.
+    asked: Asked,
+    /// Who asked for the command in `retry`, so Retry repeats it the same way.
+    retry_asked: Asked,
+    /// The folder name a suggestion was asked for, for the request carried now.
+    wanted_folder: Option<String>,
+    /// What goes in the folder box on the next frame: a suggested folder, or
+    /// nothing, to take an old suggestion out.
+    folder_fill: Option<String>,
+    /// The suggestion the folder box was last filled with. The box is refilled
+    /// only while it still holds this, so the person's own typing is kept.
+    suggested_folder: Option<String>,
     git: Entity<git::GitPanel>,
     /// The Files pane: `None` follows the pane width (shown where a side pane fits),
     /// `Some` is the person's own choice.
@@ -339,6 +367,12 @@ pub(crate) struct CodeView {
     language: Entity<Selector>,
     /// How much the helper thinks in this project.
     thinking: Entity<Selector>,
+    /// Who does the coding in this project: Sovra's own helper or another one.
+    helper: Entity<Selector>,
+    /// The chosen helper's own choices (its model, how hard it thinks) as it offers
+    /// them; `engine_options` holds the ones shown, in the same order.
+    engine_choices: [Entity<Selector>; 2],
+    engine_options: Vec<EngineOption>,
     /// The editor for the file in front.
     editor: Option<files::OpenEditor>,
     /// Edits not saved yet, by session and path, so switching tabs or a refreshed
@@ -378,10 +412,42 @@ impl CodeView {
         let thinking = selector(Vec::new(), window, cx);
         let reply =
             cx.new(|cx| InputState::new(window, cx).placeholder("Type here and press Enter"));
+        let helper = selector(Vec::new(), window, cx);
+        let engine_choices = [
+            selector(Vec::new(), window, cx),
+            selector(Vec::new(), window, cx),
+        ];
         let subscriptions = vec![
             cx.subscribe_in(&reply, window, |view, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
                     view.submit_reply(window, cx);
+                }
+            }),
+            cx.subscribe(&helper, |view, _, event, cx| {
+                let SelectEvent::Confirm(Some(value)) = event else {
+                    return;
+                };
+                if let Some(session) = view.active(cx) {
+                    let engine = (value != BUILT_IN_HELPER).then(|| value.clone());
+                    if engine != session.engine {
+                        view.send(
+                            CodeCommand::SetEngine {
+                                session_id: session.id,
+                                engine,
+                            },
+                            cx,
+                        );
+                    }
+                }
+            }),
+            cx.subscribe(&engine_choices[0], |view, _, event, cx| {
+                if let SelectEvent::Confirm(Some(value)) = event {
+                    view.set_engine_option(0, value.clone(), cx);
+                }
+            }),
+            cx.subscribe(&engine_choices[1], |view, _, event, cx| {
+                if let SelectEvent::Confirm(Some(value)) = event {
+                    view.set_engine_option(1, value.clone(), cx);
                 }
             }),
             cx.subscribe(&thinking, |view, _, event, cx| {
@@ -579,7 +645,11 @@ impl CodeView {
             transcript_releases: 0,
             files_cache: std::cell::RefCell::new(None),
             carried: None,
-            start_hold: StartHold::Off,
+            asked: Asked::Person,
+            retry_asked: Asked::Person,
+            wanted_folder: None,
+            folder_fill: None,
+            suggested_folder: None,
             git,
             files_open: None,
             front: Front::Chat,
@@ -588,6 +658,9 @@ impl CodeView {
             folder_path,
             language,
             thinking,
+            helper,
+            engine_choices,
+            engine_options: Vec::new(),
             editor: None,
             unsaved: BTreeMap::new(),
             followed_call: None,
@@ -642,6 +715,12 @@ impl CodeView {
                 .as_ref()
                 .and_then(|s| state.draft_errors.get(&s.id))
                 .cloned(),
+            engines_found: state.engines_found.clone(),
+            engine_options: active
+                .as_ref()
+                .and_then(|s| state.engine_options.get(&s.id))
+                .cloned()
+                .unwrap_or_default(),
             active,
             rows: state
                 .sessions
@@ -700,10 +779,15 @@ impl CodeView {
         cx.notify();
     }
 
-    /// Shows the Start page with a request from chat. It is sent to the helper as
-    /// soon as a project is open: a folder chosen there, or the project already open.
+    /// Shows the Start page with a request from chat and asks where its new project
+    /// could be saved. The request goes to the helper as soon as the person chooses:
+    /// the suggested folder, another folder, or the project already open.
     pub(crate) fn carry_request(&mut self, prompt: String, cx: &mut Context<Self>) {
+        let name = sovra_core::project_folder_name(&prompt);
         self.carried = Some(Carried { prompt, send: true });
+        self.wanted_folder = Some(name.clone());
+        // Not a session control: it never holds up the Start page's buttons.
+        self.dispatch(CodeCommand::SuggestFolder { name }, cx);
         self.show_start(cx);
     }
 
@@ -718,6 +802,56 @@ impl CodeView {
         self.page == Page::Start
     }
 
+    /// `/coding-helper <words>`: chooses who does the coding in `session`, the open
+    /// project, then shows the choice under More so the result is in front of the
+    /// person. With no words it only shows the choice.
+    ///
+    /// Returns the helper that was chosen but is not on this computer yet (`found`
+    /// lists the ones that are), so the caller can set it up. The project and the
+    /// list are passed in because chat calls this while it holds the app's state.
+    pub(crate) fn choose_helper(
+        &mut self,
+        session: Option<CodeSessionSummary>,
+        found: Option<&[String]>,
+        arguments: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<&'static str> {
+        let Some(session) = session else {
+            self.notice = Some("Open a project first, then choose who does its coding.".to_owned());
+            cx.notify();
+            return None;
+        };
+        let mut missing = None;
+        match helper_choice(arguments) {
+            HelperChoice::Show => {}
+            HelperChoice::Choose(engine) => {
+                missing = engine
+                    .filter(|id| found.is_some_and(|found| !found.iter().any(|have| have == id)));
+                let engine = engine.map(str::to_owned);
+                if engine != session.engine {
+                    self.send(
+                        CodeCommand::SetEngine {
+                            session_id: session.id,
+                            engine,
+                        },
+                        cx,
+                    );
+                }
+            }
+            HelperChoice::Unknown(words) => {
+                let names: Vec<&str> = std::iter::once(BUILT_IN_NAME)
+                    .chain(ENGINES.iter().map(|engine| engine.name))
+                    .collect();
+                self.notice = Some(format!(
+                    "Sovra doesn't know a coding helper called “{words}”. Choose one of: {}.",
+                    names.join(", ")
+                ));
+            }
+        }
+        self.show_model_choice(cx);
+        missing
+    }
+
     /// Opens More on the open project, where its own model is chosen.
     pub(crate) fn show_model_choice(&mut self, cx: &mut Context<Self>) {
         // Opening a project's settings does not choose it for a request from chat:
@@ -726,27 +860,39 @@ impl CodeView {
             carried.send = false;
         }
         self.page = Page::Session;
-        self.start_hold = StartHold::Off;
         self.panels.strip = Strip::More;
         cx.notify();
     }
 
+    /// Shows the Start page. Only a project the person chooses there ends it: the
+    /// last project reopening on its own, however often, stays behind it.
     fn show_start(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Start;
-        self.start_hold = StartHold::On;
         self.panels.sessions = false;
         self.panels.strip = Strip::None;
         self.notice = None;
+        if !self.asking_where_to_save() {
+            self.forget_suggestion();
+        }
         cx.notify();
     }
 
-    /// Sends a `Resume` the person did not click, so it cannot cover a Start page
-    /// that was asked for.
-    fn resume_quietly(&mut self, session_id: String, cx: &mut Context<Self>) {
-        if self.start_hold == StartHold::On {
-            self.start_hold = StartHold::Resuming;
+    /// Whether a request the person already sent in chat is waiting for its project.
+    fn asking_where_to_save(&self) -> bool {
+        self.carried.as_ref().is_some_and(|carried| carried.send)
+    }
+
+    /// Takes a folder suggested for an earlier request out of the folder box.
+    fn forget_suggestion(&mut self) {
+        self.wanted_folder = None;
+        if self.suggested_folder.is_some() {
+            self.folder_fill = Some(String::new());
         }
-        self.send(CodeCommand::Resume { session_id }, cx);
+    }
+
+    /// Sends a `Resume` the person did not click, so it cannot cover the Start page.
+    fn resume_quietly(&mut self, session_id: String, cx: &mut Context<Self>) {
+        self.send_as(CodeCommand::Resume { session_id }, Asked::View, cx);
     }
 
     pub(crate) fn models_changed(&mut self, cx: &mut Context<Self>) {
@@ -763,14 +909,20 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) {
         self.code_revision = self.code_revision.wrapping_add(1);
-        if self
+        let answered = self
             .pending
             .as_ref()
-            .is_some_and(|pending| acknowledges(pending, event))
-        {
+            .is_some_and(|pending| acknowledges(pending, event));
+        // Only the answer to a command the person gave is their choice of project.
+        // The last project reopening on its own is not, and neither is an `Opened`
+        // this view is not waiting for.
+        let chosen = answered && self.asked == Asked::Person;
+        if answered {
             self.pending = None;
+            self.asked = Asked::Person;
             if !matches!(event, CodeEvent::Error(_)) {
                 self.retry = None;
+                self.retry_asked = Asked::Person;
             }
         }
         match event {
@@ -782,9 +934,6 @@ impl CodeView {
                 }
             }
             CodeEvent::Error(_) => {
-                if self.start_hold == StartHold::Resuming {
-                    self.start_hold = StartHold::On;
-                }
                 self.submitted_goals
                     .retain(|_, submitted| submitted.accepted);
                 self.refresh.selection = true;
@@ -797,12 +946,11 @@ impl CodeView {
             }
             CodeEvent::Opened(session) => {
                 self.panels.sessions = false;
-                if self.start_hold == StartHold::Resuming {
-                    // The last project reopened by itself; the Start page stays.
-                    self.start_hold = StartHold::On;
-                } else {
+                // The Start page gives way only to the project the person chose
+                // there. A project that opened without being chosen stays behind it,
+                // so a request from chat is never sent to an old project.
+                if chosen {
                     self.page = Page::Session;
-                    self.start_hold = StartHold::Off;
                 }
                 self.panels.rename = false;
                 self.refresh.selection = true;
@@ -898,10 +1046,19 @@ impl CodeView {
                 }
             }
             CodeEvent::Renamed { .. } => self.panels.rename = false,
+            CodeEvent::FolderSuggested { name, folder } => {
+                // An answer for an earlier request is not for the one carried now.
+                if self.wanted_folder.as_deref() == Some(name.as_str()) {
+                    self.folder_fill = Some(folder.clone());
+                }
+            }
             CodeEvent::ModeChanged { .. }
             | CodeEvent::ModelChanged { .. }
             | CodeEvent::LanguageChanged { .. }
             | CodeEvent::ThinkingChanged { .. }
+            | CodeEvent::EngineChanged { .. }
+            | CodeEvent::EngineOptions { .. }
+            | CodeEvent::EnginesFound { .. }
             | CodeEvent::DeviceChanged { .. } => self.refresh.selection = true,
             CodeEvent::GoalChanged { .. }
             | CodeEvent::InstructionsLoaded { .. }
@@ -952,21 +1109,51 @@ impl CodeView {
         cx.notify();
     }
 
+    /// Sends a session control the person asked for.
     fn send(&mut self, command: CodeCommand, cx: &mut Context<Self>) {
+        self.send_as(command, Asked::Person, cx);
+    }
+
+    /// Sends a session control and remembers who asked for it.
+    fn send_as(&mut self, command: CodeCommand, asked: Asked, cx: &mut Context<Self>) {
         if self.pending.is_some() {
             return;
         }
         self.notice = None;
         self.retry = Some(command.clone());
+        self.retry_asked = asked;
         match cx
             .global::<RuntimeClient>()
             .0
             .send(Command::Code(command.clone()))
         {
-            Ok(()) => self.pending = Some(command),
+            Ok(()) => {
+                self.pending = Some(command);
+                self.asked = asked;
+            }
             Err(error) => self.notice = Some(error.to_string()),
         }
         cx.notify();
+    }
+
+    /// Changes one of the chosen helper's own choices, by its place in the list.
+    fn set_engine_option(&mut self, index: usize, value: String, cx: &mut Context<Self>) {
+        let (Some(session), Some(option)) = (self.active(cx), self.engine_options.get(index))
+        else {
+            return;
+        };
+        if option.current == value {
+            return;
+        }
+        let option = option.id.clone();
+        self.dispatch(
+            CodeCommand::SetEngineOption {
+                session_id: session.id,
+                option,
+                value,
+            },
+            cx,
+        );
     }
 
     /// Sends a turn command. These don't block the session controls: a turn runs
@@ -1001,6 +1188,25 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) {
         if prompt.trim().is_empty() {
+            return;
+        }
+        if let Some(arguments) = helper_slash_input(&prompt) {
+            // Typed here it is a choice, never a request for the helper.
+            let session = self.active(cx);
+            let found = self
+                .shell
+                .upgrade()
+                .and_then(|shell| shell.read(cx).state.code.engines_found.clone());
+            if let Some(engine) = self.choose_helper(session, found.as_deref(), arguments, cx) {
+                let _ = self
+                    .shell
+                    .update(cx, |shell, cx| shell.set_up_helper(engine, cx));
+            }
+            if let Some(draft) = self.drafts.get(session_id) {
+                draft
+                    .input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+            }
             return;
         }
         if let Some(input) = sovra_core::code::goal::slash_input(&prompt) {
@@ -1100,10 +1306,10 @@ impl CodeView {
             None => ask(prompt),
         };
         self.dispatch(command, cx);
-        self.recalled.remove(session_id);
         // Sending is a wish to watch the work: the conversation gets its room back.
         self.panels.strip = Strip::None;
         self.panels.modes = ModeList::Closed;
+        self.recalled.remove(session_id);
         if let Some(draft) = self.drafts.get(session_id) {
             draft
                 .input
@@ -1489,6 +1695,13 @@ impl CodeView {
                 "Keep working toward a goal · pause, resume or clear".into(),
             ),
         );
+        choices.insert(
+            1,
+            (
+                HELPER_SKILL.into(),
+                "Choose who does the coding · Sovra, Claude, Codex, Grok or OpenCode".into(),
+            ),
+        );
         let mut seen = BTreeSet::new();
         choices.retain(|(name, _)| {
             name.to_lowercase().starts_with(&needle) && seen.insert(name.clone())
@@ -1499,6 +1712,17 @@ impl CodeView {
 
     fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.picking || self.pending.is_some() {
+            return;
+        }
+        if crate::remote_control_view::is_remote_input(cx) {
+            // The folder picker is a window of the computer's own: a phone can neither
+            // see it nor close it, and it would sit over Sovra until someone at the
+            // computer did. From a phone the folder is typed instead.
+            self.notice = Some(
+                "Type the folder's path in the folder box. The folder picker only opens from the computer itself."
+                    .into(),
+            );
+            cx.notify();
             return;
         }
         let selection = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
@@ -1567,6 +1791,18 @@ impl CodeView {
     }
 
     fn sync_controls(&mut self, snapshot: &Snapshot, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(folder) = self.folder_fill.take() {
+            let shown = self.folder_path.read(cx).value().to_string();
+            // Only an empty box or an earlier suggestion is replaced, never typing.
+            if shown.trim().is_empty() || self.suggested_folder.as_deref() == Some(shown.as_str()) {
+                self.folder_path.update(cx, |input, cx| {
+                    input.set_value(folder.clone(), window, cx);
+                });
+                self.suggested_folder = (!folder.is_empty()).then_some(folder);
+            } else if folder.is_empty() {
+                self.suggested_folder = None;
+            }
+        }
         if self.refresh.models {
             let choices = self
                 .shell
@@ -1594,7 +1830,61 @@ impl CodeView {
             return;
         }
         self.refresh.selection = false;
-        let mut choices = vec![Choice::new("default", "Use the chat model")];
+        let mut helpers = vec![Choice::new(
+            BUILT_IN_HELPER,
+            &format!("{BUILT_IN_NAME} · built in"),
+        )];
+        helpers.extend(ENGINES.iter().map(|engine| {
+            // Said only once Sovra has looked, so nothing flashes "not set up".
+            let missing = snapshot
+                .engines_found
+                .as_ref()
+                .is_some_and(|found| !found.iter().any(|id| id == engine.id));
+            let title = if missing {
+                format!("{} · by {} · not set up yet", engine.name, engine.maker)
+            } else {
+                format!("{} · by {}", engine.name, engine.maker)
+            };
+            Choice::new(engine.id, &title)
+        }));
+        let chosen = snapshot
+            .active
+            .as_ref()
+            .and_then(|s| s.engine.as_deref())
+            .and_then(sovra_core::code::engine::engine)
+            .map_or(BUILT_IN_HELPER, |engine| engine.id)
+            .to_owned();
+        self.helper.update(cx, |select, cx| {
+            select.set_items(SearchableVec::new(helpers), window, cx);
+            select.set_selected_value(&chosen, window, cx);
+        });
+        self.engine_options = snapshot
+            .engine_options
+            .iter()
+            .take(self.engine_choices.len())
+            .cloned()
+            .collect();
+        for (select, option) in self.engine_choices.iter().zip(&self.engine_options) {
+            let items: Vec<Choice> = option
+                .choices
+                .iter()
+                .map(|choice| {
+                    if choice.description.is_empty() {
+                        Choice::new(&choice.value, &choice.name)
+                    } else {
+                        Choice::new(
+                            &choice.value,
+                            &format!("{} · {}", choice.name, choice.description),
+                        )
+                    }
+                })
+                .collect();
+            select.update(cx, |select, cx| {
+                select.set_items(SearchableVec::new(items), window, cx);
+                select.set_selected_value(&option.current, window, cx);
+            });
+        }
+        let mut choices = vec![Choice::new("default", readout::CHAT_MODEL)];
         choices.extend(self.choices.iter().map(|choice| {
             Choice::new(
                 &model_value(&choice.key),
@@ -1618,7 +1908,7 @@ impl CodeView {
                 &format!("{} · unavailable", key.model_id),
             ));
         }
-        let languages: Vec<Choice> = std::iter::once(Choice::new("any", "Let the helper decide"))
+        let languages: Vec<Choice> = std::iter::once(Choice::new("any", readout::ANY_LANGUAGE))
             .chain(LANGUAGES.iter().map(|name| Choice::new(name, name)))
             .collect();
         let session_language = snapshot
@@ -1792,6 +2082,8 @@ impl CodeView {
         div()
             .id("code-session-list")
             .test_support()
+            .role(Role::List)
+            .aria_label(readout::PROJECTS)
             .size_full()
             .min_w_0()
             .min_h_0()
@@ -1846,7 +2138,15 @@ impl CodeView {
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.page = match view.page {
                                     Page::Session => Page::Start,
-                                    Page::Start => Page::Session,
+                                    Page::Start => {
+                                        // Going back is not choosing that project for
+                                        // a request from chat: its words wait in the
+                                        // box there and are not sent.
+                                        if let Some(carried) = &mut view.carried {
+                                            carried.send = false;
+                                        }
+                                        Page::Session
+                                    }
                                 };
                                 // In a narrow pane the list is an overlay; the start
                                 // page must take its place to be seen.
@@ -1879,6 +2179,7 @@ impl CodeView {
                         design::button("code-recent", "Recent", cx)
                             .ghost()
                             .selected(!self.archived)
+                            .toggled(!self.archived)
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.archived = false;
                                 cx.notify();
@@ -1888,6 +2189,7 @@ impl CodeView {
                         design::button("code-archived", "Archived", cx)
                             .ghost()
                             .selected(self.archived)
+                            .toggled(self.archived)
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.archived = true;
                                 cx.notify();
@@ -1941,6 +2243,7 @@ impl CodeView {
                 design::button(format!("code-session-{id}"), "", cx)
                     .ghost()
                     .selected(active)
+                    .toggled(active)
                     .flex_1()
                     .min_w_0()
                     .h_auto()
@@ -2085,6 +2388,9 @@ impl CodeView {
         let conversation = div()
             .id("code-workspace-scroll")
             .test_support()
+            // Phones and screen readers find the conversation by this.
+            .role(Role::Log)
+            .aria_label(readout::CONVERSATION)
             .flex_1()
             .min_w_0();
         let conversation = if strip.is_some() {
@@ -2163,6 +2469,8 @@ impl CodeView {
         v_flex()
             .id("code-connect-panel")
             .test_support()
+            .role(Role::Group)
+            .aria_label(readout::CONNECT)
             .w_full()
             .min_w_0()
             .gap(t.space.small)
@@ -2234,6 +2542,8 @@ impl CodeView {
         let mut panel = v_flex()
             .id("code-more-panel")
             .test_support()
+            .role(Role::Group)
+            .aria_label(readout::MORE)
             .w_full()
             .min_w_0()
             .gap(t.space.medium)
@@ -2342,21 +2652,52 @@ impl CodeView {
                     ),
             );
         }
+        // Who does the coding comes first; what follows belongs to that helper.
         // Side by side when there is room; under each other when narrow.
-        panel = panel.child(
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .flex_wrap()
-                .items_start()
-                .gap(t.space.small)
+        let engine = session
+            .engine
+            .as_deref()
+            .and_then(sovra_core::code::engine::engine);
+        let abilities = EngineAbilities::of(session.engine.as_deref());
+        let mut row = h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .items_start()
+            .gap(t.space.small)
+            .child(labelled(
+                "code-helper-field",
+                "Who does the coding",
+                Select::new(&self.helper)
+                    .cursor_pointer()
+                    .id("code-helper")
+                    // Named with its current choice, as a paired phone and a screen
+                    // reader read every setting here: `Who does the coding: Grok`.
+                    .accessibility_label(format!(
+                        "Who does the coding: {}",
+                        engine.map_or(BUILT_IN_NAME, |engine| engine.name)
+                    ))
+                    .disabled(self.pending.is_some() || snapshot_running(snapshot, &session.id))
+                    .size_full(),
+                cx,
+            ));
+        if abilities.sovra_models {
+            row = row
                 .child(labelled(
                     "code-model-field",
                     "Model",
                     Select::new(&self.model)
                         .cursor_pointer()
                         .id("code-model")
-                        .accessibility_label("Code session model")
+                        // A picker shows its choice only as text inside it, which is
+                        // never reported: its name says what it is set to.
+                        .accessibility_label(readout::setting_label(
+                            readout::SETTING_MODEL,
+                            session
+                                .model
+                                .as_ref()
+                                .map_or(readout::CHAT_MODEL, |key| key.model_id.as_str()),
+                        ))
                         .disabled(self.pending.is_some())
                         .size_full(),
                     cx,
@@ -2367,30 +2708,114 @@ impl CodeView {
                     Select::new(&self.thinking)
                         .cursor_pointer()
                         .id("code-thinking-level")
-                        .accessibility_label("How much the helper thinks")
+                        .accessibility_label(readout::setting_label(
+                            readout::SETTING_THINKING,
+                            sovra_core::code::code_thinking_label(session.thinking),
+                        ))
                         .disabled(self.pending.is_some())
                         .size_full(),
                     cx,
-                ))
-                .child(labelled(
-                    "code-language-field",
-                    "Language for new code",
-                    Select::new(&self.language)
+                ));
+        } else {
+            for ((field, id), (select, option)) in ENGINE_CHOICE_FIELDS
+                .into_iter()
+                .zip(self.engine_choices.iter().zip(&self.engine_options))
+            {
+                row = row.child(labelled(
+                    field,
+                    option.name.clone(),
+                    Select::new(select)
                         .cursor_pointer()
-                        .id("code-language")
-                        .accessibility_label("Language for new code")
-                        .disabled(self.pending.is_some())
+                        .id(id)
+                        .accessibility_label(format!("{}: {}", option.name, option.current_name()))
+                        .disabled(snapshot_running(snapshot, &session.id))
                         .size_full(),
                     cx,
-                )),
+                ));
+            }
+        }
+        panel = panel.child(
+            row.child(labelled(
+                "code-language-field",
+                "Language for new code",
+                Select::new(&self.language)
+                    .cursor_pointer()
+                    .id("code-language")
+                    .accessibility_label(readout::setting_label(
+                        readout::SETTING_LANGUAGE,
+                        session.language.as_deref().unwrap_or(readout::ANY_LANGUAGE),
+                    ))
+                    .disabled(self.pending.is_some())
+                    .size_full(),
+                cx,
+            )),
         );
+        if let Some(engine) = engine {
+            let missing = snapshot
+                .engines_found
+                .as_ref()
+                .is_some_and(|found| !found.iter().any(|id| id == engine.id));
+            // One plain sentence on where this helper stands, and the one thing
+            // to press when it is not ready.
+            let words = if missing {
+                format!("{} isn't set up on this computer yet.", engine.name)
+            } else if self.engine_options.is_empty() {
+                format!(
+                    "{} brings its own model. Its choices appear here after your first request.",
+                    engine.name
+                )
+            } else {
+                format!(
+                    "{} uses the sign-in you set up in it. Sovra's permission setting still decides what it may do.",
+                    engine.name
+                )
+            };
+            let mut hint = h_flex()
+                .id("code-helper-hint")
+                .test_support()
+                .role(Role::Status)
+                .aria_label(words.clone())
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .items_center()
+                .gap(t.space.small)
+                .child(
+                    div()
+                        .flex_1()
+                        .flex_basis(t.layout.card_min_width)
+                        .min_w_0()
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(words),
+                );
+            if missing {
+                hint = hint.child(
+                    design::primary_button(
+                        "code-helper-setup",
+                        format!("Set up {}", engine.name),
+                        cx,
+                    )
+                    .tooltip(
+                        "Sovra adds its plugin and sets it up in chat, asking before each step",
+                    )
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        let _ = view
+                            .shell
+                            .update(cx, |shell, cx| shell.set_up_helper(engine.id, cx));
+                    })),
+                );
+            }
+            panel = panel.child(hint);
+        }
         let mut extras = h_flex()
             .w_full()
             .min_w_0()
             .flex_wrap()
             .items_center()
             .gap(t.space.small);
-        if self.choices.is_empty() {
+        if self.choices.is_empty() && abilities.sovra_models {
             extras = extras.child(
                 design::button("code-manage-models", "Set up a model", cx)
                     .ghost()
@@ -2495,6 +2920,7 @@ impl CodeView {
         let t = design::tokens(cx);
         let draft = self.draft(session, window, cx);
         if let Some(carried) = self.carried.take() {
+            self.forget_suggestion();
             draft.update(cx, |input, cx| {
                 input.set_value(carried.prompt.clone(), window, cx);
             });
@@ -2592,10 +3018,7 @@ impl CodeView {
             .flex_shrink_0()
             .icon(IconName::ChevronsUpDown)
             .selected(self.panels.modes == ModeList::Open)
-            .accessibility_label(format!(
-                "{}. Choose how much the helper asks before it acts",
-                session.mode.label()
-            ))
+            .accessibility_label(readout::mode_chip_label(session.mode.label()))
             .tooltip("How much the helper asks before it acts. Shift+Tab switches.")
             .disabled(self.pending.is_some())
             .on_click(cx.listener(|view, _, _, cx| {
@@ -2606,6 +3029,8 @@ impl CodeView {
             let mut menu = v_flex()
                 .id("code-modes")
                 .test_support()
+                .role(Role::RadioGroup)
+                .aria_label(readout::MODES)
                 .w_full()
                 .min_w_0()
                 .gap(t.space.hair)
@@ -2623,10 +3048,11 @@ impl CodeView {
                         .ghost()
                         .w_full()
                         .selected(current)
-                        .accessibility_label(format!(
-                            "{}: {}",
+                        // The current choice, for phones and screen readers.
+                        .toggled(current)
+                        .accessibility_label(readout::mode_choice_label(
                             mode.label(),
-                            mode_description(mode)
+                            mode_description(mode),
                         ))
                         .tooltip(mode_description(mode))
                         .disabled(self.pending.is_some())
@@ -2676,17 +3102,29 @@ impl CodeView {
         });
         // What is doing the work and how hard it thinks; one click opens More to
         // change either. It gives way first when the pane is narrow.
-        let model_name = session
-            .model
-            .as_ref()
-            .map_or_else(|| "the chat model".to_owned(), |key| key.model_id.clone());
-        let thinks = session.model.as_ref().is_none_or(|key| {
-            self.choices
-                .iter()
-                .find(|choice| &choice.key == key)
-                .is_none_or(|choice| choice.thinks)
-        });
-        let setup_text = sovra_core::code::code_setup_label(&model_name, session.thinking, thinks);
+        let setup_text = if let Some(engine) = session
+            .engine
+            .as_deref()
+            .and_then(sovra_core::code::engine::engine)
+        {
+            // Another helper: its name, and its own first choice (its model).
+            match snapshot.engine_options.first() {
+                Some(option) => format!("{} · {}", engine.name, option.current_name()),
+                None => engine.name.to_owned(),
+            }
+        } else {
+            let model_name = session
+                .model
+                .as_ref()
+                .map_or_else(|| "the chat model".to_owned(), |key| key.model_id.clone());
+            let thinks = session.model.as_ref().is_none_or(|key| {
+                self.choices
+                    .iter()
+                    .find(|choice| &choice.key == key)
+                    .is_none_or(|choice| choice.thinks)
+            });
+            sovra_core::code::code_setup_label(&model_name, session.thinking, thinks)
+        };
         let setup = design::button("code-setup-chip", "", cx)
             .ghost()
             .small()
@@ -2695,7 +3133,7 @@ impl CodeView {
             .justify_start()
             .icon(IconName::Settings)
             .accessibility_label(setup_text.clone())
-            .tooltip("The model and how much it thinks. Click to change them under More.")
+            .tooltip("What does the coding and how. Click to change it under More.")
             .child(
                 div()
                     .flex_1()
@@ -2750,56 +3188,54 @@ impl CodeView {
                     );
                 }))
         });
-        let id = session.id.clone();
+        let running = running && sovra_core::code::goal::slash_input(&text).is_none();
         let ready = !text.trim().is_empty();
-        let send = {
-            let id = id.clone();
-            let send = design::round_icon_button("code-send", c.send_size)
-                .icon(IconName::ArrowUp)
-                .accessibility_label("Send")
-                .tooltip(if running {
-                    "Give it to the helper at its next step (Enter). ⌘Enter waits until it finishes."
-                } else {
-                    "Send (Enter). Shift+Enter starts a new line."
-                })
-                .disabled(!ready)
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    let prompt = view
-                        .drafts
-                        .get(&id)
-                        .map(|draft| draft.input.read(cx).value().to_string())
-                        .unwrap_or_default();
-                    view.submit(&id, prompt, window, cx);
-                }));
-            if ready {
-                send.bg(c.send_ready_background)
-                    .text_color(c.send_ready_foreground)
+        let send_id = session.id.clone();
+        let send = design::round_icon_button("code-send", c.send_size)
+            .icon(IconName::ArrowUp)
+            .accessibility_label("Send")
+            .tooltip(if running {
+                "Send this message to the helper's next step. Enter does the same; ⌘Enter waits until it finishes."
             } else {
-                send.ghost().text_color(c.send_idle_foreground)
-            }
+                "Send (Enter). Shift+Enter starts a new line."
+            })
+            .disabled(!ready)
+            .on_click(cx.listener(move |view, _, window, cx| {
+                let prompt = view
+                    .drafts
+                    .get(&send_id)
+                    .map(|draft| draft.input.read(cx).value().to_string())
+                    .unwrap_or_default();
+                view.submit(&send_id, prompt, window, cx);
+            }));
+        let send = if ready {
+            send.bg(c.send_ready_background)
+                .text_color(c.send_ready_foreground)
+        } else {
+            send.ghost().text_color(c.send_idle_foreground)
         };
-        let act = if running && sovra_core::code::goal::slash_input(&text).is_none() {
-            // While it works, a typed message goes in at its next step.
-            h_flex()
+        let act: AnyElement = if running {
+            let stop_id = session.id.clone();
+            let stop = design::round_icon_button("code-stop", c.send_size)
+                .icon(IconName::Square)
+                .accessibility_label("Stop")
+                .tooltip("Stop the helper")
+                .bg(cx.theme().danger)
+                .text_color(cx.theme().danger_foreground)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.dispatch(
+                        CodeCommand::Stop {
+                            session_id: stop_id.clone(),
+                        },
+                        cx,
+                    );
+                }));
+            let row = h_flex()
+                .items_center()
                 .gap(t.space.compact)
                 .children(ready.then_some(send))
-                .child(
-                    design::round_icon_button("code-stop", c.send_size)
-                        .icon(IconName::Square)
-                        .accessibility_label("Stop")
-                        .tooltip("Stop the helper")
-                        .bg(cx.theme().danger)
-                        .text_color(cx.theme().danger_foreground)
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.dispatch(
-                                CodeCommand::Stop {
-                                    session_id: id.clone(),
-                                },
-                                cx,
-                            );
-                        })),
-                )
-                .into_any_element()
+                .child(stop);
+            row.into_any_element()
         } else {
             send.into_any_element()
         };
@@ -2829,19 +3265,13 @@ impl CodeView {
                     .id("code-draft")
                     .test_support()
                     .w_full()
-                    // Up and Down step through what was sent, as in OpenCode, while
-                    // the box is empty or shows one.
                     .capture_action(cx.listener({
                         let id = session.id.clone();
-                        move |view, _: &MoveUp, window, cx| {
-                            view.recall(&id, true, window, cx);
-                        }
+                        move |view, _: &MoveUp, window, cx| view.recall(&id, true, window, cx)
                     }))
                     .capture_action(cx.listener({
                         let id = session.id.clone();
-                        move |view, _: &MoveDown, window, cx| {
-                            view.recall(&id, false, window, cx);
-                        }
+                        move |view, _: &MoveDown, window, cx| view.recall(&id, false, window, cx)
                     }))
                     .child(
                         Textarea::new(&draft)
@@ -2873,6 +3303,19 @@ impl CodeView {
             // In a short window the conversation keeps at least half the height.
             .max_h(gpui_kit::relative(0.5))
             .overflow_y_scroll()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .sovra_surface(Surface::Chrome, cx)
+            .children(
+                snapshot
+                    .goal
+                    .as_ref()
+                    .map(|goal| self.goal_panel(&session.id, goal, cx)),
+            )
+            .children(
+                (!snapshot.inbox.is_empty())
+                    .then(|| Self::inbox_panel(&session.id, &snapshot.inbox, cx)),
+            )
             .child(
                 h_flex().w_full().min_w_0().justify_center().child(
                     v_flex()
@@ -2883,16 +3326,6 @@ impl CodeView {
                         .px(t.space.medium)
                         .pt(t.space.small)
                         .pb(t.space.medium)
-                        .children(
-                            snapshot
-                                .goal
-                                .as_ref()
-                                .map(|goal| self.goal_panel(&session.id, goal, cx)),
-                        )
-                        .children(
-                            (!snapshot.inbox.is_empty())
-                                .then(|| Self::inbox_panel(&session.id, &snapshot.inbox, cx)),
-                        )
                         .children(slash_menu)
                         .children(mention_menu)
                         .children(modes)
@@ -2903,32 +3336,83 @@ impl CodeView {
             .into_any_element()
     }
 
-    /// The whole start: one button. The chat model does the work; model, language
-    /// and permissions wait under More for whoever wants them.
+    /// The start: where the project lives. A request from chat asks where to save its
+    /// new project before anything else, with a folder already suggested. The model
+    /// and the language wait under More for whoever wants them.
     fn welcome(&mut self, snapshot: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
+        let busy = self.pending.is_some();
+        let asking = self.asking_where_to_save();
+        let typed = !self.folder_path.read(cx).value().trim().is_empty();
         // A request from chat can go on in the project already open, in one click.
-        let keep_working = self
-            .carried
-            .as_ref()
-            .filter(|carried| carried.send)
-            .and(snapshot.active.as_ref())
-            .map(|session| {
-                // A button label cannot wrap; the whole name and folder are in the tooltip.
-                let mut name: String = session.title.chars().take(32).collect();
-                if name.len() < session.title.len() {
-                    name.push('…');
-                }
-                design::button("code-keep-working", format!("Keep working on {name}"), cx)
-                    .icon(IconName::FolderOpen)
-                    .tooltip(format!("{} · {}", session.title, session.folder))
-                    .disabled(self.pending.is_some())
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.page = Page::Session;
-                        view.start_hold = StartHold::Off;
-                        cx.notify();
-                    }))
-            });
+        let keep_working = snapshot.active.as_ref().filter(|_| asking).map(|session| {
+            // A button label cannot wrap; the whole name and folder are in the tooltip.
+            let mut name: String = session.title.chars().take(32).collect();
+            if name.len() < session.title.len() {
+                name.push('…');
+            }
+            design::button("code-keep-working", format!("Keep working on {name}"), cx)
+                .icon(IconName::FolderOpen)
+                .tooltip(format!("{} · {}", session.title, session.folder))
+                .disabled(busy)
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.page = Page::Session;
+                    cx.notify();
+                }))
+        });
+        // With a folder in the box, starting there is the one obvious step.
+        let start_here = (asking && typed).then(|| {
+            design::primary_button("code-start-here", "Start here", cx)
+                .icon(IconName::Check)
+                .tooltip("Make this folder if it is new, and start the helper in it")
+                .disabled(busy)
+                .on_click(cx.listener(|view, _, _, cx| view.open_folder_path(cx)))
+        });
+        let choose = if start_here.is_some() {
+            design::button("code-start-project", "Choose another folder…", cx)
+        } else {
+            design::primary_button("code-start-project", "Choose a folder…", cx)
+        }
+        .icon(IconName::FolderOpen)
+        .disabled(busy)
+        .on_click(cx.listener(Self::open_clicked));
+        let actions = h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .justify_center()
+            .gap(t.space.small)
+            .children(start_here)
+            .child(choose)
+            .children(keep_working);
+        let folder = v_flex()
+            .w_full()
+            .max_w(t.layout.dialog_width)
+            .min_w_0()
+            .gap(t.space.compact)
+            .children(asking.then(|| {
+                div()
+                    .id("code-folder-label")
+                    .test_support()
+                    // What a box holds is not reported to a phone; the folder is said here.
+                    .role(Role::Note)
+                    .aria_label(readout::save_place(&self.folder_path.read(cx).value()))
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child("Folder for the new project")
+            }))
+            .child(
+                Input::new(&self.folder_path)
+                    .id("code-folder-path")
+                    .aria_label(if asking {
+                        readout::SAVE_FOLDER_BOX
+                    } else {
+                        readout::FOLDER_BOX
+                    })
+                    .disabled(busy)
+                    .w_full(),
+            );
         let body = v_flex()
             .w_full()
             .max_w(t.layout.reading_width)
@@ -2940,72 +3424,64 @@ impl CodeView {
             .child(Icon::new(IconName::Code).size(t.layout.logo_medium))
             .child(
                 div()
+                    .id("code-start-title")
+                    .test_support()
+                    .role(Role::Heading)
+                    .aria_label(readout::start_title(asking))
+                    .whitespace_normal()
+                    .text_center()
                     .sovra_text(TextRole::Display, cx)
-                    .child("What do you want to build?"),
+                    .child(readout::start_title(asking)),
             )
             .child(
                 div()
+                    .id("code-start-hint")
+                    .test_support()
+                    .aria_label(readout::start_hint(asking))
                     .whitespace_normal()
                     .text_center()
                     .sovra_text(TextRole::Body, cx)
                     .text_color(t.text_secondary)
-                    .child("Choose a folder, or type a path to a new one, then tell the helper what you want."),
+                    .child(readout::start_hint(asking)),
             )
             .children(self.carried.as_ref().map(|carried| {
                 let request = carried.prompt.chars().take(200).collect::<String>();
                 div()
                     .id("code-carried")
                     .test_support()
+                    // The page shows a short form; the whole request is said here.
+                    .role(Role::Note)
+                    .aria_label(readout::waiting_request(&carried.prompt, carried.send))
                     .w_full()
                     .min_w_0()
                     .whitespace_normal()
                     .text_center()
                     .sovra_text(TextRole::Caption, cx)
-                    .child(if carried.send {
-                        format!("Choose the folder for this and the helper starts: “{request}”")
-                    } else {
-                        format!("Open a project to continue: “{request}”")
-                    })
-            }))
-            .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .flex_wrap()
-                    .justify_center()
-                    .gap(t.space.small)
-                    .child(
-                        design::primary_button("code-start-project", "Choose a folder…", cx)
-                            .icon(IconName::FolderOpen)
-                            .disabled(self.pending.is_some())
-                            .on_click(cx.listener(Self::open_clicked)),
-                    )
-                    .children(keep_working),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .max_w(t.layout.dialog_width)
-                    .min_w_0()
-                    .child(
-                        Input::new(&self.folder_path)
-                            .id("code-folder-path")
-                            .aria_label("Folder path, for example ~/Projects/my-app")
-                            .disabled(self.pending.is_some())
-                            .w_full(),
-                    ),
-            )
-            .child(
-                div()
-                    .whitespace_normal()
-                    .text_center()
-                    .sovra_text(TextRole::Caption, cx)
-                    .text_color(t.text_secondary)
-                    .child("Your projects are under Projects. The model and the language are under More."),
-            );
+                    .child(readout::waiting_request(&request, carried.send))
+            }));
+        // Asked where to save, the folder comes first; otherwise the one button does.
+        let body = if asking {
+            body.child(folder).child(actions)
+        } else {
+            body.child(actions).child(folder)
+        };
+        let body = body.child(
+            div()
+                .whitespace_normal()
+                .text_center()
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(t.text_secondary)
+                .child(
+                    "Your projects are under Projects. The model and the language are under More.",
+                ),
+        );
         div()
             .id("code-workspace-scroll")
             .test_support()
+            // The page scrolls in a small window; a phone scrolls it by this name to
+            // reach the folder box and the buttons under it.
+            .role(Role::Group)
+            .aria_label(readout::START)
             .flex_1()
             .min_w_0()
             .min_h_0()
@@ -3061,6 +3537,7 @@ impl CodeView {
                 .accessibility_label("Projects")
                 .tooltip("Your projects")
                 .selected(self.panels.sessions)
+                .toggled(self.panels.sessions)
                 .on_click(cx.listener(|view, _, _, cx| {
                     view.panels.sessions = !view.panels.sessions;
                     cx.notify();
@@ -3088,6 +3565,7 @@ impl CodeView {
                 .accessibility_label("Files")
                 .tooltip("The project's files (⌘B). Click one to read it.")
                 .selected(shown)
+                .toggled(shown)
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.files_open = Some(!shown);
                     cx.notify();
@@ -3098,7 +3576,9 @@ impl CodeView {
             design::button("code-project-path", "", cx)
                 .ghost()
                 .icon(IconName::FolderOpen)
-                .accessibility_label("Copy project folder path")
+                // Names the open project at every width; the title itself is left
+                // out of a narrow bar.
+                .accessibility_label(readout::project_label(&session.title))
                 .tooltip(path.clone())
                 .children((!compact).then(|| {
                     div()
@@ -3146,6 +3626,7 @@ impl CodeView {
                 .accessibility_label("More: name, model, thinking, language, instructions and git")
                 .tooltip("Name, model, thinking, language, instructions and git")
                 .selected(self.panels.strip == Strip::More)
+                .toggled(self.panels.strip == Strip::More)
                 .on_click(cx.listener(|view, _, _, cx| {
                     view.panels.strip = view.panels.strip.toggle(Strip::More);
                     cx.notify();
@@ -3226,6 +3707,9 @@ impl Render for CodeView {
         let mut root = v_flex()
             .id("code-workspace")
             .test_support()
+            // Everything a phone reads of Code sits inside this.
+            .role(Role::Group)
+            .aria_label(readout::WORKSPACE)
             .key_context("CodeWorkspace")
             .relative()
             .size_full()
@@ -3282,21 +3766,22 @@ impl Render for CodeView {
             }))
             .child(self.top_bar(&snapshot, compact, cx));
         if self.pending.is_some() || self.picking {
+            let doing = if self.picking {
+                "Choose a project folder…"
+            } else if !snapshot.loaded {
+                "Opening your sessions…"
+            } else {
+                "Saving your session…"
+            };
             root = root.child(
                 div()
                     .id("code-operation-status")
                     .test_support()
                     .role(Role::Status)
-                    .aria_label("Working on your session")
+                    .aria_label(doing)
                     .px(t.space.medium)
                     .sovra_text(TextRole::Caption, cx)
-                    .child(if self.picking {
-                        "Choose a project folder…"
-                    } else if !snapshot.loaded {
-                        "Opening your sessions…"
-                    } else {
-                        "Saving your session…"
-                    }),
+                    .child(doing),
             );
         } else if let Some(info) = self
             .info
@@ -3355,7 +3840,7 @@ impl Render for CodeView {
                         design::button("code-retry", "Retry", cx).on_click(cx.listener(
                             |view, _, _, cx| {
                                 if let Some(command) = view.retry.clone() {
-                                    view.send(command, cx);
+                                    view.send_as(command, view.retry_asked, cx);
                                 } else {
                                     view.load(cx);
                                 }
@@ -3527,7 +4012,7 @@ fn mode_hint(mode: PermissionMode) -> &'static str {
 /// A choice in More under the words that say what it chooses.
 fn labelled(
     id: &'static str,
-    label: &'static str,
+    label: impl Into<gpui_kit::SharedString>,
     control: impl IntoElement,
     cx: &App,
 ) -> impl IntoElement {
@@ -3543,7 +4028,7 @@ fn labelled(
             div()
                 .sovra_text(TextRole::Caption, cx)
                 .text_color(t.text_secondary)
-                .child(label),
+                .child(label.into()),
         )
         .child(
             div()
@@ -3552,6 +4037,15 @@ fn labelled(
                 .h(t.layout.control_height)
                 .child(control),
         )
+}
+
+/// Whether the helper is working in `session_id` right now; who codes and how can
+/// only change between requests.
+fn snapshot_running(snapshot: &Snapshot, session_id: &str) -> bool {
+    snapshot
+        .rows
+        .iter()
+        .any(|row| row.id == session_id && row.running)
 }
 
 /// A short, stable id for a mode's button.
@@ -3586,6 +4080,10 @@ fn acknowledges(command: &CodeCommand, event: &CodeEvent) -> bool {
         | (
             CodeCommand::SetModel { session_id: a, .. },
             CodeEvent::ModelChanged { session_id: b, .. },
+        )
+        | (
+            CodeCommand::SetEngine { session_id: a, .. },
+            CodeEvent::EngineChanged { session_id: b, .. },
         )
         | (
             CodeCommand::SetLanguage { session_id: a, .. },

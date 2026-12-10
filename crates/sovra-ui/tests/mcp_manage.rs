@@ -102,6 +102,7 @@ fn services() -> McpState {
     McpState {
         services: list,
         notice: None,
+        local_services: Vec::new(),
     }
 }
 
@@ -328,6 +329,7 @@ fn pasted_settings_that_do_not_fit_stay_in_the_box(cx: &mut TestAppContext) {
             })
             .collect(),
         notice: None,
+        local_services: Vec::new(),
     };
     events
         .send_blocking(Event::Mcp(McpEvent::Loaded(full)))

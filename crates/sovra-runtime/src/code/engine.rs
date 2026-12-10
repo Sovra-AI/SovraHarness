@@ -1,0 +1,851 @@
+//! Runs a Code project on another coding engine (Claude, Codex, Grok): starts its
+//! program, speaks the Agent Client Protocol to it over its pipes, and turns what it
+//! says into the same events Sovra's own helper produces. The protocol and every
+//! decision live in `sovra_core::code::acp`; this file owns the process and the IO.
+//!
+//! One program per open project, kept between requests so the engine keeps its
+//! conversation. Sovra's permission setting stays in charge: whenever the engine
+//! asks whether it may do something, Sovra's rules answer or the usual card asks.
+
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use futures::StreamExt as _;
+use futures::stream::FuturesUnordered;
+use serde_json::Value;
+use sovra_core::Event;
+use sovra_core::code::acp::{
+    self, Fold, Hello, Incoming, PermissionAsk, RpcError, Step, ToolServer,
+};
+use sovra_core::code::engine::{CodeEngine, ENGINES, engine_mode};
+use sovra_core::code::{
+    CallState, CheckContext, CodeAnswer, CodeEvent, Decision, PermissionMode, proposal,
+};
+use sovra_core::terminal::HostOs;
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::sync::oneshot;
+
+use super::events::Events;
+use super::turn::{Shared, ask_note, deny_note};
+use crate::terminal::LoginEnvironment;
+
+/// An engine fetched on first use (`npx`) may download before it answers.
+const START_TIMEOUT: Duration = Duration::from_secs(240);
+/// Opening or reopening a conversation, and small settings requests.
+const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long a stopped request may take to wind down before the next one starts.
+const SETTLE_TIMEOUT: Duration = Duration::from_secs(15);
+/// The end of the engine's error output kept to explain a failure.
+const LAST_WORDS: usize = 12;
+
+type Reply = Result<Value, RpcError>;
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    // Each critical section is a single map or value update.
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Which engines have their program on this computer, by id.
+pub(super) async fn found(
+    environment: Option<&LoginEnvironment>,
+    home: Option<&std::path::Path>,
+) -> Vec<String> {
+    let path = search_path(environment, home).await;
+    tokio::task::spawn_blocking(move || {
+        ENGINES
+            .iter()
+            .filter(|engine| launch(engine, path.as_ref()).is_some())
+            .map(|engine| engine.id.to_owned())
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// Where programs are looked for: the person's `PATH`, then the folders these
+/// helpers install themselves into, which a `PATH` read when Sovra started does
+/// not have yet for a helper set up a moment ago.
+async fn search_path(
+    environment: Option<&LoginEnvironment>,
+    home: Option<&std::path::Path>,
+) -> Option<OsString> {
+    let path = match environment {
+        Some(environment) => environment.search_path().await,
+        None => std::env::var_os("PATH"),
+    };
+    let Some(home) = home else {
+        return path;
+    };
+    let folders = path.iter().flat_map(std::env::split_paths).chain(
+        sovra_core::code::engine::INSTALL_FOLDERS
+            .iter()
+            .map(|folder| home.join(folder)),
+    );
+    std::env::join_paths(folders).ok().or(path)
+}
+
+/// The first of an engine's launch commands whose program exists, resolved.
+fn launch(
+    engine: &CodeEngine,
+    path: Option<&OsString>,
+) -> Option<(OsString, &'static [&'static str])> {
+    engine.launches.iter().find_map(|launch| {
+        let program = crate::mcp::resolve_program(launch.program, path);
+        std::path::Path::new(&program)
+            .is_file()
+            .then_some((program, launch.args))
+    })
+}
+
+/// What Sovra tells an engine before a request that the person did not type:
+/// choices they made in Sovra, how to reach what Sovra remembers, and, for an
+/// engine that has just joined the project, what was said so far.
+pub(super) fn context(
+    language: Option<&str>,
+    device: Option<String>,
+    knowledge: bool,
+    recap: Option<String>,
+) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(language) = language {
+        parts.push(format!(
+            "The person wants new code written in {language}, unless the project already uses another language."
+        ));
+    }
+    parts.extend(device);
+    if knowledge {
+        parts.push(
+            "The `search_knowledge` tool from the sovra server searches what Sovra remembers about this person and their work: preferences, decisions, notes and knowledge they added. Use it before asking something they may already have told Sovra."
+                .to_owned(),
+        );
+    }
+    parts.extend(recap);
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
+}
+
+/// The pipes to one running engine. Dropping it stops the program and everything
+/// it started.
+struct Connection {
+    outgoing: async_channel::Sender<String>,
+    pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Reply>>>>,
+    /// Told whenever a reply arrives, so a caller can wait for a stopped request
+    /// to be answered.
+    answered: Arc<tokio::sync::Notify>,
+    /// Where the engine's requests and updates go while a request runs. With no
+    /// listener they are dropped: a reopened conversation replays its history,
+    /// which the Code page already shows.
+    listener: Arc<Mutex<Option<async_channel::Sender<Incoming>>>>,
+    last_words: Arc<Mutex<std::collections::VecDeque<String>>>,
+    next_id: AtomicU64,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+    /// The program and everything it started; absent only in tests, which play
+    /// the engine themselves.
+    program: Option<(tokio::process::Child, crate::terminal::GroupGuard)>,
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        for task in &self.tasks {
+            task.abort();
+        }
+        // Dropping the program's handles stops it and everything it started.
+        self.program.take();
+    }
+}
+
+impl Connection {
+    fn spawn(
+        program: &OsString,
+        args: &[&str],
+        folder: &str,
+        variables: &[(OsString, OsString)],
+        engine: &CodeEngine,
+        without_key: bool,
+        spawner: &tokio::runtime::Handle,
+    ) -> std::io::Result<Self> {
+        let mut command = tokio::process::Command::new(program);
+        command
+            .args(args)
+            .envs(variables.iter().map(|(key, value)| (key, value)))
+            .envs(engine.environment.iter().copied())
+            .current_dir(folder)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        if without_key && let Some(key) = engine.key_variable {
+            command.env_remove(key);
+        }
+        crate::terminal::own_process_group(&mut command);
+        let mut child = command.spawn()?;
+        let tree = crate::terminal::GroupGuard::new(child.id());
+        let missing = || std::io::Error::other("the engine's pipes were not opened");
+        let stdin = child.stdin.take().ok_or_else(missing)?;
+        let stdout = child.stdout.take().ok_or_else(missing)?;
+        let stderr = child.stderr.take().ok_or_else(missing)?;
+        let mut connection = Self::over(stdin, stdout, spawner);
+        let last_words = Arc::clone(&connection.last_words);
+        connection.tasks.push(spawner.spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                tracing::debug!(target: "sovra::code::engine", line = %line, "engine said");
+                let mut kept = lock(&last_words);
+                if kept.len() == LAST_WORDS {
+                    kept.pop_front();
+                }
+                kept.push_back(line.chars().take(300).collect());
+            }
+        }));
+        connection.program = Some((child, tree));
+        Ok(connection)
+    }
+
+    /// Speaks the protocol over a pair of pipes.
+    fn over(
+        mut stdin: impl tokio::io::AsyncWrite + Unpin + Send + 'static,
+        stdout: impl tokio::io::AsyncRead + Unpin + Send + 'static,
+        spawner: &tokio::runtime::Handle,
+    ) -> Self {
+        let (outgoing, lines) = async_channel::unbounded::<String>();
+        let writer = spawner.spawn(async move {
+            while let Ok(line) = lines.recv().await {
+                if stdin.write_all(line.as_bytes()).await.is_err()
+                    || stdin.write_all(b"\n").await.is_err()
+                    || stdin.flush().await.is_err()
+                {
+                    break;
+                }
+            }
+        });
+
+        let pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Reply>>>> = Arc::default();
+        let answered = Arc::new(tokio::sync::Notify::new());
+        let listener: Arc<Mutex<Option<async_channel::Sender<Incoming>>>> = Arc::default();
+        let reader = spawner.spawn({
+            let (pending, answered, listener) = (
+                Arc::clone(&pending),
+                Arc::clone(&answered),
+                Arc::clone(&listener),
+            );
+            let outgoing = outgoing.clone();
+            async move {
+                let mut lines = BufReader::new(stdout).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    match acp::parse_line(&line) {
+                        Some(Incoming::Response { id, result }) => {
+                            if let Some(reply) = lock(&pending).remove(&id) {
+                                let _ = reply.send(result);
+                            }
+                            answered.notify_waiters();
+                        }
+                        Some(message) => {
+                            let listening = lock(&listener).clone();
+                            let delivered = listening
+                                .is_some_and(|listener| listener.try_send(message.clone()).is_ok());
+                            // Nobody is listening: an engine that asked something
+                            // must still be answered, or it waits for ever.
+                            if !delivered && let Incoming::Request { id, method, .. } = message {
+                                let _ = outgoing.try_send(acp::unsupported(&id, &method));
+                            }
+                        }
+                        None => {}
+                    }
+                }
+                // The program ended: nothing waiting will be answered.
+                lock(&pending).clear();
+                answered.notify_waiters();
+                lock(&listener).take();
+            }
+        });
+
+        Self {
+            outgoing,
+            pending,
+            answered,
+            listener,
+            last_words: Arc::default(),
+            next_id: AtomicU64::new(1),
+            tasks: vec![writer, reader],
+            program: None,
+        }
+    }
+
+    fn send(&self, line: String) {
+        let _ = self.outgoing.try_send(line);
+    }
+
+    /// Sends a request and returns its number and where its answer arrives.
+    fn ask(&self, build: impl FnOnce(u64) -> String) -> (u64, oneshot::Receiver<Reply>) {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let (reply, answer) = oneshot::channel();
+        lock(&self.pending).insert(id, reply);
+        self.send(build(id));
+        (id, answer)
+    }
+
+    async fn request(
+        &self,
+        build: impl FnOnce(u64) -> String,
+        within: Duration,
+    ) -> Result<Value, Failure> {
+        let (id, answer) = self.ask(build);
+        match tokio::time::timeout(within, answer).await {
+            Ok(Ok(Ok(value))) => Ok(value),
+            Ok(Ok(Err(error))) => Err(Failure::Refused(error)),
+            Ok(Err(_)) => Err(Failure::Ended(self.last_words())),
+            Err(_) => {
+                lock(&self.pending).remove(&id);
+                Err(Failure::Slow)
+            }
+        }
+    }
+
+    /// Waits until request `id` has been answered (or the program ended).
+    async fn settled(&self, id: u64, within: Duration) -> bool {
+        tokio::time::timeout(within, async {
+            loop {
+                let waiting = self.answered.notified();
+                if !lock(&self.pending).contains_key(&id) {
+                    return;
+                }
+                waiting.await;
+            }
+        })
+        .await
+        .is_ok()
+    }
+
+    fn last_words(&self) -> String {
+        lock(&self.last_words)
+            .iter()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
+/// Why a request to the engine got no result.
+enum Failure {
+    Refused(RpcError),
+    /// The program ended; its last line of error output, if it said anything.
+    Ended(String),
+    Slow,
+}
+
+impl Failure {
+    fn message(self, engine: &CodeEngine, doing: &str) -> String {
+        match self {
+            Self::Refused(error) if error.needs_sign_in() => engine.sign_in_hint.to_owned(),
+            Self::Refused(error) => format!("{} couldn't {doing}: {}", engine.name, error.message),
+            Self::Ended(words) if words.is_empty() => {
+                format!("{} stopped before it could {doing}.", engine.name)
+            }
+            Self::Ended(words) => {
+                format!("{} stopped before it could {doing}: {words}", engine.name)
+            }
+            Self::Slow => format!("{} took too long to {doing}.", engine.name),
+        }
+    }
+}
+
+/// What a request needs from the project it runs in.
+pub(super) struct Turn {
+    pub(super) shared: Arc<Shared>,
+    pub(super) events: Events,
+    pub(super) mode: PermissionMode,
+    pub(super) os: HostOs,
+    /// Said before the request: what the person chose in Sovra (language, board)
+    /// and, for an engine that has just joined, what was done so far.
+    pub(super) context: Option<String>,
+    pub(super) prompt: String,
+    /// Where a name the engine gives the conversation is sent.
+    pub(super) named: async_channel::Sender<String>,
+}
+
+/// One project's conversation with an engine.
+pub(super) struct EngineSession {
+    pub(super) engine: &'static CodeEngine,
+    connection: Connection,
+    /// The engine's own id for the conversation, saved so it can be reopened.
+    pub(super) session: String,
+    modes: Vec<String>,
+    mode: Mutex<Option<String>>,
+    fold: Mutex<Fold>,
+    /// The request number of a prompt that was stopped and may not have been
+    /// answered yet.
+    open_prompt: Mutex<Option<u64>>,
+    /// Permission questions the engine is waiting on, to end if the request stops.
+    asking: Mutex<Vec<Value>>,
+    /// Whether this conversation was reopened, so it already knows the project.
+    pub(super) resumed: bool,
+}
+
+impl std::fmt::Debug for EngineSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EngineSession")
+            .field("engine", &self.engine.id)
+            .field("resumed", &self.resumed)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What starting an engine needs.
+pub(super) struct Start<'a> {
+    pub(super) engine: &'static CodeEngine,
+    pub(super) folder: &'a str,
+    pub(super) environment: Option<&'a LoginEnvironment>,
+    /// A conversation saved with the project, to reopen if the engine can.
+    pub(super) resume: Option<&'a str>,
+    pub(super) servers: &'a [ToolServer],
+    pub(super) spawner: &'a tokio::runtime::Handle,
+    pub(super) version: &'a str,
+    /// The person's home folder, for helpers installed since Sovra started.
+    pub(super) home: Option<&'a std::path::Path>,
+    /// Start without the engine's pay-as-you-go key, so its plan sign-in is used.
+    pub(super) without_key: bool,
+}
+
+impl EngineSession {
+    /// Starts the engine's program and opens (or reopens) a conversation in the
+    /// project folder. Also returns the choices the engine offers for itself.
+    pub(super) async fn start(
+        start: Start<'_>,
+    ) -> Result<(Self, Vec<sovra_core::code::engine::EngineOption>), String> {
+        let engine = start.engine;
+        let path = search_path(start.environment, start.home).await;
+        let found = tokio::task::spawn_blocking(move || launch(engine, path.as_ref()))
+            .await
+            .ok()
+            .flatten();
+        let Some((program, args)) = found else {
+            return Err(format!(
+                "{0} isn't on this computer yet. Open Plugins, choose {0}, and press Set up {0}.",
+                engine.name
+            ));
+        };
+        let variables = match start.environment {
+            Some(environment) => environment.variables().await,
+            None => Vec::new(),
+        };
+        let connection = Connection::spawn(
+            &program,
+            args,
+            start.folder,
+            &variables,
+            engine,
+            start.without_key,
+            start.spawner,
+        )
+        .map_err(|error| format!("{} couldn't start: {error}", engine.name))?;
+        Self::open(connection, &start).await
+    }
+
+    /// Greets a connected engine and opens (or reopens) the conversation.
+    async fn open(
+        connection: Connection,
+        start: &Start<'_>,
+    ) -> Result<(Self, Vec<sovra_core::code::engine::EngineOption>), String> {
+        let engine = start.engine;
+        let hello = Hello::read(
+            &connection
+                .request(|id| acp::initialize(id, start.version), START_TIMEOUT)
+                .await
+                .map_err(|failure| failure.message(engine, "start"))?,
+        );
+        if hello.protocol != acp::PROTOCOL_VERSION {
+            return Err(format!(
+                "This version of {} speaks a newer language than Sovra knows. Update Sovra, then try again.",
+                engine.name
+            ));
+        }
+        // Tool servers reach the engine over HTTP; one that cannot take them
+        // still codes, just without what Sovra remembers.
+        let servers = if hello.http_tools { start.servers } else { &[] };
+        let reopened = match start.resume.filter(|_| hello.loads_sessions) {
+            Some(session) => connection
+                .request(
+                    |id| acp::load_session(id, session, start.folder, servers),
+                    SESSION_TIMEOUT,
+                )
+                .await
+                .ok()
+                .map(|result| (session.to_owned(), acp::Opened::read(&result))),
+            None => None,
+        };
+        let resumed = reopened.is_some();
+        let (session, opened) = if let Some(reopened) = reopened {
+            reopened
+        } else {
+            {
+                let opened = acp::Opened::read(
+                    &connection
+                        .request(
+                            |id| acp::new_session(id, start.folder, servers),
+                            SESSION_TIMEOUT,
+                        )
+                        .await
+                        .map_err(|failure| failure.message(engine, "open this project"))?,
+                );
+                (opened.session.clone(), opened)
+            }
+        };
+        if session.is_empty() {
+            return Err(format!("{} didn't open a conversation.", engine.name));
+        }
+        // An engine set to act without asking is told to ask in this conversation.
+        // Nobody listens yet, so whatever it says in reply is not shown.
+        if let Some(command) = engine.ask_first_command
+            && connection
+                .request(
+                    |id| acp::prompt(id, &session, None, command),
+                    SESSION_TIMEOUT,
+                )
+                .await
+                .is_err()
+        {
+            tracing::warn!(
+                engine = engine.id,
+                "engine did not take the ask-first command"
+            );
+        }
+        Ok((
+            Self {
+                engine,
+                connection,
+                session,
+                modes: opened.modes,
+                mode: Mutex::new(opened.mode),
+                fold: Mutex::new(Fold::new(start.folder)),
+                open_prompt: Mutex::new(None),
+                asking: Mutex::new(Vec::new()),
+                resumed,
+            },
+            opened.options,
+        ))
+    }
+
+    /// Changes one of the engine's own choices and returns the choices as they
+    /// stand afterwards.
+    pub(super) async fn set_option(
+        &self,
+        option: &str,
+        value: &str,
+    ) -> Result<Vec<sovra_core::code::engine::EngineOption>, String> {
+        let result = self
+            .connection
+            .request(
+                |id| acp::set_option(id, &self.session, option, value),
+                SESSION_TIMEOUT,
+            )
+            .await
+            .map_err(|failure| failure.message(self.engine, "change that"))?;
+        Ok(acp::options(&result))
+    }
+
+    /// Puts the engine in the working mode that matches Sovra's permission setting.
+    async fn match_mode(&self, mode: PermissionMode) {
+        let Some(wanted) = engine_mode(&self.modes, mode).map(str::to_owned) else {
+            return;
+        };
+        if lock(&self.mode).as_deref() == Some(wanted.as_str()) {
+            return;
+        }
+        let changed = self
+            .connection
+            .request(
+                |id| acp::set_mode(id, &self.session, &wanted),
+                SESSION_TIMEOUT,
+            )
+            .await
+            .is_ok();
+        if changed {
+            *lock(&self.mode) = Some(wanted);
+        } else {
+            tracing::warn!(engine = self.engine.id, "engine kept its own working mode");
+        }
+    }
+
+    /// Runs one request to its end, sending what the engine does as Code events.
+    /// Dropping the returned future (Stop) tells the engine to stop.
+    pub(super) async fn run(&self, turn: Turn) -> Result<(), String> {
+        // A request stopped a moment ago must be answered before the next starts.
+        let stopped = lock(&self.open_prompt).take();
+        if let Some(id) = stopped
+            && !self.connection.settled(id, SETTLE_TIMEOUT).await
+        {
+            return Err(format!(
+                "{} is still stopping the last request. Try again in a moment.",
+                self.engine.name
+            ));
+        }
+        self.match_mode(turn.mode).await;
+
+        let (updates, incoming) = async_channel::unbounded();
+        *lock(&self.connection.listener) = Some(updates);
+        let (id, mut answer) = self
+            .connection
+            .ask(|id| acp::prompt(id, &self.session, turn.context.as_deref(), &turn.prompt));
+        let mut guard = Running {
+            session: self,
+            turn: &turn,
+            prompt: Some(id),
+        };
+
+        let mut cards = FuturesUnordered::new();
+        let result = loop {
+            tokio::select! {
+                // Updates are read before the answer that follows them.
+                biased;
+                Ok(message) = incoming.recv() => {
+                    if let Some(card) = self.receive(&turn, message) {
+                        cards.push(card);
+                    }
+                }
+                Some((request, ask, answer)) = cards.next(), if !cards.is_empty() => {
+                    self.answered(&turn, &request, &ask, &answer);
+                }
+                result = &mut answer => break result,
+            }
+        };
+        // Whatever arrived with the answer.
+        while let Ok(message) = incoming.try_recv() {
+            drop(self.receive(&turn, message));
+        }
+        guard.prompt = None;
+        drop(guard);
+        match result {
+            Ok(Ok(result)) => {
+                self.settle(&turn, CallState::Done);
+                acp::stop_notice(&result).map_or(Ok(()), Err)
+            }
+            Ok(Err(error)) => {
+                self.settle(&turn, CallState::Failed);
+                Err(Failure::Refused(error).message(self.engine, "finish this request"))
+            }
+            Err(_) => {
+                self.settle(&turn, CallState::Failed);
+                Err(Failure::Ended(self.connection.last_words())
+                    .message(self.engine, "finish this request"))
+            }
+        }
+    }
+
+    fn emit(turn: &Turn, event: CodeEvent) {
+        // Unbounded: never blocks, safe from drop paths.
+        let _ = turn.events.try_send(Event::Code(event));
+    }
+
+    fn show(turn: &Turn, call: sovra_core::code::CodeCall) {
+        Self::emit(
+            turn,
+            CodeEvent::Call {
+                session_id: turn.shared.session_id.clone(),
+                call,
+            },
+        );
+    }
+
+    fn settle(&self, turn: &Turn, state: CallState) {
+        let open = lock(&self.fold).finish(state);
+        for call in open {
+            Self::show(turn, call);
+        }
+    }
+
+    /// Handles one message from the engine. A permission question that needs the
+    /// person returns the wait for their answer.
+    fn receive(
+        &self,
+        turn: &Turn,
+        message: Incoming,
+    ) -> Option<impl Future<Output = (Value, PermissionAsk, CodeAnswer)> + use<>> {
+        let session_id = &turn.shared.session_id;
+        match message {
+            Incoming::Notification { method, params } if method == "session/update" => {
+                let update = params.get("update")?;
+                let steps = lock(&self.fold).apply(update);
+                for step in steps {
+                    match step {
+                        Step::Text(text) => Self::emit(
+                            turn,
+                            CodeEvent::Delta {
+                                session_id: session_id.clone(),
+                                thinking: false,
+                                text,
+                            },
+                        ),
+                        Step::Thinking(text) => Self::emit(
+                            turn,
+                            CodeEvent::Delta {
+                                session_id: session_id.clone(),
+                                thinking: true,
+                                text,
+                            },
+                        ),
+                        Step::Call(call) => Self::show(turn, call),
+                        Step::Todos(items) => Self::emit(
+                            turn,
+                            CodeEvent::Todos {
+                                session_id: session_id.clone(),
+                                items,
+                            },
+                        ),
+                        Step::Title(title) => {
+                            let _ = turn.named.try_send(title);
+                        }
+                        Step::Options(options) => Self::emit(
+                            turn,
+                            CodeEvent::EngineOptions {
+                                session_id: session_id.clone(),
+                                options,
+                            },
+                        ),
+                    }
+                }
+                None
+            }
+            Incoming::Request { id, method, params } if method == "session/request_permission" => {
+                let Some(ask) = lock(&self.fold).permission(&params) else {
+                    self.connection.send(acp::permission_cancelled(&id));
+                    return None;
+                };
+                self.judge(turn, id, ask)
+            }
+            Incoming::Request { id, method, .. } => {
+                self.connection.send(acp::unsupported(&id, &method));
+                None
+            }
+            // A maker's private notices and anything newer than this client.
+            Incoming::Notification { .. } | Incoming::Response { .. } => None,
+        }
+    }
+
+    /// Answers a permission question from Sovra's rules, or puts up the card.
+    fn judge(
+        &self,
+        turn: &Turn,
+        request: Value,
+        ask: PermissionAsk,
+    ) -> Option<impl Future<Output = (Value, PermissionAsk, CodeAnswer)> + use<>> {
+        let context = CheckContext {
+            mode: *lock(&turn.shared.mode),
+            sandboxed: false,
+            os: turn.os,
+        };
+        // A step Sovra cannot judge always asks.
+        let mut verdict = if ask.actions.is_empty() {
+            Decision::Ask(sovra_core::code::AskReason::Mode)
+        } else {
+            Decision::Allow
+        };
+        let mut about = ask.actions.first();
+        for action in &ask.actions {
+            match turn.shared.decision(action, context) {
+                deny @ Decision::Deny(_) => {
+                    verdict = deny;
+                    about = Some(action);
+                    break;
+                }
+                asks @ Decision::Ask(_) if verdict == Decision::Allow => {
+                    verdict = asks;
+                    about = Some(action);
+                }
+                Decision::Ask(_) | Decision::Allow => {}
+            }
+        }
+        let call_id = ask.call.call_id.clone();
+        match verdict {
+            Decision::Allow => {
+                self.reply(&request, &ask, &CodeAnswer::Allow);
+                if let Some(call) = lock(&self.fold).asking(&call_id, None) {
+                    Self::show(turn, call);
+                }
+                None
+            }
+            Decision::Deny(reason) => {
+                self.reply(&request, &ask, &CodeAnswer::Decline);
+                let note = Some(deny_note(reason).to_owned());
+                if let Some(call) = lock(&self.fold).refuse(&call_id, CallState::Refused, note) {
+                    Self::show(turn, call);
+                }
+                None
+            }
+            Decision::Ask(reason) => {
+                let answer = turn.shared.wait_for(&call_id, about.and_then(proposal));
+                if let Some(call) = lock(&self.fold).asking(&call_id, Some(ask_note(reason))) {
+                    Self::show(turn, call);
+                }
+                lock(&self.asking).push(request.clone());
+                Some(async move {
+                    let answer = answer.await.unwrap_or(CodeAnswer::Decline);
+                    (request, ask, answer)
+                })
+            }
+        }
+    }
+
+    /// The person answered a card.
+    fn answered(&self, turn: &Turn, request: &Value, ask: &PermissionAsk, answer: &CodeAnswer) {
+        lock(&self.asking).retain(|waiting| waiting != request);
+        self.reply(request, ask, answer);
+        let call_id = &ask.call.call_id;
+        let call = match answer {
+            CodeAnswer::Allow | CodeAnswer::AllowEdits | CodeAnswer::AllowAlways => {
+                lock(&self.fold).asking(call_id, None)
+            }
+            CodeAnswer::Decline => lock(&self.fold).refuse(call_id, CallState::Declined, None),
+            CodeAnswer::Instead(message) => {
+                lock(&self.fold).refuse(call_id, CallState::Declined, Some(message.clone()))
+            }
+        };
+        if let Some(call) = call {
+            Self::show(turn, call);
+        }
+    }
+
+    fn reply(&self, request: &Value, ask: &PermissionAsk, answer: &CodeAnswer) {
+        self.connection.send(match ask.option(answer) {
+            Some(option) => acp::permission_selected(request, option),
+            // The engine offered no way to say this; ending the question is the
+            // one answer that never lets the step run.
+            None => acp::permission_cancelled(request),
+        });
+    }
+}
+
+/// A request in flight. Dropped early (Stop, shutdown), it tells the engine to
+/// stop, takes down the cards and settles the rows still open.
+struct Running<'a> {
+    session: &'a EngineSession,
+    turn: &'a Turn,
+    prompt: Option<u64>,
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        lock(&self.session.connection.listener).take();
+        let Some(prompt) = self.prompt else {
+            return;
+        };
+        // The protocol asks that open questions are ended before the stop.
+        for request in lock(&self.session.asking).drain(..) {
+            self.session
+                .connection
+                .send(acp::permission_cancelled(&request));
+        }
+        self.session
+            .connection
+            .send(acp::cancel(&self.session.session));
+        *lock(&self.session.open_prompt) = Some(prompt);
+        self.session.settle(self.turn, CallState::Failed);
+    }
+}
+
+#[cfg(test)]
+#[path = "engine_tests.rs"]
+mod tests;

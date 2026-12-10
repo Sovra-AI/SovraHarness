@@ -19,13 +19,48 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 const PACKAGE: &[u8] =
     include_bytes!("../../../examples/plugins/packages/weekly-planning-1.0.0.json");
 
+#[path = "plugins/workspaces.rs"]
+mod workspaces;
+
 #[derive(Debug, Default)]
 struct Store {
+    workspace: Mutex<BTreeMap<String, sovra_core::plugins::WorkspaceData>>,
     library: Mutex<PluginLibrary>,
     packages: Mutex<BTreeMap<String, Vec<u8>>>,
     fail_cleanup: Mutex<bool>,
 }
 impl PluginStore for Store {
+    fn workspace_data(
+        &self,
+        id: &str,
+        version: u32,
+    ) -> Result<sovra_core::plugins::WorkspaceData, SkillError> {
+        let key = sovra_core::plugins::workspace_data_file(id, version)?;
+        Ok(self
+            .workspace
+            .lock()
+            .expect("workspace data")
+            .get(&key)
+            .cloned()
+            .unwrap_or_default())
+    }
+    fn save_workspace_data(
+        &self,
+        id: &str,
+        version: u32,
+        revision: u64,
+        value: serde_json::Value,
+    ) -> Result<sovra_core::plugins::WorkspaceData, SkillError> {
+        let key = sovra_core::plugins::workspace_data_file(id, version)?;
+        let mut data = self.workspace.lock().expect("workspace data");
+        let saved = data
+            .get(&key)
+            .cloned()
+            .unwrap_or_default()
+            .save(revision, value)?;
+        data.insert(key, saved.clone());
+        Ok(saved)
+    }
     fn load(&self) -> Result<PluginLibrary, SkillError> {
         Ok(self.library.lock().expect("plugin library").clone())
     }

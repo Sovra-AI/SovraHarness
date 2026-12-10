@@ -14,7 +14,11 @@ mod connections;
 mod decisions;
 mod development;
 mod dns;
+mod download;
+mod voice;
+pub use voice::VoiceConfig;
 mod private_storage;
+mod records;
 mod remote_control;
 mod remote_reference;
 pub use development::{DevelopmentConfig, run_development_mcp};
@@ -26,6 +30,7 @@ mod github;
 mod google;
 mod groups;
 mod knowledge_analysis;
+mod local_host;
 mod local_models;
 mod mcp;
 mod memory_capture;
@@ -351,6 +356,7 @@ pub fn start_with_auth(
         version,
         agent_config,
         RuntimeServices {
+            voice: None,
             code: None,
             training: None,
             memory_extraction_slots: 0,
@@ -385,6 +391,7 @@ pub fn start_with_auth(
 /// Every adapter the composition root can hand the runtime; each is optional.
 #[derive(Default)]
 pub struct RuntimeServices {
+    pub voice: Option<VoiceConfig>,
     pub code: Option<CodeConfig>,
     pub training: Option<TrainingConfig>,
     /// Background extraction slots, 1–16; zero selects the default of four.
@@ -516,6 +523,7 @@ async fn serve(
     ui_events: Sender<Event>,
 ) {
     let RuntimeServices {
+        voice,
         code,
         training,
         memory: memory_factory,
@@ -635,6 +643,14 @@ async fn serve(
     );
     mcp.set_home(code.as_ref().and_then(|code| code.home.clone()));
     let memory = open_memory(memory_factory).await;
+    let mut memory_semantic = memory_semantic::SemanticRuntime::start(
+        memory.clone(),
+        memory_repository,
+        search_helper,
+        memory_control.clone(),
+        events.clone(),
+        &handle,
+    );
     let mut code = code::CodeRuntime::start(
         code,
         code::CodeServices {
@@ -645,7 +661,13 @@ async fn serve(
                 .as_ref()
                 .map(|models| models.web_search_enabled.clone()),
             remote: Some(mcp.remote_tools()),
-            memory: memory.clone(),
+            knowledge: memory.clone().map(|store| {
+                code::Knowledge::new(
+                    store,
+                    memory_control.clone(),
+                    memory_semantic.service.clone(),
+                )
+            }),
         },
         events.clone(),
         &handle,
@@ -684,14 +706,6 @@ async fn serve(
             })
         }));
     }
-    let mut memory_semantic = memory_semantic::SemanticRuntime::start(
-        memory.clone(),
-        memory_repository,
-        search_helper,
-        memory_control.clone(),
-        events.clone(),
-        &handle,
-    );
     let mut memory_review = memory_review::MemoryReviewRuntime::start(
         memory.clone(),
         memory_control.clone(),
@@ -736,6 +750,7 @@ async fn serve(
     if events.send(Event::Ready { version }).await.is_err() {
         return;
     }
+    let voice = voice::VoiceRuntime::start(voice, events.clone(), &handle);
     let mut remembering = memory.as_ref().map(|store| {
         remembering::RememberingRuntime::start(
             store.clone(),
@@ -753,8 +768,6 @@ async fn serve(
     if memory.is_some() {
         chat_history.load();
     }
-    let remote_control =
-        remote_control::RemoteRuntime::start(remote_control, events.clone(), &handle);
     let development = development
         .map(|config| development::DevelopmentRuntime::start(config, events.clone(), &handle));
     google.send(sovra_core::google::GoogleCommand::Load);
@@ -772,6 +785,17 @@ async fn serve(
             people: known_people,
             search: schedule_search_override.unwrap_or_else(|| search.clone()),
             skills: Arc::clone(&skills.catalog),
+        },
+    );
+    // After the schedules runtime: a paired phone reads the schedule book through it.
+    let remote_control = remote_control::RemoteRuntime::start(
+        remote_control,
+        events.clone(),
+        &handle,
+        remote_control::RemoteData {
+            memory: memory.clone(),
+            skills: Arc::clone(&skills.catalog),
+            schedules: Some(schedules.reader()),
         },
     );
     while let Ok(command) = commands.recv().await {
@@ -870,9 +894,11 @@ async fn serve(
             Command::Training(command) => training.send(command),
             Command::Auth(command) => auth.handle(command),
             Command::Decisions(command) => auth.decisions(command),
+            Command::Records(command) => auth.company_records(command),
             Command::Memory(command) => memory_review.send(command),
             Command::Skills(command) => skills.send(command),
             Command::Plugins(command) => skills.send_plugin(command),
+            Command::Voice(command) => voice.send(command),
             Command::Google(command) => google.send(command),
             Command::GitHub(command) => github.send(command),
             Command::Storage(command) => storage.send(command),
@@ -1434,6 +1460,7 @@ async fn serve(
         run.interrupt(&session);
         run.task.abort();
     }
+    voice.stop().await;
     code.stop().await;
     training.stop().await;
     artifact_library.stop().await;

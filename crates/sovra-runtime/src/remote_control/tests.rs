@@ -453,7 +453,7 @@ async fn corrupt_storage_and_second_owner_fail_closed() {
 #[tokio::test]
 async fn a_late_connected_message_cannot_retain_a_finished_connection() {
     let (events, _) = async_channel::unbounded();
-    let mut actor = Actor::new(None, events).await;
+    let mut actor = Actor::new(None, events, RemoteData::none()).await;
     let generation = DeviceId([8; 32]);
     actor.state.generation = Some(generation);
     let (_, requests) = async_channel::bounded(1);
@@ -494,7 +494,7 @@ async fn a_computer_with_many_network_addresses_still_gets_a_pairing_code() {
 #[tokio::test]
 async fn a_full_table_makes_room_by_dropping_an_unpaired_phone() {
     let (events, _) = async_channel::unbounded();
-    let mut actor = Actor::new(None, events).await;
+    let mut actor = Actor::new(None, events, RemoteData::none()).await;
     let paired = DeviceId([1; 32]);
     actor.policy = RemoteAccess::restore(
         vec![sovra_core::remote_control::PairedPhone {
@@ -533,6 +533,18 @@ async fn a_full_table_makes_room_by_dropping_an_unpaired_phone() {
     assert!(!closed[0], "the paired phone stays");
     assert!(closed[1], "the longest-connected unpaired phone goes");
     assert_eq!(closed.iter().filter(|closed| **closed).count(), 1);
+}
+
+#[test]
+fn a_reply_deadline_grows_with_the_reply() {
+    assert_eq!(reply_deadline(0), Duration::from_secs(5));
+    assert_eq!(reply_deadline(1024 * 1024), Duration::from_secs(25));
+    // A snapshot of a busy window (~100 KB) gets about two extra seconds.
+    assert_eq!(
+        reply_deadline(100 * 1024),
+        Duration::from_millis(5000 + 1953)
+    );
+    assert_eq!(reply_deadline(8 * 1024 * 1024), Duration::from_secs(165));
 }
 
 #[tokio::test]
@@ -581,5 +593,128 @@ async fn hello_says_where_the_computer_is_and_an_explicit_stop_holds_across_rest
         "an explicit Stop holds across restarts"
     );
     assert_eq!(restored.phones.len(), 1);
+    stop(&client, &fixture).await;
+}
+
+#[tokio::test]
+async fn a_paired_phone_reads_records_without_the_window() {
+    use sovra_core::remote_control::DataQuery;
+    let fixture = Fixture::new();
+    let (client, endpoints) = fixture.start();
+    state(&client).await;
+    send(&client, RemoteCommand::Start);
+    let invitation = state(&client).await.invitation.unwrap();
+    let endpoint = endpoints.recv().await.unwrap();
+    let peer = DeviceId([6; 32]);
+    let phone = endpoint.phone(peer).await;
+    let data = |sequence: u32, generation: DeviceId, session: DeviceId, query: DataQuery| {
+        RemoteOperation::Data {
+            generation,
+            session,
+            sequence,
+            query,
+        }
+    };
+    assert!(
+        matches!(
+            phone
+                .call(data(
+                    1,
+                    DeviceId([0; 32]),
+                    DeviceId([0; 32]),
+                    DataQuery::Skills {}
+                ))
+                .await,
+            RemoteResponse::Error {
+                // A guessed generation is refused before pairing is even checked.
+                code: ErrorCode::StaleSession | ErrorCode::NotPaired,
+                ..
+            }
+        ),
+        "a stranger reads nothing"
+    );
+    assert_eq!(
+        phone
+            .call(RemoteOperation::Pair {
+                secret: invitation.secret,
+                name: "Reader".into()
+            })
+            .await,
+        RemoteResponse::Paired {}
+    );
+    state(&client).await;
+    let RemoteResponse::Ready {
+        generation,
+        session,
+        ..
+    } = phone.call(RemoteOperation::Hello {}).await
+    else {
+        panic!("ready")
+    };
+    state(&client).await;
+    let RemoteResponse::Result { value: skills } = phone
+        .call(data(1, generation, session, DataQuery::Skills {}))
+        .await
+    else {
+        panic!("skills")
+    };
+    assert!(
+        !skills["skills"].as_array().unwrap().is_empty(),
+        "the built-in skills are there without any store"
+    );
+    let RemoteResponse::Result { value: chats } = phone
+        .call(data(
+            2,
+            generation,
+            session,
+            DataQuery::Chats { limit: None },
+        ))
+        .await
+    else {
+        panic!("chats")
+    };
+    assert_eq!(chats, serde_json::json!({"chats": [], "total": 0}));
+    let RemoteResponse::Result { value: schedules } = phone
+        .call(data(3, generation, session, DataQuery::Schedules {}))
+        .await
+    else {
+        panic!("schedules")
+    };
+    assert_eq!(schedules["schedules"], serde_json::json!([]));
+    assert!(schedules["time_zone"].is_string());
+    assert!(matches!(
+        phone
+            .call(data(
+                4,
+                generation,
+                session,
+                DataQuery::Messages {
+                    chat: "nowhere".into(),
+                    before: None,
+                    limit: None
+                }
+            ))
+            .await,
+        RemoteResponse::Error {
+            code: ErrorCode::InvalidRequest,
+            ..
+        }
+    ));
+    // Reads and controls share one sequence: 4 was used by the read above.
+    assert!(matches!(
+        phone
+            .call(RemoteOperation::Control {
+                generation,
+                session,
+                sequence: 4,
+                revision: None,
+                request: UiRequest::Inspect {},
+            })
+            .await,
+        RemoteResponse::Error {
+            code: ErrorCode::StaleSession,
+            ..
+        }
+    ));
     stop(&client, &fixture).await;
 }

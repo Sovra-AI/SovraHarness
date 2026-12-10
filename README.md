@@ -1,236 +1,98 @@
 <p align="center">
-  <img src="crates/sovra-ui/assets/branding/sovra-logo.svg" alt="Sovra logo" width="160">
-</p>
-
-<h1 align="center">SovraHarness</h1>
-
-<p align="center">
-  Your AI workspace, and a place to train your own small AI.<br>
-  Privately, across your group's computers, in one app. No cloud. No Python.<br>
-  Built in Rust with GPUI for macOS, Windows, and Linux.
+  <img src="crates/sovra-ui/assets/branding/sovra-logo.svg" alt="Sovra logo" width="150">
+  <br>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/headline-dark.svg">
+    <img src="docs/assets/readme/headline-light.svg" alt="Sovra. Your AI. Your computer. Your rules." width="760">
+  </picture>
 </p>
 
 <p align="center">
-  <a href="docs/getting-started.md">Getting started</a>
-  ·
-  <a href="docs/training.md">Train your own AI</a>
-  ·
-  <a href="docs/README.md">Documentation</a>
-  ·
-  <a href="https://github.com/Sovra-AI/SovraHarness/releases">Releases</a>
-  ·
-  <a href="CONTRIBUTING.md">Contributing</a>
-  ·
-  <a href="CHANGELOG.md">Changelog</a>
+  Sovra is a desktop app for chatting with AI, sharing what you know,<br>
+  adding plugins and training your own AI.<br>
+  <b>Your chats, files and models stay on your computer.</b>
 </p>
 
-Connect a cloud AI service or a local model server such as Ollama, then use
-helpers to work with your knowledge, create documents and websites, and
-schedule tasks. Sovra also trains small AI models from your own text: on your
-computer, with the computers in your group helping, and with the finished
-model delivered to everyone in the group.
+<p align="center">
+  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest/download/SovraHarness-osx-Setup.pkg"><img src="docs/assets/readme/download-macos.svg" alt="Download Sovra for macOS" height="60"></a>
+  &nbsp;
+  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest/download/SovraHarness-win-Setup.exe"><img src="docs/assets/readme/download-windows.svg" alt="Download Sovra for Windows" height="60"></a>
+  &nbsp;
+  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest/download/SovraHarness.AppImage"><img src="docs/assets/readme/download-linux.svg" alt="Download Sovra for Linux" height="60"></a>
+</p>
 
-Chat choices exclude batch-only models. If an older saved choice ends in
-`:batch`, open **Models** and choose a live chat model without that suffix.
+<p align="center">
+  <a href="https://github.com/Sovra-AI/SovraHarness/releases/latest"><img src="https://img.shields.io/github/v/release/Sovra-AI/SovraHarness?label=latest%20version&amp;style=flat-square&amp;labelColor=1b1c22&amp;color=7c3aed" alt="Latest version of Sovra"></a>
+  <br>
+  <sub>Free to use · Mac with an Apple chip · Windows 64-bit · Linux 64-bit · <a href="https://github.com/Sovra-AI/SovraHarness/releases">all versions</a> · <a href="CHANGELOG.md">what changed</a></sub>
+</p>
 
-Every new chat shows an animated reminder to type `/help` to browse all skills,
-even before you connect an AI. That shortcut is drawn as a book icon in a pill.
-It stops when you start a draft; reduced-motion settings show the complete
-reminder without animation. Pick a skill from the **Skills** page or the chat
-shortcut menu to put its name and icon in your draft. Add your request and
-press **Send** to use it.
+On Linux, complete the [Ubuntu 24.04 setup](docs/getting-started.md#linux-ubuntu-2404-setup)
+before opening the AppImage. Plugin workspaces currently require X11.
 
-> **License:** Source on `main` is available under Sovra's Sustainable Use License.
-> This is fair-code: source-available, and not an OSI open-source license.
-> Enterprise files have separate terms. See [License](#license).
+<p align="center">
+  <img src="docs/assets/readme/app-chat.png" alt="Sovra's chat page answering a question about a weekend in Lisbon, with Chat, Code, Skills, Plugins, Groups and Training in the menu on the left" width="100%">
+</p>
 
-## Train your own small AI, privately, with your group
+<p align="center">
+  <sub>A real chat, answered by a free AI running on the same computer.</sub>
+</p>
 
-Pick some text, press **Start training**, and watch a model learn to write
-like it. The training engine is inside the Sovra executable, so there is
-nothing else to install: no cloud account, no Python, no separate trainer and
-no model download.
+<br>
 
-```mermaid
-sequenceDiagram
-  participant Owner as Your computer
-  participant Group as Your group's computers
-  Owner->>Owner: Start training with Train with my group on
-  Group->>Owner: Computers that chose to help ask for work
-  Owner-->>Group: Short pieces of the chosen text and the current model
-  Group->>Owner: Updates made of numbers, checked before they are kept
-  Owner->>Owner: Finish and save the model
-  Group->>Owner: Every group computer fetches the finished model
-```
+<table>
+  <tr>
+    <td width="25%" align="center" valign="top">
+      <a href="#its-yours"><img src="docs/assets/readme/icon-yours.svg" alt="" width="48"></a><br>
+      <b>It's yours</b><br>
+      <sub>Runs on your computer. No account, no sign-up.</sub>
+    </td>
+    <td width="25%" align="center" valign="top">
+      <a href="#share-what-you-know"><img src="docs/assets/readme/icon-share.svg" alt="" width="48"></a><br>
+      <b>Share what you know</b><br>
+      <sub>Link your family's or team's computers, privately.</sub>
+    </td>
+    <td width="25%" align="center" valign="top">
+      <a href="#add-plugins"><img src="docs/assets/readme/icon-plugins.svg" alt="" width="48"></a><br>
+      <b>Add plugins</b><br>
+      <sub>One click to teach Sovra something new.</sub>
+    </td>
+    <td width="25%" align="center" valign="top">
+      <a href="#train-your-own-ai"><img src="docs/assets/readme/icon-train.svg" alt="" width="48"></a><br>
+      <b>Train your own AI</b><br>
+      <sub>Press one button and watch it learn.</sub>
+    </td>
+  </tr>
+</table>
 
-- **Simple to start.** Open **Training** and press
-  **Start training**. A sample text, a model size suited to this computer and
-  a balanced preset are already chosen.
-- **Your group's computers help.** Leave **Train with my group** on. Computers
-  in your group that turned on **Help the group train** join in by themselves,
-  and a slow or missing one never holds the run up.
-- **Everyone gets the model.** When the run finishes, every computer in the
-  group receives the same model file, checked on arrival, including computers
-  that were switched off at the time.
-- **Watch it learn.** A live chart, plain-word numbers, time left, and a sample
-  of what the model writes right now.
-- **Choose a starting point.** Four built-in sizes, from a table that learns
-  in seconds to a small transformer with 2.8 million values. Train any model
-  in **Your models** further.
-- **Simple presets, full control.** **Quick try**, **Balanced** and
-  **Thorough**, with every setting available under **Advanced**.
-- **Run it in Ollama, back it up to your bucket.** Turn on **Add finished
-  models to Ollama** and each model you finish is ready for `ollama run`.
-  Save a storage bucket (S3, R2, B2, Wasabi, MinIO…) and each one is copied
-  there with a GGUF version and a short description. Your text file never
-  leaves, and each model shows a privacy check of whether it repeats your
-  text; a model that does is only sent when you press its button.
-- **Teach a real AI model.** Pick one of three open chat models (SmolLM2 135M,
-  SmolLM2 360M or Qwen2.5 0.5B, all Apache 2.0). One button downloads it,
-  checks every file against its pinned fingerprint, and teaches a small helper
-  on top of it from your text, on this computer's processor. Pause, cancel or
-  close Sovra and it picks up where it stopped. Then talk to your taught
-  version, with the original's answer beside it.
-- **Keeps the best version.** A run hands back the model as it was at its best
-  check, not the one that came after it started to memorise.
-- **Uses your graphics card when it helps.** Sovra checks the card itself and
-  trains on it when it is clearly faster than the processor, with nothing to
-  install or switch on. If the card fails mid-run, the run carries on with
-  the processor.
-- **See what this computer has.** Processor, cores, memory, the engine in use
-  and which model sizes it is comfortable with.
-- **Train from what you marked.** Switch on **OK to train on** for a folder,
-  a piece of saved work or the details under **About you**, then choose
-  **Use what I marked**. Every switch starts off. Each marked place gets a fair
-  share and repeats are used once. **Make ready for a computer pool** writes the
-  same text as numbered parts with a manifest, ready for the Computer pool
-  plugin or a Kubernetes job.
-- **Private by default.** Only the text you choose is used, and it leaves this
-  computer only when you start a run with your group. Chats are never added,
-  and memories and files only where you switched on **OK to train on**.
+<br>
 
-What to expect: your own small models continue text in the style you taught
-them, and taught real AI models are talked to on the Training page. Neither
-replaces the AI that answers chat, only the three listed real models can be
-taught, and one graphics card at most is used (real models use the processor).
-Computers that help can read the pieces of text they work on, so share text
-you are willing for your group to read. The [Training guide](docs/training.md)
-has the first run, group steps, every setting, privacy details and limits.
+## <img src="docs/assets/readme/icon-yours.svg" alt="" width="30" align="absmiddle">&nbsp; It's yours
 
-## What you can do
+Most AI lives on somebody else's computers. **Sovra lives on yours.**
 
-- **Train your own small AI:** teach a model from your own text, with your
-  group's computers helping, live progress, and the finished model delivered
-  to everyone in the group. One app, no cloud, no Python.
-- **Chat with helpers:** choose a model, discover capabilities on the Skills
-  page, and follow the live work log as helpers work together.
-- **Work with your knowledge:** attach files, index local folders, recall saved
-  details, and follow each file as Sovra checks it for changes, extracts text, or saves
-  passages. Saved details are found by what they mean, not only by matching words,
-  with a search helper built into the app: it runs on this computer and sends nothing. Search files, personal details, and saved artifacts together at the top of
-  **Knowledge**. Choose **Open knowledge map** to explore folders, findings, personal
-  records, saved work, people and group knowledge together. Scroll over the full-workspace map to zoom. Hover over a point to highlight its neighbours. **Found in your files** shows what Sovra classified automatically.
-  Expand **Relationships & categories** to see what your files are, read each
-  connection as a short sentence, and open the line it came from. Helpers in
-  chat can use the same findings: ask **See what's in your folders** about the
-  measurements, dates and tables in your files.
-- **Save your work:** organize versioned documents, code, and other artifacts
-  into folders and favorites. Preview saved websites in your browser.
-- **Keep company decisions:** record reasons, quoted evidence, review dates and
-  company-written hard stops in **Artifacts → Decisions**, or start from a chat
-  reply with **Record a decision**. A second person signs in with a different
-  local account to accept the saved version. A guest visit does not count.
-  Edits keep earlier versions and
-  require fresh acceptance. See
-  [Decision records](docs/decisions.md) for the local-account approval boundary.
-- **Build a page or a small program:** say what you want in everyday words.
-  Sovra shows the source as it is written and saves it. A simple website is
-  one page with its styles and script inside the file. A framework site is one
-  project with its source and a build script. Other work is saved as source.
-  If nothing was written, Sovra says so and does not claim a save. Asking what
-  code means stays a normal answer. `/coding` still works and is not required.
-- **Connect services:** use Google, GitHub, WhatsApp, Telegram, and MCP tools.
-- **Link online storage:** add Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, Google Cloud
-  Storage, MinIO and other S3-compatible buckets, Azure Blob containers, or Nextcloud,
-  ownCloud and other WebDAV file servers. Sovra browses, reads and (when you allow it) saves
-  files there. See [Online storage](docs/online-storage.md).
-  Connection setup and permissions depend on the service.
-- **Official plugins in one click:** **Plugins → Made by Sovra** lists the plugins the
-  Sovra team publishes, with what each one does. **Install** adds it and turns it on;
-  **What you can do next** then offers its first steps as buttons. The first is **Computer pool**
-  ([Sovra-AI/sovra-compute-pool](https://github.com/Sovra-AI/sovra-compute-pool)):
-  join your Linux computers into one pool and run big jobs, such as AI training, on
-  their processors and graphics cards. Chat shows a card for setup, for the computers,
-  and for a job.
-  **Supabase** ([Sovra-AI/sovra-supabase](https://github.com/Sovra-AI/sovra-supabase))
-  runs Supabase on your own computer in Docker, with nothing in the cloud: install,
-  press **Set it up here** (Sovra installs Docker and the Supabase tool and starts it,
-  asking first), press **Connect Supabase**, and ask for tables, sign-in with email or
-  Google, or "how many people signed up this week?".
-- **Download plugins:** open **Plugins** (in the menu on the left) and paste a GitHub repository
-  address to add its `SKILL.md` skills and tools, or browse a GitHub Pages catalog. A plugin's
-  tools run their own code in a sealed box that sees nothing on your computer and reaches only
-  the internet addresses it lists, and only after you choose **Allow and turn on**. This
-  repository is one: add `Sovra-AI/SovraHarness` for exact date sums. Turn
-  plugins on or off and review updates. Choose **Remove** to read or copy a
-  cleanup guide, review connections, or get help undoing setup on other computers
-  before confirming removal. To make your own, start from the open-source
-  [plugin template](https://github.com/Sovra-AI/sovra-plugin-template). See [Plugins](docs/plugins.md) for
-  the package contract, editor schema, read-only catalog check, and publisher.
-- **Use your Raspberry Pi:** choose from 39 board profiles, pick a nearby computer
-  with **Find my Pi**, enter its account and password once, then **Connect and chat**.
-  Sovra remembers the confirmed Pi identity and sign-in on this computer.
-  Expand **GPIO pins** in the Pi's chat, or choose **Build a project** to write,
-  save and automatically deploy a project to that Pi. Setup lessons and connection
-  settings stay under **Details**. See [Raspberry Pi plugins](docs/raspberry-pi.md)
-  for SSH/MicroPython prerequisites and supported project types.
-- **Code for a Raspberry Pi, BeagleBone, ESP32 or Arduino:** on **Plugins**, answer
-  **Which board do you have?** with one click (it installs the plugin if needed), follow the
-  official first steps, type a network board's password once, then **Start developing**
-  opens the Code workspace for that board.
-  See [Starting from a board](docs/code-tab.md#starting-from-a-board).
-- **Schedule tasks:** run a prompt once ("tomorrow at 9") or on repeat, start a
-  task with a skill (`/web-search today's headlines`) to use it, confirm timed
-  messages (including different messages that take turns each run, or a set number
-  spaced apart), or send a scheduled search note to a WhatsApp group. A timed message
-  that cannot go out is tried again on its own, and counts as sent only when WhatsApp
-  confirms it.
-- **Share with a group:** share selected knowledge, artifacts, helpers, and
-  schedules across computers, with a signed history of sharing activity. The
-  computers can be on different networks or in different countries: an invite
-  link works from anywhere for seven days, and the Groups page shows who is
-  online and how each computer is connected. A computer can be in several
-  groups, and any chat message can be shared with a group in one press.
-  Choose what each person can do (Member, Viewer, Contributor or Admin),
-  correct a shared note in place, let another admin's computer admit someone
-  while yours is off, and point Groups at a relay you run.
+Your chats, your files and everything Sovra remembers are saved on your own
+computer. There is no account to create and nothing to sign up for.
 
-The interface includes a guided tour, a language picker, Arabic right-to-left
-layout, and adjustable text size. See the [getting started guide](docs/getting-started.md)
-for a tour of the features.
+Use a free AI that runs on your own computer, and your questions are answered
+right there. Or connect an AI service you already use. You choose, every time.
 
-Asking in chat to build or change a website, app or program takes you to
-**Code** by itself, carrying your words; choose the project's folder and the
-helper starts. Type `/code` on its own for an empty start. Click the model name
-at the bottom left to change the model you are working with.
+| No account | A free AI of your own | Your keys stay locked |
+| :--- | :--- | :--- |
+| Type your name and start. That is the whole sign-up. | Run an AI on your own computer. No subscription, no usage bill. | Keys for AI services are kept in your computer's own keychain. |
 
 **Code** is a native coding workspace, Sovra's own take on OpenCode and the Claude
 Code desktop app, with no extra program to install. Press **Choose a folder**;
 if the system picker does not appear, enter the folder's path in the fallback
 form. The workspace opens with file previews, the OpenCode assistant and command
-output. Choose the coding model under **More**, and how much the helper asks with the
-first button in the message box (**Ask first**, **Edits allowed**, **Plan only** or
-**Auto**). Type what you want
+output. Choose the coding model and permissions under **More**. Type what you want
 in the OpenCode panel and press Enter. The helper reads the project, edits files, runs your
 build and tests, and streams every step: each change appears as a `+N −M` diff. In
 **Manual** mode every edit and command waits for **Allow** or **Decline** on its card;
 **Always allow** stops that kind of step asking in this project, and **Tell it what to
 do instead** declines with your own instruction. **Allow all edits** switches the
-session to **Accept edits**; **Plan** only explores and proposes. **Auto** runs edits and
-commands without asking and may look at your other folders; it still asks before risky
-commands, passwords and keys, and changes outside the project. Files you open can be
-edited and saved (⌘S); a save never overwrites a change the helper made meanwhile.
-**Undo** puts back every file the last request changed, and **Stop**
+session to **Accept edits**; **Plan** only explores and proposes. Files you open can be
+edited and saved (⌘S); a save never overwrites a change the helper made meanwhile. **Undo changes** puts back every file the last request changed, and **Stop**
 ends a request at once. Each session keeps its own model, mode and unsent draft, and
 follows `AGENTS.md` / `CLAUDE.md` from the project. With web search on, the helper
 looks up current documentation, and it can fetch a page you name (a library's docs, an
@@ -239,7 +101,7 @@ computer or network are never fetched. Skills in `.opencode/skills`, `.claude/sk
 `.agents/skills` (in the project or your home folder) are offered to the helper by name
 and description and loaded when a task matches; write `@skill-name` to use one directly. Board setup remains available through **Plugins → Made by Sovra**. Roadmap:
 [Code workspace roadmap](docs/superpowers/plans/2026-11-27-code-tab-roadmap.md).
-You can keep typing while the Code helper works (Enter steers it at its next step, ⌘Enter queues). Multi-file changes use OpenCode's `patch` tool: one approval, all files or none. Type `/` in Code for OpenCode's built-in commands (`/init`, `/review`, `/undo`, `/compact`, `/copy`, `/export`, `/help` and more). Type `/goal <objective>` in Code to keep working across turns. A separate reviewer
+You can keep typing while the Code helper works: Enter sends your message at its next step, while ⌘Enter queues it until the current turn ends. Multi-file changes use OpenCode's `patch` tool: one approval, all files or none. Type `/` in Code for OpenCode's built-in commands (`/init`, `/review`, `/undo`, `/compact`, `/copy`, `/export`, `/help` and more). Type `/goal <objective>` in Code to keep working across turns. A separate reviewer
 checks the evidence before the goal is marked met. Use `/goal pause`, `/goal resume`
 (also `/goal continue`) or `/goal clear`, or the buttons beside the composer.
 Continuing an active goal keeps its objective and progress intact. The Skills page offers
@@ -247,159 +109,170 @@ Continuing an active goal keeps its objective and progress intact. The Skills pa
 a failure, repeated stalls or 50 continuation rounds; your permission mode still applies.
 The chat-based builder described above remains available.
 
-Conversations, todos and undo checkpoints survive restarting Sovra in private local
-storage; invalid saved history is kept and reported. Changing models keeps the
-conversation. Code reads instruction files listed in `opencode.json(c)`, resolves
-`{env:NAME}` and `{file:~/path}` values, and refreshes project permissions and formatter
-settings before each turn; configuration errors stop new work and appear in Code. A
-session model takes precedence over the project's configured model, which takes
-precedence over the chat default, and `snapshots: false` turns off project captures and
-edit backups. The **Web search** switch controls Code web searches and page reads.
-Background command results continue the current task automatically; **Stop** holds
-them for the next request. The
-[implementation tracker](docs/opencode-implementation-progress.md) records the remaining
-OpenCode differences and reproducible performance measurements.
+Make a group for your family or your team, and invite people with a link.
 
-When Sovra asks before an edit or a command, the card offers **Allow**, **Always allow
-this** (saves a rule for this project: a command's first words, a website, an outside
-folder) and **Not now**, where you can say what to do instead. Rules follow OpenCode:
-the last matching rule wins, and a saved approval never overrides a block. Put
-standing instructions in `~/.config/opencode/AGENTS.md` (or `~/.claude/CLAUDE.md`) and
-per-project `AGENTS.md` files; reusable requests go in `.opencode/commands/<name>.md`
-and show up as `/name`, with `$ARGUMENTS`, `$1`…`$N` and `` !`command` `` blocks.
+Tell the group something once, like *"Grandad's birthday is 4 June"*, and
+everyone's Sovra knows it. Share notes, documents, helpers and even an AI.
+Everything is locked on its way from your computer to theirs, and there is no
+Sovra server in the middle.
 
-For scripts and CI, `sovra --code-headless --folder <dir> --prompt <text> [--mode
-manual|accept-edits|plan|auto] [--auto] [--continue] [--file <path>]` runs one request
-without a window and prints one JSON object per line in the shape `opencode run --format
-json` uses: `text`, `reasoning`, `tool_use`, `step_start`, `step_finish`, `todos`,
-`committed` and `error`, each with a `timestamp` and `sessionID` (plus a first `session`
-line). Nobody can answer an approval card, so cards are declined unless `--auto` allows
-whatever no rule refuses. `--continue` picks up the folder's latest session and `--file`
-attaches a text file (up to 10 MiB) to the request. Exit code 0 when the request finishes,
-1 when it fails, 2 for a usage error.
+<p align="center">
+  <img src="docs/assets/readme/app-groups.png" alt="Sovra's Groups page: start a new group or join one, then share notes, letters and lists, ask each other, or borrow an AI" width="100%">
+</p>
 
-## Quick start
+| Invite with a link | You decide who does what | Borrow an AI |
+| :--- | :--- | :--- |
+| It works from anywhere, in any country, for seven days. | Let people only look, add things, or help run the group. | An old laptop can use the AI on another computer in the group. |
 
-### Install a release
+[How groups work →](docs/groups.md)
 
-Open [GitHub Releases](https://github.com/Sovra-AI/SovraHarness/releases), choose
-an asset for your operating system and architecture, and follow the release's
-installation notes. Signing depends on the credentials available for that build;
-check its release notes. In-app update checks are not implemented. See the
-[roadmap](docs/roadmap.md).
+## <img src="docs/assets/readme/icon-plugins.svg" alt="" width="30" align="absmiddle">&nbsp; Add plugins
 
-After launching:
+Plugins teach Sovra new things. Install one with a single click, add any from
+GitHub, or make your own.
 
-1. Create or open a local account, or choose **Continue as guest**.
-2. Follow the guided tour or open **Models** to connect a service and choose a
-   chat model. Cloud services may require a key and charge for usage. For Ollama,
-   install Ollama once; Sovra starts its local server when you use it.
-   Sixteen other local-server presets, including LM Studio, llama.cpp, LocalAI,
-   Jan and GPT4All, share compatible chat support. Start those servers in their
-   own programs. See [local model setup](docs/local-models.md) for the full list,
-   official references, startup behavior and troubleshooting.
-3. Send a message in **Chat**, or open **Skills** to try an example.
+Plugins can also open interactive workspaces inside Sovra. Try the included
+sample price chart or project board from **Plugins**, or type `/workspaces`.
+Review access before opening, keep your own saved data, and save a copy to your
+saved work. [Workspace guide and supported desktops →](docs/plugin-workspaces.md)
 
-To try training, open **Training** and press **Start training**. It needs no
-chat provider or API key. To train with other computers, follow the
-[group training steps](docs/training.md#train-with-your-group).
+Four of them bring another coding helper: **Claude**, **Codex**, **Grok** and
+**OpenCode**. Type `/coding-helper Claude` and Sovra sets it up and switches to it.
 
-For connection problems, see [Models](docs/models.md) and
-[Configuration and local data](docs/configuration.md).
+A plugin's code runs in a sealed box, and Sovra asks before it does anything on
+your computer.
 
-### Build from source
+<p align="center">
+  <img src="docs/assets/readme/app-plugins.png" alt="Sovra's Plugins page listing plugins made by Sovra, starting with Raspberry Pi and BeagleBone" width="100%">
+</p>
 
-Install Git and Rust through rustup. The repository pins Rust **1.99.1** in
-[rust-toolchain.toml](rust-toolchain.toml). You also need your platform's build tools:
+| Made by Sovra | What it does |
+| :--- | :--- |
+| [**Raspberry Pi**](https://github.com/Sovra-AI/sovra-raspberry-pi) | Build things for your Pi or Pico and put them on the board with one click. |
+| [**BeagleBone**](https://github.com/Sovra-AI/sovra-beaglebone) | The same for a BeagleBone Black or other BeagleBoard. |
+| [**Small boards**](https://github.com/Sovra-AI/sovra-microcontrollers) | Program an ESP32, Arduino or similar board plugged into your computer. |
+| [**Computer pool**](https://github.com/Sovra-AI/sovra-compute-pool) | Join your Linux computers together to run big jobs, such as AI training. |
+| [**Voice**](docs/voice.md) | Use the microphone icon to dictate or the play icon to listen. Voice controls open when needed; speech models download only when you add Voice. |
+| [**Supabase**](https://github.com/Sovra-AI/sovra-supabase) | Run a database with sign-in and file storage on your own computer. Checks Docker and the database before calling the connection ready; you can pause it while it checks. |
 
-| Platform | Prerequisites |
-| --- | --- |
-| macOS | Xcode command-line tools |
-| Windows | Visual Studio C++ build tools, Windows SDK, and the MSVC Rust target |
-| Linux | System packages installed by `./scripts/install-linux-deps.sh` |
+[How plugins work →](docs/plugins.md) · [Make your own →](https://github.com/Sovra-AI/sovra-plugin-template)
+
+## <img src="docs/assets/readme/icon-train.svg" alt="" width="30" align="absmiddle">&nbsp; Train your own AI
+
+Pick some text. Press **Start training**. Watch an AI learn to write like it.
+
+It happens on your own computer. No cloud, no extra programs to install. Your
+group's computers can join in to help, and everyone gets the finished model.
+
+<p align="center">
+  <img src="docs/assets/readme/app-training.png" alt="Sovra's Training page part-way through a run, with a chart of the model learning, the round, speed and time left" width="100%">
+</p>
+
+| One button | Your group helps | Take it with you |
+| :--- | :--- | :--- |
+| A sample text and sensible settings are already chosen. | Computers that agreed to help share the work. | Send finished models to Ollama, or back them up to your own storage. |
+
+<sub>Good to know: these are small models that pick up the style of your text. You can also teach one of three open chat models from your own text. Neither replaces the AI you chat with.</sub>
+
+[Training guide →](docs/training.md)
+
+## And a lot more
+
+<table>
+  <tr>
+    <td width="33%" valign="top"><b>Skills</b><br>Dozens of ready-made things to ask for. Pick one and it fills in the chat for you.</td>
+    <td width="33%" valign="top"><b>Code</b><br>Say what you want built. Sovra edits files, runs tests and asks before changes. You can edit and save files yourself, answer the helper's questions, or type `/` for built-in commands.</td>
+    <td width="33%" valign="top"><b>Knowledge</b><br>Point Sovra at your folders. It remembers the details and finds them by what they mean.</td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top"><b>Helpers</b><br>A team of AI helpers that work together on bigger jobs.</td>
+    <td width="33%" valign="top"><b>Schedules</b><br><i>"Every Monday at 9, send me the headlines."</i> Done.</td>
+    <td width="33%" valign="top"><b>Connections</b><br>Google, Microsoft 365, GitHub, WhatsApp, Telegram and your own online storage.</td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top"><b>Decisions</b><br>Keep a company decision with its reasons and quotes. A second person accepts it.</td>
+    <td width="33%" valign="top"><b>Separate work</b><br>Keep each customer's or project's knowledge apart, and check for a clash before new work starts.</td>
+    <td width="33%" valign="top"><b>Company records</b><br>One page per supplier or tool, packs that show your working, and plans tied to your decisions.</td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/assets/readme/app-skills.png" alt="Sovra's Skills page: a search box, 76 skills ready to use, grouped into web search, files and folders, your computer, AI helpers and more" width="100%">
+</p>
+
+<p align="center">
+  <sub>Not sure what to ask? Open <b>Skills</b>, pick one, and press <b>Try in chat</b>.</sub>
+</p>
+
+## Start in three steps
+
+1. **Download Sovra** with one of the buttons at the top, and open it.
+   Your computer may ask you to confirm that you want to open it.
+   On Windows, setup installs Microsoft's Visual C++ runtime if it is missing;
+   that step needs an internet connection and may ask for administrator approval.
+2. **Type your name.** No email or password needed.
+3. **Choose an AI.** Press **Use a free AI on this computer** (this uses
+   [Ollama](https://ollama.com), a free program you install once), or connect a
+   service you already have.
+
+Then say hello. To try training you do not even need an AI: open **Training**
+and press **Start training**.
+
+[Getting started guide →](docs/getting-started.md)
+
+## Good to know
+
+- **An online service sees what you send it.** If you connect an online AI,
+  web search or another service, it receives the messages and files you give
+  it. An AI on your own computer answers without sending them to one.
+  [What goes over the network →](docs/network.md)
+- **Sovra does not update itself yet.** Come back here for new versions.
+- **It is still growing.** See the [changelog](CHANGELOG.md) for what is new
+  and the [roadmap](docs/roadmap.md) for what is coming.
+
+## Guides
+
+| Start here | Everyday use | Going further |
+| :--- | :--- | :--- |
+| [Getting started](docs/getting-started.md) | [Files](docs/files.md) and [Knowledge](docs/knowledge.md) | [Training](docs/training.md) |
+| [Choosing an AI](docs/models.md) | [Helpers and saved work](docs/teams-and-artifacts.md) | [Plugins](docs/plugins.md) |
+| [AI on your own computer](docs/local-models.md) | [Schedules](docs/schedules.md) and [Groups](docs/groups.md) | [Code workspace](docs/code-tab.md) |
+| [Settings and your data](docs/configuration.md) | [Connections](docs/connected-services.md) and [Online storage](docs/online-storage.md) | [Every guide](docs/README.md) |
+| | [Decisions](docs/decisions.md) and [Company records](docs/company-records.md) | |
+
+<details>
+<summary><b>For developers</b>: build it, change it, see how it fits together</summary>
+
+<br>
+
+Sovra is a native desktop app written in Rust, with GPUI for the interface. It
+needs no Node.js or Python. This repository is named SovraHarness.
+
+**Build from source.** Install Git and Rust through rustup (the toolchain is
+pinned in [rust-toolchain.toml](rust-toolchain.toml)), plus your platform's
+build tools: Xcode command-line tools on macOS, the Visual Studio C++ build
+tools on Windows, or `./scripts/install-linux-deps.sh` on Linux.
 
 ```sh
 git clone https://github.com/Sovra-AI/SovraHarness.git
 cd SovraHarness
-# Linux only: ./scripts/install-linux-deps.sh
 cargo xtask setup
 cargo xtask dev
 ```
 
-`cargo xtask dev` builds and launches once with `SOVRA_DEV=1`. Close the running
-session and run it again after edits; there is no file watcher or hot reload.
-Development mode enables local authenticated app control and stores development
-keys in separate plaintext files outside the checkout (owner-only on Unix).
-Ordinary launches and release builds start development control off; release keys
-use the OS keychain. See [Native development](docs/development.md).
-
-The native app does not require Node.js or Python. Building generated frontend
-projects requires Node.js/npm and approved terminal access. Packaging has
-additional prerequisites in the [release guide](docs/releasing.md).
-
-## Status and data boundaries
-
-Sovra is under active development. Read the [changelog](CHANGELOG.md) for changes,
-the [documentation](docs/README.md) for current behavior, and the
-[roadmap](docs/roadmap.md) for the only list of work that is still open.
-
-- Local storage does not make every operation offline. Cloud models and connected
-  tools receive the content needed for their requests; group networking can use
-  discovery and encrypted relays. Review the [network inventory](docs/network.md).
-- Local accounts do not provide separate encrypted data stores. Terminal commands
-  and local MCP programs run with your OS permissions, without a sandbox.
-- **My AIs** shows your saved chat AI, with **Chat** and **Change AI**, how long it
-  thinks (from **No thinking** to **Think deeply**, also set from the chat box), and an optional different AI and
-  thinking level for simple, medium and complex questions. Messages are sorted by
-  built-in quick rules or by Laya, a small sorting AI compiled into the executable
-  whose files are downloaded once; no routing service is used. See
-  [Models](docs/models.md#choose-an-ai-by-how-hard-the-question-is).
-- Website hosting supports static output; server backends and server-side
-  rendering are not hosted. Hosting stops when Sovra closes.
-- Phone control pairs with the [SovraiOSNative](https://github.com/Sovra-AI/SovraiOSNative) and
-  [SovraAndroid](https://github.com/Sovra-AI/SovraAndroid) apps, built from source;
-  no store release is published. Once a phone is paired the computer stays reachable
-  from it, including after a restart, until you press **Stop phone control**. Groups support borrowing another computer's AI for chat; embedding and indexing work are not handed off.
-- Training teaches small built-in models, or a helper on one of three listed
-  open AI models, from text you choose; other pretrained models cannot be
-  imported. A run started with your group sends
-  pieces of that text to group computers that help. See
-  [Training: privacy and consent](docs/training.md#privacy-and-consent).
-
-See [Security](SECURITY.md) for credential storage and execution boundaries.
-
-## Development
-
 | Command | Purpose |
 | --- | --- |
-| `cargo xtask dev` | One-shot development build and launch |
-| `cargo xtask run` | Debug launch without `SOVRA_DEV` |
-| `cargo xtask ci` | All required formatting, lint, architecture, docs, dependency, and test gates |
+| `cargo xtask dev` | Build and launch once in development mode |
+| `cargo xtask run` | Debug launch without development mode |
+| `cargo xtask ci` | Every required check: format, lint, architecture, docs, dependencies, tests |
 | `cargo xtask fix` | Apply formatting and Clippy fixes |
 | `cargo xtask check-docs` | Check documentation links and required diagrams |
 | `cargo xtask dist` | Build and verify a native installer |
+| `cargo xtask release-status` | Say whether a release is due and what the next version is |
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the pull request workflow and
-[AGENTS.md](AGENTS.md) for engineering rules. To test the running app through an
-MCP client, follow [Development MCP](docs/development-mcp.md).
-
-This repository is also a plugin with skills for working on Sovra: adding a
-feature, changing a screen, fixing a bug, finishing a change, and making your own
-plugin. In Sovra, paste `Sovra-AI/SovraHarness` into **Plugins → Add from GitHub**.
-In Claude Code, run:
-
-```text
-/plugin install sovra-harness --marketplace Sovra-AI/SovraHarness
-```
-
-The skills live in [`skills/`](skills); see
-[This repository as a plugin](docs/plugins.md#this-repository-as-a-plugin).
-
-### Architecture
-
-Domain decisions live in `sovra-core`, IO lives in adapters, and views live in
-`sovra-ui`. The UI sends commands and receives events through
-`sovra_runtime::Client`.
+**How it fits together.** Decisions live in `sovra-core`, input and output live
+in adapters, and views live in `sovra-ui`. The interface sends commands and
+receives events through `sovra_runtime::Client`.
 
 ```mermaid
 flowchart TB
@@ -413,62 +286,45 @@ flowchart TB
   adapters --> core
 ```
 
-The enforced dependency rules live in [xtask/src/deps.rs](xtask/src/deps.rs).
-Read [Architecture](docs/architecture.md) and
-[Memory capture and recall](docs/memory-capture-and-recall.md) for the full design.
+The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
 
-## Documentation
+- [Native development](docs/development.md) and [Architecture](docs/architecture.md)
+- [Contributing](CONTRIBUTING.md) and the [engineering rules](AGENTS.md)
+- [Product philosophy](AGENTS.md#product-philosophy-effortless-for-people-with-no-technical-knowledge):
+  ease of use for people with no technical knowledge guides every feature and interaction.
+- [Coding agent setup](docs/development.md#agent-worktrees): a separate worktree
+  for each task, with `AGENTS.md` as the shared rules across coding environments.
+- [Test the running app through MCP](docs/development-mcp.md)
+- [Releasing](docs/releasing.md): a push to `main` that bumps the package
+  version publishes the installers. `cargo xtask release-status` says when a
+  release is due, and `cargo xtask release` prepares it. The daily release watcher
+  verifies publication and CI before preparing a release PR; setup is in the guide.
+- This repository is also a plugin with skills for working on Sovra. In Sovra,
+  paste `Sovra-AI/SovraHarness` into **Plugins → Add from GitHub**. See
+  [This repository as a plugin](docs/plugins.md#this-repository-as-a-plugin).
 
-**Connections → Connect Microsoft 365** guides you through connecting your own
-Microsoft registration in four steps: choose your account, register it with
-Microsoft, save the desktop return address, and paste the public IDs. The guide
-includes copy buttons, ID checks and a help request for your administrator.
-No shared Sovra Microsoft account, client secret, configuration file or custom
-binary is needed. Microsoft Entra registration access is required, even for
-personal Outlook accounts. Outlook, OneDrive, contacts, To Do and OneNote are
-included; Teams, SharePoint and Planner are optional service choices. Word,
-Excel and PowerPoint use the existing document readers. The
-[Microsoft 365 guide](docs/microsoft-365.md) covers setup, troubleshooting,
-permissions and service limits.
+</details>
 
-| Guide | Covers |
-| --- | --- |
-| [Training](docs/training.md) | Train your own small AI: first run, group training and delivery, live numbers, settings, privacy, and limits |
-| [Getting started](docs/getting-started.md) | First launch, first chat, and finding features |
-| [Configuration](docs/configuration.md) | Startup variables, data paths, and troubleshooting |
-| [Models](docs/models.md) | Providers, keys, and choosing your chat AI |
-| [Files](docs/files.md) and [Knowledge](docs/knowledge.md) | Attachments, saved details, sources, and a saved answer that keeps the wording read from a file |
-| [Teams and artifacts](docs/teams-and-artifacts.md) | Helpers and saved work |
-| [Code tab](docs/code-tab.md) | Skills, agent files, web pages, questions and helper agents for the coding helper |
-| [Schedules](docs/schedules.md) and [Groups](docs/groups.md) | Recurring work and sharing |
-| [Connections](docs/connected-services.md) | MCP tools and service setup |
-| [Online storage](docs/online-storage.md) | Buckets and file servers: services, setup, what Sovra may do, privacy and limits |
-| [Documentation index](docs/README.md) | All guides and technical references |
+## Help and contributing
 
-## Contributing and support
-
-Bug reports, feature requests, documentation improvements, and code contributions
-are welcome. Search [existing issues](https://github.com/Sovra-AI/SovraHarness/issues)
-before opening a new one, and follow [CONTRIBUTING.md](CONTRIBUTING.md) when
-submitting a pull request. Include your app version, OS, and reproduction steps;
-remove credentials and personal data from logs and screenshots.
-
-Follow the [Code of Conduct](CODE_OF_CONDUCT.md) in project spaces. Report
-vulnerabilities using [SECURITY.md](SECURITY.md), without posting exploit details
-in public issues.
-
-## Shipping
-
-[cargo xtask dist](docs/releasing.md) builds installers under `target/dist/`.
-The release workflow publishes executables and the Velopack feed when a push to
-`main` bumps the package version; a matching `vX.Y.Z` tag can run the same workflow.
-See the [release guide](docs/releasing.md) for versioning, signing, and verification.
+Found a bug or have an idea? [Open an issue](https://github.com/Sovra-AI/SovraHarness/issues).
+Want to help build Sovra? Read [CONTRIBUTING.md](CONTRIBUTING.md). Please follow the
+[Code of Conduct](CODE_OF_CONDUCT.md), and report security problems privately
+using [SECURITY.md](SECURITY.md).
 
 ## License
 
+Sovra is free to use, with limits on commercial use.
 [LICENSE](LICENSE) is Sovra's Sustainable Use License, Version 1.0, with Sovra
 as the licensor. This is a fair-code license with use and distribution
 restrictions, not an OSI open-source license. It applies to source on `main`;
-the license excludes other branches. Files with `.ee.` in their name or `.ee` in their directory name
-are covered separately by [LICENSE_EE.md](LICENSE_EE.md). Third-party components
-retain their own licenses.
+the license excludes other branches. Files with `.ee.` in their name or `.ee`
+in their directory name are covered separately by [LICENSE_EE.md](LICENSE_EE.md).
+Third-party components retain their own licenses.
+
+<br>
+
+<p align="center">
+  <img src="crates/sovra-ui/assets/branding/sovra-logo.svg" alt="" width="56"><br>
+  <sub>Your AI. Your computer. Your rules.</sub>
+</p>

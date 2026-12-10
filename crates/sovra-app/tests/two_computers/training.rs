@@ -391,11 +391,27 @@ async fn restarting_a_shared_run_does_not_resume_sharing_or_accept_work() {
     );
     assert_eq!(restored.progress.rounds, durable_round);
 
+    // A restored local roster does not prove the helper has found the new
+    // endpoint. Observe a fresh signed change from it before asking for work.
+    reopened.send(GroupCommand::Rename {
+        name: "Training group after restart".into(),
+    });
+    helper
+        .roster("helper sees the restarted host", |state| {
+            state.name == "Training group after restart"
+        })
+        .await;
+
     // Asking by hand gets nothing: a restart is not a new "train with my group".
     helper.training(TrainingCommand::Help(device(95)));
+    // A remembered route can take the production request's full 60 seconds to
+    // expire after a restart. Let its result reach the actor before asserting it.
     let refused = helper
-        .training_state(|state| helping(state, |help| help.run.is_none() && help.notice.is_some()))
-        .await;
+        .training_within(Duration::from_secs(90), |state| {
+            helping(state, |help| help.run.is_none() && help.notice.is_some())
+        })
+        .await
+        .expect("the bounded training request reports its refusal");
     assert_eq!(
         refused.helping.expect("helping").accepted_rounds,
         0,

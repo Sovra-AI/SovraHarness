@@ -526,6 +526,7 @@ mod tests {
                 variables: Arc::default(),
             }),
             services: CodeServices::default(),
+            knowledge_server: None,
             store: None,
             approvals: None,
             book: Book::default(),
@@ -535,6 +536,7 @@ mod tests {
             git: HashMap::new(),
             browse: HashMap::new(),
             slash_runs: HashMap::new(),
+            shell_runs: std::collections::HashSet::new(),
             reports: async_channel::unbounded().0,
             finished: async_channel::unbounded().0,
             background: async_channel::unbounded().0,
@@ -549,6 +551,7 @@ mod tests {
         actor.initialize().await.unwrap();
         let session = CodeSessionSummary {
             thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
+            engine: None,
             id: "a".repeat(64),
             title: "Test".into(),
             folder: directory.to_str().unwrap().into(),

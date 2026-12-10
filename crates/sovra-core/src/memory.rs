@@ -819,6 +819,37 @@ pub trait MemoryStore: Send + Sync {
         ))
     }
 
+    /// One page of summaries of one kind of company record, in reading order,
+    /// plus one look-ahead row. Each string is a column core wrote.
+    async fn list_records(
+        &self,
+        _kind: &str,
+        _offset: usize,
+        _limit: usize,
+    ) -> Result<Vec<String>, MemoryError> {
+        Err(MemoryError::Backend(
+            "Record storage is unavailable.".into(),
+        ))
+    }
+
+    /// One whole company record with its history, as core wrote it.
+    async fn record(&self, _kind: &str, _id: &str) -> Result<Option<String>, MemoryError> {
+        Err(MemoryError::Backend(
+            "Record storage is unavailable.".into(),
+        ))
+    }
+
+    /// Atomically refuses stale writes. Zero means the record must not exist yet.
+    async fn save_record(
+        &self,
+        _row: &crate::records::RecordRow,
+        _expected_revision: u64,
+    ) -> Result<(), MemoryError> {
+        Err(MemoryError::Backend(
+            "Record storage is unavailable.".into(),
+        ))
+    }
+
     /// Saves sign-in accounts and the active session.
     async fn save_auth(&self, _records: &crate::auth::AuthRecords) -> Result<(), MemoryError> {
         Ok(())

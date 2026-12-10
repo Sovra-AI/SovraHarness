@@ -1,0 +1,12 @@
+{
+  "api_version": 3,
+  "title": "Plan a small project",
+  "description": "Keep a simple project board with tasks you can move from planned to done.",
+  "entry": "workspace/index.html",
+  "state_version": 1,
+  "assets": {
+    "workspace/index.html": "6c872439c6dfb86c06714a74c7f9e74fd1aa38fa169d347160cef445c7384936",
+    "workspace/app.js": "88d25acbd42d71405115b1f7c7c41456dd3523419392c5fb0ae6b9f3b459923d",
+    "workspace/styles.css": "fcf7c3afff380b0029d80d09fdac7f83b23df9c0f2b0a82d72680602cd817a93"
+  }
+}

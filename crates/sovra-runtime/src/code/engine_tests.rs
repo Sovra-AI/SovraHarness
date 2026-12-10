@@ -1,0 +1,798 @@
+//! The engine client driven over in-memory pipes, with the test playing the engine.
+//! Message shapes follow what Grok Build and the Claude adapter really send.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use sovra_core::Event;
+use sovra_core::code::acp::ToolServer;
+use sovra_core::code::engine::ENGINES;
+use sovra_core::code::{CallKind, CallState, CodeAnswer, CodeCall, CodeEvent, PermissionMode};
+use sovra_core::terminal::HostOs;
+use tokio::io::{
+    AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf,
+};
+
+use super::{Connection, EngineSession, Start, Turn};
+use crate::code::events::Events;
+use crate::code::turn::Shared;
+
+const ROOT: &str = "/home/ada/shop";
+
+/// The test's side of the pipes.
+struct Engine {
+    lines: Lines<BufReader<ReadHalf<DuplexStream>>>,
+    out: WriteHalf<DuplexStream>,
+}
+
+impl Engine {
+    async fn read(&mut self) -> Value {
+        let line = tokio::time::timeout(Duration::from_secs(5), self.lines.next_line())
+            .await
+            .expect("the client wrote in time")
+            .expect("pipe open")
+            .expect("a line");
+        serde_json::from_str(&line).expect("json")
+    }
+
+    async fn write(&mut self, message: Value) {
+        self.out
+            .write_all(format!("{message}\n").as_bytes())
+            .await
+            .expect("pipe open");
+    }
+
+    async fn result(&mut self, request: &Value, result: Value) {
+        self.write(json!({ "jsonrpc": "2.0", "id": request["id"], "result": result }))
+            .await;
+    }
+
+    async fn update(&mut self, update: Value) {
+        self.write(json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": { "sessionId": "s1", "update": update },
+        }))
+        .await;
+    }
+
+    /// Answers the hello and the new-session request the way a real engine does.
+    async fn greet(&mut self, capabilities: Value, opened: Value) -> Value {
+        let hello = self.read().await;
+        assert_eq!(hello["method"], "initialize");
+        assert_eq!(hello["params"]["protocolVersion"], 1);
+        self.result(
+            &hello,
+            json!({ "protocolVersion": 1, "agentCapabilities": capabilities }),
+        )
+        .await;
+        let open = self.read().await;
+        self.result(&open, opened).await;
+        open
+    }
+}
+
+fn pipes() -> (Connection, Engine) {
+    let (client, engine) = tokio::io::duplex(1 << 16);
+    let (from_engine, to_engine) = tokio::io::split(client);
+    let (from_client, to_client) = tokio::io::split(engine);
+    (
+        Connection::over(to_engine, from_engine, &tokio::runtime::Handle::current()),
+        Engine {
+            lines: BufReader::new(from_client).lines(),
+            out: to_client,
+        },
+    )
+}
+
+fn start<'a>(
+    resume: Option<&'a str>,
+    servers: &'a [ToolServer],
+    spawner: &'a tokio::runtime::Handle,
+) -> Start<'a> {
+    Start {
+        engine: &ENGINES[0],
+        folder: ROOT,
+        environment: None,
+        resume,
+        servers,
+        spawner,
+        version: "1.2.3",
+        home: None,
+        without_key: false,
+    }
+}
+
+struct Project {
+    shared: Arc<Shared>,
+    events: Events,
+    seen: async_channel::Receiver<Event>,
+    named: async_channel::Receiver<String>,
+    name: async_channel::Sender<String>,
+}
+
+impl Project {
+    fn new(mode: PermissionMode) -> Self {
+        let (events, seen) = async_channel::unbounded();
+        let (name, named) = async_channel::unbounded();
+        Self {
+            shared: Arc::new(Shared::new("session-1", ROOT, mode)),
+            events: events.into(),
+            seen,
+            named,
+            name,
+        }
+    }
+
+    fn turn(&self, prompt: &str) -> Turn {
+        Turn {
+            shared: Arc::clone(&self.shared),
+            events: self.events.clone(),
+            mode: *self
+                .shared
+                .mode
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            os: HostOs::current(),
+            context: None,
+            prompt: prompt.to_owned(),
+            named: self.name.clone(),
+        }
+    }
+
+    fn events(&self) -> Vec<CodeEvent> {
+        let mut events = Vec::new();
+        while let Ok(Event::Code(event)) = self.seen.try_recv() {
+            events.push(event);
+        }
+        events
+    }
+
+    fn rows(&self) -> Vec<CodeCall> {
+        self.events()
+            .into_iter()
+            .filter_map(|event| match event {
+                CodeEvent::Call { call, .. } => Some(call),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Waits for a card to be put up, then answers it.
+    async fn answer(&self, call_id: &str, answer: CodeAnswer) {
+        for _ in 0..500 {
+            if self.shared.answer(call_id, answer.clone()).is_some() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        panic!("no card for {call_id}");
+    }
+}
+
+async fn opened(engine: &mut Engine, modes: Value) -> EngineSession {
+    let handle = tokio::runtime::Handle::current();
+    let connection = pipes_into(engine);
+    let start = start(None, &[], &handle);
+    let (session, _) = tokio::join!(
+        EngineSession::open(connection, &start),
+        engine.greet(
+            json!({ "loadSession": true, "mcpCapabilities": { "http": true } }),
+            json!({ "sessionId": "s1", "modes": modes }),
+        ),
+    );
+    session.expect("the engine opened").0
+}
+
+/// Replaces `engine`'s pipes with fresh ones and returns the client's end.
+fn pipes_into(engine: &mut Engine) -> Connection {
+    let (connection, fresh) = pipes();
+    *engine = fresh;
+    connection
+}
+
+fn blank() -> Engine {
+    pipes().1
+}
+
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "keeps each test call a single expression"
+)]
+fn permission(id: u64, tool: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "session/request_permission",
+        "params": {
+            "sessionId": "s1",
+            "toolCall": tool,
+            "options": [
+                { "optionId": "yes", "name": "Allow", "kind": "allow_once" },
+                { "optionId": "always", "name": "Always", "kind": "allow_always" },
+                { "optionId": "no", "name": "Reject", "kind": "reject_once" },
+            ],
+        },
+    })
+}
+
+#[tokio::test]
+async fn a_request_streams_text_steps_a_plan_and_a_title() {
+    let mut engine = blank();
+    let session = opened(&mut engine, json!(null)).await;
+    let project = Project::new(PermissionMode::Auto);
+    let play = async {
+        let prompt = engine.read().await;
+        assert_eq!(prompt["method"], "session/prompt");
+        assert_eq!(prompt["params"]["sessionId"], "s1");
+        assert_eq!(prompt["params"]["prompt"][0]["text"], "Make hello.py");
+        // A maker's private notice and a log line are ignored.
+        engine
+            .write(json!({ "jsonrpc": "2.0", "method": "_x.ai/queue/changed", "params": {} }))
+            .await;
+        engine
+            .out
+            .write_all(b"not json at all\n")
+            .await
+            .expect("pipe");
+        engine
+            .update(json!({ "sessionUpdate": "session_info_update", "title": "Hello script" }))
+            .await;
+        engine
+            .update(json!({
+                "sessionUpdate": "plan",
+                "entries": [{ "content": "Write it", "status": "in_progress" }],
+            }))
+            .await;
+        engine
+            .update(json!({
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": "Done." },
+            }))
+            .await;
+        engine
+            .update(json!({
+                "sessionUpdate": "tool_call", "toolCallId": "c1", "kind": "edit",
+                "title": "Write /home/ada/shop/hello.py", "status": "completed",
+                "content": [{
+                    "type": "diff", "path": "/home/ada/shop/hello.py",
+                    "oldText": null, "newText": "print('hi')\n",
+                }],
+            }))
+            .await;
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let (result, ()) = tokio::join!(session.run(project.turn("Make hello.py")), play);
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        project.named.try_recv().ok().as_deref(),
+        Some("Hello script")
+    );
+    let events = project.events();
+    assert!(events.iter().any(|event| matches!(
+        event,
+        CodeEvent::Delta { thinking: false, text, .. } if text == "Done."
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        CodeEvent::Todos { items, .. } if items.len() == 1
+    )));
+    let row = events
+        .iter()
+        .find_map(|event| match event {
+            CodeEvent::Call { call, .. } => Some(call),
+            _ => None,
+        })
+        .expect("a step row");
+    assert_eq!(row.kind, CallKind::Change);
+    assert_eq!(row.state, CallState::Done);
+    assert_eq!(row.summary, "Write hello.py");
+    assert_eq!(row.change.as_ref().map(|c| c.created), Some(true));
+}
+
+#[tokio::test]
+async fn an_edit_asks_in_careful_mode_and_runs_once_allowed() {
+    let mut engine = blank();
+    let session = opened(&mut engine, json!(null)).await;
+    let project = Project::new(PermissionMode::Manual);
+    let play = async {
+        let prompt = engine.read().await;
+        engine
+            .write(permission(
+                7,
+                json!({
+                    "toolCallId": "e1", "kind": "edit", "title": "Edit app.py",
+                    "locations": [{ "path": "/home/ada/shop/app.py" }],
+                }),
+            ))
+            .await;
+        let answer = engine.read().await;
+        assert_eq!(answer["id"], 7);
+        assert_eq!(answer["result"]["outcome"]["outcome"], "selected");
+        assert_eq!(answer["result"]["outcome"]["optionId"], "yes");
+        engine
+            .update(json!({
+                "sessionUpdate": "tool_call_update", "toolCallId": "e1", "status": "completed",
+            }))
+            .await;
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let (result, (), ()) = tokio::join!(
+        session.run(project.turn("Change it")),
+        play,
+        project.answer("e1", CodeAnswer::Allow),
+    );
+    assert_eq!(result, Ok(()));
+    let states: Vec<_> = project.rows().iter().map(|row| row.state).collect();
+    assert_eq!(
+        states,
+        [CallState::Asking, CallState::Running, CallState::Done]
+    );
+}
+
+#[tokio::test]
+async fn sovras_setting_answers_for_the_person_when_it_can() {
+    let mut engine = blank();
+    let session = opened(&mut engine, json!(null)).await;
+    let project = Project::new(PermissionMode::Auto);
+    let play = async {
+        let prompt = engine.read().await;
+        // A safe command inside the project: allowed without a card.
+        engine
+            .write(permission(
+                1,
+                json!({ "toolCallId": "ls", "kind": "execute", "title": "ls", "rawInput": { "command": "ls" } }),
+            ))
+            .await;
+        assert_eq!(engine.read().await["result"]["outcome"]["optionId"], "yes");
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let (result, ()) = tokio::join!(session.run(project.turn("List")), play);
+    assert_eq!(result, Ok(()));
+    assert!(
+        project
+            .rows()
+            .iter()
+            .all(|row| row.state != CallState::Asking),
+        "Auto never asked about a safe command"
+    );
+
+    // Planning refuses edits outright; the engine is told no.
+    let project = Project::new(PermissionMode::Plan);
+    let play = async {
+        let prompt = engine.read().await;
+        engine
+            .write(permission(
+                2,
+                json!({
+                    "toolCallId": "e", "kind": "edit", "title": "Edit a.py",
+                    "locations": [{ "path": "/home/ada/shop/a.py" }],
+                }),
+            ))
+            .await;
+        assert_eq!(engine.read().await["result"]["outcome"]["optionId"], "no");
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let (result, ()) = tokio::join!(session.run(project.turn("Plan it")), play);
+    assert_eq!(result, Ok(()));
+    let refused = project.rows();
+    assert_eq!(
+        refused.last().map(|row| row.state),
+        Some(CallState::Refused)
+    );
+    assert!(refused.last().and_then(|row| row.note.as_ref()).is_some());
+}
+
+#[tokio::test]
+async fn declining_tells_the_engine_no_and_keeps_the_row_declined() {
+    let mut engine = blank();
+    let session = opened(&mut engine, json!(null)).await;
+    let project = Project::new(PermissionMode::Manual);
+    let play = async {
+        let prompt = engine.read().await;
+        engine
+            .write(permission(
+                3,
+                json!({ "toolCallId": "rm", "kind": "execute", "title": "rm", "rawInput": { "command": "rm notes.txt" } }),
+            ))
+            .await;
+        assert_eq!(engine.read().await["result"]["outcome"]["optionId"], "no");
+        engine
+            .update(json!({
+                "sessionUpdate": "tool_call_update", "toolCallId": "rm", "status": "failed",
+            }))
+            .await;
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let (result, (), ()) = tokio::join!(
+        session.run(project.turn("Tidy up")),
+        play,
+        project.answer("rm", CodeAnswer::Decline),
+    );
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        project.rows().last().map(|row| row.state),
+        Some(CallState::Declined)
+    );
+}
+
+#[tokio::test]
+async fn stop_ends_open_questions_cancels_and_the_next_request_waits_its_turn() {
+    let mut engine = blank();
+    let session = opened(&mut engine, json!(null)).await;
+    let project = Project::new(PermissionMode::Manual);
+    let first = {
+        let run = session.run(project.turn("Change it"));
+        tokio::pin!(run);
+        let prompt = tokio::select! {
+            _ = &mut run => panic!("the request should still be running"),
+            prompt = async {
+                let prompt = engine.read().await;
+                engine
+                    .write(permission(
+                        9,
+                        json!({
+                            "toolCallId": "e1", "kind": "edit", "title": "Edit app.py",
+                            "locations": [{ "path": "/home/ada/shop/app.py" }],
+                        }),
+                    ))
+                    .await;
+                prompt
+            } => prompt,
+        };
+        // Let the client put the card up, then press Stop (drop the request).
+        tokio::select! {
+            _ = &mut run => panic!("the request should wait on its card"),
+            () = tokio::time::sleep(Duration::from_millis(50)) => {}
+        }
+        prompt
+    };
+    let ended = engine.read().await;
+    assert_eq!(ended["id"], 9);
+    assert_eq!(ended["result"]["outcome"]["outcome"], "cancelled");
+    let cancel = engine.read().await;
+    assert_eq!(cancel["method"], "session/cancel");
+    assert!(cancel.get("id").is_none());
+    assert_eq!(
+        project.rows().last().map(|row| row.state),
+        Some(CallState::Failed),
+        "the open step is settled, not left spinning"
+    );
+
+    // The next request is not sent until the stopped one was answered.
+    let next = Project::new(PermissionMode::Auto);
+    let play = async {
+        engine
+            .result(&first, json!({ "stopReason": "cancelled" }))
+            .await;
+        let prompt = engine.read().await;
+        assert_eq!(prompt["params"]["prompt"][0]["text"], "Again");
+        // A late update from the stopped request is not shown in the new one.
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let (result, ()) = tokio::join!(session.run(next.turn("Again")), play);
+    assert_eq!(result, Ok(()));
+    assert_eq!(next.rows(), [] as [CodeCall; 0]);
+}
+
+#[tokio::test]
+async fn the_working_mode_follows_sovras_setting_and_is_set_once() {
+    let mut engine = blank();
+    let session = opened(
+        &mut engine,
+        json!({
+            "currentModeId": "auto",
+            "availableModes": [{ "id": "default" }, { "id": "plan" }, { "id": "auto" }],
+        }),
+    )
+    .await;
+    let project = Project::new(PermissionMode::Auto);
+    let play = async {
+        let mode = engine.read().await;
+        assert_eq!(mode["method"], "session/set_mode");
+        assert_eq!(mode["params"]["modeId"], "default");
+        engine.result(&mode, json!({})).await;
+        let prompt = engine.read().await;
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+        // Unchanged setting: straight to the prompt.
+        let prompt = engine.read().await;
+        assert_eq!(prompt["method"], "session/prompt");
+        engine
+            .result(&prompt, json!({ "stopReason": "max_tokens" }))
+            .await;
+    };
+    let both = async {
+        let first = session.run(project.turn("One")).await;
+        let second = session.run(project.turn("Two")).await;
+        (first, second)
+    };
+    let ((first, second), ()) = tokio::join!(both, play);
+    assert_eq!(first, Ok(()));
+    assert!(second.is_err_and(|notice| notice.contains("ran out of room")));
+}
+
+#[tokio::test]
+async fn a_saved_conversation_is_reopened_and_its_replay_is_not_shown_again() {
+    let handle = tokio::runtime::Handle::current();
+    let (connection, mut engine) = pipes();
+    let servers = [ToolServer {
+        name: "sovra".into(),
+        url: "http://127.0.0.1:1/mcp".into(),
+        bearer: "token".into(),
+    }];
+    let start = start(Some("old-session"), &servers, &handle);
+    let play = async {
+        let hello = engine.read().await;
+        assert_eq!(hello["params"]["clientInfo"]["version"], "1.2.3");
+        engine
+            .result(
+                &hello,
+                json!({
+                    "protocolVersion": 1,
+                    "agentCapabilities": { "loadSession": true, "mcpCapabilities": { "http": true } },
+                }),
+            )
+            .await;
+        let load = engine.read().await;
+        assert_eq!(load["method"], "session/load");
+        assert_eq!(load["params"]["sessionId"], "old-session");
+        assert_eq!(load["params"]["mcpServers"][0]["name"], "sovra");
+        // The engine replays the old conversation before it answers.
+        engine
+            .update(json!({
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": "old words" },
+            }))
+            .await;
+        engine
+            .result(
+                &load,
+                json!({
+                    "configOptions": [{
+                        "id": "model", "name": "Model", "type": "select", "currentValue": "a",
+                        "options": [{ "value": "a", "name": "A" }],
+                    }],
+                }),
+            )
+            .await;
+    };
+    let (opened, ()) = tokio::join!(EngineSession::open(connection, &start), play);
+    let (session, options) = opened.expect("reopened");
+    assert!(session.resumed);
+    assert_eq!(session.session, "old-session");
+    assert_eq!(options.len(), 1);
+
+    let project = Project::new(PermissionMode::Auto);
+    let play = async {
+        let prompt = engine.read().await;
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let (result, ()) = tokio::join!(session.run(project.turn("Carry on")), play);
+    assert_eq!(result, Ok(()));
+    assert!(project.events().is_empty(), "the replay was dropped");
+}
+
+#[tokio::test]
+async fn an_engine_without_http_tools_or_saved_sessions_still_opens() {
+    let handle = tokio::runtime::Handle::current();
+    let (connection, mut engine) = pipes();
+    let servers = [ToolServer {
+        name: "sovra".into(),
+        url: "http://127.0.0.1:1/mcp".into(),
+        bearer: "token".into(),
+    }];
+    let start = start(Some("old-session"), &servers, &handle);
+    let (opened, open) = tokio::join!(
+        EngineSession::open(connection, &start),
+        engine.greet(json!({}), json!({ "sessionId": "fresh" })),
+    );
+    let (session, _) = opened.expect("opened");
+    assert_eq!(open["method"], "session/new");
+    assert_eq!(open["params"]["mcpServers"], json!([]));
+    assert!(!session.resumed);
+    assert_eq!(session.session, "fresh");
+}
+
+#[tokio::test]
+async fn sign_in_and_other_failures_read_plainly() {
+    let handle = tokio::runtime::Handle::current();
+    let (connection, mut engine) = pipes();
+    let start = start(None, &[], &handle);
+    let play = async {
+        let hello = engine.read().await;
+        engine.result(&hello, json!({ "protocolVersion": 1 })).await;
+        let open = engine.read().await;
+        engine
+            .write(json!({
+                "jsonrpc": "2.0", "id": open["id"],
+                "error": { "code": -32000, "message": "Authentication required" },
+            }))
+            .await;
+    };
+    let (opened, ()) = tokio::join!(EngineSession::open(connection, &start), play);
+    assert_eq!(opened.err().as_deref(), Some(ENGINES[0].sign_in_hint));
+
+    // A newer protocol than this client knows.
+    let (connection, mut engine) = pipes();
+    let play = async {
+        let hello = engine.read().await;
+        engine.result(&hello, json!({ "protocolVersion": 2 })).await;
+    };
+    let (opened, ()) = tokio::join!(EngineSession::open(connection, &start), play);
+    assert!(opened.is_err_and(|message| message.contains("Update Sovra")));
+
+    // The program ends before it answers.
+    let (connection, engine) = pipes();
+    drop(engine);
+    let opened = EngineSession::open(connection, &start).await;
+    assert!(opened.is_err_and(|message| message.contains("stopped before it could start")));
+}
+
+#[tokio::test]
+async fn a_question_sovra_does_not_serve_is_answered_not_left_waiting() {
+    let mut engine = blank();
+    let session = opened(&mut engine, json!(null)).await;
+    let project = Project::new(PermissionMode::Auto);
+    let play = async {
+        let prompt = engine.read().await;
+        engine
+            .write(json!({
+                "jsonrpc": "2.0", "id": "fs-1", "method": "fs/read_text_file",
+                "params": { "path": "/etc/hosts" },
+            }))
+            .await;
+        let refused = engine.read().await;
+        assert_eq!(refused["id"], "fs-1");
+        assert_eq!(refused["error"]["code"], -32601);
+        engine
+            .result(&prompt, json!({ "stopReason": "end_turn" }))
+            .await;
+    };
+    let (result, ()) = tokio::join!(session.run(project.turn("Read")), play);
+    assert_eq!(result, Ok(()));
+}
+
+#[tokio::test]
+async fn an_engines_own_choice_can_be_changed() {
+    let mut engine = blank();
+    let session = opened(&mut engine, json!(null)).await;
+    let play = async {
+        let set = engine.read().await;
+        assert_eq!(set["method"], "session/set_config_option");
+        assert_eq!(set["params"]["configId"], "model");
+        assert_eq!(set["params"]["value"], "b");
+        engine
+            .result(
+                &set,
+                json!({
+                    "configOptions": [{
+                        "id": "model", "name": "Model", "type": "select", "currentValue": "b",
+                        "options": [{ "value": "a", "name": "A" }, { "value": "b", "name": "B" }],
+                    }],
+                }),
+            )
+            .await;
+    };
+    let (options, ()) = tokio::join!(session.set_option("model", "b"), play);
+    assert_eq!(options.expect("changed")[0].current_name(), "B");
+}
+
+#[test]
+fn context_says_only_what_there_is_to_say() {
+    assert_eq!(super::context(None, None, false, None), None);
+    let told = super::context(
+        Some("Go"),
+        Some("Board: Pi".into()),
+        true,
+        Some("Earlier".into()),
+    )
+    .expect("context");
+    assert!(told.contains("written in Go"));
+    assert!(told.contains("Board: Pi"));
+    assert!(told.contains("search_knowledge"));
+    assert!(told.ends_with("Earlier"));
+}
+
+/// Drives a real engine installed and signed in on this computer, with the real
+/// knowledge tool server. Run by hand, naming the engine:
+/// `SOVRA_LIVE_ENGINE=grok cargo test -p sovra-runtime --lib live_engine -- --ignored`
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a signed-in engine on this computer and uses its account"]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a hand-run test is told which engine to drive through the environment"
+)]
+async fn live_engine_searches_knowledge_and_writes_a_file() {
+    let id = std::env::var("SOVRA_LIVE_ENGINE").expect("name an engine in SOVRA_LIVE_ENGINE");
+    let engine = sovra_core::code::engine::engine(&id).expect("a known engine");
+    let folder = tempfile::tempdir().expect("a folder");
+    let root = folder
+        .path()
+        .canonicalize()
+        .expect("a real path")
+        .to_string_lossy()
+        .into_owned();
+    let handle = tokio::runtime::Handle::current();
+    let knowledge = crate::code::knowledge::Knowledge::new(
+        Arc::new(crate::code::knowledge::tests::Empty),
+        crate::remembering::MemoryControl::new(),
+        None,
+    );
+    let server = crate::code::knowledge::Server::start(knowledge, &handle)
+        .await
+        .expect("the knowledge server");
+    let servers = [server.tool()];
+    let (session, _options) = EngineSession::start(Start {
+        engine,
+        folder: &root,
+        environment: None,
+        resume: None,
+        servers: &servers,
+        spawner: &handle,
+        version: env!("CARGO_PKG_VERSION"),
+        home: None,
+        without_key: false,
+    })
+    .await
+    .expect("the engine started");
+
+    let (events, seen) = async_channel::unbounded();
+    let (name, _named) = async_channel::unbounded();
+    let shared = Arc::new(Shared::new("live", &root, PermissionMode::Auto));
+    let result = tokio::time::timeout(
+        Duration::from_secs(300),
+        session.run(Turn {
+            shared,
+            events: events.into(),
+            mode: PermissionMode::Auto,
+            os: HostOs::current(),
+            context: super::context(None, None, true, None),
+            prompt: "First use the search_knowledge tool to look up \"favourite editor\". Then create a file named hello.txt in this folder containing the single word hi. Answer in one short sentence.".into(),
+            named: name,
+        }),
+    )
+    .await
+    .expect("the request finished in time");
+    let mut rows = Vec::new();
+    let mut said = String::new();
+    while let Ok(Event::Code(event)) = seen.try_recv() {
+        match event {
+            CodeEvent::Call { call, .. } => {
+                rows.push(format!("{:?} {}", call.state, call.summary));
+            }
+            CodeEvent::Delta {
+                thinking: false,
+                text,
+                ..
+            } => said.push_str(&text),
+            _ => {}
+        }
+    }
+    assert_eq!(result, Ok(()), "rows: {rows:#?}\nsaid: {said}");
+    assert!(
+        folder.path().join("hello.txt").is_file(),
+        "no file written. rows: {rows:#?}\nsaid: {said}"
+    );
+    assert!(
+        rows.iter().any(|row| row.contains("Search memory")),
+        "the knowledge search never ran. rows: {rows:#?}\nsaid: {said}"
+    );
+    assert!(!said.trim().is_empty(), "the engine said nothing");
+}

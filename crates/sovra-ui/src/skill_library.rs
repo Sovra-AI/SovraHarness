@@ -1215,7 +1215,9 @@ fn card(
         .map_or("", |(_, args)| args)
         .to_owned();
     let coding_draft = (skill.name == sovra_core::CODING_SKILL).then(|| skill.composer_draft());
-    let show_example = coding_draft.is_none() && !example_arguments.trim().is_empty();
+    let show_example = coding_draft.is_none()
+        && (!example_arguments.trim().is_empty()
+            || skill.kind == SkillKind::Action(sovra_core::skills::SkillAction::Plugins));
     let mut visible = format!(
         "{}\n{}\n{}",
         copy.friendly_title, copy.summary, copy.example_display
@@ -1346,7 +1348,14 @@ fn card(
                 .ghost()
                 .disabled(!enabled)
                 .on_click(cx.listener(move |shell, _, window, cx| {
-                    if let Some(action) = code_action(&example_name) {
+                    if example_name == "plugins" {
+                        shell.run_skill_action(
+                            sovra_core::skills::SkillAction::Plugins,
+                            "",
+                            window,
+                            cx,
+                        );
+                    } else if let Some(action) = code_action(&example_name) {
                         shell.run_skill_action(action, &example_arguments, window, cx);
                     } else {
                         shell.stage_skill(&example_name, &example_arguments, window, cx);

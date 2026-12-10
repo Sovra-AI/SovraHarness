@@ -4,9 +4,10 @@ The **Code** tab is a coding workspace for a real project folder on your compute
 You say what you want; Sovra's helper reads the project, changes files, runs your
 build and tests, and shows every step. It follows the rules and file formats of
 [OpenCode](https://opencode.ai), so a project already set up for OpenCode or Claude
-Code works as it is. Opening a project, permission modes, approval cards, undo and
-git are described in the [project README](../README.md#what-you-can-do); this guide covers
-what the helper can draw on and how to steer it.
+Code works as it is. Opening a project, permission modes, approval cards, undo,
+settings files and running without a window are described in
+[Working in the Code workspace](#working-in-the-code-workspace); the rest of this
+guide covers what the helper can draw on and how to steer it.
 
 Developer words (diff, commit, subagent) are used on the Code tab only.
 
@@ -15,7 +16,15 @@ Developer words (diff, commit, subagent) are used on the Code tab only.
 1. **Start.** On the Code page press **Choose a folder…** (an empty folder is fine). You are
    in the workspace; the chat model does the work. **More** holds the model and the
    language for new code, and the button in the message box says how much the helper
-   asks, if you want to change them. For
+   asks, if you want to change them. When you
+   ask for something in chat instead (a request to build or change something, or
+   `/goal` with something to do), Code opens on **Where should this be saved?**
+   with a new folder already suggested under `Sovra Projects`, named after your
+   words and never one that exists. Press **Start here** to make it and start, type
+   another place, press **Choose another folder…**, or press **Keep working on …**
+   if you meant the project that was open. Nothing is made, and nothing is sent to
+   the helper, until you choose; the project that was open is never used unless
+   you pick it. For
    a board, install its plugin (Raspberry Pi, BeagleBone, …) and press **Code for my …**
    on the Plugins page: the project opens with the board set, its address is shown next
    to the project's name (click it to change, as you would type it after `ssh`), and
@@ -71,6 +80,11 @@ Everything else (model, thinking, language, instructions, the project's name, gi
 behind **More** at the top right, each choice under its name; the cross closes it, and
 so does sending a request. **Projects** on the left lists your recent and archived
 projects.
+
+A paired phone shows Code as a screen of its own and can do the same things from it:
+start in a project, follow the helper as it works, allow or decline a step, answer its
+questions, stop it, undo its changes, and read the files and what it changed. What the
+phone reads of this page is in [Code on a phone](remote-control.md#code-on-a-phone).
 
 ### Starting from a board
 
@@ -150,8 +164,11 @@ and noted in the log.
 ## Let the helper look things up
 
 The helper can also search what Sovra remembers about you and your work (the same
-memory the chat uses) with its `search_knowledge` tool. It only reads; nothing is
-written to memory from the Code tab.
+memory the chat uses) with its `search_knowledge` tool. It searches the way chat
+does, by meaning as well as by words, and finds nothing while remembering is
+switched off. It only reads; nothing is written to memory from the Code tab.
+Whoever does the coding has this search (see
+[Choose who does the coding](#choose-who-does-the-coding)).
 
 
 The helper can fetch a web page you name, such as a library's documentation or an
@@ -162,6 +179,91 @@ after 30 seconds unless the helper asks for longer (two minutes at most).
 
 To stop or limit fetching, add a `webfetch` rule to the project's `opencode.json`;
 "Always allow this" on a card saves the whole site.
+
+## Choose who does the coding
+
+Sovra's own helper does the coding unless you choose another. Under **More**, **Who
+does the coding** lists it beside **Claude** (Anthropic), **Codex** (OpenAI),
+**Grok** (xAI) and **OpenCode**.
+
+The quickest way is to type it: `/coding-helper Claude` in chat or in Code's own
+message box chooses Claude for the open project (`/coding-helper` on its own shows
+the choice, and `/coding-helper Sovra` goes back). If that helper is not on this
+computer yet, Sovra adds its plugin and starts its set-up in chat by itself; each
+install step still shows its approval card. By hand, the same steps are:
+
+1. Open **Plugins → Made by Sovra** and install the one you want.
+2. Press **Set up**. Sovra installs the helper's own program, asking first.
+3. Press **Sign in** and sign in with its maker. You use your own plan or key; Sovra
+   never sees or stores it.
+4. In a Code project, open **More** and choose it under **Who does the coding**.
+
+A helper that is not on this computer yet is marked *not set up yet* in the list, and
+choosing it shows one **Set up** button that does all of the above for you in chat.
+Sovra also looks in the folders these helpers install themselves into, so one set up
+a moment ago is found without restarting Sovra.
+
+What stays the same whoever codes:
+
+- Every step, change and plan shows in the conversation, and your files sit beside it.
+- **Ask first**, **Edits allowed**, **Plan only** and **Auto** decide what may happen
+  without asking. The other helper is told to ask before each change and Sovra's rules
+  answer for you, so the same approval cards appear and the same saved "Always allow
+  this" rules apply.
+- **Stop** stops it. **Undo** puts the files back as the request found them, from the
+  snapshot Sovra takes around every request.
+- It can search what Sovra remembers, shown as a **Search memory** step.
+- The language you chose for new code and your board are told to it.
+
+What differs:
+
+- The helper brings its own model. Its choices (model, how hard it thinks) appear
+  under **More** after your first request, in its own words, in place of Sovra's
+  **Model** and **How much it thinks**.
+- It reads its own instruction files (`CLAUDE.md`, `AGENTS.md`) and uses its own tools
+  and the connections set up in its own program.
+- **Goals** (`/goal`) and summarising the conversation need Sovra's own helper, which
+  keeps the conversation itself. **Revert to here** on an older request also needs it;
+  **Undo** of the latest request works for every helper.
+- Changing to another helper part-way keeps the conversation on screen and tells that
+  helper what was said so far. Sovra's own helper keeps its own conversation and
+  carries on from it when you choose it again, without what the other helper did in
+  between; say what changed if it matters.
+
+### How it works
+
+Sovra starts the helper's own program on this computer and talks to it over the
+[Agent Client Protocol](https://agentclientprotocol.com): JSON messages over the
+program's standard input and output. One client in Sovra serves every helper; a helper
+is a name, the plugin that sets it up, and the command that starts it
+(`crates/sovra-core/src/code/engine.rs`). Those commands are part of Sovra, not of the
+plugin, so a changed plugin can never make Sovra start a different program.
+
+| Helper | Program Sovra starts |
+| --- | --- |
+| Claude | `claude-agent-acp`, or `npx -y @agentclientprotocol/claude-agent-acp@0.115.1` |
+| Codex | `codex-acp`, or `npx -y @agentclientprotocol/codex-acp@2.13.0` |
+| Grok | `grok agent stdio` |
+| OpenCode | `opencode acp` |
+
+The protocol messages and the mapping from a helper's updates to Code's steps, changes,
+plans and approval cards are pure and tested in `crates/sovra-core/src/code/acp.rs`.
+The runtime owns the program and its pipes (`crates/sovra-runtime/src/code/engine.rs`)
+and the memory search it hands to the helper: a tool server on this computer's
+loopback address only, behind a secret made fresh each time Sovra starts
+(`crates/sovra-runtime/src/code/knowledge.rs`).
+
+On a paired phone the same choices appear. Each setting under **More** is named with
+its current choice (`Who does the coding: Grok`, `Model: Grok 4.7`), which is how the
+phone apps list a project's settings, so the helper picker and the helper's own choices
+show there without a change to the apps. Steps, plans, approval cards, **Stop** and
+**Undo** are the same events as for Sovra's own helper.
+
+To try a real helper from a checkout, with it installed and signed in:
+
+```sh
+SOVRA_LIVE_ENGINE=grok cargo test -p sovra-runtime --lib live_engine -- --ignored
+```
 
 ## Keep typing while it works
 
@@ -269,6 +371,11 @@ and independently reviews the evidence after each turn. If something remains,
 it takes the next step automatically. The goal stays visible above the composer;
 click its status for the full objective, reason and continuation count.
 
+Typed in chat, `/goal` with something to do is new work: Code asks where to save
+it first (step 1 above) and starts the goal in the folder you choose. The
+controls below (`/goal pause` and the rest) typed in chat go to the project that
+is open, because they are about its goal.
+
 - `/goal` shows the current goal and usage.
 - `/goal pause` prevents further automatic turns. The current turn can finish;
   **Stop** also stops that turn and pauses the goal.
@@ -328,3 +435,94 @@ When a command or search prints more than 2,000 lines or 50 KiB, the helper sees
 start and a note saying where the full text was saved, so it can read or search the
 rest. Saved output is private to your user account, kept in Sovra's data folder
 under `code/tool-output`, and removed after seven days.
+
+## Working in the Code workspace
+
+**Code** is a native coding workspace, Sovra's own take on OpenCode and the Claude
+Code desktop app, with no extra program to install.
+
+### Getting there
+
+Asking in chat to build or change a website, app or program takes you to **Code** by
+itself, carrying your words. The first thing it asks is where to save the new project:
+a folder of its own is already suggested, so press **Start here**, type another place,
+or choose a folder, and the helper starts. A project that was already open is only
+used if you press **Keep working on …**. `/goal` with something to do works the same
+way from chat. Type `/code` on its own for an empty start. Click the model name at the bottom left to
+change the model you are working with. The chat-based builder (see
+[Build or change something](skills-and-file-knowledge.md#build-or-change-something))
+remains available.
+
+Press **Choose a folder**; if the system picker does not appear, enter the folder's
+path in the fallback form. The workspace opens with file previews, the OpenCode
+assistant and command output. Board setup remains available through
+**Plugins → Made by Sovra**.
+
+### How much the helper asks
+
+Choose the coding model under **More**, and how much the helper asks with the first
+button in the message box (**Ask first**, **Edits allowed**, **Plan only** or
+**Auto**). Type what you want in the OpenCode panel and press Enter. The helper reads
+the project, edits files, runs your build and tests, and streams every step: each
+change appears as a `+N −M` diff.
+
+- **Ask first** (manual): every edit and command waits for **Allow** or **Decline**
+  on its card. **Allow all edits** switches the session to **Edits allowed**.
+- **Plan only**: the helper explores and proposes, and changes nothing.
+- **Auto**: edits and commands run without asking and the helper may look at your
+  other folders; it still asks before risky commands, passwords and keys, and changes
+  outside the project.
+
+**Undo** puts back every file the last request changed, and **Stop** ends a request at
+once. Each session keeps its own model, mode and unsent draft, and follows
+`AGENTS.md` / `CLAUDE.md` from the project.
+
+### Approval cards and rules
+
+When Sovra asks before an edit or a command, the card offers **Allow**, **Always
+allow this** (saves a rule for this project: a command's first words, a website, an
+outside folder) and **Not now**, where you can say what to do instead. Rules follow
+OpenCode: the last matching rule wins, and a saved approval never overrides a block.
+
+Put standing instructions in `~/.config/opencode/AGENTS.md` (or
+`~/.claude/CLAUDE.md`) and per-project `AGENTS.md` files. Reusable requests go in
+`.opencode/commands/<name>.md` and show up as `/name`, with `$ARGUMENTS`, `$1`…`$N`
+and `` !`command` `` blocks.
+
+### What is kept, and project settings
+
+Conversations, todos and undo checkpoints survive restarting Sovra in private local
+storage; invalid saved history is kept and reported. Changing models keeps the
+conversation.
+
+Code reads instruction files listed in `opencode.json(c)`, resolves `{env:NAME}` and
+`{file:~/path}` values, and refreshes project permissions and formatter settings
+before each turn; configuration errors stop new work and appear in Code. A session
+model takes precedence over the project's configured model, which takes precedence
+over the chat default, and `snapshots: false` turns off project captures and edit
+backups. The **Web search** switch controls Code web searches and page reads.
+Background command results continue the current task automatically; **Stop** holds
+them for the next request.
+
+The [implementation tracker](opencode-implementation-progress.md) records the
+remaining OpenCode differences and reproducible performance measurements, and the
+[Code workspace roadmap](superpowers/plans/2026-11-27-code-tab-roadmap.md) lists what
+is planned.
+
+### Run without a window
+
+For scripts and CI:
+
+```text
+sovra --code-headless --folder <dir> --prompt <text>
+      [--mode manual|accept-edits|plan|auto] [--auto] [--continue] [--file <path>]
+```
+
+This runs one request without a window and prints one JSON object per line in the
+shape `opencode run --format json` uses: `text`, `reasoning`, `tool_use`,
+`step_start`, `step_finish`, `todos`, `committed` and `error`, each with a
+`timestamp` and `sessionID` (plus a first `session` line). Nobody can answer an
+approval card, so cards are declined unless `--auto` allows whatever no rule refuses.
+`--continue` picks up the folder's latest session and `--file` attaches a text file
+(up to 10 MiB) to the request. Exit code 0 when the request finishes, 1 when it
+fails, 2 for a usage error.

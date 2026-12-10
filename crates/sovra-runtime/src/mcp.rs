@@ -14,6 +14,7 @@ mod pi_deployment;
 mod pi_discovery;
 mod pi_pairing;
 mod programs;
+pub(crate) use programs::resolve_program;
 mod raspberry_pi;
 mod sample;
 pub use raspberry_pi::{PiPrograms, run_raspberry_pi_mcp_server};
@@ -120,6 +121,12 @@ enum Input {
 /// chain of these: each is made from a task of its own and handed back here, so
 /// an address that never answers holds up nothing but its own card.
 enum Step {
+    LocalChecked {
+        address: &'static str,
+        host: sovra_core::plugins::HostProbe,
+        service: sovra_core::plugins::ServiceProbe,
+        resume_saved: bool,
+    },
     /// The first request: the tool list (current protocol) or `initialize`.
     Greeted {
         requested: &'static str,
@@ -340,6 +347,7 @@ impl McpRuntime {
             sample_program,
             environment,
             services: Vec::new(),
+            local_reports: Vec::new(),
             board: Arc::clone(&board),
             next_rpc: 1,
             listeners: HashMap::new(),
@@ -450,6 +458,8 @@ struct Actor {
     sample_program: Option<PathBuf>,
     environment: Option<crate::terminal::LoginEnvironment>,
     services: Vec<Live>,
+    /// Fresh host checks. Not written into the saved service list.
+    local_reports: Vec<sovra_core::plugins::LocalServiceReport>,
     board: Arc<ToolBoard>,
     next_rpc: u64,
     /// One sign-in waiter per service, so several sign-ins can be open at once.
@@ -467,6 +477,17 @@ struct Actor {
     pi_searches: tokio::task::JoinSet<()>,
     pi_pairing: Option<pi_pairing::PendingPairing>,
     pi_pairing_generation: u64,
+}
+
+impl Drop for Actor {
+    fn drop(&mut self) {
+        for (_, task) in self.connects.values() {
+            task.abort();
+        }
+        for (_, task) in self.listeners.values() {
+            task.abort();
+        }
+    }
 }
 
 struct Live {
@@ -687,6 +708,7 @@ impl Actor {
                 address,
                 secret,
             } => self.connect(name, address, secret).await,
+            McpCommand::StartLocalHost { address } => self.start_requested_host(address).await,
             McpCommand::SubmitClientDetails {
                 id,
                 client_id,
@@ -1319,11 +1341,127 @@ impl Actor {
         // Nobody asked just now (the app is starting, or a service was resumed):
         // a service that wants a sign-in shows its button and opens no page.
         self.set_interactive(id, false);
+        if !self
+            .local_service_ready(id, sovra_core::plugins::StartIntent::Automatic, true)
+            .await
+        {
+            return;
+        }
+        self.open_saved(id).await;
+    }
+
+    /// Continues a saved web connection once any host it needs is up.
+    async fn open_saved(&mut self, id: &str) {
         self.mark(id, McpPhase::Connecting, McpPhase::Connecting.label())
             .await;
         let bearer = self.saved_bearer(id).await;
         let authorized = bearer.is_some();
         self.establish(id, bearer, authorized, false);
+    }
+
+    /// The person pressed Start for a host they already added. Starting an
+    /// installed program does not ask again. A missing program is not installed.
+    async fn start_requested_host(&mut self, address: String) {
+        let Some(id) = self.id_for_address(&address) else {
+            return;
+        };
+        if self
+            .local_service_ready(&id, sovra_core::plugins::StartIntent::Person, true)
+            .await
+        {
+            self.open_saved(&id).await;
+        }
+    }
+
+    fn id_for_address(&self, address: &str) -> Option<String> {
+        let wanted = check_service_address(address).ok()?;
+        self.services.iter().find_map(|live| {
+            check_service_address(&live.service.address)
+                .ok()
+                .filter(|checked| checked.url == wanted.url)
+                .map(|_| live.service.id.clone())
+        })
+    }
+
+    /// Queue host startup and service probes through the normal cancellable
+    /// connection task, so pausing or removing a service remains responsive.
+    async fn local_service_ready(
+        &mut self,
+        id: &str,
+        intent: sovra_core::plugins::StartIntent,
+        resume_saved: bool,
+    ) -> bool {
+        let Some(live) = self.live(id) else {
+            return false;
+        };
+        if !live.service.enabled {
+            return false;
+        }
+        let Some((connection, host)) =
+            sovra_core::plugins::official_local_host(&live.service.address)
+        else {
+            return true;
+        };
+        let http = self.http.clone();
+        let home = self.home.clone();
+        self.mark(
+            id,
+            McpPhase::Connecting,
+            &format!("Checking {}…", host.runs),
+        )
+        .await;
+        self.queue_local_check(id, connection.address, resume_saved, async move {
+            crate::local_host::prepare(&http, host, connection.address, intent, home.as_deref())
+                .await
+        });
+        false
+    }
+
+    fn queue_local_check(
+        &mut self,
+        id: &str,
+        address: &'static str,
+        resume_saved: bool,
+        work: impl Future<
+            Output = (
+                sovra_core::plugins::HostProbe,
+                sovra_core::plugins::ServiceProbe,
+            ),
+        > + Send
+        + 'static,
+    ) {
+        self.connect_step(id, async move {
+            let (host, service) = work.await;
+            Step::LocalChecked {
+                address,
+                host,
+                service,
+                resume_saved,
+            }
+        });
+    }
+
+    async fn note_local(
+        &mut self,
+        address: &str,
+        host: sovra_core::plugins::HostProbe,
+        service: sovra_core::plugins::ServiceProbe,
+    ) {
+        let report = sovra_core::plugins::LocalServiceReport {
+            address: address.to_owned(),
+            host,
+            service,
+        };
+        if let Some(existing) = self
+            .local_reports
+            .iter_mut()
+            .find(|item| item.address == report.address)
+        {
+            *existing = report.clone();
+        } else {
+            self.local_reports.push(report.clone());
+        }
+        self.emit(McpEvent::LocalService(report)).await;
     }
 
     fn set_interactive(&mut self, id: &str, interactive: bool) {
@@ -1407,6 +1545,14 @@ impl Actor {
         self.services.push(live);
         self.publish(&id).await;
         tracing::info!(service_id = %id, "connecting service");
+        // A local service is not connected until its host is up and it answers.
+        // Starting an already installed host does not ask again.
+        if !self
+            .local_service_ready(&id, sovra_core::plugins::StartIntent::Automatic, false)
+            .await
+        {
+            return;
+        }
         self.establish(&id, None, false, false);
     }
 
@@ -1454,6 +1600,26 @@ impl Actor {
             return;
         }
         match step {
+            Step::LocalChecked {
+                address,
+                host,
+                service,
+                resume_saved,
+            } => {
+                let Some((_, local_host)) = sovra_core::plugins::official_local_host(address)
+                else {
+                    return;
+                };
+                self.note_local(address, host, service).await;
+                let decision = sovra_core::plugins::local_readiness(&local_host, host, service);
+                if !decision.ready {
+                    self.mark(&id, McpPhase::Saved, &decision.words).await;
+                } else if resume_saved {
+                    self.open_saved(&id).await;
+                } else {
+                    self.establish(&id, None, false, false);
+                }
+            }
             Step::Greeted {
                 requested,
                 reply,
@@ -2440,6 +2606,7 @@ impl Actor {
                 .map(|live| live.service.clone())
                 .collect(),
             notice: None,
+            local_services: self.local_reports.clone(),
         }
     }
 

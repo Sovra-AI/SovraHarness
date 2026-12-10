@@ -574,10 +574,10 @@ fn a_later_round_stays_with_the_helpers_in_that_chat() {
     assert_eq!(next, ["morgan", "priya"]);
     let lead = chat.iter().find(|member| member.conductor).expect("lead");
     let told = member_instruction(lead, &chat, true, "Ann");
-    assert!(told.contains("@morgan"), "{told}");
-    assert!(told.contains("@priya"), "{told}");
-    assert!(!told.contains("@sam"), "{told}");
-    assert!(!told.contains("@kai"), "{told}");
+    assert!(told.contains("@morgan"));
+    assert!(told.contains("@priya"));
+    assert!(!told.contains("@sam"));
+    assert!(!told.contains("@kai"));
     let direct: Vec<&str> = chat_members(&members, &TeamRoom::direct("sam"))
         .iter()
         .map(|member| member.id.as_str())
@@ -795,12 +795,12 @@ fn a_speciality_question_can_choose_scout_quinn_or_mara() {
         .find(|member| member.id == "scout")
         .expect("scout");
     let told = member_instruction(scout, &chat, true, "Ann");
-    assert!(told.contains("@quinn"), "{told}");
-    assert!(told.contains("@alex"), "{told}");
-    assert!(!told.contains("@sam"), "{told}");
-    assert!(told.contains("# YOUR LENS"), "{told}");
-    assert!(told.contains("# WHERE YOU STEP BACK"), "{told}");
-    assert!(told.contains(PASS_TOKEN), "{told}");
+    assert!(told.contains("@quinn"));
+    assert!(told.contains("@alex"));
+    assert!(!told.contains("@sam"));
+    assert!(told.contains("# YOUR LENS"));
+    assert!(told.contains("# WHERE YOU STEP BACK"));
+    assert!(told.contains(PASS_TOKEN));
 }
 
 #[test]
@@ -811,22 +811,19 @@ fn personalities_keep_each_voice_and_an_older_roster_still_loads() {
         member_instruction(member, &members, true, "Ann")
     };
     let morgan = told("morgan");
-    assert!(morgan.contains("Decision time:"), "{morgan}");
-    assert!(morgan.contains("leverage"), "{morgan}");
-    assert!(morgan.contains("Leads with the decision"), "{morgan}");
+    assert!(morgan.contains("Decision time:"));
+    assert!(morgan.contains("leverage"));
+    assert!(morgan.contains("Leads with the decision"));
     let priya = told("priya");
-    assert!(
-        priya.contains("Separates what is known from what is guessed"),
-        "{priya}"
-    );
-    assert!(priya.contains("(inference)"), "{priya}");
+    assert!(priya.contains("Separates what is known from what is guessed"));
+    assert!(priya.contains("(inference)"));
     let jamie = told("jamie");
-    assert!(jamie.contains("Cut."), "{jamie}");
-    assert!(jamie.contains("Cuts weak sentences"), "{jamie}");
+    assert!(jamie.contains("Cut."));
+    assert!(jamie.contains("Cuts weak sentences"));
     let alex = told("alex");
-    assert!(alex.contains(CONDUCTOR_TAIL), "{alex}");
-    assert!(!alex.contains("# ADD OR SKIP"), "{alex}");
-    assert!(alex.contains("do not solve the task"), "{alex}");
+    assert!(alex.contains(CONDUCTOR_TAIL));
+    assert!(!alex.contains("# ADD OR SKIP"));
+    assert!(alex.contains("do not solve the task"));
 
     let custom: TeamMember = serde_json::from_str(
         r#"{"id":"grace","name":"Grace","icon":"🌻","role":"Garden expert","tagline":"Knows plants","instructions":"Speak softly about soil.","expertise":["soil"],"conductor":false,"active":true,"builtin":false}"#,
@@ -834,8 +831,8 @@ fn personalities_keep_each_voice_and_an_older_roster_still_loads() {
     .expect("a roster saved before personalities");
     assert!(custom.personality.is_none());
     let note = member_instruction(&custom, std::slice::from_ref(&custom), false, "Ann");
-    assert!(note.contains("Speak softly about soil."), "{note}");
-    assert!(!note.contains(PASS_TOKEN), "{note}");
+    assert!(note.contains("Speak softly about soil."));
+    assert!(!note.contains(PASS_TOKEN));
 
     let mut edited = builtin_member("morgan").expect("morgan");
     edited.tagline = "Changed".into();

@@ -7,7 +7,7 @@
 //! One may name the online service its skills work through, so its card can offer
 //! **Connect** right after **Install** instead of leaving that under *What's included*.
 
-use super::{CODE_API_VERSION, GitHubRepository, PluginEntry, skill_command_prefix};
+use super::{GitHubRepository, LocalHost, PluginEntry, skill_command_prefix};
 use crate::skills::SkillError;
 
 /// One plugin made and kept working by the Sovra team.
@@ -38,6 +38,9 @@ pub struct OfficialPlugin {
     /// sign-in. Naming it here lets the card offer **Connect** once the plugin is on,
     /// and say when it is done.
     pub connection: Option<OfficialConnection>,
+    /// The coding helper it sets up, as a [`crate::code::engine::CodeEngine`] id.
+    /// Once the plugin is on, that helper can be chosen in any Code project.
+    pub engine: Option<&'static str>,
 }
 
 /// A service an official plugin connects to through the Connections page.
@@ -47,6 +50,10 @@ pub struct OfficialConnection {
     pub name: &'static str,
     /// Its address: HTTPS, or plain HTTP only on this computer (`127.0.0.1`, `localhost`).
     pub address: &'static str,
+    /// The program this service runs inside, when one must be up on this
+    /// computer before the address can answer. None for a service that only
+    /// signs in on the web.
+    pub host: Option<LocalHost>,
 }
 
 /// One thing to do with an official plugin, started in chat with one click.
@@ -99,6 +106,7 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
         ],
         boards: &["raspberry-pi", "raspberry-pi-pico"],
         connection: None,
+        engine: None,
     },
     OfficialPlugin {
         repository: "Sovra-AI/sovra-beaglebone",
@@ -126,6 +134,7 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
         ],
         boards: &["beaglebone-black", "beagleboard"],
         connection: None,
+        engine: None,
     },
     OfficialPlugin {
         repository: "Sovra-AI/sovra-microcontrollers",
@@ -153,6 +162,7 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
         ],
         boards: &["esp32", "arduino"],
         connection: None,
+        engine: None,
     },
     OfficialPlugin {
         repository: "Sovra-AI/sovra-compute-pool",
@@ -190,6 +200,7 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
         ],
         boards: &[],
         connection: None,
+        engine: None,
     },
     OfficialPlugin {
         repository: "Sovra-AI/sovra-supabase",
@@ -230,7 +241,144 @@ pub const OFFICIAL_PLUGINS: &[OfficialPlugin] = &[
         connection: Some(OfficialConnection {
             name: "Supabase",
             address: "http://127.0.0.1:54321/mcp",
+            host: Some(LocalHost {
+                name: "Docker",
+                runs: "the database on this computer",
+            }),
         }),
+        engine: None,
+    },
+    OfficialPlugin {
+        repository: "Sovra-AI/sovra-claude",
+        title: "Claude",
+        summary: "Let Claude, Anthropic's coding helper, do the coding in your projects, inside Sovra's Code page.",
+        does: &[
+            "Adds Claude to the helpers you can choose in any Code project",
+            "Shows every change it wants to make and asks first, the same way Sovra's own helper does",
+            "Lets it look things up in what Sovra remembers about you and your work",
+            "Keeps Undo working, so anything it changes can be put back",
+        ],
+        needs: "A Claude plan or a key from Anthropic. You sign in with Anthropic yourself; Sovra never sees or stores your password or key.",
+        good_to_know: "This runs Claude Code, Anthropic's own program, on this computer. Sovra's built-in helper stays. Choose between them under More in each Code project.",
+        actions: &[
+            OfficialAction {
+                label: "Set up Claude",
+                skill: "set-up-claude",
+                prompt: "Set up Claude as my coding helper on this computer.",
+            },
+            OfficialAction {
+                label: "Sign in",
+                skill: "sign-in-to-claude",
+                prompt: "Help me sign in to Claude on this computer.",
+            },
+            OfficialAction {
+                label: "Check it works",
+                skill: "check-claude",
+                prompt: "Check that Claude is installed, signed in and ready to code.",
+            },
+        ],
+        boards: &[],
+        connection: None,
+        engine: Some("claude"),
+    },
+    OfficialPlugin {
+        repository: "Sovra-AI/sovra-codex",
+        title: "Codex",
+        summary: "Let Codex, OpenAI's coding helper, do the coding in your projects, inside Sovra's Code page.",
+        does: &[
+            "Adds Codex to the helpers you can choose in any Code project",
+            "Shows every change it wants to make and asks first, the same way Sovra's own helper does",
+            "Lets it look things up in what Sovra remembers about you and your work",
+            "Keeps Undo working, so anything it changes can be put back",
+        ],
+        needs: "A ChatGPT plan or a key from OpenAI. You sign in with OpenAI yourself; Sovra never sees or stores your password or key.",
+        good_to_know: "This runs Codex, OpenAI's own program, on this computer. Sovra's built-in helper stays. Choose between them under More in each Code project.",
+        actions: &[
+            OfficialAction {
+                label: "Set up Codex",
+                skill: "set-up-codex",
+                prompt: "Set up Codex as my coding helper on this computer.",
+            },
+            OfficialAction {
+                label: "Sign in",
+                skill: "sign-in-to-codex",
+                prompt: "Help me sign in to Codex on this computer.",
+            },
+            OfficialAction {
+                label: "Check it works",
+                skill: "check-codex",
+                prompt: "Check that Codex is installed, signed in and ready to code.",
+            },
+        ],
+        boards: &[],
+        connection: None,
+        engine: Some("codex"),
+    },
+    OfficialPlugin {
+        repository: "Sovra-AI/sovra-grok",
+        title: "Grok",
+        summary: "Let Grok, xAI's coding helper, do the coding in your projects, inside Sovra's Code page.",
+        does: &[
+            "Adds Grok to the helpers you can choose in any Code project",
+            "Shows every change it wants to make and asks first, the same way Sovra's own helper does",
+            "Lets it look things up in what Sovra remembers about you and your work",
+            "Keeps Undo working, so anything it changes can be put back",
+        ],
+        needs: "A Grok plan or a key from xAI. You sign in with xAI yourself; Sovra never sees or stores your password or key.",
+        good_to_know: "This runs Grok Build, xAI's own program, on this computer. Sovra's built-in helper stays. Choose between them under More in each Code project.",
+        actions: &[
+            OfficialAction {
+                label: "Set up Grok",
+                skill: "set-up-grok",
+                prompt: "Set up Grok as my coding helper on this computer.",
+            },
+            OfficialAction {
+                label: "Sign in",
+                skill: "sign-in-to-grok",
+                prompt: "Help me sign in to Grok on this computer.",
+            },
+            OfficialAction {
+                label: "Check it works",
+                skill: "check-grok",
+                prompt: "Check that Grok is installed, signed in and ready to code.",
+            },
+        ],
+        boards: &[],
+        connection: None,
+        engine: Some("grok"),
+    },
+    OfficialPlugin {
+        repository: "Sovra-AI/sovra-opencode",
+        title: "OpenCode",
+        summary: "Let OpenCode, an open coding helper that works with many AI services, do the coding in your projects, inside Sovra's Code page.",
+        does: &[
+            "Adds OpenCode to the helpers you can choose in any Code project",
+            "Shows every change it wants to make and asks first, the same way Sovra's own helper does",
+            "Lets it look things up in what Sovra remembers about you and your work",
+            "Keeps Undo working, so anything it changes can be put back",
+        ],
+        needs: "An account or a key for one of the AI services OpenCode works with. You connect it in OpenCode yourself; Sovra never sees or stores your password or key.",
+        good_to_know: "This runs OpenCode's own program on this computer. Sovra's built-in helper stays. Choose between them under More in each Code project.",
+        actions: &[
+            OfficialAction {
+                label: "Set up OpenCode",
+                skill: "set-up-opencode",
+                prompt: "Set up OpenCode as my coding helper on this computer.",
+            },
+            OfficialAction {
+                label: "Sign in",
+                skill: "sign-in-to-opencode",
+                prompt: "Help me connect an AI service to OpenCode on this computer.",
+            },
+            OfficialAction {
+                label: "Check it works",
+                skill: "check-opencode",
+                prompt: "Check that OpenCode is installed, connected and ready to code.",
+            },
+        ],
+        boards: &[],
+        connection: None,
+        engine: Some("opencode"),
     },
 ];
 
@@ -265,7 +413,7 @@ pub fn official_plugin(id: &str) -> Option<&'static OfficialPlugin> {
 /// code never is: its code runs only after the person has seen what it can reach
 /// and chosen **Allow and turn on** (`PluginCommand::AllowCode`), official or not.
 pub fn turns_on_at_install(entry: &PluginEntry) -> bool {
-    entry.api_version != CODE_API_VERSION
+    entry.api_version == 1
 }
 
 /// Looks up an official plugin for a one-click install, refusing any other ID.
@@ -411,7 +559,10 @@ mod tests {
             sha256: String::new(),
         };
         assert!(turns_on_at_install(&entry(1)));
-        assert!(!turns_on_at_install(&entry(CODE_API_VERSION)));
+        assert!(!turns_on_at_install(&entry(super::super::CODE_API_VERSION)));
+        assert!(!turns_on_at_install(&entry(
+            super::super::WORKSPACE_API_VERSION
+        )));
     }
 
     #[test]

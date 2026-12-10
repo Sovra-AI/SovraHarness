@@ -12,6 +12,8 @@ use serde_json::Value;
 /// Allowed internal dependencies (normal, build and dev) for each workspace crate.
 const LAYERS: &[(&str, &[&str])] = &[
     ("sovra-core", &[]),
+    // Native microphone/speaker APIs and WAV codecs are an independent IO boundary.
+    ("sovra-audio", &["sovra-core"]),
     ("sovra-adk", &["sovra-core"]),
     // Document codecs and managed attachment IO are a separate adapter dependency
     // set. Runtime receives the core FileStore port from the composition root.
@@ -83,6 +85,7 @@ const LAYERS: &[(&str, &[&str])] = &[
     (
         "sovra-app",
         &[
+            "sovra-audio",
             "sovra-core",
             "sovra-files",
             "sovra-github",
@@ -125,6 +128,18 @@ const EXTERNAL_OWNERS: &[(&str, &str, &str)] = &[
         "incoming MCP sessions own async IO and cancellation in the runtime",
     ),
     ("gpui-kit", "sovra-ui", "GPUI is confined to sovra-ui"),
+    // Browser views are a rendering concern; installed bytes and checked bridge
+    // messages still cross core's protocol, with persistence and tool IO in runtime.
+    (
+        "wry",
+        "sovra-ui",
+        "native plugin workspace views are confined to sovra-ui",
+    ),
+    (
+        "gtk",
+        "sovra-ui",
+        "only the Linux webview event source needs GTK integration",
+    ),
     (
         "whatsapp-rust",
         "sovra-whatsapp",

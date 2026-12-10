@@ -13,6 +13,8 @@ mod artifact_source;
 mod code_git;
 #[path = "styling/code_panel.rs"]
 mod code_panel;
+#[path = "styling/code_phone.rs"]
+mod code_phone;
 #[path = "styling/code_workspace.rs"]
 mod code_workspace;
 #[path = "styling/composer_hint.rs"]
@@ -49,6 +51,8 @@ mod plugins;
 mod pool_cards;
 #[path = "styling/raspberry_pi.rs"]
 mod raspberry_pi;
+#[path = "styling/records.rs"]
+mod records;
 #[path = "styling/remote_control.rs"]
 mod remote_control;
 #[path = "styling/research_board.rs"]
@@ -63,6 +67,8 @@ mod storage;
 mod terminal;
 #[path = "styling/training.rs"]
 mod training;
+#[path = "styling/voice.rs"]
+mod voice;
 #[path = "styling/whatsapp_link.rs"]
 mod whatsapp_link;
 #[path = "styling/workspace_fit.rs"]

@@ -1,0 +1,280 @@
+//! The optional, local voice plugin. Audio devices and speech engines stay behind ports.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::mpsc::Receiver,
+};
+
+/// A deliberate action by the person; installing never starts the microphone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VoiceCommand {
+    Refresh,
+    Install,
+    Cancel,
+    SetEnabled(bool),
+    Remove,
+    Record { session_id: String, request_id: u64 },
+    FinishRecording,
+    OpenMicrophoneSettings,
+    RetryTranscription,
+    Speak { message_id: String, text: String },
+    Pause,
+    Resume,
+    Stop,
+    SetSpeed(u16),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum VoiceActivity {
+    #[default]
+    Idle,
+    OpeningMicrophone,
+    AwaitingMicrophonePermission,
+    Recording,
+    Transcribing,
+    PreparingSpeech,
+    Speaking,
+    Paused,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VoiceSetupStage {
+    #[default]
+    Downloading,
+    Checking,
+    Installing {
+        completed: usize,
+        total: usize,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "platform support, installed files, the person's enabled preference and a retained recording are independent facts"
+)]
+pub struct VoiceState {
+    pub supported: bool,
+    pub installed: bool,
+    pub enabled: bool,
+    pub download: Option<(u64, u64)>,
+    pub setup_stage: VoiceSetupStage,
+    pub microphone: Option<String>,
+    pub microphone_issue: Option<MicrophoneIssue>,
+    pub input_level: u8,
+    pub activity: VoiceActivity,
+    pub message_id: Option<String>,
+    pub speed_percent: u16,
+    pub notice: Option<String>,
+    pub can_retry: bool,
+    /// The accepted recording request, retained through completion or a retryable error.
+    pub recording_request: Option<(String, u64)>,
+}
+
+impl Default for VoiceState {
+    fn default() -> Self {
+        Self {
+            supported: false,
+            installed: false,
+            enabled: true,
+            download: None,
+            setup_stage: VoiceSetupStage::default(),
+            microphone: None,
+            microphone_issue: None,
+            input_level: 0,
+            activity: VoiceActivity::Idle,
+            message_id: None,
+            speed_percent: 100,
+            notice: None,
+            can_retry: false,
+            recording_request: None,
+        }
+    }
+}
+
+impl VoiceState {
+    /// Fold a runtime snapshot; transcripts belong to the originating chat draft.
+    pub fn apply(&mut self, event: &VoiceEvent) {
+        match event {
+            VoiceEvent::Changed(state) => *self = state.clone(),
+            VoiceEvent::Transcript { .. } | VoiceEvent::RecordingRejected { .. } => {}
+        }
+    }
+
+    pub fn ready(&self) -> bool {
+        self.supported && self.installed && self.enabled && self.download.is_none()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VoiceEvent {
+    Changed(VoiceState),
+    RecordingRejected {
+        session_id: String,
+        request_id: u64,
+        notice: String,
+    },
+    Transcript {
+        session_id: String,
+        request_id: u64,
+        text: String,
+    },
+}
+
+/// Native audio IO is bounded and owned by a runtime job. Dropping the control
+/// sender cancels it, including during runtime shutdown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioControl {
+    Finish,
+    Cancel,
+    Pause,
+    Resume,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum MicrophoneIssue {
+    #[error(
+        "Microphone access is off. Allow access in your computer's microphone settings, then try again."
+    )]
+    Denied,
+    #[error(
+        "Microphone access is restricted by this computer's settings. Ask the person who manages this computer to allow it."
+    )]
+    Restricted,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum AudioError {
+    #[error("{0}")]
+    Device(String),
+    #[error(transparent)]
+    Permission(MicrophoneIssue),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AudioInputStatus {
+    PermissionRequested,
+    Ready { device: String },
+    Level(u8),
+}
+
+pub trait AudioDevice: Send + Sync {
+    /// Open the OS permission pane only after the person requests it.
+    fn open_microphone_settings(&self) -> Result<(), AudioError> {
+        Err(AudioError::Device(
+            "Open your computer's privacy settings and allow microphone access, then try again."
+                .into(),
+        ))
+    }
+
+    /// Save up to two minutes as mono 16 kHz PCM WAV pieces, each at most
+    /// 25 seconds. Return only paths inside `directory`. Report `Ready` only
+    /// after the stream starts, then input levels from 0 to 100. Cancellation returns
+    /// an empty list. The runtime owns and deletes the directory.
+    fn record(
+        &self,
+        directory: &Path,
+        controls: &Receiver<AudioControl>,
+        status: Box<dyn Fn(AudioInputStatus) + Send>,
+    ) -> Result<Vec<PathBuf>, AudioError>;
+    /// Play a WAV to the current default output. Cancellation must close it.
+    fn play(
+        &self,
+        path: &Path,
+        controls: &Receiver<AudioControl>,
+        ready: Box<dyn FnOnce() + Send>,
+    ) -> Result<(), AudioError>;
+}
+
+/// Dictation appends to the latest draft, preserving edits made while it ran.
+pub fn append_transcript(draft: &str, transcript: &str) -> String {
+    let text = transcript.trim();
+    if text.is_empty() {
+        return draft.to_owned();
+    }
+    let separator = if draft.is_empty() || draft.ends_with(char::is_whitespace) {
+        ""
+    } else {
+        " "
+    };
+    format!("{draft}{separator}{text}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dictation_keeps_draft_and_new_edits() {
+        assert_eq!(
+            append_transcript("My edited list:", "  buy milk  "),
+            "My edited list: buy milk"
+        );
+        assert_eq!(append_transcript("a\n", "b"), "a\nb");
+        assert_eq!(append_transcript("draft", " "), "draft");
+        assert_eq!(append_transcript("", "Hello"), "Hello");
+    }
+
+    #[test]
+    fn installation_does_not_grant_microphone_access() {
+        let mut state = VoiceState::default();
+        assert!(!state.ready());
+        let ready = VoiceState {
+            supported: true,
+            installed: true,
+            ..state.clone()
+        };
+        state.apply(&VoiceEvent::Changed(ready));
+        assert!(state.ready());
+        assert_eq!(state.activity, VoiceActivity::Idle);
+        state.enabled = false;
+        assert!(!state.ready());
+        let before = state.clone();
+        state.apply(&VoiceEvent::Transcript {
+            session_id: "other".into(),
+            request_id: 2,
+            text: "text".into(),
+        });
+        assert_eq!(state, before);
+    }
+}
+
+/// Bound synthesis work without splitting a Unicode character.
+pub fn speech_chunks(text: &str) -> Vec<&str> {
+    let mut chunks = Vec::new();
+    let mut rest = text.trim();
+    while !rest.is_empty() {
+        let end = rest.char_indices().nth(800).map_or(rest.len(), |(i, _)| i);
+        let end = if end < rest.len() {
+            rest[..end]
+                .rfind(['.', '!', '?', '\n', ' '])
+                .filter(|i| *i > 0)
+                .map_or(end, |i| i + 1)
+        } else {
+            end
+        };
+        chunks.push(&rest[..end]);
+        rest = rest[end..].trim_start();
+    }
+    chunks
+}
+
+#[cfg(test)]
+mod chunk_tests {
+    #[test]
+    fn speech_chunks_preserve_words_unicode_and_bounds() {
+        let text = "Hello 世界. ".repeat(400);
+        let chunks = super::speech_chunks(&text);
+        assert!(chunks.len() > 1);
+        assert!(chunks.iter().all(|chunk| chunk.chars().count() <= 800));
+        assert_eq!(
+            chunks
+                .iter()
+                .flat_map(|s| s.split_whitespace())
+                .collect::<Vec<_>>(),
+            text.split_whitespace().collect::<Vec<_>>()
+        );
+        assert_eq!(super::speech_chunks(" "), Vec::<&str>::new());
+        assert_eq!(super::speech_chunks("One sentence."), vec!["One sentence."]);
+    }
+}

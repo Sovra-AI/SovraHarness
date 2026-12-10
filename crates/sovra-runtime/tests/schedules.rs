@@ -184,7 +184,7 @@ async fn persist_tick_pause_and_reload() {
     assert_eq!(name, "Weekday briefing");
     assert!(
         session_id.starts_with(&active_id),
-        "auto fire uses a dedicated session, got {session_id}"
+        "auto fire must use a dedicated session"
     );
 
     send(&client, ScheduleCommand::Load);

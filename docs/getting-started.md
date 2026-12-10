@@ -5,12 +5,75 @@ details and working with your files. Your choice of model determines where chat
 content is processed: a cloud connection sends it to that provider; a local
 model runs on its configured computer.
 
+## Install Sovra
+
+The [project page](../README.md) has a download button for each system. They
+fetch the newest installer from
+[GitHub Releases](https://github.com/Sovra-AI/SovraHarness/releases):
+
+| Your computer | File |
+| --- | --- |
+| Mac with an Apple chip | `SovraHarness-osx-Setup.pkg` |
+| Windows, 64-bit | `SovraHarness-win-Setup.exe` |
+| Linux, 64-bit | `SovraHarness.AppImage` |
+
+On Windows, setup checks for Microsoft Edge WebView2, which displays plugin
+workspaces, and the Visual C++ runtime. It can install either when needed. Keep
+Internet access available during setup. For Linux, complete the one-time setup
+below before opening the AppImage.
+
+Whether an installer is signed depends on the credentials available for that
+build, so your computer may ask you to confirm before opening it; check the
+release's notes. Sovra does not check for updates by itself: come back to the
+releases page for a newer version (see the [roadmap](roadmap.md)).
+
+### Linux: Ubuntu 24.04 setup
+
+The current Linux download is for 64-bit Intel/AMD computers. It needs some
+system libraries installed separately, including WebKitGTK 4.1 for plugin
+workspaces. Without them, the AppImage may fail before any window appears.
+
+1. Use an **X11** desktop session. Save any open work and sign out. On Ubuntu's
+   sign-in screen, select your name, choose **Ubuntu on Xorg** from the session
+   menu, then sign in. Plugin workspaces do not currently open under Wayland.
+2. Open **Terminal** and run these commands. Ubuntu may ask for your computer's
+   password; this installs the libraries Sovra needs:
+
+   ```sh
+   sudo apt update
+   sudo apt install ca-certificates fonts-dejavu-core libasound2t64 \
+     libfontconfig1 libfuse2t64 libvulkan1 libwayland-client0 \
+     libwebkit2gtk-4.1-0 libx11-xcb1 libxkbcommon-x11-0 libzstd1 \
+     mesa-vulkan-drivers
+   ```
+
+3. Download `SovraHarness.AppImage` from
+   [GitHub Releases](https://github.com/Sovra-AI/SovraHarness/releases). If it is
+   in your **Downloads** folder, make it executable and open it:
+
+   ```sh
+   chmod +x "$HOME/Downloads/SovraHarness.AppImage"
+   "$HOME/Downloads/SovraHarness.AppImage"
+   ```
+
+Sovra should show its sign-in screen, where **Continue as guest** lets you try
+it without an account. To try a workspace without connecting an AI, open
+**Skills → Add extra tools, charts and planning boards → Try the example**.
+
+If startup reports a missing `.so` library, finish step 2 and launch again.
+For a FUSE error, check that `libfuse2t64` installed successfully; that is the
+Ubuntu 24.04 package named in the [AppImage FUSE guide](https://docs.appimage.org/user-guide/troubleshooting/fuse.html).
+Other distributions use different package names. See the
+[packaging limitations](releasing.md#release-limitations) before choosing a
+different Linux setup.
+
 ## Launch and sign in
 
 For a source checkout, follow [Native development](development.md) to install
 the build prerequisites and run `cargo xtask dev`. Installed builds can be
 launched normally. The interface starts in English; the sign-in screen and Settings include a language
-picker and **Text size** from 75–200%.
+picker and **Text size** from 75–200%. Choosing Arabic switches the whole
+interface to a right-to-left layout.
 
 On a fresh workspace, create a local account with your name, or choose
 **Continue as guest** and use Sovra without a name, email, or password. Email
@@ -63,7 +126,7 @@ tools or group networking; see [network destinations](network.md#network-destina
 
 ## Keep a company decision
 
-Open **Artifacts → Decisions → New decision**, or choose **Record a decision**
+Open **Artifacts → Records → Decisions → New decision**, or choose **Record a decision**
 under a completed chat reply. Add the question, your company's criteria, quoted
 evidence, a review date and what would end the decision, then save the draft.
 
@@ -73,6 +136,11 @@ The record becomes the company position only after **Confirm acceptance**.
 Edits retain earlier versions and need fresh acceptance. See
 [Decision records](decisions.md) for hard stops, review dates and the limits of
 local-account approval.
+
+**Artifacts → Records** keeps the rest of the company's record: one page
+per outside party, pieces of work that only the people on them can open, a check
+for a clash before new work starts, packs that show the working, and plans tied
+to live decisions. See [Company records](company-records.md).
 
 ## Train your own small AI
 
@@ -98,6 +166,7 @@ in the style you taught them; they do not change the AI answering your chats.
 | See what Sovra remembers and where it came from | [Reviewing knowledge](knowledge.md) |
 | Ask several helpers together or keep a reply | [Teams and artifacts](teams-and-artifacts.md) |
 | Keep a decision, its evidence and acceptance | [Decision records](decisions.md) |
+| Keep a page per supplier, keep each customer's work apart, make a pack or a plan | [Company records](company-records.md) |
 | Run something later | [Schedules](schedules.md) |
 | Share a detail with family or colleagues | [Groups](groups.md) |
 | Train your own small AI, alone or with my group | [Training](training.md) |

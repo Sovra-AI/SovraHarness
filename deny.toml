@@ -13,10 +13,10 @@ ignore = [
   # Inside surrealdb-core, unreachable from our embedded use. Re-check on surrealdb bumps.
   { id = "RUSTSEC-2026-0194", reason = "quick-xml via surrealdb's object_store (S3/GCS) backend; we never configure a remote object store or parse untrusted XML" },
   { id = "RUSTSEC-2026-0195", reason = "quick-xml via surrealdb's object_store backend; same as above" },
-  { id = "RUSTSEC-2023-0071", reason = "rsa Marvin timing side-channel via surrealdb's jsonwebtoken auth; embedded engine has no network auth surface and no patched rsa exists" },
-  # Patched only in SurrealDB 4.0.0. We pin 3.3.4 as the embedded memory engine
+  { id = "RUSTSEC-2023-0071", reason = "rsa 0.9 Marvin timing side-channel via SurrealDB's WebAssembly-only jsonwebtoken rust_crypto backend; absent from Linux x86_64, Windows x86_64 and macOS arm64 release graphs. Remove when that upstream chain uses rsa >=0.10.0." },
+  # Patched only in SurrealDB 4.0.0. We use 3.3.5 as the embedded memory engine
   # (HNSW near-duplicate behaviour; see docs/architecture.md). Remove on the 4.x bump.
-  { id = "RUSTSEC-2026-0454", reason = "reblessive unsound Send/Sync inside surrealdb-core 3.3.4; patched only in surrealdb >= 4.0.0. We drive the public SDK, not TreeStack/Runner. Remove when we move to surrealdb >= 4.0.0." },
+  { id = "RUSTSEC-2026-0454", reason = "reblessive unsound Send/Sync inside surrealdb-core 3.3.5; patched only in surrealdb >= 4.0.0. We drive the public SDK, not TreeStack/Runner. Remove when we move to surrealdb >= 4.0.0." },
   { id = "RUSTSEC-2026-0452", reason = "surrealkv 0.21.4 short-key OOB read; patched in surrealkv >= 1.2.0 which ships with surrealdb 4.0.0. SurrealKV files are written by our own embedded engine in the app data directory; we do not ingest untrusted SSTables. Remove when we move to surrealdb >= 4.0.0." },
   { id = "RUSTSEC-2026-0387", reason = "Approved exception: crypto-bigint 0.5 is pulled in by SurrealDB's WebAssembly-only jsonwebtoken rust_crypto backend; absent from Linux x86_64, Windows x86_64 and macOS arm64 release graphs. Remove when that upstream chain uses crypto-bigint >=0.7.6." },
   # User-approved 2026-11-10: bundled SQLite in libsqlite3-sys 0.37 (CVE-2026-119375). The fix
@@ -29,8 +29,8 @@ ignore = [
   # and Sovra builds on stable 1.99.1 with no backend cfg or AVX-512 target features on
   # macOS arm64, Windows x86_64 and Linux x86_64, so the serial backend always runs. The
   # 5.x copy (iroh) is already on 5.1.0; 4.1.3 arrives through jsonwebtoken in surrealdb
-  # 3.3.4, whose fix exists only in curve25519-dalek 5.x.
-  { id = "RUSTSEC-2026-0620", reason = "Approved exception: curve25519-dalek 4.1.3 via jsonwebtoken in surrealdb 3.3.4; the AVX-512 backend is never compiled (stable toolchain, no backend cfg, no AVX-512 target features). Remove when surrealdb's jsonwebtoken chain uses curve25519-dalek >= 5.1.0." },
+  # 3.3.5, whose fix exists only in curve25519-dalek 5.x.
+  { id = "RUSTSEC-2026-0620", reason = "Approved exception: curve25519-dalek 4.1.3 via jsonwebtoken in surrealdb 3.3.5; the AVX-512 backend is never compiled (stable toolchain, no backend cfg, no AVX-512 target features). Remove when surrealdb's jsonwebtoken chain uses curve25519-dalek >= 5.1.0." },
 ]
 
 [licenses]

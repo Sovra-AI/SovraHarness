@@ -11,23 +11,6 @@ not emitted.
 
 The [latest desktop release](https://github.com/Sovra-AI/SovraHarness/releases/latest) has the installers for macOS, Windows and Linux.
 
-## Company records
-
-[Issue #11](https://github.com/Sovra-AI/SovraHarness/issues/11) tracks these records. Two parts have shipped.
-
-| Part | Where it stands |
-| --- | --- |
-| Dated answers from the company's files | Shipped in v0.7.0. On Your folders, **Save this answer** keeps the file, the lines, the wording, and the day that version was read. |
-| A decision record | Shipped in [v0.8.0](https://github.com/Sovra-AI/SovraHarness/releases/tag/v0.8.0). Open **Artifacts → Decisions** or choose **Record a decision** under a chat reply. A second local account accepts the saved version. |
-| A register of outside parties | Open. One page per vendor, partner, tool, or service, with the same headings every time. |
-| Separate pieces of work, and a check before new work starts | Open. Knowledge stays inside the customer, deal, project, or team. Before new work starts, say whether the company already holds the other side. |
-| A pack that shows the working | Open. One saved pack: which computer, which model, which documents, who accepted the answer, and that the history is still kept. The company chooses the headings. |
-| A language of record, with a second language beside it | Open. |
-| A recovery plan, or a plan for stopping a product, tied to the live decisions and outside parties | Open. |
-
-Nothing in that issue is filed or treated as final until a person saves it
-and, where the record requires it, a second person accepts it.
-
 ## Groups
 
 From [Groups](groups.md).
@@ -46,6 +29,15 @@ From [Training](training.md) and [Swarm internals](swarm.md).
 - **Review the unused privacy protocols before any use.** Noise-based privacy and secure aggregation exist as library code and are not applied to desktop training. Swarm internals say that review is required before deployment.
 
 ## Files, plugins, and connections
+
+- **Plugin workspace platform verification and Wayland embedding.** The native
+  child-view adapter supports macOS, Windows and Linux X11. Verify focus, input
+  methods, accessibility, overlay ordering, network denial and process recovery on
+  each platform; add an embedding backend for GPUI's non-GTK Wayland window.
+  Package WebKitGTK and its helper processes for Linux distribution, then test
+  the AppImage on a clean machine; current packages require the system runtime.
+  Automatic workspace data migrations and package rollback are not implemented.
+  [Plugin workspaces](plugin-workspaces.md).
 
 - **A hard deadline for the document decoder.** The configured decoder timeout is not enforced without Xberg's tokio-runtime feature. Cancellation is cooperative. [Files in chat](files.md).
 - **Plugin versions beyond `major.minor.patch`.** Prerelease and range syntax are not accepted. [Plugins](plugins.md).

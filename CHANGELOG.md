@@ -4,15 +4,21 @@ All notable changes to SovraHarness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/). A push to `main` that updates the downloadable executables bumps the
 package version above the one already published on the GitHub Release and
-Velopack feed (see [README → Shipping](README.md#shipping)). A matching
+Velopack feed (see the [release guide](docs/releasing.md)). A matching
 `vX.Y.Z` tag publishes the same version. The version is never the branch
 name `main`. Installed apps do not yet check that feed.
 
 Add entries under **Unreleased** as part of the change that introduces them.
-Move them under the new version heading in the same change that bumps the
-package version.
+`cargo xtask release` moves them under the new version heading in the same
+commit that bumps the package version; a release is due once they have waited
+seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
+
+- **The status bar shows which version you have.** Its bottom left quietly reads the
+  installed version (for example "Sovra 0.10.0"), and the model moved to the bottom
+  right, where it can still be clicked to change it. The word "Ready" is gone: the bar
+  only mentions the connection when it is connecting or disconnected.
 
 - **Code: go back to any earlier request.** Each request in the conversation has a
   **Go back** arrow (once the helper is idle) that puts the files, the conversation and
@@ -54,32 +60,315 @@ package version.
   the whole patch applies or nothing does, a file edited meanwhile is never overwritten,
   and **Undo changes** puts every file back. The Files pane lists each changed file.
 
-- **Code: keep typing while the helper works.** Enter gives a message to the helper at
-  its next step (it rides on the next tool result, or the turn carries on with it), and
-  ⌘Enter waits until the turn ends and then sends it, after OpenCode's steer and queue.
-  Waiting messages show above the box with **Send now** and **Remove**; Stop keeps them
-  without letting them slip into another request.
 
-- **Code: OpenCode's built-in commands.** Type `/` in the Code box: `/init` (write or
-  improve `AGENTS.md`, using OpenCode's own request), `/review` (review uncommitted
-  changes, a commit, a branch or a PR), `/undo`, `/compact`, `/new`, `/rename`,
-  `/models`, `/agents`, `/copy` (the conversation as Markdown), `/export` (saved as a
-  Markdown file in the project and opened; never replaces a file) and `/help`. A
-  project command file with the same name still wins. The `/` menu lists up to 24
-  entries and scrolls with the box.
+- **Code: built-in commands.** Type `/` in Code for `/init`, `/review`, `/undo`, `/compact`, `/new`, `/rename`, `/models`, `/agents`, `/copy`, `/export` and `/help`. Project commands with the same name still take priority. The scrollable menu lists up to 24 choices and scrolls with the box.
 
-- **Code: answer the helper your way, and edit files yourself.** An approval card now
-  also has **Always allow** (the same kind of step stops asking in this project) and
-  **Tell it what to do instead** (decline and type what the helper should do; it
-  carries on from there). A question card takes a typed answer to any question, and a
-  question that allows several answers lets you pick more than one and press **Send
-  answers**. Files open in the Code editor can be changed: **Save** (or ⌘S / Ctrl+S)
-  appears once the tab differs from the disk, a dot marks unsaved tabs, unsaved text
-  survives switching tabs, and a save is refused with a message instead of
-  overwriting a file the helper changed in the meantime. A new feature-by-feature
-  [OpenCode parity page](docs/opencode-feature-parity.md) lists what the Code tab has
-  and what is next.
+- **Code: answer the helper your way, and edit files yourself.** Approval cards can save an
+  always-allow choice for this project or pass your correction back to the helper. Questions
+  accept typed answers and multi-select. Files open in Code can be edited and saved; unsaved
+  edits survive tab changes, and a save refuses to overwrite a newer change from the helper.
 
+- **Code: send a follow-up while the helper is working.** The Send button stays available
+  beside Stop when you have typed a message, including in a compact window. Send steers the
+  helper's next step; ⌘Enter keeps the request queued until it finishes.
+
+- **Faster pull request checks:** save compiled Rust dependencies to each pull
+  request's isolated cache so follow-up pushes can reuse them without changing
+  the cache available to the default branch.
+
+- **Plugin build fix:** keep the shipped code plugin reproducible across macOS
+  and Linux after dependency updates by normalizing Cargo’s host-dependent crate
+  metadata. The byte-for-byte source check remains required.
+
+- **Dependency audit:** re-check the existing SurrealDB advisory exceptions after
+  its patch update. The vulnerable RSA dependency is confined to its WebAssembly
+  backend and is absent from all three desktop release dependency trees. Correct
+  the exception's explanation; the advisory rules and exceptions are unchanged.
+
+- **Dependency maintenance:** apply the grouped Rust patch updates for error handling,
+  file discovery, SHA-256, property lists, bidirectional text, local storage and
+  WebAssembly execution.
+
+- **Dependency maintenance:** validate plugin schemas with jsonschema 0.63.2;
+  schema checks remain offline.
+
+- **Dependency maintenance:** update the bounded XZ and LZMA archive reader to
+  lzma-rust2 0.26.0.
+
+- **Dependency maintenance:** update the Unix terminal adapter to nix 0.32.0.
+
+- **Build maintenance:** update the pinned tool installer action to 2.90.12 and
+  Azure sign-in action to 3.1.0, keeping the existing release signing settings.
+
+- **Local service checks stay responsive:** checking or starting Docker no longer
+  holds up other connections. Pausing or removing a service cancels its check;
+  timed-out probes stop their child process, and host startup has a bounded wait.
+  Platform checks use the configured home folder and the installed Docker path.
+
+- **A database on this computer is not called ready while Docker is stopped.**
+  The Supabase card no longer says Connected from a saved connection. Sovra
+  checks that Docker is running and that the database on this computer answers.
+  If Docker is already installed and you have added that database, Sovra starts
+  Docker and then connects, with no extra step. It looks for Docker in the usual
+  install places, not only on the command path, and keeps checking the database
+  for a short while after Docker starts. If Docker is not installed, or
+  this computer needs you to open it, there is one button: **Install Docker** or
+  **Start Docker**. Installing still asks first. The same check is used for any
+  official plugin that names the program its service runs inside, and Sovra does
+  not start that program for a service you have not added.
+
+- **Code can be seen and used from your phone.** Until now a paired phone was shown
+  nothing when Sovra was on Code. Every part of the Code page now says what it is: the
+  Start page and the request waiting on it, your projects, each request and reply, each
+  step the helper takes with its change or output, a step that waits for your yes,
+  the helper's questions and their answers, its plan, what it is doing right now, the
+  files, and the file or change open in the viewer. The phone apps turn that into a Code
+  screen of their own, and screen readers on the computer read the same words.
+  - When Code asks where a new project should be saved, the folder it suggests is said
+    out loud beside the box, so a phone can show it and start there in one press.
+  - Replies, changes and command output reach a phone whole instead of being cut at
+    1,024 characters (up to 12,000 each, within one allowance per look); a text that
+    had to be cut ends with `…`. This applies to chat replies too.
+  - A helper that is still writing no longer makes the phone's **Stop**, **Allow** or
+    message box fail with "the window changed": text being written, a running clock
+    and the scrolling they cause are not a change to what can be pressed. A control
+    that appears, goes away, is renamed or changes state still is.
+  - **Choose a folder…** pressed from a phone no longer opens the computer's folder
+    window, which nobody at the phone could see or close; the page says to type the
+    folder's path instead.
+  - The current choice of how much the helper may do, the open project, the open file
+    and the open panels are now said, not only shown. Each of the project's pickers
+    (model, how much the helper thinks, language) says what it is set to.
+  - What a phone reads is written down in `docs/remote-control.md` ("Code on a phone")
+    and kept as real observations in `crates/sovra-ui/tests/fixtures/phone/`, which the
+    phone apps test against.
+
+- **Choose who does the coding: Sovra, Claude, Codex, Grok or OpenCode.** Under **More**
+  in a Code project, **Who does the coding** lists Sovra's own helper beside Claude
+  (Anthropic), Codex (OpenAI), Grok (xAI) and OpenCode. Add the one you want from **Plugins → Made by Sovra**,
+  where **Set up** installs it and **Sign in** signs you in with its maker; Sovra never
+  sees your password or key. Everything on the Code page works the same whoever codes:
+  each step and change is shown, **Ask first**, **Edits allowed**, **Plan only** and
+  **Auto** decide what may happen without asking, the same approval cards appear,
+  **Stop** stops it and **Undo** puts the files back. The helper's own model choices
+  take the place of Sovra's model picker. A helper that is not set up yet says so with
+  one button. Goals and summarising the conversation stay with Sovra's own helper.
+  Changing to another helper part-way tells it what was said so far. Sovra talks to these
+  helpers over the open Agent Client Protocol, so one piece of Sovra serves them all.
+- **Type `/coding-helper Claude` and it just works.** The new skill chooses who does
+  the coding in the open project from chat, from the Skills page or from Code's own
+  message box (`/coding-helper` on its own shows the choice). If the helper you name
+  is not on this computer yet, Sovra adds its plugin and starts its set-up in chat
+  with nothing more to press; each install step still asks first. The **Set up**
+  button under More does the same. A helper installed a moment ago is found without
+  restarting Sovra.
+- **"Ask first" means ask first, whichever helper codes.** Found by trying the real
+  helpers in the app: Grok, Codex and OpenCode can each be set to act without asking,
+  and then never gave Sovra the chance to ask you. Sovra now puts each one in its own
+  ask-before-acting mode for the conversation it opens (your own settings in those
+  programs are left alone), so Sovra's permission setting decides for all of them.
+- **A shell key with no credit no longer stops Claude, Codex or Grok.** If your shell
+  settings hold a pay-as-you-go key and its maker says it has no credit, Sovra says so
+  in one line and sends the same request again with your plan sign-in instead.
+- **Every coding helper can look things up in what Sovra remembers.** Sovra's own
+  helper searched memory by exact words only; it now searches the way chat does, by
+  meaning as well as by words, and honours the remembering switch and corrections.
+  Claude, Codex, Grok and OpenCode get the same search, shown as the same **Search memory** step
+  and never needing approval, through a tool server on this computer only that is
+  protected by a secret made fresh each time Sovra starts.
+## [0.10.0] — 2026-12-09
+
+- **Linux setup before first launch:** the download guide lists Ubuntu 24.04's
+  required system libraries, X11 session and AppImage launch steps, with recovery
+  guidance for missing-library or FUSE errors.
+
+- **Voice and plugin packaging:** preserve the microphone permission description
+  in macOS installers. Windows installers request both the workspace browser
+  and Visual C++ runtime together, with both checked in the generated package. Both
+  Voice shortcuts and interactive workspaces remain discoverable in Skills.
+
+- **Workspace confirmations fit at large text sizes.** Closing or reopening a
+  plugin workspace keeps both choices visible in a small window at 200% text.
+  The page and its unfinished work stay available through **Keep working**.
+  The shared browser visibility rule keeps confirmations and overlays in front
+  without discarding that work, and passes strict lint checks.
+
+- **Orderly Voice startup:** Voice starts publishing after the runtime is ready.
+  An unconfigured Voice adapter stays quiet until queried, preserving the normal
+  startup handshake and command replies. Both startup paths have regression coverage.
+
+- **Voice checks on every desktop:** the Skills journey uses each platform's
+  Select All shortcut when switching examples, so Linux and Windows verify
+  both speaking and listening actions instead of appending the second search.
+
+- **Reliable WhatsApp checks:** simulated links wait until the adapter installs
+  its event callback before sending messages. A gated startup regression covers
+  the race exposed by the full macOS suite; production messaging is unchanged.
+
+- **Dependency fix:** replace the withdrawn Serde 1.0.229 workspace packages
+  with 1.0.230 so the dependency audit passes without allowing yanked releases.
+
+- **Reliable contact-sync checks:** test connections signal when their callbacks
+  are installed before simulated messages arrive. A deliberately delayed start
+  covers the race exposed by full-suite validation.
+
+- **Reliable connection-limit checks:** independently verify that excess
+  connections are refused and closing an accepted connection frees its slot.
+  Delayed packets from a refused dial no longer interfere with the capacity
+  check. The connection cap, request assertions and 20-second bounds remain.
+
+- **Speak instead of typing, or listen to a message.** The official Voice plugin
+  downloads Whisper base and Kokoro only when you choose **Download Voice**.
+  Compact microphone and play icons have hover labels and accessible names.
+  Chat options open from one compact menu; Voice controls open above the microphone.
+  Setup distinguishes downloading, checking, and installation. A compact waveform
+  responds to microphone input, and quiet recordings are amplified before recognition.
+  Starting and finishing a recording act directly from the icon, including in small windows.
+  macOS permission is checked before recording, with a system prompt on first use
+  and a settings shortcut after a denial. macOS development launches use their
+  own app bundle and permission identity. Windows checks microphone consent
+  and links to its microphone privacy settings.
+  The microphone adds words to the original chat draft for review; it never
+  sends them automatically. Messages have **Read aloud**, with pause, resume,
+  stop and reading speed. Discover both tasks in Skills (`/dictate`,
+  `/read-aloud`), and turn Voice off or remove its downloads in Plugins.
+  Speech runs locally; model downloads are resumable and checksum-verified.
+
+- **Windows setup installs the runtime Sovra needs.** It now asks to install
+  Microsoft's Visual C++ runtime when it is missing, before starting Sovra.
+  Previously, a computer without that runtime could fail to open the app even
+  though installation passed on a developer's computer. Both local and release
+  packaging declare the prerequisite; release validation checks the generated
+  package. Portable and standalone downloads still need the runtime installed
+  separately. Installing a missing runtime needs internet access and may ask
+  for administrator approval or a restart.
+
+- **The rest of a company's record: outside parties, separate work, packs and
+  plans.** The **Decisions** button on Artifacts is now **Records**. It
+  opens Decisions, and a row at the top of the page leads to four new kinds of
+  record, each with a card on Skills. They work for any company; Sovra ships no
+  rules for a market, licence or industry.
+  - **Outside parties** (`/outside-parties`): one page per vendor, partner, tool or
+    service with the same headings every time (what it is, why we use it, who owns
+    it, what was checked, what is watched, what has gone wrong) and the day it
+    expires.
+  - **Pieces of work** (`/pieces-of-work`): what the company knows about one
+    customer, deal, project or team stays inside it. Only the accounts ticked on it
+    can open it; everyone else sees that it exists and whom to ask. Before a piece
+    of work is saved, Sovra reads every other open one and says whether the company
+    already holds the other side, a promise names one of the parties, or the same
+    person is in two places. A save with a clash waits until the person has read it,
+    and the record keeps what the check said. Nothing in a piece of work is fed to
+    chat, remembered or sent through Groups.
+  - **Packs** (`/packs`): one saved pack for a customer, a board, an insurer or an
+    auditor. It records the computer it was made on, the model that wrote the chat
+    reply behind each decision, the documents cited, who accepted the answer, and
+    quoted saved answers. Each time it is opened it says whether the history it
+    relied on is still kept. The company chooses the headings.
+  - **Plans** (`/plans`): a recovery plan, or a plan for stopping a product, tied to
+    decisions and outside parties. A second person accepts it. When something it is
+    tied to changes, the plan reads **Needs another look** and cannot be accepted
+    until a new version is saved.
+  - **Record settings** (`/record-language`): the language that counts as the
+    record, a second language that sits beside it under every heading, this
+    computer's name, and the pack headings.
+
+  Every record keeps its earlier versions, is ended with a reason instead of being
+  deleted, and refuses a save from a stale page. **Record a decision** under a chat
+  reply now also keeps the model that wrote the reply. The local database moves to
+  schema version 15, which adds one table and changes no saved work. This completes
+  [issue #11](https://github.com/Sovra-AI/SovraHarness/issues/11). See
+  [Company records](docs/company-records.md).
+- Group-runtime checks retain a group list received before a roster update,
+  so release validation does not depend on which event arrives first. The
+  fixture still waits for fresh state after another command and keeps its
+  existing time limits and assertions.
+
+- Update Serde to 1.0.230 after the registry withdrew 1.0.229, keeping dependency
+  validation on a supported patch release.
+
+- Security regression checks no longer dump account details, password hashes,
+  chat prompts or company records in the flagged test failure messages. The
+  development queue test uses the bounded, authenticated client, and audit-history
+  fixtures name their content revision explicitly. Deterministic test credentials
+  remain available for validation.
+
+- Release preparation also recognizes removal-only batches. Removing a
+  capability needs a minor version before 1.0 and an explicit compatibility
+  decision afterward, even when the commit has no breaking-change marker.
+
+- Release candidates can build installers for all three platforms through a
+  manual Release workflow run without publishing a tag, release or update feed.
+  Each executable is smoke-tested before packaging without opening user data.
+
+- **Release preparation checks what people can actually download.** A daily
+  GitHub check prepares one release pull request when fixes are due or a feature
+  batch has waited seven days. It checks the published installers and update
+  feeds, passing CI for the current main commit, and any release already in
+  progress. It never merges or publishes. Offline status distinguishes recorded
+  versions from verified publication; published files are never replaced.
+  `cargo xtask release` prepares the version, lockfile and changelog together;
+  `cargo xtask check-release` checks their consistency. Offline release status
+  remains available in `cargo xtask ci`, and the release download page uses this
+  changelog for its notes. Watcher setup and hold controls are in the
+  [release guide](docs/releasing.md).
+- **Interactive plugin workspaces.** Plugins can include a reviewed, local
+  HTML/CSS/JavaScript interface with checked assets, versioned messages, private
+  saved state, direct calls to their own approved tools, and immediate workspace
+  revocation. Plugins includes offline sample price-chart and project-board
+  workspaces; Skills and `/workspaces` lead to the same controls. Saved data stays
+  after removal, and **Save a copy** keeps it in saved work. Keyboard focus follows
+  moved tasks and watchlist changes, while background saves respect focus elsewhere.
+  The native backend
+  supports macOS, Windows and Linux X11; Windows installers provision WebView2.
+  Linux requires the WebKitGTK system runtime; bundled Linux dependencies and
+  Wayland remain open work.
+
+- **A coding project started from chat asks where to save it first.** Ask chat
+  to build something, or type `/goal` with something to do, and Code opens on
+  **Where should this be saved?** with a new folder of its own already suggested
+  (under `Sovra Projects`, named after your words, never one that already
+  exists). Press **Start here**, type another place, or choose a folder; nothing
+  is made until you do. **Keep working on …** is still there for when you did
+  mean the project that was open.
+- **Fixed: a `/goal` typed in chat started in whichever project was open.** It
+  now waits for its own folder like any other new work. `/goal pause`, `resume`,
+  `continue` and `clear` still go to the open project, because they are about it.
+- **Fixed: a request from chat could land in an old project.** The Start page
+  now gives way only to the project you choose there. A project that opens
+  without being chosen stays behind it, and going back to the open project with
+  **New** leaves your words in its box unsent.
+
+- **For contributors:** coding agents follow one worktree-first workflow in
+  `AGENTS.md`, with shared engineering rules across Codex, Claude Code, Cursor,
+  Gemini CLI, Copilot and other compatible tools. The development guide explains
+  how each tool loads the rules and how to verify the task's worktree before edits.
+  The shared product principles require ease of use for people with no technical
+  knowledge, deliberate review of the complete UI/UX, constructive pushback when
+  a better approach exists, and Skills-page discovery plus working `/<skill>`
+  shortcuts for meaningful user-facing capabilities.
+
+- **Phone control shows the window from slow mobile links too.** A reply is given 20
+  more seconds per MiB to reach the phone instead of a flat 5 seconds, on top of the
+  smaller window description below. A phone that could say hello but never received
+  the snapshot of a busy window over a slow relay, and so showed no chats, no messages
+  and no schedules, now receives it.
+
+- **Phones can read your chats, messages, schedules and skills directly.** A new
+  `data` request on the phone protocol answers from this computer's records instead
+  of the window, so a phone shows every chat, a whole conversation (page by page) and
+  all schedules whatever the window is doing: before, the phone could only read what
+  was drawn, so older messages were missing, the chat list disappeared when the
+  window was narrow, and a page had to be open on the computer to be read. The phone
+  apps need an update to use it; the snapshot stays for driving controls.
+
+- **A new front page for the project.** The README is now a short page anyone can
+  follow: what Sovra is in one sentence, real pictures of the app, a download button
+  for each system, and four plain sections (it's yours, share what you know, add
+  plugins, train your own AI). The detail it used to carry moved into the guides: how
+  the Code workspace works (how much the helper asks, approval cards, settings files,
+  running without a window) is in the [Code tab guide](docs/code-tab.md#working-in-the-code-workspace),
+  and installing a release is in [Getting started](docs/getting-started.md#install-sovra).
 - **Auto in Code stops asking about every step.** With **Auto** chosen, the helper
   still asked before every read, list, search and command that touched a folder
   outside the project, so a project that needed to look at two other folders asked
@@ -4068,3 +4357,13 @@ Initial import of the native Rust desktop harness.
   deps), `clippy.toml`, workspace-level lints, pinned Rust 1.99.1.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
+
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.9.0...v0.10.0
+[0.9.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.4.1...v0.6.0
+[0.4.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.3.0...v0.4.1
+[0.3.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/Sovra-AI/SovraHarness/releases/tag/v0.2.0

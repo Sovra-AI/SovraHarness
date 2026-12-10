@@ -41,6 +41,7 @@ pub mod pool;
 mod protocol;
 pub mod providers;
 pub mod raspberry_pi;
+pub mod records;
 pub mod remote_control;
 pub mod research;
 mod routing;
@@ -59,6 +60,7 @@ pub mod text_search;
 mod time_zone;
 mod tool_calls;
 pub mod training;
+pub mod voice;
 mod web_search;
 pub mod work;
 mod workspace;
@@ -83,8 +85,9 @@ pub use chat_history::{group_threads_in, recency_bucket_in};
 pub use citations::sources_footer;
 pub use coding::{
     CODING_AGENT_ID, CODING_SKILL, CodeWorkspace, CodingRequest, SavedCode, accept_code_path,
-    classify_coding_request, coding_title, is_coding_skill, language_for_path,
-    opens_code_workspace, package_code, skill_requests_coding, starts_coding_run,
+    classify_coding_request, coding_title, is_coding_skill, is_project_folder_name,
+    language_for_path, opens_code_workspace, package_code, project_folder_name,
+    skill_requests_coding, starts_coding_run,
 };
 pub use connection_catalogue::{
     CatalogueCard, CatalogueKind, CatalogueSources, ConnectionCatalogue, KindCopy, LinkPhase,

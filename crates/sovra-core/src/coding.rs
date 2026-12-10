@@ -98,6 +98,125 @@ pub fn classify_coding_request(text: &str) -> CodingRequest {
     }
 }
 
+/// Longest folder name suggested for a new project.
+pub const MAX_PROJECT_FOLDER_NAME: usize = 40;
+/// The name suggested when the request has no usable words.
+pub const DEFAULT_PROJECT_FOLDER_NAME: &str = "new-project";
+
+/// A short folder name for the new project a request from chat starts, taken from
+/// its own words: `Build a website for our garden club` gives `website-garden-club`.
+///
+/// It is only a suggestion the person sees and can change before anything is made.
+/// The result always passes [`is_project_folder_name`].
+pub fn project_folder_name(request: &str) -> String {
+    // Words that say nothing about what is being made.
+    const FILLER: &[&str] = &[
+        "a",
+        "an",
+        "the",
+        "for",
+        "our",
+        "my",
+        "your",
+        "me",
+        "i",
+        "we",
+        "you",
+        "to",
+        "of",
+        "and",
+        "or",
+        "that",
+        "this",
+        "it",
+        "is",
+        "in",
+        "on",
+        "with",
+        "please",
+        "can",
+        "could",
+        "would",
+        "want",
+        "need",
+        "like",
+        "so",
+        "some",
+        "new",
+        "goal",
+        "code",
+        "project",
+        "build",
+        "make",
+        "create",
+        "write",
+        "fix",
+        "change",
+        "update",
+        "add",
+        "generate",
+        "implement",
+        "develop",
+        "start",
+        "help",
+        "let",
+        "us",
+        "lets",
+    ];
+    const WORDS: usize = 3;
+    let lower = request.to_lowercase();
+    let mut name = String::new();
+    let mut taken = 0;
+    for word in lower
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty() && !FILLER.contains(word))
+    {
+        let joined = usize::from(!name.is_empty()) + word.chars().count();
+        if taken == WORDS {
+            break;
+        }
+        // A word that would not fit is left out; a shorter one after it may fit.
+        if name.chars().count() + joined > MAX_PROJECT_FOLDER_NAME {
+            continue;
+        }
+        if !name.is_empty() {
+            name.push('-');
+        }
+        name.push_str(word);
+        taken += 1;
+    }
+    if name.is_empty() {
+        return DEFAULT_PROJECT_FOLDER_NAME.to_owned();
+    }
+    if is_reserved_device_name(&name) {
+        name.push_str("-project");
+    }
+    name
+}
+
+/// Whether `name` is safe as one new folder inside the projects folder: a single
+/// plain name that cannot climb out of it or collide with a device name.
+pub fn is_project_folder_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= MAX_PROJECT_FOLDER_NAME + "-project".len()
+        && name.chars().all(|ch| ch.is_alphanumeric() || ch == '-')
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && !is_reserved_device_name(name)
+}
+
+/// Names Windows keeps for devices, which cannot be folders there.
+fn is_reserved_device_name(name: &str) -> bool {
+    const DEVICES: &[&str] = &["con", "prn", "aux", "nul"];
+    let lower = name.to_lowercase();
+    DEVICES.contains(&lower.as_str())
+        || ["com", "lpt"].iter().any(|port| {
+            lower
+                .strip_prefix(port)
+                .is_some_and(|n| n.len() == 1 && n.chars().all(|ch| ch.is_ascii_digit()))
+        })
+}
+
 fn normalize_request(text: &str) -> String {
     let lower = text.to_lowercase().replace(['-', '—', '_'], " ");
     let mut out = String::with_capacity(lower.len());
@@ -514,6 +633,61 @@ pub fn accept_code_path(path: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_suggests_a_short_safe_folder_name_for_its_new_project() {
+        for (request, name) in [
+            ("Build a website for our garden club", "website-garden-club"),
+            (
+                "/goal I want to build a deck that explains the power of Sovra",
+                "deck-explains-power",
+            ),
+            ("Please make a one-page site", "one-page-site"),
+            ("Écris un programme pour l'école", "écris-un-programme"),
+            // Nothing usable, or only words that climb folders: the plain default.
+            ("", "new-project"),
+            ("Build it for me", "new-project"),
+            ("../../etc", "etc"),
+            ("make ..", "new-project"),
+            // A device name on Windows cannot be a folder there.
+            ("build con", "con-project"),
+            ("make com1", "com1-project"),
+        ] {
+            let suggested = project_folder_name(request);
+            assert_eq!(suggested, name, "{request}");
+            assert!(is_project_folder_name(&suggested), "{suggested}");
+        }
+        // A very long word does not make a very long folder name.
+        let long = project_folder_name(&format!("build {} shop", "w".repeat(80)));
+        assert_eq!(long, "shop");
+        let wordy = project_folder_name("supercalifragilistic expialidocious antidisestablishment");
+        assert!(wordy.chars().count() <= MAX_PROJECT_FOLDER_NAME, "{wordy}");
+        assert!(is_project_folder_name(&wordy));
+    }
+
+    #[test]
+    fn only_one_plain_folder_name_is_accepted_for_a_new_project() {
+        for name in ["website-garden-club", "shop", "école-2026"] {
+            assert!(is_project_folder_name(name), "{name}");
+        }
+        for name in [
+            "",
+            ".",
+            "..",
+            "a/b",
+            "a\\b",
+            "/etc",
+            "~",
+            "-rf",
+            "trailing-",
+            "has space",
+            "nul",
+            "COM1",
+            &"x".repeat(MAX_PROJECT_FOLDER_NAME + 20),
+        ] {
+            assert!(!is_project_folder_name(name), "{name}");
+        }
+    }
 
     #[test]
     fn coding_skill_is_the_file_writing_shortcut() {

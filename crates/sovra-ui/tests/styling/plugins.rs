@@ -7,6 +7,136 @@ use sovra_core::{
     },
 };
 
+#[gpui_kit::test]
+fn workspace_samples_require_review_and_open_at_supported_sizes(cx: &mut TestAppContext) {
+    use sovra_core::plugins::{WorkspaceCommand, WorkspaceEvent, WorkspaceExample};
+    for (width, height, scale) in [
+        (640., 420., 100),
+        (2560., 1440., 100),
+        (640., 420., 200),
+        (2560., 1440., 200),
+    ] {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let (client, commands, events) = Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                Theme::change(mode, None, cx);
+                design::set_interface_scale(
+                    sovra_core::models::InterfaceScale::from_percent(scale),
+                    cx,
+                );
+            });
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let shell = cx.new(|cx| Shell::new(0, window, cx));
+                shell.update(cx, |shell, cx| {
+                    shell.select_tab(sovra_core::NavTab::Plugins, cx);
+                });
+                Root::new(shell, window, cx)
+            });
+            let example = WorkspaceExample::ProjectBoard;
+            let (entry, bytes) = example.package().unwrap();
+            let package = entry.verify_package(&bytes).unwrap();
+            let mut library = PluginLibrary {
+                catalog_url: None,
+                installed: vec![InstalledPlugin {
+                    entry: entry.clone(),
+                    catalog_url: example.url().into(),
+                    enabled: false,
+                    github: None,
+                }],
+            };
+            events
+                .send_blocking(Event::Plugins(PluginEvent::Loaded(library.clone())))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, ("plugin-workspace-example", 1usize), cx);
+                window.click(("plugin-workspace-example", 1usize), cx);
+            })
+            .unwrap();
+            assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command, Command::Plugins(PluginCommand::Inspect { id }) if id == entry.id)));
+            events
+                .send_blocking(Event::Plugins(PluginEvent::Details {
+                    id: entry.id.clone(),
+                    package: package.clone(),
+                }))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, ("plugin-code-allow", 0usize), cx);
+                window.click(("plugin-code-allow", 0usize), cx);
+            })
+            .unwrap();
+            assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command, Command::Plugins(PluginCommand::AllowCode { id, package_sha256 }) if id == entry.id && package_sha256 == entry.sha256)));
+            library.installed[0].enabled = true;
+            events
+                .send_blocking(Event::Plugins(PluginEvent::Loaded(library)))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            let request_id = std::iter::from_fn(|| commands.try_recv().ok())
+                .find_map(|command| match command {
+                    Command::Plugins(PluginCommand::Workspace(WorkspaceCommand::Open {
+                        request_id,
+                        ..
+                    })) => Some(request_id),
+                    _ => None,
+                })
+                .expect("approved example opens through the runtime");
+            events
+                .send_blocking(Event::Plugins(PluginEvent::Workspace(
+                    WorkspaceEvent::Opened {
+                        request_id,
+                        session: 7,
+                        plugin_id: entry.id.clone(),
+                        package_sha256: entry.sha256,
+                        workspace: std::sync::Arc::new(package.workspace.unwrap()),
+                    },
+                )))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                for id in ["plugin-workspace-back", "plugin-workspace-reopen"] {
+                    let bounds = window.find(id).bounds();
+                    assert!(bounds.left() >= px(0.) && bounds.right() <= px(width));
+                    assert!(bounds.top() >= px(0.) && bounds.bottom() <= px(height));
+                }
+                for trigger in ["plugin-workspace-back", "plugin-workspace-reopen"] {
+                    window.click(trigger, cx);
+                    window.render_frame(cx);
+                    for id in ["plugin-workspace-confirm-exit", "plugin-workspace-keep"] {
+                        let bounds = window.find(id).bounds();
+                        assert!(bounds.size.width > px(0.) && bounds.size.height > px(0.));
+                        assert!(
+                            bounds.left() >= px(0.) && bounds.right() <= px(width),
+                            "{id} is outside the window after {trigger} at {scale}% {mode:?}: {bounds:?}"
+                        );
+                        assert!(
+                            bounds.top() >= px(0.) && bounds.bottom() <= px(height),
+                            "{id} is outside the window after {trigger} at {scale}% {mode:?}: {bounds:?}"
+                        );
+                    }
+                    assert!(window.try_find("plugin-workspace-view").is_none());
+                    window.click("plugin-workspace-keep", cx);
+                    window.render_frame(cx);
+                    assert!(window.try_find("plugin-workspace-view").is_some());
+                    assert!(window.find(trigger).bounds().size.width > px(0.));
+                }
+                window.remove_window();
+            })
+            .unwrap();
+        }
+    }
+}
+
 fn reveal(
     window: &mut gpui_kit::Window,
     id: impl Into<gpui_kit::ElementId>,
@@ -231,6 +361,7 @@ fn github_plugin() -> InstalledPlugin {
         ],
         manifests: Vec::new(),
         module: None,
+        workspace_assets: std::collections::BTreeMap::default(),
         left_out: Vec::new(),
     };
     let (entry, _, pin) = snapshot.package().expect("package");
@@ -631,6 +762,7 @@ fn code_plugin() -> (InstalledPlugin, sovra_core::plugins::PluginPackage) {
             include_bytes!("../../../../sovra-plugin.json").to_vec(),
         )],
         module: Some(include_bytes!("../../../../plugin.wasm").to_vec()),
+        workspace_assets: std::collections::BTreeMap::default(),
         left_out: Vec::new(),
     };
     let (entry, bytes, pin) = snapshot
@@ -755,6 +887,7 @@ fn official_plugin(enabled: bool) -> (InstalledPlugin, sovra_core::plugins::Plug
         ],
         manifests: Vec::new(),
         module: None,
+        workspace_assets: std::collections::BTreeMap::default(),
         left_out: Vec::new(),
     };
     let (entry, bytes, pin) = snapshot.package().expect("package");
@@ -896,6 +1029,7 @@ fn installed_official(
         ],
         manifests: Vec::new(),
         module: None,
+        workspace_assets: std::collections::BTreeMap::default(),
         left_out: Vec::new(),
     };
     let (entry, bytes, pin) = snapshot.package().expect("package");
@@ -1003,8 +1137,8 @@ fn an_official_plugin_with_a_service_offers_connect_first_then_says_connected(
             "Connect sends the service's name and address, with no secret"
         );
 
-        // The Connections state says it is connected; the card says so too and the
-        // connect button no longer opens anything.
+        // A saved Connected phase is not a fresh check. Until the host and the
+        // service have both answered, the card does not say Connected.
         events
             .send_blocking(Event::Mcp(McpEvent::Upsert(McpService {
                 id: "supabase".into(),
@@ -1015,6 +1149,39 @@ fn an_official_plugin_with_a_service_offers_connect_first_then_says_connected(
                 tools: Vec::new(),
                 ..McpService::default()
             })))
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        shell.update(cx, |shell, cx| {
+            shell.select_tab(sovra_core::NavTab::Plugins, cx);
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, ("plugin-official-host", index), cx);
+            let words = window
+                .find(("plugin-official-host", index))
+                .label()
+                .unwrap_or("")
+                .to_owned();
+            assert!(
+                !words.contains("Connected"),
+                "saved phase alone must not say connected: {words}"
+            );
+            assert!(
+                window
+                    .try_find(("plugin-official-connect", index))
+                    .is_none()
+            );
+        })
+        .unwrap();
+        events
+            .send_blocking(Event::Mcp(McpEvent::LocalService(
+                sovra_core::plugins::LocalServiceReport {
+                    address: connection.address.into(),
+                    host: sovra_core::plugins::HostProbe::Running,
+                    service: sovra_core::plugins::ServiceProbe::Answering,
+                },
+            )))
             .unwrap();
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(16));
@@ -1043,6 +1210,234 @@ fn an_official_plugin_with_a_service_offers_connect_first_then_says_connected(
     }
 }
 
+#[gpui_kit::test]
+fn a_saved_supabase_connection_waits_for_docker_and_the_service(cx: &mut TestAppContext) {
+    use sovra_core::mcp::{McpEvent, McpPhase, McpService};
+    use sovra_core::plugins::{HostProbe, LocalServiceReport, ServiceProbe};
+
+    let (index, official) = with_connection();
+    let connection = official.connection.expect("a connection");
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| {
+        sovra_ui::init(client, cx);
+        Theme::change(ThemeMode::Light, None, cx);
+        design::set_interface_scale(sovra_core::models::InterfaceScale::from_percent(100), cx);
+    });
+    let mut shell = None;
+    let window = cx.open_window(size(px(640.), px(420.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        view.update(cx, |shell, cx| {
+            shell.select_tab(sovra_core::NavTab::Plugins, cx);
+        });
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.expect("shell view");
+    let (plugin, package) = installed_official(index, true);
+    events
+        .send_blocking(Event::Plugins(PluginEvent::Loaded(PluginLibrary {
+            catalog_url: None,
+            installed: vec![plugin],
+        })))
+        .unwrap();
+    events
+        .send_blocking(Event::Skills(sovra_core::skills::SkillEvent::Loaded {
+            skills: package.skills(true),
+            issues: Vec::new(),
+        }))
+        .unwrap();
+    events
+        .send_blocking(Event::Mcp(McpEvent::Upsert(McpService {
+            id: "supabase".into(),
+            name: connection.name.into(),
+            address: connection.address.into(),
+            phase: McpPhase::Connected,
+            message: String::new(),
+            tools: Vec::new(),
+            ..McpService::default()
+        })))
+        .unwrap();
+
+    let report = |host, service| {
+        Event::Mcp(McpEvent::LocalService(LocalServiceReport {
+            address: connection.address.into(),
+            host,
+            service,
+        }))
+    };
+    let show = |cx: &mut TestAppContext,
+                shell: &gpui_kit::Entity<Shell>,
+                events: &async_channel::Sender<Event>,
+                event: Event| {
+        events.send_blocking(event).unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        shell.update(cx, |shell, cx| {
+            shell.select_tab(sovra_core::NavTab::Plugins, cx);
+        });
+    };
+    let host_words = |window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+        reveal(window, ("plugin-official-host", index), cx);
+        window
+            .find(("plugin-official-host", index))
+            .label()
+            .unwrap_or("")
+            .to_owned()
+    };
+
+    // Installed and stopped, and Sovra can start it: no extra choice, not Connected.
+    show(
+        cx,
+        &shell,
+        &events,
+        report(HostProbe::Stopped { can_start: true }, ServiceProbe::Silent),
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        let words = host_words(window, cx);
+        assert!(words.contains("Docker"), "{words}");
+        assert!(words.contains("has to start"), "{words}");
+        assert!(!words.to_ascii_lowercase().contains("connected"), "{words}");
+        assert!(
+            window
+                .try_find(("plugin-official-connect", index))
+                .is_none()
+        );
+        assert!(
+            window
+                .try_find(("plugin-official-host-action", index))
+                .is_none()
+        );
+    })
+    .unwrap();
+
+    // Host up, service silent: still not Connected.
+    show(
+        cx,
+        &shell,
+        &events,
+        report(HostProbe::Running, ServiceProbe::Silent),
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        let words = host_words(window, cx);
+        assert!(words.contains("not answering"), "{words}");
+        assert!(
+            window
+                .try_find(("plugin-official-connect", index))
+                .is_none()
+        );
+    })
+    .unwrap();
+
+    // Both checks passed: Connected, and only then.
+    show(
+        cx,
+        &shell,
+        &events,
+        report(HostProbe::Running, ServiceProbe::Answering),
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal(window, ("plugin-official-connect", index), cx);
+        let label = window
+            .find(("plugin-official-connect", index))
+            .label()
+            .unwrap_or("")
+            .to_owned();
+        assert!(
+            label.to_ascii_lowercase().contains("connected"),
+            "ready only after both checks: {label}"
+        );
+        assert!(
+            window
+                .try_find(("plugin-official-host-action", index))
+                .is_none()
+        );
+    })
+    .unwrap();
+
+    // The computer needs the person to open Docker: one Start Docker action.
+    show(
+        cx,
+        &shell,
+        &events,
+        report(
+            HostProbe::Stopped { can_start: false },
+            ServiceProbe::Silent,
+        ),
+    );
+    while commands.try_recv().is_ok() {}
+    cx.update_window(window.into(), |_, window, cx| {
+        let words = host_words(window, cx);
+        assert!(!words.to_ascii_lowercase().contains("connected"), "{words}");
+        reveal(window, ("plugin-official-host-action", index), cx);
+        assert_eq!(
+            window.find(("plugin-official-host-action", index)).label(),
+            Some("Start Docker")
+        );
+        assert!(
+            window
+                .try_find(("plugin-official-connect", index))
+                .is_none()
+        );
+        window.click(("plugin-official-host-action", index), cx);
+    })
+    .unwrap();
+    assert!(
+        std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+            command,
+            Command::Mcp(sovra_core::mcp::McpCommand::StartLocalHost { address })
+                if address == connection.address
+        )),
+        "Start Docker starts the installed host without another question"
+    );
+    show(
+        cx,
+        &shell,
+        &events,
+        report(HostProbe::Running, ServiceProbe::Answering),
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal(window, ("plugin-official-connect", index), cx);
+        assert!(
+            window
+                .find(("plugin-official-connect", index))
+                .label()
+                .unwrap_or("")
+                .to_ascii_lowercase()
+                .contains("connected")
+        );
+    })
+    .unwrap();
+
+    // Not installed: one Install Docker action, which opens the setup skill.
+    show(
+        cx,
+        &shell,
+        &events,
+        report(HostProbe::Missing, ServiceProbe::Silent),
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal(window, ("plugin-official-host-action", index), cx);
+        assert_eq!(
+            window.find(("plugin-official-host-action", index)).label(),
+            Some("Install Docker")
+        );
+        assert!(
+            window
+                .try_find(("plugin-official-connect", index))
+                .is_none()
+        );
+        window.click(("plugin-official-host-action", index), cx);
+        assert_eq!(
+            shell.read(cx).workspace().active_tab,
+            sovra_core::NavTab::Chat,
+            "Install Docker opens the setup skill, which asks before it installs"
+        );
+        window.remove_window();
+    })
+    .unwrap();
+}
+
 /// An official board plugin as it is once installed and on.
 fn installed_board_plugin(index: usize) -> InstalledPlugin {
     let official = &sovra_core::plugins::OFFICIAL_PLUGINS[index];
@@ -1061,6 +1456,7 @@ fn installed_board_plugin(index: usize) -> InstalledPlugin {
         ],
         manifests: Vec::new(),
         module: None,
+        workspace_assets: std::collections::BTreeMap::default(),
         left_out: Vec::new(),
     };
     let (entry, _, pin) = snapshot.package().expect("package");

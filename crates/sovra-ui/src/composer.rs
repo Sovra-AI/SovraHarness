@@ -3,8 +3,8 @@
 //! Enter sends, Shift+Enter adds a line, Stop cancels.
 
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _,
-    button::ButtonVariants as _, h_flex, input::Textarea, v_flex,
+    ActiveTheme as _, Disableable as _, IconName, Selectable as _, button::ButtonVariants as _,
+    h_flex, input::Textarea, popover::Popover, v_flex,
 };
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, Context, InteractiveElement as _, IntoElement,
@@ -242,63 +242,57 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 )
         }))
         .children(crate::team_view::composer_team_note(shell, cx))
-        .child(render_thinking(shell, cx))
+        .children(crate::voice_view::recording_strip(shell, cx))
         .child(
-            bar.child(
-                design::round_icon_button("composer-add-files", c.send_size)
-                    .ghost()
-                    .icon(gpui_kit::component::Icon::new(
-                        gpui_kit::assets::IconName::Paperclip,
-                    ))
-                    .accessibility_label(design::chrome(cx, ChromeKey::ChatAddFiles))
-                    .on_click(cx.listener(|shell, _, window, cx| shell.choose_files(window, cx))),
-            )
-            .child(
-                div()
-                    .id("chat-composer-input")
-                    .test_support()
-                    .flex_1()
-                    .min_w_0()
-                    .py(t.space.compact)
-                    .child(
-                        Textarea::new(composer_input)
-                            .token(move |token, _, cx| {
-                                let Some((_, title, icon)) = selected_skill
-                                    .as_ref()
-                                    .filter(|(range, _, _)| *range == token.range())
-                                else {
-                                    return div()
-                                        .child(token.token().text().clone())
-                                        .into_any_element();
-                                };
-                                let mut pill = crate::widgets::skill_pill::pill(
-                                    "composer-skill-pill",
-                                    title,
-                                    *icon,
-                                    cx,
-                                )
-                                .h(token.line_height())
-                                .max_w(token.available_width());
-                                if token.is_selected() {
-                                    pill = pill.bg(cx.theme().selection);
-                                }
-                                pill.into_any_element()
-                            })
-                            .aria_label(design::chrome(cx, ChromeKey::ChatComposerA11y))
-                            .appearance(false)
-                            .bordered(false),
-                    ),
-            )
-            .child(crate::team_view::composer_team_button(shell, cx))
-            .children(generating.then(|| {
-                design::round_icon_button("composer-stop-btn", c.send_size)
-                    .icon(IconName::Square)
-                    .accessibility_label(design::chrome(cx, ChromeKey::ChatStop))
-                    .bg(cx.theme().danger)
-                    .text_color(cx.theme().danger_foreground)
-                    .on_click(cx.listener(|shell, _, window, cx| shell.stop_generating(window, cx)))
-            }))
-            .child(send),
+            bar.child(render_options(shell, cx))
+                .child(
+                    div()
+                        .id("chat-composer-input")
+                        .test_support()
+                        .flex_1()
+                        .min_w_0()
+                        .py(t.space.compact)
+                        .child(
+                            Textarea::new(composer_input)
+                                .token(move |token, _, cx| {
+                                    let Some((_, title, icon)) = selected_skill
+                                        .as_ref()
+                                        .filter(|(range, _, _)| *range == token.range())
+                                    else {
+                                        return div()
+                                            .child(token.token().text().clone())
+                                            .into_any_element();
+                                    };
+                                    let mut pill = crate::widgets::skill_pill::pill(
+                                        "composer-skill-pill",
+                                        title,
+                                        *icon,
+                                        cx,
+                                    )
+                                    .h(token.line_height())
+                                    .max_w(token.available_width());
+                                    if token.is_selected() {
+                                        pill = pill.bg(cx.theme().selection);
+                                    }
+                                    pill.into_any_element()
+                                })
+                                .aria_label(design::chrome(cx, ChromeKey::ChatComposerA11y))
+                                .appearance(false)
+                                .bordered(false),
+                        ),
+                )
+                .child(crate::voice_view::microphone(shell, cx))
+                .children(generating.then(|| {
+                    design::round_icon_button("composer-stop-btn", c.send_size)
+                        .icon(IconName::Square)
+                        .accessibility_label(design::chrome(cx, ChromeKey::ChatStop))
+                        .bg(cx.theme().danger)
+                        .text_color(cx.theme().danger_foreground)
+                        .on_click(
+                            cx.listener(|shell, _, window, cx| shell.stop_generating(window, cx)),
+                        )
+                }))
+                .child(send),
         )
         .children(render_hint(shell, has_files, cx))
 }
@@ -434,11 +428,37 @@ fn render_help_hint(session_id: &str, cx: &Context<Shell>) -> impl IntoElement +
         .into_any_element()
 }
 
-/// The six saved thinking levels, on the message box so My AIs cannot drift.
-///
-/// One scrolling row stays a single control tall. Wrapped rows of these labels
-/// pushed the send button off a small window at 200% text size.
-fn render_thinking(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+/// Native popovers keep secondary controls reachable without a permanent toolbar.
+fn render_options(shell: &Shell, cx: &Context<Shell>) -> impl IntoElement + use<> {
+    let view = cx.entity().downgrade();
+    let t = design::tokens(cx);
+    Popover::new("composer-options-popover")
+        .anchor(gpui_kit::Anchor::BottomLeft)
+        .open(shell.chat.composer_options_open)
+        .on_open_change(cx.listener(|shell, open, _, cx| {
+            shell.chat.composer_options_open = *open;
+            if *open {
+                shell.skill_menu.dismissed = true;
+                shell.voice.open = false;
+            }
+            shell.refresh(cx);
+        }))
+        .trigger(
+            design::round_icon_button("composer-options", t.chat.send_size)
+                .ghost()
+                .icon(IconName::Plus)
+                .tooltip("Attachments, helpers and thinking")
+                .accessibility_label("Chat options"),
+        )
+        .content(move |_, _, cx| {
+            view.update(cx, |shell, cx| {
+                render_options_content(shell, cx).into_any_element()
+            })
+            .unwrap_or_else(|_| div().into_any_element())
+        })
+}
+
+fn render_options_content(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let current = shell.ai_tiers().read(cx).shown_chat_thinking(cx);
     let sorting_on = shell
@@ -449,20 +469,42 @@ fn render_thinking(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement +
         .tier_routing
         .enabled;
     v_flex()
-        .w_full()
-        .min_w_0()
-        .flex_shrink_0()
+        .id("composer-options-content")
+        .test_support()
+        .w(t.layout.composer_menu_width)
+        .max_h(if shell.short_window {
+            t.layout.composer_menu_compact_max_height
+        } else {
+            t.layout.composer_menu_max_height
+        })
+        .min_h_0()
+        .overflow_y_scroll()
         .gap(t.space.compact)
         .child(
-            h_flex()
+            design::button("composer-add-files", "Attach files", cx)
+                .ghost()
+                .w_full()
+                .justify_start()
+                .icon(gpui_kit::assets::IconName::Paperclip)
+                .accessibility_label(design::chrome(cx, ChromeKey::ChatAddFiles))
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.chat.composer_options_open = false;
+                    shell.choose_files(window, cx);
+                })),
+        )
+        .child(crate::team_view::composer_team_button(shell, cx))
+        .child(
+            div()
+                .mt(t.space.small)
+                .sovra_text(TextRole::Caption, cx)
+                .child("Thinking"),
+        )
+        .child(
+            v_flex()
                 .id("composer-thinking")
                 .test_support()
                 .w_full()
                 .min_w_0()
-                .flex_nowrap()
-                .overflow_x_scroll()
-                .items_center()
-                .gap(t.space.small)
                 .aria_label(current.label())
                 .children(
                     ThinkingLevel::ALL
@@ -471,20 +513,21 @@ fn render_thinking(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement +
                         .enumerate()
                         .map(|(index, level)| {
                             design::button(("composer-thinking-option", index), level.label(), cx)
-                                .small()
-                                .flex_shrink_0()
-                                .min_h(t.layout.compact_control_height)
+                                .ghost()
+                                .w_full()
+                                .justify_start()
                                 .selected(level == current)
                                 .toggled(level == current)
                                 .accessibility_label(level.label())
                                 .on_click(cx.listener(move |shell, _, window, cx| {
+                                    shell.chat.composer_options_open = false;
                                     shell.choose_chat_thinking(level, window, cx);
                                 }))
                         }),
                 ),
         )
-        .when(sorting_on, |row| {
-            row.child(
+        .when(sorting_on, |menu| {
+            menu.child(
                 div()
                     .id("composer-thinking-note")
                     .test_support()
