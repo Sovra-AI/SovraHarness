@@ -3873,7 +3873,7 @@ fn a_missing_helper_is_installed_with_one_press_at_every_size(cx: &mut TestAppCo
             reveal(window, "code-strip-scroll", "code-helper-install", cx);
             let button = window.find("code-helper-install");
             assert_eq!(button.label(), Some("Installing…"));
-            assert!(button.disabled());
+            assert_eq!(button.disabled(), Some(true));
             reveal(window, "code-strip-scroll", "code-helper-hint", cx);
             assert_eq!(
                 window.find("code-helper-hint").label(),
@@ -3902,7 +3902,7 @@ fn a_missing_helper_is_installed_with_one_press_at_every_size(cx: &mut TestAppCo
             reveal(window, "code-strip-scroll", "code-helper-install", cx);
             let button = window.find("code-helper-install");
             assert_eq!(button.label(), Some("Try again"));
-            assert!(!button.disabled());
+            assert_ne!(button.disabled(), Some(true));
         })
         .unwrap();
         // Installed: the button goes and the helper is ready for its first request.
