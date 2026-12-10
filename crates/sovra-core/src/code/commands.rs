@@ -33,6 +33,9 @@ pub struct SlashCommand {
 pub enum SlashCommandSource {
     Project,
     Global,
+    /// A prompt of a connected service (MCP `prompts/list`), run as
+    /// `/<service>:<prompt>`; its `template` holds the service's id.
+    Service,
 }
 
 /// A command file's name from its path under the commands folder: `review.md` →

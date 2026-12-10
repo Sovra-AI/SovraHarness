@@ -1145,6 +1145,7 @@ impl CodeView {
             | CodeEvent::Git { .. }
             | CodeEvent::GitFailed { .. }
             | CodeEvent::Reviewed { .. }
+            | CodeEvent::SuggestedServices { .. }
             | CodeEvent::ApprovalSaved { .. }
             | CodeEvent::ApprovalsCleared { .. }
             | CodeEvent::SlashCommandsLoaded { .. }
@@ -2801,6 +2802,22 @@ impl CodeView {
                     ),
             );
         }
+        let suggested = self
+            .shell
+            .upgrade()
+            .and_then(|shell| {
+                shell
+                    .read(cx)
+                    .state
+                    .code
+                    .suggested_services
+                    .get(&session.id)
+                    .cloned()
+            })
+            .unwrap_or_default();
+        if !suggested.is_empty() {
+            panel = panel.child(self.suggested_services(&suggested, cx));
+        }
         // Who does the coding comes first; what follows belongs to that helper.
         // Side by side when there is room; under each other when narrow.
         let engine = session
@@ -4304,6 +4321,94 @@ fn clock(secs: u64) -> String {
 enum SlashTarget {
     Command { name: String, arguments: String },
     Skill { name: String, rest: String },
+}
+
+impl CodeView {
+    /// The services the project's `opencode.json` uses, each with a button that
+    /// adds it under Connections, where a program still waits for approval.
+    fn suggested_services(
+        &mut self,
+        services: &[sovra_core::code::SuggestedService],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let mut list = v_flex()
+            .id("code-suggested-services")
+            .test_support()
+            .role(Role::Group)
+            .aria_label("Services this project uses")
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .child(
+                div()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child("Services this project uses. Add one to let the helper use it; a program on this computer still asks you before it first runs."),
+            );
+        for (index, service) in services.iter().enumerate() {
+            let service = service.clone();
+            list = list.child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(t.space.small)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .sovra_text(TextRole::Body, cx)
+                            .child(format!("{} · {}", service.name(), service.summary())),
+                    )
+                    .child(
+                        design::button(("code-add-service", index), "Add to Connections", cx)
+                            .ghost()
+                            .small()
+                            .accessibility_label(format!("Add {} to Connections", service.name()))
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                let command = match &service {
+                                    sovra_core::code::SuggestedService::Local {
+                                        name,
+                                        command,
+                                        environment,
+                                    } => sovra_core::mcp::McpCommand::AddProgram {
+                                        name: name.clone(),
+                                        command: command[0].clone(),
+                                        args: command[1..].to_vec(),
+                                        env: environment.clone(),
+                                        working_dir: None,
+                                    },
+                                    sovra_core::code::SuggestedService::Remote { name, url } => {
+                                        sovra_core::mcp::McpCommand::Connect {
+                                            name: name.clone(),
+                                            address: url.clone(),
+                                            secret: None,
+                                        }
+                                    }
+                                };
+                                match cx
+                                    .global::<RuntimeClient>()
+                                    .0
+                                    .send(Command::Mcp(command))
+                                {
+                                    Ok(()) => {
+                                        view.info = Some(
+                                            "Added under Connections. Open Connections to finish setting it up."
+                                                .into(),
+                                        );
+                                    }
+                                    Err(error) => view.notice = Some(error.to_string()),
+                                }
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
+        list.into_any_element()
+    }
 }
 
 /// The Agent picker's value for "the project's default agent".
