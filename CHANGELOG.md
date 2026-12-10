@@ -20,6 +20,8 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   Choosing it opens Voice setup on first use or reads that message locally when
   Voice is ready.
 
+## [0.11.0] — 2026-12-09
+
 - **The status bar shows which version you have.** Its bottom left quietly reads the
   installed version (for example "Sovra 0.10.0"), and the model moved to the bottom
   right, where it can still be clicked to change it. The word "Ready" is gone: the bar
@@ -4363,7 +4365,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.7.0...v0.8.0
