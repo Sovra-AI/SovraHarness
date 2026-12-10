@@ -16144,6 +16144,7 @@ dependencies = [
  "adk-ui",
  "async-channel",
  "async-trait",
+ "base64 0.23.1",
  "futures",
  "http",
  "jiff",

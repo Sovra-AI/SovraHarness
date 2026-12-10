@@ -8,7 +8,7 @@
 #   nearby    Ubuntu — same-room code tests (macOS 15 runners block local multicast)
 #   compile   Windows — cargo check so the shipped OS still builds
 #   workflows Ubuntu — actionlint and zizmor over .github
-#   changelog PR-only — CHANGELOG.md must change (label skip-changelog to skip)
+#   changelog PR-only — a changelog.d/ entry or CHANGELOG.md edit (label skip-changelog to skip)
 #   CI        aggregator — the single status to require in a ruleset on main
 # PRs that only change Markdown, docs/, LICENSES/, or non-CI .github/ files keep
 # lint/docs and workflow checks while skipping platform jobs unaffected by that diff.
@@ -34,9 +34,13 @@ on:
         type: string
         required: false
 
+# A newer push to a pull request, or a newer manual run of the same branch and
+# revision, replaces the older run, so stale runs stop holding the scarce macOS
+# runners. Pushes to main and the Release workflow's call (github.workflow is
+# "Release" there) each keep their own group and are never cancelled.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || (github.workflow == 'CI' && github.event_name == 'workflow_dispatch' && format('{0}@{1}', github.ref, inputs.revision)) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.workflow == 'CI' && github.event_name == 'workflow_dispatch') }}
 
 permissions:
   contents: read
@@ -224,15 +228,19 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: CHANGELOG.md must change on this pull request
+      - name: A changelog entry is part of this pull request
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.sha }}
+        # Same rule as `cargo xtask pr`: a changelog.d/<topic>.md entry file
+        # (preferred, it never conflicts) or an edit to CHANGELOG.md.
         run: |
-          if git diff --name-only "$BASE" "$HEAD" | grep -qx CHANGELOG.md; then
+          if git diff --name-only --diff-filter=AM "$BASE" "$HEAD" \
+              | grep -v '^changelog\.d/README\.md$' \
+              | grep -Eqx 'CHANGELOG\.md|changelog\.d/[^/]+\.md'; then
             exit 0
           fi
-          echo "::error title=Changelog::Update CHANGELOG.md under ## [Unreleased] (CONTRIBUTING.md). Add the skip-changelog label for a docs-only or CI-only change that has nothing to record."
+          echo "::error title=Changelog::Add changelog.d/<topic>.md holding '- **What changed.** Why it matters.' (changelog.d/README.md). Add the skip-changelog label for a docs-only or CI-only change that has nothing to record."
           exit 1
 
   CI:

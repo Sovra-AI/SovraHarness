@@ -17,6 +17,7 @@ adk-runner = { workspace = true }
 adk-session = { workspace = true }
 adk-tool = { workspace = true }
 adk-ui = { workspace = true }
+base64 = { workspace = true }
 serde_json = { workspace = true }
 serde = { workspace = true }
 time = { workspace = true, features = ["parsing"] }
