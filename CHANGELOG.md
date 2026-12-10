@@ -19,6 +19,12 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   wakes, Sovra now restarts phone access by itself. Your phone stays paired, so you
   should no longer need to forget it and pair it again.
 
+- **A skill in History looks like the pill in chat.** When a conversation’s name
+  or latest line starts with a skill shortcut, History shows that skill’s icon
+  and plain name in the same pill used on a message, and the rest of the words
+  stay beside it. The saved words are unchanged, so search, rename and copy
+  still use them.
+
 - **Security:** update `p521` to 0.14.1 (and `ecdsa` to 0.17.1) to address
   RustSec advisory RUSTSEC-2026-0662.
 
