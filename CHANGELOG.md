@@ -17,6 +17,11 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [0.11.0] — 2026-12-09
 
+- **The status bar shows which version you have.** Its bottom left quietly reads the
+  installed version (for example "Sovra 0.10.0"), and the model moved to the bottom
+  right, where it can still be clicked to change it. The word "Ready" is gone: the bar
+  only mentions the connection when it is connecting or disconnected.
+
 - **Code: go back to any earlier request.** Each request in the conversation has a
   **Go back** arrow (once the helper is idle) that puts the files, the conversation and
   the helper's memory back as they were before it, as OpenCode reverts a message.
