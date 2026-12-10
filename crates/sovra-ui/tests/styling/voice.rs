@@ -4,6 +4,7 @@ use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{App, AppContext as _, ScrollDelta, TestAppContext, Window, point, px, size};
 use sovra_core::{
     ChatMessage, ChatThread, Command, Event, NavTab, Timestamp,
+    ai_tiers::ThinkingLevel,
     code::{CodeEntry, CodeEvent, CodeSessionSummary, CodeTranscript, PermissionMode},
     voice::{VoiceCommand, VoiceEvent, VoiceState},
 };
@@ -146,7 +147,7 @@ fn code_reply_play_survives_shell_refresh_and_reads_the_reply(cx: &mut TestAppCo
         device: None,
         language: None,
         worktree_root: None,
-        thinking: Default::default(),
+        thinking: ThinkingLevel::default(),
         engine: None,
     };
     for event in [
