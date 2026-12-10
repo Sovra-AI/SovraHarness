@@ -745,6 +745,10 @@ impl Actor {
             commands,
         })
         .await;
+        // The Agent picker's choices come with the other per-project lists.
+        if let Err(message) = self.list_agents(session.id.clone()).await {
+            tracing::warn!(%message, "agents not listed");
+        }
     }
 
     /// Expands a slash command and sends it as the next request.

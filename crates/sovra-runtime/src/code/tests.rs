@@ -62,6 +62,7 @@ fn is_git(event: &CodeEvent) -> bool {
             | CodeEvent::Committed { .. }
             | CodeEvent::GitFailed { .. }
             | CodeEvent::SlashCommandsLoaded { .. }
+            | CodeEvent::AgentsListed { .. }
             | CodeEvent::EnginesFound { .. }
     )
 }

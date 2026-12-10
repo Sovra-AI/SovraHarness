@@ -1899,14 +1899,6 @@ impl CodeView {
         }
         let selected = snapshot.active.as_ref().map(|s| s.id.clone());
         if selected != self.selected {
-            if let Some(session_id) = &selected {
-                self.send(
-                    CodeCommand::ListAgents {
-                        session_id: session_id.clone(),
-                    },
-                    cx,
-                );
-            }
             self.selected = selected;
             self.refresh.selection = true;
             self.panels.rename = false;
@@ -2690,6 +2682,19 @@ impl CodeView {
                                 }
                             })),
                     )
+                    .child({
+                        let id = id.clone();
+                        design::button("code-more-review", "Review changes", cx)
+                            .ghost()
+                            .icon(IconName::Eye)
+                            .accessibility_label(
+                                "Review changes: every file that differs from the last commit",
+                            )
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.open_review(&id, window, cx);
+                                cx.notify();
+                            }))
+                    })
                     .child(
                         design::button("code-archive", "Archive", cx)
                             .ghost()
@@ -2797,20 +2802,6 @@ impl CodeView {
                     cx,
                 ))
                 .child(labelled(
-                    "code-agent-field",
-                    "Agent",
-                    Select::new(&self.agent)
-                        .cursor_pointer()
-                        .id("code-agent")
-                        .accessibility_label(format!(
-                            "Agent: {}",
-                            agent_name(snapshot, session.agent.as_deref())
-                        ))
-                        .disabled(self.pending.is_some())
-                        .size_full(),
-                    cx,
-                ))
-                .child(labelled(
                     "code-thinking-field",
                     "How much it thinks",
                     Select::new(&self.thinking)
@@ -2819,6 +2810,20 @@ impl CodeView {
                         .accessibility_label(readout::setting_label(
                             readout::SETTING_THINKING,
                             sovra_core::code::code_thinking_label(session.thinking),
+                        ))
+                        .disabled(self.pending.is_some())
+                        .size_full(),
+                    cx,
+                ))
+                .child(labelled(
+                    "code-agent-field",
+                    "Agent",
+                    Select::new(&self.agent)
+                        .cursor_pointer()
+                        .id("code-agent")
+                        .accessibility_label(format!(
+                            "Agent: {}",
+                            agent_name(snapshot, session.agent.as_deref())
                         ))
                         .disabled(self.pending.is_some())
                         .size_full(),
@@ -3802,8 +3807,11 @@ impl CodeView {
             );
         }
         let review_id = session.id.clone();
-        bar = bar.child(div().flex_1().min_w_0()).child(
-            design::button("code-review", if compact { "" } else { "Review" }, cx)
+        bar = bar.child(div().flex_1().min_w_0());
+        // A narrow bar would wrap onto a second line; Review is under More there.
+        if !compact {
+            bar = bar.child(
+            design::button("code-review", "Review", cx)
                 .ghost()
                 .icon(IconName::Eye)
                 .accessibility_label("Review changes: every file that differs from the last commit")
@@ -3820,7 +3828,8 @@ impl CodeView {
                     }
                     cx.notify();
                 })),
-        );
+            );
+        }
         bar = bar.child(
             design::button("code-more", if compact { "" } else { "More" }, cx)
                 .ghost()
