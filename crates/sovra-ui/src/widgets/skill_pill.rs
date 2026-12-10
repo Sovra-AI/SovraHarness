@@ -1,4 +1,5 @@
-//! Presentation of the explicit shortcut at the start of a chat message.
+//! Presentation of a known skill shortcut at the start of text a person reads:
+//! a chat message, the message box, and a history title or preview.
 use crate::design::{self, SovraStyled as _, TextRole};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex};
@@ -21,6 +22,15 @@ pub(crate) fn leading_skill<'a>(
         .map_or(tail, |(name, _)| name);
     let start = text.len() - trimmed.len();
     Some((catalog.find(name)?, start..start + 1 + name.len()))
+}
+
+/// Words after a leading shortcut, without the one space that separated them.
+/// Chat, the message box and history all use this so the leftover text cannot drift.
+pub(crate) fn remainder<'a>(text: &'a str, range: &Range<usize>) -> &'a str {
+    text.get(range.end..)
+        .unwrap_or_default()
+        .strip_prefix(char::is_whitespace)
+        .unwrap_or_default()
 }
 
 pub(crate) fn pill(

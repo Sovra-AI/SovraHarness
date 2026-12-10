@@ -95,15 +95,37 @@ impl Render for Sidebar {
     }
 }
 
+/// How the sidebar fits the window. A short window cannot keep the page list
+/// and the history floor on screen together, so those share one scroller.
+#[derive(Clone, Copy)]
+pub(crate) enum SidebarChrome {
+    Collapsed,
+    Short,
+    Docked,
+}
+
+impl SidebarChrome {
+    pub(crate) fn from_flags(collapsed: bool, short_window: bool) -> Self {
+        if collapsed {
+            Self::Collapsed
+        } else if short_window {
+            Self::Short
+        } else {
+            Self::Docked
+        }
+    }
+}
+
 pub(crate) fn render_sidebar(
     state: &WorkspaceState,
+    skills: &sovra_core::skills::SkillCatalog,
     connections_summary: Option<&str>,
     history_search_input: &Entity<InputState>,
     rename_thread_input: &Entity<InputState>,
-    collapsed: bool,
+    chrome: SidebarChrome,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
-    if collapsed {
+    if matches!(chrome, SidebarChrome::Collapsed) {
         return render_collapsed_sidebar(state, cx).into_any_element();
     }
     let t = design::tokens(cx);
@@ -124,6 +146,37 @@ pub(crate) fn render_sidebar(
     } else {
         sidebar.border_r_1()
     };
+    let brand = render_brand_header(cx);
+    let new_chat = render_new_chat_button(cx);
+    let pages = render_nav_list(state, connections_summary, cx);
+    let history =
+        render_chat_history_section(state, skills, history_search_input, rename_thread_input, cx);
+    let footer = render_sidebar_footer(state, cx);
+    let divider = div().w_full().border_b_1().border_color(border);
+    // A short window is shorter than the history floor plus the page list, so a
+    // fixed floor would sit under the screen with no visible scroller. One list
+    // then scrolls pages and conversations inside the sidebar that is on screen.
+    if matches!(chrome, SidebarChrome::Short) {
+        return sidebar
+            .border_color(border)
+            .overflow_hidden()
+            .child(
+                div()
+                    .id("sidebar-nav-scroll")
+                    .test_support()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_y_scroll()
+                    .child(brand)
+                    .child(new_chat)
+                    .child(pages)
+                    .child(divider)
+                    .child(history)
+                    .child(footer),
+            )
+            .into_any_element();
+    }
     sidebar
         .border_color(border)
         .overflow_hidden()
@@ -133,8 +186,8 @@ pub(crate) fn render_sidebar(
                 .min_h_0()
                 .w_full()
                 .gap(t.space.small)
-                .child(render_brand_header(cx))
-                .child(render_new_chat_button(cx))
+                .child(brand)
+                .child(new_chat)
                 .child(
                     div()
                         .id("sidebar-nav-scroll")
@@ -143,17 +196,12 @@ pub(crate) fn render_sidebar(
                         .min_h_0()
                         .flex_shrink(1.0)
                         .overflow_y_scroll()
-                        .child(render_nav_list(state, connections_summary, cx)),
+                        .child(pages),
                 )
-                .child(div().w_full().border_b_1().border_color(border))
-                .child(render_chat_history_section(
-                    state,
-                    history_search_input,
-                    rename_thread_input,
-                    cx,
-                )),
+                .child(divider)
+                .child(history),
         )
-        .child(render_sidebar_footer(state, cx))
+        .child(footer)
         .into_any_element()
 }
 

@@ -15,6 +15,12 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **A skill in History looks like the pill in chat.** When a conversation’s name
+  or latest line starts with a skill shortcut, History shows that skill’s icon
+  and plain name in the same pill used on a message, and the rest of the words
+  stay beside it. The saved words are unchanged, so search, rename and copy
+  still use them.
+
 - **Code: go back to any earlier request.** Each request in the conversation has a
   **Go back** arrow (once the helper is idle) that puts the files, the conversation and
   the helper's memory back as they were before it, as OpenCode reverts a message.
