@@ -16,8 +16,10 @@ use async_channel::Sender;
 use futures::StreamExt as _;
 use sovra_core::artifacts::{ArtifactDraft, ArtifactKind, ArtifactSource};
 use sovra_core::{
-    AgUiEvent, AgUiWidget, Event, LiveActivity, ParsedResearchGoal, ResearchBoard,
-    ResearchGoalKind, ResearchGoalState, parse_research_plan, research_board_title,
+    AgUiEvent, AgUiWidget, ClarifyChip, DepthDecision, Event, LiveActivity, ParsedResearchGoal,
+    ResearchBoard, ResearchDepth, ResearchFinding, ResearchGoalKind, ResearchGoalState,
+    ResearchReportInput, assemble_research_document, decide_research_depth, finding_note,
+    parse_research_plan, research_board_title, research_closing,
 };
 
 use crate::{AdkHarness, DEFAULT_USER_ID, extract_output};
@@ -28,11 +30,15 @@ pub struct DeepResearchTurn {
     pub session_id: String,
     pub run_id: String,
     pub prompt: String,
+    /// A scheduled task or a chat on a linked phone service cannot click a choice.
+    pub unattended: bool,
 }
 
 struct ResearchRun<'a> {
     harness: &'a AdkHarness,
     turn: &'a DeepResearchTurn,
+    question: String,
+    depth: ResearchDepth,
     events: &'a Sender<Event>,
     board: Mutex<ResearchBoard>,
     activity_id: String,
@@ -40,14 +46,26 @@ struct ResearchRun<'a> {
 
 impl AdkHarness {
     /// Plan → parallel research goals → compose & save a Document. Streams only
-    /// board snapshots plus a short closing note and the artifact card.
+    /// board snapshots, a closing note that includes the report, and the artifact card.
+    ///
+    /// An interactive question that does not already say how long the answer
+    /// should be asks once and returns before any search or save.
     pub async fn run_deep_research(&self, turn: &DeepResearchTurn, events: &Sender<Event>) {
+        let (question, depth) = match decide_research_depth(&turn.prompt, turn.unattended) {
+            DepthDecision::Ask(ask) => {
+                ask_for_depth(turn, events, &ask).await;
+                return;
+            }
+            DepthDecision::Proceed { question, depth } => (question, depth),
+        };
         let run = ResearchRun {
             harness: self,
             turn,
+            depth,
             events,
-            board: Mutex::new(ResearchBoard::planning(research_board_title(&turn.prompt))),
+            board: Mutex::new(ResearchBoard::planning(research_board_title(&question))),
             activity_id: format!("{}-research", turn.run_id),
+            question,
         };
         if !run
             .send(AgUiEvent::RunStarted {
@@ -65,7 +83,7 @@ impl AdkHarness {
                 PLAN_INSTRUCTION,
                 &format!(
                     "Create a research plan for this question. Output only the bullet list.\n\n{}",
-                    turn.prompt
+                    run.question
                 ),
                 false,
             )
@@ -85,7 +103,7 @@ impl AdkHarness {
                 ParsedResearchGoal {
                     index: 0,
                     kind: ResearchGoalKind::Research,
-                    text: turn.prompt.trim().to_owned(),
+                    text: run.question.trim().to_owned(),
                 }
                 .into_goal(),
             ]
@@ -118,7 +136,9 @@ impl AdkHarness {
             .cloned()
             .collect();
 
-        let Some((mut findings, first_error)) = run.research_parallel(&research_goals).await else {
+        let Some((findings, mut failed, first_error)) =
+            run.research_parallel(&research_goals).await
+        else {
             return;
         };
         // Nothing was found, so a document would be empty or written from the
@@ -132,12 +152,13 @@ impl AdkHarness {
             return;
         }
 
+        let mut deliverables = Vec::new();
         for goal in &deliverable_goals {
             run.set_goal(&goal.id, ResearchGoalState::Working);
             if !run.snapshot().await {
                 return;
             }
-            let research_blob = findings.join("\n\n---\n\n");
+            let research_blob = findings_blob(&findings);
             let prompt = format!(
                 "Using the research findings below, complete this deliverable:\n{}\n\nFindings:\n{research_blob}",
                 goal.text
@@ -147,10 +168,15 @@ impl AdkHarness {
                 .await
             {
                 Some(Ok(text)) => {
-                    findings.push(text);
+                    run.board
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .set_note(&goal.id, finding_note(&text));
+                    deliverables.push(text);
                     run.set_goal(&goal.id, ResearchGoalState::Done);
                 }
                 Some(Err(_)) => {
+                    failed.push(goal.text.clone());
                     run.set_goal(&goal.id, ResearchGoalState::Failed);
                 }
                 None => return,
@@ -171,24 +197,31 @@ impl AdkHarness {
             return;
         }
 
-        let findings_blob = findings.join("\n\n---\n\n");
+        let findings_blob = findings_blob(&findings);
         let compose_prompt = format!(
-            "Write a clear, cited research document answering:\n{}\n\nUse only these findings. Prefer short sections with headings and a Sources section listing titles and URLs that appear in the findings. Do not invent sources.\n\nFindings:\n{findings_blob}",
-            turn.prompt
+            "Write a clear, cited research document answering:\n{}\n\nUse only these findings. Prefer short sections with headings and a Sources section listing titles and URLs that appear in the findings. Do not invent sources. Keep every fact and URL from the findings; a short paragraph is not enough when the findings say more.\n\nFindings:\n{findings_blob}",
+            run.question
         );
-        let document = match run
+        // The write-up still runs so a long document reports progress. What is
+        // saved is assembled from the findings, so a thin reply cannot replace them.
+        let model_draft = match run
             .collect_text("compose", COMPOSE_INSTRUCTION, &compose_prompt, false)
             .await
         {
-            Some(Ok(text)) if !text.trim().is_empty() => text,
-            Some(Ok(_) | Err(_)) => format!(
-                "# Research notes\n\nQuestion: {}\n\n{findings_blob}",
-                turn.prompt
-            ),
+            Some(Ok(text)) => text,
+            Some(Err(_)) => String::new(),
             None => return,
         };
+        let document = assemble_research_document(ResearchReportInput {
+            question: &run.question,
+            depth: run.depth,
+            findings: &findings,
+            deliverables: &deliverables,
+            failed_goals: &failed,
+            model_draft: &model_draft,
+        });
 
-        let title = document_title(&turn.prompt);
+        let title = document_title(&run.question);
         let artifact_id = match run.save_document(&title, &document).await {
             Some(Ok(id)) => id,
             Some(Err(message)) => {
@@ -209,16 +242,58 @@ impl AdkHarness {
         };
 
         if !run
-            .send_closing(
-                "Your research document is ready. Open it below — intermediate notes stay on the board so the chat stays tidy.",
-                Some((artifact_id, title)),
-            )
+            .send_closing(&research_closing(&document), Some((artifact_id, title)))
             .await
         {
             return;
         }
         run.finish_ok().await;
     }
+}
+
+fn findings_blob(findings: &[ResearchFinding]) -> String {
+    findings
+        .iter()
+        .map(|finding| format!("## {}\n\n{}", finding.goal, finding.text))
+        .collect::<Vec<_>>()
+        .join("\n\n---\n\n")
+}
+
+/// Asks once, with three choices, and does not search or save.
+async fn ask_for_depth(
+    turn: &DeepResearchTurn,
+    events: &Sender<Event>,
+    ask: &sovra_core::ResearchDepthAsk,
+) {
+    let chips = ask
+        .choices
+        .iter()
+        .map(|choice| ClarifyChip {
+            label: choice.label.clone(),
+            prompt: choice.prompt.clone(),
+        })
+        .collect();
+    if events
+        .send(Event::AgUiSurface {
+            session_id: turn.session_id.clone(),
+            widget: AgUiWidget::ClarifyChips {
+                question: ask.question.clone(),
+                chips,
+            },
+        })
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let _ = events
+        .send(Event::AgUi {
+            session_id: turn.session_id.clone(),
+            event: AgUiEvent::RunFinished {
+                run_id: turn.run_id.clone(),
+            },
+        })
+        .await;
 }
 
 /// How often a writing helper reports its word count to the chat.
@@ -236,11 +311,34 @@ RULES:
 - Do not research the content yourself — only list the goals.
 ";
 
-const RESEARCH_INSTRUCTION: &str = "\
+fn research_instruction(depth: ResearchDepth) -> &'static str {
+    match depth {
+        ResearchDepth::Short => {
+            "\
 You are one research helper on a team. Answer only the assigned research goal.
 Use web_search when you need current facts. Cite only titles and URLs the tools return.
-Write concise findings with clear bullets and a short Sources list. Do not invent sources.
-";
+Write a short overview with a few bullets and a short Sources list. Do not invent sources.
+"
+        }
+        ResearchDepth::Detailed => {
+            "\
+You are one research helper on a team. Answer only the assigned research goal.
+Use web_search when you need current facts. Cite only titles and URLs the tools return.
+Write the facts, numbers and names the sources give, with a Sources list of those titles and URLs.
+Do not stop at one sentence when the sources say more. Do not invent sources.
+"
+        }
+        ResearchDepth::VeryDetailed => {
+            "\
+You are one research helper on a team. Answer only the assigned research goal.
+Use web_search when you need current facts. Cite only titles and URLs the tools return.
+Write the facts, numbers and names the sources give, with a Sources list of those titles and URLs.
+Also say what was uncertain, where sources disagreed, and what you could not find.
+Do not invent sources.
+"
+        }
+    }
+}
 
 const DELIVERABLE_INSTRUCTION: &str = "\
 You synthesise research findings into the requested deliverable.
@@ -306,7 +404,7 @@ impl ResearchRun<'_> {
                 .board
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            board.finish("Your research document is ready");
+            board.finish("Your research report is saved");
         }
         if self.snapshot().await {
             let _ = self
@@ -323,9 +421,9 @@ impl ResearchRun<'_> {
     async fn research_parallel(
         &self,
         goals: &[sovra_core::ResearchGoal],
-    ) -> Option<(Vec<String>, Option<String>)> {
+    ) -> Option<(Vec<ResearchFinding>, Vec<String>, Option<String>)> {
         if goals.is_empty() {
-            return Some((Vec::new(), None));
+            return Some((Vec::new(), Vec::new(), None));
         }
         for goal in goals {
             self.set_goal(&goal.id, ResearchGoalState::Working);
@@ -338,17 +436,19 @@ impl ResearchRun<'_> {
         // borrowed goals inside `buffered` is not `Send` for every lifetime, which
         // the runtime needs to spawn this run.
         let mut tasks: Vec<futures::future::BoxFuture<'_, _>> = Vec::with_capacity(goals.len());
+        let instruction = research_instruction(self.depth);
         for goal in goals {
             let goal_id = goal.id.clone();
+            let goal_text = goal.text.clone();
             let prompt = format!(
-                "Research goal:\n{}\n\nOverall question:\n{}",
-                goal.text, self.turn.prompt
+                "Research goal:\n{goal_text}\n\nOverall question:\n{}",
+                self.question
             );
             tasks.push(Box::pin(async move {
                 let result = self
-                    .collect_text(&goal_id, RESEARCH_INSTRUCTION, &prompt, true)
+                    .collect_text(&goal_id, instruction, &prompt, true)
                     .await;
-                (goal_id, result)
+                (goal_id, goal_text, result)
             }));
         }
 
@@ -358,24 +458,30 @@ impl ResearchRun<'_> {
             .collect()
             .await;
         let mut findings = Vec::new();
+        let mut failed = Vec::new();
         let mut first_error = None;
         let mut alive = true;
-        for (goal_id, result) in results {
+        for (goal_id, goal_text, result) in results {
             match result {
                 Some(Ok(text)) if text.trim().is_empty() => {
                     first_error.get_or_insert_with(|| "a helper returned nothing".to_owned());
+                    failed.push(goal_text);
                     self.set_goal(&goal_id, ResearchGoalState::Failed);
                 }
                 Some(Ok(text)) => {
-                    findings.push(format!("## Goal findings\n\n{text}"));
-                    self.set_goal(&goal_id, ResearchGoalState::Done);
                     self.board
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .set_note(&goal_id, "Findings ready");
+                        .set_note(&goal_id, finding_note(&text));
+                    findings.push(ResearchFinding {
+                        goal: goal_text,
+                        text,
+                    });
+                    self.set_goal(&goal_id, ResearchGoalState::Done);
                 }
                 Some(Err(message)) => {
                     first_error.get_or_insert(message);
+                    failed.push(goal_text);
                     self.set_goal(&goal_id, ResearchGoalState::Failed);
                 }
                 None => {
@@ -386,7 +492,7 @@ impl ResearchRun<'_> {
                 alive = false;
             }
         }
-        alive.then_some((findings, first_error))
+        alive.then_some((findings, failed, first_error))
     }
 
     /// Runs one isolated helper and returns its full answer text (not streamed to chat).
@@ -648,6 +754,8 @@ mod tests {
         plan: Option<String>,
         /// Every research goal ends in a model error.
         fail_goals: bool,
+        /// The final write-up is one short paragraph with none of the findings.
+        thin_compose: bool,
         /// Tool names offered with each research goal's first request.
         goal_tools: Arc<Mutex<Vec<Vec<String>>>>,
     }
@@ -658,6 +766,9 @@ mod tests {
         slow_compose: bool,
         plan: Option<String>,
         fail_goals: bool,
+        thin_compose: bool,
+        prompt: Option<String>,
+        unattended: bool,
     }
 
     /// What a scripted run produced and recorded.
@@ -668,6 +779,7 @@ mod tests {
         searches: usize,
         saved: usize,
         goal_tools: Vec<Vec<String>>,
+        saved_bodies: Vec<String>,
     }
 
     #[async_trait::async_trait]
@@ -692,7 +804,7 @@ mod tests {
             } else if seen.contains("Write a clear, cited research document")
                 || seen.contains("final research document")
             {
-                if self.slow_compose {
+                if self.slow_compose && !self.thin_compose {
                     let pieces = [
                         "# Heat pumps vs gas boilers\n\n",
                         "Heat pumps win on running cost ",
@@ -712,7 +824,11 @@ mod tests {
                     );
                     return Ok(Box::pin(stream));
                 }
-                "# Heat pumps vs gas boilers\n\nHeat pumps win on running cost in most climates.\n\n## Sources\n\n- Example Source — https://example.test/heat-pumps\n".to_owned()
+                if self.thin_compose {
+                    "Too short.".to_owned()
+                } else {
+                    "# Heat pumps vs gas boilers\n\nHeat pumps win on running cost in most climates.\n\n## Sources\n\n- Example Source — https://example.test/heat-pumps\n".to_owned()
+                }
             } else if seen.contains("complete this deliverable") {
                 "| Option | Running cost |\n| --- | --- |\n| Heat pump | Lower |\n| Gas boiler | Higher |\n".to_owned()
             } else if self.fail_goals {
@@ -742,8 +858,14 @@ mod tests {
                 self.goal_calls.fetch_add(1, Ordering::SeqCst);
                 tokio::time::sleep(Duration::from_millis(40)).await;
                 self.active.fetch_sub(1, Ordering::SeqCst);
-                "Findings with a source.\n\nSources:\n- Example Source — https://example.test/heat-pumps\n"
-                    .to_owned()
+                // Every goal's tool call asks about efficiency, so the goal
+                // line is what picks the scripted finding.
+                if seen.contains("running cost") {
+                    "A heat pump costs about 40 percent less to run than a gas boiler.\n\nSources:\n- Home Energy — https://example.test/running-cost\n"
+                } else {
+                    "Cold-climate heat pumps keep a COP of 2.4 at -7C. It is uncertain whether subsidies cover installation.\n\nSources:\n- Efficiency Lab — https://example.test/cop-cold\n"
+                }
+                .to_owned()
             };
             let responses = vec![Ok(LlmResponse {
                 content: Some(Content::new("model").with_text(text)),
@@ -766,6 +888,7 @@ mod tests {
             slow_compose: script.slow_compose,
             plan: script.plan,
             fail_goals: script.fail_goals,
+            thin_compose: script.thin_compose,
             goal_tools: Arc::clone(&goal_tools),
         });
         let base =
@@ -789,11 +912,18 @@ mod tests {
         let harness = base.with_web_search(search).expect("search");
         let saved = Arc::new(AtomicUsize::new(0));
         let saved_count = Arc::clone(&saved);
+        let saved_bodies = Arc::new(Mutex::new(Vec::new()));
+        let saved_body_log = Arc::clone(&saved_bodies);
         let harness = harness
             .with_artifact_saver(ArtifactSaver::from_fn(move |draft| {
                 let saved_count = Arc::clone(&saved_count);
+                let saved_body_log = Arc::clone(&saved_body_log);
                 async move {
                     saved_count.fetch_add(1, Ordering::SeqCst);
+                    saved_body_log
+                        .lock()
+                        .expect("saved bodies")
+                        .push(draft.content.clone());
                     Ok(Artifact::from_draft("doc-1".into(), draft, Timestamp(1)))
                 }
             }))
@@ -802,7 +932,11 @@ mod tests {
         let turn = DeepResearchTurn {
             session_id: "chat".into(),
             run_id: new_research_run_id(),
-            prompt: "Compare heat pumps vs gas boilers for a small family home".into(),
+            prompt: script.prompt.unwrap_or_else(|| {
+                "Compare heat pumps vs gas boilers for a small family home\n\nWrite a detailed report."
+                    .into()
+            }),
+            unattended: script.unattended,
         };
         harness.run_deep_research(&turn, &tx).await;
         drop(tx);
@@ -817,6 +951,7 @@ mod tests {
             searches: searches.load(Ordering::SeqCst),
             saved: saved.load(Ordering::SeqCst),
             goal_tools: goal_tools.lock().expect("goal tools").clone(),
+            saved_bodies: saved_bodies.lock().expect("saved bodies").clone(),
         }
     }
 
@@ -850,6 +985,7 @@ mod tests {
             slow_compose: false,
             plan: None,
             fail_goals: false,
+            thin_compose: false,
             goal_tools: Arc::default(),
         });
         let base =
@@ -1059,7 +1195,23 @@ mod tests {
             1,
             "only the closing note should appear in chat text: {text_messages:?}"
         );
-        assert!(text_messages[0].contains("research document is ready"));
+        assert!(
+            text_messages[0].contains("COP of 2.4"),
+            "the closing must include report substance: {}",
+            text_messages[0]
+        );
+        assert!(
+            text_messages[0].contains("Open it below"),
+            "{text_messages:?}"
+        );
+        let board = last_board(&events);
+        assert!(
+            board
+                .goals
+                .iter()
+                .any(|goal| goal.note.contains("COP of 2.4")),
+            "a finished goal shows what was found: {board:?}"
+        );
     }
 
     /// Regression: a long write-up sent nothing until it ended, so the chat's
@@ -1093,5 +1245,165 @@ mod tests {
             ),
             "{statuses:?}"
         );
+    }
+
+    fn clarify(events: &[Event]) -> Option<(String, Vec<sovra_core::ClarifyChip>)> {
+        events.iter().find_map(|event| match event {
+            Event::AgUiSurface {
+                widget: AgUiWidget::ClarifyChips { question, chips },
+                ..
+            } => Some((question.clone(), chips.clone())),
+            _ => None,
+        })
+    }
+
+    fn closing_text(events: &[Event]) -> String {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                Event::AgUi {
+                    event: AgUiEvent::TextMessageContent { delta, .. },
+                    ..
+                } => Some(delta.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// An interactive question with no length asks once, searches nothing, and
+    /// the recommended choice then runs that same question and keeps the findings.
+    #[tokio::test]
+    async fn an_unspecified_question_asks_then_the_choice_keeps_what_was_found() {
+        let question = "Compare heat pumps vs gas boilers for a small family home";
+        let asked = run_research(Script {
+            prompt: Some(question.into()),
+            ..Script::default()
+        })
+        .await;
+        assert_eq!(asked.searches, 0, "asking must not search");
+        assert_eq!(asked.saved, 0, "asking must not save");
+        assert_eq!(asked.goal_calls, 0, "asking must not start a goal");
+        assert!(asked.goal_tools.is_empty(), "{:?}", asked.goal_tools);
+        let (prompt, chips) = clarify(&asked.events).expect("one plain question");
+        assert_eq!(prompt, "How long should this research be?");
+        assert_eq!(chips.len(), 3);
+        assert!(chips[1].label.contains("Recommended"), "{:?}", chips);
+        assert!(chips.iter().all(|chip| chip.prompt.contains(question)));
+        let chat = closing_text(&asked.events);
+        assert!(
+            !chat.to_ascii_lowercase().contains("document is ready"),
+            "{chat}"
+        );
+        assert!(
+            !asked.events.iter().any(|event| {
+                matches!(
+                    event,
+                    Event::AgUiSurface {
+                        widget: AgUiWidget::ArtifactSaved { .. },
+                        ..
+                    }
+                )
+            }),
+            "no document card before a choice"
+        );
+
+        let arguments = chips[1]
+            .prompt
+            .trim()
+            .strip_prefix("/deep-research")
+            .expect("choice continues the skill")
+            .trim()
+            .to_owned();
+        let done = run_research(Script {
+            prompt: Some(arguments),
+            ..Script::default()
+        })
+        .await;
+        assert!(
+            done.max_active >= 2,
+            "independent goals still overlap: {}",
+            done.max_active
+        );
+        assert!(done.searches >= 2, "the choice searches: {}", done.searches);
+        assert_eq!(done.saved, 1, "exactly one document");
+        assert!(clarify(&done.events).is_none(), "must not ask again");
+        let body = &done.saved_bodies[0];
+        assert!(body.contains("COP of 2.4"), "{body}");
+        assert!(body.contains("https://example.test/cop-cold"), "{body}");
+        assert!(body.contains("40 percent"), "{body}");
+        assert!(body.contains("https://example.test/running-cost"), "{body}");
+        let closing = closing_text(&done.events);
+        assert!(closing.contains("COP of 2.4"), "{closing}");
+        assert!(closing.contains("Open it below"), "{closing}");
+    }
+
+    #[tokio::test]
+    async fn an_explicit_depth_and_an_unattended_run_skip_the_question() {
+        let explicit = run_research(Script {
+            prompt: Some("Compare heat pumps in depth for a small home".into()),
+            ..Script::default()
+        })
+        .await;
+        assert!(clarify(&explicit.events).is_none(), "{:?}", explicit.events);
+        assert!(explicit.searches >= 2, "{}", explicit.searches);
+        assert_eq!(explicit.saved, 1);
+
+        let unattended = run_research(Script {
+            prompt: Some("Compare heat pumps vs gas boilers for a small family home".into()),
+            unattended: true,
+            thin_compose: true,
+            ..Script::default()
+        })
+        .await;
+        assert!(clarify(&unattended.events).is_none());
+        assert_eq!(unattended.saved, 1);
+        let body = &unattended.saved_bodies[0];
+        assert!(body.contains("COP of 2.4"), "{body}");
+        assert!(body.contains("https://example.test/running-cost"), "{body}");
+        assert_ne!(body.trim(), "Too short.");
+    }
+
+    #[tokio::test]
+    async fn a_thin_rewrite_is_not_what_gets_saved_and_a_short_report_invents_no_source() {
+        let detailed = run_research(Script {
+            thin_compose: true,
+            ..Script::default()
+        })
+        .await;
+        let body = &detailed.saved_bodies[0];
+        assert!(body.contains("COP of 2.4"), "{body}");
+        assert!(body.contains("40 percent"), "{body}");
+        assert!(body.contains("https://example.test/cop-cold"), "{body}");
+        assert!(body.contains("https://example.test/running-cost"), "{body}");
+        assert_ne!(body.trim(), "Too short.");
+
+        let short = run_research(Script {
+            prompt: Some("Give me a brief comparison of heat pumps and gas boilers".into()),
+            ..Script::default()
+        })
+        .await;
+        let body = &short.saved_bodies[0];
+        assert!(
+            !body.contains("https://example.test/heat-pumps"),
+            "the write-up's extra source must not be saved: {body}"
+        );
+        assert!(body.contains("https://example.test/cop-cold"), "{body}");
+        assert!(body.contains("https://example.test/running-cost"), "{body}");
+
+        let very = run_research(Script {
+            prompt: Some("Write a very detailed report on heat pumps versus gas boilers".into()),
+            thin_compose: true,
+            ..Script::default()
+        })
+        .await;
+        let body = &very.saved_bodies[0];
+        assert!(body.contains("COP of 2.4"), "{body}");
+        assert!(body.contains("https://example.test/running-cost"), "{body}");
+        assert!(
+            body.contains("What was uncertain, disagreed, or not found"),
+            "{body}"
+        );
+        assert!(body.contains("uncertain whether subsidies"), "{body}");
+        assert!(clarify(&very.events).is_none());
     }
 }

@@ -15,6 +15,19 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Deep research asks how long the report should be, then keeps what it found.**
+  Start research without saying how long it should be, and Sovra asks once: a
+  short overview, a detailed report (recommended), or a very detailed report.
+  A request that already says, and a task that runs on its own, skip the
+  question. The saved report keeps each finding and its sources. The chat shows
+  what was found on the board and a readable part of the report, and the full
+  report stays saved so you can open it.
+
+- **The My Personal AI column is gone from Knowledge.** That side panel
+  (search, the six cards, and Preview my AI) did not set anything up: Deployment
+  and Preview only changed a local label, and the other cards opened pages the
+  sidebar already opens. Knowledge is now just the knowledge page.
+
 - **The status bar shows which version you have.** Its bottom left quietly reads the
   installed version (for example "Sovra 0.10.0"), and the model moved to the bottom
   right, where it can still be clicked to change it. The word "Ready" is gone: the bar
