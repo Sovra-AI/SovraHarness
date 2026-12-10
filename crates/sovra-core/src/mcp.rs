@@ -1544,12 +1544,406 @@ pub struct RemoteOutput {
 #[async_trait::async_trait]
 pub trait RemoteToolCaller: Send + Sync + std::fmt::Debug {
     async fn call(&self, request: RemoteCall) -> Result<RemoteOutput, String>;
+
+    /// Lists or reads a service's resources, or lists or fills its prompts. The
+    /// reply is plain text for the helper or the person.
+    async fn request(&self, request: RemoteRequest) -> Result<ServiceReply, String> {
+        let _ = request;
+        Err("This service offers only tools.".to_owned())
+    }
+}
+
+/// What a session asks a connected service besides calling a tool: the MCP
+/// resources and prompts `OpenCode` reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServiceRequest {
+    ListResources,
+    ReadResource {
+        uri: String,
+    },
+    ListPrompts,
+    /// A prompt filled with its arguments, as `prompts/get` returns it.
+    GetPrompt {
+        name: String,
+        arguments: Vec<(String, String)>,
+    },
+}
+
+/// One [`ServiceRequest`] for one service on a session's behalf.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteRequest {
+    pub service_id: String,
+    pub session_id: String,
+    pub request: ServiceRequest,
+}
+
+/// A service's answer: its text, and for `prompts/list` the prompts themselves.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServiceReply {
+    pub text: String,
+    pub prompts: Vec<ServicePrompt>,
+}
+
+impl ServiceReply {
+    /// The reply to `request` from its JSON-RPC `result`.
+    pub fn from_result(request: &ServiceRequest, result: &Value) -> Self {
+        Self {
+            text: service_reply_text(request, result),
+            prompts: match request {
+                ServiceRequest::ListPrompts => parse_prompts(result),
+                ServiceRequest::ListResources
+                | ServiceRequest::ReadResource { .. }
+                | ServiceRequest::GetPrompt { .. } => Vec::new(),
+            },
+        }
+    }
+}
+
+/// `/<service>:<prompt>` for a prompt, the service's name made one lowercase word.
+pub fn prompt_command(service_name: &str, prompt: &str) -> String {
+    let mut slug = String::new();
+    for ch in service_name.trim().chars() {
+        if ch.is_alphanumeric() {
+            slug.extend(ch.to_lowercase());
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let slug = slug.trim_end_matches('-');
+    format!(
+        "{}:{prompt}",
+        if slug.is_empty() { "service" } else { slug }
+    )
+}
+
+/// Most resources or prompts listed from one service.
+pub const MAX_LISTED: usize = 200;
+/// Longest text a resource or prompt hands back, in characters.
+pub const MAX_SERVICE_TEXT_CHARS: usize = 200_000;
+
+impl ServiceRequest {
+    pub fn method(&self) -> &'static str {
+        match self {
+            Self::ListResources => "resources/list",
+            Self::ReadResource { .. } => "resources/read",
+            Self::ListPrompts => "prompts/list",
+            Self::GetPrompt { .. } => "prompts/get",
+        }
+    }
+
+    fn params(&self) -> Value {
+        match self {
+            Self::ListResources | Self::ListPrompts => json!({}),
+            Self::ReadResource { uri } => json!({ "uri": uri }),
+            Self::GetPrompt { name, arguments } => {
+                let arguments: serde_json::Map<String, Value> = arguments
+                    .iter()
+                    .map(|(key, value)| (key.clone(), Value::String(value.clone())))
+                    .collect();
+                json!({ "name": name, "arguments": arguments })
+            }
+        }
+    }
+}
+
+/// The JSON-RPC body for `request`.
+pub fn service_request(id: u64, version: &str, request: &ServiceRequest) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": request.method(),
+        "params": params_with_meta(request.params(), version)
+    })
+}
+
+/// A service's error reply in its own words, for a failed resource or prompt.
+pub fn rpc_error_text(value: &Value) -> Option<String> {
+    value.get("error").map(|error| {
+        error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("The service refused the request.")
+            .to_owned()
+    })
+}
+
+fn clip(text: String) -> String {
+    if text.chars().count() <= MAX_SERVICE_TEXT_CHARS {
+        return text;
+    }
+    let head: String = text.chars().take(MAX_SERVICE_TEXT_CHARS).collect();
+    format!("{head}\n(Cut here: the rest was too long.)")
+}
+
+/// What `request`'s `result` says, as text.
+pub fn service_reply_text(request: &ServiceRequest, result: &Value) -> String {
+    let text = |value: &Value, key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let list = |key: &str| {
+        result
+            .get(key)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let out = match request {
+        ServiceRequest::ListResources => {
+            let resources = list("resources");
+            if resources.is_empty() {
+                "This service has no resources.".to_owned()
+            } else {
+                let mut lines: Vec<String> = resources
+                    .iter()
+                    .take(MAX_LISTED)
+                    .map(|resource| {
+                        let mut line =
+                            format!("- {} ({})", text(resource, "name"), text(resource, "uri"));
+                        let mime = text(resource, "mimeType");
+                        if !mime.is_empty() {
+                            line.push_str(&format!(" {mime}"));
+                        }
+                        let about = text(resource, "description");
+                        if !about.is_empty() {
+                            line.push_str(&format!(": {about}"));
+                        }
+                        line
+                    })
+                    .collect();
+                if resources.len() > MAX_LISTED {
+                    lines.push(format!(
+                        "({} more not listed)",
+                        resources.len() - MAX_LISTED
+                    ));
+                }
+                lines.join("\n")
+            }
+        }
+        ServiceRequest::ReadResource { uri } => {
+            let parts: Vec<String> = list("contents")
+                .iter()
+                .map(|part| {
+                    if let Some(body) = part.get("text").and_then(Value::as_str) {
+                        body.to_owned()
+                    } else {
+                        let size = part
+                            .get("blob")
+                            .and_then(Value::as_str)
+                            .map_or(0, |blob| blob.len() / 4 * 3);
+                        format!("(binary content, {} {size} bytes)", text(part, "mimeType"))
+                    }
+                })
+                .collect();
+            if parts.is_empty() {
+                format!("{uri} is empty.")
+            } else {
+                parts.join("\n\n")
+            }
+        }
+        ServiceRequest::ListPrompts => {
+            let prompts = list("prompts");
+            if prompts.is_empty() {
+                "This service has no prompts.".to_owned()
+            } else {
+                prompts
+                    .iter()
+                    .take(MAX_LISTED)
+                    .map(|prompt| {
+                        let arguments: Vec<String> = prompt
+                            .get("arguments")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .map(|argument| {
+                                let required =
+                                    argument.get("required").and_then(Value::as_bool) == Some(true);
+                                format!(
+                                    "{}{}",
+                                    text(argument, "name"),
+                                    if required { "*" } else { "" }
+                                )
+                            })
+                            .collect();
+                        let mut line = format!("- {}", text(prompt, "name"));
+                        let about = text(prompt, "description");
+                        if !about.is_empty() {
+                            line.push_str(&format!(": {about}"));
+                        }
+                        if !arguments.is_empty() {
+                            line.push_str(&format!(" (arguments: {})", arguments.join(", ")));
+                        }
+                        line
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
+        }
+        ServiceRequest::GetPrompt { .. } => list("messages")
+            .iter()
+            .filter_map(|message| {
+                let content = message.get("content")?;
+                let body = match content.get("type").and_then(Value::as_str) {
+                    Some("text") => text(content, "text"),
+                    Some("resource") => content
+                        .get("resource")
+                        .map(|resource| text(resource, "text"))
+                        .unwrap_or_default(),
+                    _ => String::new(),
+                };
+                (!body.is_empty()).then_some(body)
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+    };
+    clip(out)
+}
+
+/// A prompt as `/service:prompt` lists it: its name, description and arguments in
+/// order (`true` when required).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServicePrompt {
+    pub name: String,
+    pub description: String,
+    pub arguments: Vec<(String, bool)>,
+}
+
+/// The prompts of a `prompts/list` result.
+pub fn parse_prompts(result: &Value) -> Vec<ServicePrompt> {
+    result
+        .get("prompts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .take(MAX_LISTED)
+        .filter_map(|prompt| {
+            let name = prompt
+                .get("name")
+                .and_then(Value::as_str)?
+                .trim()
+                .to_owned();
+            (!name.is_empty() && !name.contains(char::is_whitespace)).then(|| ServicePrompt {
+                name,
+                description: prompt
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                arguments: prompt
+                    .get("arguments")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|argument| {
+                        Some((
+                            argument.get("name").and_then(Value::as_str)?.to_owned(),
+                            argument.get("required").and_then(Value::as_bool) == Some(true),
+                        ))
+                    })
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
+/// The words after `/service:prompt` as the prompt's arguments, in order; the
+/// last argument takes the rest. A required one left empty is an error.
+pub fn prompt_arguments(
+    prompt: &ServicePrompt,
+    typed: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let mut words = typed.split_whitespace();
+    let mut filled = Vec::new();
+    let count = prompt.arguments.len();
+    for (index, (name, required)) in prompt.arguments.iter().enumerate() {
+        let value = if index + 1 == count {
+            words.by_ref().collect::<Vec<_>>().join(" ")
+        } else {
+            words.next().unwrap_or_default().to_owned()
+        };
+        if value.is_empty() {
+            if *required {
+                return Err(format!("{} needs {name}.", prompt.name));
+            }
+            continue;
+        }
+        filled.push((name.clone(), value));
+    }
+    Ok(filled)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::agui::UiComponent;
+
+    #[test]
+    fn resources_and_prompts_are_asked_for_and_read_as_text() {
+        let body = service_request(
+            7,
+            PROTOCOL_LEGACY,
+            &ServiceRequest::ReadResource {
+                uri: "file:///notes.md".into(),
+            },
+        );
+        assert_eq!(body["method"], "resources/read");
+        assert_eq!(body["params"]["uri"], "file:///notes.md");
+        let listed = service_reply_text(
+            &ServiceRequest::ListResources,
+            &json!({"resources": [{"name": "Notes", "uri": "file:///notes.md", "mimeType": "text/markdown", "description": "Team notes"}]}),
+        );
+        assert_eq!(
+            listed,
+            "- Notes (file:///notes.md) text/markdown: Team notes"
+        );
+        assert_eq!(
+            service_reply_text(
+                &ServiceRequest::ReadResource { uri: "x".into() },
+                &json!({"contents": [{"uri": "x", "text": "hello"}, {"uri": "y", "mimeType": "image/png", "blob": "AAAA"}]}),
+            ),
+            "hello\n\n(binary content, image/png 3 bytes)"
+        );
+        let prompts = json!({"prompts": [{"name": "review", "description": "Review a file", "arguments": [{"name": "file", "required": true}, {"name": "focus"}]}, {"name": "bad name"}]});
+        assert_eq!(
+            service_reply_text(&ServiceRequest::ListPrompts, &prompts)
+                .lines()
+                .next(),
+            Some("- review: Review a file (arguments: file*, focus)")
+        );
+        let parsed = parse_prompts(&prompts);
+        assert_eq!(parsed.len(), 1, "names with spaces can't be typed after /");
+        assert_eq!(
+            prompt_arguments(&parsed[0], "src/app.rs error handling"),
+            Ok(vec![
+                ("file".into(), "src/app.rs".into()),
+                ("focus".into(), "error handling".into())
+            ])
+        );
+        assert!(prompt_arguments(&parsed[0], "").is_err());
+        let filled = service_reply_text(
+            &ServiceRequest::GetPrompt {
+                name: "review".into(),
+                arguments: Vec::new(),
+            },
+            &json!({"messages": [{"role": "user", "content": {"type": "text", "text": "Review src/app.rs"}}]}),
+        );
+        assert_eq!(filled, "Review src/app.rs");
+        assert_eq!(prompt_command("Team Notes!", "review"), "team-notes:review");
+        assert_eq!(
+            ServiceReply::from_result(&ServiceRequest::ListPrompts, &prompts)
+                .prompts
+                .len(),
+            1
+        );
+        assert_eq!(
+            rpc_error_text(&json!({"error": {"code": -32601, "message": "Method not found"}}))
+                .as_deref(),
+            Some("Method not found")
+        );
+    }
 
     #[test]
     fn remote_https_is_accepted_and_other_remote_schemes_are_rejected() {

@@ -86,6 +86,11 @@ passing `cargo xtask ci`. Plain words in the UI; developer words only on the Cod
 - [x] Review view of all changes against the last commit or a branch, file by file,
       with Mark reviewed (U04).
 - [x] Headless `-m`, `--agent`, `-s`, `--fork`, `--title` (U02).
+- [x] MCP resources and prompts (E03): `list_service_resources` /
+      `read_service_resource`, prompts as `/<service>:<prompt>`, and `mcp.servers`
+      offered under More with **Add to Connections** (never started from the file;
+      a program still waits for approval). Programs run on this computer offer tools
+      only, as Sovra's program host serves tools.
 
 ## Deferred, with reasons
 
@@ -93,11 +98,6 @@ passing `cargo xtask ci`. Plain words in the UI; developer words only on the Cod
   terminal emulator and a GPUI grid with keyboard input on macOS, Windows and Linux: a
   project of its own. Meanwhile the helper's commands stream their output in the
   conversation and `!command` runs one yourself.
-- **MCP resources, prompts and `mcp.servers` (E03).** Sovra's MCP client serves
-  tools only, through local programs and HTTP sessions with sign-in and retries;
-  resources and prompts need a second request path through both, and `mcp.servers`
-  would start programs from a project file, which needs the same trust review as
-  Connections. Services connected in Sovra keep working as Code tools.
 
 OpenCode's HTTP server/SDK/ACP (E01, E06), npm plugin hooks (E02), hosted services and
 sharing (E07; sharing is removed upstream), media generation, machines and automations

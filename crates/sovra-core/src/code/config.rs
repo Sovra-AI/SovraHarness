@@ -68,9 +68,59 @@ pub struct ProjectConfig {
     pub tool_output: ToolOutputLimits,
     /// Extra folders searched for skills, relative to the config file's folder.
     pub skills: Vec<String>,
+    /// `mcp.servers`: services the project uses. Never started from here: each is
+    /// offered to the person, who adds it under Connections (a program waits for
+    /// their approval of its exact command before it first runs).
+    pub mcp_servers: Vec<SuggestedService>,
     /// Unsupported non-policy settings, kept so the person can see them.
     pub unsupported: Vec<String>,
 }
+
+/// One `mcp.servers` entry.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum SuggestedService {
+    /// A program on this computer: the command and its arguments, and the names
+    /// (never the values) of the settings it is given.
+    Local {
+        name: String,
+        command: Vec<String>,
+        environment: Vec<(String, String)>,
+    },
+    /// A service at a web address.
+    Remote { name: String, url: String },
+}
+
+impl SuggestedService {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Local { name, .. } | Self::Remote { name, .. } => name,
+        }
+    }
+
+    /// What it is, in a line the person can check before adding it. Settings
+    /// values can be secrets, so only their names are shown.
+    pub fn summary(&self) -> String {
+        match self {
+            Self::Local {
+                command,
+                environment,
+                ..
+            } => {
+                let mut text = format!("runs {}", command.join(" "));
+                if !environment.is_empty() {
+                    let names: Vec<&str> =
+                        environment.iter().map(|(key, _)| key.as_str()).collect();
+                    text.push_str(&format!(" with {}", names.join(", ")));
+                }
+                text
+            }
+            Self::Remote { url, .. } => format!("at {url}"),
+        }
+    }
+}
+
+/// Most `mcp.servers` entries read from one project.
+pub const MAX_SUGGESTED_SERVICES: usize = 32;
 
 /// `OpenCode`'s `tool_output`: where long tool results are cut.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -189,6 +239,8 @@ struct Raw {
     #[serde(default)]
     compaction: Option<RawCompaction>,
     #[serde(default)]
+    mcp: Option<Value>,
+    #[serde(default)]
     tool_output: Option<RawToolOutput>,
     #[serde(default)]
     skills: Vec<String>,
@@ -289,6 +341,7 @@ pub fn parse_config(text: &str) -> Result<ProjectConfig, String> {
         agents: agents(raw.agent, raw.agents)?,
         commands: commands(raw.command, raw.commands)?,
         compaction: compaction(raw.compaction)?,
+        mcp_servers: raw.mcp.as_ref().map(suggested_services).unwrap_or_default(),
         tool_output: raw
             .tool_output
             .map_or(Ok(ToolOutputLimits::default()), |raw| {
@@ -452,6 +505,65 @@ fn config_command(name: &str, value: &Value) -> Result<SlashCommand, String> {
     command.model = model;
     command.subagent = flag("subagent")? || flag("subtask")?;
     Ok(command)
+}
+
+/// `mcp.servers` (or, in `OpenCode` 1 files, the entries of `mcp` itself). An
+/// entry that is switched off or not understood is left out, never fatal.
+fn suggested_services(mcp: &Value) -> Vec<SuggestedService> {
+    let entries = mcp
+        .get("servers")
+        .and_then(Value::as_object)
+        .or_else(|| mcp.as_object());
+    let Some(entries) = entries else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .filter(|(_, entry)| entry.get("enabled").and_then(Value::as_bool) != Some(false))
+        .filter_map(|(name, entry)| {
+            let text = |key: &str| entry.get(key).and_then(Value::as_str).map(str::trim);
+            match text("type") {
+                Some("remote") => {
+                    text("url")
+                        .filter(|url| !url.is_empty())
+                        .map(|url| SuggestedService::Remote {
+                            name: name.clone(),
+                            url: url.to_owned(),
+                        })
+                }
+                Some("local") => {
+                    let command: Vec<String> = entry
+                        .get("command")
+                        .and_then(Value::as_array)?
+                        .iter()
+                        .map(|part| part.as_str().map(str::to_owned))
+                        .collect::<Option<_>>()?;
+                    let environment = entry
+                        .get("environment")
+                        .and_then(Value::as_object)
+                        .map(|values| {
+                            values
+                                .iter()
+                                .filter_map(|(key, value)| {
+                                    value.as_str().map(|value| (key.clone(), value.to_owned()))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    command
+                        .first()
+                        .is_some_and(|program| !program.trim().is_empty())
+                        .then(|| SuggestedService::Local {
+                            name: name.clone(),
+                            command,
+                            environment,
+                        })
+                }
+                _ => None,
+            }
+        })
+        .take(MAX_SUGGESTED_SERVICES)
+        .collect()
 }
 
 /// `compaction: { auto, background, keep: { tokens }, buffer }`.
@@ -787,6 +899,34 @@ mod tests {
         ));
         assert_eq!(config.permissions[2].target, RuleTarget::AnyCommand);
         assert_eq!(config.unsupported, Vec::<String>::new());
+    }
+
+    #[test]
+    fn project_services_are_suggested_never_started() {
+        let config = parse_config(
+            r#"{"mcp":{"servers":{
+              "docs":{"type":"remote","url":"https://docs.example.com/mcp"},
+              "db":{"type":"local","command":["npx","db-mcp"],"environment":{"TOKEN":"secret-value"}},
+              "off":{"type":"remote","url":"https://x.example.com/mcp","enabled":false}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(config.mcp_servers.len(), 2);
+        let db = &config.mcp_servers[0];
+        assert_eq!(db.name(), "db");
+        assert_eq!(db.summary(), "runs npx db-mcp with TOKEN");
+        assert!(!db.summary().contains("secret-value"));
+        assert_eq!(
+            config.mcp_servers[1].summary(),
+            "at https://docs.example.com/mcp"
+        );
+        assert_eq!(config.unsupported, Vec::<String>::new());
+        // OpenCode 1 put the servers straight under `mcp`; odd entries are skipped.
+        let old = parse_config(
+            r#"{"mcp":{"wiki":{"type":"remote","url":"https://wiki.example.com/mcp"},"odd":{"type":"ftp"},"bad":3}}"#,
+        )
+        .unwrap();
+        assert_eq!(old.mcp_servers.len(), 1);
+        assert_eq!(old.mcp_servers[0].name(), "wiki");
     }
 
     #[test]

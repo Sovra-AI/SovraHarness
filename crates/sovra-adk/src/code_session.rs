@@ -890,6 +890,9 @@ impl CodeHelper {
         for tool in connected_tools(&turn.remote_tools, &access) {
             builder = builder.tool(tool);
         }
+        for tool in resource_tools(&turn.remote_tools, &access) {
+            builder = builder.tool(tool);
+        }
         if turn.search.is_some() {
             for kind in [Kind::WebSearch, Kind::ReadPage] {
                 builder = builder.tool(Arc::new(CodeTool {
@@ -1147,6 +1150,131 @@ fn connected_tools(
             }) as Arc<dyn Tool>
         })
         .collect()
+}
+
+/// `OpenCode`'s two MCP resource tools, over the services this turn may use.
+fn resource_tools(
+    offers: &[sovra_core::mcp::ToolOffer],
+    access: &Arc<dyn ProjectAccess>,
+) -> Vec<Arc<dyn Tool>> {
+    let mut services: Vec<(String, String)> = Vec::new();
+    for offer in offers {
+        if !services.iter().any(|(id, _)| *id == offer.service_id) {
+            services.push((offer.service_id.clone(), offer.service_name.clone()));
+        }
+    }
+    if services.is_empty() {
+        return Vec::new();
+    }
+    [false, true]
+        .into_iter()
+        .map(|read| {
+            Arc::new(ResourceTool {
+                read,
+                services: services.clone(),
+                access: Arc::clone(access),
+            }) as Arc<dyn Tool>
+        })
+        .collect()
+}
+
+struct ResourceTool {
+    /// Reads one resource; otherwise lists them.
+    read: bool,
+    /// `(id, name)` of each service this turn may use.
+    services: Vec<(String, String)>,
+    access: Arc<dyn ProjectAccess>,
+}
+
+#[async_trait::async_trait]
+impl Tool for ResourceTool {
+    fn name(&self) -> &str {
+        if self.read {
+            "read_service_resource"
+        } else {
+            "list_service_resources"
+        }
+    }
+
+    fn description(&self) -> &str {
+        if self.read {
+            "Reads one resource (a document, file or record) a connected service offers, by \
+             its uri from list_service_resources."
+        } else {
+            "Lists the resources (documents, files, records) a connected service offers to \
+             read, with their uris."
+        }
+    }
+
+    fn is_read_only(&self) -> bool {
+        true
+    }
+
+    fn parameters_schema(&self) -> Option<Value> {
+        let names: Vec<&str> = self
+            .services
+            .iter()
+            .map(|(_, name)| name.as_str())
+            .collect();
+        let mut properties = json!({
+            "service": {"type": "string", "description": "The service's name.", "enum": names},
+        });
+        let mut required = vec!["service"];
+        if self.read {
+            properties["uri"] = json!({"type": "string", "description": "The resource's uri."});
+            required.push("uri");
+        }
+        Some(json!({"type": "object", "properties": properties, "required": required}))
+    }
+
+    async fn execute(&self, ctx: Arc<dyn ToolContext>, args: Value) -> adk_core::Result<Value> {
+        let wanted = args
+            .get("service")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
+        let Some((service_id, service_name)) = self
+            .services
+            .iter()
+            .find(|(id, name)| id == wanted || name.eq_ignore_ascii_case(wanted))
+            .cloned()
+        else {
+            let names: Vec<&str> = self
+                .services
+                .iter()
+                .map(|(_, name)| name.as_str())
+                .collect();
+            return Ok(CodeToolOutcome::Failed(format!(
+                "Unknown service {wanted:?}. Use one of: {}.",
+                names.join(", ")
+            ))
+            .report_for_model());
+        };
+        let uri = if self.read {
+            match args.get("uri").and_then(Value::as_str).map(str::trim) {
+                Some(uri) if !uri.is_empty() => Some(uri.to_owned()),
+                _ => {
+                    return Ok(
+                        CodeToolOutcome::Failed("uri is required".to_owned()).report_for_model()
+                    );
+                }
+            }
+        } else {
+            None
+        };
+        let outcome = self
+            .access
+            .call(
+                ctx.function_call_id(),
+                CodeToolRequest::ServiceResource {
+                    service_id,
+                    service_name,
+                    uri,
+                },
+            )
+            .await;
+        Ok(outcome.report_for_model())
+    }
 }
 
 struct ConnectedCodeTool {

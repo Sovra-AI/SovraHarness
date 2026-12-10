@@ -52,8 +52,8 @@ pub use commands::{
 };
 pub use config::{
     ConfigVariables, InstructionSource, MAX_CONFIG_BYTES, MAX_INSTRUCTION_SOURCE_FILES, MAX_RULES,
-    Placeholder, ProjectConfig, ToolOutputLimits, classify_instruction_source, fill, parse_config,
-    placeholders,
+    Placeholder, ProjectConfig, SuggestedService, ToolOutputLimits, classify_instruction_source,
+    fill, parse_config, placeholders,
 };
 pub use devices::{
     DEVICE_MODELS, DeviceKind, DeviceModel, DeviceTarget, MAX_ADDRESS_CHARS, device_model,
@@ -643,6 +643,12 @@ pub enum CodeEvent {
         session_id: String,
         agent: Option<String>,
     },
+    /// The services the project's `opencode.json` lists under `mcp.servers`, for the
+    /// person to add under Connections.
+    SuggestedServices {
+        session_id: String,
+        services: Vec<SuggestedService>,
+    },
     /// Every changed file against `base` (the last commit when `None`), each with
     /// its changes; `more` files did not fit.
     Reviewed {
@@ -905,6 +911,8 @@ pub struct CodeState {
     pub redo: std::collections::BTreeSet<String>,
     /// What each session's next request carries.
     pub attached: BTreeMap<String, Vec<attach::AttachedItem>>,
+    /// Services each session's project suggests.
+    pub suggested_services: BTreeMap<String, Vec<SuggestedService>>,
     /// Each session's last review: what it was compared with, the files, and how
     /// many more did not fit.
     pub reviews: BTreeMap<String, (Option<String>, Vec<FileChange>, usize)>,
@@ -1095,6 +1103,17 @@ impl CodeState {
                     self.redo.insert(session_id.clone());
                 } else {
                     self.redo.remove(session_id);
+                }
+            }
+            CodeEvent::SuggestedServices {
+                session_id,
+                services,
+            } => {
+                if services.is_empty() {
+                    self.suggested_services.remove(session_id);
+                } else {
+                    self.suggested_services
+                        .insert(session_id.clone(), services.clone());
                 }
             }
             CodeEvent::Reviewed {
