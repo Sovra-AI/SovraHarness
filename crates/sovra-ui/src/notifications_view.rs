@@ -186,7 +186,10 @@ pub(crate) fn bell(shell: &Shell, anchor: Anchor, cx: &mut Context<Shell>) -> An
     let trigger = design::button("notifications-bell", "", cx)
         .ghost()
         .xsmall()
-        .min_h(t.layout.compact_control_height)
+        // Like the other top-bar controls: as tall as the bar, never taller, so it
+        // fits the native title bar at 200% text too.
+        .min_h_0()
+        .h_full()
         .px(t.space.compact)
         // Off the window's edge, where macOS has no window buttons to keep it away.
         .mr(t.space.small)
@@ -196,6 +199,7 @@ pub(crate) fn bell(shell: &Shell, anchor: Anchor, cx: &mut Context<Shell>) -> An
     let view = cx.entity().downgrade();
     Popover::new("notifications-popover")
         .anchor(anchor)
+        .trigger_style(gpui_kit::StyleRefinement::default().h_full())
         .open(shell.notifications_ui.open)
         .on_open_change(cx.listener(|shell, open, _, cx| {
             shell.set_notifications_open(*open, cx);
@@ -265,9 +269,6 @@ fn panel(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
             .id("notifications-list")
             .test_support()
             .w_full()
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
             .px(t.space.snug)
             .gap(t.space.hair)
             .children(
@@ -332,13 +333,15 @@ fn panel(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
             t.layout.notification_panel_width,
         ))
         // Never taller than the room below the top bar (a small window, or large
-        // text); the list scrolls inside.
+        // text). The whole panel scrolls as one, so in a tiny window the list is not
+        // squeezed between a fixed heading and footer.
         .max_h(design::fit_within(
             shell.window_rems.1,
             t.layout.popover_reserve,
             t.layout.notification_panel_max_height,
         ))
         .min_h_0()
+        .overflow_y_scroll()
         .child(header)
         .child(list)
         .child(footer)

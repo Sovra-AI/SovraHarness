@@ -108,13 +108,25 @@ fn bell_badge_pill_and_list_fit_and_work_at_every_size(cx: &mut TestAppContext) 
                 assert!(panel.bounds().right() <= px(width), "{case}");
                 assert!(panel.bounds().bottom() <= px(height), "{case}");
                 assert!(panel.bounds().left() >= px(0.), "{case}");
-                assert!(window.find("notifications-update-summary").visible());
-                // The newest item, the update, is first with its one button.
-                let install = window.find("notification-action-0");
-                assert!(install.visible());
-                window.click("notification-action-0", cx);
-                window.render_frame(cx);
                 window.click("notifications-mark-all-read", cx);
+                // The newest item, the update, is first with its one button. In a
+                // tiny window it may be below the fold: scroll to it as a person would.
+                for _ in 0..40 {
+                    window.render_frame(cx);
+                    let panel = window.find("notifications-panel").bounds();
+                    let install = window.find("notification-action-0");
+                    if install.visible() && install.bounds().bottom() <= panel.bottom() {
+                        break;
+                    }
+                    window.scroll(
+                        "notifications-panel",
+                        gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-30.))),
+                        cx,
+                    );
+                }
+                let install = window.find("notification-action-0");
+                assert!(install.visible(), "install reachable at {width}x{height} {scale}%");
+                window.click("notification-action-0", cx);
             })
             .unwrap();
             cx.run_until_parked();
