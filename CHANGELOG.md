@@ -20,6 +20,11 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
   open that conversation instead of guessing. While phone control is on, the window
   reports it each time you switch chats, start a new one or reopen an old one.
 
+- **Finished git checkouts can be cleared on purpose.** Ask to clean up
+  branches or checkouts, and the finished ones go: a merged pull request, or
+  commits already on the main line, with nothing left unsaved. The checkout you
+  are in, the main checkout, and anything still in progress stay.
+
 - **Deep research asks how long the report should be, then keeps what it found.**
   Start research without saying how long it should be, and Sovra asks once: a
   short overview, a detailed report (recommended), or a very detailed report.
