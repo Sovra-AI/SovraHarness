@@ -284,6 +284,14 @@ impl Shell {
                     view.choose_helper(session, found.as_deref(), arguments, cx)
                 });
                 match missing {
+                    // Naming the helper is the yes: Sovra installs it now, and Code
+                    // opens with More showing how that is going.
+                    Some(engine) if crate::code_view::installs_itself(engine) => {
+                        self.code_view
+                            .update(cx, |view, cx| view.install_helper(engine, cx));
+                        self.select_tab(NavTab::Code, cx);
+                    }
+                    // Needs more than one installer: set up in chat.
                     Some(engine) => self.set_up_helper(engine, cx),
                     None => self.select_tab(NavTab::Code, cx),
                 }
@@ -593,6 +601,53 @@ mod tests {
                 command,
                 Command::Plugins(PluginCommand::InstallOfficial { id }) if *id == plugin
             )),
+            "{sent:?}"
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[gpui_kit::test]
+    fn the_helper_skill_installs_a_helper_that_installs_itself_straight_away(
+        cx: &mut TestAppContext,
+    ) {
+        use sovra_core::code::CodeCommand;
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            open_project(&shell, &[], cx);
+            let _ = sent(&commands);
+            shell.update(cx, |shell, cx| {
+                shell.run_skill_action(SkillAction::CodeHelper, "opencode", window, cx);
+            });
+            window.render_frame(cx);
+            let shell = shell.read(cx);
+            // Code opens on the install; nothing is started in chat.
+            assert_eq!(shell.state.active_tab, NavTab::Code);
+            assert!(shell.pending_helper_setup.is_none());
+            assert!(window.try_find("code-helper-install").is_some());
+        })
+        .unwrap();
+        let sent = sent(&commands);
+        assert!(
+            sent.iter().any(|command| matches!(
+                command,
+                Command::Code(CodeCommand::SetEngine { engine, .. })
+                    if engine.as_deref() == Some("opencode")
+            )),
+            "{sent:?}"
+        );
+        assert!(
+            sent.iter().any(|command| matches!(
+                command,
+                Command::Code(CodeCommand::InstallEngine { engine }) if engine == "opencode"
+            )),
+            "{sent:?}"
+        );
+        assert!(
+            !sent
+                .iter()
+                .any(|command| matches!(command, Command::Plugins(_))),
             "{sent:?}"
         );
     }

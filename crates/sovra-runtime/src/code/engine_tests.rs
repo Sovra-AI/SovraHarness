@@ -796,3 +796,44 @@ async fn live_engine_searches_knowledge_and_writes_a_file() {
     );
     assert!(!said.trim().is_empty(), "the engine said nothing");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_installer_that_works_says_nothing_and_one_that_fails_says_why() {
+    let home = tempfile::tempdir().expect("a folder");
+    assert_eq!(
+        super::install(
+            "echo installing; touch installed-here",
+            None,
+            Some(home.path())
+        )
+        .await,
+        Ok(())
+    );
+    assert!(
+        home.path().join("installed-here").is_file(),
+        "it runs in the home folder"
+    );
+    let failed = super::install(
+        "echo downloading; echo 'curl: (6) Could not resolve host' >&2; exit 6",
+        None,
+        Some(home.path()),
+    )
+    .await;
+    assert_eq!(failed, Err("curl: (6) Could not resolve host".to_owned()));
+    // An error printed to the other pipe, in colour, still explains it.
+    let coloured = super::install(
+        "printf '\\033[0;31mError: not this way\\033[0m\\n\\033[2mDocs: see the site\\033[0m\\n'; exit 1",
+        None,
+        Some(home.path()),
+    )
+    .await;
+    assert_eq!(coloured, Err("Error: not this way".to_owned()));
+    let silent = super::install("exit 1", None, Some(home.path())).await;
+    assert!(silent.is_err_and(|why| why.contains("without saying why")));
+    // Nothing can be typed into an installer: one that waits for input ends at once.
+    assert_eq!(
+        super::install("read answer; test -z \"$answer\"", None, Some(home.path())).await,
+        Ok(())
+    );
+}

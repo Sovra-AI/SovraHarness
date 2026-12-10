@@ -15,6 +15,14 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Code: Sovra installs a missing helper itself.** Typing `/coding-helper OpenCode`
+  (or `Grok`) when it is not on this computer now runs the maker's own installer
+  straight away; choosing it under **More** shows **Install OpenCode** to press. **More**
+  says **Installing…**, and the helper is ready when it finishes; a failure says why
+  and offers **Try again**. Before, set-up ran through the
+  chat model, and a small local model could not follow it. Claude and Codex, which
+  start through Node.js, are still set up in chat.
+
 - **Code: go back to any earlier request.** Each request in the conversation has a
   **Go back** arrow (once the helper is idle) that puts the files, the conversation and
   the helper's memory back as they were before it, as OpenCode reverts a message.

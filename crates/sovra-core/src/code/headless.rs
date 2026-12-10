@@ -373,6 +373,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::FolderSuggested { .. }
         | CodeEvent::BoardAccess { .. }
         | CodeEvent::EnginesFound { .. }
+        | CodeEvent::EngineInstall { .. }
         | CodeEvent::Error(_) => None,
     }
 }

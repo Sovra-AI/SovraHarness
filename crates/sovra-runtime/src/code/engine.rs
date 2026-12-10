@@ -127,6 +127,56 @@ pub(super) fn context(
     (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
 
+/// How long an installer may take before Sovra gives up on it.
+const INSTALL_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Runs an engine's own installer in the person's home folder, as their login shell
+/// would. Nothing is typed into it. On failure returns the end of what it printed.
+pub(super) async fn install(
+    command: &str,
+    environment: Option<&LoginEnvironment>,
+    home: Option<&std::path::Path>,
+) -> Result<(), String> {
+    let variables = match environment {
+        Some(environment) => environment.variables().await,
+        None => Vec::new(),
+    };
+    let mut shell = tokio::process::Command::new("sh");
+    shell
+        .arg("-c")
+        .arg(command)
+        .envs(variables.iter().map(|(key, value)| (key, value)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    if let Some(home) = home {
+        shell.current_dir(home);
+    }
+    crate::terminal::own_process_group(&mut shell);
+    let child = shell
+        .spawn()
+        .map_err(|error| format!("the installer couldn't start ({error})"))?;
+    let _tree = crate::terminal::GroupGuard::new(child.id());
+    let output = match tokio::time::timeout(INSTALL_TIMEOUT, child.wait_with_output()).await {
+        Ok(Ok(output)) => output,
+        Ok(Err(error)) => return Err(format!("the installer stopped ({error})")),
+        Err(_) => return Err("the installer took more than ten minutes".to_owned()),
+    };
+    if output.status.success() {
+        return Ok(());
+    }
+    // What it printed as an error, from either pipe, is the best explanation there is.
+    // Installers differ on which pipe they complain to, so both are read as one.
+    let printed = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Err(sovra_core::code::engine::install_failure_words(&printed)
+        .unwrap_or_else(|| "the installer ended without saying why".to_owned()))
+}
+
 /// The pipes to one running engine. Dropping it stops the program and everything
 /// it started.
 struct Connection {
@@ -423,10 +473,7 @@ impl EngineSession {
             .ok()
             .flatten();
         let Some((program, args)) = found else {
-            return Err(format!(
-                "{0} isn't on this computer yet. Open Plugins, choose {0}, and press Set up {0}.",
-                engine.name
-            ));
+            return Err(engine.missing_words(cfg!(windows)));
         };
         let variables = match start.environment {
             Some(environment) => environment.variables().await,

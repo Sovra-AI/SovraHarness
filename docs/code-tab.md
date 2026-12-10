@@ -188,9 +188,23 @@ does the coding** lists it beside **Claude** (Anthropic), **Codex** (OpenAI),
 
 The quickest way is to type it: `/coding-helper Claude` in chat or in Code's own
 message box chooses Claude for the open project (`/coding-helper` on its own shows
-the choice, and `/coding-helper Sovra` goes back). If that helper is not on this
-computer yet, Sovra adds its plugin and starts its set-up in chat by itself; each
-install step still shows its approval card. By hand, the same steps are:
+the choice, and `/coding-helper Sovra` goes back).
+
+If that helper is not on this computer yet, what happens depends on the helper:
+
+- **Grok and OpenCode install themselves**, so Sovra does it. Typing
+  `/coding-helper OpenCode` starts the maker's own installer straight away; choosing
+  it under **More** shows **Install OpenCode** to press (hover it to see the exact
+  command). **More** says **Installing…** while it works, the helper is ready as soon
+  as it finishes, and if it fails the line says why and the button becomes
+  **Try again**. No chat model is involved, so this works whichever model you use,
+  or none. On Windows these two are set up in chat.
+- **Claude and Codex need Node.js.** When Node.js is on this computer there is
+  nothing to install: Sovra fetches the pinned helper on your first request. Without
+  Node.js, Sovra adds their plugin and starts their set-up in chat by itself; each
+  install step shows its approval card, and it needs a capable chat model.
+
+By hand, the set-up steps are:
 
 1. Open **Plugins → Made by Sovra** and install the one you want.
 2. Press **Set up**. Sovra installs the helper's own program, asking first.

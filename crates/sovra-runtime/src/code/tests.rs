@@ -63,6 +63,7 @@ fn is_git(event: &CodeEvent) -> bool {
             | CodeEvent::GitFailed { .. }
             | CodeEvent::SlashCommandsLoaded { .. }
             | CodeEvent::EnginesFound { .. }
+            | CodeEvent::EngineInstall { .. }
     )
 }
 
