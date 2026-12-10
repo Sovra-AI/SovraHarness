@@ -15,6 +15,16 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **Map tests no longer print place coordinates.** They still check both positions
+  and that the returned places have different locations.
+
+- **A reply can show a map of places, a picture, and a simple chart.** Ask where
+  something is, such as which shopping malls are nearby, and the places appear
+  together, each with its name, the area, and a short note (opening hours when
+  they are known). A place without a position is still listed. Choosing a place
+  sends only its name. A picture keeps its name even when it cannot be shown.
+  A comparison of numbers can be bars or a line. Ordinary answers stay as text.
+
 - **A skill in History looks like the pill in chat.** When a conversation’s name
   or latest line starts with a skill shortcut, History shows that skill’s icon
   and plain name in the same pill used on a message, and the rest of the words
