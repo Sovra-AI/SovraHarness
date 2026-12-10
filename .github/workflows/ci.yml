@@ -10,8 +10,8 @@
 #   workflows Ubuntu — actionlint and zizmor over .github
 #   changelog PR-only — CHANGELOG.md must change (label skip-changelog to skip)
 #   CI        aggregator — the single status to require in a ruleset on main
-# PRs that only change Markdown, docs/, or LICENSES/ keep lint/docs checks and skip
-# the workspace tests and platform compiles, which cannot be affected by that diff.
+# PRs that only change Markdown, docs/, LICENSES/, or .github/ keep lint/docs and
+# workflow checks while skipping Rust tests and platform compiles unaffected by that diff.
 #
 # A job that never reaches a runner is rerun by rerun-stranded.yml.
 name: CI
@@ -67,7 +67,7 @@ jobs:
           fi
 
           git diff --name-only HEAD^1 HEAD^2 > changed-files.txt
-          if [[ -s changed-files.txt ]] && ! grep -Eqv '^(docs/|LICENSES/|([^/]+/)*[^/]+\.md$)' changed-files.txt; then
+          if [[ -s changed-files.txt ]] && ! grep -Eqv '^(\.github/|docs/|LICENSES/|([^/]+/)*[^/]+\.md$)' changed-files.txt; then
             echo "rust=false" >> "$GITHUB_OUTPUT"
           else
             echo "rust=true" >> "$GITHUB_OUTPUT"
