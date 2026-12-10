@@ -177,6 +177,9 @@ pub struct Shell {
     pub(crate) people_groups_shown: usize,
     /// Counts address-book changes, so the People list knows when to search again.
     pub(crate) people_revision: u64,
+    /// The conversation last reported to the runtime as the one on screen, so a paired
+    /// phone reads the chat its typing goes into; sent again only when it changes.
+    announced_open_chat: Option<String>,
     /// The People list's last search, reused while nothing it reads changed.
     pub(crate) people_list: std::cell::RefCell<crate::knowledge_view::PeopleListCache>,
     _people_search_events: Subscription,
@@ -1286,6 +1289,7 @@ impl Shell {
             people_shown: sovra_core::PEOPLE_PAGE,
             people_groups_shown: sovra_core::PEOPLE_PAGE,
             people_revision: 0,
+            announced_open_chat: None,
             people_list: std::cell::RefCell::default(),
             _people_search_events: people_search_events,
             people_open_review: None,
@@ -2135,6 +2139,24 @@ impl Shell {
         self.refresh(cx);
     }
 
+    /// Tells the runtime which conversation is on screen whenever that changes, by any
+    /// path (new chat, history, delete, restore), so a paired phone's chat list names
+    /// the one its typing goes into. Checked each render instead of at every switch so
+    /// no new switching path can forget it.
+    fn announce_open_chat(&mut self, cx: &mut Context<Self>) {
+        if self.announced_open_chat.as_deref() == Some(self.state.session_id.as_str()) {
+            return;
+        }
+        let session_id = self.state.session_id.clone();
+        let _ = cx
+            .global::<RuntimeClient>()
+            .0
+            .send(Command::ConversationShown {
+                session_id: session_id.clone(),
+            });
+        self.announced_open_chat = Some(session_id);
+    }
+
     pub fn select_thread(&mut self, session_id: &str, cx: &mut Context<Self>) {
         let previous = self.state.session_id.clone();
         self.forget_pending_delete(cx);
@@ -2736,6 +2758,7 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.continue_helper_setup(window, cx);
+        self.announce_open_chat(cx);
         if let Some(text) = self.pending_composer_text.take() {
             let end = text.len();
             self.skill_menu = crate::skill_menu::MenuState::default();

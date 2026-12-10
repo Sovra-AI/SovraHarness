@@ -15,6 +15,11 @@ seven days ([release guide](docs/releasing.md#when-to-release)).
 
 ## [Unreleased]
 
+- **A phone opens the chat you are typing into.** When a paired phone lists this
+  computer's chats, it is now told which one the window is showing, so the phone can
+  open that conversation instead of guessing. The window reports it each time you
+  switch chats, start a new one or reopen an old one.
+
 - **The status bar shows which version you have.** Its bottom left quietly reads the
   installed version (for example "Sovra 0.10.0"), and the model moved to the bottom
   right, where it can still be clicked to change it. The word "Ready" is gone: the bar

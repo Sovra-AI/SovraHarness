@@ -242,3 +242,55 @@ fn remote_control_skill_starts_without_a_model(cx: &mut TestAppContext) {
         Command::RunPrompt { .. } | Command::RunWithFiles { .. }
     )));
 }
+
+/// A phone lists this computer's chats from its records, not the window, so it has to be
+/// told which one the window shows: that is where its typing goes. The shell reports the
+/// conversation on screen once, then again only when the person switches.
+#[gpui_kit::test]
+fn the_window_tells_a_phone_which_conversation_it_shows(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    let shown = || {
+        std::iter::from_fn(|| commands.try_recv().ok())
+            .filter_map(|command| match command {
+                Command::ConversationShown { session_id } => Some(session_id),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    cx.run_until_parked();
+    let first = shown();
+    assert_eq!(first.len(), 1, "the first conversation is reported once");
+
+    let mut saved = sovra_core::ChatThread::new("saved-chat", sovra_core::Timestamp(1));
+    saved.messages = vec![sovra_core::ChatMessage::user("u1", "Plan my week", "")];
+    events
+        .send_blocking(Event::ChatHistoryLoaded {
+            threads: vec![saved],
+        })
+        .unwrap();
+    cx.executor().advance_clock(Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert!(
+        shown().is_empty(),
+        "nothing is resent while nothing changed"
+    );
+
+    shell.update(cx, |shell, cx| shell.select_thread("saved-chat", cx));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert_eq!(shown(), ["saved-chat"], "switching reports the new one");
+}

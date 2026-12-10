@@ -62,6 +62,11 @@ pub enum Command {
     DeleteChatThread {
         session_id: String,
     },
+    /// The conversation the window shows now, sent on every switch, so a paired phone
+    /// reads the same chat its typing goes into.
+    ConversationShown {
+        session_id: String,
+    },
     /// Update the active model routing mode or System-1 decision backend (`Laya`, `OpenJev`, or `EmbeddedHeuristic`).
     UpdateRouting {
         mode: SelectionMode,

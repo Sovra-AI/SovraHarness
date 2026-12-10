@@ -68,8 +68,10 @@ impl DataQuery {
     }
 }
 
-/// `{"chats": [...], "total": n}`: pinned first, then newest first.
-pub fn chats(threads: &[ChatThread], limit: Option<usize>) -> Value {
+/// `{"chats": [...], "total": n, "open": id}`: pinned first, then newest first. `open` is
+/// the conversation the window shows (where typing goes), or null before there is one;
+/// it may name a fresh draft the list leaves out, which a phone shows as empty.
+pub fn chats(threads: &[ChatThread], limit: Option<usize>, open: Option<&str>) -> Value {
     let mut listed: Vec<&ChatThread> = threads
         .iter()
         .filter(|thread| thread.is_active() && !thread.is_untouched_draft())
@@ -98,7 +100,7 @@ pub fn chats(threads: &[ChatThread], limit: Option<usize>) -> Value {
             })
         })
         .collect();
-    json!({ "chats": chats, "total": total })
+    json!({ "chats": chats, "total": total, "open": open })
 }
 
 /// One page of a chat, oldest first within the page. `before` in the reply is the
@@ -210,7 +212,7 @@ mod tests {
             thread("pinned", 20, true, 2),
             ChatThread::new("draft", Timestamp(40)),
         ];
-        let value = chats(&threads, None);
+        let value = chats(&threads, None, Some("new"));
         let ids: Vec<&str> = value["chats"]
             .as_array()
             .unwrap()
@@ -219,15 +221,20 @@ mod tests {
             .collect();
         assert_eq!(ids, ["pinned", "new", "old"]);
         assert_eq!(value["total"], 3);
+        assert_eq!(value["open"], "new", "where typing goes");
+        assert!(chats(&threads, None, None)["open"].is_null());
         assert_eq!(value["chats"][0]["pinned"], true);
         assert_eq!(value["chats"][0]["messages"], 2);
         assert_eq!(value["chats"][0]["kind"], "chat");
         assert_eq!(
-            chats(&threads, Some(1))["chats"].as_array().unwrap().len(),
+            chats(&threads, Some(1), None)["chats"]
+                .as_array()
+                .unwrap()
+                .len(),
             1
         );
         assert_eq!(
-            chats(&threads, Some(1))["total"],
+            chats(&threads, Some(1), None)["total"],
             3,
             "the count says what is not shown"
         );
